@@ -313,6 +313,8 @@ every try. To an agent `list_agents` gives with `saves_messages: true` (a Claude
 its Mod, on this worker), `submitted` then means the message is saved on the agent's computer: it
 waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
 time, in order, once. The same `request` again sends nothing and answers how the message stands.
+One sent without `request` is saved the same way under an id of the worker's, the receipt's `prompt`:
+sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
 passes, or `ended` while the agent isn't running. One that may have reached the agent, when nothing
 can say whether it did, is never given again, and `prompts` no longer knows it. A full disk refuses

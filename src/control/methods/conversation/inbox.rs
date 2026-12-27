@@ -171,23 +171,29 @@ fn refused(id: &str, reason: InputBlockReason) -> Sent {
     }
 }
 
-/// Takes a message sent under a request, once, where its agent's are saved: it is on the disk when
-/// this answers, and given at once when nothing is before it. None for one that is sent as any
-/// other, whose fate the log has no part in.
+/// Takes a message, once, where its agent's are saved: it is on the disk when this answers, and
+/// given at once when nothing is before it. One sent under no request gets an ID of its own, by
+/// which it is asked for again when no answer says whether it went. None for one that is sent
+/// directly, whose fate the log has no part in.
 pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Result<Option<Sent>> {
-    let Some(request) = &args.request else {
-        return Ok(None);
-    };
     ensure!(
-        SendMessage::is_request(request),
+        args.request.as_deref().is_none_or(SendMessage::is_request),
         "A request is 1 to 64 letters, digits, \"-\" or \"_\""
     );
-    let saves = control.agents.get(&args.id).is_none_or(|identity| {
-        !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
-    });
+    let saves = match control.agents.get(&args.id) {
+        Some(identity) => {
+            !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
+        }
+        // It may be saved from before, under an ID its agent no longer has.
+        None => args.request.is_some(),
+    };
     if args.require_idle || !saves {
         return Ok(None);
     }
+    let request = &match &args.request {
+        Some(request) => request.clone(),
+        None => vendetta_protocol_rt::process::uuid()?,
+    };
     match inbox::find(request) {
         Ok(Some(message)) => return Ok(Some(stands(control, &args.id, &message))),
         Ok(None) => {}
@@ -222,6 +228,8 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         origin,
         owners: owners_own(control, name, args.origin.as_ref())?,
         command: text.trim_start().starts_with('/'),
+        schedule: control.schedule_sent(args),
+        naming: control.naming.clone(),
         to: None,
     };
     let (conversation, _) = control.identity_keys(&args.id)?;
@@ -273,10 +281,18 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
         control.sending_as.replace(message.kept.origin.clone()),
         std::mem::replace(&mut control.as_written, true),
         control.saved_owners.replace(message.kept.owners),
+        std::mem::replace(&mut control.saved_schedule, message.kept.schedule.clone()),
+        std::mem::replace(&mut control.naming, message.kept.naming.clone()),
     );
     let sent = deliver(control, "send_message", arguments, &mut sending)
         .and_then(|sent| Ok(serde_json::from_value::<Sent>(sent)?));
-    (control.sending_as, control.as_written, control.saved_owners) = before;
+    (
+        control.sending_as,
+        control.as_written,
+        control.saved_owners,
+        control.saved_schedule,
+        control.naming,
+    ) = before;
     let went = sending.went();
     drop(sending);
     // Its panel in the terminal would hold the owner's next message until someone closed it there.

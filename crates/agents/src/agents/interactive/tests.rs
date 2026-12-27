@@ -935,3 +935,46 @@ fn a_message_its_harness_blocked_or_rejected_never_went() {
     assert!(never_went(&TerminalOnly("panel".into()).into()));
     assert!(!never_went(&anyhow::anyhow!("outcome is unknown")));
 }
+
+#[test]
+fn whatever_fails_before_a_byte_is_written_is_refused_and_read_as_no_answer() {
+    vendetta_layers_testing::serve();
+    let choice = || Operation::Choice {
+        model: Some("opus"),
+        effort: None,
+    };
+    let mut fixture = Fixture::new();
+    fixture.client.identity.process_start = "0".into();
+    assert!(rejected(&fixture.client.send(choice()).err().unwrap()));
+    let fixture = Fixture::new();
+    let Fixture {
+        client,
+        listener,
+        _directory,
+    } = fixture;
+    // A bridge that stopped leaves its socket, and one that reloads has none.
+    drop(listener);
+    assert!(rejected(&client.send(choice()).err().unwrap()));
+    // Asking what stands there learns nothing from that.
+    assert!(!rejected(&client.exchange(choice()).err().unwrap()));
+    fs::remove_file(client.socket_path()).unwrap();
+    assert!(rejected(&client.send(choice()).err().unwrap()));
+    assert!(client.exchange(choice()).unwrap().is_none());
+}
+
+#[test]
+fn a_bridge_that_goes_without_an_answer_leaves_the_outcome_unknown() {
+    vendetta_layers_testing::serve();
+    let fixture = Fixture::new();
+    let server = fixture.serve_bytes(vec![Vec::new()]);
+    let error = fixture
+        .client
+        .send(Operation::Choice {
+            model: Some("opus"),
+            effort: None,
+        })
+        .err()
+        .unwrap();
+    assert!(!rejected(&error), "{error:#}");
+    server.join().unwrap();
+}

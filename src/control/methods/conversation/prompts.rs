@@ -18,7 +18,7 @@ use vendetta_protocol::rpc::conversation::{
 /// closed with Esc and the message sent then, its receipt naming the panel;
 /// and to an agent stopped with Escape there, it is entered at its prompt,
 /// which only the owner's input goes on from.
-/// One sent under a `request` is saved first where its agent's are.
+/// It is saved first where its agent's are.
 pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let args = serde_json::from_value(arguments.clone())?;
     if let Some(sent) = super::inbox::take(control, name, &args)? {

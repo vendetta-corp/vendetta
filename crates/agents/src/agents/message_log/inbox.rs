@@ -117,6 +117,12 @@ pub struct Kept {
     pub owners: bool,
     /// A slash command, which its harness runs.
     pub command: bool,
+    /// The schedule that sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
+    /// How it names its session, when its sender says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub naming: Option<vendetta_harness::native::Naming>,
     /// The process it was last given to, by pid and start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<(u32, String)>,

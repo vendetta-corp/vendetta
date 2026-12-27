@@ -252,6 +252,9 @@ impl Control {
         &self,
         args: &vendetta_protocol::rpc::conversation::SendMessage,
     ) -> Option<String> {
+        if self.saved_owners.is_some() {
+            return self.saved_schedule.clone();
+        }
         let origin = args.origin.as_ref()?;
         let trusted = self.scheduler_caller()
             || self.sandbox_link

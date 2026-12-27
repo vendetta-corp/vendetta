@@ -400,6 +400,8 @@ fn kept(command: bool) -> inbox::Kept {
         origin: crate::agents::prompts::Origin::owner(),
         owners: true,
         command,
+        schedule: None,
+        naming: None,
         to: None,
     }
 }
