@@ -296,42 +296,6 @@ web_missing() (
     fi
 )
 
-# Build the web client and swap it into the folder the app endpoint serves.
-# Without its tools it is skipped, said in NOTES (a file) when set; the native app and
-# Telegram still work.
-install_web() (
-    set -euo pipefail
-    local source="$1" destination="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta/web" staging missing
-    # A release kit holds the client built; a checkout builds it.
-    if [[ -f "$source/package.json" ]]; then
-    missing="$(web_missing "$source")"
-    if [[ -n "$missing" ]]; then
-        if [[ -n "${NOTES:-}" ]]; then
-            printf 'The web client was not built. Install, then rerun install.sh:\n%s\n' \
-                "$(sed 's/^/  - /' <<<"$missing")" >>"$NOTES"
-        else
-            printf 'Skipping the web client; it needs:\n%s\n' "$(sed 's/^/  - /' <<<"$missing")"
-        fi
-        return 0
-    fi
-    build_web "$source"
-    fi
-    mkdir -p -- "$(dirname -- "$destination")"
-    staging="$(mktemp -d -- "${destination}.tmp.XXXXXXXX")"
-    trap 'rm -rf -- "$staging"' EXIT
-    cp -R -- "$source/dist/." "$staging/"
-    chmod -R u=rwX,go=rX "$staging"
-    # Each rename's target is gone first, so mv never moves into a directory.
-    rm -rf -- "${destination}.old"
-    if [[ -d "$destination" ]]; then
-        mv -- "$destination" "${destination}.old"
-        mv -- "$staging" "$destination"
-        rm -rf -- "${destination}.old"
-    else
-        mv -- "$staging" "$destination"
-    fi
-)
-
 build_web() (
     cd -- "$1" && bun install --frozen-lockfile --ignore-scripts >/dev/null && bun run build >/dev/null
 )
@@ -1042,7 +1006,7 @@ main() {
     if [[ -n "$head" && -z "$(git config core.hooksPath 2>/dev/null)" ]]; then
         git config core.hooksPath .githooks || true
     fi
-    local kind name package packages=() names=() data=() skipped_groups=()
+    local kind name package packages=() names=() skipped_groups=()
     while read -r kind name package; do
         case "$kind" in
             bin)
@@ -1050,7 +1014,6 @@ main() {
                 [[ "$package" == - ]] || [[ " ${packages[*]-} " == *" $package "* ]] || packages+=("$package")
                 ;;
             skip) skipped_groups+=("$name") ;;
-            data) data+=("$name") ;;
         esac
     done < <(plugin_entries "$groups" "$chosen")
     local release
@@ -1087,9 +1050,6 @@ main() {
         install_url_handler "$bin/vendetta"
     fi
     remove_old_skills
-    if [[ " ${data[*]-} " == *" web "* ]]; then
-        install_web web
-    fi
     install_marketplace marketplace
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/config.toml"
     if [ ! -e "$config_path" ]; then

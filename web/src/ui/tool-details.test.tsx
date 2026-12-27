@@ -245,7 +245,7 @@ test("no key or mark shows on a tool line, folded and open, running and finished
 test("a chat this browser saved with marks in its text opens without them, its lines still opening", async () => {
   await openApp("#/topic/t1");
   await mock("/tool-parts?topic=t1&extra=1");
-  const store = createStore("vendetta-state", "kv");
+  const store = createStore("vendetta-state.mock", "kv");
   const line = "Bash(cargo test --workspace)";
   const saved = async () => (await entries<string, unknown>(store)).find(([, chat]) => typeof chat === "string" && chat.includes(line)) as [string, string] | undefined;
   await waitFor(async () => expect(await saved()).toBeDefined(), { timeout: 8000 });
@@ -265,7 +265,7 @@ test("a chat this browser saved with marks in its text opens without them, its l
 test("tool lines still open after the page loads again, and again", async () => {
   let { user } = await openApp("#/topic/t1");
   await mock("/tool-parts?topic=t1&extra=1");
-  const store = createStore("vendetta-state", "kv");
+  const store = createStore("vendetta-state.mock", "kv");
   const saved = async () => (await entries<string, unknown>(store)).some(([, chat]) => typeof chat === "string" && chat.includes("Bash(cargo test --workspace)"));
   await waitFor(async () => expect(await saved()).toBe(true), { timeout: 8000 });
   const runCall = () => document.querySelector<HTMLElement>('.tool-call[data-tool-key="krun1"]');

@@ -182,7 +182,7 @@ export async function open(browser: any, o: OpenOptions = {}): Promise<Page> {
   page.on("pageerror", (e: Error) => console.error("pageerror", e.message));
   await page.goto(BASE);
   await page.evaluate((prefs: Record<string, string>) => {
-    localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }]));
     for (const [k, v] of Object.entries({ simple: "false", ...prefs })) localStorage.setItem(`vendetta.${k}`, v);
   }, o.prefs ?? {});
   if (o.clock) await page.clock.install({ time: Date.now() + SHIFT });

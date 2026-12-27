@@ -414,7 +414,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       const icon = SWIPE_ICONS[action];
       switch (action) {
         case "read":
-          return { label, icon, onSelect: () => store.markRead(topic.id) };
+          return { label, icon, onSelect: () => store.markReadAll({ chats: [topic.id] }) };
         case "stop":
         case "pause":
           if (controlPhase === "stopping") return { label: controlLabel, icon, onSelect: () => {} };

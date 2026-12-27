@@ -76,12 +76,13 @@ Tailscale app before they can pair.
 vendetta people connect tom
 ```
 
-It prints a QR code, the pairing code, and the address of their web client. Send them the
-code and the address. The code works once and expires; run it again for another.
+It prints a QR code, the pairing code, their server's address, and, once you
+[serve the web client](/running/publish/#the-web-app), a link for a browser. Send them the
+code and the address, or the link. The code works once and expires; run it again for another.
 
 A friend with an iPhone installs the app from the TestFlight link on
 [vendetta.sh/install](https://vendetta.sh/install) and scans the QR code or types the
-code. Anyone else opens the web address in their phone's browser.
+code. Anyone else opens the link in their phone's browser and presses **Pair**.
 
 ### Put the project in a sandbox
 

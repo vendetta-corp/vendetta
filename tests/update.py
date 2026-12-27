@@ -30,7 +30,7 @@ def harness(marker, text):
     return f'#!/bin/sh\n[ "$1" = install ] && echo {text} >> {marker}\nexit 0\n'
 
 
-def install(prefix, vendetta, web, harness_script=None):
+def install(prefix, vendetta, app, harness_script=None):
     (prefix / 'bin').mkdir(parents=True)
     target = prefix / 'bin/vendetta'
     if isinstance(vendetta, Path):
@@ -41,9 +41,9 @@ def install(prefix, vendetta, web, harness_script=None):
     if harness_script:
         (prefix / 'bin/vendetta-harness-claude').write_text(harness_script)
         (prefix / 'bin/vendetta-harness-claude').chmod(0o755)
-    (prefix / 'share/vendetta/web/assets').mkdir(parents=True)
-    (prefix / 'share/vendetta/web/index.html').write_text(web)
-    (prefix / 'share/vendetta/web/assets/app.js').write_text(f'// {web}\n')
+    (prefix / 'share/vendetta/marketplace/vendetta/gym/pages').mkdir(parents=True)
+    (prefix / 'share/vendetta/marketplace/vendetta/gym/app.json').write_text(app)
+    (prefix / 'share/vendetta/marketplace/vendetta/gym/pages/app.js').write_text(f'// {app}\n')
 
 
 def run(env, *arguments, check=True, timeout=120, binary=None):
@@ -94,7 +94,8 @@ def main():
         manifest = json.loads((good / 'release.json').read_text())['manifest']
         paths = sorted(file['path'] for file in manifest['files'])
         assert paths == ['bin/vendetta', 'bin/vendetta-harness-claude',
-                         'share/vendetta/web/assets/app.js', 'share/vendetta/web/index.html'], paths
+                         'share/vendetta/marketplace/vendetta/gym/app.json',
+                         'share/vendetta/marketplace/vendetta/gym/pages/app.js'], paths
         assert manifest['publisher'] == key and manifest['revision'] == 'test-good', manifest
         assert run(publisher, 'release', 'publish', '--to', str(releases), '--revision', 'test-good',
                    check=False).returncode != 0, 'a release was published twice'
@@ -121,13 +122,13 @@ def main():
             first_worker = worker_pid(env)
             first_scheduler = scheduler_pid(env, live)
             assert first_worker and first_scheduler, (first_worker, first_scheduler)
-            web = live_prefix / 'share/vendetta/web/index.html'
+            app = live_prefix / 'share/vendetta/marketplace/vendetta/gym/app.json'
 
             def refused(release, config, why):
                 result = run(env, '--config', str(config), 'update', 'apply', str(release), check=False)
                 assert result.returncode != 0 and 'release_refused' in result.stderr \
                     and why in result.stderr, result.stderr
-                assert web.read_text() == 'v1' and digest(live_prefix / 'bin/vendetta') == digest(BINARY)
+                assert app.read_text() == 'v1' and digest(live_prefix / 'bin/vendetta') == digest(BINARY)
                 assert worker_pid(env) == first_worker, 'a refused release restarted the worker'
 
             refused(good, untrusted, 'release_keys')
@@ -146,8 +147,8 @@ def main():
 
             result = run(env, '--config', str(config), 'update', 'apply', str(good), check=False)
             assert result.returncode == 0, result.stdout + result.stderr
-            assert web.read_text() == 'v2', web.read_text()
-            assert (live_prefix / 'share/vendetta/web/assets/app.js').read_text() == '// v2\n'
+            assert app.read_text() == 'v2', app.read_text()
+            assert (live_prefix / 'share/vendetta/marketplace/vendetta/gym/pages/app.js').read_text() == '// v2\n'
             assert marker.read_text().split() == ['v2'], marker.read_text()
             assert (live_prefix / 'lib/vendetta/releases/current').read_text().strip() == 'test-good'
             assert (live_prefix / 'bin/vt').is_symlink()
@@ -188,7 +189,7 @@ def main():
             assert result.returncode != 0 and 'update_failed' in result.stderr \
                 and 'previous install is back' in result.stderr, result.stderr
             assert digest(live_prefix / 'bin/vendetta') == digest(BINARY), 'the broken vendetta stayed'
-            assert web.read_text() == 'v2', web.read_text()
+            assert app.read_text() == 'v2', app.read_text()
             assert (live_prefix / 'lib/vendetta/releases/current').read_text().strip() == 'test-good'
             last = json.loads((live_prefix / 'lib/vendetta/releases/last.json').read_text())
             assert last['revision'] == 'test-bad' and last['state'] == 'rolled_back', last

@@ -30,7 +30,7 @@ test("a prompt the owner did not send shows as a card from its sender: Markdown 
   await update.getByRole("button", { name: "Show less" }).click();
   await expect.poll(async () => (await body.boundingBox())!.height).toBe(closed);
   // A member's name opens its chat; its reply link the reply.
-  await expect(update.getByRole("link", { name: "Resumed audit" })).toHaveAttribute("href", /\?conversation=[0-9a-f]{32}$/);
+  await expect(update.getByRole("link", { name: "Resumed audit" })).toHaveAttribute("href", /\/#\/at\/[^/]+\/conversation\/[0-9a-f]{32}$/);
   await update.getByRole("link", { name: "reply", exact: true }).click();
   await expect(page).toHaveURL(/#\/topic\/t1$/);
   const member = page.getByRole("main", { name: "Web client parity" });
@@ -54,7 +54,7 @@ test("a reference in a manager's message opens the reply it names, scrolled to a
   const manager = page.getByRole("main", { name: "Fix the HUD resize" });
   const link = manager.getByRole("link", { name: "Web client parity planned the client" });
   // A new tab opens the same reply in this client.
-  await expect(link).toHaveAttribute("href", /\/\?conversation=[0-9a-f]{32}&reply=[0-9a-f]{16}$/);
+  await expect(link).toHaveAttribute("href", /\/#\/at\/[^/]+\/conversation\/[0-9a-f]{32}\/reply\/[0-9a-f]{16}$/);
   await link.click();
   const chat = page.getByRole("main", { name: "Web client parity" });
   await expect(page).toHaveURL(/#\/topic\/t1$/);

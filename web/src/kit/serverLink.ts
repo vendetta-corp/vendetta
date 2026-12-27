@@ -36,5 +36,7 @@ export function serverLink(hash: string): ServerLink | undefined {
   if (!host || !readable(hash)) return undefined;
   const code = /^pair\/([^/]+)$/.exec(route)?.[1];
   const open = route === "pair" || route.startsWith("pair/") ? "" : route;
-  return { host, url: `wss://${host}/v1`, hash: `#/${open}`, at: `#/at/${host}/${open}`, ...(code ? { code } : {}) };
+  // As `WebClient` writes them: a server on this computer is a plain one.
+  const scheme = /^(127\.0\.0\.1|localhost)(:|$)/.test(host) ? "ws" : "wss";
+  return { host, url: `${scheme}://${host}/v1`, hash: `#/${open}`, at: `#/at/${host}/${open}`, ...(code ? { code } : {}) };
 }

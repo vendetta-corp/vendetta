@@ -39,13 +39,12 @@ runs git
 runs curl
 runs tar
 
-group app on The iPhone and web apps
+group app on What the iPhone and web apps connect to
 bin vendetta-app
 bin vendetta-pictures
-data web
 runs ffmpeg dnf=ffmpeg-free
 
-group web off The web app at an address of its own, for one host (vendetta web setup)
+group web off The web app, which one computer serves for all (vendetta web setup)
 bin vendetta-web
 
 group telegram on Telegram: a topic for each conversation

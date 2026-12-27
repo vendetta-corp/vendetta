@@ -29,10 +29,11 @@ vendetta people connect ani
 Her phone needs to reach your host on your :term[tailnet]: invite her to it, or
 share the host with her Tailscale account.
 
-`connect` prints a QR code, a code, and a web address. On her
+`connect` prints a QR code, a code, and, once you
+[serve the web client](/running/publish/#the-web-app), a link for a browser. On her
 iPhone, install the app from the TestFlight link on
 [vendetta.sh/install](https://vendetta.sh/install) and scan the code. On any other
-phone, open the web address and type the code.
+phone, open the link and press **Pair**.
 
 ### Create the project
 

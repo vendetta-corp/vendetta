@@ -109,7 +109,7 @@ test("a fresh device follows the open chat", async () => {
 });
 
 test("Alt+ArrowDown steps over the visible rows, whatever the manual folds say", async () => {
-  const { user } = await openApp("#/topic/t4", { prefs: { ...follow, collapsedProjects: JSON.stringify(["g-shop"]) } });
+  const { user } = await openApp("#/topic/t4", { prefs: { ...follow, "mock.collapsedProjects": JSON.stringify(["g-shop"]) } });
   await mock("/topics?group=g-shop&n=4");
   await waitFor(() => expect(groupRows("acme-art.shop").length).toBeGreaterThan(1));
   const list = visibleTopics();
@@ -133,7 +133,7 @@ test("a project folded by hand while its chat is open is skipped by Alt+ArrowDow
 });
 
 test("Ctrl+K to a chat in a project folded by hand opens it, and keeps the manual folds for the option off", async () => {
-  const { user } = await openApp("#/topic/t4", { prefs: { ...follow, collapsedProjects: JSON.stringify(["g-mux"]) } });
+  const { user } = await openApp("#/topic/t4", { prefs: { ...follow, "mock.collapsedProjects": JSON.stringify(["g-mux"]) } });
   await waitFor(() => expect(groupRows("acme-art.shop").length).toBeGreaterThan(0));
   await user.click(fold("acme-art.shop"));
   await waitFor(() => expect(groupRows("acme-art.shop")).toHaveLength(0));
@@ -143,7 +143,7 @@ test("Ctrl+K to a chat in a project folded by hand opens it, and keeps the manua
   await user.keyboard("{Enter}");
   await waitFor(() => expect(here()).toBe("t5"));
   await waitFor(() => expect(groupRows("acme-art.shop").length).toBeGreaterThan(0));
-  expect(JSON.parse(localStorage.getItem("vendetta.collapsedProjects")!)).toEqual(["g-mux"]);
+  expect(JSON.parse(localStorage.getItem("vendetta.mock.collapsedProjects")!)).toEqual(["g-mux"]);
 });
 
 test("a fold by hand ends when the chat moves to another project, even with History showing", async () => {

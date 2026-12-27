@@ -12,7 +12,7 @@ test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }
 async function open(page: Page, world: "reset" | "empty" = "reset", route = "#/") {
   await fetch(`${MOCK}/${world}`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/" + route);
   await page.reload();
   await online(page);

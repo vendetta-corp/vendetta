@@ -15,8 +15,8 @@ pub fn page_of<'a>(worker: &str, name: &'a str) -> Option<&'a str> {
         .filter(|page| !page.is_empty())
 }
 
-/// The web client's address for the app endpoint's `public_url`:
-/// `wss://host:port/v1` serves it at `https://host:port/`.
+/// The address of the page at the app endpoint's `public_url`, which web links start with
+/// without a `web_address`: `https://host:port/` for `wss://host:port/v1`.
 pub fn web_base(public_url: &str) -> Option<String> {
     let (scheme, rest) = public_url.trim().split_once("://")?;
     let scheme = match scheme.to_ascii_lowercase().as_str() {

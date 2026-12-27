@@ -114,7 +114,7 @@ test("a worker's pairing never falls back to the coordinator and stays on its ow
 test("an empty list, a worker leaving its coordinator, and unpairing each forget the workers", async () => {
   await openApp("#/", { before: () => mock("/fleet?paired") });
   const { store } = await import("../model/store");
-  const kept = () => localStorage.getItem("vendetta.workerList");
+  const kept = () => localStorage.getItem("vendetta.mock.workerList");
   await waitFor(() => expect(store.workerList).toHaveLength(2));
   expect(kept()).not.toBeNull();
   // An empty list is no fleet.

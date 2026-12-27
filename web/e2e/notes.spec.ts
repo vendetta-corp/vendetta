@@ -14,7 +14,7 @@ async function open(page: Page, route: string) {
   await fetch(`${MOCK}/reset`);
   await fetch(`${MOCK}/sharing?on`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/" + route);
   await page.reload();
   // On a phone the dot is in the chat list, out of view.

@@ -13,7 +13,7 @@ async function openUsage(page: Page, desktop: boolean) {
   await fetch(`${MOCK}/reset`);
   await fetch(`${MOCK}/usage?on=1`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/");
   await page.reload();
   await online(page);

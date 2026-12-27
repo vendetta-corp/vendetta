@@ -679,7 +679,7 @@ request!(ProjectsTrust = "projects_trust");
 // Releases and rollouts.
 
 /// One file of a release, installed at `path` under the install prefix
-/// (`bin/vendetta`, `share/vendetta/web/index.html`).
+/// (`bin/vendetta`, `share/vendetta/marketplace/vendetta/gym/app.json`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseFile {

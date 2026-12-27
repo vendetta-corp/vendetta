@@ -147,6 +147,10 @@ export class LogReader {
     this.ask();
   }
 
+  disconnected() {
+    this.book?.disconnected();
+  }
+
   told(worker?: string) {
     this.book?.told(worker);
     this.ask();

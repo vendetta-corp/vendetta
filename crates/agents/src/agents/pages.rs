@@ -70,12 +70,12 @@ pub(super) fn folder() -> PathBuf {
     vendetta_protocol_rt::state_directory().join("pages")
 }
 
-/// A page's web link, as this worker's connections make them.
-fn web_link(page: &str) -> Option<String> {
+/// A page's web link, as this worker's connections make them, and whether it opens in a web app.
+fn web_link(page: &str) -> Option<(String, bool)> {
     let socket = vendetta_protocol_rt::socket_path().ok()?;
-    vendetta_protocol_rt::Client::connect(&socket, "page")
-        .ok()?
-        .page_link(page)
+    let client = vendetta_protocol_rt::Client::connect(&socket, "page").ok()?;
+    let (web, name) = client.page_web(page)?;
+    Some((web.page(&name), web.has_app()))
 }
 
 /// A page file: its canonical path and its name without `.html`.
@@ -108,16 +108,25 @@ impl Page {
         Ok(Self { path, name })
     }
 
-    /// The page's web link, else its `file://` URL and why.
-    fn link(&self, web: Option<String>) -> (String, Option<&'static str>) {
+    /// The page's web link, else its `file://` URL, and what to know of it.
+    fn link(&self, web: Option<(String, bool)>) -> (String, Option<String>) {
+        let file = format!("file://{}", self.path.display()).replace(' ', "%20");
         match web {
-            Some(link) => (link, None),
+            Some((link, true)) => (link, None),
+            Some((link, false)) => {
+                let note = format!(
+                    "Vendetta's apps open that link. No `web_address` is set, so a browser on \
+                     this computer opens the page at {file}"
+                );
+                (link, Some(note))
+            }
             None => (
-                format!("file://{}", self.path.display()).replace(' ', "%20"),
+                file,
                 Some(
                     "No app endpoint address is known (no worker, or no app endpoint), so this \
                      is the file's own link: it opens on this host, and the app still shows \
-                     the page in the chat.",
+                     the page in the chat."
+                        .into(),
                 ),
             ),
         }
@@ -241,13 +250,15 @@ mod tests {
         std::fs::write(&file, "<title>Arms</title>").unwrap();
         let page = Page::find(&file, &folder).unwrap();
         let web = "https://desk.example.ts.net:8743/?page=2026-10-29-arms%20delts".to_owned();
-        assert_eq!(page.link(Some(web.clone())), (web, None));
-        let (link, note) = page.link(None);
+        assert_eq!(page.link(Some((web.clone(), true))), (web.clone(), None));
         let canonical = std::fs::canonicalize(&file).unwrap();
-        assert_eq!(
-            link,
-            format!("file://{}", canonical.display()).replace(' ', "%20")
-        );
+        let local = format!("file://{}", canonical.display()).replace(' ', "%20");
+        // Without a web app a browser on this computer needs the file's own.
+        let (link, note) = page.link(Some((web.clone(), false)));
+        assert_eq!(link, web);
+        assert!(note.unwrap().ends_with(&local));
+        let (link, note) = page.link(None);
+        assert_eq!(link, local);
         assert!(note.unwrap().contains("No app endpoint address"));
 
         std::fs::write(directory.path().join("outside.html"), "x").unwrap();

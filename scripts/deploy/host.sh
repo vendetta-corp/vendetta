@@ -262,9 +262,8 @@ keep() {
         if [[ -L "$file" ]]; then cp -Pp "$file" "$staging/bin/"; else ln "$file" "$staging/bin/" 2>/dev/null || cp -p "$file" "$staging/bin/"; fi
     done
     for file in "$units"/vendetta*.service "$agents"/dev.vendetta.*.plist; do [[ ! -e "$file" ]] || cp -Pp "$file" "$staging/units/"; done
-    for file in web marketplace/vendetta; do
-        [[ ! -d "$share/$file" ]] || { mkdir -p "$staging/share/$file"; cp -Rp "$share/$file/." "$staging/share/$file/"; }
-    done
+    file=marketplace/vendetta
+    [[ ! -d "$share/$file" ]] || { mkdir -p "$staging/share/$file"; cp -Rp "$share/$file/." "$staging/share/$file/"; }
     [[ ! -e "$config/install.toml" ]] || cp -p "$config/install.toml" "$staging/"
     # Never put back by itself, as chats go on: for a version that refuses the newer one's.
     for file in "$state"/{vendetta,vendetta-coordinator/plugins/vendetta,vendetta/people/*/state/vendetta}/notifications/{messaging-*,app-topics}.json; do
@@ -314,7 +313,6 @@ install_here() {
             [[ -e "$bin/${name##*/}" ]] || continue
             cp "$name" "$bin/.${name##*/}.new"; mv -f "$bin/.${name##*/}.new" "$bin/${name##*/}"; echo "installed ${name##*/}"
         done
-        (. ./install.sh; install_web web)
         [[ -n "$mac" ]] || cp integrations/vendetta-coordinator.service "$units/"  # bring_up has it read
         bring_up all
     else
@@ -370,10 +368,10 @@ back() {
         [[ -e bin/.vendetta-commit ]] || rm -f "$bin/.vendetta-commit"
         [[ -e bin/vendetta-web || ! -e "$bin/vendetta-web" ]] || no_web
         for file in "$bin"/vendetta*; do [[ -e "bin/${file##*/}" ]] || rm -f "$file"; done
-        for file in web marketplace/vendetta; do
-            [[ -d "share/$file" ]] || continue
+        file=marketplace/vendetta
+        if [[ -d "share/$file" ]]; then
             rm -rf "${share:?}/$file"; mkdir -p "$(dirname "$share/$file")"; mv "share/$file" "$share/$file"
-        done
+        fi
         [[ -n "$mac" ]] || cp -Pp units/* "$units/" 2>/dev/null || true
         if [[ -z "$coordinator" ]]; then
             if [[ -e install.toml ]]; then

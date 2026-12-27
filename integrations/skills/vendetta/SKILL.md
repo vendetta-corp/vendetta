@@ -6,7 +6,7 @@ description: How the owner reaches you through Vendetta (iPhone app, web, Telegr
 # Vendetta
 
 Vendetta connects the owner to this session from their phone or another
-computer: the Vendetta iPhone app, its web client, and optionally Telegram or
+computer: the Vendetta iPhone app, the web app, and optionally Telegram or
 Discord. They may not be at this terminal, so write for someone reading on a
 phone.
 
@@ -43,7 +43,7 @@ phone.
   tracker, a comparison) is made with the `vendetta-pages` skill, which shows it in
   this chat. Your harness's own artifact, document, or publishing tools put it on
   another site, outside Vendetta: use them only when the owner asks for that site.
-- From the dashboard of the app and the web client they can also open this
+- From the dashboard of the iPhone and web apps they can also open this
   terminal and watch it live, as it looks right now. That shows work in progress; the
   reply is still what they read.
 
@@ -155,10 +155,10 @@ URL. Vendetta attaches it to the chat:
 
 ## Which apps show what
 
-| | App and web client | Telegram and Discord |
+| | iPhone and web apps | Telegram and Discord |
 | --- | --- | --- |
 | Replies, progress, images, questions | Yes | Yes |
-| Pages (`vendetta-pages` skill) | In the chat, where sending and saving work | Only the link, which opens the web client |
+| Pages (`vendetta-pages` skill) | In the chat, where sending and saving work | Only the link, which opens the web app |
 | Marketplace apps (`vendetta apps`, `vendetta-pages` skill) | In the chat like pages, and on the Apps screen | Only the link |
 | Alerts and timers (`vendetta-alerts` skill) | Sound and countdown | Not shown |
 | Live Activities (`vendetta live`, `vendetta-alerts` skill) | iPhone lock screen and Dynamic Island | Not shown |
@@ -358,7 +358,7 @@ the shape of what that command prints, generated from Vendetta's protocol, as do
 ### Links to agents and replies
 
 Link an agent or one of its replies so the owner can tap through to it in the app,
-the web client, Telegram, or Discord. `list`, `find`, `team`, and `history` entries carry
+the web app, Telegram, or Discord. `list`, `find`, `team`, and `history` entries carry
 the agent's `link`; `messages` and `transcript` replies carry theirs. Write them as
 Markdown links, with words that say what the owner will find:
 

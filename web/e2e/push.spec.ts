@@ -46,7 +46,7 @@ async function open(page: Page, context: BrowserContext, route: string) {
   await context.grantPermissions(["notifications"]);
   await context.addInitScript(standInPushService);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/" + route);
   await page.reload();
   await online(page);
@@ -206,7 +206,7 @@ test("a push from another endpoint of the fleet opens its chat by its fleet key,
   await context.grantPermissions(["notifications"]);
   await context.addInitScript(standInPushService);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1?worker=desk`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1?worker=desk`, token: "mock-token" }])));
   await page.goto("/#/settings");
   await page.reload();
   await online(page);

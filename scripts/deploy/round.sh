@@ -70,7 +70,7 @@ cfg_args=()
 cfg_json=$(python3 "$SCRIPT_DIR/config.py" "${cfg_args[@]}" dump-json)
 
 vars=$(fields "$cfg_json" REPO:repo WORKTREE:worktree BIN_DIR:bin_dir STATE_DIR:state_dir COMMIT_FILE:commit_file \
-    WORKER_UNIT:worker_unit WEB_URL:web_url REMOTE_BRANCH:remote_branch SLICE:slice LOAD_JOBS:load_jobs \
+    WORKER_UNIT:worker_unit REMOTE_BRANCH:remote_branch SLICE:slice LOAD_JOBS:load_jobs \
     QUIET_WAIT:quiet_wait_secs BUSY_MAX:busy_max_active BUSY_WAIT:busy_wait_secs)
 eval "$vars"
 [ -n "$REPO" ] || REPO=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)
@@ -444,33 +444,6 @@ step_install() {
         echo "FAIL [install]: install.sh failed" >&2
         exit 1
     }
-    if grep -q "web client was not built" "$LOG_DIR/install-$tag.log"; then
-        echo "FAIL [install]: install.sh skipped web client" >&2
-        exit 1
-    fi
-}
-
-step_web() {
-    local remotes=()
-    mapfile -t hosts < <(ssh_hosts_json)
-    for hjson in "${hosts[@]}"; do
-        if python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]).get("web") else 1)' "$hjson"; then
-            remotes+=(--remote "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["ssh"])' "$hjson")")
-        fi
-    done
-    local url_args=()
-    [ -n "$WEB_URL" ] && url_args=(--url "$WEB_URL")
-    if [ "$dry_run" = 1 ]; then
-        echo "[dry-run] tests/slot scripts/deploy-web.sh ${url_args[*]} ${remotes[*]}"
-        return 0
-    fi
-    cd "$WORKTREE"
-    gentle tests/slot scripts/deploy-web.sh "${url_args[@]}" "${remotes[@]}" > "$LOG_DIR/web-$tag.log" 2>&1 || {
-        tail -10 "$LOG_DIR/web-$tag.log" >&2
-        echo "FAIL [web]: deploy-web.sh failed" >&2
-        exit 1
-    }
-    tail -1 "$LOG_DIR/web-$tag.log"
 }
 
 step_after_install() {
@@ -690,7 +663,6 @@ step_stage_rollback
 step_stage
 step_switch
 step_install
-step_web
 step_after_install
 step_requests
 step_verify

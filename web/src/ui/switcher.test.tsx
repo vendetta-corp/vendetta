@@ -35,7 +35,7 @@ test("nothing typed lists the chat visited before first and the one shown now se
 });
 
 test("a project is listed, opens its page, and unfolds in the chat list", async () => {
-  const { user } = await openApp("#/topic/t1", { prefs: { collapsedProjects: JSON.stringify(["g-shop"]) } });
+  const { user } = await openApp("#/topic/t1", { prefs: { "mock.collapsedProjects": JSON.stringify(["g-shop"]) } });
   expect(absent("Checkout copy")).toBe(true);
   await open(user);
   await user.keyboard("acme-art");
@@ -54,7 +54,7 @@ test("a project is listed, opens its page, and unfolds in the chat list", async 
 });
 
 test("a chat opened inside a folded project and team is shown selected in the list, and back lands on the one before", async () => {
-  const { user } = await openApp("#/topic/t4", { prefs: { collapsedProjects: JSON.stringify(["g-mux"]), foldedTeams: JSON.stringify(["t2"]), projectLimit: "1" } });
+  const { user } = await openApp("#/topic/t4", { prefs: { "mock.collapsedProjects": JSON.stringify(["g-mux"]), "mock.foldedTeams": JSON.stringify(["t2"]), projectLimit: "1" } });
   expect(absent("Web client parity")).toBe(true);
   await open(user);
   await user.keyboard("web client");
@@ -63,7 +63,7 @@ test("a chat opened inside a folded project and team is shown selected in the li
   await waitFor(() => expect(location.hash).toBe("#/topic/t1"));
   await waitFor(() => expect(row("Web client parity")).toHaveClass("is-selected"));
   // Its project and team stay unfolded.
-  expect([localStorage.getItem("vendetta.collapsedProjects"), localStorage.getItem("vendetta.foldedTeams")]).toEqual(["[]", "[]"]);
+  expect([localStorage.getItem("vendetta.mock.collapsedProjects"), localStorage.getItem("vendetta.mock.foldedTeams")]).toEqual(["[]", "[]"]);
   history.back();
   await waitFor(() => expect(location.hash).toBe("#/topic/t4"));
   await waitFor(() => expect(row("Checkout copy")).toHaveClass("is-selected"));
@@ -74,11 +74,11 @@ afterEach(() => Object.assign(Storage.prototype, { getItem, setItem }));
 
 test("the switcher works with storage that throws", async () => {
   Storage.prototype.getItem = function (key: string) {
-    if (key === "vendetta.visits") throw new DOMException("denied", "SecurityError");
+    if (key === "vendetta.mock.visits") throw new DOMException("denied", "SecurityError");
     return getItem.call(this, key);
   };
   Storage.prototype.setItem = function (key: string, value: string) {
-    if (key === "vendetta.visits") throw new DOMException("full", "QuotaExceededError");
+    if (key === "vendetta.mock.visits") throw new DOMException("full", "QuotaExceededError");
     return setItem.call(this, key, value);
   };
   const { user } = await openApp("#/topic/t5");

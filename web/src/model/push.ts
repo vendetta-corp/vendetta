@@ -1,7 +1,7 @@
 // Web Push: the service worker that shows the server's pushes, and this
 // browser's subscription with the server's key.
 import * as kit from "../kit/rust";
-import { WORKER } from "./apart";
+import { WORKER } from "./hosts";
 import { Session } from "./session";
 
 /** Why this browser cannot take pushes, in the sentence Settings shows; undefined when it can. */

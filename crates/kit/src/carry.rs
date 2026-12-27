@@ -89,23 +89,6 @@ pub fn carry(
     }
 }
 
-/// For the web client: [`carry`] with JSON in and out.
-#[cfg(feature = "wasm")]
-mod web {
-    use wasm_bindgen::prelude::*;
-
-    /// `open` (or null), `drafts` (`{id: text}`), and both snapshots' `topics`
-    /// as JSON; `{open, drafts}` as JSON.
-    #[wasm_bindgen(js_name = carryOver)]
-    pub fn carry_over(open: Option<String>, drafts: &str, before: &str, after: &str) -> String {
-        let drafts = serde_json::from_str(drafts).unwrap_or_default();
-        let before: Vec<super::CarryTopic> = serde_json::from_str(before).unwrap_or_default();
-        let after: Vec<super::CarryTopic> = serde_json::from_str(after).unwrap_or_default();
-        serde_json::to_string(&super::carry(open.as_deref(), &drafts, &before, &after))
-            .unwrap_or_default()
-    }
-}
-
 /// For the iOS kit, through UniFFI.
 #[cfg(feature = "ffi")]
 pub(crate) mod ffi {

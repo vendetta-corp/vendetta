@@ -347,10 +347,8 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [plugins.app]
 # listen = "127.0.0.1:8743"
 # public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
-# The web app's address when it is served apart; browsers' pages from other addresses are refused.
+# The web app's address (docs/apps.md#web-app); pages from any other address but this computer's own are refused.
 # web_address = "https://vendetta.your-tailnet.ts.net"
-# The same port serves the web client; install.sh builds it into ~/.local/share/vendetta/web.
-# web = "~/.local/share/vendetta/web"
 # A chat that sits idle this long settles on its own and leaves the list's Review and Working sections; any new event brings it back. `off` settles only by hand and when work finishes.
 # settle_after = "7d"
 # Chats are drawn from the message log where it keeps them; off, from what the apps are sent.
@@ -942,4 +940,3 @@ previous_file = ["["] # the previous file of a diff
 # role = "local"
 # build = true
 # install = true
-# web = true

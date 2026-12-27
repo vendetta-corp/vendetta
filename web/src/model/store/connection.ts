@@ -1,14 +1,14 @@
 // Connection lifecycle, pairing, endpoint switching, frame dispatch, and persistence flush.
 import { soundFor } from "../../kit/alerts";
 import * as chat from "../../kit/chatState";
-import { ConnectTimers, Endpoints, type WorkerAddress } from "../../kit/connect";
+import { Endpoints, type WorkerAddress } from "../../kit/connect";
 import { setKnownHarnesses } from "../../kit/harnesses";
 import { parseHarnesses, withHarnesses } from "../../kit/launch";
 import { parseProjectFiles } from "../../kit/projectFiles";
 import * as kit from "../../kit/rust";
 import { historyMoved } from "../../kit/support";
 import type * as Wire from "../../kit/wire";
-import { answers, apart } from "../apart";
+import { answers } from "../hosts";
 import { keptMedia } from "../kept";
 import * as webPush from "../push";
 import { pushesFromHere, pushesOn } from "../servers";
@@ -22,7 +22,7 @@ import { FETCH_PREFIX, type LostSend, PAGE_SEND_DROPPED, PASSED_ON, REQUESTS, UN
 /** How long unpairing waits for the browser to end its push subscription. */
 const UNSUBSCRIBE_MS = 5000;
 
-/** The owner chooses the server on a page at an address of its own: a silent coordinator is waited for. */
+/** The owner chooses the server: a silent coordinator is waited for. */
 const NEVER = { fallback: Number.POSITIVE_INFINITY, retry: Number.POSITIVE_INFINITY };
 
 export class ConnectionSlice {
@@ -61,8 +61,8 @@ export class ConnectionSlice {
     this.wasOnline = false;
     this.shutOut = undefined;
     this.misses = 0;
-    // A coordinator's workers, kept from the last run, for when it does not answer.
-    const endpoints = new Endpoints(url, apart ? NEVER : ConnectTimers);
+    // A coordinator's workers, kept from the last run.
+    const endpoints = new Endpoints(url, NEVER);
     this.endpoints = endpoints;
     const saved = readHere<string | null>("endpoints", null);
     if (saved) endpoints.load(saved);
@@ -234,7 +234,6 @@ export class ConnectionSlice {
     location.hash = "#/";
     this.updateBadge();
     this.changed();
-    if (!apart) return;
     // On the next server, or to pair with one: its policy names those paired alone. A reload would cut
     // off the end of its pushes, which a browser that is offline may never report.
     await Promise.race([unsubscribed, new Promise((resolve) => setTimeout(resolve, UNSUBSCRIBE_MS))]);
@@ -244,7 +243,7 @@ export class ConnectionSlice {
   /** The first connection failed: whether its host is off, or refuses this page. */
   async askShutOut(this: AppStore) {
     const server = this.direct?.url ?? this.server;
-    if (!apart || this.wasOnline || !server || !(await answers(server)) || this.wasOnline) return;
+    if (this.wasOnline || !server || !(await answers(server)) || this.wasOnline) return;
     this.shutOut = new URL(server).host;
     this.changed();
   }
@@ -260,6 +259,7 @@ export class ConnectionSlice {
     }
     this.link = state;
     if (state.kind !== "online") {
+      this.log.disconnected();
       // Sends the old connection carried will hear nothing more. Each goes again
       // once on the next, under its own ID, and waits as sending; one that already
       // did waits as failed for the owner, cleared if Vendetta had it after all.
@@ -513,10 +513,8 @@ export class ConnectionSlice {
             this.hasCredentials = true;
             this.device = effect.device;
             // On that server, whose chats are not kept as this page's.
-            if (apart) {
-              this.over = true;
-              location.reload();
-            }
+            this.over = true;
+            location.reload();
           }
           break;
         case "rejected":

@@ -51,7 +51,7 @@ final class LogTests: XCTestCase {
         guard let drawn = view.drawn else { return [] }
         let texts = Dictionary(uniqueKeysWithValues: drawn.rows.shown.map { ($0.id, $0.text) })
         return LogItems.of(drawn, olderLoading: view.loadingOlder, olderRefused: view.olderRefused).compactMap { item in
-            if let line = LogItems.line(item.id, drawn) { return line.what.isEmpty ? line.lead : "\(line.lead): \(line.what)" }
+            if let line = LogItems.line(item.id, drawn.rows.lines) { return line.what.isEmpty ? line.lead : "\(line.lead): \(line.what)" }
             return texts[item.id]
         }
     }

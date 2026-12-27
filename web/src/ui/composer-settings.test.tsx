@@ -310,7 +310,7 @@ test("a project's chevron folds and unfolds it without opening; its menu opens t
 });
 
 test("clicking a project header opens it and expands its rows; clicking the open project collapses and reopens it", async () => {
-  const { user } = await openApp("#/topic/t1", { prefs: { collapsedProjects: JSON.stringify(["g-shop"]) } });
+  const { user } = await openApp("#/topic/t1", { prefs: { "mock.collapsedProjects": JSON.stringify(["g-shop"]) } });
   await waitFor(() => expect(header("acme-art.shop")).toBeInTheDocument());
   expect(groupRows("acme-art.shop")).toHaveLength(0);
   expect(fold("acme-art.shop")).toHaveAttribute("aria-expanded", "false");

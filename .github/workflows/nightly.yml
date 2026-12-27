@@ -295,7 +295,7 @@ jobs:
           # agy is not run here: a background agy would be every test worker's agent. Its folders
           # exist, empty, as after a first run: coordinator_logins binds stand-ins over them.
           test -x "$bin/agy" && mkdir -p "$HOME/.gemini" "$HOME/.config/antigravity"
-      # containers too: person_sidebar builds the web client its person's endpoint serves.
+      # containers too: person_sidebar builds the web app its person opens.
       - uses: ./.github/actions/web
         if: matrix.group == 'web' || matrix.group == 'e2e' || matrix.group == 'containers'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

@@ -241,6 +241,18 @@ struct InterruptedMark: View {
     }
 }
 
+/// Under what was said in a chat of the message log, which never got it.
+struct UnloggedMark: View {
+    var body: some View {
+        Text("Not in the message log")
+            .font(Quiet.Fonts.meta)
+            .foregroundStyle(Quiet.ink2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+            .accessibilityIdentifier("unlogged")
+    }
+}
+
 /// In the message box for an exited chat whose conversation can't continue: why, and Delete.
 struct EndedComposerNote: View {
     var note: String
