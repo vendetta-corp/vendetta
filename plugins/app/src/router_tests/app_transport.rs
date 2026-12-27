@@ -138,6 +138,19 @@ fn the_owners_message_names_its_row_before_it_is_sent() {
             .iter()
             .all(|edit| edit == &json!([null, null]))
     );
+
+    // One saved before its agent gets it is there under its own id, a command too.
+    harness.lock().agents[0]["saves_messages"] = json!(true);
+    harness.lock().input_receipt = None;
+    let saved = app_text(&hub, &topic, "/compact");
+    let before = harness.lock().sent_as.len();
+    let end = Instant::now() + Duration::from_secs(20);
+    while harness.lock().sent_as.len() == before {
+        assert!(Instant::now() < end);
+        router.tick().unwrap();
+    }
+    let request = harness.lock().sent_as.last().unwrap().clone();
+    assert_eq!(told(&saved)[0], json!([[request], [0]]));
 }
 
 #[test]

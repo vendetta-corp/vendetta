@@ -260,7 +260,7 @@ fn said(
     if !others.is_empty() {
         said.extend(others.into_iter().map(|other| match other {
             OtherForm::Command(text) => LogSaid::Prompt {
-                text,
+                text: provider.command_typed(value).unwrap_or(text),
                 images: Vec::new(),
                 command: true,
                 unshown: true,
@@ -290,7 +290,9 @@ fn said(
     } else if let Some(input) = provider.hidden_input(value) {
         said.push(match input {
             HiddenInput::Owner | HiddenInput::Command => LogSaid::Prompt {
-                text: typed(provider, value),
+                text: provider
+                    .command_typed(value)
+                    .unwrap_or_else(|| typed(provider, value)),
                 images: Vec::new(),
                 command: true,
                 unshown: true,

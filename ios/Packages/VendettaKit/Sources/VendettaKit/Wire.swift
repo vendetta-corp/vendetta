@@ -1298,12 +1298,15 @@ public struct WireMessageReceipt: Codable, Equatable, Sendable {
 	public let receipt: WireReceipt?
 	/// As the message's own.
 	public let cancellable: Bool?
+	/// What a waiting one waits for, as the message's own.
+	public let reason: String?
 
-	public init(topic: String?, id: String, receipt: WireReceipt?, cancellable: Bool?) {
+	public init(topic: String?, id: String, receipt: WireReceipt?, cancellable: Bool?, reason: String?) {
 		self.topic = topic
 		self.id = id
 		self.receipt = receipt
 		self.cancellable = cancellable
+		self.reason = reason
 	}
 }
 

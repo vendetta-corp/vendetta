@@ -239,6 +239,7 @@ fn waiting_receipt(message: &wire::Message) -> Option<wire::MessageReceipt> {
         id: message.id.clone(),
         receipt: message.receipt,
         cancellable: message.cancellable,
+        reason: message.reason.clone(),
     })
 }
 

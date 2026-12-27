@@ -260,6 +260,27 @@ fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
     assert!(!app.input_delivery(&destination, &mine, None).unwrap());
 }
 
+/// After a restart the messages are gone here, and the router says anew what waits: what for is
+/// told by id, to the devices that hold the message and in the next snapshot, for as long as it waits.
+#[test]
+fn a_message_from_before_a_restart_says_what_it_waits_for() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let why = "Waiting: the agent's computer doesn't answer";
+    let held = |hub: &Hub| {
+        let state = hub.lock();
+        let held = state.followed(&destination.thread, "7")?;
+        Some((held.receipt, held.reason.clone()))
+    };
+    let waiting = Some(wire::Receipt::Waiting);
+    assert!(!app.input_waits(&destination, "7", why).unwrap());
+    app.input_delivery(&destination, "7", waiting).unwrap();
+    assert!(app.input_waits(&destination, "7", why).unwrap());
+    assert_eq!(held(&hub), Some((waiting, Some(why.into()))));
+    app.input_delivery(&destination, "7", None).unwrap();
+    assert_eq!(held(&hub), None);
+}
+
 /// A Stop follows what was sent before it, also what the router already holds.
 #[test]
 fn a_stop_is_queued_behind_what_waits_in_its_chat() {

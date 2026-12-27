@@ -374,6 +374,10 @@ pub enum InputBlockReason {
     Busy,
     /// The agent's terminal may show another conversation than the one listed.
     ConversationUnknown,
+    /// The disk of the agent's computer has no room to save the message.
+    DiskFull,
+    /// The agent isn't running; what waits for it goes once it runs again.
+    Ended,
 }
 
 impl InputBlockReason {
@@ -435,6 +439,10 @@ impl InputBlockReason {
             Self::ConversationUnknown => {
                 "Its terminal may show another conversation than this one; look at the terminal, or try again in a moment."
             }
+            Self::DiskFull => {
+                "The disk of the agent's computer is full, so the message could not be saved there. Free some room, then send it again."
+            }
+            Self::Ended => "The agent isn't running; the message goes once it runs again.",
             Self::Busy => {
                 "Another key sequence is being typed into the agent's pane; try again shortly."
             }

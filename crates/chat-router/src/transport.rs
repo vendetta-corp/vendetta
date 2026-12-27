@@ -370,6 +370,10 @@ pub struct HistoryCursor {
 #[derive(Clone)]
 pub struct Incoming {
     pub sequence: i64,
+    /// The message's own id, the same with every try: where the agent's worker
+    /// saves messages, it is saved under it. The device's own from the app;
+    /// from another platform the router's, made at the first try.
+    pub request: Option<String>,
     /// Exact authorized user-authored input; never an update sequence or callback prompt.
     pub message_id: Option<String>,
     pub destination: Destination,
@@ -419,9 +423,6 @@ pub struct Incoming {
     /// Text the prompt ends with, after the owner's words: the command feed's
     /// notice of what waited. Set by the app only.
     pub postscript: Option<String>,
-    /// What the worker knows its message by, the same with every try, from
-    /// its first on. The router's own.
-    pub request: Option<String>,
     /// The voice notes this input carries and replies to, once transcribed
     /// off the router thread; it then comes through again with them.
     #[cfg(feature = "testing")]
@@ -446,6 +447,7 @@ impl Incoming {
     pub fn new(destination: Destination) -> Self {
         Self {
             sequence: 0,
+            request: None,
             message_id: None,
             destination,
             history: None,
@@ -470,7 +472,6 @@ impl Incoming {
             marks: None,
             preamble: None,
             postscript: None,
-            request: None,
             heard_voice: None,
             expected_agent: None,
         }
@@ -1003,6 +1004,16 @@ pub trait Transport: Send {
     /// still keep from the agent; a delivery other than waiting ends it.
     /// True when shown.
     fn input_cancellable(&mut self, _destination: &Destination, _message_id: &str) -> Result<bool> {
+        Ok(false)
+    }
+    /// The owner's message `request` never reached its agent, and only its device still has the
+    /// words: whether that is told to send it again, under the same id.
+    fn input_lost(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _request: &str,
+    ) -> Result<bool> {
         Ok(false)
     }
     /// Which row of the message log the owner's message is, none for one it never had.
