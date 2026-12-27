@@ -424,6 +424,7 @@ impl Keeper {
         }
         // Newest first: one its process left by `/clear` or `/resume` comes after what it runs.
         let mut run = HashSet::new();
+        let mut ended = HashSet::new();
         for entry in entries {
             let runs = run.insert(entry.agent_key());
             if entry.elsewhere() || self.without.contains(&entry.provider) {
@@ -431,6 +432,10 @@ impl Keeper {
             }
             let key = (entry.provider.clone(), entry.session_id.clone());
             let known = before.get(&key).or_else(|| self.targets.get(&key));
+            let live = runs && !entry.process_exited();
+            if !live && known.is_some_and(|known| known.live) {
+                ended.insert(key.clone());
+            }
             let known = known.and_then(|target: &Target| target.path.clone());
             // Where it was found, once the one named is gone.
             let named = Some(PathBuf::from(&entry.session_file))
@@ -439,7 +444,7 @@ impl Keeper {
             let path = named.or(known);
             let target = Target {
                 path,
-                live: runs && !entry.process_exited(),
+                live,
                 process: Some((entry.pid, entry.process_start)),
                 updated_ms: entry.updated_ms,
                 project: entry.project,
@@ -452,11 +457,10 @@ impl Keeper {
             self.delete_missed()?;
         }
         self.look(|_| true);
-        // Beside a transcript other files grow, as its subagents' do.
-        let changed = self
-            .targets
-            .iter()
-            .filter(|(_, target)| whole || target.live);
+        // Beside a transcript other files grow, as its subagents' do; and what one wrote last
+        // before it ended waited for this listing.
+        let changed = (self.targets.iter())
+            .filter(|(key, target)| whole || target.live || ended.contains(*key));
         files::look(changed.filter_map(|(key, target)| self.files_of(key, target)));
         Ok(())
     }
