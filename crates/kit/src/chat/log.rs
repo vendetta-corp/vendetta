@@ -81,7 +81,11 @@ impl Chat {
         if newest <= line.read_n || line.unread == 0 {
             return None;
         }
-        (line.read_n, line.unread) = (newest, 0);
+        line.read_n = newest;
+        // The line can come before its row: that one is still to be marked, once drawn.
+        if newest >= line.newest_n {
+            line.unread = 0;
+        }
         self.changes.topics.insert(topic.to_owned());
         Some((newest, line.log_chat.clone()))
     }

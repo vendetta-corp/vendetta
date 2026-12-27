@@ -36,6 +36,23 @@ test("draws its rows, and what came live until its row takes its place", async (
   expect(shown().length).toBeGreaterThan(0);
 });
 
+test("a chat that gets its log while it is open keeps its messages until its rows are read", async () => {
+  await openApp("#/topic/t1");
+  await waitFor(() => expect(shown().length).toBeGreaterThan(0));
+  const before = shown();
+  let fewest = before.length;
+  const watch = new MutationObserver(() => void (fewest = Math.min(fewest, shown().length)));
+  watch.observe(document, { subtree: true, childList: true });
+  await mock("/delay?request=log.page&ms=300");
+  await live();
+  await waitFor(() => expect(sentFrames(["log"]).some((frame) => frame.action === "page")).toBe(true));
+  expect(shown()).toEqual(before);
+  await waitFor(() => expect(main().querySelector(`[data-message="${CHAT}.5"]`)).toBeInTheDocument());
+  watch.disconnect();
+  expect(fewest).toBeGreaterThan(0);
+  await mock("/delay?request=log.page&ms=0");
+});
+
 test("opens from this browser while the server is slow, and says what it waits for with nothing kept", async () => {
   const { store } = await openApp("#/topic/t1", { before: async () => { await live(); await mock("/delay?request=log.page&ms=600000"); } });
   await within(main()).findByText("Loading the chat");

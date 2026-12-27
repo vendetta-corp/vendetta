@@ -178,10 +178,21 @@ fn reading_moves_the_rows_mark_of_the_chat_it_has_now() {
         &json!([row(2, "z", "Before"), row(3, "a/0", "One")]),
     );
     chat.draw_logged("t1", &mut book, 2);
+    // The line says seven, of which three are here: the rest is marked once drawn.
     assert_eq!(chat.mark_rows_read(TOPIC, false), Some((3, "c".into())));
+    assert_eq!(chat.unread(TOPIC), 2);
+    assert_eq!(chat.mark_rows_read(TOPIC, false), None);
+    let mut later = LogBook::default();
+    read(
+        &mut later,
+        &json!([row(3, "a/0", "One"), row(7, "a/1", "Two")]),
+    );
+    chat.draw_logged("t1", &mut later, 3);
+    assert_eq!(chat.mark_rows_read(TOPIC, false), Some((7, "c".into())));
     assert_eq!(chat.unread(TOPIC), 0);
     assert_eq!(chat.mark_rows_read(TOPIC, false), None);
     // From the list, with what is not drawn here.
+    chat.draw_logged("t1", &mut book, 4);
     chat.apply(&event(2, "chat_line", line(1, 3)));
     assert_eq!(chat.mark_rows_read(TOPIC, false), None);
     assert_eq!(chat.mark_rows_read(TOPIC, true), Some((7, "c".into())));

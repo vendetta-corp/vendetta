@@ -1,6 +1,6 @@
 // A live chat drawn from the message log (docs/app-protocol.md, "A live chat from the log"): follows its rows while it is
 // shown, and draws them with what came live, again as either changes.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { LogSays, LogStand } from "../../kit/log";
 import { formatMoment } from "../../kit/time";
 import { store, useApp } from "../../model/store";
@@ -15,7 +15,7 @@ export interface Logged {
   again(): void;
 }
 
-/** None for a chat drawn from its messages. */
+/** None for a chat drawn from its messages: one with no `log`, or one that shows them as it gets it, until its rows are read. */
 export function useLogged(topic?: string): Logged | undefined {
   const isLogged = useApp((s) => !!s.logOf(topic));
   const worker = useApp((s) => s.logOf(topic)?.worker ?? "");
@@ -36,8 +36,12 @@ export function useLogged(topic?: string): Logged | undefined {
     const timer = setTimeout(() => setDue((n) => n + 1), drawn.againMs);
     return () => clearTimeout(timer);
   }, [drawn]);
-  if (!isLogged) return undefined;
   const stand = view?.stand;
+  const hasMessages = useApp((s) => !!topic && !!s.state.messages[topic]?.length);
+  const fromMessages = useRef<string>(undefined);
+  if (!isLogged) fromMessages.current = hasMessages ? topic : undefined;
+  else if (fromMessages.current !== topic || stand?.read) fromMessages.current = undefined;
+  if (!isLogged || fromMessages.current) return undefined;
   return {
     stand,
     drawn,
