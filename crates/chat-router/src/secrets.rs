@@ -5,6 +5,10 @@
 //!   chat or the root chat, on each platform whose `secret_approvals` is on;
 //!   the apps' policy turns Telegram or Discord off at the worker, which then
 //!   refuses their reads.
+//! - One a worker raised itself goes to the root chat, and stands for every
+//!   worker that waits for the very same. Workers that come and go meanwhile
+//!   change that card in place, its buttons anew: a press decides for the
+//!   workers it named and no other.
 //! - A press decides once through `secret_decide`, the card forgotten before
 //!   the answer goes out; a save's press carries the vault the presser saw.
 //! - A request that ends anywhere settles its card, which drops the command.
@@ -72,11 +76,42 @@ impl Secrets {
 #[serde(deny_unknown_fields)]
 pub(super) struct SecretMenu {
     request: String,
+    /// The other workers' requests it stands for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    also: Vec<String>,
     destination: Destination,
     message: String,
     /// Binds the buttons to this card.
     token: String,
     expires_ms: u64,
+}
+
+impl SecretMenu {
+    fn ids(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.request).chain(&self.also)
+    }
+
+    /// Whether it shows `request`, or some of what that stands for.
+    fn shows(&self, request: &SecretRequest) -> bool {
+        ids(request).any(|id| self.ids().any(|own| own == id))
+    }
+}
+
+/// `request`'s id, and those of the others its card stands for.
+fn ids(request: &SecretRequest) -> impl Iterator<Item = &String> {
+    std::iter::once(&request.id).chain(also(request).iter().map(|other| &other.request))
+}
+
+fn also(request: &SecretRequest) -> &[contract::AlsoOn] {
+    match &request.requester {
+        Actor::Worker { also, .. } => also,
+        _ => &[],
+    }
+}
+
+fn token() -> Result<String> {
+    let bytes = crate::random_bytes::<16>()?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 enum Read {
@@ -154,11 +189,20 @@ impl Router {
         let mut grants = None;
         // Another worker's request, while that worker does not answer: open still,
         // as far as is known, until its time is up.
+        let mut shown = HashSet::new();
         for card in self.state.secret_cards.clone() {
-            if answer.silent(&card.request).is_some() && card.expires_ms > now {
+            // One card each, though several were of other requests before.
+            let request = requests
+                .iter()
+                .find(|request| card.shows(request))
+                .filter(|request| shown.insert(&request.id));
+            if request.is_none()
+                && card.ids().any(|id| answer.silent(id).is_some())
+                && card.expires_ms > now
+            {
                 continue;
             }
-            if requests.iter().any(|request| request.id == card.request) {
+            if let Some(request) = request {
                 // A card the transport lost, as the app's after a restart, comes again.
                 if self
                     .transport
@@ -168,6 +212,12 @@ impl Router {
                     self.state
                         .secret_cards
                         .retain(|kept| kept.token != card.token);
+                    // The devices that hold the lost one are told that it ended.
+                    if let Some(transport) = self.effect_or_skip() {
+                        let _ = transport.clear_keyboard(&card.destination, &card.message);
+                    }
+                } else if !ids(request).eq(card.ids()) {
+                    self.restate_secret(&card, request);
                 }
                 continue;
             }
@@ -188,7 +238,7 @@ impl Router {
                 .state
                 .secret_cards
                 .iter()
-                .any(|card| card.request == request.id)
+                .any(|card| card.shows(request))
             {
                 continue;
             }
@@ -233,20 +283,47 @@ impl Router {
         })
     }
 
-    fn show_secret(&mut self, request: &SecretRequest) -> Result<()> {
-        let Actor::Agent(agent) = &request.requester else {
-            return Ok(());
+    /// The card in place, its workers and its buttons as `request` says now.
+    fn restate_secret(&mut self, card: &SecretMenu, request: &SecretRequest) {
+        let Ok(token) = token() else {
+            return;
         };
-        let destination = self
-            .state
-            .topics
-            .iter()
-            .rev()
-            .find(|topic| {
+        let part = self
+            .secret_parts(request, &token, None)
+            .ok()
+            .filter(|parts| parts.len() == 1)
+            .and_then(|mut parts| parts.pop());
+        let edited = part.is_some_and(|part| {
+            self.effect_or_skip().is_some_and(|transport| {
+                transport
+                    .edit(&card.destination, &card.message, &part)
+                    .is_ok()
+            })
+        });
+        if !edited {
+            self.secrets.due = true;
+            self.secrets.retry_at = Some(Instant::now() + retry());
+            return;
+        }
+        let mut cards = self.state.secret_cards.iter_mut();
+        if let Some(kept) = cards.find(|kept| kept.token == card.token) {
+            kept.token = token;
+            kept.request.clone_from(&request.id);
+            kept.also = ids(request).skip(1).cloned().collect();
+        }
+    }
+
+    fn show_secret(&mut self, request: &SecretRequest) -> Result<()> {
+        let topic = match &request.requester {
+            Actor::Agent(agent) => self.state.topics.iter().rev().find(|topic| {
                 topic.conversation_key == agent.conversation_key
                     && !topic.deleted
                     && !topic.superseded
-            })
+            }),
+            Actor::Worker { .. } => None,
+            _ => return Ok(()),
+        };
+        let destination = topic
             .and_then(|topic| topic.destination.clone())
             .or_else(|| self.transport.root_chat());
         let Some(destination) = destination else {
@@ -256,10 +333,7 @@ impl Router {
             !self.notice_pending(&destination),
             "An earlier notice for this destination has an uncertain outcome"
         );
-        let token: String = crate::random_bytes::<16>()?
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let token = token()?;
         let parts = self.secret_parts(request, &token, None)?;
         let count = parts.len();
         // Only the owner answers it: it sounds even in a muted chat.
@@ -281,6 +355,7 @@ impl Router {
                     ensure!(bounded(&message, 256), "Invalid secret card receipt");
                     self.state.secret_cards.push(SecretMenu {
                         request: request.id.clone(),
+                        also: ids(request).skip(1).cloned().collect(),
                         destination: destination.clone(),
                         message,
                         token: token.clone(),
@@ -313,7 +388,7 @@ impl Router {
         let minutes = contract::DEFAULT_PROJECT_MINUTES;
         let text = card_text(request, decision, now_ms());
         let card = wire_card(request, token, minutes, decision.cloned())
-            .context("A secret request names no agent")?;
+            .context("A secret request names nobody")?;
         let mut parts = self.transport.render_styled(&text)?;
         let last = parts.last_mut().context("Secret card has no text")?;
         if decision.is_none() {
@@ -337,17 +412,16 @@ impl Router {
             .secret_cards
             .retain(|kept| kept.token != card.token);
         let _ = self.save();
-        if self
+        // One the transport lost, as in a restart, only loses its buttons on the devices.
+        let lost = self
             .transport
             .shows_message(&card.destination, &card.message)
-            == Some(false)
-        {
-            return;
-        }
+            == Some(false);
         let edited = self
             .secrets
             .open
             .get(&card.request)
+            .filter(|_| !lost)
             .and_then(|request| {
                 self.secret_parts(request, &card.token, Some(&decision))
                     .ok()
@@ -400,10 +474,19 @@ impl Router {
             self.callback_refusal(update, GONE);
             return Ok(());
         };
-        let request = match self.read_secret_requests(Some(&card.request)) {
+        // One for several workers is asked of each.
+        let only = card.also.is_empty().then_some(&*card.request);
+        let request = match self.read_secret_requests(only) {
             Read::Requests(answer) => {
-                let silent = answer.silent(&card.request).is_some();
-                let open = answer.requests.into_iter().find(|r| r.id == card.request);
+                let silent = card.ids().any(|id| answer.silent(id).is_some());
+                let open = (answer.requests.iter())
+                    .find(|request| card.shows(request))
+                    .map(|request| only_shown(request.clone(), &card))
+                    .map(|request| {
+                        let kept = self.secrets.open.get(&card.request);
+                        let absent = absent(&card, &request, kept, &answer);
+                        (request, absent)
+                    });
                 if open.is_none() && card.expires_ms > now_ms() && silent {
                     self.callback_refusal(update, AWAY);
                     return Ok(());
@@ -419,7 +502,7 @@ impl Router {
                 return Ok(());
             }
         };
-        let Some(request) = request else {
+        let Some((request, absent)) = request else {
             let decision = self.ended(&card, now_ms(), &mut None);
             self.settle_secret(&card, decision);
             self.callback_refusal(update, GONE);
@@ -427,7 +510,7 @@ impl Router {
         };
         self.secrets
             .open
-            .insert(request.id.clone(), request.clone());
+            .insert(card.request.clone(), request.clone());
         let allow = action != "deny";
         let scope = if allow {
             match scope_named(action).filter(|scope| request.scopes.contains(scope)) {
@@ -488,6 +571,7 @@ impl Router {
             minutes: (scope == Some(Scope::Project)).then_some(minutes),
             vault: picked.as_ref().map(|vault| vault.id.clone()),
             value,
+            also: ids(&request).skip(1).cloned().collect(),
         };
         self.active()?;
         let answer = self
@@ -524,7 +608,21 @@ impl Router {
         let mut said = StyledText::default();
         outcome(&decision, request.access, is_command(&request), &mut said);
         match answer {
-            Ok(_) => self.callback_notice(update, &said.text),
+            Ok(answer) => {
+                let answer: contract::DecideAnswer =
+                    serde_json::from_value(answer).unwrap_or_default();
+                let mut missed = missed(&request, &answer.missed);
+                missed.extend(absent);
+                if !missed.is_empty() {
+                    // Open there still: it gets a card of its own.
+                    self.secrets.due = true;
+                    said.push(&format!(
+                        " Not on {}, which gets its own card while it waits there.",
+                        missed.join(", ")
+                    ));
+                }
+                self.callback_notice(update, &said.text)
+            }
             Err(_) if expired => {
                 self.callback_refusal(update, "This request expired. Nothing was decided.")
             }
@@ -539,6 +637,65 @@ impl Router {
         }
         Ok(())
     }
+}
+
+/// `request` for the workers `card` named alone: one that came since the owner
+/// read it is not decided by their press.
+fn only_shown(mut request: SecretRequest, card: &SecretMenu) -> SecretRequest {
+    let named = |id: &String| card.ids().any(|own| own == id);
+    let first = named(&request.id);
+    if let Actor::Worker { name, also } = &mut request.requester {
+        also.retain(|other| named(&other.request));
+        if !first && !also.is_empty() {
+            let other = also.remove(0);
+            request.id = other.request;
+            *name = Some(other.name);
+        }
+    }
+    request
+}
+
+/// Each worker `request` stands for: its own request there, and its name.
+fn workers(request: &SecretRequest) -> impl Iterator<Item = (&String, String)> {
+    let first = computers(request).into_iter().next();
+    let first = first.unwrap_or_else(|| "this computer".into());
+    let others = also(request).iter();
+    std::iter::once((&request.id, first))
+        .chain(others.map(|other| (&other.request, shown(&other.name, MAX_NAME))))
+}
+
+/// The names of the workers a decision for several did not reach.
+fn missed(request: &SecretRequest, missed: &[contract::Missed]) -> Vec<String> {
+    workers(request)
+        .filter(|(id, _)| missed.iter().any(|missed| missed.request == **id))
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// The names of the workers `card` named that `request`, as read at the press, lacks:
+/// from the request as the card showed it, `kept`, else as the read names a silent one.
+fn absent(
+    card: &SecretMenu,
+    request: &SecretRequest,
+    kept: Option<&SecretRequest>,
+    answer: &contract::RequestsAnswer,
+) -> Vec<String> {
+    card.ids()
+        .filter(|id| ids(request).all(|read| read != *id))
+        .map(|id| {
+            let named = kept.and_then(|kept| workers(kept).find(|(own, _)| *own == id));
+            let silent = || Some(shown(&answer.silent(id)?.name, MAX_NAME));
+            (named.map(|(_, name)| name))
+                .or_else(silent)
+                .unwrap_or_else(|| "a computer that no longer answers".into())
+        })
+        .collect()
+}
+
+/// The workers that raised `request` themselves, by name; none that has no name.
+fn computers(request: &SecretRequest) -> Vec<String> {
+    let names = request.requester.computers();
+    names.iter().map(|name| shown(name, MAX_NAME)).collect()
 }
 
 const AWAY: &str =
@@ -685,10 +842,13 @@ fn card_text(
     now: u64,
 ) -> StyledText {
     let mut text = StyledText::default();
-    if let Actor::Agent(agent) = &request.requester {
-        who(agent, &mut text);
-    } else {
-        text.push("An agent");
+    let raised = matches!(request.requester, Actor::Worker { .. });
+    match &request.requester {
+        Actor::Agent(agent) => who(agent, &mut text),
+        Actor::Worker { .. } => {
+            text.push(&vendetta_kit::secret_card::computers(&computers(request)));
+        }
+        _ => text.push("An agent"),
     }
     let parts = |text: &mut StyledText, parts: &[(&str, &str)]| {
         for (index, (label, value)) in parts.iter().enumerate() {
@@ -709,7 +869,9 @@ fn card_text(
             }
         }
         (_, Some(confirm), _) => {
-            text.push(" asks you to confirm ");
+            let several = raised && !also(request).is_empty();
+            text.push(if several { " ask" } else { " asks" });
+            text.push(" you to confirm ");
             text.push(&shown(&confirm.title, MAX_NAME));
             for change in &confirm.changes {
                 text.push("\n");
@@ -768,6 +930,9 @@ fn card_text(
     text.push("\n");
     match decision {
         Some(decision) => outcome(decision, request.access, is_command(request), &mut text),
+        None if request.expires_ms >= contract::UNTIL_DECIDED_MS => {
+            text.push("It waits until you decide.");
+        }
         None => {
             let left = request
                 .expires_ms
@@ -823,10 +988,23 @@ fn wire_card(
     minutes: u32,
     decision: Option<wire::SecretDecision>,
 ) -> Option<wire::SecretCard> {
-    let Actor::Agent(agent) = &request.requester else {
-        return None;
-    };
     let name = |value: &Option<String>| value.as_deref().map(|value| shown(value, MAX_NAME));
+    let requester = match &request.requester {
+        Actor::Agent(agent) => wire::SecretRequester {
+            name: name(&agent.title).unwrap_or_default(),
+            provider: name(&agent.provider),
+            project: name(&agent.project),
+            sandbox: name(&agent.sandbox),
+            worker: name(&agent.worker),
+            person: name(&agent.person),
+            computers: None,
+        },
+        Actor::Worker { .. } => wire::SecretRequester {
+            computers: Some(computers(request)),
+            ..Default::default()
+        },
+        _ => return None,
+    };
     Some(wire::SecretCard {
         request: request.id.clone(),
         access: match request.access {
@@ -835,14 +1013,7 @@ fn wire_card(
             Access::Ask => wire::SecretAccess::Ask,
             Access::Confirm => wire::SecretAccess::Confirm,
         },
-        requester: wire::SecretRequester {
-            name: name(&agent.title).unwrap_or_default(),
-            provider: name(&agent.provider),
-            project: name(&agent.project),
-            sandbox: name(&agent.sandbox),
-            worker: name(&agent.worker),
-            person: name(&agent.person),
-        },
+        requester,
         items: request
             .items
             .iter()
@@ -899,7 +1070,8 @@ fn wire_card(
             .filter(|_| decision.is_none())
             .map(|command| shown(command, MAX_WORDS))
             .filter(|command| !command.is_empty()),
-        expires_ms: i64::try_from(request.expires_ms).unwrap_or(i64::MAX),
+        expires_ms: (request.expires_ms < contract::UNTIL_DECIDED_MS)
+            .then(|| i64::try_from(request.expires_ms).unwrap_or(i64::MAX)),
         choices: request
             .scopes
             .iter()
