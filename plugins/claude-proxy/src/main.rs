@@ -8,8 +8,8 @@
 use vendetta_claude_proxy::{
     agy, codex, forward,
     listen::{
-        Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, listen_existing, quiet_error,
-        remove_stale, stop_listener, stop_listener_handover,
+        Handler, Inode, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, listen_existing,
+        quiet_error, remove_stale, stop_listener, stop_listener_handover,
     },
     login_proxy, token,
 };
@@ -212,13 +212,14 @@ impl Target {
     }
 }
 
-type Adopted = BTreeMap<(String, String), (PathBuf, UnixListener)>;
+type Adopted = BTreeMap<(String, String), PausedSocket>;
 
 #[derive(Serialize, Deserialize)]
 struct HandoverSocket {
     target: String,
     socket: String,
     path: PathBuf,
+    inode: Inode,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -274,12 +275,12 @@ fn listen_socket(
     handler: Handler,
 ) -> Result<Listener> {
     let expected = target.dir.join(socket);
-    if let Some((path, unix)) = adopted.remove(&(target.id.clone(), socket.to_owned())) {
-        if path == expected {
-            return listen_existing(unix, &target.spot(), socket, slots, busy, handler);
+    if let Some(item) = adopted.remove(&(target.id.clone(), socket.to_owned())) {
+        if item.path == expected {
+            let bound = (item.unix, item.inode);
+            return listen_existing(bound, &target.spot(), socket, slots, busy, handler);
         }
-        drop(unix);
-        let _ = std::fs::remove_file(&path);
+        item.close();
     }
     listen(&target.spot(), socket, slots, busy, handler)
 }
@@ -443,10 +444,16 @@ fn load_handover() -> (Adopted, BTreeMap<String, u64>) {
         return (adopted, BTreeMap::new());
     };
     for (entry, fd) in parsed.sockets.into_iter().zip(fds) {
-        adopted.insert(
-            (entry.target, entry.socket),
-            (entry.path, UnixListener::from(fd)),
-        );
+        let item = PausedSocket {
+            target: entry.target,
+            socket: entry.socket,
+            path: entry.path,
+            inode: entry.inode,
+            unix: UnixListener::from(fd),
+        };
+        if item.stands() {
+            adopted.insert((item.target.clone(), item.socket.clone()), item);
+        }
     }
     (adopted, parsed.last_used)
 }
@@ -457,12 +464,24 @@ fn wait_drain(slots: &Slots, deadline: Instant) {
     }
 }
 
+/// A socket accepted on by nobody now: between two proxies, or two waits of one.
 struct PausedSocket {
     target: String,
     socket: String,
     path: PathBuf,
-    inode: Option<(u64, u64)>,
+    inode: Inode,
     unix: UnixListener,
+}
+
+impl PausedSocket {
+    /// Whether its path still leads to it.
+    fn stands(&self) -> bool {
+        self.inode.is_some() && handover::socket_inode(&self.path) == self.inode
+    }
+
+    fn close(self) {
+        handover::remove_socket_if_inode(&self.path, self.inode);
+    }
 }
 
 /// Stops accepting on every target's sockets and keeps them for a successor,
@@ -495,7 +514,7 @@ fn pause_targets(
                 continue;
             };
             let path = listener.path.clone();
-            let inode = handover::socket_inode(&path);
+            let inode = listener.inode;
             let (unix, _, _) = stop_listener_handover(listener);
             if let Some(unix) = unix {
                 paused.push(PausedSocket {
@@ -514,8 +533,7 @@ fn pause_targets(
 
 fn finish_drain(paused: Vec<PausedSocket>, slots: &Slots, acked: bool) {
     for item in paused {
-        drop(item.unix);
-        handover::remove_socket_if_inode(&item.path, item.inode);
+        item.close();
     }
     if slots.held().0 > 0 {
         if !acked {
@@ -540,6 +558,7 @@ fn build_handover_payload(
             target: item.target.clone(),
             socket: item.socket.clone(),
             path: item.path.clone(),
+            inode: item.inode,
         });
         raw_fds.push(item.unix.as_raw_fd());
     }
@@ -584,8 +603,8 @@ fn drain_and_handover(
         }
         let mut resume_adopted = Adopted::new();
         for item in std::mem::take(&mut paused) {
-            if item.inode.is_some() && handover::socket_inode(&item.path) == item.inode {
-                resume_adopted.insert((item.target, item.socket), (item.path, item.unix));
+            if item.stands() {
+                resume_adopted.insert((item.target.clone(), item.socket.clone()), item);
             }
         }
         if resume_adopted.is_empty() {
@@ -642,8 +661,7 @@ fn drain_and_handover(
     handover::remove_socket_if_inode(&path, handover_inode);
     if !handed_over {
         for item in paused {
-            drop(item.unix);
-            handover::remove_socket_if_inode(&item.path, item.inode);
+            item.close();
         }
     }
     let deadline = Instant::now() + vendetta_claude_proxy::timer("PROXY_DRAIN", DRAIN);
@@ -995,9 +1013,8 @@ fn run() -> Result<()> {
                     }
                 }
             }
-            for (_, (path, unix)) in std::mem::take(&mut adopted) {
-                drop(unix);
-                let _ = std::fs::remove_file(&path);
+            for item in std::mem::take(&mut adopted).into_values() {
+                item.close();
             }
         }
         // The login synced through the coordinator, when the owner synced it (#39).
@@ -1289,6 +1306,37 @@ mod tests {
             }),
             draining: Arc::new(AtomicBool::new(true)),
         })
+    }
+
+    /// The worker binds `claude.sock` itself once the target's login is the
+    /// coordinator's, maybe before this proxy, restarting, lets go of it.
+    #[test]
+    fn a_socket_the_worker_bound_stays_when_this_proxy_restarts() {
+        let directory = tempfile::tempdir().unwrap();
+        let shared = test_shared();
+        let target = Target {
+            id: "host".into(),
+            kind: "host".into(),
+            instance: None,
+            sandbox: None,
+            dir: directory.path().join("host"),
+            inside: "/run/vendetta-claude".into(),
+            claude: true,
+            codex: false,
+            agy: false,
+            reserve: false,
+        };
+        let live = start(target.clone(), &shared, 0, &mut Adopted::new());
+        let _workers = bind(&target.spot(), SOCKET).unwrap();
+        let targets = BTreeMap::from([(target.id.clone(), live)]);
+        let (_, paused) = pause_targets(targets, &mut BTreeMap::new(), &shared.draining);
+        assert_eq!(paused.len(), 1);
+        assert!(
+            !paused[0].stands(),
+            "nor does the next proxy take it for its own"
+        );
+        finish_drain(paused, &shared.slots, true);
+        UnixStream::connect(target.dir.join(SOCKET)).unwrap();
     }
 
     #[test]
