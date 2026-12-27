@@ -1875,10 +1875,13 @@ fn a_client_stopped_or_trickling_inside_a_frame_loses_its_connection_and_thread(
         })
     };
     let started = std::time::Instant::now();
-    for mut stream in [&half, &trickle] {
+    // Both before either is read: macOS refuses it once the other end closed.
+    for stream in [&half, &trickle] {
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
+    }
+    for mut stream in [&half, &trickle] {
         assert_eq!(stream.read(&mut [0; 64]).unwrap_or(0), 0);
     }
     assert!(
