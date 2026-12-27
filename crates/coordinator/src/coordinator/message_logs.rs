@@ -411,10 +411,13 @@ fn ask(link: &Arc<Link>, deletion: &Deletion) -> Result<Result<Value>> {
         // The owner asked, as only they can.
         let error = match link.lease_for_caller(true) {
             Ok(mut lease) => {
-                // Not when: their clocks may differ.
-                let ago = now_ms().saturating_sub(deletion.at_ms);
+                // Its clock may differ, and so may this one from what it was then.
+                let behind = vendetta_protocol::deadline("DELETION_CLOCK_BEHIND", Duration::ZERO);
+                let now = now_ms() - behind.as_millis() as i64;
+                let ago = now.saturating_sub(deletion.at_ms);
                 let asked = json!({
                     "agent": deletion.agent, "exited": deletion.exited, "asked_ms_ago": ago,
+                    "asked_at_ms": deletion.at_ms,
                 });
                 let timeout = vendetta_protocol::deadline("DELETION", DELETE);
                 match lease.call("delete_agent", asked, timeout) {

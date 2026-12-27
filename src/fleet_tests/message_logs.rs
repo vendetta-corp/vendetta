@@ -373,6 +373,49 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
     );
 }
 
+/// The coordinator restarted without the right time: a chat used after the Delete stays all the same.
+#[test]
+fn a_used_chat_stays_though_the_coordinator_s_clock_is_behind() {
+    let coordinator = Coordinator::start("");
+    let copies = Copies(&coordinator);
+    let a = Worker::start("a", "");
+    // A's link is not cut with B's.
+    let code = coordinator.invite("a");
+    a.0.enroll(&coordinator.direct, &code, Some("a"), &[])
+        .unwrap();
+    a.0.linked_to(&coordinator.world, "a");
+    let b = Worker::start("b", "");
+    let id = b.join(&coordinator, "b");
+    let (one, conversation) = agent(&b, "one", "before-the-delete");
+    copies.same(&b, &id, &["before-the-delete"]);
+    coordinator.cut();
+    wait(
+        || "B is off".into(),
+        || {
+            let workers = coordinator.world.workers().unwrap();
+            let b = workers.iter().find(|worker| worker.name == "b")?;
+            (b.state != vendetta_protocol::rpc::coordinator::WorkerState::Linked).then_some(())
+        },
+    );
+    let there = vendetta_protocol::worker_key(&id, &conversation).unwrap();
+    let deleted = a.owner("delete_agent", json!({ "agent": there }));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    b.0.reply(&one, "after-the-delete");
+    let instance = &coordinator.world.instance;
+    instance.set_var("VENDETTA_TEST_DELETION_CLOCK_BEHIND_MS", "3600000");
+    coordinator.restore();
+    copies.same(&b, &id, &["before-the-delete", "after-the-delete"]);
+    wait(
+        || "the owner is told".into(),
+        || {
+            let alerts = b.call("alerts", json!({})).to_string();
+            alerts
+                .contains("Not deleted: it was used after that;")
+                .then_some(())
+        },
+    );
+}
+
 /// A worker that does not answer is asked again on the same link, and one that can't delete a chat
 /// keeps it: the owner is told, and nothing waits.
 #[test]
@@ -395,7 +438,11 @@ fn a_deletion_that_fails_there_waits_for_no_other_link() {
         let (asked, alerts) = (asked.clone(), alerts.clone());
         Arc::new(move |method, params| match method {
             "delete_agent" if asked.fetch_add(1, Ordering::SeqCst) == 0 => {
-                std::thread::sleep(Duration::from_millis(1500));
+                // Until it was asked again.
+                wait(
+                    || "the second call".into(),
+                    || (asked.load(Ordering::SeqCst) > 1).then_some(()),
+                );
                 Ok(json!({}))
             }
             "delete_agent" => bail!("no-words-of-this-error"),
