@@ -209,6 +209,14 @@ pub(super) fn words_part(provider: &Kit, value: &Value) -> u32 {
     before as u32
 }
 
+/// The part of its record the prompt `text` is, that history shows of it: after the forms before it.
+pub(super) fn prompt_part(provider: &Kit, value: &Value, text: &str) -> u32 {
+    let forms = provider.other_forms(value).into_iter();
+    let is = |form: OtherForm| matches!(form, OtherForm::Prompt { text: said, .. } if said == text);
+    let before = forms.map(is).position(|is| is).unwrap_or(0);
+    words_part(provider, value) + before as u32
+}
+
 /// Names what a record said by the record's own id, tool calls by theirs, so that reading it again
 /// names it the same.
 fn add(

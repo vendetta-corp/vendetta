@@ -136,6 +136,7 @@ fn a_snapshot_leaves_out_history_the_device_already_holds() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let entry = |owner: bool, text: &str, key: u64| crate::HistoryEntry {
+        source: None,
         owner,
         text: text.into(),
         ts_ms: 1_700_000_000_000 + key as i64,
@@ -198,6 +199,7 @@ fn a_page_tells_apart_the_same_words_the_device_shows_live() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let entry = |text: &str, key: u64| crate::HistoryEntry {
+        source: None,
         owner: true,
         text: text.into(),
         ts_ms: 1_700_000_000_000 + key as i64 * 1000,
@@ -241,6 +243,7 @@ fn a_page_tells_apart_the_same_words_the_device_shows_live() {
 #[test]
 fn a_prompt_taken_for_the_one_before_gives_it_back() {
     let entry = |text: &str, ts_ms: i64, key: u64| crate::HistoryEntry {
+        source: None,
         owner: true,
         text: text.into(),
         ts_ms,
@@ -322,6 +325,7 @@ fn the_same_words_said_again_after_a_restart_reach_a_device_that_shows_the_first
             hub.lock().push_message(message);
         };
         let entry = |ts_ms: i64, key: u64| crate::HistoryEntry {
+            source: None,
             owner: from == Sender::Owner,
             text: "continue".into(),
             ts_ms,
@@ -369,6 +373,7 @@ fn an_entry_a_device_took_for_the_owners_message_shows_again() {
         let chat = destination.thread.clone().unwrap();
         let now = crate::app_devices::now_ms();
         let entry = |ts_ms: i64, key: u64| crate::HistoryEntry {
+            source: None,
             owner: true,
             text: "continue".into(),
             ts_ms,
@@ -873,6 +878,7 @@ fn snapshot_keeps_newest_live_messages_after_late_history_backfill() {
     app.send(&destination, rendered.last().unwrap()).unwrap();
     let entries: Vec<crate::HistoryEntry> = (1..=25)
         .map(|key| crate::HistoryEntry {
+            source: None,
             owner: key % 2 == 1,
             text: format!("History {key}"),
             ts_ms: 1_700_000_000_000 + key as i64,
@@ -913,6 +919,7 @@ fn turns_that_ended_at_once_leave_no_hole_in_an_app_that_connects_again() {
     }
     let now = crate::app_devices::now_ms();
     let entry = |at: u64| crate::HistoryEntry {
+        source: None,
         owner: at.is_multiple_of(2),
         text: format!("Message {at}"),
         ts_ms: now - 60_000 + at as i64,
@@ -1045,6 +1052,7 @@ fn an_app_that_holds_a_chat_live_asks_for_nothing() {
     };
     let start = crate::app_devices::now_ms() - 600_000;
     let entry = |at: u64| crate::HistoryEntry {
+        source: None,
         owner: at.is_multiple_of(2),
         text: format!("Message {at}"),
         ts_ms: start + at as i64 * 1000,

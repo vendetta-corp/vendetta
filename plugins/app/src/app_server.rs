@@ -114,6 +114,8 @@ pub(crate) struct Options {
     pub watch_worker: bool,
     /// The coordinator's own app (`coordinator::own_app`).
     pub coordinator: bool,
+    /// `[plugins.app] chats_from_log`.
+    pub chats_from_log: bool,
 }
 
 /// The endpoint's state, once it runs, for the service's owner methods.
@@ -367,6 +369,9 @@ pub(crate) fn start(
         people::watch(shared.clone())?;
         ui::watch(shared.clone())?;
         watch_harnesses(shared.clone())?;
+        if options.chats_from_log {
+            live_log::watch(shared.clone())?;
+        }
     }
     #[cfg(not(test))]
     coordinator::watch_coordinator(shared.clone())?;
@@ -399,6 +404,7 @@ pub(crate) mod coordinator;
 mod fleet_pages;
 mod handle;
 mod harnesses;
+mod live_log;
 mod log;
 mod notes;
 mod page_state;

@@ -15,6 +15,7 @@ use super::known::Known;
 use super::state::{older_limit, older_result, order_key};
 use super::*;
 use vendetta_app_wire::copies::{Copies, EARLY_MS, Shown, pair};
+use vendetta_protocol::rpc::conversation::GivenRow;
 use vendetta_protocol::services::AppHistory;
 
 /// How recently a chat was active for its history to be read before an app opens it.
@@ -43,6 +44,8 @@ pub(crate) struct Histories {
     /// Chats nobody opened that did nothing lately: read, and only their newest message kept
     /// here and sent. One that is opened is read again whole.
     tails: HashSet<String>,
+    /// The owner's messages whose row of the message log their entry named: another entry, another row.
+    rows_by_entry: HashSet<String>,
     /// Pages of earlier messages apps wait for.
     pub(super) pages: Vec<Page>,
     /// The chats whose Retry the router has not taken yet.
@@ -210,6 +213,7 @@ impl State {
 
     /// A chat lets go of its oldest message.
     pub(super) fn let_go(&mut self, message: &wire::Message) {
+        self.histories.rows_by_entry.remove(&message.id);
         self.copies.remove(&message.id);
         self.went_again.retain(|_, last| *last != message.id);
         if let Some(topic) = &message.topic
@@ -223,6 +227,7 @@ impl State {
     pub(crate) fn drop_messages(&mut self, topic: &str) {
         let gone = self.messages.remove(&Some(topic.to_owned()));
         for message in gone.into_iter().flatten() {
+            self.histories.rows_by_entry.remove(&message.id);
             self.copies.remove(&message.id);
             self.went_again.retain(|_, last| *last != message.id);
         }
@@ -629,6 +634,47 @@ impl State {
             .collect()
     }
 
+    /// The owner's messages of a chat name the rows of the entries they stand for, `rows`: what is
+    /// sent where no bridge tells the log of it has no other name for its row. Those named so now.
+    pub(super) fn name_rows_of_entries(
+        &mut self,
+        topic: &Option<String>,
+        rows: &HashMap<String, GivenRow>,
+    ) -> Vec<String> {
+        let messages = self.messages.get(topic).into_iter().flatten();
+        let own = messages.filter(|m| m.from == Sender::Owner && !m.history);
+        let named: Vec<(String, GivenRow)> = own
+            .filter_map(|message| {
+                let mut entries = self.copies.get(&message.id)?.ids();
+                let row = entries.find_map(|entry| rows.get(entry))?;
+                may_be(message, row).then(|| (message.id.clone(), row.clone()))
+            })
+            .collect();
+        let named = named.into_iter();
+        named
+            .filter(|(id, row)| self.name_row_of_entry(topic, id, row))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// The same of one message; a name its send got stays. Whether it has another now.
+    pub(super) fn name_row_of_entry(
+        &mut self,
+        topic: &Option<String>,
+        id: &str,
+        row: &GivenRow,
+    ) -> bool {
+        let by_entry = self.histories.rows_by_entry.contains(id);
+        let named = self.message_mut(topic, id).is_some_and(|message| {
+            (message.sources.is_empty() || by_entry) && !message.sources.contains(&row.source)
+        });
+        if named {
+            self.histories.rows_by_entry.insert(id.to_owned());
+            self.input_row(topic, id, Some(row));
+        }
+        named
+    }
+
     /// An agent's live message takes the place of the transcript entries it stands for. The
     /// owner's never does: it is here before its agent records it.
     pub(super) fn stand_for(&mut self, topic: &Option<String>, id: &str) {
@@ -809,6 +855,12 @@ pub(super) fn note_copies(frame: &mut Value, copies: BTreeMap<String, String>) {
     if !copies.is_empty() {
         frame["copies"] = json!(copies);
     }
+}
+
+/// Whether the owner's `message` may be what became `row`: not while it waits and the row was there
+/// before it, as the same words typed in the terminal.
+pub(super) fn may_be(message: &wire::Message, row: &GivenRow) -> bool {
+    message.receipt != Some(wire::Receipt::Waiting) || row.ts_ms >= message.ts
 }
 
 /// Whether a message may be in its agent's transcript: not one of the owner's that was

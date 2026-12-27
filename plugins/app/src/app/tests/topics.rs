@@ -921,6 +921,7 @@ fn startup_keeps_fleet_key_for_known_and_skips_unchanged_topic_reannouncement() 
     app.show_history(
         &destination,
         &[crate::HistoryEntry {
+            source: None,
             owner: false,
             text: "Earlier".into(),
             ts_ms: 1_700_000_000_001,

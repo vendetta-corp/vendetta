@@ -1405,6 +1405,48 @@ fn the_same_words_again_are_not_the_one_s_who_sent_them_before() {
     assert_eq!(keep(&messages), names);
 }
 
+/// What the log itself made a row of names nobody else, also noted long after: it may wait for hours.
+#[test]
+fn a_message_the_log_has_for_somebody_names_no_other_however_late_it_was_noted() {
+    use crate::agents::prompts::{Origin, OriginKind};
+    let desk = Desk::new("log-noted-late");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let chat = keeper.chats[&key()].id.clone();
+    let agent = Origin::of(OriginKind::Agent, Some("Tester".into()));
+    let message = vendetta_message_log::Message {
+        request: "device-1".into(),
+        why: None,
+        content: part::prompt(100_000, "continue".into(), Some(agent.clone())),
+    };
+    keeper.log().accept(&chat, &message).unwrap();
+    let typed = vendetta_harness::wire::LogRecord {
+        source: "typed".into(),
+        part: 0,
+        ts_ms: 7_300_000,
+        said: vendetta_harness::wire::LogSaid::Prompt {
+            text: "continue".into(),
+            images: Vec::new(),
+            command: false,
+            unshown: false,
+            given: false,
+        },
+    };
+    let told = part::Told {
+        senders: &|_, _| vec![(agent.clone(), 7_200_000)],
+        ..Default::default()
+    };
+    part::keep(&mut keeper.log(), &chat, vec![typed], &told, None).unwrap();
+    let source = Source {
+        id: "typed".into(),
+        part: 0,
+    };
+    let row = keeper.log().find(&chat, &source).unwrap().unwrap();
+    assert_eq!((row.sender, row.data), (None, None));
+}
+
 /// A bridge that does not answer is waited for once in a reading, however many parts that has.
 #[test]
 fn a_bridge_that_does_not_answer_is_asked_once_in_a_reading() {
