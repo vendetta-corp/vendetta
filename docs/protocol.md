@@ -402,7 +402,9 @@ state; a harness that names its turns starts a new turn when the name changes, w
 between); `choice_ms`, when the model or effort its next prompt runs with last changed outside
 a turn (`/model`, `/effort`, `set_agent_choice`, its own picker): `agent_info` read once it moved
 answers with the new ones; only Claude and omp report it, Codex and Agy record a model at a turn
-alone; and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
+alone; `compacting_ms`, since when it compacts its conversation, beside whatever `state` it has,
+present only while its harness says it does (Claude for `/compact` and one that starts by
+itself, omp for the latter); and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
 across records that omit it. Claude reports the turn and the mode, from its Mod (read at each turn's
 start and every beat). Codex's and Agy's hooks pass `turn_id` and `permission_mode` through
 when their payload carries those snake_case fields (Agy's camelCase ones are not read).

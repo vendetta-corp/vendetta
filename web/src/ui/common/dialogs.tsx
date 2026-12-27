@@ -148,8 +148,9 @@ export interface MenuItem {
 export const separator: MenuItem = { label: "", separator: true };
 
 /** A menu at a point: opened by a button, a right-click, or the keyboard. */
-/** `within` is where it goes instead of the page, such as the modal dialog its button is in. */
-export function Menu({ items, at, onClose, side, anchor, within, title }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; side?: ReactNode; anchor?: RefObject<HTMLElement | null>; within?: Element | null; title?: string }) {
+/** `within` is where it goes instead of the page, such as the modal dialog its button is in. `head` is what it is about:
+ * a name shown whole, whatever its length, and a line under it. A press on `opener` is that button's own, to close it. */
+export function Menu({ items, at, onClose, side, anchor, within, title, head, opener }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; side?: ReactNode; anchor?: RefObject<HTMLElement | null>; within?: Element | null; title?: string; head?: { name: string; line?: string }; opener?: RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(at);
   const [open, setOpen] = useState<string | null>(null);
@@ -183,7 +184,8 @@ export function Menu({ items, at, onClose, side, anchor, within, title }: { item
   }, [at, open]);
   useEffect(() => {
     const away = (event: Event) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) onClose();
+      const target = event.target as Node;
+      if (ref.current && !ref.current.contains(target) && !opener?.current?.contains(target)) onClose();
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -208,7 +210,7 @@ export function Menu({ items, at, onClose, side, anchor, within, title }: { item
       window.removeEventListener("blur", onClose);
       window.removeEventListener("resize", onClose);
     };
-  }, [onClose]);
+  }, [onClose, opener]);
   const render = (list: MenuItem[], depth = 0) =>
     list.map((item, index) =>
       item.separator ? (
@@ -256,7 +258,15 @@ export function Menu({ items, at, onClose, side, anchor, within, title }: { item
     );
   return createPortal(
     <div className={cx("menu-layer", !!side && "has-side")} style={{ left: position.x, top: position.y }} ref={ref}>
-      <div className="menu" role="menu" aria-label={title}>
+      <div className="menu" role="menu" aria-label={head?.name ?? title} aria-description={head?.line}>
+        {head && (
+          <div className="menu__head" aria-hidden>
+            <p className="menu__name" dir="auto">
+              {head.name}
+            </p>
+            {head.line && <p className="menu__line">{head.line}</p>}
+          </div>
+        )}
         {title && (
           <div className="menu__title" aria-hidden>
             {title}

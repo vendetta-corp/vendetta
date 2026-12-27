@@ -439,7 +439,7 @@ final class VendettaUITests: XCTestCase {
         }
         openChat(app, "topic-t-running")
         XCTAssertTrue(app.buttons["chat-strip"].waitForExistence(timeout: 5))
-        app.buttons["chat-actions"].tap()
+        app.buttons["chat-title"].tap()
         app.buttons["Voice mode"].tap()
         let orb = app.descendants(matching: .any).matching(identifier: "voice-orb").firstMatch
         if !orb.waitForExistence(timeout: 5) { app.tap() }
@@ -457,7 +457,7 @@ final class VendettaUITests: XCTestCase {
         app.launch()
         openChat(app, "topic-t-running")
         XCTAssertTrue(app.buttons["chat-strip"].waitForExistence(timeout: 5))
-        app.buttons["chat-actions"].tap()
+        app.buttons["chat-title"].tap()
         app.buttons["Voice mode"].tap()
         let call = element(app, "voice-call")
         XCTAssertTrue(call.waitForExistence(timeout: 5))
@@ -478,6 +478,7 @@ final class VendettaUITests: XCTestCase {
         openChat(app, "topic-t-thinking")
         XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 10))
         app.buttons["chat-title"].tap()
+        app.buttons["Details"].tap()
         let state = app.descendants(matching: .any).matching(identifier: "agent-info-state").firstMatch
         XCTAssertTrue(state.waitForExistence(timeout: 5))
         XCTAssertTrue(state.label.contains("Working"), state.label)
@@ -500,6 +501,7 @@ final class VendettaUITests: XCTestCase {
         openChat(app, "topic-t-running")
         XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 10))
         app.buttons["chat-title"].tap()
+        app.buttons["Details"].tap()
         XCTAssertTrue(app.buttons["agent-info-host"].waitForExistence(timeout: 5))
         app.buttons["agent-info-host"].tap()
         let new = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New vendetta agent on'")).firstMatch
@@ -654,6 +656,7 @@ final class VendettaUITests: XCTestCase {
         open(lead)
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         title.tap()
+        app.buttons["Details"].tap()
         let done = app.buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         screenshot(app, "link-info-open")
@@ -687,7 +690,7 @@ final class VendettaUITests: XCTestCase {
     func testTerminalOpensInASheetAndStaysOutOfTheChat() {
         let app = launch()
         openChat(app, "topic-t-running")
-        app.buttons["chat-actions"].tap()
+        app.buttons["chat-title"].tap()
         app.buttons["View terminal"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swift test'")).firstMatch.waitForExistence(timeout: 5))
         screenshot(app, "terminal")
@@ -698,7 +701,7 @@ final class VendettaUITests: XCTestCase {
     func testInterruptLeadsTheChatMenuAndEndsARunningTurn() {
         let app = launch()
         openChat(app, "topic-t-running")
-        app.buttons["chat-actions"].tap()
+        app.buttons["chat-title"].tap()
         let interrupt = app.buttons["Interrupt"]
         XCTAssertTrue(interrupt.waitForExistence(timeout: 5))
         XCTAssertLessThan(interrupt.frame.minY, app.buttons["Voice mode"].frame.minY)
@@ -709,7 +712,7 @@ final class VendettaUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier == 'chat-title' AND label CONTAINS 'Ready'")).firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 5))
         // A ready agent has no turn to end.
-        app.buttons["chat-actions"].tap()
+        app.buttons["chat-title"].tap()
         XCTAssertTrue(app.buttons["Interrupt"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Interrupt"].isEnabled)
         screenshot(app, "interrupt-ready")
@@ -895,6 +898,7 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["plan.txt"].firstMatch.waitForExistence(timeout: 10))
         screenshot(app, "manager-started-with-file")
         title.tap()
+        app.buttons["Details"].tap()
         let done = app.buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         share("notes.txt")
@@ -999,6 +1003,7 @@ final class VendettaUITests: XCTestCase {
         let title = app.buttons["chat-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         title.tap()
+        app.buttons["Details"].tap()
         let host = app.buttons["agent-info-host"]
         XCTAssertTrue(host.waitForExistence(timeout: 5))
         host.tap()
@@ -1308,10 +1313,30 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["topic-t-running"].waitForNonExistence(timeout: 5))
     }
 
+    /// The title opens the chat's menu: the whole title first, however little of it the bar shows, then Details.
+    func testTheTitleOpensAMenuThatBeginsWithTheWholeTitle() {
+        let app = launch()
+        app.launchEnvironment["MUX_LONG_TITLE"] = "1"
+        app.launch()
+        openChat(app, "topic-t-grocery")
+        let title = app.buttons["chat-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(title.frame.height, 44)
+        title.tap()
+        let whole = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Plan the groceries for the whole of next week'")).allElementsBoundByIndex
+        let details = app.buttons["Details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Copy title"].exists)
+        XCTAssertTrue(whole.contains { $0.exists && $0.frame.maxY <= details.frame.minY && $0.frame.height > 30 }, "over its lines, above Details")
+        screenshot(app, "title-menu")
+        details.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+    }
+
     func testAManagersTeamModelAndEffortChangeFromItsChat() {
         let app = launch()
         openChat(app, "topic-t-lead")
-        app.buttons["chat-actions"].tap()
+        app.buttons["chat-title"].tap()
         // The menu is longer than the screen.
         let choices = app.buttons["chat-team-choices"]
         XCTAssertTrue(app.buttons["chat-interrupt"].waitForExistence(timeout: 5))
@@ -1651,7 +1676,7 @@ final class VendettaUITests: XCTestCase {
         screenshot(app, "long-chat-opened")
         back(app)
         openChat(app, "topic-t-running")
-        XCTAssertTrue(app.buttons["chat-actions"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 5))
         app.swipeDown(velocity: .fast)
         back(app)
         openChat(app, "topic-t-long")

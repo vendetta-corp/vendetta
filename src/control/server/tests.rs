@@ -81,11 +81,16 @@ fn a_status_stamp_from_the_records_written_matches_a_full_read() {
     fs::write(&one, record.to_string()).unwrap();
     let switched = status_stamp_of(&mut read, &paths(&[&one]));
     assert_ne!(switched, running);
+    // It compacts its conversation, and nothing else.
+    record["compacting_ms"] = json!(8);
+    fs::write(&one, record.to_string()).unwrap();
+    let compacts = status_stamp_of(&mut read, &paths(&[&one]));
+    assert_ne!(compacts, switched);
     // A record removed, and one added.
     fs::remove_file(&two).unwrap();
     write(&three, "idle", 1);
     let after = status_stamp_of(&mut read, &paths(&[&two, &three]));
-    assert_ne!(after, switched);
+    assert_ne!(after, compacts);
     assert_eq!(status_stamp(&mut read, &folders), after);
 }
 
