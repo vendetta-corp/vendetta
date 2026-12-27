@@ -129,6 +129,10 @@ pub(crate) struct Former {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// The owner removed it: its chats go from every app. One that left keeps
+    /// them, as it may join again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 /// A worker's app address, as last checked from here.
@@ -712,8 +716,8 @@ impl Registry {
             .collect()
     }
 
-    /// Unenrolls worker `id`; false when there is none.
-    pub fn remove(&self, id: &str) -> Result<bool> {
+    /// Unenrolls worker `id`, `by_owner` for good; false when there is none.
+    pub fn remove(&self, id: &str, by_owner: bool) -> Result<bool> {
         let mut records = self.records.lock().unwrap();
         let Some(index) = records.iter().position(|record| record.id == id) else {
             return Ok(false);
@@ -730,6 +734,7 @@ impl Registry {
                 id: gone.id,
                 name: gone.name,
                 icon: gone.icon,
+                removed: by_owner,
             });
             let excess = former.len().saturating_sub(MAX_FORMER);
             former.drain(..excess);
@@ -742,11 +747,18 @@ impl Registry {
         Ok(true)
     }
 
+    /// Worker `id`, that left or was removed and has not joined again; never a
+    /// run's, whose end removes it.
+    pub(crate) fn former(&self, id: &str) -> Option<Former> {
+        let former = self.former.lock().unwrap();
+        former.iter().find(|one| one.id == id).cloned()
+    }
+
     /// A worker leaving with its own token.
     pub fn leave(&self, id: &str, token: &str) -> Result<()> {
         let known = Self::authentic(&self.records.lock().unwrap(), id, token).is_some();
         ensure!(known, "Unknown worker or revoked token");
-        self.remove(id).map(drop)
+        self.remove(id, false).map(drop)
     }
 }
 
@@ -1064,7 +1076,7 @@ pub(super) mod tests {
         assert_eq!(registry.list()[0].state, WorkerState::Linked);
         registry.unlink(a, newer);
         assert_eq!(registry.list()[0].state, WorkerState::Unreachable);
-        assert!(registry.remove(b).unwrap());
+        assert!(registry.remove(b, true).unwrap());
         assert!(registry.link(&hello(b, "token-b", "b1")).is_err());
         assert!(registry.leave(a, "token-b").is_err());
         registry.leave(a, "token-a").unwrap();

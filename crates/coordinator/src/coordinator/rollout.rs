@@ -897,7 +897,7 @@ mod tests {
         fleet.on_the_release();
         fleet.tick();
         assert_eq!(left_out(&fleet.now()), ["leaves"]);
-        fleet.registry.remove(RUN).unwrap();
+        fleet.registry.remove(RUN, false).unwrap();
         fleet.made(LAB, "joins", "owned", Some(RunKind::default()));
         fleet.link(LAB, "joins", "old");
         fleet.tick();
