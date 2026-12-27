@@ -612,32 +612,42 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
             Stands::Not => {}
         }
         // The launch the process before asked for may not be listed yet.
-        let since = Instant::now();
-        while restarted
-            && launch.asked
-            && launch.process_key.is_none()
-            && since.elapsed() < LAUNCHED
-            && !still_runs(shared, topic, &mut launch)?
-        {
-            if cancelled(shared, topic) {
-                return Ok(());
-            }
-            std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
+        if restarted && launch.asked && launch.process_key.is_none() {
+            began(shared, topic, &mut launch, || !cancelled(shared, topic));
+        }
+        if cancelled(shared, topic) {
+            return Ok(());
         }
     }
     transcribe(shared, topic)?;
     // An agent an earlier start left running is waited on again.
-    if !still_runs(shared, topic, &mut launch)? {
+    let mut found = still_runs(shared, topic, &mut launch)?;
+    if !found {
         phase(shared, topic, StartPhase::Launching, None);
-        launch = self::launch(shared, topic, &record, launch)?;
-    } else if !record.manager
-        && shared
-            .hub
-            .lock()
-            .run(topic)
-            .and_then(Run::unsaved)
-            .is_some()
-    {
+        match self::launch(shared, topic, &record, launch) {
+            Ok(begun) => launch = begun,
+            Err(failure) => {
+                // One nobody answered may have begun its agent, which is listed then.
+                let asked = shared.hub.lock().launch_of(topic).cloned();
+                launch = match asked.filter(|launch| launch.asked && launch.process_key.is_none()) {
+                    Some(launch) => launch,
+                    None => return Err(failure),
+                };
+                found = began(shared, topic, &mut launch, || !cancelled(shared, topic));
+                if cancelled(shared, topic) {
+                    return Ok(());
+                }
+                if !found {
+                    return Err(failure);
+                }
+            }
+        }
+    }
+    let unsaved = !record.manager && {
+        let state = shared.hub.lock();
+        state.run(topic).and_then(Run::unsaved).is_some()
+    };
+    if found && unsaved {
         // The launch nobody answered may have saved it.
         match stands(shared, topic)? {
             Stands::Saved => shared.hub.lock().run_mut(topic).saved = true,
@@ -662,6 +672,24 @@ fn process_start(key: &str) -> u64 {
     vendetta_protocol::process_identity(key)
         .and_then(|(.., start)| start.parse().ok())
         .unwrap_or(u64::MAX)
+}
+
+/// Whether the agent of a launch whose answer was lost is listed, asked for as long as one takes to
+/// be, while `wanted`.
+fn began(
+    shared: &Shared,
+    topic: &str,
+    launch: &mut LaunchRecord,
+    wanted: impl Fn() -> bool,
+) -> bool {
+    let since = Instant::now();
+    while !matches!(still_runs(shared, topic, launch), Ok(true)) {
+        if since.elapsed() >= LAUNCHED || !wanted() {
+            return false;
+        }
+        std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
+    }
+    true
 }
 
 /// Whether the agent an earlier start began still runs: its process, or, where
@@ -1302,13 +1330,9 @@ fn cancel_started(shared: &Shared, topic: &str) {
         && launch.asked
         && launch.process_key.is_none()
     {
-        let since = Instant::now();
-        while !matches!(still_runs(shared, topic, launch), Ok(true))
-            && since.elapsed() < LAUNCHED
-            && !shared.stop.load(Ordering::Relaxed)
-        {
-            std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
-        }
+        began(shared, topic, launch, || {
+            !shared.stop.load(Ordering::Relaxed)
+        });
     }
     let run = {
         let mut state = shared.hub.lock();

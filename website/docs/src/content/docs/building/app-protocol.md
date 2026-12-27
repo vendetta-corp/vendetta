@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -1952,7 +1952,8 @@ cannot make fails the start again. The first message goes with it. An agent Retr
 takes the chat over from the one before it, which exited. Failures that offer
 Retry: the launch was refused, the process exited before it took input, it took no input
 within 90 s (`waiting`) or 30 min (`needs_you`), the plugin restarted during the start,
-and a launch whose outcome is unknown, whose `reason` says to check the terminal first.
+and a launch whose outcome is unknown and whose agent is not listed within 30 s, whose `reason`
+says to check the terminal first.
 A plugin restart keeps the start's choices, never the first message: Retry then starts
 the agent without it.
 

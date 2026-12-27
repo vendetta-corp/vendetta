@@ -2182,15 +2182,18 @@ fn a_deleted_starts_message_is_cancelled_once_its_computer_answers() {
 }
 
 /// A voice note's launch whose answer is lost: its computer saved the words, and the agent runs.
-/// `prompts` answers with `delivery` of it.
+/// `prompts` answers with `delivery` of it. The agent is listed at once, or after the start failed.
 fn lost_launch(
     delivery: Option<&'static str>,
+    at_once: bool,
     then: impl FnOnce(&Fixture, &mut Client, &str, &Mutex<Vec<(String, Value)>>),
 ) {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("speech.sock");
     let chat = Mutex::new(String::new());
     let stopped = AtomicBool::new(false);
+    let listed = Arc::new(AtomicBool::new(at_once));
+    let up = listed.clone();
     let calls = fake_control(socket_path.clone(), move |method, params| match method {
         "service_call" if params["method"] == "transcribe" => Some(Ok(
             json!({"text":"Ship the release","seconds":1,"cut":false}),
@@ -2200,6 +2203,7 @@ fn lost_launch(
             *chat.lock().unwrap() = params["chat"].as_str().unwrap().to_owned();
             None
         }
+        "list_agents" if !up.load(Ordering::SeqCst) => Some(Ok(json!({"agents":[]}))),
         "list_agents" => {
             let chat = chat.lock().unwrap().clone();
             Some(Ok(
@@ -2248,15 +2252,17 @@ fn lost_launch(
     );
     let reply = next_of(&mut socket, "agents_result");
     let topic = reply["value"]["topic"].as_str().unwrap().to_owned();
-    wait_until("the failed start", || {
-        start(&fixture, &topic).is_some_and(|start| start["phase"] == "failed")
+    wait_until("the start's end", || {
+        start(&fixture, &topic).is_none_or(|start| start["phase"] == "failed")
     });
+    assert_eq!(start(&fixture, &topic).is_none(), at_once);
+    listed.store(true, Ordering::SeqCst);
     then(&fixture, &mut socket, &topic, &calls);
 }
 
 #[test]
 fn a_voice_note_sent_again_after_a_lost_launch_keeps_its_name() {
-    lost_launch(None, |fixture, socket, topic, calls| {
+    lost_launch(None, false, |fixture, socket, topic, calls| {
         write(
             socket,
             json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
@@ -2268,11 +2274,25 @@ fn a_voice_note_sent_again_after_a_lost_launch_keeps_its_name() {
     });
 }
 
+/// The worker died after it began the agent: nothing fails, and no second one starts.
+#[test]
+fn a_launch_nobody_answered_goes_on_with_the_agent_it_began() {
+    lost_launch(Some("waiting"), true, |fixture, _, topic, calls| {
+        let read = Some(wire::Receipt::Read);
+        assert_eq!(first(fixture, topic).receipt, read);
+        let calls = calls.lock().unwrap().clone();
+        let created = of(&calls, "create_agent").into_iter();
+        let launches = created.filter(|call| call["check_only"] != true);
+        assert_eq!(launches.count(), 1);
+        assert!(of(&calls, "deliver_first")[0]["prompt"].is_null());
+    });
+}
+
 /// Sent once more, a lost answer would offer Resend for a message that is saved.
 #[test]
 fn a_voice_note_a_lost_launch_saved_goes_from_there() {
     for (delivery, asked) in [("waiting", 1), ("read", 0)] {
-        lost_launch(Some(delivery), |fixture, socket, topic, calls| {
+        lost_launch(Some(delivery), false, |fixture, socket, topic, calls| {
             write(
                 socket,
                 json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
@@ -2290,7 +2310,7 @@ fn a_voice_note_a_lost_launch_saved_goes_from_there() {
 
 #[test]
 fn deleting_a_chat_whose_launch_was_lost_ends_its_agent_and_message() {
-    lost_launch(None, |fixture, socket, topic, calls| {
+    lost_launch(None, false, |fixture, socket, topic, calls| {
         let chat = carried(fixture, topic);
         write(
             socket,
