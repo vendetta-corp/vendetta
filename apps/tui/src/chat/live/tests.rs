@@ -395,6 +395,51 @@ fn it_is_drawn_anew_when_due_though_nothing_came() {
     assert!(view.generation > before);
 }
 
+/// The kit places it: above what came after its agent had it, before the log has its place.
+#[test]
+fn a_message_whose_row_has_no_place_yet_stands_above_its_reply() {
+    let mut server = server();
+    let mut view = open(&mut server);
+    let sent = json!({"id": "200", "topic": "t1", "from": "owner", "ts": 200_000, "kind": "text",
+        "format": "plain", "text": "A question?", "receipt": "read", "sources": ["u/1"],
+        "said": [199_000], "log_chat": "long"});
+    event(&mut view, "message", json!({"message": sent}));
+    let mut waits = said(121, "A question?");
+    (waits["source"], waits["state"]) = (json!("u/1"), json!("given"));
+    waits.as_object_mut().unwrap().remove("n");
+    server.rows.push(waits);
+    told(&mut view);
+    server.serve(&mut view);
+    says(&mut view, "201", "An answer.", "a/1");
+    draw(&mut view);
+    let shown = lines(&view).join("\n");
+    let at = |text: &str| shown.find(text).unwrap();
+    assert!(at("A question?") < at("An answer."), "{shown}");
+    assert_eq!(shown.matches("A question?").count(), 1, "{shown}");
+}
+
+#[test]
+fn a_picture_of_a_reply_is_drawn_once() {
+    let mut server = server();
+    let mut view = open(&mut server);
+    let blobs = json!([{"id": "b1", "mime": "image/png", "size": 5}]);
+    let picture = json!({"id": "200", "topic": "t1", "from": "agent", "ts": 200_000,
+        "kind": "image", "format": "plain", "text": "", "same": ["r1"], "blobs": blobs});
+    event(&mut view, "message", json!({"message": picture}));
+    let photos = |view: &mut ChatView| {
+        draw(view);
+        let lines = lines(view);
+        lines.iter().filter(|line| line.contains("Photo")).count()
+    };
+    assert_eq!(photos(&mut view), 1);
+    let mut reply = row(121, "Here it is.", "a/1");
+    (reply["message"]["blobs"], reply["message"]["same"]) = (blobs, json!(["r1"]));
+    server.rows.push(reply);
+    told(&mut view);
+    server.serve(&mut view);
+    assert_eq!(photos(&mut view), 1);
+}
+
 /// Unread as the window grows until all of it shows: read then, with or without a log.
 #[test]
 fn a_window_enlarged_to_the_end_reads_what_was_below() {
@@ -460,7 +505,9 @@ fn a_live_chat_costs() {
                 server.serve(&mut view);
             }
             draw(&mut view);
-            assert_eq!(view.model.chat.drawn("t1").len() as u64, count);
+            // One without a log keeps only its newest.
+            let held = view.model.chat.drawn("t1").len();
+            assert!(!logged || held as u64 == count);
             let mut times = [Vec::new(), Vec::new(), Vec::new()];
             let mut each = |at: usize, view: &mut ChatView, act: &mut dyn FnMut(&mut ChatView)| {
                 let start = Instant::now();
@@ -468,14 +515,16 @@ fn a_live_chat_costs() {
                 draw(view);
                 times[at].push(start.elapsed().as_secs_f64() * 1e3);
             };
-            says(&mut view, "99999", "A", "a/1");
-            for n in 0..200_u64 {
-                each(0, &mut view, &mut |view| {
-                    let message = json!({"id": "99999", "topic": "t1", "from": "agent", "ts": 9_000_000,
-                        "kind": "text", "format": "markdown", "text": "A word more. ".repeat(n as usize % 40 + 1),
-                        "sources": ["a/1"], "said": [9_000_000], "log_chat": "long"});
-                    event(view, "edit", json!({"message": message}));
-                });
+            // After the newest row, as what an agent says now is.
+            let word = |n: u64| {
+                let text = "A word more. ".repeat(n as usize % 40 + 1);
+                json!({"message": {"id": "99999", "topic": "t1", "from": "agent", "ts": 9_000_000,
+                    "kind": "text", "format": "markdown", "text": text, "sources": ["a/1"],
+                    "said": [9_000_000], "log_chat": "long"}})
+            };
+            event(&mut view, "message", word(0));
+            for n in 1..=200 {
+                each(0, &mut view, &mut |view| event(view, "edit", word(n)));
             }
             view.focus = super::super::Focus::Composer;
             for _ in 0..200 {
@@ -499,7 +548,7 @@ fn a_live_chat_costs() {
                 times[times.len() / 2]
             });
             println!(
-                "benchmark {count} messages, log {logged}: word {word:.3} letter {letter:.3} scroll {scroll:.3} ms"
+                "benchmark {count} messages, {held} held, log {logged}: word {word:.3} letter {letter:.3} scroll {scroll:.3} ms"
             );
         }
     }
