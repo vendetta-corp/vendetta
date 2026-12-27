@@ -339,6 +339,7 @@ pub struct KitTopic {
     pub turn_started_ms: Option<i64>,
     pub permission_mode: Option<String>,
     pub choice_ms: Option<i64>,
+    pub compacting_ms: Option<i64>,
     pub stopping_ms: Option<i64>,
     /// `wire::StaleBuild` as JSON, while its agent runs an older build.
     pub stale_build: Option<String>,
@@ -427,6 +428,7 @@ fn topic(chat: &Chat, t: &Topic) -> KitTopic {
         turn_started_ms: t.turn_started_ms,
         permission_mode: t.permission_mode.clone(),
         choice_ms: t.choice_ms,
+        compacting_ms: t.compacting_ms,
         stopping_ms: t.stopping_ms,
         stale_build: some_json(&t.stale_build),
         deletion: t.deletion_note().map(Into::into),
