@@ -473,6 +473,11 @@ mod tests {
         assert!(answer_err("telegram", PAIR, directory.path()).contains("No method pair"));
         // The owner's starts, their deletion, and ended chats, the app's alone.
         let methods = declaration("app", true)[0]["methods"].clone();
+        let mut owners: Vec<_> = methods.as_array().unwrap().iter().collect();
+        owners.retain(|method| method["callers"] == json!(["owner"]));
+        let mut owners: Vec<_> = owners.iter().map(|m| m["name"].as_str().unwrap()).collect();
+        owners.sort_unstable();
+        assert_eq!(owners, vendetta_protocol::services::OF_THE_OWNER);
         for name in [STARTS, DELETE_START, ENDED_CHATS] {
             let method = methods
                 .as_array()

@@ -164,7 +164,7 @@ listen = "{ana_relay}"
         workers.callback(people.stop)
         envs['ana'] = people.add('ana', 'Ana', extra=ana_extra)
         envs['carol'] = people.add('carol', 'Carol')
-        owner = Owner(relay_socket)
+        owner, sharer = Owner(relay_socket), owned_worker.Control(envs['georgi'])
         ana = owned_worker.Control(envs['ana'])
         carol = owned_worker.Control(envs['carol'])
 
@@ -207,11 +207,11 @@ for path in {paths!r}:
             return [a for a in control.call('list_agents')['agents'] if a.get('shared')]
 
         assert not shared_agents(ana), 'shared before any share'
-        refused = owner.call('share', {'project': 'nope', 'person': 'ana'}, error=True)
+        refused = sharer.call('share', {'project': 'nope', 'person': 'ana'}, error=True)
         assert refused.startswith('not_sandbox'), refused
-        refused = owner.call('share', {'project': name, 'person': 'nobody'}, error=True)
+        refused = sharer.call('share', {'project': name, 'person': 'nobody'}, error=True)
         assert refused.startswith('share_none'), refused
-        refused = owner.call('share', {'project': name, 'person': 'ana', 'kind': 'chat'}, error=True)
+        refused = sharer.call('share', {'project': name, 'person': 'ana', 'kind': 'chat'}, error=True)
         assert 'kind' in refused, refused
         shared = json.loads(share([name, '--with', 'ana'], env=envs['georgi']).stdout)
         share_id = shared['share']['id']

@@ -30,13 +30,13 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   to decide. That is a permission dialog's answer, trusting a project, approving what its
   file adds, starting or binding its agents (`trust_project`, `approve_project_item`,
   `start_declared`, `adopt_declared`), a deletion (`delete_agent`, `delete_history`,
-  `delete_selection`), `sharing_set` and `sharing_search`, `credential_sync`,
+  `delete_selection`), `share` and `unshare`, `sharing_set` and `sharing_search`, `credential_sync`,
   `credential_approve` and `credential_forget`, making, starting, stopping, updating or
   destroying a [host](#hosts), `sandbox_project_remove` and `sandbox_recreate`,
   `project_set`, `keep_agents`, `ephemeral_agents`, a change to [people](#people) (`people_add`,
   `people_connect`, `people_rename`, `people_master`, `people_update`, `people_remove`), and
   the [coordinator](#coordinator)'s `coordinator_invite`, `coordinator_remove`,
-  `rollout_start` and `worker_set_icon`.
+  `rollout_start` and `worker_set_icon`; and a [service](#services)'s methods for `owner` alone.
 - **Not an agent**: any process of yours that no agent of this worker runs, with no
   agent among it and its ancestors. A provider whose environment names another state
   directory, as an owned test's does, is another worker's. Reads and colours (`overview`,
@@ -1826,7 +1826,7 @@ plugin's (`service_taken`). Bounds:
 | methods per service | | 32 |
 
 `callers` lists who besides the worker may call, which always may: `plugin` (plugins
-the worker supervises), `owner` (the owner, as [Who may call](#who-may-call) says; a refusal says why), `master` (the configured Master's
+the worker supervises), `owner` (the owner, or a plugin that speaks for them, as [Who may call](#who-may-call) says; a refusal says why), `master` (the configured Master's
 process or one under it), and `any` (any process of this user's, agents and the CLI
 included). An empty list is the worker's alone. A call's `caller` is the first of
 those, in that order, the peer is and the method allows: `{kind, plugin?}`, with

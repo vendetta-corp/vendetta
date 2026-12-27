@@ -52,6 +52,16 @@ pub const PAIR: &str = "pair";
 /// order, at most [`MAX_ENDED_CHATS`].
 pub const ENDED_CHATS: &str = "ended_chats";
 pub const MAX_ENDED_CHATS: usize = 2000;
+/// The methods of the chat plugins' services that are the owner's alone: of
+/// plugins, only one that speaks for the owner may call them.
+pub const OF_THE_OWNER: &[&str] = &[
+    BOUND_TOPICS,
+    "delete_start",
+    ENDED_CHATS,
+    ENDPOINT,
+    PAIR,
+    "starts",
+];
 
 /// An exited chat the apps list ([`ENDED_CHATS`]), whatever its age or worker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

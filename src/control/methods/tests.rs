@@ -511,14 +511,13 @@ const ANY_PLUGIN: &str = "
     secret_save_check secret_search secret_status send_image send_message service_call
     service_reply service_take services set_actions set_agent_choice set_agent_order
     set_agent_plan set_command_mode set_declared set_harness set_managers set_pin
-    set_providers set_services set_team_choice set_team_updates share share_items_report
-    shares sharing_sources skill_list skill_review stage_agent_file start_master
-    start_scheduler stop_scheduler subscribe tailnet team team_update teams
-    test_notification tools_caller tools_report tools_status tools_targets transcript_part
-    trigger_schedule ui_call ui_contributions ui_page ui_page_keys ui_remove_page ui_reply
-    ui_set_contributions ui_set_page ui_take unshare update_schedule wait_for_agent
-    window_viewports worker_memory worker_status workflow_effective workflow_review
-    workflows";
+    set_providers set_services set_team_choice set_team_updates share_items_report shares
+    sharing_sources skill_list skill_review stage_agent_file start_master start_scheduler
+    stop_scheduler subscribe tailnet team team_update teams test_notification tools_caller
+    tools_report tools_status tools_targets transcript_part trigger_schedule ui_call
+    ui_contributions ui_page ui_page_keys ui_remove_page ui_reply ui_set_contributions
+    ui_set_page ui_take update_schedule wait_for_agent window_viewports worker_memory
+    worker_status workflow_effective workflow_review workflows";
 
 /// Every method of the socket is on one list of who may call it, and the lists hold.
 #[test]

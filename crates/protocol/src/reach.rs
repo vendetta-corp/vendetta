@@ -134,10 +134,12 @@ pub const OF_THE_OWNER: &[&str] = &[
     "rollout_start",
     "sandbox_project_remove",
     "sandbox_recreate",
+    "share",
     "sharing_search",
     "sharing_set",
     "start_declared",
     "trust_project",
+    "unshare",
     "worker_set_icon",
 ];
 

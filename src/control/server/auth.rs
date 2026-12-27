@@ -331,7 +331,7 @@ pub(super) fn git_proxy_role(peer: &Peer, as_proxy: Option<&str>, method: &str) 
 }
 
 /// The first kind of caller a method allows that this peer is: a supervised
-/// plugin, the owner, the configured Master or one under it, then
+/// plugin, the owner or a plugin that speaks for them, the configured Master or one under it, then
 /// anyone. The Master is looked up only when nothing before it matched; why
 /// it could not be, when nothing matched, follows the refusal.
 pub(super) fn service_caller(
@@ -350,7 +350,10 @@ pub(super) fn service_caller(
     let mut why = String::new();
     if allowed.contains(&CallerKind::Owner) {
         match control.owner_check() {
-            Ok(()) => return Ok(caller(CallerKind::Owner, None)),
+            Ok(()) if control.decides_for_owner() => {
+                return Ok(caller(CallerKind::Owner, None));
+            }
+            Ok(()) => why = ": owner_only: this plugin does not speak for the owner".into(),
             Err(why @ Refusal::Starting) => return Err(format!(": {why}")),
             Err(refusal) => why = format!(": owner_only: {refusal}"),
         }
