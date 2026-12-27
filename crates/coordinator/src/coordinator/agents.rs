@@ -24,6 +24,9 @@ struct Worker {
     list: Copy,
     /// When `list` was last right, unless it is now or never was.
     until_ms: Option<i64>,
+    /// Conversations and processes it answered that it deleted, while `list`
+    /// still has them.
+    deleted: Vec<String>,
     /// Why it has no list.
     why: Option<&'static str>,
     /// Asking it for its whole list again was logged on this link.
@@ -55,6 +58,7 @@ impl Agents {
             link: Some(link.clone()),
             list,
             until_ms,
+            deleted: Vec::new(),
             why: (protocol < PROTOCOL).then_some(old),
             logged: false,
         };
@@ -75,6 +79,15 @@ impl Agents {
         }
     }
 
+    /// Worker `id` answered that it deleted `key`, which its list may say only
+    /// after: whoever asked reads the list next.
+    pub(super) fn deleted(&self, id: &str, key: &str) {
+        if let Some(worker) = self.0.lock().unwrap().get_mut(id) {
+            worker.deleted.push(key.to_owned());
+            worker.drop_told();
+        }
+    }
+
     /// Worker `id` is no longer enrolled.
     pub(super) fn forget(&self, id: &str) {
         self.0.lock().unwrap().remove(id);
@@ -87,7 +100,9 @@ impl Agents {
         let Some(worker) = workers.get_mut(id).filter(|worker| worker.has(link)) else {
             return false;
         };
-        match worker.list.take(told) {
+        let took = worker.list.take(told);
+        worker.drop_told();
+        match took {
             Took::Changed => (worker.why, worker.until_ms) = (None, None),
             Took::Same | Took::Waiting => return false,
             Took::Again(why) => {
@@ -120,7 +135,7 @@ impl Agents {
         }
         let entries = worker.list.entries();
         let entries = entries.context("it has not listed its agents yet")?;
-        Ok(json!({"agents": answered(entries)}))
+        Ok(json!({"agents": worker.answered(entries)}))
     }
 
     /// Worker `id`'s agents as it last told them, linked or not; none when it
@@ -130,7 +145,7 @@ impl Agents {
         let worker = workers.get(id)?;
         let told = worker.until_ms.is_some() || worker.list.entries().is_some();
         told.then(|| Last {
-            agents: answered(worker.list.last()),
+            agents: worker.answered(worker.list.last()),
             until_ms: worker.until_ms,
         })
     }
@@ -146,16 +161,30 @@ impl Worker {
     fn has(&self, link: &Arc<Link>) -> bool {
         (self.link.as_ref()).is_some_and(|own| Arc::ptr_eq(own, link))
     }
+
+    /// Forgets the deleted that its list no longer has.
+    fn drop_told(&mut self) {
+        let Self { list, deleted, .. } = self;
+        deleted.retain(|key| list.last().any(|entry| is(entry, key)));
+    }
+
+    fn answered<'a>(&self, entries: impl Iterator<Item = &'a Entry>) -> Vec<Value> {
+        entries
+            .filter(|entry| !self.deleted.iter().any(|key| is(entry, key)))
+            .map(|entry| {
+                let mut entry = entry.clone();
+                entry.insert("id".into(), json!(""));
+                Value::Object(entry)
+            })
+            .collect()
+    }
 }
 
-fn answered<'a>(entries: impl Iterator<Item = &'a Entry>) -> Vec<Value> {
-    entries
-        .map(|entry| {
-            let mut entry = entry.clone();
-            entry.insert("id".into(), json!(""));
-            Value::Object(entry)
-        })
-        .collect()
+/// Whether `entry` is of the conversation or process `key`.
+fn is(entry: &Entry, key: &str) -> bool {
+    ["conversation_key", "process_key"]
+        .iter()
+        .any(|field| entry.get(*field).and_then(Value::as_str) == Some(key))
 }
 
 #[cfg(test)]
@@ -166,6 +195,29 @@ mod tests {
     fn link() -> Arc<Link> {
         let accept = Box::new(|| bail!("Nothing asks here"));
         Link::new(vendetta_link::Side::Listener, accept, Box::new(|_| ())).0
+    }
+
+    #[test]
+    fn an_agent_deleted_is_listed_no_more_before_its_worker_tells_it() {
+        let (agents, link, mut teller) = (Agents::default(), link(), Teller::default());
+        let listed = || {
+            agents.listed("lab").unwrap()["agents"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        let one = |state: &str| json!([{"conversation_key": "c", "state": state}]);
+        agents.linked("lab", &link, PROTOCOL);
+        agents.told("lab", "lab", &link, teller.line(&one("1"), false).unwrap());
+        agents.deleted("lab", "c");
+        assert_eq!(listed(), 0);
+        // Looked at before it was deleted, told after.
+        agents.told("lab", "lab", &link, teller.line(&one("2"), false).unwrap());
+        assert_eq!(listed(), 0);
+        agents.told("lab", "lab", &link, teller.line(&json!([]), true).unwrap());
+        // The same again is another.
+        agents.told("lab", "lab", &link, teller.line(&one("3"), true).unwrap());
+        assert_eq!(listed(), 1);
     }
 
     #[test]
