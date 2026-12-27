@@ -231,6 +231,31 @@ final class LiveLogTests: XCTestCase {
         XCTAssertEqual(unlogged(model), ["Lost."])
     }
 
+    /// Before its row has a place, a question its agent has stands above the reply; and a reply's picture, which comes
+    /// live and then on the reply's row, shows once.
+    func testAQuestionStandsAboveItsReplyAndTheReplysPictureShowsOnce() async throws {
+        let model = await opened()
+        let now = JSON.number((Date().timeIntervalSince1970 * 1000).rounded())
+        let mine: [String: JSON] = ["log_chat": .string(chat), "sources": ["u/9"], "said": [now], "receipt": "read", "client_id": "p9"]
+        MockSocket.live?.emitMessage(topic: topic, from: "owner", text: "And this?", extra: mine)
+        log.row(chat, "message", "And this?", ["source": "u/9", "request": "p9", "state": "given", "n": .null])
+        await wait("asked") { self.shown(model) == self.rows + ["And this?"] }
+        try await Task.sleep(for: .milliseconds(2))
+        say("Here.", "a/9")
+        await wait("above") { self.shown(model) == self.rows + ["And this?", "Here."] }
+        log.edit(chat, 6, ["n": 6, "state": .null])
+        log.row(chat, "reply", "Here.", ["source": "a/9"])
+        await wait("their rows") { self.drawn(model).shown.suffix(2).map(\.replyID) == ["\(self.chat).6", "\(self.chat).7"] }
+        XCTAssertEqual(shown(model), rows + ["And this?", "Here."])
+
+        let picture: [String: JSON] = ["same": ["r9"], "blobs": [["id": "b9", "mime": "image/png", "size": 5]]]
+        let pictures = { self.drawn(model).shown.flatMap { message in message.blobs.map { "\(message.replyID) \($0.id)" } } }
+        MockSocket.live?.emitMessage(topic: topic, from: "agent", text: "", extra: picture.merging(["kind": "image"]) { $1 })
+        await wait("live") { pictures().count == 1 && !pictures()[0].hasPrefix(self.chat) }
+        log.edit(chat, 7, keepsRev: true, ["message": .object(picture)])
+        await wait("on the row") { pictures() == ["\(self.chat).7 b9"] }
+    }
+
     func testReadsUpToTheNewestRowInTheChatAndFromTheList() async throws {
         let model = await opened()
         XCTAssertEqual(MockSocket.reads.filter { $0["n"].number != nil }.count, 0)

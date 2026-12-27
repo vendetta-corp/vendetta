@@ -190,6 +190,21 @@ final class MockLog: @unchecked Sendable {
         }
     }
 
+    /// A row changes: with `keepsRev` in what the server alone knows of it, as a file it kept later.
+    func edit(_ chat: String, _ key: Int, keepsRev: Bool = false, _ fields: [String: JSON]) {
+        change(having: chat) {
+            guard let at = $0.rows.firstIndex(where: { $0["chat"]?.string == chat && $0["key"]?.int == key }) else { return }
+            $0.rev += 1
+            let rev = JSON.number(Double($0.rev))
+            $0.rows[at].merge(fields) { was, now in
+                guard case .object(let was) = was, case .object(let now) = now else { return now }
+                return .object(was.merging(now) { $1 })
+            }
+            $0.rows[at]["told"] = rev
+            if !keepsRev { $0.rows[at]["rev"] = rev }
+        }
+    }
+
     /// The server lacks a computer's newest.
     func behind(_ worker: String, _ on: Bool) { change({ $0.worker == worker }) { $0.behind = on } }
 
@@ -250,6 +265,7 @@ final class MockLog: @unchecked Sendable {
             return ["epoch": .string(computer.epoch), "rev": rev, "seen": rev]
         }
         func wire(_ chat: [String: JSON]) -> JSON { .object(chat.filter { $0.key != "rev" }) }
+        func told(_ row: [String: JSON]) -> JSON { .object(row.filter { $0.key != "told" }) }
         if action == "computers" {
             let all = computers.map { computer in
                 var one: [String: JSON] = ["worker": .string(computer.worker), "name": .string(computer.name)]
@@ -274,17 +290,17 @@ final class MockLog: @unchecked Sendable {
             let rows = computer.rows.filter { $0["chat"]?.string == chat && ($0["n"]?.number ?? 0) < before }
             let some = rows.suffix(min(args["limit"].number.map { Int($0) } ?? Self.page, Self.page))
             return .success([
-                "rows": .array(some.map { .object($0) }), "more": .bool(some.count < rows.count), "at": place(computer),
+                "rows": .array(some.map(told)), "more": .bool(some.count < rows.count), "at": place(computer),
             ])
         case "changes":
             if computer.behind { return .success(["behind": true]) }
             guard args["at"]["epoch"].string == computer.epoch else { return .success(["anew": true]) }
             let at = args["at"]["rev"].number ?? 0
             let open = (args["open"].array ?? []).compactMap(\.string)
-            let rows = computer.rows.filter { ($0["rev"]?.number ?? 0) > at && open.contains($0["chat"]?.string ?? "") }
+            let rows = computer.rows.filter { (($0["told"] ?? $0["rev"])?.number ?? 0) > at && open.contains($0["chat"]?.string ?? "") }
             let chats = computer.chats.values.filter { ($0["rev"]?.number ?? 0) > at }
             return .success([
-                "rows": .array(rows.map { .object($0) }), "chats": .array(chats.map(wire)),
+                "rows": .array(rows.map(told)), "chats": .array(chats.map(wire)),
                 "gone": .array(computer.gone.filter { Double($0.rev) > at }.map { .string($0.chat) }), "at": place(computer),
             ])
         case "file":

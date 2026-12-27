@@ -381,3 +381,22 @@ fn a_copy_draws_what_the_first_did() {
     assert_eq!(copy.drawn_span("t1"), chat.drawn_span("t1"));
     assert_eq!(copy.active("t1"), Some(6000));
 }
+
+#[test]
+fn the_first_question_of_a_chat_stands_above_its_reply_before_the_log_has_its_place() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let sent = json!({"id": "39", "topic": "t1", "from": "owner", "ts": 5000, "kind": "text",
+        "text": "Question", "format": "plain", "receipt": "read", "client_id": "p1",
+        "sources": ["u1"], "said": [5000], "log_chat": "c"});
+    let mut waits = row(1, "u1", "Question");
+    (waits["kind"], waits["state"], waits["request"]) =
+        ("message".into(), "given".into(), "p1".into());
+    waits["message"]["from"] = "owner".into();
+    waits.as_object_mut().unwrap().remove("n");
+    let live = json!([sent, turn(json!(["a/0", "a/1"]), json!([6000, 6500]))]);
+    chat.apply(&snapshot(Some("c"), json!([line(0, 0)]), live));
+    read(&mut book, &json!([waits]));
+    chat.draw_logged("t1", &mut book, 7000);
+    assert_eq!(drawn(&chat), ["Question", "One", "Two"]);
+}
