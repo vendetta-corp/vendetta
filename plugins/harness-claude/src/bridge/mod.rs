@@ -151,6 +151,8 @@ pub(super) struct Observed {
     pub(super) permission_mode: Option<String>,
     /// When the model or effort last changed.
     pub(super) choice_ms: Option<i64>,
+    /// When the compaction it was in began.
+    pub(super) compacting_ms: Option<i64>,
     /// When the helper that said so was last there.
     pub(super) heard: i64,
     pub(super) at: i64,
@@ -190,6 +192,7 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
                 turn: record.hook.turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
                 choice_ms: record.hook.choice_ms,
+                compacting_ms: record.hook.compacting_ms,
                 heard: record.hook.heartbeat_ms,
                 at: record.hook.updated_ms,
             })

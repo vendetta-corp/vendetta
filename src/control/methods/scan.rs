@@ -163,6 +163,7 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "chat_log_file"
                 | "chat_log_page"
                 | "chat_log_row"
+                | "chat_people"
                 | "check_links"
                 | "check_project_file"
                 | "conversation_unsaved"
@@ -177,6 +178,7 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "list_workers"
                 | "notifications"
                 | "page_state"
+                | "person_notes"
                 | "picture_targets"
                 | "pins"
                 | "waiting_deletions"
@@ -586,6 +588,7 @@ impl Control {
             turn_started_ms: agent.turn_started_ms,
             permission_mode: agent.permission_mode.clone(),
             choice_ms: agent.choice_ms,
+            compacting_ms: agent.compacting_ms,
             saves_messages: !agent.session_id.is_empty()
                 && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str()),
         };

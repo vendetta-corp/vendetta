@@ -1112,6 +1112,8 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let args: ListHistory = serde_json::from_value(arguments)?;
     let limit = args.limit.unwrap_or(256);
     ensure!((1..=2000).contains(&limit), "limit must be 1 to 2000");
+    // Asked before it looks: one that became whole meanwhile is asked for again.
+    let whole = crate::control::server::ensure_listed();
     let (_, panes) = control.snapshot()?;
     let names = vendetta_agents::agents::names::owner();
     let mut entries = Vec::new();
@@ -1358,6 +1360,18 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         listed.truncate(limit);
         listed
     };
+    // It runs, and may be found yet: whoever asks for it by its key asks again.
+    if let Err(starting) = whole {
+        let found: std::collections::HashSet<_> = history::live_entries(&panes, &control.unplaced)
+            .iter()
+            .map(history::Entry::agent_key)
+            .collect();
+        let unlisted =
+            |entry: &history::Entry| !entry.exited && !found.contains(&entry.agent_key());
+        if listed.iter().any(unlisted) {
+            return Err(starting);
+        }
+    }
     for mut entry in listed {
         let is_master =
             vendetta_agents::agents::master_start::is_master(master, &entry.project, &entry.cwd);

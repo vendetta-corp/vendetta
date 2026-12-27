@@ -22,6 +22,7 @@ use vendetta_harness::{
     wire::{Client, Clients, ClientsQuery, SharedPrompt, SharedTurn, Took, Viewer},
 };
 use vendetta_protocol_rt::{
+    Uncertain,
     bounded::{self, Within},
     process,
 };
@@ -208,7 +209,11 @@ pub(crate) fn prompt(prompt: &SharedPrompt) -> Result<Took> {
     }
     let mut params = its.params;
     params["threadId"] = json!(prompt.session_id);
-    Ok(match asked.answer(its.method, params)? {
+    // Lost once it is written, the server may have taken it.
+    let answer = asked
+        .answer(its.method, params)
+        .context(Uncertain("Codex may have taken it".into()))?;
+    Ok(match answer {
         Ok(_) => Took::Taken,
         Err(error) => match refused(&error) {
             // Its terminal holds a message back until such a turn has ended.

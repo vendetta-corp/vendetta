@@ -36,6 +36,7 @@ mod notes;
 mod odd_answers;
 mod one_call;
 mod partial_history;
+mod person_notes;
 mod project_files;
 mod proxies;
 mod reach;
@@ -44,6 +45,7 @@ mod reopen_elsewhere;
 mod runs;
 mod same_rule;
 mod schedules;
+mod starting_lists;
 mod tool_detail;
 mod waiting_deletions;
 mod waiting_updates;
@@ -384,6 +386,29 @@ impl Worker {
             .restart(&["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"])
             .unwrap();
         Self(worker, owner, tmux)
+    }
+
+    /// Just restarted, it starts for as long as `VENDETTA_TEST_WORKER_STARTING_MS`, or until
+    /// [`Self::started`]: a harness of its never says what it is.
+    pub(crate) fn still_starts(&self) {
+        use vendetta_agents::agents::harness_plugins::{configure, undeclared};
+        let its_own = || self.0.run(|| !undeclared());
+        // Its own configuration, read after its socket serves, would undo this one.
+        wait(
+            || "it read its harnesses".into(),
+            || its_own().then_some(()),
+        );
+        self.0.run(|| {
+            let kept = vendetta_protocol_rt::state_directory().join("harnesses");
+            configure(&kept, &["harness-late".to_owned()], &[]);
+            crate::control::server::begin_listing();
+        });
+    }
+
+    /// It waits for no harness any more: what it lists now is all it will.
+    pub(crate) fn started(&self) {
+        let now = Instant::now();
+        (self.0).run(|| vendetta_agents::agents::harness_plugins::await_declared(now));
     }
 
     /// Its tmux server's socket.

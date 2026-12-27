@@ -3,7 +3,7 @@
 // ticks, and an alarm that rings only once: e2e/alerts-and-states.spec.ts.
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { failedStart, marksSay } from "./common";
-import { type Opened, all, fireAlert, go, mock, openAbout, openApp, openRow, poll, row, screen, strip, waitFor, within, showHistory } from "../test/app";
+import { all, chatTitle, fireAlert, go, mock, openAbout, openApp, openRow, poll, row, screen, showHistory, strip, waitFor, within, type Opened } from "../test/app";
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
 const rightClick = (user: Opened["user"], target: Element) => user.pointer({ keys: "[MouseRight]", target });
@@ -110,7 +110,7 @@ function recordShown(selector: string): string[] {
 /** Reloads the full state from the open chat's menu, as a snapshot, and waits for its "Up to date". */
 async function refresh(user: Opened["user"]) {
   const pills = recordShown(".pull-up--pill");
-  await user.click(within(screen.getByRole("main")).getByRole("button", { name: "More" }));
+  await user.click(chatTitle());
   await pick(user, "Refresh");
   await poll(() => pills, (p) => expect(p).toContain("Up to date"), 20_000);
 }
@@ -147,7 +147,7 @@ test("mutes and unmutes a chat from its row and its chat: a muted glyph, no noti
   // The chat's header shows it, and its menu unmutes it.
   await openRow(user, "Checkout copy");
   await waitFor(() => expect(hasImg(chatHead("Checkout copy"), "Muted")).toBe(true));
-  await user.click(within(screen.getByRole("main", { name: "Checkout copy" })).getByRole("button", { name: "More" }));
+  await user.click(chatTitle("Checkout copy"));
   await pick(user, "Unmute");
   await toasted("Unmuted Checkout copy");
   await waitFor(() => expect(hasImg(chatHead("Checkout copy"), "Muted")).toBe(false));
@@ -174,7 +174,7 @@ test("keeps and stops keeping a chat from its row and its chat, and /keep does t
   // Its chat's menu stops keeping it.
   await openRow(user, "Training coach");
   await poll(() => offers(user, "Training coach", "Don't keep"), (has) => expect(has).toBe(true));
-  await user.click(within(screen.getByRole("main", { name: "Training coach" })).getByRole("button", { name: "More" }));
+  await user.click(chatTitle("Training coach"));
   await pick(user, "Don't keep");
   await toasted("No longer keeping Training coach");
   await poll(() => offers(user, "Training coach", "Don't keep"), (has) => expect(has).toBe(false));
@@ -202,7 +202,7 @@ test("makes a chat ephemeral from its row and its chat: and keeping it ends ephe
   await poll(() => offers(user, "Training coach", "Not ephemeral"), (has) => expect(has).toBe(true));
   await openRow(user, "Training coach");
   await poll(() => offers(user, "Training coach", "Not ephemeral"), (has) => expect(has).toBe(true));
-  const more = () => user.click(within(screen.getByRole("main", { name: "Training coach" })).getByRole("button", { name: "More" }));
+  const more = () => user.click(chatTitle("Training coach"));
   // Keeping it ends ephemeral, as Vendetta does.
   await more();
   expect(await screen.findByRole("menuitem", { name: "Not ephemeral" })).toBeInTheDocument();
@@ -324,7 +324,7 @@ test("a stopped conversation says when auto-delete removes it, a kept one never 
   expect(about).not.toHaveTextContent("Deletes in");
   expect(about).toHaveTextContent("Kept: never deleted automatically");
   await user.keyboard("{Escape}");
-  await user.click(within(screen.getByRole("main", { name: "Health check" })).getByRole("button", { name: "More" }));
+  await user.click(chatTitle("Health check"));
   await pick(user, "Don't keep");
   await waitFor(() => expect(hasImg(chatHead("Health check"), "Ended")).toBe(true));
   about = await openAbout(user, "Health check");

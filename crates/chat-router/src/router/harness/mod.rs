@@ -153,6 +153,10 @@ pub struct Harness {
     pub notes: Vec<Value>,
     /// Notes between people in the shared chat of `conversation-a`.
     pub person_notes: Vec<Value>,
+    /// Why the worker that keeps them doesn't answer for them.
+    pub fail_person_notes: Option<&'static str>,
+    /// Only for chats with this in their key.
+    pub fail_person_notes_of: &'static str,
     /// The worker's tracked prompts, as `prompts` lists them.
     pub prompts: Vec<Value>,
     /// Prompts whose worker does not answer `prompts`.

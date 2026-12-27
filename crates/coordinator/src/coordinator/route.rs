@@ -228,12 +228,16 @@ impl Router {
         self.agents.forget(id);
     }
 
-    /// Worker `from`'s event, told to the others `policy::event` names: a
-    /// transcript's key wrapped as `from`'s.
+    /// Worker `from`'s event, told to the others `policy::event` names: a key
+    /// in it wrapped as `from`'s.
     pub fn event(&self, from: &str, event: Event) {
         let event = match event {
             Event::Transcript { process_key } => match worker_key(from, &process_key) {
                 Some(process_key) => Event::Transcript { process_key },
+                None => return,
+            },
+            Event::PersonNotes { conversation_key } => match worker_key(from, &conversation_key) {
+                Some(conversation_key) => Event::PersonNotes { conversation_key },
                 None => return,
             },
             // The coordinator's proxies' own to hear (`proxies.rs`).

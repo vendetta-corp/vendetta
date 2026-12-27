@@ -110,8 +110,10 @@ struct ChatPreview: View {
         VStack(spacing: 0) {
             Text(feed.title)
                 .font(.headline)
-                .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(.bar)
             Group {

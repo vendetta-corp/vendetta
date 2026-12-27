@@ -403,9 +403,13 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
     coordinator.restore();
     // Only the owner starts a fresh one in place of a conversation that is gone.
     let start = || a.owner("start_declared", json!({"folder": folder, "id": "remote"}));
+    // B too: until it answers, it may run the file, and a start is refused.
     wait(
-        || "A is linked again".into(),
-        || (a.status()["state"] == "linked").then_some(()),
+        || "both are linked again".into(),
+        || {
+            let linked = |worker: &Worker| worker.status()["state"] == "linked";
+            (linked(&a) && linked(&b)).then_some(())
+        },
     );
     start();
     wait(
