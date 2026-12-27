@@ -540,6 +540,7 @@ pub(crate) fn run() -> Result<()> {
         commands: None,
         deliveries: VecDeque::new(),
         rows: VecDeque::new(),
+        dialog_ends: VecDeque::new(),
         serving: HashMap::new(),
         shells: Vec::new(),
         policy_wait: None,

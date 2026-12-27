@@ -141,6 +141,7 @@ fn enter_stopped(
     if !control.already_written() {
         args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
+    message.from(&origin);
     let Some((pane, agent, start)) = typed_target(control, &serde_json::json!({"id": args.id}))
     else {
         return Ok(None);
@@ -217,6 +218,7 @@ fn send_once(
     if !control.already_written() {
         args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
+    message.from(&origin);
     if let Some(quit) = declared_quit(control, &args.id, &args.text)? {
         return Ok(serde_json::to_value(quit)?);
     }

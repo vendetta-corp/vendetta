@@ -17,8 +17,8 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
-use vendetta_harness::native::StoredRow;
 pub use vendetta_harness::native::directory;
+use vendetta_harness::native::{DialogEnd, StoredRow};
 use vendetta_media::Image;
 use vendetta_protocol::{
     Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
@@ -146,6 +146,9 @@ struct Response {
     /// The rows it saw them stored as.
     #[serde(default)]
     rows: Vec<StoredRow>,
+    /// The permission dialogs it saw the owner answer.
+    #[serde(default)]
+    dialog_ends: Vec<DialogEnd>,
 }
 
 #[derive(Deserialize)]
@@ -614,6 +617,7 @@ pub(super) fn typed_alone(agent: &Agent, start: &str, command: &str) -> Result<b
 pub(super) struct Told {
     pub(super) fates: Vec<(String, Delivery)>,
     pub(super) rows: Vec<StoredRow>,
+    pub(super) dialog_ends: Vec<DialogEnd>,
 }
 
 pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
@@ -629,6 +633,7 @@ pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
     Ok(Told {
         fates: fates.map(|fate| (fate.id, fate.state)).collect(),
         rows: response.rows,
+        dialog_ends: response.dialog_ends,
     })
 }
 

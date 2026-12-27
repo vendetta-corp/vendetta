@@ -803,7 +803,9 @@ A row has `key`, its name in the chat, which never changes; `n`, its place, from
 holes, none while a message waits; and `rev`, its last change: of two, the higher is the row now. `source` names
 its record: a tool call's key, as `read_agent_tool` takes it; of a message given to its agent, the
 `source` the send's `row` has; of anything else, what `pieces` and `record` call it. A tool call's
-`data` has its whole `line`, as progress shows it but for the key. A
+`data` has its whole `line`, as progress shows it but for the key; a question's or plan's has
+`asked`, what it asks. A `decision` says how a permission dialog ended: its text the tool, `about` the
+call's row, its `data` `{call, allowed, by}` (`by` `owner`, `rule` or `unknown`), never what the call was given. A
 place (`at`) is given back as it came. A kept chat is deleted with `delete_agent` and its
 conversation key, also when no agent is listed for it.
 
@@ -2598,7 +2600,9 @@ it; one not linked, or every one while this worker's link is down, is refused
 
 A call by such a handle, or by a wrapped `conversation_key`, goes through the
 coordinator to that worker, which runs it as its owner's call; the worker it came from
-checked its caller's rights first. `create_agent {place: "WORKER"}` (or
+checked its caller's rights first. `resume_agent` carries `for_agent: true` when its caller
+is not the owner: the worker that has the conversation then refuses a declared one as it
+does its own agents. `create_agent {place: "WORKER"}` (or
 `"WORKER/PLACE"`) starts the agent on that worker, its `cwd` that worker's own, the
 owner's only. Every call about one agent is routed so: `send_message`, `send_image`,
 `interrupt_agent`, `close_agent`, `close_idle_agent`, `kill_agent`, `restart_agent`,
