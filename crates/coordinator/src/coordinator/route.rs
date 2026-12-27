@@ -386,6 +386,11 @@ impl Router {
             }
             passed(&mut lease, method, args, within)
         })?;
+        if method == "delete_agent" && result["deleted"] == true {
+            for key in agent.into_iter().chain(result["agent"].as_str()) {
+                self.agents.deleted(id, key);
+            }
+        }
         WRAPPING.wrap_answer(id, method, &mut result);
         Ok(result)
     }
