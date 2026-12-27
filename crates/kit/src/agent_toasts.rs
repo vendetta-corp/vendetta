@@ -95,6 +95,27 @@ pub fn refusal_words(message: &str) -> String {
     refused(message).unwrap_or(message).to_owned()
 }
 
+/// What an answer starts with when its worker's link ended before it came.
+const CUT: &str = "worker_uncertain: ";
+
+/// A message without the code that a cut link's says, and those it wraps: that it may
+/// have happened is in its words, and in the reply's `uncertain`.
+pub fn without_cut_code(message: &str) -> String {
+    let Some((before, mut rest)) = message.split_once(CUT) else {
+        return message.to_owned();
+    };
+    let code = |word: &str| {
+        word.contains('_') && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    };
+    while let Some((_, inner)) = rest.split_once(": ").filter(|(word, _)| code(word)) {
+        rest = inner;
+    }
+    if rest.trim().is_empty() {
+        return message.to_owned();
+    }
+    format!("{before}{rest}")
+}
+
 /// How long an ephemeral chat may stay idle, in words: "30 min", "2 h", "1 d".
 pub fn idle_words(ms: i64) -> String {
     let minutes = ((ms + 30_000) / 60_000).max(1);
@@ -206,7 +227,14 @@ pub fn agent_toast(
         Outcome::Uncertain if action == "restart" => toast(refusal_words(message), "error"),
         Outcome::Failed => toast(message, "error"),
         Outcome::Uncertain => match uncertain_note(action, subject) {
-            Some(note) => toast(format!("{message} {note}"), "error"),
+            Some(note) => {
+                let end = if message.ends_with(['.', '!', '?']) {
+                    ""
+                } else {
+                    "."
+                };
+                toast(format!("{message}{end} {note}"), "error")
+            }
             None => toast(message, "error"),
         },
     }
@@ -231,6 +259,7 @@ mod tests {
     struct Fixture {
         toasts: Vec<Case>,
         refusals: Vec<[String; 2]>,
+        cut: Vec<[String; 2]>,
         idle: Vec<(i64, String)>,
     }
 
@@ -254,6 +283,13 @@ mod tests {
     fn refusal_codes_are_stripped() {
         for [message, words] in fixture().refusals {
             assert_eq!(refusal_words(&message), words);
+        }
+    }
+
+    #[test]
+    fn a_cut_links_code_is_not_shown() {
+        for [message, words] in fixture().cut {
+            assert_eq!(without_cut_code(&message), words);
         }
     }
 

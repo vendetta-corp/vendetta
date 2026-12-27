@@ -179,6 +179,27 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     assert!(!format!("{refused:#}").contains("words-in-a-batch"));
 }
 
+/// Each reads its own folders, though one process runs both here.
+#[test]
+fn two_workers_each_keep_and_copy_their_own_agents_words() {
+    let coordinator = Coordinator::start("");
+    let copies = Copies(&coordinator);
+    let workers = ["a", "b"].map(|name| {
+        let worker = Worker::start(name, "");
+        let id = worker.join(&coordinator, name);
+        (worker, id, format!("said-on-{name}"))
+    });
+    let _agents = workers
+        .each_ref()
+        .map(|(worker, _, text)| agent(worker, "one", text));
+    for (worker, id, text) in &workers {
+        copies.same(worker, id, &[text]);
+        for (_, _, other) in workers.iter().filter(|(_, _, other)| other != text) {
+            assert!(!holds(&worker.state().join("log"), other), "{other}");
+        }
+    }
+}
+
 /// It may be at work there, which only it can say: whoever asks, and however, the chat stays whole
 /// until the computer is back. Then both copies go.
 #[test]

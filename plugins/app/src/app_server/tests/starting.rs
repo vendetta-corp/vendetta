@@ -1468,6 +1468,7 @@ fn a_refused_run_or_clone_says_why_without_its_code() {
         fake_control(socket_path.clone(), move |method, params| match method {
             "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
             "create_agent" => Some(Err(format!("project_unreachable: {why}"))),
+            "ui_call" => Some(Err(format!("worker_uncertain: worker_unreachable: {why}"))),
             _ => None,
         });
         let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
@@ -1484,6 +1485,12 @@ fn a_refused_run_or_clone_says_why_without_its_code() {
             start(&fixture, topic).is_some_and(|start| start["retry"] == true)
         });
         assert_eq!(start(&fixture, topic).unwrap()["reason"], why);
+        // Nor does a plugin's button show a cut link's.
+        write(
+            &mut socket,
+            json!({"type":"ui_action","request":"u","plugin":"p","node":"n","context":{}}),
+        );
+        assert_eq!(next_of(&mut socket, "ui_action_result")["message"], why);
     }
 }
 
