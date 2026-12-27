@@ -35,6 +35,8 @@ struct Service {
     create: Mutex<Create>,
     /// Why no run of the repository can start.
     reason: Mutex<Option<String>>,
+    /// Why its runs ended.
+    ended: Mutex<Option<String>>,
     specs: Mutex<Vec<HostSpec>>,
     after: Mutex<Option<After>>,
     /// How many of the next `destroy`s fail.
@@ -104,10 +106,12 @@ impl Provisioner for Service {
                 } else {
                     Status::Running
                 };
+                let mut info = info(status);
+                info.reason = self.ended.lock().unwrap().clone();
                 let runs = self.runs.lock().unwrap();
                 json!(
                     runs.keys()
-                        .map(|name| (name.clone(), info(status)))
+                        .map(|name| (name.clone(), info.clone()))
                         .collect::<BTreeMap<_, _>>()
                 )
             }
@@ -174,6 +178,7 @@ fn fleet(extra: &[(&str, &str)]) -> Fleet {
         forge: forge.clone(),
         create: Mutex::new(Create::Works),
         reason: Mutex::new(None),
+        ended: Mutex::default(),
         specs: Mutex::default(),
         after: Mutex::default(),
         stays: Mutex::default(),
@@ -656,13 +661,20 @@ fn a_run_that_does_not_start_says_why_and_leaves_nothing() {
     );
     *fleet.service.reason.lock().unwrap() = None;
 
-    for (create, why) in [
-        (Create::Refused, "no runner took CODE"),
+    for (create, ended, why) in [
+        (Create::Refused, None, "no runner took CODE"),
         (
             Create::Ends,
+            None,
             "svc-x ended before its worker linked: https://svc.example/runs/7",
         ),
+        (
+            Create::Ends,
+            Some("No build is kept:\nupdate it"),
+            "svc-x ended before its worker linked: No build is kept: update it. https://svc.example/runs/7",
+        ),
     ] {
+        *fleet.service.ended.lock().unwrap() = ended.map(str::to_owned);
         *fleet.service.create.lock().unwrap() = create;
         let (failed, _) = fleet.launch(fleet.owner(), json!({"place": "svc-x"}));
         let failed = format!("{:#}", failed.unwrap_err());

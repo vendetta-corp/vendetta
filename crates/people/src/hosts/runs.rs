@@ -4,7 +4,10 @@
 //! removing one that is over or whose worker is gone. Nothing here names a kind.
 
 use super::{BUSY, Context, made, vms};
-use crate::people::admin::jobs::{self, Kind as JobKind, State};
+use crate::people::{
+    admin::jobs::{self, Kind as JobKind, State},
+    sandboxes::cli::REVISION,
+};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::de::DeserializeOwned;
@@ -582,6 +585,7 @@ impl Making<'_> {
             name: self.name.to_owned(),
             repository: Some(repository),
             version: RELEASE.map(str::to_owned),
+            commit: REVISION.filter(|_| RELEASE.is_none()).map(str::to_owned),
             config: super::guest_config(&self.record.kind, &[]),
             enroll: Enroll {
                 url,
@@ -598,13 +602,19 @@ impl Making<'_> {
             .map_err(|error| anyhow!(shown(format!("{error:#}"))))?;
         let page = created.and_then(|created| created.page).map(shown);
         (self.step)("enroll");
-        wait(driver, self.name, page.as_deref(), self.step)
+        wait(driver, self.name, page.as_deref(), &shown, self.step)
     }
 }
 
 /// Waits for the run's worker to link: its id. A run that ended first says so,
-/// with its `page`.
-fn wait(driver: &Driver, name: &str, page: Option<&str>, step: &dyn Fn(&str)) -> Result<String> {
+/// with why, as `shown` makes it, and its `page`.
+fn wait(
+    driver: &Driver,
+    name: &str,
+    page: Option<&str>,
+    shown: &dyn Fn(String) -> String,
+    step: &dyn Fn(&str),
+) -> Result<String> {
     let every = vendetta_protocol::timer("RUN_LOOK", Duration::from_secs(10));
     let mut looked = Instant::now();
     let waiting = super::Waiting {
@@ -620,12 +630,17 @@ fn wait(driver: &Driver, name: &str, page: Option<&str>, step: &dyn Fn(&str)) ->
         let Ok(hosts) = call::<Hosts>(driver, HostRequest::Hosts, vms::QUICK) else {
             return Ok(());
         };
-        ensure!(
-            !over_in(&hosts, name),
-            "{name} ended before its worker linked{}",
-            page.map(|page| format!(": {page}")).unwrap_or_default()
-        );
-        Ok(())
+        if !over_in(&hosts, name) {
+            return Ok(());
+        }
+        let reason = hosts.get(name).and_then(|info| info.reason.clone());
+        let reason = reason.map(|reason| format!("{}.", shown(reason).trim_end_matches('.')));
+        let more: Vec<&str> = reason.as_deref().into_iter().chain(page).collect();
+        let colon = if more.is_empty() { "" } else { ": " };
+        bail!(
+            "{name} ended before its worker linked{colon}{}",
+            more.join(" ")
+        )
     })
 }
 
