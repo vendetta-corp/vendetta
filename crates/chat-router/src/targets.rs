@@ -120,11 +120,30 @@ impl Router {
             ensure!(known, "Invalid agent identity");
             agents.push(agent);
         }
+        self.drop_replaced(&mut agents);
         self.personal_master = self
             .master(&agents)
             .map(|master| (master.conversation_key.clone(), master.process_key.clone()));
         self.observe_agents(&agents);
         Ok(agents)
+    }
+
+    /// Drops from a listing a process that has exited while another runs its conversation: right
+    /// after it was replaced, both are listed.
+    fn drop_replaced(&self, agents: &mut Vec<Agent>) {
+        let shared = |agent: &Agent| {
+            let mut others = agents.iter();
+            others.any(|other| {
+                other.conversation_key == agent.conversation_key
+                    && other.process_key != agent.process_key
+            })
+        };
+        let gone: Vec<String> = agents
+            .iter()
+            .filter(|agent| shared(agent) && self.control.process_gone(&agent.process_key).gone)
+            .map(|agent| agent.process_key.clone())
+            .collect();
+        agents.retain(|agent| !gone.contains(&agent.process_key));
     }
 
     /// Whether the worker marks `agent` the Master, while the owner has one.

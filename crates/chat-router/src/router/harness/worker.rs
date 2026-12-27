@@ -472,7 +472,8 @@ pub fn open_with(
                 let elsewhere = vendetta_protocol::worker_identity(key)
                     .is_some_and(|(worker, _)| harness.fleet_id.as_deref() != Some(worker));
                 let mut gone = json!({
-                    "gone": harness.gone.0 && !elsewhere,
+                    "gone": (harness.gone.0 || harness.gone_processes.iter().any(|gone| gone == key))
+                        && !elsewhere,
                     "project_removed": harness.gone.1 && !elsewhere,
                 });
                 if let Some(ended) = harness.ended.get(key) {

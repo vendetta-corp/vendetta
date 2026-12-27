@@ -123,10 +123,12 @@ def words(number):
 
 class Device:
     """A paired device of the app: it keeps what it sent until the app says it has it, and sends
-    that, and whatever the app says was lost, again under the same id."""
+    that, and whatever the app says was lost, again under the same id. What the app refuses while
+    Claude is dead, which it says with a reason, the owner sends again as a new message."""
 
-    def __init__(self, port, token, chat):
-        self.port, self.token, self.chat = port, token, chat
+    def __init__(self, port, token, chat, accepted):
+        self.port, self.token, self.chat, self.accepted = port, token, chat, accepted
+        self.ids, self.refused = {}, collections.Counter()
         self.unsent, self.sent, self.resent = {}, {}, 0
         self.client = None
         self.over = False
@@ -167,6 +169,16 @@ class Device:
         with self.lock:
             if frame['type'] == 'sent' and frame['client_id'] in self.unsent:
                 self.sent[frame['client_id']] = self.unsent.pop(frame['client_id'])
+                self.ids[frame['id']] = frame['client_id']
+            elif frame['type'] == 'outcome' and frame['outcome'] == 'rejected' and frame.get('reason'):
+                refused = self.ids.pop(frame['id'], None)
+                if refused in self.sent:
+                    self.refused[frame['reason']] += 1
+                    request = str(uuid.uuid4())
+                    self.accepted[request] = self.accepted.pop(refused)
+                    self.unsent[request] = self.sent.pop(refused)
+                    time.sleep(.5)  # sleep-ok: the owner reads why before they send it again
+                    self.post(request, self.unsent[request])
             elif frame['type'] == 'error' and frame.get('client_id') in self.unsent:
                 raise AssertionError(frame)
             elif frame['type'] == 'lost':
@@ -362,7 +374,7 @@ def main():
             return next((topic['id'] for topic in topics if topic.get('conversation') == hashed), None)
         chat = chat_in(pair.until(chat_in, 'the chat of Claude', timeout=60))
         pair.close()
-        device = Device(port, token, chat)
+        device = Device(port, token, chat, accepted)
         wait(lambda: device.client, lambda: 'The device did not connect')
 
         sender = threading.Thread(target=sending)
@@ -426,7 +438,8 @@ def main():
             raise AssertionError(f'{failures[0]}\n{screen()}\n{(root / "worker.log").read_text()[-3000:]}')
         print(f'accepted {len(accepted)}, {sum(tries.values())} tries; killed {dict(killed)}', flush=True)
 
-        rows = wait(lambda: settled(accepted), lambda: f'{device.unsent} {open_ones(accepted)}', timeout=240, step=1)
+        rows = wait(lambda: not device.unsent and settled(dict(accepted)),
+                    lambda: f'{device.unsent} {dict(device.refused)} {open_ones(dict(accepted))}', timeout=240, step=1)
         seen = collections.defaultdict(set)
         for file in transcripts():
             for line in file.read_text().splitlines():
@@ -448,7 +461,8 @@ def main():
         twice = {number: records for number, records in seen.items() if len(records) > 1}
         unheard = sorted(accepted[request] for request, (row, _) in rows.items()
                          if row != 'may_have_arrived' and not seen[accepted[request]])
-        print(f'in the log: {dict(states)}; the device sent {device.resent} again', flush=True)
+        print(f'in the log: {dict(states)}; the device sent {device.resent} again, '
+              f'and as new after {dict(device.refused)}', flush=True)
         if twice or unheard or set(states) - {'read', 'may_have_arrived'}:
             keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
             shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
