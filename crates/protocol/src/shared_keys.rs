@@ -424,18 +424,9 @@ impl Registry {
             }
             Sharing::Shared => {}
         }
-        // A launch passes both as written: a reference would reach the harness
-        // as its text, so a credential there is refused, not referenced.
-        if let ["harnesses", _, launch @ ("args" | "env"), ..] = parts.as_slice() {
-            let named = match launch {
-                &"env" => variable_credential(parts.last().copied().unwrap_or_default(), value),
-                _ => argument_credential(value),
-            };
-            if let Some(named) = named {
-                return Some(format!(
-                    "{key} holds a credential ({named}), and a launch passes it as written: \
-                     set it in each worker's own config.toml"
-                ));
+        if let ["harnesses", _, launch @ ("args" | "env"), rest @ ..] = parts.as_slice() {
+            if let Some(why) = launch_refusal(launch, rest, value) {
+                return Some(format!("{key} {why}"));
             }
         } else if secret(&parts)
             && !value
@@ -604,54 +595,166 @@ pub fn counts_tokens(name: &str, text: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || byte == b'_')
 }
 
-/// Whether `text`, given to a flag, variable, or header named `name`, is a
-/// credential by that name: not a switch, a count of tokens, or the name of
-/// the variable that holds one (`env_key`).
-fn names_credential(name: &str, text: &str) -> bool {
-    let name = name.to_lowercase();
-    let mut parts = name.split(['-', '_', '.']);
-    name.bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-        && !parts.clone().any(|part| part == "env")
-        && parts.any(|part| part == "authorization" || secret(&[part]))
-        && !matches!(text, "" | "0" | "1" | "true" | "false")
-        && !counts_tokens(&name, text)
-}
+/// Words that name a credential in a launch's flag, variable, or header,
+/// beside [`SECRET_WORDS`].
+const LAUNCH_SECRET_WORDS: &[&str] = &["pass", "pwd", "authorization"];
 
-/// The name in `text` that is given a credential, as `NAME=VALUE` or a
-/// header's `NAME: VALUE`, one a line.
-fn assigned_credential(text: &str) -> Option<&str> {
-    text.lines().find_map(|line| {
-        let (name, value) = line.split_once(['=', ':'])?;
-        names_credential(name.trim(), value.trim()).then_some(name.trim())
-    })
-}
+/// Parts of a word that name one there, written together: `PGPASSWORD`.
+const JOINED_SECRETS: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "apikey",
+    "accesskey",
+    "secretkey",
+    "privatekey",
+    "credential",
+];
 
-/// What names a credential in the variable `name` set to `value`.
-fn variable_credential<'a>(name: &'a str, value: &'a toml::Value) -> Option<&'a str> {
-    let text = value.as_str()?;
-    if names_credential(name, text) {
-        return Some(name);
+/// What a word that names one is about, when this follows: `--token-budget`.
+const NOT_ITSELF: &[&str] = &[
+    "budget", "limit", "limits", "count", "window", "binding", "bindings", "map", "through",
+];
+
+/// Whether a flag, variable, or header named `name` holds a credential.
+fn credential_name(name: &str) -> bool {
+    // The shell's own: where it is.
+    if matches!(name, "PWD" | "OLDPWD") {
+        return false;
     }
-    assigned_credential(text)
+    let mut spaced = String::new();
+    let mut lower = false;
+    for letter in name.chars() {
+        // `accessToken` is two words.
+        if lower && letter.is_ascii_uppercase() {
+            spaced.push('_');
+        }
+        lower = letter.is_ascii_lowercase();
+        spaced.push(letter.to_ascii_lowercase());
+    }
+    let parts: Vec<&str> = spaced.split(['-', '_', '.']).collect();
+    parts.iter().enumerate().any(|(at, part)| {
+        let names = SECRET_WORDS.contains(part)
+            || LAUNCH_SECRET_WORDS.contains(part)
+            || JOINED_SECRETS.iter().any(|joined| part.contains(joined))
+            || ["token", "tokens", "secret", "secrets"]
+                .iter()
+                .any(|end| part.ends_with(end));
+        names
+            && !parts
+                .get(at + 1)
+                .is_some_and(|next| NOT_ITSELF.contains(next))
+            && !(part.ends_with("tokens") && parts.contains(&"max"))
+    })
 }
 
-/// The argument in the list `value` that gives a credential: `--api-key=VALUE`,
-/// or `--api-key` with the value after it.
-fn argument_credential(value: &toml::Value) -> Option<&str> {
-    let arguments: Vec<&str> = value
-        .as_array()?
-        .iter()
-        .filter_map(|a| a.as_str())
-        .collect();
-    arguments.iter().enumerate().find_map(|(at, argument)| {
-        assigned_credential(argument).or_else(|| {
-            let given = arguments
-                .get(at + 1)
-                .filter(|next| !next.starts_with('-'))?;
-            (argument.starts_with('-') && names_credential(argument, given)).then_some(*argument)
-        })
+/// Whether the argument's key `name` takes the name of a variable that holds
+/// a credential, as `text` is one: `model_providers.x.env_key="X_KEY"`.
+fn names_variable(name: &str, text: &str) -> bool {
+    let last = name.rsplit('.').next().unwrap_or_default();
+    let last = last.to_lowercase().replace('-', "_");
+    (last == "env_key" || last.ends_with("_env") || last.ends_with("_env_var"))
+        && text.starts_with(|first: char| first.is_ascii_uppercase() || first == '_')
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+/// Whether `text`, given to a flag, variable, or header named `name`, is a
+/// credential by that name: not a switch, nor a count of tokens.
+fn names_credential(name: &str, text: &str) -> bool {
+    credential_name(name)
+        && !matches!(text, "" | "0" | "1" | "true" | "false")
+        && !counts_tokens(name, text)
+}
+
+/// Whether some name in `text` is given a credential, before any of its `=`
+/// and `:`: `NAME=VALUE`, a header's `NAME: VALUE`, a field of JSON. In an
+/// `argument`, a key may name the variable that holds it instead.
+fn gives_credential(text: &str, argument: bool) -> bool {
+    text.match_indices(['=', ':']).any(|(at, sign)| {
+        let before = text[..at].trim_end_matches([' ', '\t', '"', '\'', '\\', ']', '+']);
+        let start = before
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c)))
+            .map_or(0, |at| {
+                at + before[at..].chars().next().map_or(1, char::len_utf8)
+            });
+        // A folder of a path list, a model's name.
+        if sign == ":" && before[..start].ends_with('/') {
+            return false;
+        }
+        let name = &before[start..];
+        let after = text[at + 1..].trim_start_matches([' ', '\t', '"', '\'', '\\']);
+        if after
+            .get(..7)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("bearer "))
+        {
+            return true;
+        }
+        let value = after
+            .split(|c: char| c.is_whitespace() || ",;&\"'\\}".contains(c))
+            .next()
+            .unwrap_or_default();
+        names_credential(name, value) && !(argument && names_variable(name, value))
     })
+}
+
+/// Whether the variable `name` set to `text` gives a credential, by its name
+/// or in its text, a command line's included.
+fn variable_credential(name: &str, text: &str) -> bool {
+    names_credential(name, text)
+        || gives_credential(text, false)
+        || flag_credential(&text.split_whitespace().collect::<Vec<_>>()).is_some()
+}
+
+/// Which of `arguments` gives a credential: `--api-key=VALUE`, or `--api-key`
+/// with the value after it.
+fn argument_credential(arguments: &[&str]) -> Option<usize> {
+    arguments
+        .iter()
+        .position(|argument| gives_credential(argument, true))
+        .or_else(|| flag_credential(arguments))
+}
+
+/// Which of `arguments` is a flag that takes the one after it as a credential.
+fn flag_credential(arguments: &[&str]) -> Option<usize> {
+    arguments.windows(2).position(|pair| {
+        let [flag, given] = pair else { return false };
+        let is_flag = given.starts_with("--") || (given.starts_with('-') && given.len() == 2);
+        flag.starts_with('-')
+            && !flag.contains(['=', ':'])
+            && !is_flag
+            && names_credential(flag, given)
+            && !names_variable(flag, given)
+    })
+}
+
+/// Why a harness's launch setting `launch` (`args`, `env`) is not shared as
+/// `value`, `rest` its key below: of another kind, or a credential. A launch
+/// passes both as written, so a reference would reach the harness as its
+/// text. Never says the value, nor a name read out of it.
+fn launch_refusal(launch: &str, rest: &[&str], value: &toml::Value) -> Option<String> {
+    let credential = |place: String| {
+        format!(
+            "holds a credential{place}, and a launch passes it as written: \
+             set it in each worker's own config.toml"
+        )
+    };
+    match (launch, rest, value) {
+        ("args", [], toml::Value::Array(values)) => {
+            let arguments: Vec<&str> = values.iter().filter_map(toml::Value::as_str).collect();
+            if arguments.len() != values.len() {
+                return Some("takes a list of strings".into());
+            }
+            argument_credential(&arguments).map(|at| credential(format!(" (argument {})", at + 1)))
+        }
+        ("args", ..) => Some("takes a list of strings".into()),
+        (_, [], toml::Value::Table(_)) => None,
+        (_, [name], toml::Value::String(text)) => {
+            variable_credential(name, text).then(|| credential(String::new()))
+        }
+        _ => Some("takes a string for each variable".into()),
+    }
 }
 
 /// Where the user info ends in `after`, what follows a URL's `://`: at its `@`.
@@ -1062,6 +1165,12 @@ mod tests {
                 "env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = '32000'",
                 "env.CLAUDE_CODE_SKIP_BEDROCK_AUTH = '1'",
                 "env.NODE_OPTIONS = '--max-old-space-size=4096'",
+                "args = ['-c', 'x.bearer_token_env_var=X_TOKEN', '--api-key-env', 'X_KEY']",
+                "args = ['--token-budget', '5k', '--key-bindings=vim', '--pass-through=all']",
+                "args = ['--auth', '--model', 'vendor/key:free', '--no-auth', '-c', 'a=b']",
+                "env.MAX_TOKENS = '32k'",
+                "env.PATH = '/opt/token:/opt/key:/usr/bin'",
+                "env = {}",
             ] {
                 let text = format!("[harnesses.claude]\n{good}\n");
                 assert_eq!(kept(&text), (read(&text), Vec::new()), "{good}");
@@ -1075,12 +1184,36 @@ mod tests {
                 "env.ANTHROPIC_AUTH_TOKEN = 'pass://Agents/invented-1'",
                 "env.ANTHROPIC_CUSTOM_HEADERS = \"X-Team: a\\nAuthorization: Bearer invented-1\"",
                 "env.HTTPS_PROXY = 'https://me:invented-1@h.dev'",
+                "args = ['--header=Authorization: Bearer invented-1']",
+                "args = ['--header=X-Team: Bearer invented-1']",
+                "args = ['--env=API_KEY=invented-1']",
+                "args = ['--config=model_providers.x.api_key=invented-1']",
+                "args = ['-c', 'mcp_servers.x.env.X_TOKEN=\"invented-1\"']",
+                "args = ['-c', 'mcp_servers.x.env.X_ENV=1,KEY=invented-1']",
+                "args = ['-c', 'x.env_key=invented-1']",
+                "args = ['--settings', '{\"env\": {\"accessToken\": \"invented-1\"}}']",
+                "args = ['--url=https://h.dev/?token=invented-1']",
+                "args = ['--apikey', '-invented-1']",
+                "args = ['--model', 'a', '--token', 5]",
+                "args = '--api-key=invented-1'",
+                "env.X_HEADERS = 'x=1,authorization=invented-1'",
+                "env.X_FLAGS = '--verbose --api-key invented-1'",
+                "env.X_ENV_TOKEN = 'invented-1'",
+                "env.X_ENV_API_KEY = 'invented-1'",
+                "env.X_API_KEY_ENV = 'invented-1'",
+                "env.X_APIKEY = 'invented-1'",
+                "env.XPASSWORD = 'invented-1'",
+                "env.X_PASS = 'invented-1'",
+                "env.X_PWD = 'invented-1'",
+                "env.X_TOKEN = 8315",
+                "env.X.TOKEN = 'invented-1'",
                 "command = ['invented-1']",
             ] {
                 let (kept, ignored) = kept(&format!("[harnesses.claude]\n{bad}\n"));
                 assert!(kept.is_empty(), "{bad}: {kept}");
                 assert_eq!(ignored.len(), 1, "{bad}");
                 assert!(!ignored[0].contains("invented-1"), "{ignored:?}");
+                assert!(!ignored[0].contains("8315"), "{ignored:?}");
             }
         }
     }
