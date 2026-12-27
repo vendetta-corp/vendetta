@@ -7,7 +7,7 @@ use super::{
     Line, Own,
     link::{
         Link,
-        agents::{Copy, Entry, PROTOCOL, Told, Took, quiet_after},
+        agents::{Copy, Entry, MOST_BYTES, PROTOCOL, Told, Took, quiet_after},
     },
     now_ms,
 };
@@ -18,6 +18,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+
+/// The most bytes kept of the agents of a host that is not the owner's own.
+const CONTAINED: usize = 1024 * 1024;
 
 struct Worker {
     /// None once it ended.
@@ -34,6 +37,8 @@ struct Worker {
     deleted: Vec<String>,
     /// Why it has no list.
     why: Option<&'static str>,
+    /// What was told since its list changed last is not of people's agents alone.
+    news: bool,
     /// Asking it for its whole list again was logged on this link.
     logged: bool,
 }
@@ -67,6 +72,7 @@ impl Agents {
             quiet: false,
             deleted: Vec::new(),
             why: (protocol < PROTOCOL).then_some(old),
+            news: false,
             logged: false,
         };
         workers.insert(id.to_owned(), worker);
@@ -136,14 +142,32 @@ impl Agents {
         self.0.lock().unwrap().remove(id);
     }
 
-    /// Worker `id` told its list, or what changed in it: whether it is another
-    /// now.
-    pub(super) fn told(&self, id: &str, name: &str, link: &Arc<Link>, told: Told) -> bool {
+    /// Worker `id`, one of the `owners`' or on a host one made, told its list,
+    /// or what changed in it: whether it is another now for the others, whom
+    /// it says nothing of people's agents.
+    pub(super) fn told(
+        &self,
+        id: &str,
+        name: &str,
+        link: &Arc<Link>,
+        told: Told,
+        owners: bool,
+    ) -> bool {
         let mut workers = self.0.lock().unwrap();
         let Some(worker) = workers.get_mut(id).filter(|worker| worker.has(link)) else {
             return false;
         };
-        let took = worker.list.take(told);
+        let others = |number: &u32| {
+            worker
+                .list
+                .entry(*number)
+                .is_some_and(|entry| !persons(entry))
+        };
+        worker.news |= told.whole
+            || told.changed.iter().any(|(_, entry)| !persons(entry))
+            || told.gone.iter().any(others);
+        let most = if owners { MOST_BYTES } else { CONTAINED };
+        let took = worker.list.take_within(told, most);
         worker.drop_told();
         let mut back = false;
         if matches!(took, Took::Changed | Took::Same) {
@@ -151,7 +175,13 @@ impl Agents {
             back = std::mem::take(&mut worker.quiet);
         }
         match took {
-            Took::Changed => (worker.why, worker.until_ms) = (None, None),
+            Took::Changed => {
+                let news = std::mem::take(&mut worker.news);
+                let right = worker.until_ms.take().is_none();
+                if worker.why.take().is_none() && right && !news {
+                    return false;
+                }
+            }
             Took::Same if back => worker.until_ms = None,
             Took::Same | Took::Waiting => return false,
             Took::Again(why) => {
@@ -274,28 +304,52 @@ mod tests {
         let one = |state: &str| run("p", state);
         let asked = || agents.processes("lab", "c");
         agents.linked("lab", &link, PROTOCOL);
-        agents.told("lab", "lab", &link, teller.line(&one("1"), false).unwrap());
+        agents.told(
+            "lab",
+            "lab",
+            &link,
+            teller.line(&one("1"), false).unwrap(),
+            true,
+        );
         assert_eq!(agents.processes("lab", "p"), ["p"]);
         assert!(agents.processes("lab", "other").is_empty());
         agents.deleted("lab", asked());
         assert_eq!(listed(), 0);
         // Looked at before it was deleted, told after.
-        agents.told("lab", "lab", &link, teller.line(&one("2"), false).unwrap());
+        agents.told(
+            "lab",
+            "lab",
+            &link,
+            teller.line(&one("2"), false).unwrap(),
+            true,
+        );
         assert_eq!(listed(), 0);
-        agents.told("lab", "lab", &link, teller.line(&json!([]), true).unwrap());
+        agents.told(
+            "lab",
+            "lab",
+            &link,
+            teller.line(&json!([]), true).unwrap(),
+            true,
+        );
         // The same again is another.
-        agents.told("lab", "lab", &link, teller.line(&one("3"), true).unwrap());
+        agents.told(
+            "lab",
+            "lab",
+            &link,
+            teller.line(&one("3"), true).unwrap(),
+            true,
+        );
         assert_eq!(listed(), 1);
         // Resumed before its worker looked again: its list never lacked it.
         agents.deleted("lab", asked());
         assert_eq!(listed(), 0);
         let next = teller.line(&run("next", "4"), false).unwrap();
-        agents.told("lab", "lab", &link, next);
+        agents.told("lab", "lab", &link, next, true);
         assert_eq!(listed(), 1);
         // Resumed, and told so, before the answer to the deletion is read.
         let ended = asked();
         let last = teller.line(&run("last", "5"), false).unwrap();
-        agents.told("lab", "lab", &link, last);
+        agents.told("lab", "lab", &link, last, true);
         agents.deleted("lab", ended);
         assert_eq!(listed(), 1);
     }
@@ -309,7 +363,13 @@ mod tests {
         let list = json!([{"process_key": "p", "state": "running"}]);
         let until = || agents.last("lab").unwrap().until_ms;
         let mut tell = |list: &Value, summed: bool| {
-            agents.told("lab", "lab", &link, teller.line(list, summed).unwrap())
+            agents.told(
+                "lab",
+                "lab",
+                &link,
+                teller.line(list, summed).unwrap(),
+                true,
+            )
         };
         quiet("0");
         agents.linked("lab", &link, PROTOCOL);
@@ -339,7 +399,7 @@ mod tests {
         let mut wrong = Teller::default();
         wrong.line(&json!([]), false);
         let lost = wrong.line(&json!([]), true).unwrap();
-        assert!(!agents.told("lab", "lab", &link, lost));
+        assert!(!agents.told("lab", "lab", &link, lost, true));
         assert!(agents.listed("lab").is_err());
     }
 
@@ -359,7 +419,8 @@ mod tests {
             "lab",
             "lab",
             &first,
-            teller.line(&list("1"), false).unwrap()
+            teller.line(&list("1"), false).unwrap(),
+            true
         ));
         assert_eq!(titles(), Some((vec![json!("1")], None)));
         let before = now_ms();
@@ -375,7 +436,13 @@ mod tests {
         assert_eq!(titles(), Some((vec![json!("1")], until)));
         assert!(agents.listed("lab").is_err(), "it told none on this link");
         agents.left("lab", &first, true);
-        assert!(agents.told("lab", "lab", &next, teller.line(&json!([]), false).unwrap()));
+        assert!(agents.told(
+            "lab",
+            "lab",
+            &next,
+            teller.line(&json!([]), false).unwrap(),
+            true
+        ));
         assert_eq!(titles(), Some((vec![], None)));
         agents.left("lab", &next, true);
         assert!(titles().unwrap().1.is_some(), "it had none");
@@ -389,8 +456,30 @@ mod tests {
             "lab",
             &next,
             Teller::default().line(&list("2"), false).unwrap(),
+            true,
         );
         agents.left("lab", &next, false);
         assert_eq!(titles(), None);
+    }
+
+    #[test]
+    fn a_change_in_a_persons_agents_is_no_news_for_the_other_workers() {
+        let (agents, link, mut teller) = (Agents::default(), link(), Teller::default());
+        let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "s");
+        let theirs = vendetta_protocol::peer_key("ana", &own).unwrap();
+        let mut tell = |own_state: &str, their_state: Option<&str>| {
+            let mut list = vec![json!({"conversation_key": own, "state": own_state})];
+            list.extend(
+                their_state.map(|state| json!({"conversation_key": theirs, "state": state})),
+            );
+            let line = teller.line(&json!(list), false).unwrap();
+            agents.told("lab", "lab", &link, line, true)
+        };
+        agents.linked("lab", &link, PROTOCOL);
+        assert!(tell("1", Some("1")));
+        assert!(!tell("1", Some("2")));
+        assert!(!tell("1", None));
+        assert!(tell("2", Some("2")));
+        assert!(tell("3", Some("2")));
     }
 }

@@ -15,7 +15,7 @@ use std::{
 };
 use vendetta_base::link::{
     Link,
-    agents::{self, PROTOCOL, Teller},
+    agents::{self, PROTOCOL, Teller, Told},
     lists::{self, LISTS},
     wire::{Line, Own},
 };
@@ -188,6 +188,34 @@ fn asker(
     }
 }
 
+/// How long a part of a long line waits for the one before it to go, while the
+/// link carries much else.
+const PART_WAIT: Duration = Duration::from_secs(10);
+
+/// Sends what is new in `rows`. Each part of a long line is queued once the
+/// one before it went, so that messages and approvals go between them.
+fn send(
+    link: &Link,
+    teller: &mut Teller,
+    rows: &Value,
+    sum: bool,
+    own: impl Fn(Told) -> Own,
+) -> Result<()> {
+    let lines = match link.protocol() >= lists::PROTOCOL {
+        true => teller.lines(rows, sum),
+        // It knows no parts.
+        false => teller.line(rows, sum).into_iter().collect(),
+    };
+    for (at, told) in lines.into_iter().enumerate() {
+        let until = Instant::now() + PART_WAIT;
+        while at > 0 && link.has_queued() && !link.closed() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        link.send(&Line::Other(own(told)))?;
+    }
+    Ok(())
+}
+
 /// Sends what is new in `list` over `link` until it ends: the first change
 /// at once, those that follow it gathered.
 pub(crate) fn tell(link: &Link, woken: &Woken, list: &mut dyn FnMut() -> Result<Value>) {
@@ -208,9 +236,7 @@ pub(crate) fn tell(link: &Link, woken: &Woken, list: &mut dyn FnMut() -> Result<
                 if sum {
                     summed = Instant::now();
                 }
-                if let Some(told) = teller.line(&answer["agents"], sum)
-                    && link.send(&Line::Other(Own::Agents(told))).is_err()
-                {
+                if send(link, &mut teller, &answer["agents"], sum, Own::Agents).is_err() {
                     return;
                 }
             }
@@ -264,6 +290,8 @@ struct Look {
     whole: bool,
     /// When its last look ended, and how long that took.
     last: Option<(Instant, Duration)>,
+    /// It gave no list.
+    failed: bool,
 }
 
 impl Look {
@@ -272,6 +300,9 @@ impl Look {
         let Some((at, took)) = self.last else {
             return now;
         };
+        if self.failed {
+            return at + took.max(RETRY);
+        }
         let rest = took * REST;
         match self.changed || self.whole {
             true => at + least.max(rest),
@@ -333,8 +364,7 @@ impl Looks {
     /// One that `failed` is looked at again soon, though nothing changes.
     fn looked(&self, at: usize, took: Duration, failed: bool) {
         let look = &mut self.lock().lists[at];
-        look.changed |= failed;
-        let took = if failed { took.max(RETRY) } else { took };
+        look.failed = failed;
         look.last = Some((Instant::now(), took));
     }
 }
@@ -380,11 +410,68 @@ pub(crate) fn tell_lists(
             // Before the look: the next, a sum's time after it, tells one again.
             *summed = began;
         }
-        if let Some(told) = teller.line(&list.rows(answer), sum) {
-            let list = list.method.to_owned();
-            if link.send(&Line::Other(Own::List { list, told })).is_err() {
-                return;
-            }
+        let own = |told| Own::List {
+            list: list.method.to_owned(),
+            told,
+        };
+        if send(link, teller, &list.rows(answer), sum, own).is_err() {
+            return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_else_is_said_goes_between_the_parts_of_a_long_list() {
+        let accept = Box::new(|| anyhow::bail!("not asked"));
+        let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, Box::new(|_| {}));
+        let rows: Vec<_> = (0..50)
+            .map(|n| json!({"process_key": n.to_string(), "title": "x".repeat(8000)}))
+            .collect();
+        let telling = {
+            let link = link.clone();
+            vendetta_instance::spawn(move || {
+                send(
+                    &link,
+                    &mut Teller::default(),
+                    &json!(rows),
+                    true,
+                    Own::Agents,
+                )
+            })
+        };
+        let next = || {
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                if let Some(line) = lines.try_recv() {
+                    return Line::parse(&line).unwrap();
+                }
+                assert!(Instant::now() < until, "nothing is sent");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        assert!(matches!(next(), Line::Other(Own::Agents(told)) if told.more));
+        // Whatever part is queued now, this comes right after it.
+        link.send(&Line::Other(Own::Ping)).unwrap();
+        let mut before = 0;
+        while !matches!(next(), Line::Other(Own::Ping)) {
+            before += 1;
+        }
+        assert!(before <= 1, "{before} parts went first");
+        while !matches!(next(), Line::Other(Own::Agents(told)) if !told.more) {}
+        telling.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_list_that_could_not_be_read_is_looked_at_again_soon() {
+        let (now, mut look) = (Instant::now(), Look::default());
+        look.last = Some((now, Duration::from_millis(1)));
+        look.failed = true;
+        assert_eq!(look.due(Duration::from_millis(500), now), now + RETRY);
+        look.failed = false;
+        assert!(look.due(Duration::from_millis(500), now) > now + RETRY);
     }
 }

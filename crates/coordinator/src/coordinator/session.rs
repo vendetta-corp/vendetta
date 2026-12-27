@@ -382,7 +382,7 @@ impl At {
                 coordinator.router.told(id, name, link, told);
             }
             Own::List { list, told } => {
-                (coordinator.joined).told(id, name, link, &list, told);
+                (coordinator.joined).told((id, name), !contained, link, &list, told);
             }
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
             Own::Reads { reads } => {

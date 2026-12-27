@@ -191,7 +191,8 @@ fn a_persons_agent_is_listed_once_and_told_to_no_worker() {
     let first = one.link_listing(&coordinator, shared("one", "ana"));
     let two = StandIn::join(&coordinator, "two");
     let second = two.link_listing(&coordinator, shared("two", "anna"));
-    (first.tells(), second.tells());
+    first.tells();
+    second.tells();
 
     let compared = compare(&coordinator).unwrap();
     // The one that answers is the Master's: its own row of it is shown.

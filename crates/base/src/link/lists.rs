@@ -43,7 +43,14 @@ pub const LISTS: &[List] = &[
     },
     List {
         method: "overview",
-        events: &[Event::Agents, Event::History, Event::Alerts, Event::Live],
+        events: &[
+            Event::Agents,
+            Event::History,
+            Event::Alerts,
+            Event::Live,
+            Event::Tasks,
+            Event::Schedules,
+        ],
         // As often as the app reads it.
         least: Duration::from_secs(2),
         entries: &["attention", "running", "ready", "ended"],
@@ -55,6 +62,11 @@ pub const LISTS: &[List] = &[
     small("live", &[Event::Live]),
     small("notifications", &[Event::Notifications]),
 ];
+
+/// Whether a list may be another after `event`.
+pub fn changes(event: &Event) -> bool {
+    LISTS.iter().any(|list| list.events.contains(event))
+}
 
 pub fn list(method: &str) -> Option<&'static List> {
     LISTS.iter().find(|list| list.method == method)

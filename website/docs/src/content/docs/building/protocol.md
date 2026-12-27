@@ -2689,7 +2689,8 @@ A worker tells the coordinator its live agents, only those that changed (from li
 one that speaks less is named with an `error` that it needs the update): `{"agents": {seq,
 whole?, changed?: [[number, agent]], gone?: [number], sum?}}`. The first line on a link is `whole`;
 each later one has the `seq` after the last, and `sum`, of the whole list, comes once a minute.
-`agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A change
+`agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A line past
+64 KiB goes in parts from link protocol 11, `more` on all but the last, taken with the last. A change
 goes at once, those within 500 ms of it together. The coordinator answers a missed line or another
 sum `{"agents_again": {}}`: the next line is whole. It sends the other workers an `agents` event
 only when a list changed. A linked worker none of whose lines it could take for 150 s, as one that
