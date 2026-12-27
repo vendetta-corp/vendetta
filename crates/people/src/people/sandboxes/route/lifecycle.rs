@@ -427,6 +427,23 @@ fn refuse_master_off(links: &Arc<Links>, target: &Target) -> Result<()> {
     Ok(())
 }
 
+/// The last process sandbox `link`'s history has for `conversation`, one of
+/// its own keys, and whether it exited.
+fn last_run(link: &Link, conversation: &str) -> Option<(String, bool)> {
+    let asked = json!({"conversation_key": conversation});
+    let history = link
+        .call("list_history", asked, Duration::from_secs(30))
+        .ok()?;
+    let entry = history["entries"]
+        .as_array()?
+        .iter()
+        .find(|entry| text(entry, "conversation_key") == conversation)?;
+    Some((
+        text(entry, "process_key").to_owned(),
+        entry["exited"] == true,
+    ))
+}
+
 pub(super) fn resume(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -443,9 +460,11 @@ pub(super) fn resume(
         crate::people::above::above().check_start(&target.sandbox, provider, None)?;
     }
     let link = links.start_sandbox(&target.sandbox)?;
+    let before = last_run(&link, &target.key).map(|(process, _)| process);
     let mut receipt = forward(links, target, "resume_agent", args.clone())?;
     let name = target.sandbox.clone();
-    // The resumed process, once the sandbox lists it.
+    // The resumed process, once the sandbox lists it, or its history has it as
+    // exited: one that ended before a listing saw it is in none.
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let mut process = None;
     while process.is_none() && std::time::Instant::now() < deadline {
@@ -456,6 +475,11 @@ pub(super) fn resume(
                 .flatten()
                 .find(|agent| text(agent, "conversation_key") == target.key)
                 .map(|agent| text(agent, "process_key").to_owned());
+        }
+        if process.is_none() && before.is_some() {
+            process = last_run(&link, &target.key)
+                .filter(|(last, exited)| *exited && before.as_ref() != Some(last))
+                .map(|(last, _)| last);
         }
         if process.is_none() {
             std::thread::sleep(Duration::from_millis(250));

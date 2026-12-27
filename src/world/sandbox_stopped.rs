@@ -2,7 +2,8 @@
 //!
 //! - they read exited from the host's copy, and a send is refused with
 //!   `sandbox_stopped`;
-//! - `resume_agent` starts the sandbox and resumes one there;
+//! - `resume_agent` starts the sandbox and resumes one there, and names the
+//!   process also of one that ended before a listing had it;
 //! - `vendetta agent send` to one resumes it inside, then sends once;
 //! - `delete_history` takes the plan as `plan_history_deletion` gave it,
 //!   and the entry is never listed again;
@@ -455,4 +456,70 @@ fn a_sandboxs_conversation_is_unsure_while_the_projects_cannot_be_read() {
     std::fs::remove_file(sandboxes.join("projects.json")).unwrap();
     let gone = named();
     assert!(gone["incomplete"].is_null(), "{gone}");
+}
+
+#[test]
+fn a_resumed_agent_that_ends_at_once_is_not_waited_for() {
+    let host = Host::start_with(
+        "host",
+        &[NAME],
+        "",
+        &[("VENDETTA_TEST_LINK_REFRESH_MS", "200")],
+    );
+    host.create(NAME);
+    host.worker
+        .call(
+            "create_agent",
+            json!({"project": NAME, "provider": "fixture", "cwd": host.repos[NAME]}),
+        )
+        .unwrap();
+    let mut agent = Value::Null;
+    wait("the sandbox agent idle", || {
+        agent = host
+            .agents(NAME)
+            .into_iter()
+            .find(|agent| agent["state"] == "idle" && agent["session_id"] != "")
+            .unwrap_or(Value::Null);
+        !agent.is_null()
+    });
+    host.worker
+        .call("close_agent", json!({"id": agent["id"]}))
+        .unwrap();
+    let mut exited = Value::Null;
+    wait("its exit in the history", || {
+        exited = entry(&host, &agent["conversation_key"]).unwrap_or(Value::Null);
+        exited["exited"] == true
+    });
+    // Each agent's status record is named by its pid.
+    let hooks = host
+        .inside(NAME)
+        .run(vendetta_agents::agents::hooks::directory);
+    let pids = || -> std::collections::BTreeSet<u64> {
+        let files = std::fs::read_dir(&hooks).unwrap().flatten();
+        files
+            .filter_map(|file| file.path().file_stem()?.to_str()?.parse().ok())
+            .collect()
+    };
+    let before = pids();
+    let (resumed, took) = std::thread::scope(|scope| {
+        let resuming = scope.spawn(|| {
+            let began = std::time::Instant::now();
+            let resumed = host
+                .worker
+                .call("resume_agent", json!({"id": exited["id"]}));
+            (resumed.unwrap(), began.elapsed())
+        });
+        let mut started = None;
+        wait("the resumed agent starts", || {
+            started = pids().difference(&before).next().copied();
+            started.is_some()
+        });
+        super::project_file::kill(&json!({"pid": started}));
+        resuming.join().unwrap()
+    });
+    assert!(took.as_secs() < 10, "{took:?}");
+    assert!(
+        resumed["process_key"].is_string() && resumed["process_key"] != agent["process_key"],
+        "{resumed}"
+    );
 }
