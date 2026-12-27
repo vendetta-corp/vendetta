@@ -2038,6 +2038,7 @@ fn a_saved_first_message_goes_from_its_computer_and_outlasts_a_long_start() {
         move || match takes.load(Ordering::SeqCst) {
             true => json!({"outcome":"sent","row":{"source":"r","ts_ms":42}}),
             false => {
+                // sleep-ok: the stand-in worker's call waits a while for the agent, as a real one does
                 thread::sleep(Duration::from_millis(100));
                 json!({"outcome":"waiting","reason":"starting"})
             }
@@ -2081,6 +2082,7 @@ fn a_restart_goes_on_with_a_start_whose_first_message_is_saved() {
             socket_path.clone(),
             move |params| match launches.fetch_add(1, Ordering::SeqCst) {
                 0 => {
+                    // sleep-ok: the launch outlasts the app's process, which ends while it runs
                     thread::sleep(Duration::from_secs(1));
                     None
                 }
@@ -2119,6 +2121,7 @@ fn deleting_a_starting_chat_takes_its_saved_message_back() {
         started,
         |_| json!([]),
         || {
+            // sleep-ok: the stand-in worker's call waits a while for the agent, as a real one does
             thread::sleep(Duration::from_millis(100));
             json!({"outcome":"waiting"})
         },
