@@ -36,10 +36,11 @@ fn outlived_stop(agent: &Agent) -> bool {
 }
 
 /// Whether a worker's refusal, nothing typed, passes by itself: the state not
-/// known this moment, the harness's bridge settling, or no reason at all.
+/// known this moment, the harness's bridge settling, someone typing in its
+/// terminal just now, or no reason at all.
 pub(super) fn passing(reason: Option<vendetta_protocol::InputBlockReason>) -> bool {
-    use vendetta_protocol::InputBlockReason::{NativeInspection, UnknownState};
-    matches!(reason, None | Some(NativeInspection | UnknownState))
+    use vendetta_protocol::InputBlockReason::{Busy, NativeInspection, UnknownState};
+    matches!(reason, None | Some(Busy | NativeInspection | UnknownState))
 }
 
 /// What a message waits for, as the agent's worker says, `name` its harness.
@@ -55,6 +56,20 @@ pub(super) fn words(name: &str, reason: Option<vendetta_protocol::InputBlockReas
         }
         Some(reason) => reason.message().trim_end_matches('.').to_owned(),
     }
+}
+
+/// What a chat that marks no message says of `count` that wait, `why` first.
+pub(super) fn wait_line(why: &str, count: usize, owner_chat: bool) -> String {
+    let goes = match count {
+        1 => "Your message goes",
+        _ => "Your messages go",
+    };
+    let stop = if owner_chat {
+        "/stop drops what waits and ends the agent."
+    } else {
+        "/stop drops what waits."
+    };
+    format!("{why}. {goes} once it can. {stop}")
 }
 
 /// What a chat says of `count` messages dropped for a stop.

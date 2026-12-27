@@ -43,12 +43,6 @@ fn until(router: &mut Router, harness: &Arc<Mutex<Harness>>, done: impl Fn(&Harn
     }
 }
 
-fn requests(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
-    let calls = harness.lock().calls.clone();
-    let sent = calls.iter().filter(|(name, _)| name == "send_message");
-    sent.map(|(_, args)| args["request"].clone()).collect()
-}
-
 /// Whatever the agent does, its message goes to the worker at once, which says
 /// what it waits for; it shows that, and no longer once the worker says so.
 #[test]
@@ -61,7 +55,7 @@ fn a_saved_message_goes_past_every_state_and_shows_what_it_waits_for() {
         let (_directory, harness, mut router) = saving(state, waits(Some(why)));
         say(&harness, &router, 1, "sentinel");
         until(&mut router, &harness, |h| !h.waits.is_empty());
-        assert_eq!(requests(&harness), ["request-1"], "{state}");
+        assert_eq!(harness.lock().sent_as, ["request-1"], "{state}");
         assert!(router.held_prompts.is_empty(), "{state}");
         let (message, said) = harness.lock().waits.last().cloned().unwrap();
         assert_eq!(message, "1");
@@ -91,7 +85,7 @@ fn an_unanswered_try_is_made_again_under_the_same_request() {
     until(&mut router, &harness, |h| {
         h.input_deliveries.last() == Some(&("1".into(), Some(crate::app_wire::Receipt::Waiting)))
     });
-    let requests = requests(&harness);
+    let requests = harness.lock().sent_as.clone();
     assert!(requests.len() >= 2, "{requests:?}");
     assert!(requests.iter().all(|request| request == "request-1"));
 }
@@ -136,4 +130,25 @@ fn a_message_its_worker_does_not_save_is_held_here() {
         assert_eq!(router.held_prompts["conversation-a"].len(), 1, "{saves}");
         assert!(sent_prompts(&harness).is_empty(), "{saves}");
     }
+}
+
+/// Another platform's message has a name from the router: the worker saves it
+/// too, and its chat, which marks no message, is told once that it waits.
+#[test]
+fn another_platforms_message_waits_in_the_worker_and_its_chat_is_told_once() {
+    let (_directory, harness, mut router) = saving("running", waits(Some("busy")));
+    harness.lock().holds_behind_questions = false;
+    harness.lock().prompts = vec![json!({"prompt":"request-1","delivery":"waiting","why":"busy"})];
+    router.passing_wait = Duration::ZERO;
+    say(&harness, &router, 1, "sentinel");
+    harness.lock().rich_updates[0].request = None;
+    for _ in 0..4 {
+        router.receipts.due = true;
+        router.tick().unwrap();
+    }
+    assert_eq!(harness.lock().sent_as.len(), 1);
+    assert!(router.held_prompts.is_empty());
+    let sent = sent_text(&harness);
+    let told = sent.iter().filter(|said| said.contains("goes once it can"));
+    assert_eq!(told.count(), 1, "{sent:?}");
 }

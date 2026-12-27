@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::{
-    Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
+    Background, Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
     ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent,
     Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
@@ -530,6 +530,14 @@ impl Plugin for Claude {
                     && value["message"]["content"]
                         .as_str()
                         .is_some_and(|text| !text.trim_start().starts_with(['<', '['])))
+    }
+
+    fn ended_work<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        ended_task(value)
+    }
+
+    fn background<'v>(&self, value: &'v Value) -> Vec<Background<'v>> {
+        background(value)
     }
 
     fn is_final_record(&self, value: &Value) -> bool {
@@ -1081,6 +1089,121 @@ fn task_notification(value: &Value) -> Option<Option<String>> {
             .map(|(id, _)| id.trim().to_owned())
             .filter(|id| !id.is_empty()),
     )
+}
+
+/// The background work a call asks for, or its result says was started.
+fn background(value: &Value) -> Vec<Background<'_>> {
+    if !root(value) {
+        return Vec::new();
+    }
+    if value["type"] != "user" || result_ids(value).is_empty() {
+        return calls(value)
+            .into_iter()
+            .filter(|(_, _, input)| input["run_in_background"] == true)
+            .filter_map(|(id, _, _)| id.map(Background::Asked))
+            .collect();
+    }
+    let result = &value["toolUseResult"];
+    let status = result["status"].as_str().unwrap_or_default();
+    let launched = status.ends_with("_launched") || result["isAsync"] == true;
+    let id = [
+        &result["backgroundTaskId"],
+        &result["resumedAgentId"],
+        &result["revivedAgentId"],
+        &result["subscription"]["taskId"],
+    ]
+    .into_iter()
+    // Claude's todo list calls its entries tasks too.
+    .chain(
+        (launched || !result["persistent"].is_null() || !result["timeoutMs"].is_null())
+            .then_some(&result["taskId"]),
+    )
+    .chain(launched.then_some(&result["agentId"]))
+    .find_map(Value::as_str);
+    if id.is_none()
+        && let Some(moved) = moved_call(value)
+    {
+        return vec![moved];
+    }
+    let failed = || {
+        let blocks = value["message"]["content"].as_array();
+        blocks.is_some_and(|blocks| blocks.iter().any(|block| block["is_error"] == true))
+    };
+    match id {
+        Some(id) => vec![Background::Started(id)],
+        // A teammate among them, whose end is told otherwise.
+        None if launched || status.ends_with("_spawned") => vec![Background::Unknown],
+        None if status == "completed" || failed() => vec![Background::Nothing],
+        None => Vec::new(),
+    }
+}
+
+/// What a result says in words alone: a long call to an MCP server that Claude moved to the
+/// background, or refused to make again while it runs there. A command's output or a file's text
+/// may say the same, so results with those don't count.
+fn moved_call(value: &Value) -> Option<Background<'_>> {
+    const SAID: [&str; 2] = [
+        "to the background as task",
+        "running in the background as task",
+    ];
+    let result = &value["toolUseResult"];
+    if ["stdout", "file", "filenames"]
+        .iter()
+        .any(|field| !result[*field].is_null())
+    {
+        return None;
+    }
+    let blocks = value["message"]["content"].as_array()?;
+    let results = blocks.iter().filter(|block| block["type"] == "tool_result");
+    let texts = results.flat_map(|block| {
+        let inner = block["content"].as_array().into_iter().flatten();
+        inner
+            .map(|inner| &inner["text"])
+            .chain([&block["content"]])
+            .filter_map(Value::as_str)
+    });
+    let after = |text: &'_ str| {
+        SAID.iter()
+            .find_map(|said| Some(text.find(said)? + said.len()))
+    };
+    let (text, at) = texts.filter_map(|text| Some((text, after(text)?))).next()?;
+    let id = text[at..].trim_start_matches([' ', '"', '\'', '`']);
+    let end = id.find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
+    let id = &id[..end.unwrap_or(id.len())];
+    Some(match id {
+        "" => Background::Unknown,
+        id => Background::Started(id),
+    })
+}
+
+/// The background task whose end Claude is told of, between turns or, as an
+/// attachment, within one, or that it stopped. A monitor's events have no
+/// status, nor has its time running out.
+fn ended_task(value: &Value) -> Option<&str> {
+    let stopped = &value["toolUseResult"];
+    if root(value) && value["type"] == "user" && stopped["task_type"].is_string() {
+        return stopped["task_id"].as_str();
+    }
+    let text = if root(value) && value["type"] == "attachment" {
+        &value["attachment"]["prompt"]
+    } else {
+        reminder_content(value)?
+    };
+    let body = text
+        .as_str()?
+        .trim_start()
+        .strip_prefix("<task-notification>")?;
+    let within = |tag: &str| {
+        let (_, rest) = body.split_once(&format!("<{tag}>"))?;
+        Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+    };
+    let ended = match within("status") {
+        Some(status) => matches!(status, "completed" | "failed" | "killed" | "stopped"),
+        None => within("event").is_some_and(|event| {
+            event.starts_with("[Monitor expired after") || event.starts_with("[Monitor timed out")
+        }),
+    };
+    ended.then(|| within("task-id"))?
 }
 
 fn reminder_content(value: &Value) -> Option<&Value> {

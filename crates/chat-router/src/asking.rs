@@ -669,22 +669,15 @@ impl Router {
         if !lasts || std::mem::replace(told, true) {
             return Ok(());
         }
-        let goes = match held.len() {
-            1 => "Your message goes",
-            _ => "Your messages go",
-        };
+        let count = held.len();
         let first = held.updates.front().context("Empty held prompt queue")?;
         let (destination, message) = (first.destination.clone(), first.message_id.clone());
         // Its message says so already.
         if message.is_some_and(|message| self.shows_held(&destination, &message)) {
             return Ok(());
         }
-        let stop = if self.transport.capabilities().owner_chat {
-            "/stop drops what waits and ends the agent."
-        } else {
-            "/stop drops what waits."
-        };
-        self.notice(&destination, &format!("{why}. {goes} once it can. {stop}"))
+        let owner_chat = self.transport.capabilities().owner_chat;
+        self.notice(&destination, &waiting::wait_line(&why, count, owner_chat))
     }
 
     /// Shows on `update`, held for `key`, what it waits for.

@@ -61,6 +61,8 @@ pub enum RestartBy {
 
 /// How the refusal to repair an agent someone started by hand starts.
 pub const BY_HAND: &str = "by_hand:";
+/// How the refusal to repair one whose launch can't be repeated starts.
+pub const NO_LAUNCH: &str = "launch:";
 
 /// What agents call on a control handle.
 pub trait Handle {

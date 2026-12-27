@@ -155,6 +155,19 @@ pub enum HiddenInput {
     StepStop,
 }
 
+/// What a record says of [background work](Plugin::background).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Background<'v> {
+    /// The call of this ID asks for some: its result is to say what became of it.
+    Asked(&'v str),
+    /// It started, or was resumed.
+    Started(&'v str),
+    /// Some started whose end no record would tell.
+    Unknown,
+    /// The calls the record answers left none running.
+    Nothing,
+}
+
 impl HiddenInput {
     /// Whether it may have stopped the turn.
     pub fn stops(&self) -> bool {
@@ -624,6 +637,18 @@ pub trait Plugin: Send + Sync {
     /// [follow-up](HiddenInput::FollowUp), which always is such input.
     fn goes_on(&self, _value: &Value) -> bool {
         false
+    }
+
+    /// The id of the background work, as the session's status names it, that a
+    /// record says has ended.
+    fn ended_work<'v>(&self, _value: &'v Value) -> Option<&'v str> {
+        None
+    }
+
+    /// What a record says of background work its calls start, resume or ask
+    /// for, by the ids [`ended_work`](Self::ended_work) tells their ends with.
+    fn background<'v>(&self, _value: &'v Value) -> Vec<Background<'v>> {
+        Vec::new()
     }
 
     /// The background jobs a record says its calls started, as a later

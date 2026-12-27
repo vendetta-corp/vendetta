@@ -59,8 +59,8 @@ pub trait Harness: Send + Sync {
         unsupported("history")
     }
     /// When the transcript was last written, if its newest turn is over and
-    /// nothing it was given since goes on; `None` when that is not certain.
-    fn turn_over(&self, _session: &SessionRef) -> Result<Option<i64>> {
+    /// nothing it was given since goes on, nor any of `read.work`; `None` when that is not certain.
+    fn turn_over(&self, _read: &TurnOverRead) -> Result<Option<i64>> {
         unsupported("turn_over")
     }
     /// The next part of the transcript as the message log keeps it; `None` without a transcript.

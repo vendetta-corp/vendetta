@@ -57,6 +57,9 @@ struct Tracked {
     cancellable: bool,
     /// Why it waits, saved, in the agent's worker; none once the agent has it.
     why: Option<InputBlockReason>,
+    /// Since when its chat, which marks no message, was not told so; told once.
+    untold: Option<Instant>,
+    told: bool,
 }
 
 /// A waiting prompt as the state file keeps it, oldest first.
@@ -95,6 +98,8 @@ impl Receipts {
                     shown: false,
                     cancellable: false,
                     why: None,
+                    untold: None,
+                    told: false,
                 },
             );
         }
@@ -281,13 +286,51 @@ impl Router {
         let Some(transport) = self.effect_or_skip() else {
             return;
         };
-        let _ = match why {
+        let marked = match why {
             Some(why) => {
                 let why = format!("Waiting: {}", super::waiting::words(&name, Some(why)));
                 transport.input_waits(destination, message, &why)
             }
             None => transport.input_delivery(destination, message, Some(Receipt::Waiting)),
         };
+        let marked = marked.unwrap_or(true) || why.is_none();
+        let mut tracked = self.receipts.tracked.values_mut();
+        if let Some(tracked) = tracked
+            .find(|tracked| tracked.destination == *destination && tracked.message == message)
+        {
+            tracked.untold =
+                (!marked && !tracked.told).then(|| tracked.untold.unwrap_or_else(Instant::now));
+        }
+    }
+
+    /// Tells each chat that marks no message, once, of one that waits for long.
+    fn tell_saved_waits(&mut self) {
+        let wait = self.passing_wait;
+        let due = |tracked: &Tracked| tracked.untold.is_some_and(|since| since.elapsed() >= wait);
+        let mut told = Vec::new();
+        for tracked in self.receipts.tracked.values_mut() {
+            if due(tracked) {
+                (tracked.untold, tracked.told) = (None, true);
+                told.extend(tracked.why.map(|why| (tracked.destination.clone(), why)));
+            }
+        }
+        for (destination, why) in told {
+            let topics = &self.state.topics;
+            let topic = topics
+                .iter()
+                .find(|topic| topic.destination.as_ref() == Some(&destination) && !topic.deleted);
+            let provider = topic.map(|topic| topic.provider.clone());
+            let name = self
+                .harnesses()
+                .name(&provider.unwrap_or_default())
+                .to_owned();
+            let why = format!("Waiting: {}", super::waiting::words(&name, Some(why)));
+            let owner_chat = self.transport.capabilities().owner_chat;
+            let _ = self.notice(
+                &destination,
+                &super::waiting::wait_line(&why, 1, owner_chat),
+            );
+        }
     }
 
     /// How many of the owner's messages wait, saved, in the worker of the
@@ -636,6 +679,8 @@ impl Router {
                 shown: true,
                 cancellable: false,
                 why: None,
+                untold: None,
+                told: false,
             },
         );
         self.keep_followed();
@@ -650,6 +695,7 @@ impl Router {
     /// that shows no delivery says so in its chat instead. A failed read is
     /// retried on the next tick; a display never is.
     pub(super) fn deliver_receipts(&mut self) {
+        self.tell_saved_waits();
         let again = self
             .receipts
             .unanswered

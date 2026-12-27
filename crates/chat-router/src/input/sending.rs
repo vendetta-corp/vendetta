@@ -214,9 +214,22 @@ impl Router {
         voice_transcript: Option<String>,
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
-        let request = Self::request_of(update, current).map(str::to_owned);
-        if request.is_none() && !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
-            let receipt = self.call("send_message", json!({"id": current.id, "text": prompt}));
+        let own = Self::request_of(update, current).map(str::to_owned);
+        if own.is_none() && !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
+            // Kept with it if it has to wait, so the worker's log has it once
+            // however often it is tried.
+            let request = match &update.request {
+                Some(request) => request.clone(),
+                None => vendetta_protocol_rt::process::uuid()?,
+            };
+            let receipt = self.call(
+                "send_message",
+                json!({"id": current.id, "text": prompt, "request": request}),
+            );
+            let update = &Incoming {
+                request: Some(request),
+                ..update.clone()
+            };
             return self.finish_send_message(
                 SendTarget {
                     update,
@@ -248,7 +261,7 @@ impl Router {
                     &expected_id,
                     &conversation_key,
                     &process_key,
-                    (&prompt_text, request.as_deref()),
+                    (&prompt_text, own.as_deref()),
                     send_timeout,
                 );
                 let _ = tx.send(result);

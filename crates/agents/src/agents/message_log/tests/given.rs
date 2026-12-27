@@ -480,6 +480,49 @@ fn a_message_edited_since_it_was_read_goes_only_with_its_new_words() {
     assert_eq!(state("edited").0, State::Given);
 }
 
+/// Twenty tries while its agent can't take it, over restarts of the worker: each has a number of
+/// its own, so what its Mod says of one is never taken for another.
+#[test]
+fn a_message_tried_again_and_again_is_one_row() {
+    let desk = Desk::new("log-inbox-tries");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    inbox::accept(&agent, "tried", "words", &kept(false)).unwrap();
+    let mut tries = std::collections::HashSet::new();
+    for turn in 0..20 {
+        if turn % 5 == 4 {
+            drop(keeper);
+            keeper = desk.giving();
+        }
+        let mut send = Sending::kept(inbox::find("tried").unwrap().unwrap(), false);
+        let id = send.give(&agent, &start, "").unwrap().unwrap();
+        send.refused();
+        drop(send);
+        let given = inbox::find("tried").unwrap().unwrap();
+        assert!(given.wait(InputBlockReason::Busy).unwrap());
+        // Its Mod took it back, and says so.
+        tell(&[], &[&id]);
+        keeper.take_given().unwrap();
+        keeper.follow_given().unwrap();
+        assert_eq!(state("tried").0, State::Waiting);
+        assert_eq!(messages(&keeper).len(), 1);
+        assert!(tries.insert(id));
+    }
+    let taken = inbox::find("tried").unwrap().unwrap();
+    let mut send = Sending::kept(taken, false);
+    let last = send.give(&agent, &start, "").unwrap().unwrap();
+    drop(send);
+    // An earlier try's fate is not its own.
+    tell(
+        &[(&given::message_of(&last), "row", 0)],
+        &[tries.iter().next().unwrap()],
+    );
+    desk.write(&[desk.prompt("row", "words", true)]);
+    desk.read(&mut keeper);
+    assert_eq!(messages(&keeper), [read("row", 0, "tried")]);
+}
+
 #[test]
 fn a_message_of_the_inbox_is_shown_as_its_row_has_it() {
     let desk = Desk::new("log-inbox-shown");

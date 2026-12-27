@@ -2,8 +2,8 @@
 
 The owner's rules, as `agents.md`'s are (`src/control/methods/restart.rs`, `agents::restarts`).
 
-- Restart is the owner's and the worker's: the exact process stops and its conversation resumes as a resume does; declared ones are paused while they stop.
-- When anything is uncertain, don't restart. Refused mid-turn or with a question or approval open unless forced; of unknown state, unless its transcript shows its turn over (`turn_over`), no background work was last named, and its prompt is empty.
+- Restart is the owner's and the worker's: the exact process stops and its conversation resumes where it began, wherever the process went; a declared one is paused meanwhile.
+- When anything is uncertain, don't restart. Refused mid-turn or with a question or approval open unless forced; of unknown state, unless its transcript shows its turn over, and the background work last named or started since (`turn_over`), and its prompt is empty.
 - Prompts the bridge held are withdrawn first and sent again exactly once, never on failure; their text stays in memory only. Saved ones (`conversation/inbox.rs`) go back to waiting in the log instead.
 - The worker restarts on its own only:
   - an agent whose turn ended on a refused login renewed since it started, resending only a prompt read within ten minutes before;
@@ -12,4 +12,4 @@ The owner's rules, as `agents.md`'s are (`src/control/methods/restart.rs`, `agen
   - one whose native bridge (no Mod) reports `replaced`, once idle a minute, once per process.
 - The first two are once per 30 minutes, and only of agents Vendetta launched: the chat of one started by hand is told once what its owner can do.
 - A stop at the same moment wins over the worker's restart.
-- Each restart is noted in its chat and told to its managers.
+- Each is noted in its chat and told to its managers.

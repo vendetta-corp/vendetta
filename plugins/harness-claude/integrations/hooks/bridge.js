@@ -65,11 +65,20 @@ const unsaid = (tool, name, value) => (tool === 'Bash' && name === 'timeout') ||
 // How long the owner's message may stand in Claude's prompt before the draft
 // it took the place of is put back: past any terminal's time for a key.
 const TYPING_MS = 30000;
+// How long after the owner's last edit of the box it is still theirs alone.
+const EDITING_MS = 5000;
 // What a pasted image or text leaves in a draft.
 const ATTACHED = /\[[^\]\n]+ #\d+[^\]\n]*\]/;
 // Text as told apart in the prompt, which drops what a terminal draws as nothing.
 const drawn = text => (typeof text === 'string' ? text : '').normalize('NFC')
   .replace(/\s+/g, ' ').replace(/[\p{C}\p{Variation_Selector}]/gu, '').trim();
+// What a box that holds the message put there holds beside it, which goes in
+// front of it: the cursor stands there. Null when it no longer holds it.
+const beside = (text, { drawn: message, placed }) => {
+  if (drawn(text) === message) return '';
+  const at = text.endsWith(placed) ? text.length - placed.length : text.indexOf(placed);
+  return at < 0 ? null : text.slice(0, at) + text.slice(at + placed.length);
+};
 // Rows told that the next helper hears again.
 const MAX_ROWS = 16;
 // The prompts a session was given last, kept to know one that comes again.
@@ -680,6 +689,9 @@ export class NativeBridge {
     this.draft = null;
     // The prompts this Mod itself was given, whose fates it tells.
     this.live = new Set();
+    // The owner's edits of the box, counted, and when the last was.
+    this.edits = 0;
+    this.editedAt = null;
     // The turn Vendetta interrupts keeps its held prompts out of the refused
     // tools' results: they run as the next turn, right after it ends.
     this.keepHeld = null;
@@ -1652,12 +1664,15 @@ export class NativeBridge {
     let status = 'stopped';
     let placing = false;
     try {
+      const { edits } = this;
+      const editing = await this.editing(api);
       const { text: draft, cursor } = await api.prompt.read();
       if (this.pending === command) this.pending = null;
+      if (editing || edits !== this.edits) status = 'busy';
       // One with an attachment in it would come back without it.
-      if (may() && !ATTACHED.test(draft)) {
+      else if (may() && !ATTACHED.test(draft)) {
         this.pending = command;
-        const typing = this.typing = { id: command.id, slash, drawn: drawn(text), placed: text, draft: { text: draft, cursor }, timer: null };
+        const typing = this.typing = { id: command.id, slash, drawn: drawn(text), placed: text, at: 0, box: text, draft: { text: draft, cursor }, timer: null };
         // Whatever becomes of the worker, no message of ours is left there.
         typing.timer = api.clock.after(TYPING_MS, () => void this.untype(api, typing, true)
           .then(back => back && this.delivered(api, [typing.id], 'dropped')).catch(() => {}));
@@ -1665,7 +1680,10 @@ export class NativeBridge {
         // list under the prompt opens for Enter to pick from.
         placing = true;
         const box = await api.prompt.fill({ text, mode: 'replace', ...(slash ? {} : { cursor: 0 }) });
-        if (box?.isFilled) typing.placed = box.text;
+        if (box?.isFilled) {
+          if (typing.box === typing.placed) typing.box = box.text;
+          typing.placed = box.text;
+        }
         if (box?.refusal === 'dialog') {
           this.forgetTyping(typing);
           status = 'terminal';
@@ -1678,30 +1696,60 @@ export class NativeBridge {
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket, status === 'accepted' ? 'waiting' : undefined);
   }
+  // The owner edited the box: `e` as Claude tells it, `text` what it holds since.
+  // With the message in it, where that stands follows from the edit, until one
+  // reaches into it or the box changed some other way.
+  async edited(api, e, text) {
+    this.edits++;
+    const { typing } = this;
+    if (typing && typing.at !== null) {
+      if (e.text !== typing.box || (e.end > typing.at && e.start < typing.at + typing.placed.length)) typing.at = null;
+      else {
+        if (e.end <= typing.at) typing.at += e.inputText.length - (e.end - e.start);
+        typing.box = text;
+        if (!text.startsWith(typing.placed, typing.at)) typing.at = null;
+      }
+    }
+    try { this.editedAt = await api.clock.now(); } catch { /* The count tells of it. */ }
+  }
+  async editing(api) {
+    if (this.editedAt === null) return false;
+    try { return Math.abs(await api.clock.now() - this.editedAt) < EDITING_MS; } catch { return false; }
+  }
   forgetTyping(typing) {
     typing.timer?.cancel();
     if (this.typing === typing) this.typing = null;
   }
   // Just before Enter: whether the box holds the message and nothing the owner
-  // typed since.
+  // typed since. Once the box no longer holds it, sent by them or cleared, it
+  // is forgotten: their next prompt is not it.
   async alone(api, command, socket) {
     this.pending = command;
     const { typing } = this;
     let status = 'rejected';
     try {
       const box = await api.prompt.read();
-      if (typing && typing.id === command.prompt && this.typing === typing && drawn(box.text) === typing.drawn) status = 'accepted';
+      if (typing && typing.id === command.prompt && this.typing === typing) {
+        const rest = beside(box.text, typing);
+        if (rest === '') { typing.due = true; status = 'accepted'; }
+        else if (rest === null) {
+          this.forgetTyping(typing);
+          await this.typedOver(api, typing, null);
+        }
+      }
     } catch { status = 'uncertain'; }
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
   }
   // The owner's message entered at the prompt, with whatever they typed around
-  // it at that moment: Claude has it now.
+  // it, as their edits show or once Enter was due: Claude has it now.
   takeTyped(e) {
     const { typing } = this;
     if (!typing || e.origin?.kind !== 'composer') return null;
     // A command is told by its name, which an alias is not.
-    if (typeof e.command === 'string' ? !typing.slash : !drawn(e.text).includes(typing.drawn)) return null;
+    if (typeof e.command === 'string' ? !typing.slash
+      : drawn(e.text) !== typing.drawn && !(typing.at !== null && drawn(e.text) === drawn(typing.box)) &&
+        !(typing.due && drawn(e.text).includes(typing.drawn))) return null;
     this.forgetTyping(typing);
     typing.entered = typeof e.command === 'string' ? typing.drawn : drawn(e.text);
     if (typeof e.command !== 'string') typing.given = this.rows.give([typing], e.text, 'composer');
@@ -1715,19 +1763,20 @@ export class NativeBridge {
     if (state) void this.delivered(api, [typing.id], state);
     await this.restoreDraft(api);
   }
-  // Takes the message out of the box again, the draft back in its place after
-  // what the owner typed there meanwhile. True only once it is out: gone from
-  // the box, Claude may have it. `over` gives up on it all the same.
+  // Takes the message out of the box again, the draft back in its place, with
+  // what the owner typed there meanwhile where they were in it. True only once
+  // it is out: gone from the box, Claude may have it. `over` gives up on it all
+  // the same.
   async untype(api, typing, over = false) {
     const box = await api.prompt.read();
     if (this.typing !== typing) return false;
-    const { draft, placed } = typing;
-    const at = box.text.indexOf(placed);
-    const rest = drawn(box.text) === typing.drawn ? '' : at < 0 ? null : box.text.slice(0, at) + box.text.slice(at + placed.length);
+    const { draft } = typing;
+    const rest = beside(box.text, typing);
     // An attachment pasted beside it would come back without itself.
     if (rest !== null && !ATTACHED.test(rest)) {
-      const put = await api.prompt.fill(rest ? { text: draft.text ? `${rest}\n${draft.text}` : rest, mode: 'replace', cursor: Math.min(box.cursor, rest.length) }
-        : { text: draft.text, mode: 'replace', cursor: draft.cursor });
+      const at = Math.min(draft.cursor ?? draft.text.length, draft.text.length);
+      const put = await api.prompt.fill({ text: draft.text.slice(0, at) + rest + draft.text.slice(at), mode: 'replace',
+        cursor: at + Math.min(box.cursor, rest.length) });
       // Entered in between, its fate is told by `takeTyped`.
       if (this.typing !== typing) return false;
       if (put?.isFilled) { this.forgetTyping(typing); return true; }

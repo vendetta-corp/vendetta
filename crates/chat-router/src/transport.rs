@@ -352,9 +352,9 @@ pub struct HistoryCursor {
 #[derive(Clone)]
 pub struct Incoming {
     pub sequence: i64,
-    /// The device's own id of the message, the same however often it sends it:
-    /// where the agent's worker saves messages, it is saved under it. Set by
-    /// the app only.
+    /// The message's own id, the same with every try: where the agent's worker
+    /// saves messages, it is saved under it. The device's own from the app;
+    /// from another platform the router's, made at the first try.
     pub request: Option<String>,
     /// Exact authorized user-authored input; never an update sequence or callback prompt.
     pub message_id: Option<String>,
