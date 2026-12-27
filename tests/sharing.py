@@ -571,8 +571,9 @@ for path in {paths!r}:
         print('PASS the admin sees a person\'s own providers\' state over the link, and no one else does')
 
         # Sharing: one switch each, at once, and what each target never takes.
+        terminal = owned_worker.Control(envs['georgi'])
         def set_entry(to, what, on=True, error=False):
-            return owner.call('sharing_set', {'to': to, 'what': what, 'on': on}, error=error, timeout=90)
+            return terminal.call('sharing_set', {'to': to, 'what': what, 'on': on}, error=error, timeout=90)
         assert set_entry('person:carol', 'claude', on=False)['entry'] == {'to': 'person:carol', 'what': 'claude'}
         set_entry('person:carol', 'claude')
         set_entry('everyone', 'claude')

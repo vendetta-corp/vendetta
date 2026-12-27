@@ -244,6 +244,8 @@ listen = "{relay_socket}"
 
 def run(temp, env, shop, sessions, socket, config, log):
     owner = Owner(temp / 'relay.sock')
+    # At their own terminal: what no plugin decides for them.
+    person = owned_worker.Control(env)
     folder = str(shop)
 
     def files():
@@ -355,11 +357,11 @@ def run(temp, env, shop, sessions, socket, config, log):
     # Trusting takes the file as the owner was shown it.
     shown = ours()['hash']
     owned_worker.Committed(shop).write_text(FILE + '\n# edited after it was shown\n')
-    error = owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown}, error=True)
+    error = person.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown}, error=True)
     assert 'changed' in error, error
     owned_worker.Committed(shop).write_text(FILE)
     wait_for(lambda: ours()['hash'] == shown, 'The restored file was not read')
-    owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown})
+    person.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown})
     print('PASS trusting refuses a file that changed since it was shown')
     wait_for(lambda: all(a['state'] == 'running' for a in agent_states().values()) and len(agent_states()) == 3,
              lambda: f'The declared agents did not start: {agent_states()}', timeout=120)
@@ -466,7 +468,7 @@ prompt = "EXTRA"
                                 'The detached approval probe did not answer'))
     assert 'owner_only' in (probe.get('error') or ''), probe
     for kind, id in (('agent', 'newbie'), ('schedule', 'extra')):
-        owner.call('approve_project_item', {'folder': folder, 'kind': kind, 'id': id, 'hash': ours()['hash']})
+        person.call('approve_project_item', {'folder': folder, 'kind': kind, 'id': id, 'hash': ours()['hash']})
     newbie = wait_for(lambda: named('newbie'), 'An approved agent did not start')
     wait_for(lambda: 'NEWBIE BRIEF' in typed(newbie['session_id']), 'The approved agent got no brief')
     wait_for(lambda: 'extra' in file_schedules(), 'An approved schedule was not synced')
@@ -487,7 +489,7 @@ brief = "NEWBIE BRIEF"
     wait_for(lambda: agent_states().get('newbie', {}).get('state') == 'awaiting_approval',
              lambda: f'A re-added agent did not wait for approval again: {agent_states()}')
     assert declared('newbie') is None
-    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'newbie', 'hash': ours()['hash']})
+    person.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'newbie', 'hash': ours()['hash']})
     again = wait_for(lambda: named('newbie'), 'The re-approved agent was not bound')
     assert again['conversation_key'] == newbie['conversation_key'], 'Re-approved, it did not take back its conversation'
     owned_worker.Committed(shop).write_text(approved_file)
@@ -520,7 +522,7 @@ brief = "NEWBIE BRIEF"
     assert 'invalid' in status.stdout and 'bogus' in status.stdout, status.stdout
     invalid = ours()
     assert not invalid['pending'] and 'broken' not in {a['id'] for a in invalid['agents']}, invalid
-    error = owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'broken',
+    error = person.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'broken',
                                                 'hash': invalid['hash']}, error=True)
     assert 'does not check' in error, error
     owned_worker.Committed(shop).write_text(valid)
@@ -562,7 +564,7 @@ brief = "NEWBIE BRIEF"
     owned_worker.Committed(shop).write_text(valid)
     wait_for(lambda: agent_states().get('deep', {}).get('state') == 'awaiting_approval',
              'The id back in the file did not wait for approval')
-    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'deep', 'hash': ours()['hash']})
+    person.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'deep', 'hash': ours()['hash']})
     back = wait_for(lambda: named('deep'), 'The id back in the file was not bound')
     assert back['conversation_key'] == keys['deep'], (back, keys)
     passes()
@@ -628,7 +630,7 @@ brief = "NEWBIE BRIEF"
     current_file = owned_worker.Committed(shop).read_text()
     owned_worker.Committed(shop).write_text(current_file + '\n[agents.flaky]\nprovider = "omp"\n')
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'awaiting_approval', 'flaky was not seen')
-    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'flaky', 'hash': ours()['hash']})
+    person.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'flaky', 'hash': ours()['hash']})
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'failed',
              lambda: f'An uncertain start did not fail: {agent_states()}', timeout=150)
     reason = agent_states()['flaky']['reason']
@@ -648,7 +650,7 @@ brief = "NEWBIE BRIEF"
     picky = '\n[agents.picky]\nprovider = "omp"\non = { place = "nowhere" }\n'
     owned_worker.Committed(shop).write_text(current_file + picky)
     wait_for(lambda: agent_states().get('picky', {}).get('state') == 'awaiting_approval', 'picky was not seen')
-    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'picky', 'hash': ours()['hash']})
+    person.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'picky', 'hash': ours()['hash']})
     wait_for(lambda: agent_states().get('picky', {}).get('state') == 'waiting_place',
              lambda: f'An unmatched on did not wait for a place: {agent_states()}', timeout=60)
     assert 'place = "nowhere"' in agent_states()['picky']['reason'], agent_states()['picky']
@@ -670,17 +672,17 @@ brief = "NEWBIE BRIEF"
           'and stays')
 
     # Deleting its conversation pauses it; its next start is fresh.
-    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
+    person.call('start_declared', {'folder': folder, 'id': 'helper'})
     live = wait_for(lambda: named('helper'), 'The failed agent did not start again')
     owner.call('close_agent', {'id': live['id']}, timeout=60)
     entry = wait_for(lambda: next((e for e in owner.call('list_history')['entries']
                                    if e['exited'] and e['conversation_key'] == live['conversation_key']), None),
                      'The closed conversation was not recorded')
     plan = owner.call('plan_history_deletion', {'id': entry['id']})
-    owner.call('delete_history', {'plan': plan['plan']})
+    person.call('delete_history', {'plan': plan['plan']})
     wait_for(lambda: agent_states()['helper']['state'] == 'paused'
              and not agent_states()['helper'].get('conversation_key'), 'Deleting did not pause it')
-    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
+    person.call('start_declared', {'folder': folder, 'id': 'helper'})
     fresh = wait_for(lambda: named('helper'), 'The deleted agent did not start fresh')
     assert fresh['conversation_key'] != live['conversation_key']
     started = wait_for(lambda: next((s for s in starts() if s['pid'] == fresh['pid']), None),
@@ -726,7 +728,7 @@ brief = "NEWBIE BRIEF"
 
 def untrust(owner, folder, file_schedules, declared, agents, fresh):
     # Untrusting leaves agents running, unmanaged, and removes the schedules.
-    owner.call('trust_project', {'folder': folder, 'trusted': False})
+    person.call('trust_project', {'folder': folder, 'trusted': False})
     wait_for(lambda: not file_schedules(), 'Untrusting kept the file schedules')
     wait_for(lambda: declared('helper') is None and any(a['pid'] == fresh['pid'] for a in agents()),
              'Untrusting stopped or kept managing the agents')
@@ -736,13 +738,13 @@ def untrust(owner, folder, file_schedules, declared, agents, fresh):
     # checkouts are gone is untrusted by its id.
     plain = Path(folder).parent / 'plain'
     plain.mkdir()
-    refused = owner.call('trust_project', {'folder': str(plain), 'trusted': True, 'hash': ''}, error=True)
+    refused = person.call('trust_project', {'folder': str(plain), 'trusted': True, 'hash': ''}, error=True)
     assert 'in no git repository' in refused, refused
     gone = owned_worker.git_repo(Path(folder).parent / 'gone')
-    trusted = owner.call('trust_project', {'folder': str(gone), 'trusted': True, 'hash': ''})
+    trusted = person.call('trust_project', {'folder': str(gone), 'trusted': True, 'hash': ''})
     assert trusted['trusted'] is True and trusted['id'].startswith('local:host:'), trusted
     shutil.rmtree(gone)
-    assert owner.call('trust_project', {'project_id': trusted['id'], 'trusted': False}) == {
+    assert person.call('trust_project', {'project_id': trusted['id'], 'trusted': False}) == {
         'id': trusted['id'], 'trusted': False}
     print('PASS a folder in no repository cannot be trusted, and a project with no checkout left is '
           'untrusted by its id')

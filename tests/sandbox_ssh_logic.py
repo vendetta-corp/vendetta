@@ -323,9 +323,9 @@ listen = "{relay_socket}"
                 return next((f for f in control.call('project_files')['files'] if f['folder'] == root), None)
             found = wait(file_listed, lambda: f'the remote project\'s file: {control.call("project_files")}', timeout=60)
             assert found['state'] == 'untrusted', found
-            control.call('trust_project', {'folder': root, 'trusted': True, 'hash': found['hash']})
+            decider.call('trust_project', {'folder': root, 'trusted': True, 'hash': found['hash']})
             wait(lambda: (file_listed() or {}).get('state') == 'trusted', lambda: f'trusted: {file_listed()}', timeout=30)
-            control.call('trust_project', {'folder': root, 'trusted': False})
+            decider.call('trust_project', {'folder': root, 'trusted': False})
             print('PASS a remote project\'s vendetta.toml is trusted by its clone\'s root, no folder here')
 
             # A branch of the owner's goes in; one made inside comes out.

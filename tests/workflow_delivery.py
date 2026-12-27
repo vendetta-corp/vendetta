@@ -272,7 +272,7 @@ def project_files(rpc, owner, key, folder, project_file):
     assert 'SCOPED RULES' not in text()
     print('PASS an untrusted file\'s workflows apply nowhere; one not installed is noted')
 
-    owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
+    rpc.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
     wait_for(lambda: 'SCOPED RULES' in text(), lambda: f'The file\'s workflow did not apply: {text()!r}')
     assert text().index('MEMBER RULES') < text().index('SCOPED RULES'), text()
     print('PASS trusting the file applies the workflows it names, after every project\'s')
@@ -282,7 +282,7 @@ def project_files(rpc, owner, key, folder, project_file):
                                                  for item in file['pending']) and file)(ours()),
                        lambda: f'The added workflow did not wait: {ours()}')
     assert 'LATER RULES' not in text() and 'SCOPED RULES' in text(), text()
-    owner.call('approve_project_item', {'folder': folder, 'kind': 'workflow', 'id': 'later',
+    rpc.call('approve_project_item', {'folder': folder, 'kind': 'workflow', 'id': 'later',
                                         'hash': waiting['hash']})
     wait_for(lambda: 'LATER RULES' in text(), lambda: f'The approved workflow did not apply: {text()!r}')
     assert text().index('SCOPED RULES') < text().index('LATER RULES'), text()
@@ -291,7 +291,7 @@ def project_files(rpc, owner, key, folder, project_file):
     project_file.write_text('project = "work"\nworkflows = ["later"]\n')
     wait_for(lambda: 'SCOPED RULES' not in text(), 'A workflow taken out of the file still applied')
     assert 'LATER RULES' in text(), text()
-    owner.call('trust_project', {'folder': folder, 'trusted': False})
+    rpc.call('trust_project', {'folder': folder, 'trusted': False})
     wait_for(lambda: 'LATER RULES' not in text(), 'An untrusted file\'s workflow still applied')
     print('PASS a workflow taken out of the file, or the file untrusted, stops applying')
 

@@ -357,9 +357,14 @@ fn a_conversation_kept_in_a_sandbox_is_deleted_by_the_owner_alone() {
     });
 
     let args = json!({"agent": keys[0], "exited": true});
-    let kept = host
-        .worker
-        .plugin_call(Some(("delete_agent", args.clone())));
+    let refused = |call: (&str, Value)| {
+        let error = host.worker.plugin_call(Some(call)).unwrap_err();
+        assert!(error.to_string().starts_with("owner_only: "), "{error:#}");
+    };
+    refused(("delete_agent", args.clone()));
+    let mut unless_kept = args.clone();
+    unless_kept["unless_kept"] = json!(true);
+    let kept = (host.worker).as_agent(&owner, "delete_agent", unless_kept);
     let kept = kept.unwrap();
     assert_eq!(kept["rejected"], true, "{kept}");
     assert!(kept["reason"].as_str().unwrap().contains("kept"), "{kept}");
@@ -367,10 +372,6 @@ fn a_conversation_kept_in_a_sandbox_is_deleted_by_the_owner_alone() {
     assert_eq!(done["deleted"], true, "{done}");
     wait("the first is gone", || listed(&keys[0]).is_none());
 
-    let refused = |call: (&str, Value)| {
-        let error = host.worker.plugin_call(Some(call)).unwrap_err();
-        assert!(error.to_string().starts_with("owner_only: "), "{error:#}");
-    };
     // A handle is its own connection's.
     let history = host.worker.plugin_call(Some(("list_history", json!({}))));
     let history = history.unwrap();
