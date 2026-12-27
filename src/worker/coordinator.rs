@@ -69,16 +69,11 @@ struct ToldApp {
     web_address: Option<String>,
 }
 
-/// What the coordinator last said of its own app, kept in `directory`. A worker from before the web
-/// app had an address kept the app's alone; its page needs that until the coordinator answers again.
+/// What the coordinator last said of its own app, kept in `directory`.
 fn told_app(directory: &Path) -> ToldApp {
-    let Ok(kept) = std::fs::read(directory.join(APP_FILE)) else {
-        return ToldApp::default();
-    };
-    serde_json::from_slice(&kept).unwrap_or_else(|_| ToldApp {
-        app_url: serde_json::from_slice(&kept).ok(),
-        web_address: None,
-    })
+    let kept = std::fs::read(directory.join(APP_FILE)).ok();
+    kept.and_then(|kept| serde_json::from_slice(&kept).ok())
+        .unwrap_or_default()
 }
 
 /// Keeps what the coordinator said of its own app in `directory`: whether it changed.
@@ -1496,13 +1491,6 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let directory = directory.path();
         assert_eq!(told_app(directory), ToldApp::default());
-        // As an update finds it, with the coordinator off.
-        std::fs::write(directory.join(APP_FILE), "\"wss://fleet-app.example/v1\"").unwrap();
-        assert_eq!(
-            told_app(directory).app_url.as_deref(),
-            Some("wss://fleet-app.example/v1")
-        );
-        std::fs::remove_file(directory.join(APP_FILE)).unwrap();
         let answer = |web: Option<&str>| serde_json::json!({"app_url": "wss://fleet-app.example/v1", "web_address": web});
         assert!(answered_app(directory, Ok(answer(None))).unwrap());
         assert!(!answered_app(directory, Ok(answer(None))).unwrap());
