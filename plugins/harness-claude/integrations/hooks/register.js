@@ -320,6 +320,20 @@ export const register = on => {
     return next(e);
   });
 
+  // Observed: the main conversation is being compacted, by `/compact` or at its threshold, until
+  // that settles, skipped, failed or stopped with Escape too. A summary made ahead changes nothing yet.
+  on('session.compact', async ($, e, next) => {
+    if (e.agentId !== undefined || e.trigger === 'precompute') return next(e);
+    const api = nativeApi($);
+    bridge.compactions++;
+    void bridge.publish(api);
+    try { return await next(e); }
+    finally {
+      bridge.compactions--;
+      void bridge.publish(api);
+    }
+  });
+
   // Observed: what the status line reads, after each turn and as a limit moves.
   on('session.measure', async ($, e, next) => {
     const result = await next(e);

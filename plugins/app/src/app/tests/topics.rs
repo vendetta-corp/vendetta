@@ -529,6 +529,7 @@ fn the_workers_state_shows_at_once_and_only_changes_reemit() {
                             turn_started_ms: None,
                             permission_mode: None,
                             choice_ms: None,
+                            compacting_ms: None,
                         },
                     )
                 })
@@ -584,6 +585,7 @@ fn a_stopped_chat_reads_exited_until_another_process_runs_its_conversation() {
             turn_started_ms: None,
             permission_mode: None,
             choice_ms: None,
+            compacting_ms: None,
         };
         state.set_live_states(
             &process
@@ -629,6 +631,41 @@ fn a_stopped_chat_reads_exited_until_another_process_runs_its_conversation() {
     assert_eq!(shown(&state), TopicState::Idle);
 }
 
+/// A compaction reaches the apps as it begins and as it ends, the chat's state as it was; one of
+/// an agent that is gone does not.
+#[test]
+fn a_chat_says_since_when_its_agent_compacts() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let key = "vendetta:conversation:v1/k";
+    state.conversation_keys.insert(chat.clone(), key.into());
+    let mut told = |live: TopicState, compacting_ms: Option<i64>| {
+        let (epoch, seq) = (state.epoch.clone(), state.seq);
+        let live = crate::app::Live {
+            state: live,
+            turn_started_ms: None,
+            permission_mode: None,
+            choice_ms: None,
+            compacting_ms,
+        };
+        state.set_live_states(&[(key.to_owned(), live)].into());
+        let events = state.events_after(&epoch, seq).unwrap();
+        let topics = events
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap()["topic"].clone());
+        topics
+            .map(|topic| (topic["state"].clone(), topic["compacting_ms"].as_i64()))
+            .collect::<Vec<_>>()
+    };
+    told(TopicState::Idle, None);
+    assert_eq!(told(TopicState::Idle, Some(7)), [(json!("idle"), Some(7))]);
+    assert!(told(TopicState::Idle, Some(7)).is_empty());
+    assert_eq!(told(TopicState::Idle, None), [(json!("idle"), None)]);
+    told(TopicState::Running, Some(9));
+    assert_eq!(told(TopicState::Exited, Some(9)), [(json!("exited"), None)]);
+}
+
 #[test]
 fn a_chat_the_worker_lists_running_says_since_when_at_once() {
     let (_directory, hub, mut app) = hub();
@@ -651,6 +688,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
     };
     emitted(&mut state, idle);
     // Running before the router's bindings bring the turn start: the
@@ -660,6 +698,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         turn_started_ms: Some(1_000),
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
     };
     let topics = emitted(&mut state, running.clone());
     assert_eq!(topics.len(), 1);
@@ -672,6 +711,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
             turn_started_ms: Some(2_000),
             permission_mode: None,
             choice_ms: None,
+            compacting_ms: None,
             ..running
         },
     );
@@ -683,6 +723,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
                 turn_started_ms: Some(2_000),
                 permission_mode: None,
                 choice_ms: None,
+                compacting_ms: None,
                 ..running
             }
         )
@@ -694,6 +735,7 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: Some(3_000),
+        compacting_ms: None,
     };
     let topics = emitted(&mut state, switched.clone());
     assert_eq!(topics[0]["choice_ms"], 3_000);

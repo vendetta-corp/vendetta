@@ -713,6 +713,7 @@ impl ChatView {
                 .map(|s| s.state == vendetta_app_wire::PeerState::Linked);
             view.read_only = self.model.unreachable(topic).is_some();
             view.turn_started_ms = topic.turn_started_ms;
+            view.compacting_ms = list::compacting(topic).filter(|_| !view.read_only);
             view.seen_running_ms = (topic.state == AgentState::Running)
                 .then(|| *self.running_seen.entry(topic.id.clone()).or_insert(now));
             if topic.state != AgentState::Running {

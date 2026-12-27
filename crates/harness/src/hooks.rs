@@ -18,6 +18,8 @@ pub struct HookStatus {
     /// Worded for the owner; never the prompt's or a tool's content.
     pub detail: String,
     pub activity: Activity,
+    /// The event begins a compaction, which the next one ends.
+    pub compacting: bool,
 }
 
 impl HookStatus {
@@ -26,6 +28,7 @@ impl HookStatus {
             state,
             detail: detail.into(),
             activity,
+            compacting: false,
         }
     }
 }
@@ -79,6 +82,7 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
     let start = vendetta_protocol_rt::process::process_start(pid);
     ensure!(!start.is_empty(), "Missing process start time");
     let (cwd, terminal) = crate::status::place(pid, shared);
+    let now = chrono::Utc::now().timestamp_millis();
     Ok(Some(HookRecord {
         provider: declaration.id.to_string(),
         pid,
@@ -89,7 +93,7 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
         activity: Some(status.activity),
         question_pending: Some(status.activity == Activity::Input),
         detail: status.detail,
-        updated_ms: chrono::Utc::now().timestamp_millis(),
+        updated_ms: now,
         cwd,
         terminal,
         heartbeat_ms: 0,
@@ -101,6 +105,7 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
         policy_wait: false,
         permission_mode: word(&value["permission_mode"]),
         choice_ms: None,
+        compacting_ms: status.compacting.then_some(now),
         turn: word(&value["turn_id"]),
         unseen: None,
         model_moved: None,

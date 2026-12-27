@@ -443,6 +443,15 @@ impl Host {
                 .as_ref()
                 .and_then(|was| was.permission_mode.clone())
         });
+        // Told by the Mod alone, and by each of its reports: one that is not there says nothing,
+        // so none is left behind.
+        let compacting_ms = fresh.filter(|s| s.compacting).map(|_| {
+            self.observed
+                .as_ref()
+                .filter(|was| was.session == self.identity.session_id)
+                .and_then(|was| was.compacting_ms)
+                .unwrap_or(now)
+        });
         let updated_ms = match &self.observed {
             Some(was) if state == State::Unknown => was.at,
             Some(was)
@@ -487,6 +496,7 @@ impl Host {
             policy_wait: waiting,
             permission_mode,
             choice_ms: self.choice_ms,
+            compacting_ms,
             turn: turn.clone(),
             unseen: fresh.and_then(|s| s.unseen.clone()),
             model_moved: None,
@@ -581,6 +591,7 @@ impl Host {
                 turn: turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
                 choice_ms: record.hook.choice_ms,
+                compacting_ms,
                 heard: record.hook.heartbeat_ms,
                 at: updated_ms,
             });

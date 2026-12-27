@@ -174,7 +174,9 @@ Events (`type`):
   open; `permission_mode` (live, never history), the harness's permission mode, shown as
   plain text after the effort, absent where it reports none; `choice_ms` (live, never history),
   when its model or effort last changed outside a turn: read `agents` `info` again once it
-  moves; `team_working` is
+  moves; `compacting_ms` (live, never history), since when its agent compacts its
+  conversation, beside any `state` but `exited`: shown as "Compacting…" in place of what a
+  working or idle chat says, its messages staying as they are; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
   `team_working`): shown as "Team working", and treated as `idle` wherever an app waits for
   a turn to end or decides what may be sent; `starting` is an

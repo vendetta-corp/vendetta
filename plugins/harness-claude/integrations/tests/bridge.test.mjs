@@ -446,6 +446,31 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
   };
 }
 
+test('a compaction is published until it settles, whatever comes of it, and a subagent\'s or one made ahead never', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    for (const [trigger, fails] of [['manual', false], ['auto', true]]) {
+      const held = deferred();
+      const before = harness.states.at(-1).state;
+      const said = harness.stateWhere(state => state.compacting === true);
+      const compaction = harness.invoke('session.compact', { trigger, messages: [] }, () => held.promise);
+      assert.equal((await said).state, before);
+      const ended = harness.stateWhere(state => state.compacting === undefined);
+      if (fails) held.reject(new Error('stopped')); else held.resolve({ kept: true });
+      if (fails) await assert.rejects(compaction, /stopped/); else assert.deepEqual(await compaction, { kept: true });
+      await ended;
+    }
+    const seen = harness.states.length;
+    const held = deferred();
+    const others = [{ trigger: 'auto', agentId: 'a1' }, { trigger: 'precompute' }].map(e => harness.invoke('session.compact', e, () => held.promise));
+    await harness.invoke('turn.start', { turnId: 't1', text: '' }, async () => ({ turnId: 't1' }));
+    await harness.stateWhere(state => state.state === 'running');
+    assert.ok(harness.states.slice(seen).every(state => state.compacting === undefined));
+    held.resolve({});
+    await Promise.all(others);
+  } finally { await harness.close(); }
+});
+
 test('root API-error completion restores idle and permits the next remote prompt', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {

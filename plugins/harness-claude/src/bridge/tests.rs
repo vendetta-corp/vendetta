@@ -78,6 +78,7 @@ fn host() -> Host {
             auth_failed: false,
             permission_mode: None,
             turn: None,
+            compacting: false,
         }),
         healthy: Some(Instant::now()),
         pending: None,
@@ -1241,6 +1242,37 @@ fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
     s.output("Set effort level to max", 0);
     s.header(json!({"model":"Sonnet 5.6","level":"max"}));
     assert!(s.look() > told);
+}
+/// A compaction is told from its start until the Mod no longer reports it, by the next helper too.
+#[test]
+fn a_compaction_is_told_from_its_start_to_its_end() {
+    let mut s = Switched::new();
+    let mut report = |s: &mut Switched, session: &str, compacting: bool| {
+        s.seq += 1;
+        let mut state = json!({"v":1,"seq":s.seq,"session_id":session,"cwd":"/tmp","state":"idle","can_submit":true});
+        if compacting {
+            state["compacting"] = json!(true);
+        }
+        s.host
+            .control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+        next_ms();
+        let read = fs::read(&s.host.hook).unwrap();
+        let record: HookRecord = serde_json::from_slice(&read).unwrap();
+        assert_eq!(record.state, State::Idle);
+        record.compacting_ms
+    };
+    assert_eq!(report(&mut s, "session", false), None);
+    let since = report(&mut s, "session", true);
+    assert!(since.is_some());
+    assert_eq!(report(&mut s, "session", true), since);
+    // A deploy replaces the helper.
+    let mut next = host();
+    next.hook = s.host.hook.with_extension("next.json");
+    next.observed = carried(&[(s.host.hook.clone(), true)], CLAUDE, "1");
+    s.host = next;
+    assert_eq!(report(&mut s, "session", true), since);
+    assert_eq!(report(&mut s, "session", false), None);
 }
 /// Without `CLAUDE_CONFIG_DIR`, Claude keeps its transcripts in the home folder.
 #[test]
