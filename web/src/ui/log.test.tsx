@@ -1,5 +1,6 @@
 // The chats read from the message log, against the mock's two computers (mock/log.ts): the list, reading one,
 // a computer that can't be reached, catching up, and what this device keeps.
+import { fireEvent } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { all, mock, openApp, reloadApp, screen, sentFrames, showHistory, waitFor, within } from "../test/app";
 
@@ -158,4 +159,56 @@ test("a chat deleted while this browser has no room is not kept as it was, and t
   store.flush();
   await waitFor(async () => expect(await keptLog.load()).toContain("Spring migration"));
   expect(await keptLog.load()).not.toContain("It is **level** now.");
+});
+
+test("tells a chat deleted where the log is read anew, and keeps nothing of it", async () => {
+  const { store } = await openApp("#/log/w-desk/c-parity");
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  store.flush();
+  await mock("/log/delete?chat=c-parity&anew=1");
+  await screen.findByText("This chat was deleted");
+  expect(shown()).toHaveLength(0);
+  store.flush();
+  const { keptLog } = await import("../model/storage");
+  await waitFor(async () => expect(await keptLog.load()).not.toContain("It is **level** now."));
+  await reloadApp();
+  await screen.findByText("This chat was deleted");
+});
+
+test("asks again by itself for what is new, once a refusal is over", async () => {
+  await openApp("#/log/w-desk/c-parity");
+  const main = await chat("Web client parity");
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  await mock("/fail?request=log.changes&message=No");
+  await mock("/log/say?chat=c-parity&text=Said%20meanwhile");
+  await within(main).findByText(/The newest messages couldn't be read/);
+  await mock("/fail?request=log.changes&clear");
+  await waitFor(() => expect(shown().at(-1)).toBe("Said meanwhile"), { timeout: 5000 });
+  expect(within(main).queryByText(/The newest messages couldn't be read/)).toBeNull();
+});
+
+test("older messages move nothing the reader looks at, also under a line of calls that grows", async () => {
+  const { user } = await openApp("#/log/w-desk/c-long", { before: () => mock("/log/calls?chat=c-long&n=70,71") });
+  const main = await chat("Spring migration");
+  await waitFor(() => expect(shown()).toHaveLength(50));
+  expect(shown().slice(0, 2)).toEqual(["1 tool callBash", "Migration step 72"]);
+  // Each row 100 px high, in a view of 500.
+  const box = main.querySelector<HTMLElement>(".chat__scroll")!;
+  const rows = () => all(".log-chat .chat__item");
+  Object.defineProperties(box, { scrollHeight: { get: () => rows().length * 100 }, clientHeight: { value: 500 } });
+  const bottom = (el: Element) => (el.matches(".chat__item") ? (rows().indexOf(el as HTMLElement) + 1) * 100 - box.scrollTop : 0);
+  const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return { top: 0, bottom: bottom(this) } as DOMRect;
+  });
+  box.scrollTop = 0;
+  fireEvent.scroll(box);
+  await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));
+  await waitFor(() => expect(shown().length).toBeGreaterThan(90));
+  expect(shown()).toContain("2 tool callsBash ×2");
+  expect(bottom(rows()[shown().indexOf("Migration step 72")])).toBe(200);
+  // Of thousands of rows it looks at a few.
+  measured.mockClear();
+  fireEvent.scroll(box);
+  expect(measured.mock.calls.length).toBeLessThan(20);
+  measured.mockRestore();
 });

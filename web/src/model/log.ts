@@ -8,6 +8,8 @@ import type { AppStore } from "./store";
 interface Changed {
   list: boolean;
   chats: [worker: string, chat: string][];
+  /** What the book follows was refused: `again` after so long. */
+  again_ms?: number;
 }
 
 /** One chat as it stands: another object once its rows or its standing change. */
@@ -34,6 +36,9 @@ export class LogReader {
   private open = new Map<string, { worker: string; chat: string }>();
   private views = new Map<string, LogView>();
   private listing = 0;
+  /** Why a part of the listing under way failed. */
+  private refused?: string;
+  private again?: { at: number; timer: ReturnType<typeof setTimeout> };
   private unsaved = false;
   /** The pairing ended while the book was being read from storage. */
   private forgetting = false;
@@ -88,6 +93,7 @@ export class LogReader {
 
   /** Lists the computers and their chats again. */
   refresh() {
+    this.error = undefined;
     this.book?.refresh();
     this.ask();
   }
@@ -128,17 +134,19 @@ export class LogReader {
     if (!book || !this.app.isOnline || !(this.lists || this.open.size)) return;
     for (const ask of JSON.parse(book.asks()) as LogAsk[]) {
       const lists = ask.action === "computers" || ask.action === "chats";
-      if (lists && !this.listing++) this.error = undefined;
+      if (lists && !this.listing++) this.refused = undefined;
       void this.app.call("log", ask.action, ask.args).then((outcome) => {
-        if (lists) this.listing--;
+        if (lists) {
+          this.listing--;
+          if (outcome.kind !== "done" && this.app.isOnline) this.refused = outcome.message;
+          if (!this.listing) this.error = this.refused;
+        }
         if (this.book !== book) return;
         const done = outcome.kind === "done";
         const changed = JSON.parse(done ? book.answered(ask.id, JSON.stringify(outcome.value ?? null)) : book.failed(ask.id)) as Changed;
         // A connection that ended says so itself, and the next one asks again.
-        if (!done && this.app.isOnline) {
-          if (lists) this.error = outcome.message;
-          else if (ask.args.before !== undefined) this.app.showToast("Earlier messages couldn't be read", true);
-        }
+        if (!done && this.app.isOnline && ask.args.before !== undefined) this.app.showToast("Earlier messages couldn't be read", true);
+        if (changed.again_ms !== undefined) this.askAgain(changed.again_ms);
         if (changed.list) this.chats = JSON.parse(book.kept()) as LoggedChat[];
         if (changed.list || changed.chats.length) {
           this.unsaved = true;
@@ -150,6 +158,19 @@ export class LogReader {
         this.app.changed();
       });
     }
+  }
+
+  /** What was refused goes again by itself, once for all of it. */
+  private askAgain(ms: number) {
+    const at = Date.now() + ms;
+    if (this.again && this.again.at <= at) return;
+    clearTimeout(this.again?.timer);
+    const timer = setTimeout(() => {
+      this.again = undefined;
+      this.book?.again();
+      this.ask();
+    }, ms);
+    this.again = { at, timer };
   }
 
   /** Looks at the open chats again: whether one stands otherwise, or is among the `changed`. */
@@ -208,6 +229,8 @@ export class LogReader {
   /** Forgets every chat, as the pairing ends. */
   async clear() {
     this.forgetting = true;
+    clearTimeout(this.again?.timer);
+    this.again = undefined;
     this.book = undefined;
     this.chats = undefined;
     this.views.clear();

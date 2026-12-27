@@ -109,7 +109,8 @@ function tell(worker: string) {
 }
 
 /**
- * `/log/say?chat=&text=` a reply is written; `/log/delete?chat=` a chat goes; `/log/behind?worker=&on=` a server
+ * `/log/say?chat=&text=` a reply is written; `/log/calls?chat=&n=` rows are tool calls instead, by their places;
+ * `/log/delete?chat=&anew=` a chat goes, with `anew` in a log read anew, which tells of none; `/log/behind?worker=&on=` a server
  * without the newest; `/log/reach?worker=&as_of=` a computer that can (no `as_of`) or can't be reached.
  */
 export function logRoute(url: URL): Response | undefined {
@@ -124,7 +125,14 @@ export function logRoute(url: URL): Response | undefined {
     case "/log/delete":
       computer.chats.delete(of);
       computer.rows = computer.rows.filter((r) => r.chat !== of);
-      computer.gone.push({ rev: ++computer.rev, chat: of });
+      if (url.searchParams.has("anew")) computer.epoch += "+";
+      else computer.gone.push({ rev: ++computer.rev, chat: of });
+      break;
+    case "/log/calls":
+      for (const r of computer.rows) {
+        if (r.chat !== of || !url.searchParams.get("n")?.split(",").includes(String(r.n))) continue;
+        Object.assign(r, { kind: "tool", name: "Bash", failed: false, message: undefined });
+      }
       break;
     case "/log/behind":
       computer.behind = url.searchParams.get("on") === "1";
