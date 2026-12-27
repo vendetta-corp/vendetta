@@ -246,8 +246,8 @@ export const keptLog = {
 export interface FirstSent {
   at?: number;
   device?: string;
-  /** The servers it was written to and may run on: a worker serving directly, or "" for the paired one. */
-  to?: string[];
+  /** It was written to the server, which may have run it. */
+  went?: boolean;
   /** The agents and tasks it names, which its words alone don't tell the server. */
   mentions?: MentionRef[];
 }

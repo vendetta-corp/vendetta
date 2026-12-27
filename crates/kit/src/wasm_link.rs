@@ -161,59 +161,6 @@ pub fn agent_idle_words(ms: f64) -> String {
     agent_toasts::idle_words(ms as i64)
 }
 
-/// An endpoint switch, from the old endpoint's chats to the new one's
-/// (`carry_switch`), with topics and drafts as JSON.
-#[wasm_bindgen]
-pub struct CarrySwitch(crate::carry_switch::CarrySwitch);
-
-#[wasm_bindgen]
-impl CarrySwitch {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> CarrySwitch {
-        CarrySwitch(Default::default())
-    }
-
-    #[wasm_bindgen(js_name = isWaiting)]
-    pub fn is_waiting(&self) -> bool {
-        self.0.is_waiting()
-    }
-
-    /// `topics`: `[{id, fleet_key}]`.
-    pub fn switched(&mut self, topics: &str) {
-        self.0
-            .switched(&serde_json::from_str::<Vec<_>>(topics).unwrap_or_default());
-    }
-
-    /// The moves as JSON `{opens, waiting, drafts}`, or none.
-    pub fn landed(&mut self, topics: &str, drafts: &str) -> Option<String> {
-        let topics: Vec<_> = serde_json::from_str(topics).unwrap_or_default();
-        let drafts = serde_json::from_str(drafts).unwrap_or_default();
-        serde_json::to_string(&self.0.landed(&topics, &drafts)?).ok()
-    }
-
-    pub fn named(&mut self, topics: &str, drafts: &str) -> Option<String> {
-        let topics: Vec<_> = serde_json::from_str(topics).unwrap_or_default();
-        let drafts = serde_json::from_str(drafts).unwrap_or_default();
-        serde_json::to_string(&self.0.named(&topics, &drafts)?).ok()
-    }
-
-    #[wasm_bindgen(js_name = giveUp)]
-    pub fn give_up(&mut self) -> Vec<String> {
-        self.0.give_up()
-    }
-}
-
-impl Default for CarrySwitch {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[wasm_bindgen(js_name = carryWaitMs)]
-pub fn carry_wait_ms() -> f64 {
-    crate::carry_switch::WAIT_MS as f64
-}
-
 /// How a request is retried (`requests`): `[read, resent]`.
 #[wasm_bindgen(js_name = requestKind)]
 pub fn request_kind(kind: &str, action: &str) -> Vec<u8> {
@@ -234,8 +181,8 @@ pub fn request_busy_pause(tries: u32) -> Option<f64> {
 pub fn request_words() -> String {
     use crate::requests::*;
     serde_json::json!({"offline": OFFLINE, "timedOut": TIMED_OUT, "dropped": DROPPED,
-                       "againOnce": AGAIN_ONCE, "againTwice": AGAIN_TWICE, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
-        .to_string()
+                       "againOnce": AGAIN_ONCE, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
+    .to_string()
 }
 
 /// Attachments whose fetch a view gave up on (`requests::Fetches`).
