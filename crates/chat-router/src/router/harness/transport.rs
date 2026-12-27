@@ -588,7 +588,7 @@ impl Transport for FakeTransport {
         ensure!(!harness.fail_edit, "lost keyboard edit receipt");
         Ok(())
     }
-    fn send(&mut self, _destination: &Destination, message: &crate::Rendered) -> Result<()> {
+    fn send(&mut self, destination: &Destination, message: &crate::Rendered) -> Result<()> {
         let mut harness = self.0.lock();
         let text = message.payload["text"]
             .as_str()
@@ -624,6 +624,7 @@ impl Transport for FakeTransport {
             return Err(crate::Refused { retry_after }.into());
         }
         harness.sent.push(message.payload.clone());
+        harness.sent_chats.push(destination.clone());
         let quiet = harness.quiet;
         harness.sent_quiet.push(quiet);
         let routine = harness.routine;
