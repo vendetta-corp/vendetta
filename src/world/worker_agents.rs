@@ -481,8 +481,7 @@ pub(crate) fn launcher(
         ("launch-owner", "owner", " VENDETTA_WORLD_OWNER=1"),
         ("launch-plugin", "plugin", " VENDETTA_WORLD_PLUGIN=scripted"),
     ] {
-        let program = dir.join(name);
-        super::place_own_program(&program);
+        let program = super::own_program_named(&dir, name);
         let script = dir.join(script);
         std::fs::write(
                 &script,
