@@ -155,10 +155,62 @@ test("a chat deleted while this browser has no room is not kept as it was, and t
   store.flush();
   await waitFor(() => expect(again).toHaveBeenCalledWith(60_000));
   expect(await keptLog.load()).toBe("");
+  // Each try writes the whole book: none comes before its time, and the next pause is longer.
+  const later = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(performance.timeOrigin + performance.now() + ms);
+  const saves = vi.spyOn(keptLog, "save");
+  store.flush();
+  expect(saves).not.toHaveBeenCalled();
+  later(61_000);
+  store.flush();
+  await waitFor(() => expect(again).toHaveBeenCalledWith(120_000));
   put.mockRestore();
+  later(182_000);
   store.flush();
   await waitFor(async () => expect(await keptLog.load()).toContain("Spring migration"));
+  vi.mocked(Date.now).mockRestore();
   expect(await keptLog.load()).not.toContain("It is **level** now.");
+});
+
+test("calls a chat begun since the list was kept deleted only when the list says so", async () => {
+  const { user, store } = await openApp("#/log/w-desk/c-parity");
+  await openList(user);
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  store.flush();
+  const { keptLog } = await import("../model/storage");
+  await waitFor(async () => expect(await keptLog.load()).toContain("Spring migration"));
+  const actions = ["computers", "changes", "page", "chats"];
+  for (const action of actions) await mock(`/fail?request=log.${action}&message=No`);
+  history.replaceState(null, "", "/#/log/w-desk/c-new");
+  await reloadApp();
+  await screen.findByText("This chat couldn't be read");
+  // Asked for again by itself, and refused again.
+  const before = asks("computers").length;
+  await waitFor(() => expect(asks("computers").length).toBeGreaterThan(before), { timeout: 5000 });
+  await waitFor(() => expect(screen.getByText("This chat couldn't be read")).toBeInTheDocument());
+  expect(screen.queryByText("This chat was deleted")).toBeNull();
+  for (const action of actions) if (action !== "page") await mock(`/fail?request=log.${action}&clear`);
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("This chat was deleted");
+});
+
+test("a tab whose pairing another tab ended keeps nothing of the log again", async () => {
+  const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
+  const { store } = await openApp("#/log/w-desk/c-parity");
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  const { keptLog } = await import("../model/storage");
+  // What the other tab does, on a page its host serves.
+  localStorage.setItem("vendetta.drafts", "{}");
+  window.dispatchEvent(new StorageEvent("storage", { key: "vendetta.drafts" }));
+  expect(reload).not.toHaveBeenCalled();
+  localStorage.removeItem("vendetta.credentials");
+  await keptLog.clear();
+  window.dispatchEvent(new StorageEvent("storage", { key: "vendetta.credentials" }));
+  expect(reload).toHaveBeenCalledOnce();
+  const save = vi.spyOn(keptLog, "save");
+  store.flush();
+  expect(save).not.toHaveBeenCalled();
+  expect(await keptLog.load()).toBe("");
+  reload.mockRestore();
 });
 
 test("tells a chat deleted where the log is read anew, and keeps nothing of it", async () => {
