@@ -17,6 +17,32 @@ use std::{
 use vendetta_agents::agents::bindings::{self, Declared};
 use vendetta_protocol::prompt_lines::TEAM_UPDATE;
 
+/// The run of `declared` that `live` shows, and whether it shows only the one
+/// that was `over` when someone last started it: a listing trails a stop, and
+/// a stopped agent may take a while to end.
+pub(super) fn listed_run<'a>(
+    declared: &Declared,
+    over: Option<&str>,
+    live: &'a [Value],
+) -> (Option<&'a Value>, bool) {
+    let mut ending = false;
+    let found = live
+        .iter()
+        .filter(|agent| {
+            ["conversation_key", "process_key"].iter().any(|field| {
+                agent[*field]
+                    .as_str()
+                    .is_some_and(|value| declared.names(value))
+            })
+        })
+        .find(|agent| {
+            let ended = over.is_some() && agent["process_key"].as_str() == over;
+            ending |= ended;
+            !ended
+        });
+    (found, ending && found.is_none())
+}
+
 impl Reconciler {
     /// Starts, resumes, notes exits, and places teams.
     pub(super) fn agents(
@@ -40,13 +66,7 @@ impl Reconciler {
         let mut idle: Vec<(Declared, Value, u64, bool)> = Vec::new();
         for declared in &store.agents {
             let key = (declared.folder.clone(), declared.id.clone());
-            let found = live.iter().find(|agent| {
-                ["conversation_key", "process_key"].iter().any(|field| {
-                    agent[*field]
-                        .as_str()
-                        .is_some_and(|value| declared.names(value))
-                })
-            });
+            let (found, ending) = listed_run(declared, bindings::over(declared).as_deref(), &live);
             if declared.superseded {
                 // Kept, so the id taking it back resumes this conversation.
                 continue;
@@ -114,6 +134,9 @@ impl Reconciler {
                     }
                     _ => run.idle = None,
                 }
+                continue;
+            }
+            if ending {
                 continue;
             }
             if let Some((_, up)) = sandbox {
