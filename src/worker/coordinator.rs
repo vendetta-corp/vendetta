@@ -571,7 +571,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             );
         }
         let mut was_linked = false;
-        let mut downgrade_to_6 = false;
+        let mut older = None;
         let result = linked(
             LinkContext {
                 path,
@@ -582,7 +582,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
                 publish,
                 hooks: &hooks,
             },
-            &mut downgrade_to_6,
+            &mut older,
             || {
                 was_linked = true;
                 backoff.reset();
@@ -595,8 +595,8 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
-        if downgrade_to_6 && hello_protocol > LINK_PROTOCOL_MIN {
-            hello_protocol = LINK_PROTOCOL_MIN;
+        if let Some(protocol) = older {
+            hello_protocol = protocol;
             fast_retry = true;
             continue;
         }
@@ -629,6 +629,13 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
     }
 }
 
+/// The link protocol to try after a coordinator refused `spoken` with `error`:
+/// one number down, as its newest is the one to speak. Calls between workers
+/// need more than its oldest.
+fn older_protocol(spoken: u32, error: &str) -> Option<u32> {
+    (spoken > LINK_PROTOCOL_MIN && error.contains("speaks link protocol")).then(|| spoken - 1)
+}
+
 /// How often the link's loop runs its pass while nothing comes: lease
 /// calls, events, and devices are taken there.
 pub(crate) const IDLE: Duration = Duration::from_millis(50);
@@ -646,7 +653,7 @@ struct LinkContext<'a> {
 /// One link: hello, then the link both ways until it ends, goes silent, or
 /// this worker leaves or changes coordinator. `up` runs once it is welcome.
 /// While it is up, this worker's listings hold the fleet's (`fleet.rs`).
-fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) -> Result<()> {
+fn linked(ctx: LinkContext<'_>, older: &mut Option<u32>, up: impl FnOnce()) -> Result<()> {
     let LinkContext {
         path,
         url,
@@ -692,9 +699,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
             (master, negotiated)
         }
         Own::Refused { error } => {
-            if hello_protocol > LINK_PROTOCOL_MIN && error.contains("link protocol 6") {
-                *downgrade_to_6 = true;
-            }
+            *older = older_protocol(hello_protocol, &error);
             bail!("The coordinator refused this worker: {error}");
         }
         other => bail!("Unexpected answer: {other:?}"),
@@ -711,6 +716,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     let (link, lines) =
         vendetta_base::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
     link.agreed(negotiated);
+    let telling = super::fleet_agents::Telling::start(&link, hooks, negotiated)?;
     *CURRENT_LINK.lock().unwrap() = Some(link.clone());
     // What happened while unlinked is the fleet's to reread, not to pass on.
     while hooks.events.lock().unwrap().try_recv().is_ok() {}
@@ -814,6 +820,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 } => super::shared_settings::told(&name, &entries, &placement),
                 Own::Installs(installs) => crate::plugins::install::auto::told(installs),
                 Own::ProxyFolders { folders } => super::proxies::folders(folders),
+                Own::AgentsAgain {} => telling.again(),
                 // The coordinator's pipe from another gateway to this one's.
                 Own::Connect {
                     s,
@@ -887,7 +894,10 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 }
             }
             for event in &events {
-                link.event(event);
+                match event {
+                    Event::Agents if telling.tells() => telling.changed(),
+                    event => link.event(event),
+                }
             }
             // This worker's own devices, whenever they change: the
             // coordinator adopts them.
@@ -1441,6 +1451,29 @@ fn systemd_user() -> bool {
 mod tests {
     use super::*;
     use vendetta_base::settings::coordinator::{Settings, validate};
+
+    #[test]
+    fn an_older_coordinator_is_spoken_to_by_its_newest_protocol() {
+        // As its `Registry::link` refuses, each speaking up to `newest`.
+        let agreed = |newest: u32| {
+            let mut spoken = LINK_PROTOCOL;
+            while spoken > newest {
+                let error =
+                    format!("This coordinator speaks link protocol 6..={newest}, not {spoken}");
+                spoken = older_protocol(spoken, &error).unwrap();
+            }
+            spoken
+        };
+        for newest in LINK_PROTOCOL_MIN..=LINK_PROTOCOL {
+            assert_eq!(agreed(newest), newest);
+        }
+        assert_eq!(
+            older_protocol(LINK_PROTOCOL_MIN, "speaks link protocol 9..=9"),
+            None
+        );
+        let other = "Unknown worker or revoked token: join again";
+        assert_eq!(older_protocol(LINK_PROTOCOL, other), None);
+    }
 
     #[test]
     fn join_adds_the_table_and_leave_takes_only_it() {

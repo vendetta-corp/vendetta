@@ -602,7 +602,7 @@ worker takes a logo only as a square, static SVG of at most 32 KiB: no script,
 
 A target's folder of skills and gateway entry (`tools/TARGET/vendetta-tools/shared/`: `.claude-plugin/plugin.json`,
 `skills/NAME`, `.mcp.json`) reaches every harness through two calls on the harness socket
-(`crates/harness`, contract 16), so the tools plugin and the harness plugins never meet.
+(`crates/harness`, contract 18), so the tools plugin and the harness plugins never meet.
 Both are idempotent, and both keep every other entry of the harness's config and its formatting; removal
 touches only what Vendetta added, never an owner's entry of the same name. The tools plugin never touches a
 harness's files, and no harness plugin reads another plugin's.
@@ -2523,8 +2523,8 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-A link speaks link protocol 6 to 8 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
-that range is refused. Calls between workers go over 8 alone (`CALLS_PROTOCOL`): a worker that
+A link speaks link protocol 6 to 9 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+that range is refused. Calls between workers go over 8 and newer alone (`CALLS_PROTOCOL`): a worker that
 speaks an older one is linked for its update.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
@@ -2592,10 +2592,23 @@ not come, fails `worker_uncertain`: it may have run. One that changes something,
 `secret_decide`, is asked again before that, for up to 10 s out of reach, and runs once. A call that is only for a worker's own agents, such as
 `focus_agent`, is refused `worker_unsupported` with why.
 
+#### A worker's agents
+
+A worker tells the coordinator its live agents, only those that changed (from link protocol 9;
+one that speaks less is named with an `error` that it needs the update): `{"agents": {seq,
+whole?, changed?: [[number, agent]], gone?: [number], sum?}}`. The first line on a link is `whole`;
+each later one has the `seq` after the last, and `sum`, of the whole list, comes once a minute.
+`agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A change
+goes at once, those within 500 ms of it together. The coordinator answers a missed line or another
+sum `{"agents_again": {}}`: the next line is whole. It sends the other workers an `agents` event
+only when a list changed. A linked worker none of whose lines it could take for 150 s, as one that
+cannot read its own list, is named with an `error` until the next.
+
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the
 coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
-linked worker whose call failed as `{id, name, error}`),
+linked worker whose call failed as `{id, name, error}`; `list_agents` from what each
+worker [told](#a-workers-agents), its agents' `id`s empty),
 `fleet_call` (below),
 `list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?, web_address?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, and `web_address`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_chats_deleted {deleted}`
 (conversations of its own it deleted, `[{conversation, processes}]`, which the coordinator keeps
@@ -2658,6 +2671,14 @@ another copy, when the worker's log is not the one copied before; the earlier on
 chats. `log_delete {gone}` drops deleted chats ahead of the rest, on a full disk too, and `log_file
 {hash, offset, data}` adds base64 bytes to a file, `data` null when the worker has it no more. A failed
 batch is refused without its words.
+
+A chat's session files, its harness's own, follow the log. `log_session_at {chat}` answers `{files}`, each
+`{name, size, modified}` as the copy has it, `modified` null while the rest is to come, and `files` null
+for a chat it does not have. `log_session_pieces {chat, name}` answers `{pieces}`, each `{size, hash}`: the
+worker sends again from the first that differs. `log_session_put {chat, name, from, hash?, data?, modified?}`
+puts the next piece, 256 KiB at most, `data` packed with gzip and in base64, `hash` the SHA-256 of what is
+in it; the file ends there, so what was after `from` goes. `modified` comes with the last. It answers
+`{taken, full}`.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;

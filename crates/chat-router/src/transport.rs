@@ -233,6 +233,10 @@ pub fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
         0
     };
     let mut start = cut + skip;
+    // Between a thinking response's two marks: it keeps both.
+    if text[..start].ends_with(vendetta_protocol::THINKING) {
+        start -= vendetta_protocol::THINKING.len_utf8();
+    }
     let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
     let quoted = start > line_start && text[line_start..].starts_with(QUOTE);
     // A cut at or inside a response keeps its marks, ahead of the ellipsis.

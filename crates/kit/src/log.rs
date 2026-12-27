@@ -24,6 +24,8 @@ const FAR: u64 = 2_000;
 /// Closed chats whose rows are kept, the last ones, and how many of each go to the phone's disk.
 const CLOSED: usize = 20;
 const SAVED: usize = 100;
+/// Further behind a log than this many changes, its chats are read from their newest again.
+const FAR_BEHIND: u64 = 500;
 /// How long after a refusal what the app follows is asked for again: twice as long each time.
 const AGAIN_MS: u32 = 2_000;
 const LONGEST_MS: u32 = 300_000;
@@ -92,6 +94,9 @@ struct Computer {
     /// The log asked has not come as far as this.
     #[serde(skip)]
     behind: bool,
+    /// The last changes read were not all there are.
+    #[serde(skip)]
+    more: bool,
     /// The server can't read its log.
     #[serde(skip)]
     failed: bool,
@@ -142,10 +147,11 @@ impl Computer {
     }
 
     /// The listing named all it had, and the changes since it began are taken: a chat that got
-    /// something meanwhile may have been passed by. Drops what is not there; the chats held of them.
-    fn end_listing(&mut self) -> Vec<String> {
+    /// something meanwhile may have been passed by. Drops what is not there: the chats held of
+    /// them, and all of them.
+    fn end_listing(&mut self) -> (Vec<String>, BTreeSet<String>) {
         let Some(listing) = self.listing.take() else {
-            return Vec::new();
+            return Default::default();
         };
         // Deleted where no change told of it. One not in the log yet, or that came after the
         // place the changes are taken up to, is none of those.
@@ -155,10 +161,17 @@ impl Computer {
             let read = !held.rows.is_empty() && held.at.as_ref().is_none_or(before);
             !listing.named.contains(*id) && (read || self.chats.contains_key(*id))
         });
-        let mut gone: Vec<_> = gone.map(|(id, _)| id.clone()).collect();
-        self.chats.retain(|id, _| listing.named.contains(id));
-        gone.retain(|id| self.drop_held(id));
-        gone
+        let mut shown: Vec<_> = gone.map(|(id, _)| id.clone()).collect();
+        let mut gone: BTreeSet<_> = shown.iter().cloned().collect();
+        self.chats.retain(|id, _| {
+            let there = listing.named.contains(id);
+            if !there {
+                gone.insert(id.clone());
+            }
+            there
+        });
+        shown.retain(|id| self.drop_held(id));
+        (shown, gone)
     }
 
     /// The log asked has yet to get all that its own computer was seen to have.
@@ -202,6 +215,9 @@ struct Held {
     /// It was too far behind for that: its newest rows are shown.
     #[serde(skip)]
     jumped: bool,
+    /// How often it was.
+    #[serde(skip)]
+    jumps: u32,
     /// It is not in the log, or was deleted.
     #[serde(skip)]
     gone: bool,
@@ -240,6 +256,7 @@ impl Held {
             .saturating_sub(was.unwrap_or(0));
         let is_short = self.short_of_before().is_some();
         self.jumped = is_short && missed > FAR;
+        self.jumps += u32::from(self.jumped);
         if (!is_short || self.jumped)
             && let Some(before) = self.before.take()
         {
@@ -295,8 +312,9 @@ pub struct Stand {
     /// It was deleted.
     pub gone: bool,
     /// It was so far behind that what was shown is let go: these are its newest rows. Until the app
-    /// asks for older ones, or opens or closes it.
-    pub jumped: bool,
+    /// asks for older ones, or opens or closes it. Another number each time, 0 while it is not so:
+    /// it may be again while the reader still sees the last.
+    pub jumped: u32,
 }
 
 /// A kept chat in the list of all computers'.
@@ -312,13 +330,23 @@ pub struct Kept {
     pub chat: LogChat,
 }
 
+/// A computer whose log the server can't read now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Unreadable {
+    pub worker: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// What an answer changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Changed {
-    /// The list of chats.
+    /// The list of chats, or the computers whose log can't be read.
     pub list: bool,
     /// Chats held here whose rows or standing changed, as `[worker, chat]`.
     pub chats: BTreeSet<(String, String)>,
+    /// Chats deleted, held here or not: their files the app keeps go too.
+    pub gone: BTreeSet<(String, String)>,
     /// What the app follows was refused: call [`LogBook::again`] after so long.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub again_ms: Option<u32>,
@@ -388,6 +416,7 @@ impl LogBook {
         for computer in self.computers.values_mut() {
             computer.unlisted();
             computer.news = true;
+            computer.more = false;
         }
     }
 
@@ -602,6 +631,13 @@ impl LogBook {
         };
         match &about {
             About::Newest(worker, chat) => {
+                // One not in the list was deleted, or began since: the changes say which.
+                if let Some(computer) = self.computers.get_mut(worker) {
+                    let known = computer.chats.contains_key(chat);
+                    computer.news |= !known;
+                    // One of those: whether its log can be read at all is said with the computers.
+                    self.listed &= computer.failed || !known;
+                }
                 changed.chats.insert((worker.clone(), chat.clone()));
             }
             About::Older(worker, chat) => {
@@ -624,6 +660,8 @@ impl LogBook {
             About::Changes(worker) => {
                 if let Some(computer) = self.computers.get_mut(worker) {
                     computer.news = true;
+                    // As above.
+                    self.listed &= computer.failed;
                 }
                 changed.chats = self.open_chats(worker);
             }
@@ -631,6 +669,7 @@ impl LogBook {
             About::Chats(_) => {}
         }
         if about.is_followed() {
+            changed.chats.append(&mut self.nowhere());
             changed.again_ms = Some(self.pause(&about));
         }
         self.failed.insert(about);
@@ -650,6 +689,19 @@ impl LogBook {
         held.filter(|(_, held)| held.open)
             .map(|(chat, _)| (worker.to_owned(), chat.clone()))
             .collect()
+    }
+
+    /// Open chats that were refused: what is learnt of the list may say why.
+    fn nowhere(&self) -> BTreeSet<(String, String)> {
+        let open = self
+            .computers
+            .keys()
+            .flat_map(|worker| self.open_chats(worker));
+        open.filter(|(worker, chat)| {
+            let newest = About::Newest(worker.clone(), chat.clone());
+            self.failed.contains(&newest)
+        })
+        .collect()
     }
 
     /// Takes the answer (`value`) to ask `id`. One no longer waited for changes nothing.
@@ -677,15 +729,24 @@ impl LogBook {
         match taken {
             Some(mut changed) => {
                 self.under_way.remove(id);
+                if !matches!(about, About::Delete(..))
+                    && let Some(worker) = about.worker()
+                    && let Some(computer) = self.computers.get_mut(worker)
+                {
+                    changed.list |= std::mem::take(&mut computer.failed);
+                }
                 let unread = |of: &Computer| of.failed && of.at.is_none();
                 if about == About::Computers && self.computers.values().any(unread) {
                     self.listed = false;
                     changed.again_ms = Some(self.pause(&about));
-                    self.failed.insert(about);
+                    self.failed.insert(about.clone());
                 } else if self.refused.remove(&about).is_some()
                     && let About::Changes(worker) = &about
                 {
                     changed.chats.append(&mut self.open_chats(worker));
+                }
+                if about.is_followed() {
+                    changed.chats.append(&mut self.nowhere());
                 }
                 changed
             }
@@ -695,10 +756,19 @@ impl LogBook {
 
     fn take_computers(&mut self, answer: LogComputers) -> Changed {
         let mut changed = Changed::default();
-        // One the server does not have keeps what is here: another may.
+        // One the server does not have keeps what is here: another may. Nothing says any more that
+        // it can't be read.
+        for (worker, computer) in &mut self.computers {
+            if !answer.computers.iter().any(|of| of.worker == *worker) {
+                changed.list |= std::mem::take(&mut computer.failed);
+            }
+        }
         for listed in answer.computers {
             let computer = self.computers.entry(listed.worker.clone()).or_default();
+            changed.list |= computer.failed != listed.failed;
             computer.failed = listed.failed;
+            // The changes say when it can be read again.
+            computer.news |= listed.failed && computer.at.is_some();
             if !listed.failed {
                 computer.earlier_here = listed.earlier;
                 computer.news |= computer.earlier != listed.earlier;
@@ -764,10 +834,10 @@ impl LogBook {
         let Some(computer) = self.computers.get_mut(worker) else {
             return changed;
         };
-        let stood = (computer.behind, computer.is_partly());
-        computer.behind = answer.behind;
-        let partly = answer.at.as_ref().map_or(stood.1, is_partly);
-        if stood != (answer.behind, partly) {
+        let stood = (computer.behind, computer.more, computer.is_partly());
+        (computer.behind, computer.more) = (answer.behind, answer.more);
+        let partly = answer.at.as_ref().map_or(stood.2, is_partly);
+        if stood != (answer.behind, answer.more, partly) {
             for chat in computer.held.keys() {
                 changed.chats.insert((worker.into(), chat.clone()));
             }
@@ -775,10 +845,14 @@ impl LogBook {
         if answer.behind {
             return changed;
         }
-        if answer.anew {
+        // The newest its computer had, and a copy may have yet to come that far: where this one
+        // stands is asked for, as with a log that is none of this place's.
+        let far = |at: &LogPlace| answer.more && at.seen.saturating_sub(at.rev) > FAR_BEHIND;
+        if answer.anew || answer.at.as_ref().is_some_and(far) {
             // What is shown stays until it is read again.
             computer.at = None;
             computer.listing = None;
+            computer.more = false;
             for held in computer.held.values_mut() {
                 held.at = None;
             }
@@ -822,8 +896,9 @@ impl LogBook {
         }
         for id in answer.gone {
             if computer.remove(&id).1 {
-                changed.chats.insert((worker.into(), id));
+                changed.chats.insert((worker.into(), id.clone()));
             }
+            changed.gone.insert((worker.into(), id));
         }
         computer.at = Some(at);
         computer.news |= answer.more;
@@ -834,8 +909,10 @@ impl LogBook {
         }
         if !answer.more && computer.listing.as_ref().is_some_and(|of| of.asked) {
             changed.list = true;
-            let gone = computer.end_listing().into_iter();
-            changed.chats.extend(gone.map(|id| (worker.into(), id)));
+            let (shown, gone) = computer.end_listing();
+            let of = |id| (worker.to_owned(), id);
+            changed.chats.extend(shown.into_iter().map(of));
+            changed.gone.extend(gone.into_iter().map(of));
         }
         changed
     }
@@ -880,6 +957,7 @@ impl LogBook {
                 opened: held.opened,
                 open: held.open,
                 jumped: held.jumped,
+                jumps: held.jumps,
                 before: before.or_else(|| (!here.rows.is_empty()).then_some(here)),
                 ..Default::default()
             };
@@ -904,6 +982,7 @@ impl LogBook {
         {
             let (listed, held) = computer.remove(chat);
             changed.list = listed;
+            changed.gone.insert((worker.into(), chat.into()));
             if held {
                 changed.chats.insert((worker.into(), chat.into()));
             }
@@ -929,6 +1008,17 @@ impl LogBook {
         kept
     }
 
+    /// The computers whose log can't be read now: what is new there is not here.
+    pub fn unreadable(&self) -> Vec<Unreadable> {
+        let failed = self.computers.iter().filter(|(_, of)| of.failed);
+        failed
+            .map(|(worker, computer)| Unreadable {
+                worker: worker.clone(),
+                name: computer.name.clone(),
+            })
+            .collect()
+    }
+
     /// A chat's rows, oldest first: by their place, then those still waiting for one.
     pub fn rows(&self, worker: &str, chat: &str) -> Vec<&LogRow> {
         let held = self.computers.get(worker);
@@ -937,6 +1027,29 @@ impl LogBook {
         let mut rows: Vec<_> = rows.into_iter().flat_map(BTreeMap::values).collect();
         rows.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
         rows
+    }
+
+    /// Whether the list has every chat its computer has now, not only those it had when it was
+    /// kept: none if that can't be known.
+    fn knows_all(&self, worker: &str, computer: &Computer) -> Option<bool> {
+        let followed = [
+            About::Computers,
+            About::Chats(worker.into()),
+            About::Changes(worker.into()),
+        ];
+        let mut under_way = self.under_way.values();
+        let refused = followed
+            .iter()
+            .any(|about| self.refused.contains_key(about));
+        if refused || computer.as_of.is_some() {
+            return None;
+        }
+        if under_way.any(|(about, _)| followed.contains(about)) {
+            return Some(false);
+        }
+        let read = self.listed && computer.at.is_some() && computer.listing.is_none();
+        let caught_up = !computer.news && !computer.behind && !computer.more;
+        (read && caught_up && !computer.failed && !computer.is_partly()).then_some(true)
     }
 
     pub fn stand(&self, worker: &str, chat: &str) -> Stand {
@@ -950,20 +1063,29 @@ impl LogBook {
             };
         };
         let newest = About::Newest(worker.into(), chat.into());
+        // Opened at its address and refused: deleted, if it is not among all there are.
+        let refused = self.failed.contains(&newest);
+        let nowhere = refused && held.rows.is_empty() && !computer.chats.contains_key(chat);
+        if nowhere && let Some(gone) = self.knows_all(worker, computer) {
+            return Stand {
+                gone,
+                ..Default::default()
+            };
+        }
         let known = computer.at.as_ref();
         let missed = |at: &LogPlace| known.is_some_and(|known| earlier(at, known));
         Stand {
             read: held.at.is_some() || !held.rows.is_empty(),
             more: held.before.as_ref().map_or(held.more, |before| before.more),
             catching_up: computer.behind
+                || computer.more
                 || computer.is_partly()
                 || held.before.is_some()
                 || held.at.as_ref().is_none_or(missed),
             as_of: computer.as_of,
-            failed: self.failed.contains(&newest)
-                || self.refused.contains_key(&About::Changes(worker.into())),
+            failed: refused || self.refused.contains_key(&About::Changes(worker.into())),
             gone: false,
-            jumped: held.jumped,
+            jumped: if held.jumped { held.jumps } else { 0 },
         }
     }
 }

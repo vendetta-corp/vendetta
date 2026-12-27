@@ -41,6 +41,11 @@ A save rewrites what changed, not the whole store, and skips the write when noth
 - The messaging router rewrote its 2.17 MB state file twice per progress edit to move a
   transcript cursor. Cursors and running-turn receipts now go to a small side file
   (`crates/chat-router/src/cursors.rs`): ~2 KB per save, 5.0 → 2.1 ms.
+- The message log is written as a client reads new words, not every 5 s, and each write waits for
+  the disk (`synchronous = FULL`). On a Mac mini (M1), 5 agents, each at the pace of the busiest
+  two minutes of a real chat (4.5 answers a second together): 1.0 → 3.3 writes a second, 58 → 150 KB
+  a second to its journal, its thread 0.13 → 0.3% of a core. At eight times that pace 9.5 writes a
+  second and 0.8%: it rests nine times as long as it worked, and what came meanwhile goes in one.
 - The Resources page republished as CPU percentages flickered: 29 → 5 `ui` frames in 3
   minutes in the bench once its nav badge moved in steps (below: live it still sent 31).
 
@@ -330,6 +335,17 @@ linked workers, 20 status writes and history changes a second for 10 s:
   1.3 → 0.5, its relayed history reads 1.2 → 0.4.
 - A client reading `list_agents`, `list_history` and `overview` after each of its worker's own
   changes, 58 reads each: 58 → 1 relayed asks of each.
+
+## Agents go to the coordinator as they change
+
+A worker tells the coordinator the agents that changed, at most every 500 ms, and the coordinator
+answers the others from its copies (`base::link::agents`, `coordinator/agents.rs`). Most `agents`
+events of a worker change nothing in its list: of 793 looks in 5 minutes at 21 live agents, 3 found
+an entry changed. Two linked workers in one process, 50 agents of 1.4 KB on one with 6 events and
+0.1 changes a second, the other's list read after each event, 60 s, both links:
+
+- To the coordinator 20.7 MB → 20 KB, from it 22.0 MB → 436 KB: the whole list for each change, to
+  a worker that reads it.
 
 ## After a restart, read and send only what is lacking
 

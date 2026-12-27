@@ -1,7 +1,10 @@
 //! UniFFI exports of the message log's book (`log.rs`); requests, answers, chats and rows go as
 //! the wire's JSON.
 use crate::log::{Changed, LogBook};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 fn json<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_default()
@@ -22,24 +25,37 @@ pub struct KitLogName {
     pub chat: String,
 }
 
-/// What an answer changed: the list of chats, and the rows or standing of these.
+/// A computer whose log the server can't read now.
+#[derive(uniffi::Record)]
+pub struct KitLogUnreadable {
+    pub worker: String,
+    pub name: Option<String>,
+}
+
+/// What an answer changed: the list of chats and the unreadable computers, and the rows or standing of these.
 #[derive(uniffi::Record)]
 pub struct KitLogChanged {
     pub list: bool,
     pub chats: Vec<KitLogName>,
+    /// Deleted, held here or not: their files the app keeps go too (`log_blobs_of`).
+    pub gone: Vec<KitLogName>,
     /// Something was refused: call `again` after so long.
     pub again_ms: Option<u32>,
 }
 
 impl From<Changed> for KitLogChanged {
     fn from(changed: Changed) -> Self {
-        let chats = changed.chats.into_iter();
+        let names = |chats: BTreeSet<(String, String)>| {
+            let named = chats.into_iter();
+            named
+                .map(|(worker, chat)| KitLogName { worker, chat })
+                .collect()
+        };
         Self {
             list: changed.list,
             again_ms: changed.again_ms,
-            chats: chats
-                .map(|(worker, chat)| KitLogName { worker, chat })
-                .collect(),
+            chats: names(changed.chats),
+            gone: names(changed.gone),
         }
     }
 }
@@ -53,7 +69,13 @@ pub struct KitLogStand {
     pub as_of: Option<i64>,
     pub failed: bool,
     pub gone: bool,
-    pub jumped: bool,
+    pub jumped: u32,
+}
+
+/// What the attachment IDs of a chat's files start with: a deleted one's go by it.
+#[uniffi::export]
+pub fn log_blobs_of(worker: &str, chat: &str) -> String {
+    crate::log_view::blobs_of(worker, chat)
 }
 
 /// The chats read from the message log (`log::LogBook`).
@@ -139,6 +161,17 @@ impl KitLogBook {
     /// Every kept chat, the last active first, as JSON.
     pub fn kept(&self) -> String {
         json(&self.book().kept())
+    }
+
+    /// The computers whose log can't be read now.
+    pub fn unreadable(&self) -> Vec<KitLogUnreadable> {
+        let unreadable = self.book().unreadable().into_iter();
+        unreadable
+            .map(|of| KitLogUnreadable {
+                worker: of.worker,
+                name: of.name,
+            })
+            .collect()
     }
 
     /// A chat's rows in order, as JSON wire `LogRow`s.

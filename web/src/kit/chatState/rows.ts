@@ -267,7 +267,7 @@ function pastIndex(starts: readonly number[], ts: number): number {
 }
 
 /** Where the reader's days start, from the day of `messages`' oldest to the one after their newest, by the local calendar, whatever a day's length. */
-export function dayStarts(messages: readonly Message[]): number[] {
+export function dayStarts(messages: readonly Pick<Message, "ts">[]): number[] {
   if (!messages.length) return [];
   let oldest = Infinity;
   let newest = -Infinity;
@@ -297,17 +297,21 @@ const NO_ROWS: ChatRows = { start: 0, earlier: false, shown: [], rows: [], inter
 export function rows(state: ChatState, topic: string | undefined, options: RowsOptions): ChatRows {
   const engine = engineReading(state);
   if (!engine) return NO_ROWS;
-  const drawn = JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(state.messages[key(topic)] ?? [])))) as {
-    start: number;
-    earlier: boolean;
-    shown: Message[];
-    looks: MessageLook[];
-    rows: { id: string; messages: number[]; day: boolean }[];
-    status: Message | null;
-    threads: KitThread[];
-    interrupted: string[];
-    routine: (Omit<RoutineRun, "looks"> & { looks: MessageLook[] })[];
-  };
+  return chatRows(JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(state.messages[key(topic)] ?? [])))));
+}
+
+/** The kit's rows (`wasm_chat::rows_json`) as the views take them. */
+export function chatRows(drawn: {
+  start: number;
+  earlier: boolean;
+  shown: Message[];
+  looks: MessageLook[];
+  rows: { id: string; messages: number[]; day: boolean }[];
+  status: Message | null;
+  threads: KitThread[];
+  interrupted: string[];
+  routine: (Omit<RoutineRun, "looks"> & { looks: MessageLook[] })[];
+}): ChatRows {
   const shown = threaded(drawn.shown, drawn.threads);
   return {
     start: drawn.start,

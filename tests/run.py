@@ -331,8 +331,8 @@ def home_of(path, homes):
 
 def rust_scope(paths):
     """The packages changing `paths` touches, and whether it touches the whole workspace (the
-    workspace manifest, Cargo.lock), or None when cargo cannot tell. A fixture folder touches the
-    packages whose Rust code names it."""
+    workspace manifest, Cargo.lock), or None when cargo cannot tell. A fixture folder, and a file
+    generated for the apps, touches the packages whose Rust code names it."""
     known = workspace()
     if known is None:
         return None
@@ -341,9 +341,9 @@ def rust_scope(paths):
     for path in paths:
         if path in ('Cargo.toml', 'Cargo.lock'):
             whole = True
-        elif path.startswith('fixtures/'):
-            folder = '/'.join(path.split('/')[:2])
-            for user in git('grep', '-l', '-F', folder, '--', '*.rs'):
+        elif path.startswith('fixtures/') or path.endswith(('.ts', '.swift')):
+            named = '/'.join(path.split('/')[:2]) if path.startswith('fixtures/') else path
+            for user in git('grep', '-l', '-F', named, '--', '*.rs'):
                 if user and (name := home_of(user, homes)):
                     changed.add(name)
         elif path.endswith('.rs') or path.endswith('/Cargo.toml'):

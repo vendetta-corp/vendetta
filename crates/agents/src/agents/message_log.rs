@@ -9,6 +9,7 @@
 
 mod check;
 mod copier;
+mod files;
 mod given;
 mod part;
 pub mod reading;
@@ -56,7 +57,7 @@ const UNLISTED: u32 = 3;
 /// What a chat says whose transcript was gone before the log was kept.
 const HISTORY_GONE: &str = "history_gone";
 
-pub use given::Sending;
+pub use given::{Sending, give_up};
 
 /// A conversation by its harness and the harness's own id.
 type Key = (String, String);
@@ -473,6 +474,7 @@ impl Keeper {
         }
         // Newest first: one its process left by `/clear` or `/resume` comes after what it runs.
         let mut run = HashSet::new();
+        let mut ended = HashSet::new();
         for entry in entries {
             let runs = run.insert(entry.agent_key());
             if entry.elsewhere() || self.without.contains(&entry.provider) {
@@ -480,6 +482,10 @@ impl Keeper {
             }
             let key = (entry.provider.clone(), entry.session_id.clone());
             let known = before.get(&key).or_else(|| self.targets.get(&key));
+            let live = runs && !entry.process_exited();
+            if !live && known.is_some_and(|known| known.live) {
+                ended.insert(key.clone());
+            }
             let known = known.and_then(|target: &Target| target.path.clone());
             // Where it was found, once the one named is gone.
             let named = Some(PathBuf::from(&entry.session_file))
@@ -488,7 +494,7 @@ impl Keeper {
             let path = named.or(known);
             let target = Target {
                 path,
-                live: runs && !entry.process_exited(),
+                live,
                 process: Some((entry.pid, entry.process_start)),
                 updated_ms: entry.updated_ms,
                 project: entry.project,
@@ -501,6 +507,11 @@ impl Keeper {
             self.delete_missed()?;
         }
         self.look(|_, _| true);
+        // Beside a transcript other files grow, as its subagents' do; and what one wrote last
+        // before it ended waited for this listing.
+        let changed = (self.targets.iter())
+            .filter(|(key, target)| whole || target.live || ended.contains(*key));
+        files::look(changed.filter_map(|(key, target)| self.files_of(key, target)));
         Ok(())
     }
 
@@ -524,6 +535,16 @@ impl Keeper {
             }
         }
         self.look(|key, _| said.contains(key));
+    }
+
+    fn files_of(&self, key: &Key, target: &Target) -> Option<(Key, files::Look)> {
+        let look = files::Look {
+            chat: self.chats.get(key)?.id.clone(),
+            transcript: target.path.clone(),
+            live: target.live,
+            updated_ms: target.updated_ms,
+        };
+        Some((key.clone(), look))
     }
 
     /// Queues those of the conversations `which` takes whose transcript changed, running ones
@@ -683,6 +704,13 @@ impl Keeper {
             let due = last.map_or_else(Instant::now, |last| *last + CHECK);
             self.checks.entry(key.clone()).or_insert(due);
         }
+        // A running one's go with the next listing, so that they are not sent line by line.
+        if !more
+            && let Some(target) = self.targets.get(key)
+            && !target.live
+        {
+            files::look(self.files_of(key, target));
+        }
         Ok(more)
     }
 
@@ -801,6 +829,7 @@ impl Keeper {
         self.checked.remove(key);
         self.read.remove(key);
         self.differing.remove(key);
+        files::forget(key);
         self.wordless.remove(key);
         self.again.remove(key);
         self.given.remove(key);

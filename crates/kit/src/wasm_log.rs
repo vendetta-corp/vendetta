@@ -1,5 +1,5 @@
 //! wasm exports of the message log's book (`log.rs`), JSON in and out.
-use crate::log::LogBook;
+use crate::{log::LogBook, log_view, rows, transcript::ViewMode, wasm_chat::rows_json};
 use wasm_bindgen::prelude::*;
 
 fn json<T: serde::Serialize>(value: &T) -> String {
@@ -67,7 +67,7 @@ impl KitLogBook {
     }
 
     /// Takes a `log_result`'s `value`; what changed, as JSON: `{list, chats: [[worker, chat]],
-    /// again_ms?}`.
+    /// gone: [[worker, chat]], again_ms?}`.
     pub fn answered(&mut self, id: &str, value: &str) -> String {
         json(&self.0.answered(id, value))
     }
@@ -82,13 +82,67 @@ impl KitLogBook {
         json(&self.0.kept())
     }
 
+    /// The computers whose log can't be read now, as JSON: `[{worker, name?}]`.
+    pub fn unreadable(&self) -> String {
+        json(&self.0.unreadable())
+    }
+
     /// A chat's rows in order, as JSON wire `LogRow`s.
     pub fn rows(&self, worker: &str, chat: &str) -> String {
         json(&self.0.rows(worker, chat))
+    }
+
+    /// When a chat's oldest and newest rows here were said; empty without any.
+    pub fn span(&self, worker: &str, chat: &str) -> Vec<f64> {
+        let times = self.0.rows(worker, chat).into_iter().map(|row| row.ts);
+        let ends = times.clone().min().zip(times.max());
+        ends.map_or_else(Vec::new, |(from, to)| vec![from as f64, to as f64])
+    }
+
+    /// What a chat draws, as JSON: `{drawn, lines}`, `drawn` as `ChatEngine.rows` gives it, over
+    /// all its rows here, and the `log_view::Line`s between them.
+    pub fn draw(
+        &self,
+        worker: &str,
+        chat: &str,
+        show_thinking: bool,
+        show_tool_calls: bool,
+        mode: &str,
+        day_starts: Vec<f64>,
+    ) -> String {
+        let options = rows::RowsOptions {
+            rows: usize::MAX,
+            show_thinking,
+            show_tool_calls,
+            show_live_diffs: true,
+            running: false,
+            mode: ViewMode::parse(mode),
+        };
+        let rows = self.0.rows(worker, chat);
+        let list = log_view::messages(worker, &rows);
+        let drawn = rows::chat_rows(&list, &options);
+        let tools = show_tool_calls && options.mode != ViewMode::Reply;
+        let lines = json(&log_view::lines(&rows, &drawn, tools));
+        let starts: Vec<i64> = day_starts.into_iter().map(|start| start as i64).collect();
+        let drawn = rows_json(&list, &starts, &drawn);
+        format!(r#"{{"drawn":{drawn},"lines":{lines}}}"#)
     }
 
     /// `{read, more, catching_up, as_of?, failed, gone, jumped}`, as JSON.
     pub fn stand(&self, worker: &str, chat: &str) -> String {
         json(&self.0.stand(worker, chat))
     }
+}
+
+/// The computer, hash and type of the stored file an attachment ID names; empty for any other's.
+#[wasm_bindgen(js_name = logFileOf)]
+pub fn log_file_of(blob: &str) -> Vec<String> {
+    let named = log_view::file_of(blob);
+    named.map_or_else(Vec::new, |named| named.map(str::to_owned).to_vec())
+}
+
+/// What the attachment IDs of a chat's files start with: a deleted one's go by it.
+#[wasm_bindgen(js_name = logBlobsOf)]
+pub fn log_blobs_of(worker: &str, chat: &str) -> String {
+    log_view::blobs_of(worker, chat)
 }
