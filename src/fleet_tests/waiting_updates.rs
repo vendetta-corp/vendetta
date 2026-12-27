@@ -64,8 +64,20 @@ fn alerts(worker: &Worker) -> usize {
         .count()
 }
 
-#[test]
-fn an_update_waits_for_its_managers_worker_and_is_told_once() {
+/// Worker A's muted member, whose manager runs on worker B.
+struct Pair {
+    coordinator: Coordinator,
+    a: Worker,
+    b: Worker,
+    b_id: String,
+    lead: Agent,
+    manager: String,
+    member: Agent,
+    /// The member's conversation.
+    own: String,
+}
+
+fn pair() -> Pair {
     timers(&[
         ("COORDINATOR_POLL", "100"),
         ("AGENT_SCAN", "100"),
@@ -100,6 +112,79 @@ fn an_update_waits_for_its_managers_worker_and_is_told_once() {
         json!({"manager": manager, "members": [own]}),
     );
     a.owner("mute_agents", json!({"agents": [own], "muted": true}));
+    Pair {
+        coordinator,
+        a,
+        b,
+        b_id,
+        lead,
+        manager,
+        member,
+        own,
+    }
+}
+
+/// Waits until `worker` keeps `count` events.
+fn keeps(worker: &Worker, count: usize) {
+    wait(
+        || format!("it keeps {count} events: {}", kept(worker)),
+        || (events(&kept(worker)) == count).then_some(()),
+    );
+}
+
+/// The owner may give the member to another while its manager's worker is off,
+/// this worker restarted or not: what it does is its former manager's no more.
+#[test]
+fn a_manager_the_member_left_meanwhile_is_told_nothing() {
+    let Pair {
+        coordinator: _coordinator,
+        a,
+        b,
+        lead,
+        member,
+        own,
+        ..
+    } = pair();
+    b.0.stop_now().unwrap();
+    turn(&a, &member, "REPLY_LEFT");
+    keeps(&a, 1);
+    a.0.seen_told(&member);
+    let a = a.restart();
+    let _listener = a.0.subscribed(&[Topic::Notifications]);
+    wait(
+        || "A heard its coordinator's teams".into(),
+        || a.try_owner("release_agents", json!({"agents": [own]})).ok(),
+    );
+    let b = b.restart();
+    wait(
+        || format!("the owner hears instead: {}", kept(&a)),
+        || (alerts(&a) == 1).then_some(()),
+    );
+    keeps(&a, 0);
+    // What happens later reaches the owner alone too, once unmuted, and the first no second time.
+    a.owner("mute_agents", json!({"agents": [own], "muted": false}));
+    turn(&a, &member, "REPLY_AFTER");
+    wait(
+        || "the owner hears of the later turn".into(),
+        || (alerts(&a) == 2).then_some(()),
+    );
+    drop(b);
+    let heard = lead.received().join("\n");
+    assert!(!heard.contains("REPLY_"), "{heard}");
+}
+
+#[test]
+fn an_update_waits_for_its_managers_worker_and_is_told_once() {
+    let Pair {
+        coordinator,
+        a,
+        b,
+        b_id,
+        lead,
+        manager,
+        member,
+        ..
+    } = pair();
     let listener = a.0.subscribed(&[Topic::Notifications]);
     let heard = |text: &str| lead.received().join("\n").matches(text).count();
     let told = |text: &str| {
@@ -120,10 +205,7 @@ fn an_update_waits_for_its_managers_worker_and_is_told_once() {
     // B is off: A keeps the update, no word of it on disk, and alerts nobody.
     b.0.stop_now().unwrap();
     turn(&a, &member, "REPLY_WAITS");
-    wait(
-        || format!("A keeps the update: {}", kept(&a)),
-        || (events(&kept(&a)) == 1).then_some(()),
-    );
+    keeps(&a, 1);
     a.0.seen_told(&member);
     // A restarts; what happens then joins what waits.
     drop(listener);
@@ -147,10 +229,7 @@ fn an_update_waits_for_its_managers_worker_and_is_told_once() {
             || (heard(text) > 0).then_some(()),
         );
     }
-    wait(
-        || format!("A keeps nothing more: {}", kept(&a)),
-        || (events(&kept(&a)) == 0).then_some(()),
-    );
+    keeps(&a, 0);
     for text in ["REPLY_LINKED", "REPLY_WAITS", "REPLY_LATER"] {
         assert_eq!(heard(text), 1, "{text}: {}", lead.received().join("\n"));
     }
@@ -171,7 +250,8 @@ fn an_update_waits_for_its_managers_worker_and_is_told_once() {
     assert_eq!(again, first);
     assert_eq!(heard("ASKED_TWICE"), 1);
 
-    // The manager is gone: its worker says so, and the owner hears.
+    // The manager does not run. Its worker just started, so it may yet, and
+    // the update waits; later its worker says so, and the owner hears.
     lead.kill();
     wait(
         || "B lists its manager no more".into(),
@@ -183,7 +263,17 @@ fn an_update_waits_for_its_managers_worker_and_is_told_once() {
                 .then_some(())
         },
     );
+    let mut early = update;
+    early["request_id"] = "early".into();
+    let starting = asker.call("fleet_call", early.clone()).unwrap_err();
+    let starting = format!("{starting:#}");
+    assert!(starting.starts_with("worker_starting: "), "{starting}");
     turn(&a, &member, "REPLY_ENDED");
+    keeps(&a, 1);
+    assert_eq!(alerts(&a), 0);
+    b.0.instance.set_var("VENDETTA_TEST_MANAGERS_START_MS", "0");
+    let ended = asker.call("fleet_call", early).unwrap();
+    assert!(ended["refused"].is_string(), "{ended}");
     wait(
         || "the owner hears of the update no manager took".into(),
         || (alerts(&a) == 1).then_some(()),
@@ -192,10 +282,7 @@ fn an_update_waits_for_its_managers_worker_and_is_told_once() {
     // Its worker is off, then removed: the update waits, and the owner hears.
     b.0.stop_now().unwrap();
     turn(&a, &member, "REPLY_REMOVED");
-    wait(
-        || format!("A keeps the update: {}", kept(&a)),
-        || (events(&kept(&a)) == 1).then_some(()),
-    );
+    keeps(&a, 1);
     assert_eq!(alerts(&a), 1);
     coordinator.call("coordinator_remove", json!({"id": b_id}));
     wait(

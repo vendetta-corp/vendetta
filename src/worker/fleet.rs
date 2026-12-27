@@ -1976,7 +1976,7 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
 
 /// How long another worker has to tell its manager an update before it is asked
 /// again, under the same request ID: the relay's other notices wait meanwhile.
-const TELL_TIME: Duration = Duration::from_secs(15);
+const TELL_TIME: Duration = Duration::from_secs(5);
 
 // Asked again for as long as an update is kept, that worker still knows its ID.
 const _: () = assert!(

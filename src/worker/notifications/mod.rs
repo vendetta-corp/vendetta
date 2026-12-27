@@ -527,6 +527,12 @@ pub(crate) fn run(
             let alert = match returned {
                 Returned::Alert(alert) => Some(alert),
                 Returned::Kept(event) => router.kept_alert(&event, &transitions.listed),
+                Returned::Unread => {
+                    if let Some(tell) = &owner_alert {
+                        tell("Team updates", vendetta_agents::agents::relay::UNREAD);
+                    }
+                    None
+                }
             };
             if let Some(alert) = alert {
                 router.alert_owner(alert, &mut awaiting);

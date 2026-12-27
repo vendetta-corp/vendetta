@@ -1,13 +1,14 @@
 //! Team updates for managers on other workers. Each is kept under a request ID
 //! from before it is first sent until that worker answers: out of reach, it is
 //! asked again, a restart of either worker between or not, and tells the
-//! manager once. `updates.json` holds which member, what happened and when,
-//! never a word of it: a reply is read again from its transcript.
+//! manager once. `updates.json` holds which member, its project and provider,
+//! what happened and when, never a word of it: a reply is read again from its
+//! transcript.
 
 use super::{Event, Kind, SAME_EVENT_MS, Share};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     time::{Duration, Instant},
 };
@@ -85,6 +86,15 @@ struct Pace {
     delay: Duration,
 }
 
+/// An event the last worker kept for `manager`.
+struct Known {
+    manager: String,
+    member: String,
+    kind: Kind,
+    at_ms: i64,
+    anchor: String,
+}
+
 /// The updates kept, oldest first.
 #[derive(Default)]
 pub(super) struct Updates {
@@ -92,19 +102,25 @@ pub(super) struct Updates {
     paces: HashMap<String, Pace>,
     /// What the last worker kept, for each manager: a listing may show this
     /// one the same events as new.
-    known: Vec<(String, String, Kind, i64)>,
+    known: Vec<Known>,
+    /// The questions and errors, by process and time, that kept their member
+    /// for [`STANDS`] no longer: it was answered, and went on.
+    went_on: HashSet<(String, i64)>,
+    /// What the last worker kept could not be read.
+    pub(super) unread: bool,
 }
 
 impl Updates {
     /// What the last worker kept, each event given its place by `place`, which
     /// also hears whether another manager took it.
     pub(super) fn load(dir: &Path, mut place: impl FnMut(&Event<()>, bool) -> u64) -> Self {
+        let mut updates = Self::default();
         let kept: Vec<Lines> = vendetta_protocol_rt::load_json(&dir.join(FILE), MAX_BYTES)
             .unwrap_or_else(|error| {
                 eprintln!("Manager relay: updates kept before a restart are not known: {error:#}");
+                updates.unread = true;
                 Vec::new()
             });
-        let mut updates = Self::default();
         for lines in kept {
             let kept_ms = lines.events.iter().map(|line| line.kept_ms).min();
             let events: Vec<Share> = lines
@@ -113,13 +129,13 @@ impl Updates {
                 .map(|line| {
                     let taken = line.taken;
                     let event = line.event();
-                    let known = (
-                        lines.manager.clone(),
-                        event.member.clone(),
-                        event.kind,
-                        event.at_ms,
-                    );
-                    updates.known.push(known);
+                    updates.known.push(Known {
+                        manager: lines.manager.clone(),
+                        member: event.member.clone(),
+                        kind: event.kind,
+                        at_ms: event.at_ms,
+                        anchor: event.anchor.clone(),
+                    });
                     let id = place(&event, taken);
                     Share { id, event }
                 })
@@ -135,13 +151,17 @@ impl Updates {
         updates
     }
 
-    /// Whether the last worker kept `event` for `manager`.
+    /// Whether the last worker kept `event` for `manager`. Two turns may end
+    /// within the time one event is dated apart: their replies tell them apart.
     pub(super) fn knows<T>(&self, manager: &str, event: &Event<T>) -> bool {
-        self.known.iter().any(|(to, member, kind, at_ms)| {
-            to == manager
-                && *member == event.member
-                && *kind == event.kind
-                && at_ms.abs_diff(event.at_ms) < SAME_EVENT_MS
+        self.known.iter().any(|known| {
+            known.manager == manager
+                && known.member == event.member
+                && known.kind == event.kind
+                && known.at_ms.abs_diff(event.at_ms) < SAME_EVENT_MS
+                && (known.anchor.is_empty()
+                    || event.anchor.is_empty()
+                    || known.anchor == event.anchor)
         })
     }
 
@@ -180,8 +200,12 @@ impl Updates {
 
     /// The events that waited too long, taken: all of an update kept for
     /// [`KEEP`], and each question or error of a manager out of reach that its
-    /// member has stood still for since [`STANDS`].
-    pub(super) fn expired(&mut self, now_ms: i64) -> Vec<Share> {
+    /// member has stood still for since [`STANDS`], as `stands_still` says once.
+    pub(super) fn expired(
+        &mut self,
+        now_ms: i64,
+        mut stands_still: impl FnMut(&Event<()>) -> bool,
+    ) -> Vec<Share> {
         let since = |at_ms: i64| u128::from(now_ms.saturating_sub(at_ms).unsigned_abs());
         let keep = vendetta_protocol::deadline("RELAY_KEEP", KEEP).as_millis();
         let stands = vendetta_protocol::deadline("RELAY_STANDS", STANDS).as_millis();
@@ -191,6 +215,18 @@ impl Updates {
             let at_ms = last.entry(event.process.clone()).or_default();
             *at_ms = event.at_ms.max(*at_ms);
         }
+        let went_on = &mut self.went_on;
+        let mut late = |event: &Event<()>| {
+            let named = (event.process.clone(), event.at_ms);
+            if since(event.at_ms) < stands || went_on.contains(&named) {
+                return false;
+            }
+            let still = stands_still(event);
+            if !still {
+                went_on.insert(named);
+            }
+            still
+        };
         let mut gone = Vec::new();
         for update in &mut self.list {
             let old = since(update.kept_ms) >= keep;
@@ -200,13 +236,16 @@ impl Updates {
                     old || away
                         && matches!(event.kind, Kind::Question | Kind::Error)
                         && last.get(&event.process) == Some(&event.at_ms)
-                        && since(event.at_ms) >= stands
+                        && late(event)
                 },
             );
             update.events = left;
             gone.extend::<Vec<Share>>(over);
         }
         self.list.retain(|update| !update.events.is_empty());
+        if self.list.is_empty() {
+            self.went_on.clear();
+        }
         gone
     }
 
@@ -410,6 +449,12 @@ mod tests {
         assert_eq!(taken, [("a".to_owned(), false), ("b".to_owned(), true)]);
         assert!(left.knows("m", &event("a", 11)) && !left.knows("other", &event("a", 11)));
         assert!(!left.knows("m", &event("a", 10_000)), "a later turn");
+        let turn = |anchor: &str| Event {
+            anchor: anchor.into(),
+            ..event("a", 11)
+        };
+        assert!(!left.knows("m", &turn("b")), "another turn as it ended");
+        assert!(left.knows("m", &turn("")), "its reply is not read yet");
         let update = left.due(Instant::now()).unwrap();
         assert_eq!((update.id, update.unsent), (id, false));
         assert!(left.due(Instant::now()).is_none());
@@ -455,14 +500,48 @@ mod tests {
         updates.keep("m".into(), events, 0);
         let hour = i64::try_from(STANDS.as_millis()).unwrap();
         let ids = |gone: Vec<Share>| gone.iter().map(|share| share.id).collect::<Vec<_>>();
-        assert!(updates.expired(hour).is_empty(), "not asked for yet");
+        assert!(
+            updates.expired(hour, |_| true).is_empty(),
+            "not asked for yet"
+        );
         let update = updates.due(Instant::now()).unwrap();
         updates.back(update);
-        assert!(updates.expired(hour - 1).is_empty());
-        assert_eq!(ids(updates.expired(hour)), [1]);
-        assert_eq!(ids(updates.expired(hour + 10)), [2]);
+        assert!(updates.expired(hour - 1, |_| true).is_empty());
+        assert_eq!(ids(updates.expired(hour, |_| true)), [1]);
+        assert_eq!(ids(updates.expired(hour + 10, |_| true)), [2]);
         let keep = i64::try_from(KEEP.as_millis()).unwrap();
-        assert_eq!(ids(updates.expired(keep)), [3, 4, 5]);
+        assert_eq!(ids(updates.expired(keep, |_| true)), [3, 4, 5]);
+    }
+
+    /// Its answered agent is at work: no later event of its is kept yet.
+    #[test]
+    fn a_question_answered_meanwhile_is_no_alert_after_the_hour() {
+        let mut updates = Updates::default();
+        let mut asked = share(1, "a", 0);
+        asked.event.kind = Kind::Question;
+        updates.keep("m".into(), vec![asked], 0);
+        let update = updates.due(Instant::now()).unwrap();
+        updates.back(update);
+        let hour = i64::try_from(STANDS.as_millis()).unwrap();
+        let mut looked = 0;
+        for at in [hour - 1, hour, hour + 1] {
+            let gone = updates.expired(at, |_| {
+                looked += 1;
+                false
+            });
+            assert!(gone.is_empty());
+        }
+        assert_eq!(looked, 1, "asked once, at the hour");
+        let keep = i64::try_from(KEEP.as_millis()).unwrap();
+        assert_eq!(updates.expired(keep, |_| true).len(), 1);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!Updates::load(dir.path(), |_, _| 1).unread, "none yet");
+        std::fs::write(dir.path().join(FILE), "[{").unwrap();
+        assert!(Updates::load(dir.path(), |_, _| 1).unread);
     }
 
     #[test]
@@ -470,8 +549,8 @@ mod tests {
         let mut updates = Updates::default();
         updates.keep("m".into(), vec![share(1, "a", 10)], 0);
         let keep = i64::try_from(KEEP.as_millis()).unwrap();
-        assert!(updates.expired(keep - 1).is_empty());
-        assert_eq!(updates.expired(keep).len(), 1);
+        assert!(updates.expired(keep - 1, |_| true).is_empty());
+        assert_eq!(updates.expired(keep, |_| true).len(), 1);
         assert!(updates.list.is_empty());
         for at in 0..=LIMIT {
             let manager = format!("m{at}");

@@ -94,7 +94,13 @@ pub enum Returned<T> {
     Alert(T),
     /// One kept before a restart, whose alert is made anew.
     Kept(Box<Event<()>>),
+    /// What was kept before a restart could not be read ([`UNREAD`]).
+    Unread,
 }
+
+/// What the owner is told of updates that could not be read after a restart.
+pub const UNREAD: &str = "Updates that waited for managers on other computers could not be read \
+    after a restart: a manager there may not know what its members did last.";
 
 /// The relay's thread: takes events, gives back the owner's alerts for
 /// those no manager took.
@@ -282,6 +288,9 @@ fn run<T>(
         id
     });
     drop(placed);
+    if away.unread {
+        let _ = giveback.send(Returned::Unread);
+    }
     // Events taken since `open` was last told of them.
     let mut received = 0;
     let window = vendetta_protocol::timer("RELAY_WINDOW", WINDOW);
@@ -556,7 +565,14 @@ fn tell_away(
     away: &mut Updates,
 ) -> Vec<(Vec<u64>, Vec<u64>)> {
     let mut done = Vec::new();
-    let expired = away.expired(chrono::Utc::now().timestamp_millis());
+    let mut listed = None;
+    let expired = away.expired(chrono::Utc::now().timestamp_millis(), |event| {
+        let agents = listed.get_or_insert_with(|| match open(tmux_socket, control) {
+            Some(control) => agents(control),
+            None => Vec::new(),
+        });
+        stands_still(event, agents)
+    });
     if !expired.is_empty() {
         eprintln!(
             "Manager relay: {} events waited too long for a manager's worker",
@@ -567,20 +583,20 @@ fn tell_away(
     let Some(mut update) = away.due(Instant::now()) else {
         return done;
     };
-    // One that may have been told is asked again as it was: only its worker knows.
-    if update.unsent {
-        let all = ids(&update.events);
-        let (read, events) = unread(&update.manager, std::mem::take(&mut update.events));
-        let left = ids(&events);
-        update.events = events;
-        let gone: Vec<u64> = all.into_iter().filter(|id| !left.contains(id)).collect();
-        if !gone.is_empty() {
-            done.push((gone, read));
-        }
-        if update.events.is_empty() {
-            return done;
-        }
-    } else if update
+    // Each time, as its manager may have changed while it waited. One that may
+    // have been told keeps its request ID: only that worker knows.
+    let all = ids(&update.events);
+    let (read, events) = unread(&update.manager, std::mem::take(&mut update.events));
+    let left = ids(&events);
+    update.events = events;
+    let gone: Vec<u64> = all.into_iter().filter(|id| !left.contains(id)).collect();
+    if !gone.is_empty() {
+        done.push((gone, read));
+    }
+    if update.events.is_empty() {
+        return done;
+    }
+    if update
         .events
         .iter()
         .any(|share| share.event.title.is_empty())
@@ -779,15 +795,44 @@ fn with_change(mut event: Event<()>) -> Event<()> {
 
 /// The titles of the conversations listed, for events kept before a restart.
 fn titles(control: &mut dyn crate::agents::handle::Handle) -> HashMap<String, String> {
-    let listing = control.call("list_agents", serde_json::json!({}));
-    let listing = listing.unwrap_or_default();
-    let agents = listing["agents"].as_array().into_iter().flatten();
-    agents
+    agents(control)
+        .iter()
         .filter_map(|agent| {
             let key = agent["conversation_key"].as_str()?;
             Some((key.to_owned(), agent["title"].as_str()?.to_owned()))
         })
         .collect()
+}
+
+/// The agents listed; none when the listing fails.
+fn agents(control: &mut dyn crate::agents::handle::Handle) -> Vec<serde_json::Value> {
+    let mut listing = control
+        .call("list_agents", serde_json::json!({}))
+        .unwrap_or_default();
+    match listing["agents"].take() {
+        serde_json::Value::Array(agents) => agents,
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the member of `event`, a question or an error, still stands at it,
+/// as `agents` lists it: the owner may have answered. One not listed does.
+fn stands_still(event: &Event<()>, agents: &[serde_json::Value]) -> bool {
+    let Some(agent) = agents.iter().find(|agent| {
+        agent["process_key"] == event.process.as_str()
+            || agent["conversation_key"] == event.member.as_str()
+    }) else {
+        return true;
+    };
+    let state = agent["state"].as_str().unwrap_or("unknown");
+    match event.kind {
+        Kind::Question => matches!(state, "input" | "unknown") || agent["question_pending"] == true,
+        // Work a failed turn left in the background is not its member's going on.
+        _ => {
+            !(matches!(state, "input" | "approval")
+                || state == "running" && agent["background"].is_null())
+        }
+    }
 }
 
 /// The conversations listed idle, for the members still waiting.

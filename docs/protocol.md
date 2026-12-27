@@ -2754,7 +2754,8 @@ from the copy it last heard, never its saved file. A
 worker's first link adds what it held alone with `shared_merge {store, value}`. While the
 coordinator is down, a change is refused `coordinator_unreachable`. A team update for a
 manager on another worker goes there as `team_update {manager, text, update, name,
-request?}`, which only the coordinator's link may call. From a [host](#hosts) another worker
+request?}`, which only the coordinator's link may call. An `update` for a manager not running
+is refused `worker_starting` in that worker's first 3 minutes: ask again. From a [host](#hosts) another worker
 made, the coordinator passes on a team update alone, to a manager with an agent of that host
 in its team, six a minute, and adds `host`; the manager gets the text quoted. A manager's `create_agent {place}`
 on another worker adds the agent to its team, muted, and answers `team` and `muted`; it

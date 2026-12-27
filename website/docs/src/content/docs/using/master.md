@@ -191,7 +191,8 @@ its members. Deleting a manager is refused while its team has members.
 
 An update for a manager on another worker that is off or out of reach waits and reaches it
 once it is back. If the manager or its worker is gone, or stays away for 20 hours, the update
-alerts you instead; a question or an error its agent stands still for does after an hour. An approval always alerts you at once.
+alerts you instead; so does one of an agent you took out of the team meanwhile, and after an
+hour a question or an error its agent still stands at. An approval always alerts you at once.
 
 A manager's reply to a team update is quiet by default: it shows in its chat but alerts
 you only when the manager flags it with `vendetta agent notify`. Replies to your own
