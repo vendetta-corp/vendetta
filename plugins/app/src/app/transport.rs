@@ -666,6 +666,17 @@ impl Transport for App {
 
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {
         self.hub.set_router(inbox.clone());
+        // What a router before this one left untaken: this one says anew what waits.
+        let left: Vec<_> = {
+            let state = self.hub.lock();
+            let incoming = state.incoming.iter();
+            incoming
+                .filter_map(|update| Some((update.destination.clone(), update.message_id.clone()?)))
+                .collect()
+        };
+        for (destination, message) in left {
+            let _ = self.input_delivery(&destination, &message, None);
+        }
         self.inbox = Some(inbox);
     }
 
@@ -1325,6 +1336,10 @@ impl Transport for App {
 
     fn opened_histories(&mut self) -> Vec<Destination> {
         self.hub.lock().opened_histories()
+    }
+
+    fn owner_not_done(&self, destination: &Destination) -> bool {
+        self.hub.lock().owner_not_done(destination)
     }
 
     fn unread_histories(&self) -> (Vec<Destination>, usize) {

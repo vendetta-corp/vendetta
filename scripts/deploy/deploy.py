@@ -180,8 +180,8 @@ class Host:
             if ended and code.strip() == "0":
                 return said.strip()
             if ended:
-                raise Failed(f"{step}: {(said.strip() + chr(10) + error).strip()[-1500:]}")
-        raise Failed(f"{step}: the connection was lost: {error[-300:]}")
+                raise Failed(f"{step}: {(said.strip() + chr(10) + nameless(error)).strip()[-1500:]}")
+        raise Failed(f"{step}: the connection was lost: {nameless(error)[-300:]}")
 
     def facts(self, commit=""):
         return parsed(self.host_sh("facts", commit, 120))
@@ -189,19 +189,30 @@ class Host:
     def look(self):
         """Says what runs there, what a deploy is at and what the services told of in the last half hour.
         Asked once and briefly: the machines' own watch runs on while someone waits for the deploy's end."""
-        now = parsed(self.host_sh("facts", "", LOOK, tries=1))
-        self.say(f"runs {now['commit'][:9] or 'an unknown commit'}: " + (" ".join(sorted(services(now))) or "nothing"))
-        listed = now["workers"]
-        for worker in (listed["workers"] if isinstance(listed, dict) else listed) or []:
-            self.say(f"sees {worker.get('name') or worker['id']} {worker.get('state')} on {(worker.get('revision') or '?')[:9]}")
-        self.say(self.host_sh("look", "", LOOK, tries=1))
+        try:
+            said = self.host_sh("look", "", LOOK, tries=1)
+            self.say(said)
+            if "coordinator" not in said.partition("\n")[0]:
+                return
+            workers = parsed(self.host_sh("facts", "", LOOK, tries=1))["workers"]
+            if workers is None:
+                raise Failed("the coordinator does not say which computers it sees")
+            for worker in workers:
+                self.say(f"sees {worker.get('name') or worker['id']} {worker.get('state')} on {(worker.get('revision') or '?')[:9]}")
+        except (Failed, OSError, subprocess.SubprocessError):
+            raise
+        except Exception as error:  # an answer of another shape ends no deploy
+            raise Failed(f"look: an answer it can't read ({type(error).__name__})")
+
+    def answers(self):
+        try:
+            return not self.ssh or self.shell("true", limit=30).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
 
     def reach(self):
         """Whether it answers; what runs there is kept in `before`."""
-        try:
-            if self.ssh and self.shell("true", limit=30).returncode:
-                return False
-        except subprocess.TimeoutExpired:
+        if not self.answers():
             return False
         self.before = self.facts()
         self.asked, _, self.open = self.before["state"].partition(" ")
@@ -238,7 +249,7 @@ class Host:
             if done.returncode == 0:
                 break
             if last:
-                raise Failed(f"copy: {done.stderr.decode(errors='replace').strip()[-300:]}")
+                raise Failed(f"copy: {nameless(done.stderr.decode(errors='replace').strip())[-300:]}")
         # A copy of the message log needs the worker stopped: only when the version may change its format.
         was = self.before["commit"]
         self.log = [] if was and (form := says(commit, LOG)) is not None and says(was, LOG) == form else ["log"]
@@ -316,7 +327,7 @@ class Host:
         if off := sorted({plugin.split("=")[0] for plugin in self.before["plugins"]} - listed):
             self.say("plugins this version does not run here: " + ", ".join(off))
         if ended:
-            self.say("agents that ended meanwhile: " + ", ".join(a.get("title") or a["provider"] for a in ended))
+            self.say("agents that ended meanwhile: " + ", ".join(a.get("title") or a.get("provider") or "one" for a in ended))
 
     def people(self, commit):
         """Brings people's workers and sandboxes to the install, once the commit's sandbox image is built."""
@@ -332,6 +343,24 @@ class Host:
         self.say("people updated")
 
 
+def nameless(error):
+    """The end of what ssh said, without the addresses and home folders it named. A name of dots is a machine's,
+    but for a file's or a service's."""
+    if len(error) > 1500:
+        error = re.sub(r"^\S+", "…", error[-1500:])
+    error = re.sub(r"/(Users|home)/[^/\s]+", "~", error)
+    return re.sub(r"\S*@\S+|\bhost(name)? \S+|\S*\b\d+(\.\d+){3}\b\S*|\S*(:[0-9a-f]*){3,}\S*"
+                  r"|(?<![\w./-])(?!dev\.vendetta\.)(\w[\w-]*\.)+(?!(sh|py|toml|json|gz|db|log|service|plist|conf)\b)[a-z][a-z0-9-]+\b(?!\.\w)",
+                  "…", error, flags=re.I)
+
+
+def each(answers, name, *more):
+    """Whether ANSWERS lists objects that each have a word for NAME, and for MORE a word or nothing."""
+    return isinstance(answers, list) and all(
+        isinstance(one, dict) and isinstance(one.get(name), str)
+        and all(isinstance(one.get(key), str | None) for key in more) for one in answers)
+
+
 def parsed(text):
     """What host.sh's `facts` said, by its headings."""
     if "@@end" not in text:
@@ -342,6 +371,11 @@ def parsed(text):
             facts[key] = json.loads(facts.get(key) or "null")
         except ValueError:
             facts[key] = None
+    listed = facts["workers"].get("workers") if isinstance(facts["workers"], dict) else facts["workers"]
+    facts["workers"] = listed if each(listed, "id", "revision") else None
+    facts["link"] = facts["link"] if each([facts["link"]], "state", "worker_id") else None
+    agents = facts["agents"].get("agents") if isinstance(facts["agents"], dict) else None
+    facts["agents"] = facts["agents"] if each(agents, "process_key", "title", "provider") else None
     for key in ("plugins", "pids", "replaced", "differs", "services"):
         facts[key] = facts.get(key, "").split()
     return facts
@@ -389,30 +423,29 @@ def together(hosts, work):
 
 
 def others(coordinator, workers, commit):
-    """Why each of WORKERS the coordinator does not see on COMMIT is wrong, by name."""
+    """Why each of WORKERS the coordinator does not see on COMMIT is wrong, by name; and what the coordinator
+    does not say."""
     until = time.monotonic() + SETTLE
     while True:
         listed = coordinator.facts()["workers"]
-        if listed is None:
-            if time.monotonic() > until:
-                raise Failed("the coordinator does not say what its workers run")
-            time.sleep(min(3, SETTLE / 5))
-            continue
-        seen = {worker["id"]: worker for worker in (listed["workers"] if isinstance(listed, dict) else listed)}
-        wrong = {}
+        seen = {worker["id"]: worker for worker in listed or []}
+        wrong, unsaid = {}, "the coordinator does not say what its workers run" if listed is None else ""
         for host in workers:
-            worker = seen.get((host.after["link"] or {}).get("worker_id"))
+            link = host.after["link"] or {}
+            worker = seen.get(link.get("worker_id"))
             if worker and (worker.get("state") != "linked" or worker.get("revision") != commit):
                 wrong[host.name] = f"the coordinator sees it {worker.get('state')} on {(worker.get('revision') or '?')[:9]}"
-        if not wrong or time.monotonic() > until:
-            return wrong
+            elif not worker and link.get("state") == "linked":
+                unsaid = unsaid or f"the coordinator does not say what {host.name} runs"
+        if not (wrong or unsaid) or time.monotonic() > until:
+            return wrong, unsaid
         time.sleep(min(3, SETTLE / 5))
 
 
 def deploy(args):
     hosts = machines(args.host, args.ssh)
     if args.look:
-        answers, failed = together(hosts, Host.reach)
+        answers, failed = together(hosts, Host.answers)
         _, late = together([host for host in hosts if answers[host.name]], Host.look)
         return failed | late, [host.name for host in hosts if answers[host.name] is False]
     with ThreadPoolExecutor(1) as pool:  # beside the look at the machines
@@ -487,10 +520,12 @@ def deploy(args):
     for host in done:
         if host.coordinator:
             try:
-                unlike = others(host, [other for other in done if not other.coordinator], commit)
-            except Failed as error:  # its deploy stays open: the next one checks it again
-                failed[host.name] = str(error)
-                host.say(f"FAILED: {error}; it goes back by itself unless it is deployed again")
+                unlike, unsaid = others(host, [other for other in done if not other.coordinator], commit)
+            except Failed as error:
+                unsaid = str(error)
+            if unsaid:  # its deploy stays open: the next one checks it again
+                failed[host.name] = unsaid
+                host.say(f"FAILED: {unsaid}; it goes back by itself unless it is deployed again")
     _, late = together([host for host in done if host.name in unlike], lambda host: host.go_back(commit, unlike[host.name]))
     failed |= late
     good = [host for host in done if host.name not in failed]

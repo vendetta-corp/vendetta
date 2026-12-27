@@ -296,6 +296,12 @@ listen = "{relay_socket}"
             # its volumes, resuming the agent, and removing the old image on both sides.
             conversation = agent['conversation_key']
             run([*inside, 'sh', '-c', 'echo kept > /home/agent/.claude/kept'], env=boxed)
+            # Its history has to name its transcript, which then stays: the next step takes the folder from its
+            # worker, and an agent with none is not resumed.
+            def named():
+                entries = control.call('list_history', {'conversation_keys': [conversation]})['entries']
+                return any(entry.get('session_file') for entry in entries)
+            wait(named, "the agent's transcript in its history", timeout=60)
             # Volumes an earlier container wrote in another user mapping: the new
             # container's entrypoint writes Claude's settings as it starts.
             # Claude's lock and temporary files may go meanwhile: what stays is root's.

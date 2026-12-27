@@ -56,8 +56,6 @@ pub struct Stands {
     pub wants: Vec<Want>,
     /// The next chats deleted here that their home has not heard of: it deletes them.
     pub gone: Vec<Gone>,
-    /// Conversations deleted here, by harness and id, that their home kept: it sends them again.
-    pub again: Vec<(String, String)>,
     /// Too little room for rows and files. Deletions are still taken.
     pub full: bool,
 }
@@ -119,7 +117,6 @@ impl Copied {
             gone: self
                 .now
                 .gone_where("rev < (SELECT rev FROM told) ORDER BY rev DESC", (UNSAID,))?,
-            again: Vec::new(),
             full: self.now.disk.accepts().is_err(),
         })
     }
@@ -213,22 +210,6 @@ impl Copied {
     pub fn delete(&mut self, gone: &[Gone]) -> Result<()> {
         self.drop_earlier(gone)?;
         drop_all(&mut self.now, gone, false)
-    }
-
-    /// Drops a conversation's chats while their home cannot be asked.
-    pub fn delete_conversation(&mut self, harness: &str, conversation: &str) -> Result<()> {
-        self.delete(&[never_had(-1, harness, conversation)])
-    }
-
-    /// Takes a conversation its home would not delete after all, once that sends it again
-    /// ([`Log::resend`]).
-    pub fn take_again(&mut self, harness: &str, conversation: &str) -> Result<()> {
-        self.now.finish_deletes()?;
-        self.now.db.execute(
-            "DELETE FROM gone WHERE rev < 0 AND harness = ?1 AND conversation = ?2",
-            [harness, conversation],
-        )?;
-        Ok(())
     }
 
     /// Begins a copy of another log of the same home. The ones before stay, and what was deleted

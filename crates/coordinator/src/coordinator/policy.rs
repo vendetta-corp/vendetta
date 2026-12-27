@@ -47,7 +47,6 @@ pub const CALLS: &[(&str, For)] = &[
     ("credential_put", For::Owners),
     ("credential_recipients", For::Owners),
     ("fleet_create", For::Owners),
-    ("fleet_delete_later", For::Owners),
     ("fleet_final", For::Owners),
     ("fleet_host", For::Owners),
     ("fleet_master", For::Owners),

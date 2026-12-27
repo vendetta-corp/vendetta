@@ -44,6 +44,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../integrations/hooks/bridge.js"),
     ),
     (
+        "hooks/plans.js",
+        include_str!("../integrations/hooks/plans.js"),
+    ),
+    (
         "hooks/continuation.js",
         include_str!("../integrations/hooks/continuation.js"),
     ),
