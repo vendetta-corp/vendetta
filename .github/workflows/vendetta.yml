@@ -9,7 +9,6 @@ on:
     inputs: { name: {}, run: {} }             # Vendetta fills these in
 permissions:
   contents: read
-  actions: read                               # the build of the commit your computers run
   id-token: write                             # for Tailscale
 cache-mode: read                              # an agent saves none that your other workflows restore
 jobs:
