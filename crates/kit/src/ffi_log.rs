@@ -27,6 +27,8 @@ pub struct KitLogName {
 pub struct KitLogChanged {
     pub list: bool,
     pub chats: Vec<KitLogName>,
+    /// Something was refused: call `again` after so long.
+    pub again_ms: Option<u32>,
 }
 
 impl From<Changed> for KitLogChanged {
@@ -34,6 +36,7 @@ impl From<Changed> for KitLogChanged {
         let chats = changed.chats.into_iter();
         Self {
             list: changed.list,
+            again_ms: changed.again_ms,
             chats: chats
                 .map(|(worker, chat)| KitLogName { worker, chat })
                 .collect(),
@@ -87,6 +90,11 @@ impl KitLogBook {
     /// Computers came or went.
     pub fn refresh(&self) {
         self.book().refresh();
+    }
+
+    /// `again_ms` after a refusal: what was refused goes again.
+    pub fn again(&self) {
+        self.book().again();
     }
 
     pub fn open(&self, worker: &str, chat: &str) {

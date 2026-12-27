@@ -879,6 +879,11 @@ void uniffi_vendetta_kit_fn_free_kitlogbook(void*_Nonnull ptr, RustCallStatus *_
 void*_Nonnull uniffi_vendetta_kit_fn_constructor_kitlogbook_new(RustBuffer saved, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_AGAIN
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_AGAIN
+void uniffi_vendetta_kit_fn_method_kitlogbook_again(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_ANSWERED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_ANSWERED
 RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_answered(void*_Nonnull ptr, RustBuffer id, RustBuffer value, RustCallStatus *_Nonnull out_status
@@ -5646,6 +5651,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitlink_trial_hello(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLINK_WELCOMED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLINK_WELCOMED
 uint16_t uniffi_vendetta_kit_checksum_method_kitlink_welcomed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_AGAIN
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_AGAIN
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_again(void
     
 );
 #endif

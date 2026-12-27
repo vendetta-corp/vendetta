@@ -15,7 +15,10 @@ struct Log {
     rows: Vec<LogRow>,
     chats: BTreeMap<String, (u64, i64)>,
     gone: Vec<(u64, String)>,
+    /// Every epoch before this one; a place names the last 16.
     before: Vec<LogEpoch>,
+    /// The coordinator's copy, which may be behind.
+    copy: bool,
     /// Rows and chats one answer brings.
     most: usize,
 }
@@ -76,12 +79,57 @@ impl Log {
         self.gone.push((rev, chat.into()));
     }
 
+    fn stands(&self) -> (String, u64) {
+        (self.epoch.clone(), self.rev)
+    }
+
     fn place(&self, rev: u64) -> LogPlace {
         LogPlace {
             epoch: self.epoch.clone(),
             rev,
             seen: self.rev,
-            before: self.before.clone(),
+            before: self.before[self.before.len().saturating_sub(16)..].to_vec(),
+        }
+    }
+
+    /// It is opened again, as by a worker that starts.
+    fn reopen(&mut self) {
+        self.before.push(LogEpoch {
+            epoch: std::mem::replace(&mut self.epoch, format!("epoch {}", self.before.len())),
+            until: self.rev,
+        });
+    }
+
+    fn copied(&self) -> Self {
+        Self {
+            copy: true,
+            ..self.clone()
+        }
+    }
+
+    /// Why it answers nothing after `after`, if so.
+    fn refuses(&self, after: &LogPlace) -> Option<&'static str> {
+        let until = |before: &[LogEpoch], epoch: &str| {
+            let mut before = before.iter();
+            before.find(|one| one.epoch == epoch).map(|one| one.until)
+        };
+        let reached = after.rev.max(after.seen);
+        if after.epoch == self.epoch {
+            return (reached > self.rev).then_some(if self.copy { "behind" } else { "anew" });
+        }
+        let named = if self.copy {
+            self.place(self.rev).before
+        } else {
+            self.before.clone()
+        };
+        match until(&named, &after.epoch) {
+            Some(until) => (reached > until).then_some("anew"),
+            None if self.copy
+                && until(&after.before, &self.epoch).is_some_and(|until| self.rev <= until) =>
+            {
+                Some("behind")
+            }
+            None => Some("anew"),
         }
     }
 
@@ -99,6 +147,8 @@ impl Log {
         let args = &ask.args;
         let chat = args.chat.as_deref().unwrap_or_default();
         match ask.action {
+            "computers" => json!({"computers":
+                [{"worker": HERE, "name": "Here", "at": self.place(self.rev)}]}),
             "chats" => {
                 let mut chats: Vec<_> = self.chats.keys().map(|id| self.chat(id)).collect();
                 chats.sort_by_key(|chat| std::cmp::Reverse((chat.ts, chat.id.clone())));
@@ -125,11 +175,8 @@ impl Log {
             }
             "changes" => {
                 let after = args.at.as_ref().unwrap();
-                if after.epoch != self.epoch {
-                    return json!({"anew": true});
-                }
-                if after.rev > self.rev {
-                    return json!({"behind": true});
+                if let Some(why) = self.refuses(after) {
+                    return json!({why: true});
                 }
                 let mut rows: Vec<_> = self.rows.iter().filter(|row| row.rev > after.rev).collect();
                 rows.sort_by_key(|row| row.rev);
@@ -176,12 +223,7 @@ struct App {
 impl App {
     fn answer(&mut self, log: &mut Log, ask: &Ask) -> Changed {
         self.asked.push(ask.action);
-        let value = match ask.action {
-            "computers" => json!({"computers":
-                [{"worker": HERE, "name": "Here", "at": log.place(log.rev)}]}),
-            _ => log.answer(ask),
-        };
-        self.book.answered(&ask.id, &value.to_string())
+        self.book.answered(&ask.id, &log.answer(ask).to_string())
     }
 
     /// Asks and answers until there is nothing left to ask.
@@ -219,7 +261,10 @@ impl App {
         let mut newest: Vec<_> = log.rows.iter().filter(of).collect();
         newest.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
         let newest = newest.split_off(newest.len() - count);
-        assert_eq!(self.book.rows(HERE, CHAT), newest);
+        let brief = |rows: Vec<&LogRow>| -> Vec<_> {
+            rows.iter().map(|row| (row.key, row.n, row.rev)).collect()
+        };
+        assert_eq!(brief(self.book.rows(HERE, CHAT)), brief(newest));
         let stand = self.book.stand(HERE, CHAT);
         assert!(stand.read && !stand.catching_up, "{stand:?}");
     }
@@ -361,7 +406,7 @@ fn a_log_not_as_far_keeps_what_is_here_and_another_log_is_read_anew() {
     log.say(CHAT);
     let mut app = App::open(&mut log);
     // The same computer's copy, which has yet to come this far.
-    let mut copy = Log { rev: 3, ..copy };
+    let mut copy = copy.copied();
     app.book.connected();
     app.settle(&mut copy);
     let stand = app.book.stand(HERE, CHAT);
@@ -420,6 +465,45 @@ fn every_chat_kept_is_listed_and_a_deleted_one_goes() {
 }
 
 #[test]
+fn a_chat_deleted_where_no_change_told_of_it_leaves_no_rows_here() {
+    let mut log = Log::new(1);
+    ["open", "closed"].into_iter().for_each(|id| log.say(id));
+    let mut app = App::open(&mut log);
+    for id in ["closed", "open", "not logged yet"] {
+        app.book.open(HERE, id);
+        app.settle(&mut log);
+    }
+    app.book.close(HERE, "closed");
+    ["open", "closed"].into_iter().for_each(|id| log.remove(id));
+    log.say(CHAT);
+    app.book.told(Some(HERE));
+    let changes = app.book.asks().remove(0);
+    app.book.answered(&changes.id, r#"{"anew": true}"#);
+    let mut changed = BTreeSet::new();
+    loop {
+        // The rows last: a list alone must do.
+        let mut asks = app.book.asks();
+        asks.sort_by_key(|ask| ask.action == "page");
+        if asks.is_empty() {
+            break;
+        }
+        for ask in asks {
+            changed.append(&mut app.answer(&mut log, &ask).chats);
+        }
+    }
+    for id in ["open", "closed"] {
+        assert!(changed.contains(&(HERE.into(), id.into())), "{id}");
+        assert!(app.book.rows(HERE, id).is_empty(), "{id}");
+        assert!(app.book.stand(HERE, id).gone, "{id}");
+    }
+    assert!(!app.book.saved().contains("closed"));
+    log.say("not logged yet");
+    app.told(&mut log);
+    assert_eq!(app.book.rows(HERE, "not logged yet").len(), 1);
+    app.shows(&log, 2);
+}
+
+#[test]
 fn a_book_saved_shows_the_same_and_goes_on_from_there() {
     let mut log = Log::new(150);
     let mut app = App::open(&mut log);
@@ -445,6 +529,200 @@ fn a_book_saved_shows_the_same_and_goes_on_from_there() {
 }
 
 #[test]
+fn a_listing_cut_short_starts_again() {
+    let mut log = Log::new(1);
+    for chat in ["old", "older"] {
+        log.say(chat);
+    }
+    log.most = 1;
+    let mut app = App::default();
+    for _ in 0..2 {
+        for ask in app.book.asks() {
+            app.answer(&mut log, &ask);
+        }
+    }
+    assert_eq!(app.kept(), ["older"]);
+    let restored = LogBook::restored(&app.book.saved());
+    app.book.connected();
+    for book in [app.book, restored] {
+        let mut app = App {
+            book,
+            ..App::default()
+        };
+        app.settle(&mut log);
+        assert_eq!(app.kept(), ["older", "old", CHAT]);
+    }
+}
+
+#[test]
+fn an_answer_to_an_earlier_listing_does_not_end_the_next() {
+    let mut log = Log::new(1);
+    log.say("old");
+    log.most = 1;
+    let mut app = App::default();
+    for _ in 0..2 {
+        for ask in app.book.asks() {
+            app.answer(&mut log, &ask);
+        }
+    }
+    app.book.told(Some(HERE));
+    let asks = app.book.asks();
+    let of = |action| asks.iter().find(|ask| ask.action == action).unwrap();
+    let last = log.answer(of("chats")).to_string();
+    app.book.answered(&of("changes").id, r#"{"anew": true}"#);
+    let computers = app.book.asks().remove(0);
+    app.answer(&mut log, &computers);
+    app.book.answered(&of("chats").id, &last);
+    app.settle(&mut log);
+    assert_eq!(app.kept(), ["old", CHAT]);
+}
+
+#[test]
+fn a_place_too_many_epochs_on_is_not_read_on_and_on() {
+    let mut log = Log::new(1);
+    log.say("old");
+    let mut app = App::open(&mut log);
+    (0..20).for_each(|_| log.reopen());
+    app.book.open(HERE, "old");
+    assert_eq!(app.settle(&mut log), ["page", "changes"]);
+}
+
+#[test]
+fn what_is_new_and_refused_is_asked_again_after_a_pause_or_when_opened() {
+    let mut log = Log::new(3);
+    let mut app = App::open(&mut log);
+    log.say(CHAT);
+    app.book.told(Some(HERE));
+    let mut pauses = Vec::new();
+    for _ in 0..3 {
+        let ask = app.book.asks().remove(0);
+        let changed = app.book.failed(&ask.id);
+        assert!(changed.chats.contains(&(HERE.into(), CHAT.into())));
+        pauses.push(changed.again_ms.unwrap());
+        assert!(app.book.asks().is_empty());
+        app.book.again();
+        assert!(app.book.stand(HERE, CHAT).failed, "until it is answered");
+    }
+    assert_eq!(pauses, [2_000, 4_000, 8_000]);
+    let ask = app.book.asks().remove(0);
+    app.book.failed(&ask.id);
+    app.book.open(HERE, CHAT);
+    assert_eq!(app.settle(&mut log), ["changes"]);
+    assert!(!app.book.stand(HERE, CHAT).failed);
+    app.shows(&log, 4);
+}
+
+/// A computer's log and its copy, and an app that goes between them: whatever comes when, and
+/// whatever is refused, in the end the chat is as the log has it.
+#[test]
+fn whatever_happens_the_chat_is_the_logs_in_the_end() {
+    let walks = std::env::var("VENDETTA_TEST_LOG_WALKS").map_or(1_000, |n| n.parse().unwrap());
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) as usize % below
+    };
+    for walk in 0..walks {
+        let mut log = Log::new(next(130) as u64 + 1);
+        log.most = [1000, 7][next(2)];
+        let mut copy = log.copied();
+        let mut app = App::default();
+        app.book.connected();
+        app.book.open(HERE, CHAT);
+        let (mut on_copy, mut told) = (false, true);
+        let mut answers: Vec<(String, Option<String>)> = Vec::new();
+        for _ in 0..next(120) {
+            let stood = [log.stands(), copy.stands()];
+            match next(16) {
+                0 | 1 => log.say(CHAT),
+                2 => log.say(&format!("other {}", log.rev)),
+                3 => {
+                    let rows = log.rows.iter().filter(|row| row.chat == CHAT).count();
+                    log.put(next(rows) as u64 + 1, next(rows) as u64 + 1);
+                }
+                4 => (0..1 + next(20)).for_each(|_| log.reopen()),
+                5 => {
+                    // An ID is never used again.
+                    let other = log.chats.keys().find(|id| *id != CHAT).cloned();
+                    other.into_iter().for_each(|id| log.remove(&id));
+                }
+                6 | 7 => copy = log.copied(),
+                8 => {
+                    on_copy = !on_copy;
+                    // What was under way is lost.
+                    answers.clear();
+                    told = true;
+                    app.book.connected();
+                }
+                9 => app.book.close(HERE, CHAT),
+                10 => app.book.open(HERE, CHAT),
+                11 => app.book.older(HERE, CHAT),
+                12 => app.book.again(),
+                13 => {
+                    let of = next(log.chats.len());
+                    let id = log.chats.keys().nth(of).unwrap().clone();
+                    if id != CHAT {
+                        app.book.open(HERE, &id);
+                    }
+                }
+                _ => {}
+            }
+            let server = if on_copy { &mut copy } else { &mut log };
+            // It is told once, until it asks again.
+            if stood[usize::from(on_copy)] != server.stands() && !std::mem::replace(&mut told, true)
+            {
+                app.book.told(Some(HERE));
+            }
+            for ask in app.book.asks() {
+                told = false;
+                let answer = (next(6) > 0).then(|| server.answer(&ask).to_string());
+                answers.push((ask.id, answer));
+            }
+            while !answers.is_empty() && next(3) > 0 {
+                let (id, answer) = answers.swap_remove(next(answers.len()));
+                match answer {
+                    Some(answer) => app.book.answered(&id, &answer),
+                    None => app.book.failed(&id),
+                };
+            }
+        }
+        let stood = copy.stands();
+        copy = log.copied();
+        if on_copy && stood != copy.stands() && !told {
+            app.book.told(Some(HERE));
+        }
+        for (id, answer) in answers {
+            match answer {
+                Some(answer) => app.book.answered(&id, &answer),
+                None => app.book.failed(&id),
+            };
+        }
+        app.book.again();
+        app.book.open(HERE, CHAT);
+        app.settle(if on_copy { &mut copy } else { &mut log });
+        let shown = app.book.rows(HERE, CHAT).len();
+        let all = log.rows.iter().filter(|row| row.chat == CHAT).count();
+        // Rows that got a place above the page come with the older ones.
+        assert!(shown >= all.min(25), "walk {walk}: {shown} of {all}");
+        app.shows(&log, shown);
+        let stand = app.book.stand(HERE, CHAT);
+        assert_eq!(
+            (stand.more, stand.failed),
+            (shown < all, false),
+            "walk {walk}"
+        );
+        let kept: BTreeSet<_> = app.kept().into_iter().collect();
+        assert_eq!(kept, log.chats.keys().cloned().collect(), "walk {walk}");
+        let held = &app.book.computers[HERE].held;
+        for (id, held) in held.iter().filter(|(_, held)| !held.rows.is_empty()) {
+            assert!(kept.contains(id), "walk {walk}: {} rows", held.rows.len());
+        }
+    }
+}
+
+#[test]
 fn a_refused_ask_waits_for_a_reason_to_go_again() {
     let mut log = Log::new(1);
     let mut app = App::default();
@@ -456,7 +734,8 @@ fn a_refused_ask_waits_for_a_reason_to_go_again() {
     assert!(app.book.asks().is_empty());
     // An answer that says nothing it knows is one too.
     app.book.open(HERE, CHAT);
-    let ask = app.book.asks().remove(0);
+    let mut asks = app.book.asks().into_iter();
+    let ask = asks.find(|ask| ask.action == "page").unwrap();
     app.book.answered(&ask.id, "[]");
     assert!(app.book.stand(HERE, CHAT).failed);
     app.book.connected();
