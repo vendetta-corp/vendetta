@@ -414,6 +414,20 @@ impl State {
             .collect()
     }
 
+    /// Whether the chat has something unread, or words of the owner that wait here: queued for
+    /// after the turn, or not taken by the router yet.
+    pub(crate) fn owner_not_done(&self, chat: &Destination) -> bool {
+        let topic = chat.thread.as_deref().and_then(|topic| self.topic(topic));
+        topic.is_some_and(|topic| {
+            let mut incoming = self.incoming.iter();
+            topic.unread.iter().any(|id| *id > topic.read)
+                || (self.queues.get(&topic.id)).is_some_and(|queue| !queue.is_empty())
+                || self.flights.contains_key(&topic.id)
+                || incoming
+                    .any(|update| self.topic_key_of(update).flatten().as_ref() == Some(&topic.id))
+        })
+    }
+
     /// The chats without their history, the last active first, before the rest those with
     /// something unread and those active within `RECENT_MS`: how many those are.
     pub(crate) fn unread_histories(&self, now_ms: i64) -> (Vec<Destination>, usize) {
