@@ -60,9 +60,10 @@ pub struct LogComputers {
 pub struct LogChat {
     pub id: String,
     pub harness: String,
-    /// The app chat of its conversation, when there is one.
+    /// Its conversation's name, the one its live chat has as `fleet_key`: the same after a log is
+    /// lost and made anew, when `id` is another. Absent for a chat with no conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub topic: Option<String>,
+    pub fleet_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,6 +235,9 @@ pub struct LogChanges {
     pub at: Option<LogPlace>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// As a computer's `earlier`, with `at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<u32>,
 }
 
 /// `file`'s answer.

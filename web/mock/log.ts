@@ -50,7 +50,7 @@ export function resetLog() {
   const desk: Computer = { worker: DESK, name: "desk", epoch: "desk-1", rev: 0, chats: new Map(), rows: [], gone: [] };
   const attic: Computer = { worker: ATTIC, name: "attic", epoch: "attic-1", rev: 0, as_of: now - 3 * 60 * minute, chats: new Map(), rows: [], gone: [] };
   computers = [desk, attic];
-  chat(desk, "c-parity", { title: "Web client parity", project: "vendetta", topic: "t1" });
+  chat(desk, "c-parity", { title: "Web client parity", project: "vendetta", fleet_key: "fleet-t1" });
   row(desk, "c-parity", "message", now - 5 * minute, { text: "Bring the web client level", from: "owner" });
   row(desk, "c-parity", "tool", now - 4 * minute, { name: "Bash", failed: false });
   row(desk, "c-parity", "tool", now - 4 * minute, { name: "Bash", failed: true });
