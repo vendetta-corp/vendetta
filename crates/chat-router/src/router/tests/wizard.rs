@@ -1046,11 +1046,15 @@ fn session_wizard_media_and_uncertain_menu_delivery_fail_closed() {
     let mut start = rich_update(3, dest.clone());
     start.text = Some("/session".into());
     assert!(router.handle(&start).is_err());
-    let attempts = harness.lock().send_attempts;
-    assert!(router.handle(&start).is_err());
-    assert_eq!(harness.lock().send_attempts, attempts);
-    assert!(router.notice_pending(&dest));
-    assert!(harness.lock().acknowledgments.is_empty());
+    // Asked for again, the menu comes; nothing is launched meanwhile.
+    let menus = harness.lock().tracked.len();
+    start.sequence = 4;
+    router.handle(&start).unwrap();
+    assert_eq!(harness.lock().tracked.len(), menus + 1);
+    assert!(!router.notice_pending(&dest));
+    let h = harness.lock();
+    assert!(!h.calls.iter().any(|(name, _)| name == "create_agent"));
+    assert!(h.acknowledgments.is_empty());
 }
 
 #[test]

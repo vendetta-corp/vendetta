@@ -324,8 +324,8 @@ impl Router {
         Ok(())
     }
 
-    /// A settled send is refused as handle_input would: a deleted chat or one
-    /// with an uncertain notice gets its outcome and no notice.
+    /// A settled send is refused as handle_input would: a deleted chat gets its
+    /// outcome and no notice.
     #[track_caller]
     pub(super) fn refuse_settled(
         &mut self,
@@ -337,7 +337,7 @@ impl Router {
             self.state.topics.iter().any(|topic| {
                 topic.deleted && topic.destination.as_ref() == Some(&update.destination)
             });
-        if deleted || self.notice_pending(&update.destination) {
+        if deleted {
             return self.refuse_input(update, reason);
         }
         self.rejected_input(update, reason, why)
@@ -537,7 +537,7 @@ impl Router {
             self.state.topics.iter().any(|topic| {
                 topic.deleted && topic.destination.as_ref() == Some(&update.destination)
             });
-        if !retryable || deleted || self.notice_pending(&update.destination) {
+        if !retryable || deleted {
             return self.refuse_settled(update, reason, why);
         }
         self.refuse_input(update, reason)?;
