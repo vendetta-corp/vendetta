@@ -699,6 +699,32 @@ fn a_card_stands_by_its_call_and_goes_with_its_answer() {
 }
 
 #[test]
+fn a_question_open_as_its_chat_got_another_log_is_its_row_once_answered() {
+    let mut chat = Drawing::new();
+    let open = live(
+        json!({"id": "60", "text": "Which one?", "call": "k2", "log_chat": "old",
+        "buttons": [[{"text": "A", "data": "a"}]], "approval": {"tool": "Ask", "code": "x"}}),
+    );
+    let mut closed = open.clone();
+    closed.buttons.clear();
+    closed.approval.as_mut().unwrap().decision = Some(wire::ApprovalDecision::Closed);
+    let mut asks = said(2, "reply", "k2", "Which one?");
+    asks.kind = "question".into();
+    let mut rows = vec![said(1, "reply", "a/1", "Before."), asks];
+    assert_eq!(
+        chat.says(&rows, &[open]),
+        ["c.1: Before.", "60: Which one?"]
+    );
+    let answered = ["c.1: Before.", "c.2: Which one?", "c.3: After."];
+    assert_eq!(
+        chat.says(&rows, std::slice::from_ref(&closed)),
+        answered[..2]
+    );
+    rows.push(said(3, "reply", "a/3", "After."));
+    assert_eq!(chat.says(&rows, &[closed]), answered);
+}
+
+#[test]
 fn another_log_chats_messages_go_but_an_open_card() {
     let mut chat = Drawing::new();
     let live = [
