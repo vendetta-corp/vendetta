@@ -12,12 +12,16 @@ import XCTest
 final class LiveLogTests: XCTestCase {
     private let topic = "t-audit", chat = "c-parity"
     private var directory: URL!
+    private let muted = MockSocket.muted
     private var log: MockLog { MockLog.shared }
-    private let rows = ["Bring the web client level", "3 tool calls: Bash ×2, Read · 1 failed", "It is **level** now."]
+    private let rows = ["Bring the web client level", "⏺ Bash\n\n⏺ Bash\n\n⏺ Read", "It is **level** now."]
 
     override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         MockSocket.resetRecords()
+        MockSocket.reads = []
+        // Muted, it would have nothing unread.
+        MockSocket.muted.remove(topic)
         MockList.reset()
         MockLog.reset()
         LogReader.now = { Date() }
@@ -25,6 +29,7 @@ final class LiveLogTests: XCTestCase {
 
     override func tearDown() async throws {
         MockFleet.setDown(false)
+        MockSocket.muted = muted
         MockLog.reset()
         LogReader.now = { Date() }
         try? FileManager.default.removeItem(at: directory)
@@ -92,6 +97,15 @@ final class LiveLogTests: XCTestCase {
         ])
     }
 
+    /// The chat without its `log`, with a message of before.
+    private func plain() async -> AppModel {
+        let model = await start()
+        model.log.follow(topic)
+        MockSocket.live?.emitMessage(topic: topic, from: "agent", text: "Before.", extra: ["history": true])
+        await wait("its message") { self.shown(model) == ["Before."] }
+        return model
+    }
+
     func testDrawsItsRowsAndWhatCameLiveUntilItsRowTakesItsPlace() async throws {
         let model = await opened()
         // None of what its messages held before: those have rows.
@@ -113,31 +127,29 @@ final class LiveLogTests: XCTestCase {
     }
 
     func testWithoutALogTheChatIsDrawnFromItsMessagesAndTheLogIsNotAsked() async throws {
-        let model = await start()
-        model.log.follow(topic)
-        let feed = model.feed(topic), before = shown(model)
-        XCTAssertFalse(before.isEmpty)
+        let model = await plain()
+        let feed = model.feed(topic)
         MockSocket.live?.emitMessage(topic: topic, from: "agent", text: "Plain.")
-        await wait("the message") { self.shown(model) == before + ["Plain."] }
+        await wait("the message") { self.shown(model) == ["Before.", "Plain."] }
         XCTAssertFalse(feed.isLogged)
         XCTAssertNil(feed.log)
         XCTAssertEqual(feed.drawings, 0)
         XCTAssertEqual(log.asks().count, 0)
         model.markRead(topic)
+        await wait("read") { !MockSocket.reads.isEmpty }
         XCTAssertNil(MockSocket.reads.last?["n"].number)
+        XCTAssertNil(MockSocket.reads.last?["log_chat"].string)
         XCTAssertEqual(MockSocket.reads.last?["upto"].string, model.state.messages[topic]?.last?.id)
     }
 
     func testAChatThatGetsItsLogWhileOpenKeepsItsMessagesUntilItsRowsAreRead() async throws {
-        let model = await start()
-        model.log.follow(topic)
-        let before = shown(model)
+        let model = await plain()
         log.hold(["page"])
         log.live(topic, chat)
         await wait("asked") { !self.log.asks("page").isEmpty }
-        XCTAssertEqual(shown(model), before)
+        XCTAssertEqual(shown(model), ["Before."])
         say("Said meanwhile.", "a/9")
-        await wait("still its messages") { self.shown(model) == before + ["Said meanwhile."] }
+        await wait("still its messages") { self.shown(model) == ["Before.", "Said meanwhile."] }
         log.hold([])
         MockSocket.live?.close()
         await wait("its rows") { self.shown(model) == self.rows + ["Said meanwhile."] }
@@ -158,6 +170,8 @@ final class LiveLogTests: XCTestCase {
         first.log.unfollow(topic)
         XCTAssertNil(feed.log)
         first.flush()
+        // The next start is another process: what this one still writes is written.
+        await wait("kept") { FileManager.default.fileExists(atPath: self.directory.appendingPathComponent("state.log").path) }
         cut()
         let model = await start(online: false)
         await wait("loaded") { model.state.topics[self.topic]?.log != nil }
@@ -225,19 +239,19 @@ final class LiveLogTests: XCTestCase {
         log.say(of: topic, unread: 1, preview: "Unread.")
         await wait("counted") { model.feed(self.topic).unread == 1 && model.feed(self.topic).lines.said == "Unread." }
         model.markRead(topic)
-        XCTAssertEqual(MockSocket.reads.last?["n"].int, 6)
+        await wait("told") { MockSocket.reads.last?["n"].int == 6 }
         XCTAssertEqual(MockSocket.reads.last?["log_chat"].string, chat)
         XCTAssertEqual(model.feed(topic).unread, 0)
         let count = MockSocket.reads.count
         model.markRead(topic)
-        XCTAssertEqual(MockSocket.reads.count, count, "once")
         // While it is not open: also what this phone has yet to show.
         model.log.unfollow(topic)
         log.row(chat, "reply", "While away.", ["source": "a/4"])
         log.say(of: topic, unread: 2)
         await wait("counted again") { model.feed(self.topic).markable && model.feed(self.topic).unread == 2 }
+        XCTAssertEqual(MockSocket.reads.count, count, "once")
         XCTAssertEqual(model.markRead(chats: [topic]), 1)
-        XCTAssertEqual(MockSocket.reads.last?["reads"][0]["n"].int, 7)
+        await wait("told again") { MockSocket.reads.last?["reads"][0]["n"].int == 7 }
         await wait("read") { !model.feed(self.topic).markable }
     }
 
