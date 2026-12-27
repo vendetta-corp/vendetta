@@ -29,6 +29,7 @@ mod message_logs;
 mod model_choice;
 mod notes;
 mod odd_answers;
+mod one_call;
 mod partial_history;
 mod project_files;
 mod proxies;
@@ -574,11 +575,37 @@ impl StandIn {
 
     /// Links it, answering the coordinator's channels with `answer`.
     pub(crate) fn link(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
+        self.link_speaking(coordinator, LINK_PROTOCOL, answer)
+    }
+
+    /// [`Self::link`], by link protocol `protocol`.
+    pub(crate) fn link_speaking(
+        &self,
+        coordinator: &Coordinator,
+        protocol: u32,
+        answer: Answer,
+    ) -> Linked {
+        // Another worker's whole call is taken as a worker takes it.
+        let answer: Answer = Arc::new(move |method, params| {
+            if method != "fleet_call" {
+                return answer(method, params);
+            }
+            use crate::worker::one_call::{arrived, taken};
+            let call = arrived(true, params)?;
+            let method = call.method.clone();
+            answer(
+                &method,
+                taken(call, |method, params| answer(method, params))?,
+            )
+        });
         let _entered = self.instance.enter();
         let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
         serve::send(
             &mut socket,
-            &Line::Other(Own::Hello(self.hello("stand-in"))),
+            &Line::Other(Own::Hello(LinkHello {
+                protocol,
+                ..self.hello("stand-in")
+            })),
         )
         .unwrap();
         client::tick(&socket, Duration::from_millis(100)).unwrap();

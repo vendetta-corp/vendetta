@@ -347,12 +347,11 @@ impl Control {
     ) -> Option<String> {
         // A manager on another worker: that worker tells it, as its own.
         if vendetta_protocol::worker_identity(manager).is_some() {
-            return match vendetta_base::link::ask_coordinator(
-                "fleet_call",
-                json!({"key": manager, "history": false, "method": "team_update",
-                       "params": {"manager": manager, "text": text, "update": update,
-                                  "name": own.name(), "request": request}}),
-                std::time::Duration::from_secs(120),
+            return match crate::worker::fleet::agent_call(
+                manager,
+                "team_update",
+                json!({"manager": manager, "text": text, "update": update,
+                       "name": own.name(), "request": request}),
             ) {
                 Ok(answer) => answer["refused"].as_str().map(str::to_owned),
                 Err(error) => Some(format!("{error:#}")),
