@@ -17,6 +17,8 @@ export interface LogView {
 
 const SAVE_MS = 3000;
 const SAVE_BY_MS = 15_000;
+/** A save this browser had no room for is tried again after this. */
+const SAVE_AGAIN_MS = 60_000;
 
 export class LogReader {
   /** Every chat of every computer, the last active first; none until what this device keeps is read. */
@@ -193,11 +195,14 @@ export class LogReader {
 
   // MARK: Keeping
 
-  /** Keeps the book on this device, if it changed. */
-  save() {
-    if (!this.unsaved || !this.book) return;
+  /** Keeps the book on this device, if it changed, and tries again when that fails. */
+  async save() {
+    const book = this.book;
+    if (!this.unsaved || !book) return;
     this.unsaved = false;
-    void keptLog.save(this.book.saved());
+    if ((await keptLog.save(book.saved())) || this.book !== book) return;
+    this.unsaved = true;
+    this.app.scheduleSave(SAVE_AGAIN_MS);
   }
 
   /** Forgets every chat, as the pairing ends. */

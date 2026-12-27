@@ -1,6 +1,6 @@
 // The chats read from the message log, against the mock's two computers (mock/log.ts): the list, reading one,
 // a computer that can't be reached, catching up, and what this device keeps.
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { all, mock, openApp, reloadApp, screen, sentFrames, showHistory, waitFor, within } from "../test/app";
 
 const rows = () => all(".row--log");
@@ -137,4 +137,25 @@ test("offers to try again where the chats can't be listed, and forgets them with
   expect(store.log.chats).toBeUndefined();
   const { keptLog } = await import("../model/storage");
   expect(await keptLog.load()).toBe("");
+});
+
+test("a chat deleted while this browser has no room is not kept as it was, and the save is tried again", async () => {
+  const { store } = await openApp("#/log/w-desk/c-parity");
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  const { keptLog } = await import("../model/storage");
+  store.flush();
+  await waitFor(async () => expect(await keptLog.load()).toContain("It is **level** now."));
+  const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => {
+    throw new DOMException("No room", "QuotaExceededError");
+  });
+  await mock("/log/delete?chat=c-parity");
+  await screen.findByText("This chat was deleted");
+  const again = vi.spyOn(store, "scheduleSave");
+  store.flush();
+  await waitFor(() => expect(again).toHaveBeenCalledWith(60_000));
+  expect(await keptLog.load()).toBe("");
+  put.mockRestore();
+  store.flush();
+  await waitFor(async () => expect(await keptLog.load()).toContain("Spring migration"));
+  expect(await keptLog.load()).not.toContain("It is **level** now.");
 });
