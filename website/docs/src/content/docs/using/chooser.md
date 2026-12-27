@@ -235,7 +235,9 @@ moment. An approval its card or the screen cuts opens in full, and Enter allows 
 end. **Other / custom** puts your answer in the box under the question. Attachments show
 as chips above the box (↑ picks one, Del removes it): photos up to 8 MiB, other files up
 to 256 MiB. In Kitty, and tmux inside Kitty with passthrough on, photos show inline. A
-draft stays with its chat across restarts. **Usage & context** shows the model, context,
+draft stays with its chat across restarts. The box's top line ends with the agent's model,
+its effort and how much of its context is used ("Opus 5.6 · high · 42%"), amber from 80%
+and red from 95%; in a narrow terminal the effort goes first, then the model. **Usage & context** shows the model, context,
 tokens, and plan limits; `m` and `e` there switch a running Claude or omp agent's model
 and effort.
 

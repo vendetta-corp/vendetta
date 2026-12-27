@@ -10,7 +10,10 @@ use std::os::unix::{
     fs::{MetadataExt, PermissionsExt},
     net::{UnixListener, UnixStream},
 };
-use vendetta_base::link::wire::{File, Folder};
+use vendetta_base::{
+    link::wire::{File, Folder},
+    logins::Login,
+};
 
 /// What a request on `socket` gets back: an HTTP answer, or nothing when
 /// the connection just ends.
@@ -558,4 +561,205 @@ fn sharing_that_cannot_be_read_serves_no_login_it_may_have_taken_away() {
     );
     share(&worker.state(), ANAS);
     serving(&worker, &sockets, [true; 4]);
+}
+
+const ROUTED: &str = "[harnesses.routed]\ncommand = [\"/usr/bin/true\"]\n";
+
+/// Worker `w` with `config`, joined to a coordinator whose proxy serves its logins.
+fn routing(config: &str) -> (Coordinator, Worker) {
+    routing_under("", config)
+}
+
+/// As [`routing`], under the coordinator's placement `rules`.
+fn routing_under(rules: &str, config: &str) -> (Coordinator, Worker) {
+    timers(&[("COORDINATOR_POLL", "50"), ("CLAUDE_SOURCES", "50")]);
+    let coordinator = Coordinator::start(&format!("{SILENT}{rules}"));
+    let worker = Worker::start("w", config);
+    worker.join(&coordinator, "w");
+    wait(
+        || format!("its logins are not served: {}", worker.status()),
+        || (worker.status()["proxies"]["claude"] == true).then_some(()),
+    );
+    (coordinator, worker)
+}
+
+/// What a proxy says of a login where it looked and there is none.
+fn none() -> Value {
+    json!({"present": false, "refresh": vendetta_protocol::rpc::ui::SIGNED_OUT})
+}
+
+/// The coordinator's Claude proxy says which logins it has.
+fn says(worker: &Worker, source: Value) {
+    let report = serde_json::from_value(json!({"source": source, "targets": []})).unwrap();
+    worker
+        .0
+        .run(|| vendetta_people::claude_proxy::report(&report, None))
+        .unwrap();
+}
+
+/// The login the menu starts [`ROUTED`]'s agents on, and those it offers.
+fn menu(worker: &Worker) -> (String, Vec<String>) {
+    let options = worker.call("launch_options", json!({}));
+    let providers = options["providers"].as_array().unwrap();
+    let entry = providers
+        .iter()
+        .find(|entry| entry["provider"] == vendetta_layers_testing::ROUTED)
+        .unwrap_or_else(|| panic!("not launchable: {options}"));
+    let name = |login: &Value| {
+        let part = |key: &str| login[key].as_str().unwrap().to_owned();
+        format!("{}/{}", part("provider"), part("source"))
+    };
+    let logins = entry["logins"].as_array().unwrap();
+    (
+        name(&entry["default_login"]),
+        logins.iter().map(name).collect(),
+    )
+}
+
+/// #736: `auto` takes from the coordinator only a login it has, or may have.
+#[test]
+fn a_login_the_coordinator_says_it_lacks_is_this_workers_own() {
+    let (_coordinator, worker) = routing(ROUTED);
+    let all = [
+        "codex/own",
+        "codex/coordinator",
+        "google/own",
+        "google/coordinator",
+    ];
+    let whole = |default: &str| (default.to_owned(), all.map(str::to_owned).to_vec());
+    // Not looked for yet, it may have them.
+    says(
+        &worker,
+        json!({"present": true, "codex": null, "agy": null}),
+    );
+    assert_eq!(menu(&worker), whole("codex/coordinator"));
+
+    // Nor may one it could not read be taken for none.
+    let codex = |said: Value| json!({"present": true, "codex": said, "agy": {"present": true}});
+    says(&worker, codex(json!({"present": false})));
+    assert_eq!(menu(&worker), whole("codex/coordinator"));
+
+    says(&worker, codex(none()));
+    let (default, offered) = menu(&worker);
+    assert_eq!(default, "codex/own");
+    assert_eq!(offered, ["codex/own", "google/own", "google/coordinator"]);
+    let refused = worker
+        .try_call(
+            "create_agent",
+            json!({"cwd": worker.state(), "provider": "routed",
+                "login": {"provider": "codex", "source": "coordinator"}}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("login_unavailable: the coordinator has no Codex login"),
+        "{refused}"
+    );
+
+    // None it is, until it is seen there.
+    says(&worker, codex(json!({"present": false})));
+    assert_eq!(menu(&worker).0, "codex/own");
+    says(&worker, codex(json!({"present": true})));
+    assert_eq!(menu(&worker), whole("codex/coordinator"));
+
+    // Sharing says where this worker's own agents take Claude's.
+    let claude = || {
+        let overview = worker.owner("people_overview", json!({}));
+        overview["host"]["sharing"][0]["login"]["uses"].clone()
+    };
+    assert_eq!(claude(), "coordinator");
+    says(&worker, none());
+    assert_eq!(claude(), "own");
+    // And so does the status, where the host has one row.
+    let status = worker.call("claude_login", json!({}));
+    let hosts: Vec<_> = (status["targets"].as_array().unwrap().iter())
+        .filter(|target| target["id"] == "host")
+        .map(|target| target["login"].clone())
+        .collect();
+    assert_eq!(hosts, ["own"], "{status}");
+}
+
+/// An agy that runs on the coordinator's login keeps the key in its token file
+/// while the coordinator is signed out; set to its own login, it goes.
+#[test]
+fn a_running_agy_keeps_its_key_while_the_coordinator_is_signed_out() {
+    let (_coordinator, worker) = routing("");
+    let key = worker.0.run(|| {
+        let home = vendetta_protocol_rt::dirs::var_os("HOME").unwrap();
+        std::path::PathBuf::from(home).join(".gemini/antigravity-cli/antigravity-oauth-token")
+    });
+    std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+    std::fs::write(
+        &key,
+        r#"{"token": {"access_token": "vendetta-agy-of-this-test"}}"#,
+    )
+    .unwrap();
+    for agy in [none(), json!({"present": true}), none()] {
+        says(&worker, json!({"present": true, "agy": agy}));
+        worker.0.run(crate::worker::proxies::refresh);
+        assert!(key.exists(), "taken from a running agy: {agy}");
+    }
+    worker.0.run(|| {
+        let own = vendetta_base::settings::claude::Settings {
+            login: vendetta_base::settings::claude::Default::Own,
+        };
+        vendetta_people::claude_proxy::configure(&own, &Default::default());
+        crate::worker::proxies::refresh();
+    });
+    assert!(!key.exists(), "left on this worker's own login");
+}
+
+/// A login a rule denies as this worker's own does not fall back, so one that
+/// starts on another of the coordinator's, or resumes on them all, still may.
+#[test]
+fn a_login_denied_as_its_own_stays_the_coordinators_where_it_lacks_it() {
+    use vendetta_projects::rules;
+    use vendetta_protocol::{
+        LoginProvider::{Codex, Google},
+        rpc::launch::LoginPick,
+    };
+    let (_coordinator, worker) = routing_under(
+        "[[placement]]\ndeny = \"*\"\nlogin = { codex = \"own\" }\n",
+        ROUTED,
+    );
+    wait(
+        || "the coordinator's rules did not come".to_owned(),
+        || {
+            let rules = worker.0.run(vendetta_base::placement::active).rules;
+            (!rules.is_empty()).then_some(())
+        },
+    );
+    says(
+        &worker,
+        json!({"present": true, "codex": none(), "agy": {"present": true}}),
+    );
+    let all = [Codex, Google].map(|login| (login, Login::Coordinator));
+    worker.0.run(|| {
+        let pick: LoginPick =
+            serde_json::from_value(json!({"provider": "google", "source": "coordinator"})).unwrap();
+        let taken = rules::resolve("", "routed", Some(pick)).unwrap();
+        assert_eq!(taken.logins, all.into());
+        // The kept logins of one that resumes.
+        rules::check("", "routed", &taken).unwrap();
+
+        // Named, its own is refused as before.
+        let pick: LoginPick =
+            serde_json::from_value(json!({"provider": "codex", "source": "own"})).unwrap();
+        let refused = rules::resolve("", "routed", Some(pick)).unwrap_err();
+        assert!(refused.to_string().contains("_denied"), "{refused}");
+    });
+}
+
+/// A source the config names is never swapped.
+#[test]
+fn a_named_coordinators_login_stays_where_the_coordinator_lacks_it() {
+    let (_coordinator, worker) =
+        routing(&format!("{ROUTED}logins = {{ codex = \"coordinator\" }}\n"));
+    says(
+        &worker,
+        json!({"present": true, "codex": none(), "agy": null}),
+    );
+    let (default, offered) = menu(&worker);
+    assert_eq!(default, "codex/coordinator");
+    assert!(offered.contains(&default), "{offered:?}");
 }

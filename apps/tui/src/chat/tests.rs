@@ -2928,6 +2928,163 @@ fn a_picture_file_goes_as_it_is_within_the_servers_limits() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The message box's rule says what the agent runs on and how full its context is: read as the
+/// chat shows and again as a turn ends or the server says so, never built into the messages.
+#[test]
+fn the_message_box_says_the_model_and_how_full_the_context_is() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.model.open = Some("t2".into());
+    let asked = |view: &ChatView| -> Vec<Value> {
+        let asked = view.model.outbox.iter().filter(|f| f["action"] == "info");
+        asked.cloned().collect()
+    };
+    let answer = |view: &mut ChatView, context: Value| {
+        let request = asked(view).last().unwrap()["request"].clone();
+        // What the chat being looked at changed is told with the next frame, whichever it is.
+        view.absorb(
+            Incoming::Frame(json!({"type": "pong"})),
+            &mut model::Changed::default(),
+        );
+        let before = view.generation;
+        let mut changed = model::Changed::default();
+        view.absorb(
+            Incoming::Frame(json!({"type": "agents_result", "request": request, "action": "info",
+                "ok": true, "value": {"provider": "claude", "supported": true,
+                    "model": {"id": "opus", "name": "Opus 5.6", "effort": "high"}, "context": context}})),
+            &mut changed,
+        );
+        assert!(changed.any());
+        assert_eq!(
+            view.generation, before,
+            "the messages stay as they were built"
+        );
+    };
+    view.poll();
+    view.poll();
+    assert_eq!(asked(&view).len(), 1, "once");
+    answer(&mut view, json!({"used": 420_000, "window": 1_000_000}));
+    let wide = drawn(&mut view, 120, 40).join("\n");
+    assert!(wide.contains("─ Opus 5.6 · high · 42% ─"), "{wide}");
+    view.poll();
+    assert_eq!(asked(&view).len(), 1);
+
+    // Its context compacted: none is said until the next response counts it.
+    let mut topic = view.model.topic("t2").unwrap().clone();
+    topic.choice_ms = Some(1_700_000_000_000);
+    view.model.chat.state.topics.insert("t2".into(), topic);
+    view.poll();
+    assert_eq!(asked(&view).len(), 2);
+    answer(&mut view, Value::Null);
+    let wide = drawn(&mut view, 120, 40).join("\n");
+    assert!(wide.contains("─ Opus 5.6 · high ─"), "{wide}");
+}
+
+/// Read again as a chat is opened again, whatever ran meanwhile, and while its turn runs on
+/// screen: a compaction in the middle of one leaves no figure until the next response.
+#[test]
+fn the_figure_is_read_again_on_coming_back_and_while_a_turn_runs_on_screen() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    let asked = |view: &ChatView, topic: &str| {
+        let asked = view.model.outbox.iter();
+        asked
+            .filter(|f| f["action"] == "info" && f["args"]["topic"] == topic)
+            .count()
+    };
+    let answer = |view: &mut ChatView, context: Value| {
+        let last = view.model.outbox.iter().rfind(|f| f["action"] == "info");
+        let request = last.unwrap()["request"].clone();
+        view.absorb(
+            Incoming::Frame(json!({"type": "agents_result", "request": request, "action": "info",
+                "ok": true, "value": {"provider": "claude", "supported": true, "context": context}})),
+            &mut model::Changed::default(),
+        );
+    };
+    let known = || json!({"used": 5, "window": 100});
+    for topic in ["t1", "t2", "t1"] {
+        view.model.open_chat(topic);
+        view.poll();
+        answer(&mut view, known());
+    }
+    assert_eq!(asked(&view, "t1"), 2, "a whole turn may have run meanwhile");
+    view.model.open_chat("t1");
+    view.poll();
+    assert_eq!(asked(&view, "t1"), 2, "it was open all along");
+
+    let run = |view: &mut ChatView, state| {
+        let topic = view.model.chat.state.topics.get_mut("t1").unwrap();
+        topic.state = state;
+    };
+    let later = |view: &mut ChatView| {
+        view.model.infos.get_mut("t1").unwrap().asked_ms -= usage::FIGURE_MS;
+        view.poll();
+    };
+    run(&mut view, AgentState::Running);
+    view.model.infos.get_mut("t1").unwrap().moment = None;
+    view.poll();
+    answer(&mut view, Value::Null);
+    drawn(&mut view, 120, 40);
+    view.poll();
+    assert_eq!(asked(&view, "t1"), 3, "not yet");
+    later(&mut view);
+    assert_eq!(asked(&view, "t1"), 4);
+    answer(&mut view, known());
+    view.set_in_front(false);
+    later(&mut view);
+    assert_eq!(asked(&view, "t1"), 4, "another window is in front");
+    view.set_in_front(true);
+    view.poll();
+    assert_eq!(asked(&view, "t1"), 5);
+    // One that never names a window isn't asked for it.
+    answer(&mut view, json!({"used": 5}));
+    later(&mut view);
+    assert_eq!(asked(&view, "t1"), 5);
+    answer(&mut view, known());
+    run(&mut view, AgentState::Idle);
+    view.poll();
+    answer(&mut view, known());
+    later(&mut view);
+    assert_eq!(asked(&view, "t1"), 6, "its turn's end alone");
+}
+
+#[test]
+fn in_a_narrow_box_the_figure_stays_and_the_effort_goes_first() {
+    let info = |used: u64, window: Option<u64>| usage::Info {
+        model: Some(usage::Model {
+            name: "Opus 5.6".into(),
+            effort: Some("high".into()),
+            ..usage::Model::default()
+        }),
+        context: Some((used, window)),
+        ..usage::Info::default()
+    };
+    let words = |info: &usage::Info, room| {
+        usage::facts(info, room).map(|line| line.to_string().trim().to_owned())
+    };
+    let some = info(42, Some(100));
+    assert_eq!(words(&some, 23).as_deref(), Some("Opus 5.6 · high · 42%"));
+    assert_eq!(words(&some, 22).as_deref(), Some("Opus 5.6 · 42%"));
+    assert_eq!(words(&some, 15).as_deref(), Some("42%"));
+    assert_eq!(words(&some, 4), None);
+    // A harness that tells no window: no figure.
+    assert_eq!(
+        words(&info(42, None), 40).as_deref(),
+        Some("Opus 5.6 · high")
+    );
+    let tone = |used| {
+        let line = usage::facts(&info(used, Some(100)), 40).unwrap();
+        let figure = line.spans.iter().find(|span| span.content.ends_with('%'));
+        figure.unwrap().style.fg.unwrap()
+    };
+    assert_eq!(
+        [tone(79), tone(80), tone(95)],
+        [
+            crate::dialog::MUTED,
+            crate::dialog::YELLOW,
+            crate::dialog::RED
+        ]
+    );
+}
+
 #[test]
 fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
     let mut view = view(&fixture("sync.json")[..1]);

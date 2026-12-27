@@ -37,7 +37,7 @@ static KEEPER: Keeper<List> = Keeper::new();
 /// logins could.
 pub(crate) fn offered(request: &ModelsRequest) -> Vec<OfferedModel> {
     let list = List {
-        path: vendetta_protocol_rt::state_directory().join("omp-models.json"),
+        path: path(),
         request: request.clone(),
     };
     // Only the owner's own worker runs their omp unasked.
@@ -45,6 +45,22 @@ pub(crate) fn offered(request: &ModelsRequest) -> Vec<OfferedModel> {
         KEEPER.renew(&list);
     }
     offered_models(&list.path)
+}
+
+/// Where the extension writes the lists.
+pub(crate) fn path() -> PathBuf {
+    vendetta_protocol_rt::state_directory().join("omp-models.json")
+}
+
+/// How many tokens `model`, a `provider/id`, holds as the lists at `path` say.
+pub(crate) fn window(path: &Path, model: &str) -> Option<u64> {
+    read(path)
+        .values()
+        .flat_map(BTreeMap::values)
+        .flat_map(|listed| &listed.models)
+        .find(|listed| listed.id == model)?
+        .window
+        .filter(|window| *window > 0)
 }
 
 /// The lists at `path`, those of the logins and sources an omp started as
@@ -100,6 +116,8 @@ struct Listed {
 struct Model {
     id: String,
     name: String,
+    #[serde(default)]
+    window: Option<u64>,
 }
 
 /// The lists by login and source; none of a file past 4 MiB or anything else.
@@ -182,6 +200,25 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
     use std::fs;
+
+    #[test]
+    fn a_models_window_is_found_by_its_provider_and_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omp-models.json");
+        assert_eq!(window(&path, "anthropic/opus"), None);
+        fs::write(
+            &path,
+            json!({
+                "claude": {"own": {"models": [{"id": "anthropic/opus", "name": "Opus", "window": 200_000}]}},
+                "codex": {"coordinator": {"models": [{"id": "openai-codex/gpt", "name": "GPT"}]}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(window(&path, "anthropic/opus"), Some(200_000));
+        assert_eq!(window(&path, "openai-codex/gpt"), None);
+        assert_eq!(window(&path, "anthropic/other"), None);
+    }
 
     #[test]
     fn the_extension_lists_are_offered_by_login_bounded() {

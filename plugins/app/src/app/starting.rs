@@ -518,6 +518,8 @@ impl State {
         );
         message.client_id = Some(client_id.to_owned());
         message.outcome = Some(wire::Outcome::Accepted);
+        // It never has a row: unsaid, it would go as the chat gets its `log`.
+        message.sources = vec![String::new()];
         self.push_message(message);
         id
     }

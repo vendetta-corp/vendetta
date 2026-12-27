@@ -52,6 +52,8 @@ const RESERVE_DOUBLED: u32 = 6;
 const KEYCHAIN_AGAIN: Duration = Duration::from_secs(60);
 /// The item Claude keeps its login in on a Mac.
 const KEYCHAIN_ITEM: &str = "Claude Code-credentials";
+/// What `security` exits with where there is no such item.
+const NO_ITEM: i32 = 44;
 
 pub use vendetta_socket_proxy::now_ms;
 
@@ -76,10 +78,47 @@ impl Keychain {
         None
     }
 
-    fn read(&self) -> Option<Token> {
+    fn read(&self) -> Kept<Token> {
         let mut command = Command::new(&self.security);
         command.args(["find-generic-password", "-s", KEYCHAIN_ITEM, "-w"]);
-        crate::agy::login::read_secret(&mut command).and_then(|bytes| parse(&bytes))
+        match crate::agy::login::read_secret(&mut command) {
+            Ok(bytes) => parse(&bytes),
+            Err(Some(NO_ITEM)) => Kept::None,
+            Err(_) => Kept::Unread,
+        }
+    }
+}
+
+/// What a place a login is kept in held when last read.
+#[derive(Debug, Default)]
+pub enum Kept<T> {
+    /// Not known: it could not be read, or was only partly written.
+    #[default]
+    Unread,
+    /// It was read, and holds no login.
+    None,
+    Login(T),
+}
+
+impl<T> Kept<T> {
+    /// The login in `path`, as `parse` finds it: no file is no login.
+    pub fn in_file(path: &Path, parse: fn(&[u8]) -> Self) -> Self {
+        match std::fs::read(path) {
+            Ok(bytes) => parse(&bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::None,
+            Err(_) => Self::Unread,
+        }
+    }
+
+    pub fn login(&self) -> Option<&T> {
+        match self {
+            Self::Login(login) => Some(login),
+            _ => None,
+        }
+    }
+
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
     }
 }
 
@@ -119,16 +158,16 @@ impl Refresh {
 #[derive(Default)]
 struct Read {
     key: Option<(u64, i64, i64, u64)>,
-    file: Option<Token>,
+    file: Kept<Token>,
     /// When the keychain was last read, and what it held.
     keychain_at: Option<Instant>,
-    keychain: Option<Token>,
+    keychain: Kept<Token>,
 }
 
 impl Read {
     /// The login as Claude keeps it: of two, the one that lasts longer.
     fn token(&self) -> Option<Token> {
-        [&self.file, &self.keychain]
+        [self.file.login(), self.keychain.login()]
             .into_iter()
             .flatten()
             .max_by_key(|token| token.expires_ms.unwrap_or(u64::MAX))
@@ -191,18 +230,24 @@ struct Oauth {
 
 /// The token in a credentials file's bytes: `claudeAiOauth.accessToken` and
 /// `expiresAt` only. Nothing else of the file is read into a value.
-pub fn parse(bytes: &[u8]) -> Option<Token> {
-    let file: File = serde_json::from_slice(bytes).ok()?;
-    let oauth = file.oauth?;
-    let access = oauth.access.filter(|access| {
-        !access.is_empty()
-            && access.len() <= 4096
-            && access.bytes().all(|byte| byte.is_ascii_graphic())
-    })?;
-    Some(Token {
-        access,
-        expires_ms: oauth.expires,
-    })
+pub fn parse(bytes: &[u8]) -> Kept<Token> {
+    let Ok(file) = serde_json::from_slice::<File>(bytes) else {
+        return Kept::Unread;
+    };
+    let Some(oauth) = file.oauth else {
+        return Kept::None;
+    };
+    match oauth.access {
+        Some(access) if access.is_empty() => Kept::None,
+        None => Kept::None,
+        Some(access) if access.len() <= 4096 && access.bytes().all(|b| b.is_ascii_graphic()) => {
+            Kept::Login(Token {
+                access,
+                expires_ms: oauth.expires,
+            })
+        }
+        Some(_) => Kept::Unread,
+    }
 }
 
 impl Login {
@@ -288,9 +333,7 @@ impl Login {
             .map(|meta| (meta.ino(), meta.mtime(), meta.mtime_nsec(), meta.size()));
         if key.is_none() || key != read.key {
             read.key = key;
-            read.file = key
-                .and_then(|_| std::fs::read(&self.path).ok())
-                .and_then(|bytes| parse(&bytes));
+            read.file = Kept::in_file(&self.path, parse);
         }
         if let Some(keychain) = &self.keychain
             && (now
@@ -299,9 +342,11 @@ impl Login {
                     .is_none_or(|at| at.elapsed() >= KEYCHAIN_AGAIN))
         {
             read.keychain_at = Some(Instant::now());
-            // Locked, what it last held stands.
             if (keychain.locked)() == Some(false) {
                 read.keychain = keychain.read();
+            } else if read.keychain.is_none() {
+                // Locked, a login it last held stands; that there is none, not.
+                read.keychain = Kept::Unread;
             }
         }
     }
@@ -310,6 +355,15 @@ impl Login {
         let token = self.current();
         let state = self.state.lock().unwrap();
         (token, state.refresh, state.refreshed_ms)
+    }
+
+    /// Whether, when last read, there was surely no login.
+    pub fn signed_out(&self) -> bool {
+        if matches!(self.synced(), Synced::Follower(_)) {
+            return false;
+        }
+        let read = &self.state.lock().unwrap().read;
+        read.file.is_none() && (self.keychain.is_none() || read.keychain.is_none())
     }
 
     fn due(token: &Token, now: u64) -> bool {
@@ -495,12 +549,19 @@ mod tests {
     #[test]
     fn parse_reads_the_access_token_and_expiry_only() {
         let token =
-            parse(br#"{"claudeAiOauth":{"accessToken":"a-b","expiresAt":5,"refreshToken":"r"}}"#)
-                .unwrap();
+            parse(br#"{"claudeAiOauth":{"accessToken":"a-b","expiresAt":5,"refreshToken":"r"}}"#);
+        let token = token.login().unwrap();
         assert_eq!((token.access.as_str(), token.expires_ms), ("a-b", Some(5)));
         assert!(parse(b"{}").is_none());
         assert!(parse(br#"{"claudeAiOauth":{"accessToken":""}}"#).is_none());
-        assert!(parse(br#"{"claudeAiOauth":{"accessToken":"a\nb"}}"#).is_none());
+        // Not a token, and a file caught half written: not known.
+        for odd in [
+            &br#"{"claudeAiOauth":{"accessToken":"a\nb"}}"#[..],
+            b"{\"claudeAi",
+            b"",
+        ] {
+            assert!(matches!(parse(odd), Kept::Unread));
+        }
         assert!(
             !format!("{token:?}").contains("a-b"),
             "Debug hides the token"
@@ -719,6 +780,41 @@ mod tests {
         assert_eq!(login.current().unwrap().access, "keychain");
         write(&path, "file", now_ms() + 7_200_000);
         assert_eq!(login.current().unwrap().access, "file");
+    }
+
+    /// "Signed out" is said only where every place was read and holds none.
+    #[test]
+    fn signed_out_is_said_only_where_it_looked_and_there_is_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        let security = directory.path().join("security");
+        let says = |exit: i32, locked: fn() -> Option<bool>| {
+            std::fs::write(&security, format!("#!/bin/sh\nexit {exit}\n")).unwrap();
+            std::fs::set_permissions(&security, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let login = Login::new(path.clone(), "/bin/false".into(), None);
+            let login = login.with_keychain(Some(Keychain {
+                security: security.clone(),
+                locked,
+            }));
+            assert!(login.status().0.is_none());
+            login.signed_out()
+        };
+        let open: fn() -> Option<bool> = || Some(false);
+        assert!(says(44, open), "no file, no item");
+        assert!(!says(1, open), "the keychain did not answer");
+        assert!(!says(44, || Some(true)), "locked");
+        assert!(!says(44, || None), "not known whether locked");
+        std::fs::write(&path, r#"{"claudeAiOauth":{"acc"#).unwrap();
+        assert!(!says(44, open), "a file half written");
+        std::fs::write(&path, r#"{"mcpOAuth":{}}"#).unwrap();
+        assert!(says(44, open), "a file without its login");
+
+        // Beside a file alone; one that follows a synced login has not looked.
+        let login = Login::new(path.clone(), "/bin/false".into(), None);
+        assert!(login.status().0.is_none());
+        assert!(login.signed_out());
+        login.set_synced(Synced::Follower(None));
+        assert!(!login.signed_out());
     }
 
     #[test]

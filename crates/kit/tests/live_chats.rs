@@ -751,6 +751,38 @@ fn a_message_that_waited_over_the_update_and_was_read_is_its_row() {
 }
 
 #[test]
+fn what_the_owner_just_sent_stays_as_the_chat_gets_its_log() {
+    let mut chat = Chat::new();
+    let command = json!({"outcome": "accepted", "sources": [""]});
+    let sent = json!([
+        one(1, "owner", "/status", command),
+        one(2, "owner", "On its way", json!({}))
+    ]);
+    chat.apply(&snapshot(None, json!([]), sent));
+    chat.apply(&named(2, Some("c")));
+    let mut book = logged(0);
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(drawn(&chat), ["/status", "On its way"]);
+    // Its agent has it: it is its row from here on.
+    let outcome = json!({"topic": "t1", "id": "2", "outcome": "accepted"});
+    chat.apply(&event(3, "outcome", outcome));
+    chat.apply(&event(
+        4,
+        "receipt",
+        json!({"topic": "t1", "id": "2", "receipt": "read"}),
+    ));
+    let mut asked = row(1, "u/1", "On its way");
+    (asked["kind"], asked["message"]["from"]) = ("message".into(), "owner".into());
+    asked["message"]["format"] = "plain".into();
+    let mut book = LogBook::default();
+    read(&mut book, &json!([asked]));
+    chat.draw_logged("t1", &mut book, 2);
+    let mut shown = drawn(&chat);
+    shown.sort_unstable();
+    assert_eq!(shown, ["/status", "On its way"]);
+}
+
+#[test]
 fn a_chat_not_opened_since_shows_what_is_held_until_its_rows_come() {
     let mut chat = Chat::new();
     chat.apply(&snapshot(None, json!([]), plain(1, 5, false)));
