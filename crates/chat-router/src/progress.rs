@@ -595,15 +595,7 @@ impl Router {
             return;
         }
         if let Some(live) = self.live_text.get_mut(key) {
-            live.text = live
-                .text
-                .get(live.shown..)
-                .unwrap_or_default()
-                .trim_start_matches('\n')
-                .to_owned();
-            live.shown = 0;
-            live.sent = None;
-            live.next_edit = None;
+            live.go_on_below();
         }
     }
 

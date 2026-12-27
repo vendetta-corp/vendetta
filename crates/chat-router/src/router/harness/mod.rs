@@ -342,6 +342,7 @@ pub struct Harness {
     pub native_images: HashSet<String>,
     pub reject_answer: bool,
     pub answer_receipt: Option<Value>,
+    pub question_call: Option<String>,
     pub sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
     /// Linked documents attach, as on a chat service, up to 1 KiB each.
     pub takes_files: bool,

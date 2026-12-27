@@ -25,7 +25,10 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
         "request is 1 to 64 letters, digits, - or _"
     );
     let mut message = Sending::of(request);
-    let sent = send_or_enter(control, name, arguments, &mut message)?;
+    let mut sent = send_or_enter(control, name, arguments, &mut message)?;
+    if let Some(row) = message.row() {
+        sent["row"] = serde_json::to_value(row)?;
+    }
     let reason = serde_json::from_value::<Option<InputBlockReason>>(sent["reason"].clone());
     if sent["rejected"] == true && matches!(reason, Ok(Some(reason)) if reason.may_pass()) {
         message.waits();

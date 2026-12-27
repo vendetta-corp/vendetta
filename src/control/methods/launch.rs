@@ -878,6 +878,12 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
         args.images.len() <= 10,
         "A first message carries at most ten photos"
     );
+    ensure!(
+        args.request
+            .as_deref()
+            .is_none_or(vendetta_protocol::rpc::conversation::SendMessage::is_request),
+        "request is 1 to 64 letters, digits, - or _"
+    );
     let images = args
         .images
         .iter()
@@ -887,8 +893,11 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
     let delivered = control.deliver_first(
         &args.agent,
         pane,
-        args.prompt.as_deref(),
-        &images,
+        &super::handoff::First {
+            text: args.prompt.as_deref().unwrap_or_default(),
+            images: &images,
+            request: args.request.as_deref(),
+        },
         args.brief,
         Duration::from_millis(args.wait_ms),
     );
