@@ -124,7 +124,7 @@ export const usecases: UseCase[] = [
     beats: [
       { title: "Add your friends", text: "One command for each friend. Each gets a Vendetta of their own on your computer, and a pairing code." },
       { title: "Share the project", text: "Share the project with them. They can prompt its agents, answer their questions, and start new ones." },
-      { title: "Send them the code", text: "Each friend opens your link in the iPhone app or a browser and enters the code. A code works once." },
+      { title: "Send them the code", text: "A friend with an iPhone scans the QR code in the app. Once you run the web app, anyone else opens your link in a browser and presses Pair. A code works once." },
       { title: "Work in the same chat", slug: "friends-chat-web", text: "Every message says who sent it, and the agent answers that person." },
       { title: "Keep stop and delete to yourself", text: "Only you can stop or delete the project's agents, and you can end the share whenever you like." },
     ],

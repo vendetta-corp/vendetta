@@ -901,7 +901,7 @@
       },
       "chat": {
        "level": "partial",
-       "how": "Discord links the channel or message; Telegram links the web client when `public_url` is set"
+       "how": "Discord links the channel or message; Telegram links the web app when `web_address` is set"
       },
       "desktop": {
        "level": "partial",
