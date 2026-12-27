@@ -574,15 +574,29 @@ impl Router {
         let Some(message) = update.message_id.as_deref() else {
             return Ok(false);
         };
+        self.show_waits_at(&update.destination, message)
+    }
+
+    fn show_waits_at(&mut self, destination: &Destination, message: &str) -> Result<bool> {
         let shown = self
             .effect()?
-            .input_delivery(&update.destination, message, Some(Receipt::Waiting))
+            .input_delivery(destination, message, Some(Receipt::Waiting))
             .unwrap_or(false);
-        let held = (update.destination.clone(), message.to_owned());
+        let held = (destination.clone(), message.to_owned());
         if shown && !self.receipts.held.contains(&held) {
             self.receipts.held.push(held);
         }
         Ok(shown)
+    }
+
+    /// Shows on the owner's message, once, that it waits for a computer that
+    /// does not answer.
+    pub(super) fn show_away(&mut self, destination: &Destination, message: &str) -> Result<()> {
+        if !self.shows_held(destination, message) && self.show_waits_at(destination, message)? {
+            let why = "Waiting: the agent's computer doesn't answer";
+            let _ = self.effect()?.input_waits(destination, message, why);
+        }
+        Ok(())
     }
 
     /// Ends the wait [`Self::show_held`] showed on a message this router no

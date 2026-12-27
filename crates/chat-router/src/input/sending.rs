@@ -1,7 +1,7 @@
 //! Off-thread `send_message` dispatch, per-chat hold queue, and receipt settlement.
 
 use super::super::*;
-use super::InFlightSend;
+use super::{InFlightSend, Sent};
 
 pub(super) struct SendTarget<'a> {
     pub(super) update: &'a Incoming,
@@ -87,18 +87,19 @@ impl Router {
         'sends: while index < self.sending.len() {
             let outcome = match self.sending[index].receiver.as_mut() {
                 Some(rx) => match rx.try_recv() {
-                    Ok(reply) => Some(Self::map_control_result(reply)),
+                    Ok(sent) => Some((Self::map_control_result(sent.result), sent.standing)),
                     Err(std::sync::mpsc::TryRecvError::Empty) => None,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        Some(Self::map_control_result(Err(anyhow::anyhow!(
+                        let ended = Self::map_control_result(Err(anyhow::anyhow!(
                             "Background send_message thread ended without a reply"
-                        ))))
+                        )));
+                        Some((ended, None))
                     }
                 },
                 None => None,
             };
             let outcome = match outcome {
-                Some(outcome) => self.answer_of(index, outcome)?,
+                Some((outcome, standing)) => self.answer_of(index, outcome, standing)?,
                 None => None,
             };
             if let Some(receipt) = outcome {
@@ -167,7 +168,12 @@ impl Router {
 
     /// What came of the send at `index`, tried in vain: of one its worker saves, how it stands
     /// there, or none while it is sent again under the same request.
-    fn answer_of(&mut self, index: usize, outcome: Result<Value>) -> Result<Option<Result<Value>>> {
+    fn answer_of(
+        &mut self,
+        index: usize,
+        outcome: Result<Value>,
+        standing: Option<Option<Value>>,
+    ) -> Result<Option<Result<Value>>> {
         let send = &self.sending[index];
         let (Err(error), Some(text), Some(request)) =
             (&outcome, send.again.clone(), send.update.request.clone())
@@ -177,12 +183,14 @@ impl Router {
         let (key, agent) = (send.key.clone(), send.agent.clone());
         let over = send.dropped
             || sandboxes::refused(error).is_some()
+            // Its computer was removed.
+            || self.chats.deleted.contains(&key)
             || self
                 .state
                 .topics
                 .iter()
                 .any(|topic| topic.conversation_key == key && topic.deleted);
-        match self.standing(&key, &request) {
+        match standing {
             Some(Some(listed)) => {
                 return Ok(Some(Ok(json!({
                     "id": agent.id, "submitted": true, "prompt": listed["prompt"],
@@ -197,29 +205,29 @@ impl Router {
         if over || self.stopped(&agent.process_key) {
             return Ok(Some(outcome));
         }
-        let rx = self.spawn_send(&agent, &text, Some(&request))?;
+        let rx = self.spawn_send(&agent, &text, Some(&request), true)?;
         let send = &mut self.sending[index];
         send.receiver = Some(rx);
-        let to = (
-            send.update.destination.clone(),
-            send.update.message_id.clone(),
-        );
-        if let (destination, Some(message)) = to
-            && let Some(transport) = self.effect_or_skip()
-        {
-            let why = "Waiting: the agent's computer doesn't answer";
-            let _ = transport.input_waits(&destination, &message, why);
+        // Those behind it wait for the same.
+        let waits: Vec<_> = std::iter::once(&send.update)
+            .chain(&send.held)
+            .filter_map(|update| Some((update.destination.clone(), update.message_id.clone()?)))
+            .collect();
+        for (destination, message) in waits {
+            self.show_away(&destination, &message)?;
         }
         Ok(None)
     }
 
-    /// Sends `text` to the worker of `agent` off this thread.
+    /// Sends `text` to the worker of `agent` off this thread, `tried` if it went
+    /// before, and asks how it stands there if nothing came of it.
     fn spawn_send(
         &mut self,
         agent: &Agent,
         text: &str,
         request: Option<&str>,
-    ) -> Result<std::sync::mpsc::Receiver<Result<Value>>> {
+        tried: bool,
+    ) -> Result<std::sync::mpsc::Receiver<Sent>> {
         let (tx, rx) = std::sync::mpsc::channel();
         let control = self.control.clone();
         let inbox = self.observed.inbox().cloned();
@@ -234,9 +242,15 @@ impl Router {
                     &agent.conversation_key,
                     &agent.process_key,
                     (&text, request.as_deref()),
-                    send_timeout,
+                    (send_timeout, tried),
                 );
-                let _ = tx.send(result);
+                let standing = match (&result, &request) {
+                    (Err(_), Some(request)) => control
+                        .prompts_of(&agent.conversation_key)
+                        .map(|listed| owed::listed(listed, request)),
+                    _ => None,
+                };
+                let _ = tx.send(Sent { result, standing });
                 if let Some(inbox) = inbox {
                     inbox.notify();
                 }
@@ -329,17 +343,17 @@ impl Router {
         }
         self.active()?;
         self.commit_durable()?;
-        let rx = self.spawn_send(current, prompt, own.as_deref())?;
+        let rx = self.spawn_send(current, prompt, own.as_deref(), false)?;
         let wait = self.send_wait(current);
         let again = own.is_some().then(|| prompt.to_owned());
         let answered = match rx.recv_timeout(wait) {
-            // The worker is asked for it (`answer_of`).
-            Ok(Err(error)) if again.is_some() => {
+            // Its worker says how it stands (`answer_of`).
+            Ok(sent) if sent.result.is_err() && again.is_some() => {
                 let (tx, rx) = std::sync::mpsc::channel();
-                let _ = tx.send(Err(error));
+                let _ = tx.send(sent);
                 Err((std::sync::mpsc::RecvTimeoutError::Timeout, rx))
             }
-            Ok(result) => Ok(result),
+            Ok(sent) => Ok(sent.result),
             Err(error) => Err((error, rx)),
         };
         match answered {

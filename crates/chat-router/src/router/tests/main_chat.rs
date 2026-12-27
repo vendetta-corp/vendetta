@@ -149,7 +149,10 @@ fn a_held_text_waits_for_the_other_chats_send() {
         ticks(&mut router, 3);
         assert_eq!(sent_prompts(&harness).len(), usize::from(stopped));
         reply
-            .send(Ok(json!({"id": "live-a", "submitted": true})))
+            .send(crate::router::input::Sent {
+                result: Ok(json!({"id": "live-a", "submitted": true})),
+                standing: None,
+            })
             .unwrap();
         ticks(&mut router, 3);
         assert_eq!(sent_prompts(&harness).len(), 1, "stopped={stopped}");

@@ -159,12 +159,17 @@ fn another_platforms_message_waits_in_the_worker_and_its_chat_is_told_once() {
 #[test]
 fn a_restart_while_messages_are_on_their_way_loses_none() {
     let (directory, harness, mut router) = saving("running", waits(None));
+    router.send_timeout = Duration::from_millis(50);
     harness.lock().fail_input = true;
     say(&harness, &router, 1, "sentinel");
     say(&harness, &router, 2, "second");
     until(&mut router, &harness, |h| !h.sent_as.is_empty());
     assert!(router.state.topics[0].pending.is_some());
     let told = sent_text(&harness).len();
+    // Its last try ends with it.
+    if let Some(last) = router.sending[0].receiver.take() {
+        let _ = last.recv();
+    }
     drop(router);
     {
         let mut h = harness.lock();
@@ -218,4 +223,222 @@ fn a_send_that_timed_out_stands_as_its_worker_says() {
             .any(|said| said.contains("couldn't confirm"));
         assert_eq!(unsure, !has);
     }
+}
+
+/// An agent's computer behind a real connection.
+#[derive(Default)]
+struct Computer {
+    away: bool,
+    /// It takes a message, and goes away before it says so.
+    saves: bool,
+    /// The requests sent to it.
+    sent: Vec<Value>,
+    /// What it saved.
+    has: Vec<Value>,
+    /// How often it was asked in vain what it has.
+    asked: usize,
+}
+
+type There = Arc<std::sync::Mutex<Computer>>;
+
+fn answers(there: &There, number: usize, method: &str, params: &Value) -> Result<Value, String> {
+    let gone = || Err("worker_unreachable: desk is not linked to the coordinator now".to_owned());
+    let mut computer = there.lock().unwrap();
+    match method {
+        "hello" => {
+            Ok(json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": "/tmp/tmux.sock"}))
+        }
+        "harnesses" => Ok(super::agy_sending::harnesses_reply()),
+        // Its agents are not in it, and nothing says so.
+        "list_agents" if computer.away => Ok(json!({"agents": []})),
+        "list_agents" => {
+            let id = format!("claude-{number}");
+            let mut agent = super::agy_sending::claude_agent(&id, "conv-claude", "proc-claude");
+            agent["saves_messages"] = json!(true);
+            Ok(json!({"agents": [agent]}))
+        }
+        "send_message" => {
+            let request = params["request"].clone();
+            computer.sent.push(request.clone());
+            if computer.away || computer.saves {
+                if computer.away {
+                    return gone();
+                }
+                computer.has.push(request);
+                computer.away = true;
+                return Err("Its link ended before it answered".into());
+            }
+            if !computer.has.contains(&request) {
+                computer.has.push(request.clone());
+            }
+            Ok(
+                json!({"id": params["id"], "submitted": true, "prompt": request,
+                "delivery": "waiting", "reason": "busy"}),
+            )
+        }
+        "prompts" if computer.away => {
+            computer.asked += usize::from(params["conversation_key"].is_string());
+            drop(computer);
+            // A link that is being given up takes its time.
+            std::thread::sleep(Duration::from_millis(300));
+            gone()
+        }
+        "prompts" => {
+            let has = computer.has.iter();
+            let has = has.map(|request| {
+                json!({"prompt": request, "conversation_key": "conv-claude",
+                    "delivery": "waiting", "why": "busy"})
+            });
+            Ok(json!({"prompts": has.collect::<Vec<_>>()}))
+        }
+        "process_gone" => Ok(json!({"gone": false, "project_removed": false})),
+        "list_history" => Ok(json!({"entries": []})),
+        "list_workers" => Err("Unknown method list_workers: this is a worker".into()),
+        _ => Ok(super::agy_sending::nothing_new(method, params)),
+    }
+}
+
+fn desk() -> (TempDir, There, Arc<Mutex<Harness>>) {
+    // SAFETY: each test runs in a process of its own, set before its threads.
+    unsafe { std::env::set_var("VENDETTA_TEST_OWED_AGAIN_MS", "50") };
+    let directory = TempDir::new().unwrap();
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let there = There::default();
+    let computer = there.clone();
+    crate::line::tests::serve(
+        &directory.path().join("control.sock"),
+        Arc::new(move |number, method: &str, params: &Value| {
+            answers(&computer, number, method, params)
+        }),
+    );
+    let harness = Arc::new(Mutex::new(Harness::default()));
+    harness.lock().telegram = true;
+    harness.lock().holds_behind_questions = true;
+    (directory, there, harness)
+}
+
+fn at_desk(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
+    let socket = directory.path().join("control.sock");
+    let client = vendetta_protocol_rt::Client::connect(&socket, "test").unwrap();
+    let mut router = Router::open(
+        directory.path().join("state.json"),
+        Backend::client(Arc::new(client)),
+        Box::new(FakeTransport(harness.clone())),
+        false,
+        Arc::new(AtomicBool::new(false)),
+        None,
+    )
+    .unwrap();
+    let harnesses = super::agy_sending::harnesses_reply();
+    router.configure_harnesses(serde_json::from_value(harnesses["harnesses"].clone()).unwrap());
+    router.send_inline_wait = Duration::ZERO;
+    router.send_timeout = Duration::from_millis(200);
+    router.tick().unwrap();
+    router
+}
+
+const AWAY: &str = "Waiting: the agent's computer doesn't answer";
+
+/// A computer saves a message and goes away, its answer lost: the message is asked for under its
+/// request for as long as it takes. It and the one behind it show what they wait for, and nothing
+/// gives them up or says that they were not submitted.
+#[test]
+fn a_message_to_a_computer_that_went_away_waits_and_is_never_given_up() {
+    let (directory, there, harness) = desk();
+    let mut router = at_desk(&directory, &harness);
+    there.lock().unwrap().saves = true;
+    say(&harness, &router, 1, "sentinel");
+    say(&harness, &router, 2, "behind it");
+    // Three rounds, each of which found nobody.
+    until(&mut router, &harness, |h| {
+        there.lock().unwrap().asked >= 3 && h.waits.len() == 2
+    });
+    let waits = harness.lock().waits.clone();
+    assert_eq!(
+        waits,
+        [("1".into(), AWAY.into()), ("2".into(), AWAY.into())]
+    );
+    super::expiry::backdate_fences(&mut router);
+    let asked = there.lock().unwrap().asked;
+    until(&mut router, &harness, |_| {
+        there.lock().unwrap().asked > asked
+    });
+    let said = sent_text(&harness);
+    let untrue = |said: &String| said.contains("submitted") || said.contains("cleared");
+    assert!(!said.iter().any(untrue), "{said:?}");
+    assert!(harness.lock().acknowledgments.is_empty(), "{said:?}");
+    {
+        let mut computer = there.lock().unwrap();
+        (computer.away, computer.saves) = (false, false);
+    }
+    until(&mut router, &harness, |h| h.acknowledgments.len() == 2);
+    let outcomes = harness.lock().acknowledgments.clone();
+    assert!(
+        outcomes
+            .iter()
+            .all(|(_, _, outcome)| *outcome == InputOutcome::Accepted)
+    );
+    assert_eq!(there.lock().unwrap().has, ["request-1", "request-2"]);
+    let said = sent_text(&harness);
+    assert!(!said.iter().any(untrue), "{said:?}");
+}
+
+/// The router starts anew while that computer is away: the message shows that it waits, and once
+/// the computer answers it is followed there, or sent again where it never came.
+#[test]
+fn a_restart_while_the_computer_is_away_shows_what_waits() {
+    for saved in [true, false] {
+        let (directory, there, harness) = desk();
+        let mut router = at_desk(&directory, &harness);
+        there.lock().unwrap().saves = true;
+        say(&harness, &router, 1, "sentinel");
+        until(&mut router, &harness, |_| there.lock().unwrap().asked > 0);
+        drop(router);
+        {
+            let mut h = harness.lock();
+            h.rich_updates.clear();
+            h.input_deliveries.clear();
+            h.waits.clear();
+        }
+        if !saved {
+            there.lock().unwrap().has.clear();
+        }
+        let mut router = at_desk(&directory, &harness);
+        until(&mut router, &harness, |h| !h.waits.is_empty());
+        assert_eq!(harness.lock().waits, [("1".into(), AWAY.into())]);
+        assert!(harness.lock().lost.is_empty());
+        {
+            let mut computer = there.lock().unwrap();
+            (computer.away, computer.saves) = (false, false);
+        }
+        if saved {
+            until(&mut router, &harness, |h| h.waits.len() == 2);
+            assert!(harness.lock().lost.is_empty());
+        } else {
+            until(&mut router, &harness, |h| !h.lost.is_empty());
+            let last = harness.lock().input_deliveries.last().cloned();
+            assert_eq!(last, Some(("1".into(), None)), "its wait is over");
+        }
+    }
+}
+
+/// Once its computer is removed, the message ends: nothing will answer for it.
+#[test]
+fn a_message_to_a_computer_that_was_removed_ends() {
+    let (directory, there, harness) = desk();
+    let mut router = at_desk(&directory, &harness);
+    there.lock().unwrap().saves = true;
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| !h.waits.is_empty());
+    let end = Instant::now() + Duration::from_secs(20);
+    while harness.lock().acknowledgments.is_empty() {
+        assert!(Instant::now() < end);
+        // As its history says of a computer that was removed.
+        router.chats.deleted.insert("conv-claude".into());
+        router.poll_sending().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(router.sending.is_empty());
+    let last = harness.lock().input_deliveries.last().cloned();
+    assert_eq!(last, Some(("1".into(), None)));
 }

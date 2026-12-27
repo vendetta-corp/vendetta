@@ -68,6 +68,19 @@ impl State {
     }
 }
 
+/// The message `request` among those its worker has.
+pub(super) fn listed(prompts: Vec<Value>, request: &str) -> Option<Value> {
+    // Another computer's go by its name too.
+    prompts.into_iter().find(|listed| {
+        listed["prompt"].as_str().is_some_and(|prompt| {
+            prompt == request
+                || prompt
+                    .strip_suffix(request)
+                    .is_some_and(|name| name.ends_with(['/', ':']))
+        })
+    })
+}
+
 impl Router {
     /// Notes `update` as taken, saved with the offset past it. One that starts a conversation is
     /// not: sent again it would start another.
@@ -95,25 +108,6 @@ impl Router {
             .retain(|owed| owed.ask || owed.sequence != sequence);
     }
 
-    /// How the message `request` stands with the worker of the conversation `key`: none while that
-    /// does not answer, an inner none when it has no such message.
-    pub(super) fn standing(&mut self, key: &str, request: &str) -> Option<Option<Value>> {
-        let mut listed = self
-            .call("prompts", json!({"conversation_key": key}))
-            .ok()?;
-        let mut listed: Vec<Value> = serde_json::from_value(listed["prompts"].take()).ok()?;
-        // Another computer's go by its name too.
-        let at = listed.iter().position(|listed| {
-            listed["prompt"].as_str().is_some_and(|prompt| {
-                prompt == request
-                    || prompt
-                        .strip_suffix(request)
-                        .is_some_and(|name| name.ends_with(['/', ':']))
-            })
-        });
-        Some(at.map(|at| listed.swap_remove(at)))
-    }
-
     /// Forgets what is no longer on its way, and settles what the process before left: followed
     /// where its worker has it, else sent again by its device.
     pub(super) fn settle_owed(&mut self) -> Result<()> {
@@ -127,33 +121,38 @@ impl Router {
                 })
         });
         self.state.owed = owed;
-        let due = self
-            .owed_asked
-            .is_none_or(|at| at.elapsed() >= vendetta_protocol::deadline("OWED_AGAIN", ASK_AGAIN));
-        let asks: Vec<Owed> = self
-            .state
-            .owed
-            .iter()
-            .filter(|owed| owed.ask && due)
-            .cloned()
-            .collect();
-        if !asks.is_empty() {
-            self.owed_asked = Some(Instant::now());
+        let mut settled = Vec::new();
+        for owed in self.state.owed.iter().filter(|owed| owed.ask) {
+            if self.owed_key(owed).is_none() {
+                settled.push((owed.clone(), None));
+            }
         }
-        for owed in asks {
-            let topic = self
-                .state
-                .topics
-                .iter()
-                .find(|topic| topic.destination.as_ref() == Some(&owed.destination));
-            let key = topic.map(|topic| topic.conversation_key.clone());
-            let standing = match key {
-                Some(key) => self.standing(&key, &owed.request),
-                None => Some(None),
+        let mut away = Vec::new();
+        while let Some(answers) = &self.owed_answers {
+            let (key, prompts) = match answers.try_recv() {
+                Ok(answer) => answer,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.owed_answers = None;
+                    break;
+                }
             };
-            let Some(standing) = standing else {
-                continue;
-            };
+            for owed in self.state.owed.iter().filter(|owed| owed.ask) {
+                if self.owed_key(owed) != Some(&key) {
+                    continue;
+                }
+                match &prompts {
+                    Some(prompts) => {
+                        settled.push((owed.clone(), listed(prompts.clone(), &owed.request)));
+                    }
+                    None => away.push((owed.destination.clone(), owed.message.clone())),
+                }
+            }
+        }
+        for (destination, message) in away {
+            self.show_away(&destination, &message)?;
+        }
+        for (owed, standing) in settled {
             self.state
                 .owed
                 .retain(|other| other.sequence != owed.sequence);
@@ -163,6 +162,7 @@ impl Router {
                 self.follow_prompt(&owed.destination, &owed.message, &listed);
                 continue;
             }
+            self.end_held(&owed.destination, &owed.message, None);
             let again = self
                 .effect()?
                 .input_lost(&owed.destination, &owed.message, &owed.request)
@@ -174,6 +174,50 @@ impl Router {
         if self.state.owed.len() != before {
             self.save()?;
         }
+        self.ask_owed()
+    }
+
+    /// The conversation to ask about `owed`: none once its chat is gone, or the computer it was on.
+    fn owed_key(&self, owed: &Owed) -> Option<&String> {
+        let mut topics = self.state.topics.iter();
+        let topic = topics.find(|topic| topic.destination.as_ref() == Some(&owed.destination));
+        topic
+            .map(|topic| &topic.conversation_key)
+            .filter(|key| !self.chats.deleted.contains(*key))
+    }
+
+    /// Asks the workers for what the process before left, beside this thread: one that is slow
+    /// holds up no chat.
+    fn ask_owed(&mut self) -> Result<()> {
+        let again = vendetta_protocol::deadline("OWED_AGAIN", ASK_AGAIN);
+        if self.owed_answers.is_some() || self.owed_asked.is_some_and(|at| at.elapsed() < again) {
+            return Ok(());
+        }
+        let owed = self.state.owed.iter().filter(|owed| owed.ask);
+        let keys: std::collections::BTreeSet<String> = owed
+            .filter_map(|owed| self.owed_key(owed).cloned())
+            .collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        self.owed_asked = Some(Instant::now());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let control = self.control.clone();
+        let inbox = self.observed.inbox().cloned();
+        vendetta_instance::Builder::new()
+            .name("owed-messages".into())
+            .spawn(move || {
+                for key in keys {
+                    let prompts = control.prompts_of(&key);
+                    if tx.send((key, prompts)).is_err() {
+                        return;
+                    }
+                    if let Some(inbox) = &inbox {
+                        inbox.notify();
+                    }
+                }
+            })?;
+        self.owed_answers = Some(rx);
         Ok(())
     }
 }

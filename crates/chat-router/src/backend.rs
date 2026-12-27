@@ -3,7 +3,7 @@
 //! error after a mutation was written is uncertain and never replayed, but
 //! for one re-ask under its request ID after a lost link, which the core
 //! answers with the first result, having run it at most once.
-use crate::line::Line;
+use crate::{line::Line, router::sandboxes::SandboxRefused};
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -28,6 +28,8 @@ pub(crate) const CALL: Duration = Duration::from_secs(60);
 const SEND_AGAIN: Duration = Duration::from_millis(500);
 /// How soon a send whose agent could not be looked for looks again.
 const LISTED_AGAIN: Duration = Duration::from_millis(500);
+/// How long a worker has to say which messages of a conversation it has.
+const STANDING: Duration = Duration::from_secs(10);
 /// What starts or ends an agent, which takes as long as a sandbox does to start
 /// and its files to be copied.
 const LAUNCHES: &[&str] = &[
@@ -281,6 +283,23 @@ impl Backend {
         Some(asked.map_or_else(|error| !unanswered(&error), |_| true))
     }
 
+    /// The messages the worker of the conversation `key` has of it, asked on a
+    /// connection of its own: a slow one holds up no other call. None while it
+    /// does not answer.
+    pub(crate) fn prompts_of(&self, key: &str) -> Option<Vec<Value>> {
+        let args = json!({"conversation_key": key});
+        let mut listed = deadline::by(Instant::now() + STANDING, || match &self.worker {
+            Worker::Client(line) => match line.beside()? {
+                Some(own) => line.on(&own, "prompts", args),
+                None => line.on(line.first(), "prompts", args),
+            },
+            #[cfg(any(test, feature = "testing"))]
+            Worker::Script(script) => play(script, "prompts", args),
+        })
+        .ok()?;
+        serde_json::from_value(listed["prompts"].take()).ok()
+    }
+
     pub(crate) fn send_image(&self, id: &str, images: &[Image], text: &str) -> Result<Value> {
         self.call(
             "send_image",
@@ -295,16 +314,17 @@ impl Backend {
     /// Runs `send_message` on a fresh control connection within `timeout`, so
     /// slow screen confirmation or a pane typing lock never blocks the router's
     /// main control connection, and a hung worker settles as uncertain.
+    /// `tried` is whether it was sent before under its request: its worker may
+    /// have saved it, so only that can say it is not taken.
     pub(crate) fn send_message(
         &self,
         expected_id: &str,
         conversation_key: &str,
         process_key: &str,
         (text, request): (&str, Option<&str>),
-        timeout: Duration,
+        (timeout, mut tried): (Duration, bool),
     ) -> Result<Value> {
         let end = Instant::now() + timeout;
-        let mut tried = false;
         loop {
             let left = end.saturating_duration_since(Instant::now());
             let sent = self.send_message_once(
@@ -312,19 +332,24 @@ impl Backend {
                 (text, request),
                 (left, tried),
             );
-            tried = true;
+            let before = std::mem::replace(&mut tried, true);
+            let error = match sent {
+                Err(error) if request.is_some() => error,
+                sent => return sent,
+            };
+            // A computer that is away refuses this try, and may have saved an earlier one.
+            let refused = SandboxRefused::from_error(&error).is_some();
+            if refused && !(before && unanswered(&error)) {
+                return Err(error);
+            }
             // One the worker saves under its request is asked for again: it
             // is taken once, however often it is sent.
-            match sent {
-                Err(error)
-                    if request.is_some()
-                        && crate::router::sandboxes::SandboxRefused::from_error(&error)
-                            .is_none()
-                        && Instant::now() + SEND_AGAIN < end =>
-                {
-                    std::thread::sleep(SEND_AGAIN);
-                }
-                sent => return sent,
+            if Instant::now() + SEND_AGAIN < end {
+                std::thread::sleep(SEND_AGAIN);
+            } else if refused {
+                return Err(error.context("An earlier try may have reached the agent"));
+            } else {
+                return Err(error);
             }
         }
     }

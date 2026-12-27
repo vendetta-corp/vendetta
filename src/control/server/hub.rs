@@ -647,7 +647,10 @@ pub(super) fn prompts(hub: &Mutex<Hub>, args: &rpc_plugins::ListPrompts) -> rpc_
                             .and_then(vendetta_agents::agents::prompts::of_row),
                     );
                 }
-                Err(inbox::Error::InUse) => unanswered.push(id.clone()),
+                // It may be there: said once the log opens.
+                Err(inbox::Error::InUse | inbox::Error::DiskFull) => {
+                    unanswered.push(id.clone());
+                }
                 Err(_) => {}
             }
         }

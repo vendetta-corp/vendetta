@@ -451,6 +451,8 @@ pub struct Router {
     answered_approvals: HashSet<String>,
     /// When the workers were last asked for what the process before left on its way.
     owed_asked: Option<Instant>,
+    /// What the workers asked for those messages have, by conversation: none of one that is away.
+    owed_answers: Option<std::sync::mpsc::Receiver<(String, Option<Vec<Value>>)>>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
     /// When each uncertain fence or notice intent was first seen.
@@ -558,6 +560,7 @@ impl Router {
             spoken: Vec::new(),
             sending: Vec::new(),
             owed_asked: None,
+            owed_answers: None,
             #[cfg(any(test, feature = "testing"))]
             send_inline_wait: Duration::from_millis(500),
             #[cfg(not(any(test, feature = "testing")))]
