@@ -90,6 +90,34 @@ fn whole(log: &Log) -> Vec<(Chat, Vec<Row>, Vec<Row>)> {
     all.collect()
 }
 
+/// As every copy was made before its place named the openings before it.
+#[test]
+fn a_copy_of_an_earlier_version_is_read_and_goes_on() {
+    let mut pair = pair();
+    say(&mut pair.home, "a", "before");
+    pair.copy(100, 1);
+    for (begun, rows) in [(true, 1), (false, 2)] {
+        let old = "CREATE TABLE old AS SELECT epoch, rev, seen FROM copied; DROP TABLE copied;
+             CREATE TABLE copied (epoch TEXT NOT NULL, rev INTEGER NOT NULL, seen INTEGER NOT NULL);";
+        pair.copy.now.db.execute_batch(old).unwrap();
+        if begun {
+            let place = "INSERT INTO copied SELECT * FROM old";
+            pair.copy.now.db.execute_batch(place).unwrap();
+        }
+        pair.copy.now.db.execute_batch("DROP TABLE old").unwrap();
+        pair.reopen();
+        assert_eq!(pair.copy.position().unwrap().is_some(), begun);
+        assert_eq!(pair.copy.answer().unwrap().at.is_some(), begun);
+        let page = pair.copy.log().read_page("a", None, 9, 9000);
+        assert_eq!(page.unwrap().rows.len(), rows);
+        if begun {
+            say(&mut pair.home, "a", "after");
+            pair.copy(100, 1);
+            pair.same();
+        }
+    }
+}
+
 #[test]
 fn a_copy_goes_on_from_where_it_stands() {
     let mut pair = pair();
@@ -387,34 +415,6 @@ fn a_deleted_chat_goes_ahead_of_the_rest_and_on_a_full_disk() {
     pair.reopen();
     pair.copy(2, usize::MAX);
     pair.same();
-}
-
-#[test]
-fn a_conversation_dropped_for_its_home_comes_back_only_whole() {
-    let mut pair = pair();
-    say(&mut pair.home, "a", "one");
-    say(&mut pair.home, "a", "two");
-    pair.copy(9, 1);
-    pair.copy.delete_conversation("echo", "one").unwrap();
-    assert_eq!(pair.copy.log().chats().unwrap(), []);
-    // Its home does not know yet.
-    say(&mut pair.home, "a", "three");
-    pair.copy(9, 1);
-    assert_eq!(pair.unsaid(), ["a", "echo:one"]);
-    assert_eq!(pair.copy.log().chats().unwrap(), []);
-    // It would not.
-    pair.copy.take_again("echo", "one").unwrap();
-    pair.home.resend("echo", "one").unwrap();
-    pair.copy(2, usize::MAX);
-    pair.same();
-    assert_eq!(pair.unsaid(), [] as [&str; 0]);
-    // Now it would, and the owner's word came first again.
-    pair.copy.delete_conversation("echo", "one").unwrap();
-    pair.home.delete_conversation("echo", "one").unwrap();
-    pair.copy(9, 1);
-    pair.same();
-    pair.copy.take_again("echo", "one").unwrap();
-    assert!(pair.copy.log().was_deleted("echo", "one").unwrap());
 }
 
 #[test]

@@ -99,6 +99,13 @@ const CALLS: Record<string, J> = {
   links: { tool: "Bash", title: "Check every link in the notes", code: "npx linkinator notes --recurse", agent: "Link check", reason: "Running a package from npm needs approval." },
   /** One only its terminal answers. */
   terminal: { tool: "Bash", title: "Make the notes folder", code: "mkdir -p exp", agent: "Release notes review", terminal: true },
+  /** A plan to approve, in Markdown. */
+  plan: {
+    tool: "ExitPlanMode",
+    title: "Plan",
+    code: "# Move the orders to the new shop\n\nThe old shop stays readable until the last step.\n\n1. Copy `orders` and `customers` into the new database\n2. Compare both, a day at a time:\n\n```sh\n./scripts/compare.sh --from 2026-12-01\n```\n\n3. **Switch** the site over\n\n| Table | Rows |\n|---|---|\n| orders | 48,210 |\n| customers | 9,304 |\n\n## Not in this plan\n\n- The old mail templates",
+    plan: true,
+  },
   /** More than its harness can say. */
   partial: { tool: "Bash", title: "Import the customer list", code: numbered(8, (n) => `psql shop -c "insert into customers values (${n})" &&`), partial: true, reason: "Writing to the database needs approval." },
 };
@@ -115,10 +122,12 @@ export function commandApproval(topic: string, call = "deploy"): string {
       topic,
       from: "agent",
       ts: Date.now(),
-      text: `Approval needed\n\n${CALLS[call].tool}: ${CALLS[call].code ?? CALLS[call].path ?? ""}\n${CALLS[call].title ?? ""}`,
+      text: CALLS[call].plan ? "Approval needed\n\nIts plan is ready." : `Approval needed\n\n${CALLS[call].tool}: ${CALLS[call].code ?? CALLS[call].path ?? ""}\n${CALLS[call].title ?? ""}`,
       format: "plain",
       approval: CALLS[call],
-      buttons: CALLS[call].terminal ? [] : [[{ text: "Allow once", data: `a:${id}:allow` }, { text: "Deny", data: `a:${id}:deny`, role: "cancel" }]],
+      buttons: CALLS[call].terminal ? [] : CALLS[call].plan
+        ? [[{ text: "Approve", data: `a:${id}:approve` }, { text: "Reject", data: `a:${id}:reject`, role: "cancel" }]]
+        : [[{ text: "Allow once", data: `a:${id}:allow` }, { text: "Deny", data: `a:${id}:deny`, role: "cancel" }]],
     }),
   });
   return "asked";

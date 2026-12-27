@@ -2,7 +2,7 @@
 //! the chat whoever was off, and nobody else's to write.
 
 use super::*;
-use std::{path::Path, sync::atomic::AtomicUsize};
+use std::path::Path;
 use vendetta_message_log::{Copied, Log, Room, Row};
 
 const ROOM: Room = Room {
@@ -184,203 +184,12 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     assert!(!format!("{refused:#}").contains("words-in-a-batch"));
 }
 
+/// It may be at work there, which only it can say: whoever asks, and however, the chat stays whole
+/// until the computer is back. Then both copies go.
 #[test]
-fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
+fn a_chat_of_a_computer_that_is_off_stays_until_it_is_back() {
     // What is deleted and still has its transcript is not read again.
     timers(&[("MESSAGE_LOG_LIST", "300")]);
-    let coordinator = Coordinator::start("");
-    let copies = Copies(&coordinator);
-    let a = Worker::start("a", "");
-    let b = Worker::start("b", "");
-    // A's link is not cut with B's.
-    let code = coordinator.invite("a");
-    a.0.enroll(&coordinator.direct, &code, Some("a"), &[])
-        .unwrap();
-    a.0.linked_to(&coordinator.world, "a");
-    let id = b.join(&coordinator, "b");
-    let (_first, first) = agent(&b, "first", "goes-while-off");
-    let (_kept, kept) = agent(&b, "kept", "kept-after-all");
-    b.owner("keep_agents", json!({"agents": [kept], "kept": true}));
-    let (again, used) = agent(&b, "used", "before-the-delete");
-    // Three that nobody writes to again, though each is listed as changed after the Delete.
-    let (stopped, idle) = agent(&b, "stopped", "stopped-for-idle");
-    let (restarted, restart) = agent(&b, "restarted", "restarted-by-vendetta");
-    let (working, turn) = agent(&b, "working", "in-a-turn");
-    b.0.prompt_record(&working, "asked-before-the-delete");
-    b.0.status(&working, json!({"state": "running"}));
-    // Two left by `/clear`, whose processes go on as others.
-    let (mut goes, left) = agent(&b, "left", "left-by-clear");
-    let (mut used_too, left_used) = agent(&b, "left-used", "left-and-used");
-    let before = used_too.session.clone();
-    // One that exited, deleted from the chooser's list of those.
-    let (ended, exited) = agent(&b, "ended", "exited-before");
-    ended.kill();
-    wait(
-        || "B lists it as exited".into(),
-        || {
-            let history = b.call("list_history", json!({"limit": 20}));
-            let mut entries = history["entries"].as_array()?.iter();
-            entries
-                .any(|one| one["conversation_key"] == exited.as_str() && one["exited"] == true)
-                .then_some(())
-        },
-    );
-    copies.same(
-        &b,
-        &id,
-        &[
-            "goes-while-off",
-            "kept-after-all",
-            "before-the-delete",
-            "stopped-for-idle",
-            "restarted-by-vendetta",
-            "asked-before-the-delete",
-            "exited-before",
-            "left-by-clear",
-            "left-and-used",
-        ],
-    );
-    clear(&b, &mut goes, "left-after", "after-the-first");
-    clear(&b, &mut used_too, "left-used-after", "after-the-second");
-    copies.same(&b, &id, &["after-the-first", "after-the-second"]);
-
-    coordinator.cut();
-    wait(
-        || "B is off".into(),
-        || {
-            let workers = coordinator.world.workers().unwrap();
-            let b = workers.iter().find(|worker| worker.name == "b")?;
-            (b.state != vendetta_protocol::rpc::coordinator::WorkerState::Linked).then_some(())
-        },
-    );
-    let there = |key: &str| vendetta_protocol::worker_key(&id, key).unwrap();
-    // An agent's word does not wait: only the owner's.
-    let caller = a.0.start_agent(&a.0.dir, "a-caller");
-    let asked = json!({"agent": there(&first)});
-    let by_agent =
-        a.0.as_agent(&caller, "delete_agent", asked.clone())
-            .unwrap();
-    assert_eq!(by_agent["rejected"], true, "{by_agent}");
-    for key in [
-        &first, &kept, &used, &idle, &restart, &turn, &left, &left_used,
-    ] {
-        let deleted = a.owner("delete_agent", json!({"agent": there(key)}));
-        assert_eq!(deleted["deleted"], true, "{deleted}");
-        assert!(deleted["continues"].as_str().unwrap().contains("is off"));
-    }
-    let deleted = a.owner(
-        "delete_agent",
-        json!({"agent": there(&exited), "exited": true}),
-    );
-    assert_eq!(deleted["deleted"], true, "{deleted}");
-    for text in ["goes-while-off", "kept-after-all", "before-the-delete"] {
-        assert!(!copies.holds(text), "{text}");
-    }
-    let untouched = [
-        "left-by-clear",
-        "stopped-for-idle",
-        "restarted-by-vendetta",
-        "asked-before-the-delete",
-        "exited-before",
-    ];
-    for text in untouched {
-        assert!(!copies.holds(text), "{text}");
-    }
-    let log = b.state().join("log");
-    assert!(holds(&log, "goes-while-off"));
-    // The owner goes on with one there.
-    b.0.reply(&again, "after-the-delete");
-    used_too.session = before;
-    b.0.reply(&used_too, "after-the-delete-too");
-    // Vendetta stops one that idles, and restarts another; a turn ends.
-    let stop = |agent: crate::world::Agent| {
-        b.0.run(|| {
-            use vendetta_agents::agents::history;
-            let mut recorded = history::conversations(false).into_iter();
-            let entry = recorded.find(|entry| entry.session_id == agent.session);
-            history::save_before_idle_stop(&entry.unwrap()).unwrap();
-        });
-        agent.kill();
-    };
-    stop(stopped);
-    stop(restarted);
-    let restarted = b.0.start_agent(&b.0.dir.join("restarted"), "restarted");
-    b.0.answer_record(&working, "the-turn-ends");
-    let now = chrono::Utc::now().timestamp_millis();
-    for agent in [&restarted, &working] {
-        b.0.status(agent, json!({"state": "idle", "updated_ms": now}));
-    }
-    wait(
-        || "B lists them as changed".into(),
-        || {
-            let listed = b.call("list_agents", json!({}));
-            let agents = listed["agents"].as_array()?;
-            let changed = |pid| {
-                let mut agents = agents.iter();
-                agents.any(|one| one["pid"] == pid && one["updated_ms"] == now)
-            };
-            let history = b.call("list_history", json!({"limit": 20}));
-            let mut entries = history["entries"].as_array()?.iter();
-            (changed(restarted.pid)
-                && changed(working.pid)
-                && entries.any(|one| one["session_id"] == "stopped" && one["exited"] == true))
-            .then_some(())
-        },
-    );
-
-    coordinator.restore();
-    gone("the chat on B", || holds(&log, "goes-while-off"));
-    for text in untouched {
-        gone(text, || holds(&log, text) || copies.holds(text));
-    }
-    // The owner keeps one of the others there, and used the other since: they stay, are copied
-    // again, and the owner is told.
-    copies.same(
-        &b,
-        &id,
-        &[
-            "kept-after-all",
-            "before-the-delete",
-            "after-the-delete",
-            "left-and-used",
-            "after-the-delete-too",
-            "after-the-first",
-            "after-the-second",
-        ],
-    );
-    let agents = b.call("list_agents", json!({}));
-    let runs = |pid| {
-        let mut agents = agents["agents"].as_array().unwrap().iter();
-        agents.any(|one| one["pid"] == pid)
-    };
-    assert!(runs(goes.pid) && runs(used_too.pid), "{agents}");
-    wait(
-        || "the owner is told".into(),
-        || {
-            let alerts = b.call("alerts", json!({})).to_string();
-            let told = |why: &str| alerts.contains(&format!("Not deleted: {why}"));
-            let used = alerts
-                .matches("Not deleted: it was used after that;")
-                .count();
-            (told("it is kept") && used == 2).then_some(())
-        },
-    );
-    assert!(!copies.holds("goes-while-off"));
-    for text in untouched {
-        assert!(!holds(&log, text) && !copies.holds(text), "{text}");
-    }
-    wait(
-        || "no deletion waits".into(),
-        || {
-            let waiting = std::fs::read_to_string(copies.folder().join("deletions.json"));
-            (waiting.ok()? == "[]").then_some(())
-        },
-    );
-}
-
-/// The coordinator restarted without the right time: a chat used after the Delete stays all the same.
-#[test]
-fn a_used_chat_stays_though_the_coordinator_s_clock_is_behind() {
     let coordinator = Coordinator::start("");
     let copies = Copies(&coordinator);
     let a = Worker::start("a", "");
@@ -392,7 +201,22 @@ fn a_used_chat_stays_though_the_coordinator_s_clock_is_behind() {
     let b = Worker::start("b", "");
     let id = b.join(&coordinator, "b");
     let (one, conversation) = agent(&b, "one", "before-the-delete");
-    copies.same(&b, &id, &["before-the-delete"]);
+    let there = vendetta_protocol::worker_key(&id, &conversation).unwrap();
+    let listed = |state: &str| {
+        wait(
+            || format!("A lists it {state}"),
+            || {
+                let listed = a.call("list_agents", json!({}));
+                let mut agents = listed["agents"].as_array()?.iter();
+                let own = agents.find(|one| one["conversation_key"] == there.as_str())?;
+                (own["state"] == state).then(|| own["process_key"].clone())
+            },
+        )
+    };
+    b.0.prompt_record(&one, "a-long-task");
+    b.0.status(&one, json!({"state": "running"}));
+    let process = listed("running");
+    copies.same(&b, &id, &["before-the-delete", "a-long-task"]);
     coordinator.cut();
     wait(
         || "B is off".into(),
@@ -402,71 +226,33 @@ fn a_used_chat_stays_though_the_coordinator_s_clock_is_behind() {
             (b.state != vendetta_protocol::rpc::coordinator::WorkerState::Linked).then_some(())
         },
     );
-    let there = vendetta_protocol::worker_key(&id, &conversation).unwrap();
-    let deleted = a.owner("delete_agent", json!({ "agent": there }));
-    assert_eq!(deleted["deleted"], true, "{deleted}");
-    b.0.reply(&one, "after-the-delete");
-    let instance = &coordinator.world.instance;
-    instance.set_var("VENDETTA_TEST_DELETION_CLOCK_BEHIND_MS", "3600000");
+    for asked in [
+        json!({"agent": there}),
+        json!({"agent": there, "exited": true}),
+    ] {
+        let refused = format!("{:#}", a.try_owner("delete_agent", asked).unwrap_err());
+        assert!(
+            refused.contains("worker_unreachable: Its computer is off")
+                && refused.contains("its chat stays"),
+            "{refused}"
+        );
+    }
+    assert!(copies.holds("before-the-delete"));
+
     coordinator.restore();
-    copies.same(&b, &id, &["before-the-delete", "after-the-delete"]);
-    wait(
-        || "the owner is told".into(),
-        || {
-            let alerts = b.call("alerts", json!({})).to_string();
-            alerts
-                .contains("Not deleted: Vendetta could not tell whether it was used after that;")
-                .then_some(())
-        },
-    );
-}
-
-/// A worker that does not answer is asked again on the same link, and one that can't delete a chat
-/// keeps it: the owner is told, and nothing waits.
-#[test]
-fn a_deletion_that_fails_there_waits_for_no_other_link() {
-    timers(&[("DELETION", "500"), ("DELETION_AGAIN", "50")]);
-    let coordinator = Coordinator::start("");
-    let a = Worker::start("a", "");
-    a.join(&coordinator, "a");
-    let b = StandIn::join(&coordinator, "b");
-    let conversation = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
-    let there = vendetta_protocol::worker_key(&b.id, &conversation).unwrap();
+    assert_eq!(listed("running"), process);
+    copies.same(&b, &id, &["before-the-delete", "a-long-task"]);
+    let working = a.owner("delete_agent", json!({ "agent": there }));
+    assert_eq!(working["rejected"], true, "{working}");
+    b.0.answer_record(&one, "done");
+    b.0.status(&one, json!({"state": "idle"}));
+    listed("idle");
     let deleted = a.owner("delete_agent", json!({ "agent": there }));
     assert_eq!(deleted["deleted"], true, "{deleted}");
-
-    let (asked, alerts) = (
-        Arc::new(AtomicUsize::new(0)),
-        Arc::new(Mutex::new(Vec::new())),
-    );
-    let _link = b.link(&coordinator, {
-        let (asked, alerts) = (asked.clone(), alerts.clone());
-        Arc::new(move |method, params| match method {
-            "delete_agent" if asked.fetch_add(1, Ordering::SeqCst) == 0 => {
-                // Until it was asked again.
-                wait(
-                    || "the second call".into(),
-                    || (asked.load(Ordering::SeqCst) > 1).then_some(()),
-                );
-                Ok(json!({}))
-            }
-            "delete_agent" => bail!("no-words-of-this-error"),
-            "alert" => {
-                alerts.lock().unwrap().push(params["text"].to_string());
-                Ok(json!({}))
-            }
-            _ => bail!("The stand-in serves no {method}"),
-        })
+    let log = b.state().join("log");
+    gone("the chat, on both", || {
+        holds(&log, "before-the-delete") || copies.holds("before-the-delete")
     });
-    let told = wait(
-        || "the owner is told".into(),
-        || alerts.lock().unwrap().first().cloned(),
-    );
-    assert!(
-        told.contains("Not deleted: it could not be deleted there; delete it again"),
-        "{told}"
-    );
-    assert_eq!(asked.load(Ordering::SeqCst), 2);
 }
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that

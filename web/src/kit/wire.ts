@@ -214,6 +214,11 @@ export interface Approval {
 	args?: string;
 	/** Some of the call is not here: too long, or its harness can't say all of it. */
 	partial?: boolean;
+	/**
+	 * `code` is the agent's plan, in Markdown: approved, it goes on with exactly that; its
+	 * rejection may carry the owner's words.
+	 */
+	plan?: boolean;
 	/** Why the provider asks. */
 	reason?: string;
 	/** The subagent whose call asks, by its task; absent for the agent's own. */
@@ -2227,6 +2232,13 @@ export interface LogComputer {
 	at?: LogPlace;
 	/** It can't be reached: its chats are as they were then. */
 	as_of?: number;
+	/** Its log can't be read now; the others can. */
+	failed?: boolean;
+	/**
+	 * How many logs it lost are read here with it: with another number than before its chats are
+	 * listed again.
+	 */
+	earlier?: number;
 }
 
 /** `computers`' answer. */
@@ -2238,8 +2250,11 @@ export interface LogComputers {
 export interface LogChat {
 	id: string;
 	harness: string;
-	/** The app chat of its conversation, when there is one. */
-	topic?: string;
+	/**
+	 * Its conversation's name, the one its live chat has as `fleet_key`: the same after a log is
+	 * lost and made anew, when `id` is another. Absent for a chat with no conversation.
+	 */
+	fleet_key?: string;
 	project?: string;
 	title?: string;
 	created: number;

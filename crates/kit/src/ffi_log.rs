@@ -27,6 +27,8 @@ pub struct KitLogName {
 pub struct KitLogChanged {
     pub list: bool,
     pub chats: Vec<KitLogName>,
+    /// The chat that was to be deleted and stays: the answer's `message` says why.
+    pub undeleted: Option<KitLogName>,
     /// Something was refused: call `again` after so long.
     pub again_ms: Option<u32>,
 }
@@ -34,12 +36,12 @@ pub struct KitLogChanged {
 impl From<Changed> for KitLogChanged {
     fn from(changed: Changed) -> Self {
         let chats = changed.chats.into_iter();
+        let name = |(worker, chat)| KitLogName { worker, chat };
         Self {
             list: changed.list,
+            undeleted: changed.undeleted.map(name),
             again_ms: changed.again_ms,
-            chats: chats
-                .map(|(worker, chat)| KitLogName { worker, chat })
-                .collect(),
+            chats: chats.map(name).collect(),
         }
     }
 }
@@ -53,6 +55,7 @@ pub struct KitLogStand {
     pub as_of: Option<i64>,
     pub failed: bool,
     pub gone: bool,
+    pub jumped: bool,
 }
 
 /// The chats read from the message log (`log::LogBook`).
@@ -154,6 +157,7 @@ impl KitLogBook {
             as_of: stand.as_of,
             failed: stand.failed,
             gone: stand.gone,
+            jumped: stand.jumped,
         }
     }
 }

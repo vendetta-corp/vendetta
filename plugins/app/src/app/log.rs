@@ -29,7 +29,8 @@ impl Hub {
         let owner = matches!(row.kind.as_str(), "message" | "answer");
         let thinking = row.kind == "thinking";
         let drawn = owner || thinking || row.kind == "reply";
-        if !drawn || row.erased || says(row, "command") {
+        // Unshown: it may not be the owner's words, though it stands where those do.
+        if !drawn || row.erased || says(row, "command") || says(row, "unshown") {
             return None;
         }
         let origin = row.data.as_ref().map(|data| data["origin"].clone());

@@ -361,6 +361,9 @@ public struct WireApproval: Codable, Equatable, Sendable {
 	public let args: String?
 	/// Some of the call is not here: too long, or its harness can't say all of it.
 	public let partial: Bool?
+	/// `code` is the agent's plan, in Markdown: approved, it goes on with exactly that; its
+	/// rejection may carry the owner's words.
+	public let plan: Bool?
 	/// Why the provider asks.
 	public let reason: String?
 	/// The subagent whose call asks, by its task; absent for the agent's own.
@@ -372,7 +375,7 @@ public struct WireApproval: Codable, Equatable, Sendable {
 	/// How it can be answered from here.
 	public let answerable: WireAnswerable?
 
-	public init(tool: String, title: String?, code: String?, path: String?, old: String?, new: String?, args: String?, partial: Bool?, reason: String?, agent: String?, terminal: Bool?, decision: WireApprovalDecision?, answerable: WireAnswerable?) {
+	public init(tool: String, title: String?, code: String?, path: String?, old: String?, new: String?, args: String?, partial: Bool?, plan: Bool?, reason: String?, agent: String?, terminal: Bool?, decision: WireApprovalDecision?, answerable: WireAnswerable?) {
 		self.tool = tool
 		self.title = title
 		self.code = code
@@ -381,6 +384,7 @@ public struct WireApproval: Codable, Equatable, Sendable {
 		self.new = new
 		self.args = args
 		self.partial = partial
+		self.plan = plan
 		self.reason = reason
 		self.agent = agent
 		self.terminal = terminal
@@ -3384,12 +3388,19 @@ public struct WireLogComputer: Codable, Equatable, Sendable {
 	public let at: WireLogPlace?
 	/// It can't be reached: its chats are as they were then.
 	public let as_of: Int64?
+	/// Its log can't be read now; the others can.
+	public let failed: Bool?
+	/// How many logs it lost are read here with it: with another number than before its chats are
+	/// listed again.
+	public let earlier: UInt32?
 
-	public init(worker: String, name: String?, at: WireLogPlace?, as_of: Int64?) {
+	public init(worker: String, name: String?, at: WireLogPlace?, as_of: Int64?, failed: Bool?, earlier: UInt32?) {
 		self.worker = worker
 		self.name = name
 		self.at = at
 		self.as_of = as_of
+		self.failed = failed
+		self.earlier = earlier
 	}
 }
 
@@ -3406,8 +3417,9 @@ public struct WireLogComputers: Codable, Equatable, Sendable {
 public struct WireLogChat: Codable, Equatable, Sendable {
 	public let id: String
 	public let harness: String
-	/// The app chat of its conversation, when there is one.
-	public let topic: String?
+	/// Its conversation's name, the one its live chat has as `fleet_key`: the same after a log is
+	/// lost and made anew, when `id` is another. Absent for a chat with no conversation.
+	public let fleet_key: String?
 	public let project: String?
 	public let title: String?
 	public let created: Int64
@@ -3417,10 +3429,10 @@ public struct WireLogChat: Codable, Equatable, Sendable {
 	/// Read up to this place.
 	public let read_n: UInt64
 
-	public init(id: String, harness: String, topic: String?, project: String?, title: String?, created: Int64, n: UInt64, ts: Int64, read_n: UInt64) {
+	public init(id: String, harness: String, fleet_key: String?, project: String?, title: String?, created: Int64, n: UInt64, ts: Int64, read_n: UInt64) {
 		self.id = id
 		self.harness = harness
-		self.topic = topic
+		self.fleet_key = fleet_key
 		self.project = project
 		self.title = title
 		self.created = created

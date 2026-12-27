@@ -76,8 +76,8 @@ extension AppModel {
 
     // MARK: Mark drafts
 
-    static func loadMarkDrafts() -> [String: MarkDraft] {
-        guard let data = UserDefaults.standard.object(forKey: markDraftsKey) as? Data,
+    static func loadMarkDrafts(_ defaults: UserDefaults = .standard) -> [String: MarkDraft] {
+        guard let data = defaults.object(forKey: markDraftsKey) as? Data,
             let drafts = try? JSONDecoder().decode([String: MarkDraft].self, from: data)
         else { return [:] }
         return drafts
@@ -106,9 +106,9 @@ extension AppModel {
 
     private func saveMarkDrafts() {
         if markDrafts.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.markDraftsKey)
+            defaults.removeObject(forKey: Self.markDraftsKey)
         } else if let data = try? JSONEncoder().encode(markDrafts) {
-            UserDefaults.standard.set(data, forKey: Self.markDraftsKey)
+            defaults.set(data, forKey: Self.markDraftsKey)
         }
     }
 

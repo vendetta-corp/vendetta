@@ -54,16 +54,9 @@ fn process_replaced(_control: &mut Control, _name: &str, arguments: Value) -> Re
 fn process_gone(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ProcessGone = serde_json::from_value(arguments)?;
     let (gone, project_removed) = super::process_gone(&args.process_key)?;
-    let deleted = match vendetta_protocol::process_identity(&args.process_key) {
-        Some((boot, provider, pid, start)) if gone => {
-            history::process_deleted(boot, provider, pid, start)?
-        }
-        _ => false,
-    };
     Ok(serde_json::to_value(Gone {
         gone,
         project_removed,
-        deleted,
         ended: vendetta_agents::agents::stopping::ended(&args.process_key),
     })?)
 }
@@ -1463,12 +1456,20 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         })
         .collect();
     if !left_out.is_empty() {
-        let recorded = history::recorded_of(&left_out);
-        if !recorded.is_empty() {
-            listing["recorded"] = recorded
-                .into_iter()
-                .map(|key| json!({"conversation_key": key}))
-                .collect();
+        let deleted = history::deleted_for_good(&left_out).unwrap_or_else(|error| {
+            eprintln!("Which conversations were deleted can't be told: {error:#}");
+            Vec::new()
+        });
+        for (field, keys) in [
+            ("recorded", history::recorded_of(&left_out)),
+            ("deleted", deleted),
+        ] {
+            if !keys.is_empty() {
+                listing[field] = keys
+                    .into_iter()
+                    .map(|key| json!({"conversation_key": key}))
+                    .collect();
+            }
         }
     }
     if history::unread() != unread {

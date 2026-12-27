@@ -45,13 +45,48 @@ fn a_leased_plugin_runs_on_its_holder_alone_and_a_strict_one_stops_with_the_coor
         wait(|| "hubby did not start alone".into(), || pid("hubby")),
     ];
 
-    // Joined, it stops what it ran alone before it asks for a lease, then
-    // holds both: the only worker linked.
-    let id = worker.join(&coordinator, "a");
-    wait(
-        || "A plugin run alone outlived the join".into(),
-        || (!alone.iter().any(|pid| alive(*pid))).then_some(()),
-    );
+    // Another worker holds both jobs: joined, it stops what it ran alone and
+    // starts neither, so no job runs twice.
+    let other = StandIn::join(&coordinator, "x");
+    let linked = other.link(&coordinator, refuse_all());
+    let grants = [CHAT, HUB].map(|job| {
+        wait(
+            || format!("The other worker did not get {job}"),
+            || {
+                let grant = linked.call("lease_acquire", json!({"job": job})).ok()?;
+                (grant["holder"] == other.id.as_str()).then_some(grant)
+            },
+        )
+    });
+    let of = |grant: &Value| json!({"job": grant["job"], "epoch": grant["epoch"]});
+    let id = thread::scope(|scope| {
+        // It renews them as a holder does, until the end of this scope.
+        let (_holds, held) = std::sync::mpsc::channel::<()>();
+        let (grants, linked) = (&grants, &linked);
+        scope.spawn(move || {
+            while held.recv_timeout(ttl / 10) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                for grant in grants {
+                    linked.call("lease_renew", of(grant)).unwrap();
+                }
+            }
+        });
+        let id = worker.join(&coordinator, "a");
+        wait(
+            || "A plugin outlived the join with its job held elsewhere".into(),
+            || (!alone.iter().any(|pid| alive(*pid))).then_some(()),
+        );
+        let until = Instant::now() + ttl / 2;
+        while Instant::now() < until {
+            assert_eq!((pid("chatty"), pid("hubby")), (None, None), "Ran twice");
+            thread::sleep(Duration::from_millis(50));
+        }
+        id
+    });
+
+    // Let go there, both are this worker's.
+    for grant in &grants {
+        linked.call("lease_release", of(grant)).unwrap();
+    }
     let chatty = wait(|| "chatty did not start leased".into(), || pid("chatty"));
     wait(|| "hubby did not start leased".into(), || pid("hubby"));
     let listed = coordinator.call("list_workers", json!({}));
@@ -87,9 +122,7 @@ fn a_leased_plugin_runs_on_its_holder_alone_and_a_strict_one_stops_with_the_coor
     assert_eq!(held["holder"], id.as_str(), "{status}");
 
     // A stale epoch is refused, and so is a write guarded by one: as
-    // another enrolled worker on its own link.
-    let other = StandIn::join(&coordinator, "x");
-    let linked = other.link(&coordinator, refuse_all());
+    // the other worker on its own link.
     let epoch = held["epoch"].as_u64().unwrap();
     for (method, params) in [
         ("lease_renew", json!({"job": CHAT, "epoch": epoch})),

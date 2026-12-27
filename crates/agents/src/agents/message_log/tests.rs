@@ -393,12 +393,22 @@ fn a_chat_read_by_an_earlier_reader_gets_its_missing_words_in_their_place() {
     let result = desk.record("split-result", "user", "", result);
     desk.write(&[call]);
     desk.write(&desk.turn("one"));
-    desk.write(&[typed, long, result]);
+    // Another agent's words and the owner's in one record, which it kept as one row.
+    let steered = |text: &str| {
+        json!({"type": "text", "text":
+        format!("The user sent a new message while you were working:\n{text}")})
+    };
+    let theirs = format!("<agent-message>{MARK}");
+    let pasted = format!("<pasted_content>{MARK}");
+    let both = json!([{"type": "tool_result", "tool_use_id": "none", "content": "ok"},
+        steered(&theirs), steered(&pasted)]);
+    let both = desk.record("both", "user", "", both);
+    desk.write(&[typed, both, long, result]);
     desk.write(&desk.turn("two"));
     let mut keeper = desk.keeper();
     desk.read(&mut keeper);
     let expected = rows(&keeper);
-    assert_eq!(expected.len(), 11);
+    assert_eq!(expected.len(), 13);
 
     // As the earlier reader left it: the prompt a notice with no words, or not there at all.
     let path = desk.transcript();
@@ -432,9 +442,15 @@ fn a_chat_read_by_an_earlier_reader_gets_its_missing_words_in_their_place() {
                 entry.content.text.clear();
                 entry.content.data = Some(json!({"what": "told"}).to_string());
             }
+            if entry.source.id == "both" {
+                entry.kind = Kind::Message;
+                entry.content.text = format!("{theirs}\n{pasted}");
+                entry.content.data = Some(json!({"unshown": true}).to_string());
+            }
             entry
         };
         let mut entries: Vec<_> = expected.iter().map(old).collect();
+        entries.retain(|entry| entry.source.id != "both" || entry.source.part == 0);
         entries.retain(|entry| there || entry.source.id != "typed");
         let whole = LogRead {
             session: session(&key(), Some(&desk.transcript())),
@@ -983,6 +999,45 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
         desk.read(&mut keeper);
         assert_eq!(told(), counts, "{what}, in the log");
     }
+}
+
+/// Whatever ran it again ended before the log looked, as while its worker was down.
+#[test]
+fn a_deleted_chat_that_ran_again_is_kept_again_with_its_receipt_there() {
+    use crate::agents::lifecycle::{self, State};
+    let desk = Desk::new("log-used-again");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("before"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let ran = |pid: u32, updated_ms: i64| {
+        json!({"boot": "earlier", "server": "", "pane": "", "tmux_session": "",
+            "provider": key().0, "pid": pid, "process_start": "99", "session_id": SESSION,
+            "state": "idle", "detail": "", "updated_ms": updated_ms, "title": "", "project": "",
+            "tab": "", "cwd": "", "session_file": desk.transcript()})
+    };
+    let folder = lifecycle::directory();
+    let first = serde_json::from_value(ran(4_190_000, 1)).unwrap();
+    let made = lifecycle::prepare(&folder, &[(first, Vec::new())]).unwrap();
+    keeper.delete(&key()).unwrap();
+    let mut kept = || {
+        keeper.targets = desk.targets_of(false);
+        keeper.read.clear();
+        desk.read(&mut keeper);
+        keeper.chats.contains_key(&key())
+    };
+    // Its rows alone went, or nothing ran it since.
+    assert!(!kept());
+    lifecycle::transition(&folder, &made[0].id, State::Prepared, State::Ready).unwrap();
+    assert!(!kept());
+    fs::create_dir_all(history::directory()).unwrap();
+    let journal = history::directory().join("journal.json");
+    // One that had left it before has a record of it too.
+    fs::write(&journal, json!([ran(4_190_001, 1)]).to_string()).unwrap();
+    assert!(!kept());
+    let later = chrono::Utc::now().timestamp_millis() + 1000;
+    fs::write(&journal, json!([ran(4_190_001, later)]).to_string()).unwrap();
+    assert!(kept());
 }
 
 /// Every transcript the history or the log names has to be there and be read to its end; one not

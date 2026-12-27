@@ -23,7 +23,7 @@ use std::{
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
 use vendetta_people::people::handle::write_words;
 use vendetta_people::people::remote::{
-    FLEET, SECTIONS, Sides, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview,
+    FLEET, SECTIONS, Sides, add_named, extend, keys_in, restore_id, sort_history, sort_overview,
     text,
 };
 use vendetta_protocol::project_file::{FileStatus, Listing};
@@ -1115,7 +1115,8 @@ fn unheard(name: &str, error: anyhow::Error) -> anyhow::Error {
 /// worker, which finds one of any age while its transcript is kept, where the
 /// fleet's listings hold only each worker's newest journals of the week. A
 /// worker that cannot be asked fails the call: its conversation is unknown,
-/// never gone. For one that left the fleet the coordinator answers: none.
+/// never gone. For one the owner removed, and for a run that ended, the
+/// coordinator answers: none.
 fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_history", args.clone())?;
     let names: HashMap<String, String> = enrolled().into_iter().collect();
@@ -1141,7 +1142,9 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                 LISTING_TIME,
             )
             .map_err(|error| unheard(&name, error))?;
-            add_recorded(&mut listing, answer["recorded"].clone());
+            for field in ["recorded", "deleted"] {
+                add_named(&mut listing, field, answer[field].clone());
+            }
             if answer["incomplete"] == true {
                 listing["incomplete"] = json!(true);
             }
@@ -1180,7 +1183,7 @@ pub(crate) fn held(control: &mut Control, live: &Live, keys: &[String]) -> Optio
     let args = json!({"conversation_keys": keys});
     let listing = match (worker, link()) {
         (None, _) => control.call_inner("list_history", args),
-        // One that left the fleet has none: the coordinator says so.
+        // One removed from the fleet has none: the coordinator says so.
         (Some(_), Some(link)) => named_history(control, &link, &args),
         (Some(_), None) if vendetta_projects::projects::registry::coordinated() => return None,
         // This worker left it.
@@ -2013,22 +2016,6 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     )
 }
 
-/// Leaves the owner's deletion of `key` at `asked_at_ms`, whose worker is not linked, with the
-/// coordinator; whether it took it.
-pub fn delete_later(key: &str, exited: bool, asked_at_ms: i64) -> bool {
-    let Some(link) = link() else {
-        return false;
-    };
-    let asked = json!({"agent": key, "exited": exited, "asked_at_ms": asked_at_ms});
-    match ask(&link, "fleet_delete_later", asked, CALL_TIME) {
-        Ok(_) => true,
-        Err(error) => {
-            eprintln!("Fleet: a deletion for a worker that is off: {error:#}");
-            false
-        }
-    }
-}
-
 /// Another worker deleted one of its agents at this worker's call: the
 /// fleet's kept listings name it still, and that worker's event saying so
 /// may come after the answer, so they are asked again.
@@ -2218,10 +2205,6 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     // The coordinator's workers changed: their list is asked again.
     if event == Event::Workers {
         super::coordinator::want_workers();
-    }
-    // This worker did what was asked of it while it was off: it may have a chat to copy again.
-    if event == Event::Deletions {
-        vendetta_agents::agents::message_log::changed();
     }
     if passed_on(&event) {
         (hooks.deliver)(&event);

@@ -67,7 +67,7 @@ impl KitLogBook {
     }
 
     /// Takes a `log_result`'s `value`; what changed, as JSON: `{list, chats: [[worker, chat]],
-    /// again_ms?}`.
+    /// again_ms?, undeleted?}`, `undeleted` the `[worker, chat]` that was to be deleted and stays.
     pub fn answered(&mut self, id: &str, value: &str) -> String {
         json(&self.0.answered(id, value))
     }
@@ -87,7 +87,7 @@ impl KitLogBook {
         json(&self.0.rows(worker, chat))
     }
 
-    /// `{read, more, catching_up, as_of?, failed, gone}`, as JSON.
+    /// `{read, more, catching_up, as_of?, failed, gone, jumped}`, as JSON.
     pub fn stand(&self, worker: &str, chat: &str) -> String {
         json(&self.0.stand(worker, chat))
     }
