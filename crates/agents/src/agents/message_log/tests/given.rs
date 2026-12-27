@@ -1064,6 +1064,38 @@ fn a_saved_message_goes_to_no_bridge_that_would_run_it_twice() {
     assert!(runs_once(&Sending::of(Some("two".into())), &older));
 }
 
+/// In a sandbox no log is kept: its host's id is what the agent gets the message under, each time.
+#[test]
+fn a_message_of_a_sandboxs_host_goes_under_its_id_and_never_to_a_bridge_that_would_run_it_twice() {
+    use crate::agents::interactive::{Inspection, runs_once};
+    let instance = Instance::new("log-under");
+    instance.set_var(vendetta_protocol::SANDBOX_ENV, "demo");
+    let _entered = instance.enter();
+    let (agent, start) = agent(true);
+    let id = "0123456789abcdef0123456789abcdef".to_owned();
+    for text in ["words", "/compact"] {
+        let mut sending = Sending::under(id.clone());
+        assert_eq!(sending.went(), Went::No);
+        for _ in 0..2 {
+            let given = sending.give(&agent, &start, text).unwrap();
+            assert_eq!(given.as_ref(), Some(&id));
+        }
+        assert_eq!(sending.went(), Went::Yes);
+        sending.refused();
+        assert_eq!(sending.went(), Went::Refused);
+        assert!(sending.row().is_none());
+    }
+    let mut bridge = json!({"question": null, "images_supported": false});
+    let older: Inspection = serde_json::from_value(bridge.clone()).unwrap();
+    bridge["keeps_ids"] = json!(true);
+    let now: Inspection = serde_json::from_value(bridge).unwrap();
+    assert!(!runs_once(&Sending::under(id.clone()), &older));
+    assert!(runs_once(&Sending::under(id), &now));
+    vendetta_layers_testing::serve();
+    let bridged = vendetta_layers_testing::BRIDGED;
+    assert!(inbox::host_saves(bridged) && !inbox::saves(bridged));
+}
+
 /// An older worker knows no inbox: what the agent then reads it writes as a row of its own.
 #[test]
 fn what_an_older_worker_saw_read_is_the_message_and_what_it_did_not_see_may_have_arrived() {

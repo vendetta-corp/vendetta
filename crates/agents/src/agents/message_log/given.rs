@@ -145,6 +145,8 @@ pub struct Sending {
     /// The message of the inbox it is, and whether that is given once more under the id it has: a
     /// harness that got it then does nothing.
     kept: Option<(inbox::Message, bool)>,
+    /// In a sandbox: the id its host's log gave it, which no log here has.
+    under: Option<String>,
 }
 
 /// What came of a send that is over.
@@ -183,9 +185,16 @@ impl Sending {
         send
     }
 
+    /// A send, in a sandbox, of a message its host has in its log and gives under the id `under`.
+    pub fn under(id: String) -> Self {
+        let mut send = Self::default();
+        send.under = Some(id);
+        send
+    }
+
     /// Whether it may be given again under one id: only a bridge that knows it by that may have it.
     pub(crate) fn comes_again(&self) -> bool {
-        self.kept.is_some()
+        self.kept.is_some() || self.under.is_some()
     }
 
     pub fn went(&self) -> Went {
@@ -207,6 +216,11 @@ impl Sending {
     pub fn give(&mut self, agent: &Agent, start: &str, text: &str) -> Anyhow<Option<String>> {
         if self.kept.is_some() {
             return self.give_kept(agent, start).map(Some);
+        }
+        if let Some(id) = &self.under {
+            self.refused = false;
+            self.given = Some((session_key(agent), id.clone()));
+            return Ok(Some(id.clone()));
         }
         Ok(self.give_noted(agent, start, text))
     }

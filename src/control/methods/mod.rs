@@ -133,6 +133,8 @@ pub(crate) struct Control {
     named_caller: Option<Value>,
     /// How what Vendetta sends in its own name names its session.
     naming: Option<vendetta_harness::native::Naming>,
+    /// In a sandbox, the id its host's log has the message now sent under.
+    given_as: Option<String>,
     /// This connection's handles for sandbox agents and entries.
     sandbox_handles: vendetta_people::people::sandboxes::route::Handles,
     /// How deep in its own calls this control is: only a caller's own call,
@@ -213,6 +215,7 @@ impl Control {
             creating_for: None,
             named_caller: None,
             naming: None,
+            given_as: None,
             sandbox_handles: Default::default(),
             depth: 0,
             local_only: false,

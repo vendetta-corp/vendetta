@@ -116,6 +116,12 @@ pub fn saves(provider: &str) -> bool {
     crate::agents::harness::capabilities(provider).has_mod && !never_opens()
 }
 
+/// Whether, in a sandbox, its host may save them: they are given here under the host's ids.
+pub fn host_saves(provider: &str) -> bool {
+    vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_some()
+        && crate::agents::harness::capabilities(provider).has_mod
+}
+
 /// Whether nothing can be saved here, nor will be soon: messages go as they would without a log.
 pub fn never_opens() -> bool {
     if vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_some() {

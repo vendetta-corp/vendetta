@@ -719,6 +719,9 @@ pub struct Described {
     /// Its worker saves a message sent with a `request` before it gives it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saves_messages: bool,
+    /// A message is given to it under the id its sandbox's host has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_given: bool,
     /// When its conversation was created: the first time its worker saw it,
     /// its transcript's creation where it has one, else its process's start;
     /// the same across restarts and resumes. Absent when unknown.

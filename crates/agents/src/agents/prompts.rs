@@ -325,6 +325,15 @@ impl Prompts {
         id
     }
 
+    /// The prompt tracked as `id` goes by `given`, its host's id of it, in place of the one its last
+    /// try left.
+    pub fn goes_by(&mut self, id: &str, given: &str) {
+        self.prompts.retain(|prompt| prompt.id != given);
+        if let Some(prompt) = self.prompts.iter_mut().find(|prompt| prompt.id == id) {
+            prompt.id = given.to_owned();
+        }
+    }
+
     /// Records who sent a prompt another process submitted, by its text's
     /// hash; its delivery is not followed. Its id.
     pub fn record(
