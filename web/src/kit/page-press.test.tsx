@@ -1,4 +1,4 @@
-// A press the app got instead of the page, as the page's first script clicks it.
+// The page's first script: a press the app got instead of the page, and saved state before it is read.
 import { expect, test, vi } from "vitest";
 import { pageScript } from "./pages";
 
@@ -55,5 +55,46 @@ test("a press handed to the page clicks and focuses what is there, and counts as
   port.postMessage({ method: "press", x: 1, y: 1 });
   await vi.waitFor(() => expect(looked).toHaveBeenCalledTimes(3));
   expect(clicked).toHaveLength(2);
+  port.close();
+});
+
+test("a page is shown once its saved state is read, and saves nothing over it before", async () => {
+  let paint = () => {};
+  vi.stubGlobal(
+    "PerformanceObserver",
+    class {
+      constructor(drawn: (list: unknown, observer: unknown) => void) {
+        paint = () => drawn(undefined, this);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const port = await run();
+  const told: Record<string, unknown>[] = [];
+  port.onmessage = (event) => void told.push(event.data);
+  const { state } = (window as unknown as { vendetta: { state: { load(): Promise<unknown>; save(value: unknown): Promise<unknown> } } }).vendetta;
+  const asked = async (method: string, count: number) => {
+    await vi.waitFor(() => expect(told.filter((m) => m.method === method)).toHaveLength(count));
+    return told.findLast((m) => m.method === method)!.id;
+  };
+
+  const failing = state.load();
+  paint();
+  await expect(state.save({ sets: [2] })).rejects.toThrow("has not loaded yet");
+  const first = await asked("load", 1);
+  expect(told.map((m) => m.method)).not.toContain("shown");
+  port.postMessage({ id: first, ok: false, message: "Offline" });
+  await expect(failing).rejects.toThrow("Offline");
+  // Shown, so it can say so; what was saved is still unknown.
+  await asked("shown", 1);
+  await expect(state.save({ sets: [2] })).rejects.toThrow("has not loaded yet");
+
+  const loading = state.load();
+  port.postMessage({ id: await asked("load", 2), ok: true, value: { sets: [1] } });
+  await expect(loading).resolves.toEqual({ sets: [1] });
+  void state.save({ sets: [1, 2] });
+  await asked("save", 1);
+  expect(told.filter((m) => m.method === "save" || m.method === "shown")).toEqual([{ method: "shown" }, expect.objectContaining({ json: '{"sets":[1,2]}' })]);
   port.close();
 });
