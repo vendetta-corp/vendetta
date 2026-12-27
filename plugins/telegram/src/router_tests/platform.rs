@@ -562,3 +562,26 @@ fn a_stop_cuts_a_photos_download_and_the_next_run_tells_the_owner() {
     );
     assert!(mutations(&harness).is_empty());
 }
+
+/// A dialog its terminal shows, answered by a press on its card here.
+#[test]
+fn a_press_answers_a_dialog_of_the_agents_terminal() {
+    let (_directory, harness, mut router) = fixture("input");
+    harness.lock().telegram = true;
+    harness.lock().dialog = Some(json!({
+        "id": "d".repeat(32), "question": "Allow this command?",
+        "options": [{"label": "Yes"}, {"label": "No"}], "answer": {"kind": "pick"},
+    }));
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let data = button(&harness, "2");
+    click(&harness, 1, destination, &data);
+    router.tick().unwrap();
+    let harness = harness.lock();
+    let calls = harness.calls.iter();
+    let answers: Vec<_> = calls
+        .filter(|(name, _)| name == "answer_agent_dialog")
+        .map(|(_, args)| (&args["dialog_id"], &args["option"]))
+        .collect();
+    assert_eq!(answers, [(&json!("d".repeat(32)), &json!(1))]);
+}
