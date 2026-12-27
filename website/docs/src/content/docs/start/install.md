@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -173,8 +173,8 @@ Vendetta writes, such as the Claude Mod and the extensions, get no backup.
 - **omp** questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Its async jobs keep a finished turn running until they end,
   servers included.
-- **OpenCode** needs version 2.6 or newer. A terminal of OpenCode 1 is listed with "Needs
-  OpenCode 2" and takes no messages.
+- **OpenCode** needs version 2.6 or newer. A terminal of OpenCode 1 takes no
+  messages: it says "Needs OpenCode 2", or shows no state under `opencode attach`.
 - **Antigravity CLI** gets a Vendetta plugin in `~/.gemini/config/plugins/vendetta/`: its
   `hooks.json`, and two links, `skills` and `mcp_config.json`, to the `skills/` and `.mcp.json`
   of the folder of skills and tools you share with this worker's own agents. Its transcripts are

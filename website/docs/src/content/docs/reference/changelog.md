@@ -9,7 +9,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
-- OpenCode 2: each terminal is an agent with its own chat, state, and questions, also on macOS. A message starts a conversation on its start screen, and stopping the agent ends what it runs. It needs OpenCode 2.6 or newer; an OpenCode 1 terminal says so.
+- OpenCode 2: each terminal is an agent with its own chat, state, and questions, also on macOS. A message starts a conversation on its start screen, and stopping the agent ends what it runs. It needs OpenCode 2.6 or newer. `OPENCODE_PERMISSION` in your config no longer works: use `args = ["--auto"]` under `[harnesses.opencode]`.
 - A message sent while an agent is between two steps, or while Claude checks a command, waits and goes by itself instead of failing. The chat says what it waits for. `/stop` waits the same way. If the agent exits meanwhile, the message restores the conversation.
 - After Escape in Claude's terminal, your message from the apps, Telegram, or Discord continues the chat, as if you typed it there. A draft in the terminal's message box stays. Messages from agents and schedules still don't go through until you write.
 - A Claude agent that stays unknown after an update reads its state again by itself. If it can't, it is restarted at rest, in the same conversation. An agent you started by hand is left alone, and its chat says what you can do; so is one whose login was renewed.

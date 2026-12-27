@@ -26,9 +26,15 @@ The owner's rules: change only when asked; add new ones here.
   refused while one shows. `blocker` names only a dialog's header row (`Title …… esc`).
 - A root session's system prompt gets the owner's workflows (`vendetta workflow mine`, at
   most every 30 s); a subagent's gets none.
-- OpenCode 1 loads `vendetta.ts` through its `server` export, which only says it is too old.
+- A session begun on the start screen is created without a model: until the server's plugins are
+  up the terminal shows another in place of one not listed yet. `choose` sets the terminal's once
+  they are.
+- `session.prompt` is never aborted: OpenCode drops a prompt it still prepares. Its `id` makes
+  asking again safe.
+- OpenCode 1 loads `vendetta.ts` through its `server` export, which only says it is too old; under
+  `opencode attach` that runs in the server, and the terminal shows nothing.
 
 ## Validation
 
-`bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/opencode.test.ts`;
+`bun test tests/opencode.test.ts`;
 `cargo test -p vendetta-harness-opencode`; `tests/opencode_terminals.py` on the real program.

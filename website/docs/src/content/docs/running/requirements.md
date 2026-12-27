@@ -73,7 +73,7 @@ Notes by platform and setup:
 - **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex and Antigravity CLI are typed into a terminal, so they need a terminal.
 - **Approvals from the apps:** Claude Code's permission dialogs, its subagents' too, and omp's show as a card with Allow once and Deny; Antigravity CLI's permission prompt shows as a card with its own options, in tmux. Other providers' approvals, and omp's while it has more than one open, are answered at the terminal.
 - **:term[Sandboxes]{id=sandbox}** run Claude Code, omp, Codex, and Antigravity CLI, and have no Master.
-- **OpenCode 1:** its terminals are listed with "Needs OpenCode 2" and take no messages.
+- **OpenCode 1:** its terminals take no messages. They say "Needs OpenCode 2", or show no state under `opencode attach`.
 
 ## Clients
 

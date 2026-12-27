@@ -43,7 +43,6 @@ sandbox = "python3 tests/fixtures/sandbox_build.py"  # the image's binaries, bui
 hud = "cargo build --profile itest --locked -p vendetta-hud"
 release = "cargo build --release --locked"
 debug = "cargo build --locked"
-bun = "bun install --frozen-lockfile --ignore-scripts"
 web = "cd web && bun install --frozen-lockfile"
 website-site = "cd website/site && bun install --frozen-lockfile"
 website-docs = "cd website/docs && bun install --frozen-lockfile"
@@ -233,8 +232,7 @@ paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
 [[test]]
 run = "bun test tests/omp.test.ts tests/opencode.test.ts tests/claude_mod.test.ts"
-paths = ["plugins/harness-claude/integrations/hooks/**", "plugins/harness-omp/integrations/**", "plugins/harness-opencode/integrations/**", ".omp/extensions/**", "scripts/dev-hooks/**", "crates/harness/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "bunfig.toml", "package.json", "bun.lock"]
-before = ["bun"]
+paths = ["plugins/harness-claude/integrations/hooks/**", "plugins/harness-omp/integrations/**", "plugins/harness-opencode/integrations/**", ".omp/extensions/**", "scripts/dev-hooks/**", "crates/harness/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "bunfig.toml"]
 
 [[test]]
 run = "node --test plugins/harness-claude/integrations/tests/*.test.mjs"
