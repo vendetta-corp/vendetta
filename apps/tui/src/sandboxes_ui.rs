@@ -420,7 +420,10 @@ pub(crate) fn plan_deletion(
         .and_then(|value| value["id"].as_str())
         .context("This conversation is no longer in the worker's history")?
         .to_owned();
-    server.request(&vendetta_protocol::rpc::deletions::PlanHistoryDeletion { id })
+    server.request(&vendetta_protocol::rpc::deletions::PlanHistoryDeletion {
+        id,
+        unless_kept: false,
+    })
 }
 
 /// A sandbox agent's visible screen, from the worker's `screen`, for the

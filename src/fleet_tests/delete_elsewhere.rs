@@ -78,16 +78,20 @@ fn long_ago(worker: &Worker, conversation: &str) {
     );
 }
 
+/// Worker `name` with a plugin that does not relay the owner's decisions.
+fn with_plugin(name: &str) -> Worker {
+    let (dir, instance) = crate::world::worker::folders(name);
+    let path = dir.path().to_path_buf();
+    let config = scripted_plugin(&instance, &path);
+    let worker =
+        crate::world::worker::Worker::start_in(instance, &path, Some(dir), &config, None).unwrap();
+    Worker(worker, std::sync::OnceLock::new(), None)
+}
+
 #[test]
 fn an_old_kept_manager_is_deleted_on_another_worker_as_on_this_one() {
     let coordinator = Coordinator::start("");
-    let (dir, instance) = crate::world::worker::folders("a");
-    let path = dir.path().to_path_buf();
-    // A plugin that does not relay the owner's decisions.
-    let config = scripted_plugin(&instance, &path);
-    let a =
-        crate::world::worker::Worker::start_in(instance, &path, Some(dir), &config, None).unwrap();
-    let a = Worker(a, std::sync::OnceLock::new(), None);
+    let a = with_plugin("a");
     let b = Worker::start("b", "");
     a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
@@ -329,4 +333,123 @@ fn a_deletion_is_proved_to_other_workers_by_its_own_receipt_or_the_removal_of_it
         || "B's conversations count as deleted".into(),
         || (asked(&[&first, &second, &stays]).ok()? == [true; 3]).then_some(()),
     );
+}
+
+/// The worker that has a conversation decides by what is kept there now, whatever
+/// the asking one's listing, which may be seconds old, says of it.
+#[test]
+fn a_conversation_kept_just_now_stays_on_another_worker() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (with_plugin("a"), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let (run, conversation) = agent(&b, "plain");
+    end(&b, &run, &conversation);
+    let process = history(&b, &conversation)[0]["process_key"].clone();
+    let on_a = |key: &str| vendetta_protocol::worker_key(&b_id, key).unwrap();
+    wait(
+        || "A lists it, not kept".into(),
+        || {
+            let listed = a.call("list_history", json!({"limit": 2000}));
+            let mut entries = listed["entries"].as_array()?.iter();
+            let known = on_a(&conversation);
+            let entry = entries.find(|entry| entry["conversation_key"] == known.as_str())?;
+            (entry["exited"] == true && entry["kept"] != true).then_some(())
+        },
+    );
+    b.owner(
+        "keep_agents",
+        json!({"agents": [conversation], "kept": true}),
+    );
+    for key in [process.as_str().unwrap(), &conversation] {
+        let args = json!({"agent": on_a(key), "exited": true});
+        let kept = a.0.plugin_call(Some(("delete_agent", args))).unwrap();
+        assert_eq!(kept["rejected"], true, "{kept}");
+        assert!(kept["reason"].as_str().unwrap().contains("kept"), "{kept}");
+        assert_eq!(history(&b, &conversation).len(), 1);
+    }
+    // Asked for its manager, it is refused what a manager is there.
+    let for_manager = json!({"agent": conversation, "for_manager": true});
+    let kept = b.owner("delete_agent", for_manager);
+    assert_eq!(
+        kept["reason"], "The owner keeps this conversation",
+        "{kept}"
+    );
+    b.owner(
+        "keep_agents",
+        json!({"agents": [conversation], "kept": false}),
+    );
+    let declare = |declared: Value| {
+        use vendetta_agents::agents::bindings;
+        let agents = serde_json::from_value(declared).unwrap();
+        b.0.run(|| bindings::update(|store| Ok(store.agents = agents)))
+            .unwrap();
+    };
+    declare(
+        json!([{"folder": "/shop", "id": "plain", "provider": "fixture", "cwd": "/shop",
+        "conversation_key": conversation, "spec": {}}]),
+    );
+    let for_manager = json!({"agent": on_a(&conversation), "for_manager": true});
+    let declared = a.owner("delete_agent", for_manager);
+    assert!(
+        declared["reason"].as_str().unwrap().contains("declares it"),
+        "{declared}"
+    );
+    declare(json!([]));
+    // Neither, the plugin's Delete goes through.
+    let args = json!({"agent": on_a(&conversation), "exited": true});
+    let done = a.0.plugin_call(Some(("delete_agent", args))).unwrap();
+    assert_eq!(done["deleted"], true, "{done}");
+    assert!(history(&b, &conversation).is_empty());
+}
+
+/// What a listing says of a conversation is never the last word: its worker is
+/// told whom the deletion is for.
+#[test]
+fn another_worker_is_told_whom_a_deletion_is_for() {
+    let coordinator = Coordinator::start("");
+    let a = with_plugin("a");
+    a.join(&coordinator, "a");
+    let other = StandIn::join(&coordinator, "other");
+    let process = vendetta_protocol::process_key("boot", "claude", 7, "11");
+    let conversation = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
+    let known = vendetta_protocol::worker_key(&other.id, &conversation).unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let answer: Answer = {
+        let asked = asked.clone();
+        let entry = json!({"id": "h1", "conversation_key": conversation, "process_key": process,
+            "exited": true, "kept": false, "provider": "claude", "session_id": "session"});
+        Arc::new(move |method, params| {
+            Ok(match method {
+                "delete_agent" => {
+                    asked.lock().unwrap().push(params);
+                    json!({"agent": conversation, "deleted": false, "rejected": true})
+                }
+                "list_agents" => json!({"agents": []}),
+                "list_history" => json!({"entries": [entry]}),
+                _ => json!({}),
+            })
+        })
+    };
+    let _linked = other.link(&coordinator, answer);
+    let args = json!({"agent": known, "exited": true});
+    wait(
+        || "A reaches it".into(),
+        || a.try_owner("delete_agent", args.clone()).ok(),
+    );
+    let said = || {
+        let params = asked.lock().unwrap().pop().unwrap();
+        (params["unless_kept"] == true, params["for_manager"] == true)
+    };
+    assert_eq!(said(), (false, false), "the owner's own");
+    a.0.plugin_call(Some(("delete_agent", args))).unwrap();
+    assert_eq!(said(), (true, false), "a plugin's");
+    let (lead, manager) = agent(&a, "lead");
+    a.owner(
+        "assign_agents",
+        json!({"manager": manager, "members": [known]}),
+    );
+    a.0.as_agent(&lead, "delete_agent", json!({"agent": known}))
+        .unwrap();
+    assert_eq!(said(), (false, true), "its manager's");
 }

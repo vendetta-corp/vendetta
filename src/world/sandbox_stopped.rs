@@ -7,6 +7,7 @@
 //! - `delete_history` takes the plan as `plan_history_deletion` gave it,
 //!   and the entry is never listed again;
 //! - `delete_agent` of one still running is in the host's journal of deletions too;
+//! - one kept there stays when a plugin asks of its own accord, the owner deletes it;
 //! - launches a sandbox cannot take are refused with their reason.
 
 use super::sandbox::Host;
@@ -281,6 +282,84 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
         format!("{refused:#}").contains("sandbox_unsupported"),
         "{refused:#}"
     );
+}
+
+/// The sandbox that has a conversation refuses to delete a kept one for a plugin
+/// that does not relay the owner's decisions, by key or by plan; the owner deletes it.
+#[test]
+fn a_conversation_kept_in_a_sandbox_is_deleted_by_the_owner_alone() {
+    let host = Host::start_from(
+        "host",
+        &[NAME],
+        super::worker_agents::scripted_plugin,
+        &[("VENDETTA_TEST_LINK_REFRESH_MS", "200")],
+    );
+    host.create(NAME);
+    let inside = host.inside(NAME);
+    let boot = vendetta_ui_common::process::boot_id();
+    let entries: Vec<Value> = ["one", "two"]
+        .iter()
+        .zip(4_190_000..)
+        .map(|(name, pid)| {
+            json!({"boot": boot, "server": "", "pane": "%9000", "tmux_session": "$90",
+                "provider": "fixture", "pid": pid, "process_start": "100",
+                "session_id": name, "state": "idle", "detail": "Session ended",
+                "activity": "stopped", "updated_ms": chrono::Utc::now().timestamp_millis(),
+                "title": name, "project": NAME, "tab": "", "cwd": "/", "session_file": ""})
+        })
+        .collect();
+    let journals = inside.run(vendetta_agents::agents::history::directory);
+    std::fs::create_dir_all(&journals).unwrap();
+    std::fs::write(
+        journals.join("fixture.json"),
+        serde_json::to_vec(&entries).unwrap(),
+    )
+    .unwrap();
+    let keys = ["one", "two"].map(|name| {
+        let inner = vendetta_protocol::conversation_key("", "fixture", 0, "", name);
+        vendetta_protocol::sandbox_key(NAME, &inner).unwrap()
+    });
+    let owner = host.worker.owner();
+    let listed = |key: &str| entry(&host, &json!(key));
+    wait("the host lists both", || {
+        keys.iter().all(|key| listed(key).is_some())
+    });
+    host.worker
+        .as_agent(&owner, "keep_agents", json!({"agents": keys, "kept": true}))
+        .unwrap();
+
+    let args = json!({"agent": keys[0], "exited": true});
+    let kept = host
+        .worker
+        .plugin_call(Some(("delete_agent", args.clone())));
+    let kept = kept.unwrap();
+    assert_eq!(kept["rejected"], true, "{kept}");
+    assert!(kept["reason"].as_str().unwrap().contains("kept"), "{kept}");
+    let done = host.worker.as_agent(&owner, "delete_agent", args).unwrap();
+    assert_eq!(done["deleted"], true, "{done}");
+    wait("the first is gone", || listed(&keys[0]).is_none());
+
+    let refused = |call: (&str, Value)| {
+        let error = host.worker.plugin_call(Some(call)).unwrap_err();
+        assert!(error.to_string().starts_with("owner_only: "), "{error:#}");
+    };
+    // A handle is its own connection's.
+    let history = host.worker.plugin_call(Some(("list_history", json!({}))));
+    let history = history.unwrap();
+    let mut entries = history["entries"].as_array().unwrap().iter();
+    let second = entries
+        .find(|entry| entry["conversation_key"] == keys[1].as_str())
+        .unwrap();
+    refused(("plan_history_deletion", json!({"id": second["id"]})));
+    let id = json!({"id": keys[1]});
+    let plan = host.worker.as_agent(&owner, "plan_history_deletion", id);
+    let plan = json!({"plan": plan.unwrap()["plan"]});
+    refused(("delete_history", plan.clone()));
+    assert!(listed(&keys[1]).is_some());
+    host.worker
+        .as_agent(&owner, "delete_history", plan)
+        .unwrap();
+    wait("the second is gone", || listed(&keys[1]).is_none());
 }
 
 /// A stopped sandbox, whose harnesses are known once it runs, is judged
