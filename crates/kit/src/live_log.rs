@@ -304,8 +304,7 @@ impl<'a> Composer<'a> {
             }
             let is_card = message.question.is_some()
                 || message.approval.is_some()
-                || message.answered.is_some()
-                || message.secret.is_some();
+                || message.answered.is_some();
             if is_card && (message.call.is_some() || is_open(message)) {
                 let call = message.call.as_deref();
                 let row = call.and_then(|call| self.held.get(call).copied().flatten());

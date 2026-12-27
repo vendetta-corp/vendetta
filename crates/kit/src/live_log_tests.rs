@@ -488,6 +488,10 @@ fn what_has_no_row_at_all_stands_by_its_time_and_own_sends_last() {
     let live = [
         live(json!({"id": "50", "ts": 3000, "format": "plain", "text": "A notice"})),
         live(
+            json!({"id": "52", "ts": 4000, "text": "May it?", "buttons": [[{"text": "Allow", "data": "a"}]],
+            "secret": {"request": "r", "access": "read", "requester": {"name": "Me"}, "expires_ms": 9000, "choices": [], "deny": "d"}}),
+        ),
+        live(
             json!({"id": "local-p", "ts": 10, "from": "owner", "format": "plain", "text": "On its way"}),
         ),
         turn("51", json!(["Working"]), json!(["a/1"]), json!([6000])),
@@ -497,6 +501,7 @@ fn what_has_no_row_at_all_stands_by_its_time_and_own_sends_last() {
         [
             "c.1: One",
             "50: A notice",
+            "52: May it?",
             "c.5: Five",
             "51~0: Working",
             "local-p: On its way"
