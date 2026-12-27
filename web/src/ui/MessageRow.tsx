@@ -206,10 +206,9 @@ function RejectedMark({ message }: { message: Message }) {
   );
 }
 
-/** A send that failed: one Vendetta may already have, here or on another server, asks before it goes again. */
+/** A send that failed: one Vendetta may already have asks before it goes again. */
 function FailedMark({ message }: { message: Message }) {
-  const twice = useApp((s) => s.mayRunTwice(message));
-  const asks = twice || message.error === UNCONFIRMED;
+  const asks = message.error === UNCONFIRMED;
   const [asking, setAsking] = useState(false);
   return (
     <>
@@ -229,9 +228,8 @@ function FailedMark({ message }: { message: Message }) {
   );
 }
 
-/** Asks before a send nothing confirmed goes again, saying whether it may run twice. */
+/** Asks before a send nothing confirmed goes again. */
 function SendAgain({ message, onClose }: { message: Message; onClose: () => void }) {
-  const twice = useApp((s) => s.mayRunTwice(message));
   return (
     // Its clicks stay its own, not the row's or the card's it shows over.
     <span hidden onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
@@ -262,7 +260,7 @@ function SendAgain({ message, onClose }: { message: Message; onClose: () => void
           </>
         }
       >
-        <p className="muted">{twice ? REQUESTS.againTwice : REQUESTS.againOnce}</p>
+        <p className="muted">{REQUESTS.againOnce}</p>
       </Dialog>
     </span>
   );
@@ -790,7 +788,7 @@ export const MessageRow = memo(function MessageRow({
     ...(message.delivery === "failed" && !message.offersSendAgain
       ? [separator, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.delivery === "failed"
-      ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => (store.mayRunTwice(message) ? setAsking(true) : store.resend(message)) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
+      ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]
       : message.offersSendAgain
         ? [separator, { label: "Send again", icon: <RotateCw size={15} />, onSelect: () => store.resend(message) }]
         : []),
