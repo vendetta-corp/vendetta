@@ -467,15 +467,20 @@ fn may_have_run(error: &anyhow::Error) -> bool {
 /// Adds `recorded`, conversations a remote still records, to a history
 /// listing's, which has the list only when it holds one.
 pub fn add_recorded(listing: &mut Value, recorded: Value) {
-    let Value::Array(recorded) = recorded else {
+    add_named(listing, "recorded", recorded);
+}
+
+/// [`add_recorded`], of any `field` of a history listing that names conversations.
+pub fn add_named(listing: &mut Value, field: &str, named: Value) {
+    let Value::Array(named) = named else {
         return;
     };
-    if recorded.is_empty() {
+    if named.is_empty() {
         return;
     }
-    match listing["recorded"].as_array_mut() {
-        Some(all) => all.extend(recorded),
-        None => listing["recorded"] = json!(recorded),
+    match listing[field].as_array_mut() {
+        Some(all) => all.extend(named),
+        None => listing[field] = json!(named),
     }
 }
 

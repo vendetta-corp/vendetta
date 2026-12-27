@@ -53,6 +53,42 @@ fn presses_require_a_currently_offered_choice() {
 }
 
 #[test]
+fn only_a_plans_reject_takes_words() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let mut card = |approval: serde_json::Value, yes: &str, no: &str| {
+        app.send_tracked(
+            &destination,
+            &rendered(json!({"text":"Approval needed","approval":approval,
+                "reply_markup":{"inline_keyboard":[[{"text":"Yes","callback_data":yes},
+                    {"text":"No","callback_data":no}]]}})),
+        )
+        .unwrap()
+    };
+    let plan = json!({"tool":"ExitPlanMode","title":"Plan","code":"# Ship","plan":true});
+    let plan = card(plan, "a:1:approve", "a:1:reject");
+    let bash = card(
+        json!({"tool":"Bash","code":"ls"}),
+        "a:2:allow",
+        "a:2:reject",
+    );
+    let words = |text: &str| Some(serde_json::from_value(json!(text)).unwrap());
+    let press = |id: &str, data: &str, value| -> anyhow::Result<Option<String>> {
+        hub.press(1, topic.clone(), id, data, None, value)?;
+        let update = hub.lock().incoming.pop_front().unwrap();
+        Ok(update.secret_value.map(|words| words.expose().to_owned()))
+    };
+    let sent = press(&plan, "a:1:reject", words("Smaller steps")).unwrap();
+    assert_eq!(sent.as_deref(), Some("Smaller steps"));
+    assert_eq!(press(&plan, "a:1:reject", words(" \n")).unwrap(), None);
+    assert_eq!(press(&plan, "a:1:reject", None).unwrap(), None);
+    assert!(press(&plan, "a:1:reject", words(&"a".repeat(4001))).is_err());
+    assert!(press(&plan, "a:1:approve", words("Fine")).is_err());
+    assert!(press(&bash, "a:2:reject", words("No")).is_err());
+}
+
+#[test]
 fn send_now_is_pressed_only_on_the_owners_waiting_message() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);

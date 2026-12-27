@@ -577,19 +577,18 @@ impl Router {
         self.delete_topic(index, update.sequence)
     }
 
-    /// Ends the topic's agent, for the owner's `/stop` or, not `stop`, before
-    /// its topic is deleted.
+    /// Ends the topic's agent, for the owner's `/stop`, typed in the chat
+    /// `asked`, which hears why not, or, with none, before its topic is deleted.
     pub(super) fn terminate_topic(
         &mut self,
         index: usize,
         sequence: i64,
-        stop: bool,
+        asked: Option<&Destination>,
     ) -> Result<Terminated> {
-        let destination = self.state.topics[index]
-            .destination
-            .clone()
-            .context("Agent topic is unbound")?;
-        let agent = match self.terminable(index, stop) {
+        let stop = asked.is_some();
+        let own = self.state.topics[index].destination.as_ref();
+        let destination = asked.or(own).context("Agent topic is unbound")?.clone();
+        let agent = match self.terminable(index, stop, &destination) {
             Ok(Ok(agent)) => agent,
             // Nothing was signaled, so nothing is uncertain.
             Ok(Err(why)) => {
@@ -665,6 +664,7 @@ impl Router {
         &mut self,
         index: usize,
         stop: bool,
+        destination: &Destination,
     ) -> Result<std::result::Result<Option<Agent>, String>> {
         let topic = &self.state.topics[index];
         ensure!(!topic.deleted, "its chat was deleted");
@@ -688,10 +688,6 @@ impl Router {
             topic.process_key.clone()
         };
         let provider = topic.provider.clone();
-        let destination = topic
-            .destination
-            .clone()
-            .context("Agent topic is unbound")?;
         let agents = self.discover()?;
         let matches: Vec<_> = agents
             .iter()
@@ -783,7 +779,7 @@ impl Router {
                 && self.unread_held.get(&key) == Some(&None)
                 && let Some(dropped) = self.drop_waiting(&key)?
             {
-                self.notice(&destination, &dropped)?;
+                self.notice(destination, &dropped)?;
             }
             if open || agent.question_pending {
                 return Ok(Err(format!(
@@ -819,7 +815,7 @@ impl Router {
     }
 
     pub(super) fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
-        match self.terminate_topic(index, sequence, false)? {
+        match self.terminate_topic(index, sequence, None)? {
             Terminated::Refused => Ok(()),
             Terminated::Exited { .. } => {
                 let done = self.delete_exited(index, sequence);

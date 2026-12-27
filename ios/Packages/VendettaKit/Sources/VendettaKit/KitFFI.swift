@@ -826,6 +826,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func upsert(messages: [KitMessage])  -> KitReport
     
     /**
+     * Whether a send went to another server than `server` (`Message::went_elsewhere`).
+     */
+    func wentElsewhere(clientId: String, server: String?)  -> Bool
+    
+    /**
      * Notes the server a send is written to (`Chat::went_to`).
      */
     func wentTo(clientId: String, server: String?)  -> KitReport
@@ -1404,6 +1409,18 @@ open func upsert(messages: [KitMessage]) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_upsert(self.uniffiClonePointer(),
         FfiConverterSequenceTypeKitMessage.lower(messages),$0
+    )
+})
+}
+    
+    /**
+     * Whether a send went to another server than `server` (`Message::went_elsewhere`).
+     */
+open func wentElsewhere(clientId: String, server: String?) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_went_elsewhere(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterOptionString.lower(server),$0
     )
 })
 }
@@ -5128,6 +5145,11 @@ public struct ApprovalCard {
      */
     public var argsFolded: String?
     /**
+     * The agent's plan, whole, in Markdown: its buttons approve or reject exactly this, and
+     * Reject takes the owner's words (its press's `value`).
+     */
+    public var plan: String?
+    /**
      * Some of the call is not on the card: what it says of that, and what its Allow asks first.
      */
     public var partial: PartialWords?
@@ -5183,6 +5205,10 @@ public struct ApprovalCard {
          * Its first lines, as `code_folded`.
          */argsFolded: String?, 
         /**
+         * The agent's plan, whole, in Markdown: its buttons approve or reject exactly this, and
+         * Reject takes the owner's words (its press's `value`).
+         */plan: String?, 
+        /**
          * Some of the call is not on the card: what it says of that, and what its Allow asks first.
          */partial: PartialWords?, reason: String?, 
         /**
@@ -5209,6 +5235,7 @@ public struct ApprovalCard {
         self.diffFolded = diffFolded
         self.args = args
         self.argsFolded = argsFolded
+        self.plan = plan
         self.partial = partial
         self.reason = reason
         self.agent = agent
@@ -5255,6 +5282,9 @@ extension ApprovalCard: Equatable, Hashable {
         if lhs.argsFolded != rhs.argsFolded {
             return false
         }
+        if lhs.plan != rhs.plan {
+            return false
+        }
         if lhs.partial != rhs.partial {
             return false
         }
@@ -5287,6 +5317,7 @@ extension ApprovalCard: Equatable, Hashable {
         hasher.combine(diffFolded)
         hasher.combine(args)
         hasher.combine(argsFolded)
+        hasher.combine(plan)
         hasher.combine(partial)
         hasher.combine(reason)
         hasher.combine(agent)
@@ -5315,6 +5346,7 @@ public struct FfiConverterTypeApprovalCard: FfiConverterRustBuffer {
                 diffFolded: FfiConverterUInt32.read(from: &buf), 
                 args: FfiConverterOptionString.read(from: &buf), 
                 argsFolded: FfiConverterOptionString.read(from: &buf), 
+                plan: FfiConverterOptionString.read(from: &buf), 
                 partial: FfiConverterOptionTypePartialWords.read(from: &buf), 
                 reason: FfiConverterOptionString.read(from: &buf), 
                 agent: FfiConverterOptionString.read(from: &buf), 
@@ -5335,6 +5367,7 @@ public struct FfiConverterTypeApprovalCard: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.diffFolded, into: &buf)
         FfiConverterOptionString.write(value.args, into: &buf)
         FfiConverterOptionString.write(value.argsFolded, into: &buf)
+        FfiConverterOptionString.write(value.plan, into: &buf)
         FfiConverterOptionTypePartialWords.write(value.partial, into: &buf)
         FfiConverterOptionString.write(value.reason, into: &buf)
         FfiConverterOptionString.write(value.agent, into: &buf)
@@ -32737,6 +32770,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_upsert() != 55923) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_went_elsewhere() != 61079) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_went_to() != 55399) {

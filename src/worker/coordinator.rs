@@ -1367,7 +1367,7 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
     match told {
         Ok(()) => println!("Left the coordinator; this worker works alone."),
         Err(error) => println!(
-            "This worker works alone now, but the coordinator was not told ({error:#}): run `vendetta coordinator remove` there."
+            "This worker works alone now, but the coordinator was not told ({error:#}). Unless it joins again, run `vendetta coordinator remove` there: its chats then go from every app."
         ),
     }
     Ok(())
