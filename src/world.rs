@@ -1142,6 +1142,10 @@ pub(crate) fn agent_main() {
                         writeln!(photos, "{image}").unwrap();
                     }
                 }
+                // With `silent`, it goes with what it took and never answers.
+                if dir.join("silent").exists() {
+                    continue;
+                }
                 response["submitted"] = json!(true);
             }
             _ => {

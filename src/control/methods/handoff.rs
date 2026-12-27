@@ -66,13 +66,24 @@ impl Drop for Ended {
     }
 }
 
-/// Says in the chat of `key` that `what` was not sent and why: whoever asked for
-/// the agent may be gone.
+/// Notes in the chat of `key` what became of `what`: whoever asked for the agent may be gone.
+fn note(key: &str, what: &str, outcome: &str) {
+    eprintln!("A new agent's {what} {outcome}");
+    vendetta_agents::agents::annotations::worker_note(key, &format!("Its {what} {outcome}"));
+}
+
+/// Nothing was sent: the agent exited first.
 fn not_sent(key: &str, what: &str, why: &str) {
-    eprintln!("A new agent's {what} was not sent: {why}");
-    vendetta_agents::agents::annotations::worker_note(
+    note(key, what, &format!("was not sent: {}", unended(why)));
+}
+
+/// Sending it failed: an answer that was cut off says that too, and the agent has it.
+fn may_not_have_arrived(key: &str, what: &str, why: &str) {
+    let why = unended(why);
+    note(
         key,
-        &format!("Its {what} was not sent: {why}"),
+        what,
+        &format!("may not have arrived: {why}. Look at the agent before sending it again."),
     );
 }
 
@@ -690,7 +701,7 @@ impl Control {
                 self.hold_brief(brief, hold);
                 return (key, Handoff::Held);
             }
-            not_sent(&key, "brief", unended(&reason));
+            not_sent(&key, "brief", &reason);
             return (
                 key,
                 Handoff::NotSent(format!("{}; no brief was sent", unended(&reason))),
@@ -699,7 +710,7 @@ impl Control {
         match self.send_brief(&key, project, members, task, &[]) {
             Ok(()) => (key, Handoff::Sent),
             Err(why) => {
-                not_sent(&key, "brief", &why);
+                may_not_have_arrived(&key, "brief", &why);
                 (key, Handoff::NotSent(why))
             }
         }
@@ -758,7 +769,8 @@ impl Control {
                 let mut control = Control::new(terminals);
                 let why = loop {
                     if process_gone(&brief.started).is_ok_and(|(gone, _)| gone) {
-                        break "The manager exited before it took input".to_owned();
+                        let why = "The manager exited before it took input";
+                        return not_sent(&brief.key, "brief", why);
                     }
                     let at = (brief.at.0.as_str(), brief.at.1.as_str());
                     let (key, ready) =
@@ -780,7 +792,7 @@ impl Control {
                         Err(why) => break why,
                     }
                 };
-                not_sent(&brief.key, "brief", &why);
+                may_not_have_arrived(&brief.key, "brief", &why);
             });
         if let Err(error) = spawned {
             eprintln!("A new manager's brief was not held: {error}");
@@ -794,6 +806,11 @@ impl Control {
         let mut control = Control::new(self.terminals.clone()).local_only();
         control.sending_as = Some(self.prompt_origin(None)?);
         control.as_written = self.already_written();
+        control.prompts = self.prompts.clone();
+        // The owner's command that opens a panel ran: it is closed for them, and told as sent.
+        if self.is_owner()? && self.require_owner_decision("send_message").is_ok() {
+            control = control.owner(vendetta_agents::agents::owner::Owner::Always);
+        }
         Ok(control)
     }
 
@@ -820,10 +837,11 @@ impl Control {
             Ok(id) => id,
             Err(reason) => {
                 if process_gone(started).is_ok_and(|(gone, _)| !gone) {
-                    self.hold_first(started, (server, pane), prompt, images, hold);
+                    let at = (server, pane);
+                    self.hold_first(started, key.clone(), at, prompt, images, hold);
                     return (key, Handoff::Held);
                 }
-                not_sent(&key, "first message", unended(&reason));
+                not_sent(&key, "first message", &reason);
                 return (
                     key,
                     Handoff::NotSent(format!(
@@ -841,7 +859,7 @@ impl Control {
         match self.send_first(&id, provider, &first) {
             Ok(_) => (key, Handoff::Sent),
             Err(reason) => {
-                not_sent(&key, "first message", &reason);
+                may_not_have_arrived(&key, "first message", &reason);
                 (key, Handoff::NotSent(reason))
             }
         }
@@ -851,10 +869,11 @@ impl Control {
     /// agent takes input, on a thread of its own, as `create_agent` returns:
     /// held in memory while its process runs, through dialogs the owner
     /// answers in its terminal, never sent twice. One that exits first, or
-    /// refuses it, gets a note saying it was not sent.
+    /// refuses it, gets a note saying so, under the last `conversation` it had.
     fn hold_first(
         mut self,
         started: &str,
+        mut conversation: String,
         pane: (String, String),
         prompt: &str,
         images: Vec<vendetta_media::Image>,
@@ -874,21 +893,22 @@ impl Control {
                         request: None,
                     };
                     let delivered = self.deliver_first(&key, pane, &first, false, Duration::ZERO);
-                    if let Some(conversation) = &delivered.conversation_key {
-                        hold.rekey(conversation);
+                    if let Some(listed) = delivered.conversation_key {
+                        hold.rekey(&listed);
+                        conversation = listed;
                     }
-                    let why = match delivered.outcome {
-                        FirstOutcome::Sent | FirstOutcome::Ready => return,
+                    let why = delivered.reason.as_deref().unwrap_or("It did not take it");
+                    match delivered.outcome {
+                        FirstOutcome::Sent | FirstOutcome::Ready => {}
                         FirstOutcome::Waiting | FirstOutcome::NeedsYou => {
                             thread::sleep(HELD_CHECK);
                             continue;
                         }
-                        FirstOutcome::Refused | FirstOutcome::Gone => delivered
-                            .reason
-                            .unwrap_or_else(|| "it did not take it".into()),
-                    };
-                    let conversation = delivered.conversation_key.unwrap_or(key);
-                    not_sent(&conversation, "first message", &why);
+                        FirstOutcome::Gone => not_sent(&conversation, "first message", why),
+                        FirstOutcome::Refused => {
+                            may_not_have_arrived(&conversation, "first message", why);
+                        }
+                    }
                     return;
                 }
             });

@@ -809,6 +809,18 @@ fn a_plugin_prompts_under_its_label_and_the_origin_ends_with_the_send() {
 }
 
 #[test]
+fn a_first_message_goes_as_the_owners_only_from_the_owner() {
+    use vendetta_agents::agents::owner::Owner;
+    vendetta_layers_testing::serve();
+    let (_dir, control) = plugin_control(false);
+    let mut owner = control.owner(Owner::Always);
+    assert!(owner.sending_first().unwrap().is_owner().unwrap());
+    let (_dir, mut other) = plugin_control(false);
+    other.sending_as = Some(vendetta_agents::agents::prompts::Origin::owner());
+    assert!(!other.sending_first().unwrap().is_owner().unwrap());
+}
+
+#[test]
 fn a_prompt_record_names_its_conversation_hash_and_origin() {
     vendetta_layers_testing::serve();
     let (_dir, control) = plugin_control(true);
