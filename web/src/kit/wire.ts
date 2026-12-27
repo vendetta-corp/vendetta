@@ -824,6 +824,8 @@ export interface MessageReceipt {
 	receipt?: Receipt;
 	/** As the message's own. */
 	cancellable?: boolean;
+	/** What a waiting one waits for, as the message's own. */
+	reason?: string;
 }
 
 /**

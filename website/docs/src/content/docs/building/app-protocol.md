@@ -870,6 +870,9 @@ run again: `agents` `projects`, `options`, `history`, `conversation`, `project_c
 `history`, and `preview`. One refused before it ran (`send_failed`, `error`) is
 not kept, so it may go again under the same ID. One still running when the
 server restarted answers `uncertain`. IDs are kept for a day.
+A text send whose `client_id` is a UUID (32 to 64 letters, digits, `-`, `_`) is also saved under
+it on the computer of an agent that saves its messages: sent again, it is that message for as long
+as its chat is kept.
 
 `sent` means the message is on its way to the agent, not that the agent has
 read it. Until the server has passed it on (`delivered`), it is held in memory

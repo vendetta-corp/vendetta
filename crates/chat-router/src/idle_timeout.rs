@@ -67,7 +67,7 @@ impl HeldPrompt {
 pub(super) struct HeldReceipt {
     conversation_key: String,
     destination: Destination,
-    sequences: Vec<i64>,
+    pub(super) sequences: Vec<i64>,
     recovery_notified: bool,
 }
 
@@ -796,7 +796,8 @@ impl Router {
         if held.updates.is_empty() {
             self.held_prompts.remove(key);
         }
-        self.dropped(key, &dropped)
+        self.dropped(key, &dropped)?;
+        Ok(waiting::dropped_line(dropped.len()))
     }
 
     /// The rest of an album under way for conversation `old`, whose chat is

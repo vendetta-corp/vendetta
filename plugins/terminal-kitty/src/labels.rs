@@ -160,6 +160,7 @@ mod tests {
             session_id: String::new(),
             cwd: Default::default(),
             question_pending: false,
+            saves_messages: false,
             starting: false,
             bridge_stale_ms: None,
             launch_token: None,

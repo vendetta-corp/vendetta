@@ -43,6 +43,10 @@ function nativeApi($) {
       get: () => $.state.get({ plugin: 'vendetta', key: 'held' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'held' }, value, { ifVersion: version }),
     },
+    taken: {
+      get: () => $.state.get({ plugin: 'vendetta', key: 'taken' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'taken' }, value, { ifVersion: version }),
+    },
     rows: {
       get: () => $.state.get({ plugin: 'vendetta', key: 'rows' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'rows' }, value, { ifVersion: version }),

@@ -618,6 +618,29 @@ fn a_chat_is_named_as_soon_as_its_agent_is() {
     assert_eq!(marked(), None);
 }
 
+/// A message to a conversation makes its chat beside the keeper, which then has nothing to change in it.
+#[test]
+fn a_chat_made_for_a_message_is_marked_once_the_keeper_finds_it() {
+    let desk = Desk::new("log-made");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let key = ("fixture".to_owned(), "made".to_owned());
+    let made = inbox::chat_for(&key, 100).unwrap();
+    keeper.log().put_chat(&made).unwrap();
+    let target = Target {
+        path: None,
+        project: String::new(),
+        title: String::new(),
+        updated_ms: 100,
+        live: true,
+        process: None,
+    };
+    assert_eq!(keeper.chat(&key, &target, None).unwrap(), made.id);
+    let mut agents = [json!({"provider": "fixture", "session_id": "made"})];
+    mark(&mut agents);
+    assert_eq!(agents[0]["log_chat"], made.id.as_str());
+}
+
 /// A full disk leaves the transcripts for later, so that deleting still has room; nothing is lost.
 #[test]
 fn a_full_disk_stops_the_reading_and_not_the_deleting() {
