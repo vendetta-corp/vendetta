@@ -488,6 +488,48 @@ fn lease_jobs_come_from_the_manifest_or_a_plugins_own_table() {
 }
 
 #[test]
+fn a_plugin_that_is_down_says_what_it_ended_on_until_it_starts_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("control.sock");
+    let again = directory.path().join("again");
+    // A program a plugin runs may write its file too: only the plugin's own word counts.
+    let config = load(&format!(
+        "[plugins.terminal-tmux]\nsocket = '{}'\n\
+         [plugins.says]\ncommand = ['/bin/sh', '-c', 'printf \"$$\\\\nno such key\" > $VENDETTA_LAST_ERROR; exit 1']\n\
+         [plugins.quiet]\ncommand = ['/bin/sh', '-c', 'exit 3']\n\
+         [plugins.child]\ncommand = ['/bin/sh', '-c', 'printf \"1\\\\nnot mine\" > $VENDETTA_LAST_ERROR; exit 4']\n\
+         [plugins.hangs]\ncommand = ['/bin/sh', '-c', 'test -e {again} && exec sleep 600; exit 5']\n",
+        directory.path().join("tmux.sock").display(),
+        again = again.display(),
+    ))
+    .unwrap();
+    let supervisor = Supervisor::start(
+        &config,
+        &toml::Table::new(),
+        &control,
+        None,
+        &Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let why = |name: &str| supervisor.reasons().remove(name);
+    for (name, reason) in [
+        ("says", "no such key"),
+        ("quiet", "it ended with exit status: 3"),
+        ("child", "it ended with exit status: 4"),
+        ("hangs", "it ended with exit status: 5"),
+    ] {
+        wait_for(name, || why(name).as_deref() == Some(reason));
+    }
+    // Up but not ready, it is down for another reason, which nobody knows.
+    fs::write(&again, "").unwrap();
+    supervisor.restart(&["hangs".to_owned()]);
+    wait_for("it still says why it ended before", || {
+        supervisor.states()["hangs"] == "starting" && why("hangs").is_none()
+    });
+}
+
+#[test]
 fn an_on_demand_plugin_runs_from_an_ask_until_it_goes_unasked() {
     // SAFETY: nextest runs each test in its own process.
     unsafe { std::env::set_var("VENDETTA_TEST_PLUGIN_IDLE_MS", "400") };

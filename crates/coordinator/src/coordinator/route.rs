@@ -24,7 +24,9 @@ use std::{
 };
 use vendetta_people::people::remote::{Wrapping, run_time};
 use vendetta_protocol::reach::{Reach, reach};
-use vendetta_protocol::rpc::coordinator::{FleetCall, WORKER_UNCERTAIN, valid_worker_id};
+use vendetta_protocol::rpc::coordinator::{
+    FleetCall, WORKER_REMOVED, WORKER_UNCERTAIN, valid_worker_id,
+};
 use vendetta_protocol::secrets::{Changed, SECRET_REQUESTS};
 use vendetta_protocol::{
     Event, prompt_lines::Own, prompt_worker, rpc::control::TeamUpdate, worker_identity, worker_key,
@@ -176,7 +178,7 @@ impl Router {
             Some(name) => {
                 format!("worker_unreachable: {name} is not linked to the coordinator now")
             }
-            None => "worker_unreachable: its worker is not one of the coordinator's".into(),
+            None => WORKER_REMOVED.into(),
         })
     }
 
@@ -506,7 +508,22 @@ impl Router {
 /// file only its agents' conversations are keys (a `manager` there is an id in
 /// the file), and one placed on another worker is that worker's already. A
 /// made host (none of the `owners`) runs no project file, so it lists none.
-fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -> Value {
+/// An alert may be another worker's agent's, as an owner's worker says.
+pub(super) fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -> Value {
+    if method == "alerts" && owners {
+        let chats: Vec<Value> = (listing["alerts"].as_array().into_iter().flatten())
+            .map(|alert| alert["conversation_key"].clone())
+            .collect();
+        WRAPPING.wrap_answer(id, method, &mut listing);
+        let alerts = listing["alerts"].as_array_mut().into_iter().flatten();
+        for (alert, chat) in alerts.zip(chats) {
+            let elsewhere = chat.as_str().and_then(worker_identity);
+            if elsewhere.is_some_and(|(worker, _)| worker != id) {
+                alert["conversation_key"] = chat;
+            }
+        }
+        return listing;
+    }
     if method != "project_files" {
         WRAPPING.wrap_answer(id, method, &mut listing);
         return listing;
@@ -657,6 +674,26 @@ mod tests {
         assert!(other[1]["conversation_key"].is_null());
         // A made host runs no project file.
         assert_eq!(wrapped(false, "project_files"), json!({"files": []}));
+    }
+
+    #[test]
+    fn an_alert_names_the_agent_of_another_worker_it_belongs_to() {
+        let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
+        let own = worker_key("00112233aabbccdd", &inner).unwrap();
+        let elsewhere = worker_key("ffeeddccbbaa9988", &inner).unwrap();
+        let chats = |owners| {
+            let of = |key: &str| json!({"id": 1, "conversation_key": key});
+            let alerts = json!({"alerts": [of(&inner), of(&elsewhere), of(&own), {"id": 2}]});
+            let listed = listed("00112233aabbccdd", owners, "alerts", alerts);
+            [0, 1, 2, 3].map(|at| listed["alerts"][at]["conversation_key"].clone())
+        };
+        let none = Value::Null;
+        assert_eq!(
+            chats(true),
+            [json!(own), json!(elsewhere), none.clone(), none.clone()]
+        );
+        // A made host names its own agents alone.
+        assert_eq!(chats(false), [json!(own), none.clone(), none.clone(), none]);
     }
 
     /// The coordinator's proxies and plugins start with the first worker that

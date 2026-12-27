@@ -304,6 +304,12 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         object.remove("local");
     }
     empty(&arguments)?;
+    // Asked before it looks: one that became whole meanwhile is asked for again.
+    let partial = crate::control::server::listing_partial();
+    let listing = |agents: Vec<Value>| match partial {
+        true => json!({"agents": agents, "partial": true}),
+        false => json!({"agents": agents}),
+    };
     let (_, panes) = control.snapshot()?;
     let master = control.master_project();
     let moved = vendetta_agents::agents::master_start::moved(control.terminals.socket())
@@ -362,7 +368,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
                 obj.insert("id".into(), Value::String(id));
             }
         }
-        return Ok(json!({"agents": values}));
+        return Ok(listing(values));
     }
     let pid_info = control.recent_pid_info();
     let mut agents = Vec::new();
@@ -409,7 +415,8 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
             agents.push(described);
         }
     }
-    for found in std::mem::take(&mut control.unplaced).iter() {
+    let unplaced = std::mem::take(&mut control.unplaced);
+    for found in unplaced.iter() {
         let identity = Control::identity_with(None, &found.agent, pid_info.as_deref());
         if identity.start.is_empty() {
             continue;
@@ -423,6 +430,10 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     }
     mark_master(&mut agents, master, moved);
     place_in_teams(&mut agents);
+    let process_keys = agents
+        .iter()
+        .filter_map(|agent| agent["process_key"].as_str());
+    history::sight(process_keys, &panes, &unplaced);
     mark_created(&mut agents, live_created);
     let working: std::collections::HashSet<String> = agents
         .iter()
@@ -441,6 +452,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     vendetta_agents::agents::relay::observe_quiet(&mut agents, now_ms);
     vendetta_agents::agents::idle_members::observe(&mut agents, now_ms);
     vendetta_agents::agents::annotations::mark(&mut agents);
+    vendetta_agents::agents::message_log::mark(&mut agents);
     if scan_id != 0
         && pub_gen == crate::control::server::published()
         && state_gen == state_generation()
@@ -461,7 +473,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
             agents.clone(),
         ));
     }
-    Ok(json!({"agents":agents}))
+    Ok(listing(agents))
 }
 
 fn read_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -1231,6 +1243,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 checkout: located.checkout,
                 branch: located.branch,
                 exited: entry.exited,
+                observed: history::observed(&entry),
                 starting: !entry.exited
                     && discovery::starting(entry.updated_ms, &entry.process_start),
                 resumed: control.resumed.contains(&id),
@@ -1256,6 +1269,8 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 created_ms: None,
                 declared: None,
                 annotations: Default::default(),
+                closed: false,
+                log_chat: None,
                 picture: None,
                 sandbox: None,
                 worker: None,
@@ -1296,8 +1311,10 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         );
         vendetta_agents::agents::auto_delete::mark(&mut entries, master);
         vendetta_agents::agents::bindings::mark(&mut entries);
+        vendetta_agents::agents::stopping::mark_closed(&mut entries);
         vendetta_agents::agents::early_keys::mark(&mut entries);
         vendetta_agents::agents::annotations::mark(&mut entries);
+        vendetta_agents::agents::message_log::mark(&mut entries);
         let mut listing = json!({ "entries": entries });
         vendetta_people::people::remote::sort_history(&mut listing);
         if let Some(sorted) = listing["entries"].as_array()
@@ -1371,6 +1388,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             checkout: located.checkout,
             branch: located.branch,
             exited: entry.exited,
+            observed: history::observed(&entry),
             starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
             resumed: control.resumed.contains(&id),
             // The title is a name the owner gave the conversation.
@@ -1396,6 +1414,8 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             created_ms: None,
             declared: None,
             annotations: Default::default(),
+            closed: false,
+            log_chat: None,
             picture: None,
             sandbox: None,
             worker: None,
@@ -1433,8 +1453,10 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     vendetta_agents::agents::auto_delete::mark(&mut entries, master);
     vendetta_agents::agents::bindings::mark(&mut entries);
+    vendetta_agents::agents::stopping::mark_closed(&mut entries);
     vendetta_agents::agents::early_keys::mark(&mut entries);
     vendetta_agents::agents::annotations::mark(&mut entries);
+    vendetta_agents::agents::message_log::mark(&mut entries);
     let mut listing = json!({ "entries": entries });
     // This worker's own, not among the entries.
     let left_out: Vec<&str> = keys

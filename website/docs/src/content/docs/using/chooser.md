@@ -206,6 +206,14 @@ In the list:
 | Ctrl+t | Connect to the coordinator or another computer |
 | n | New agent in the selected project |
 
+**A** puts **All chats** in the list's place: every chat with an agent, of any age, also one whose
+agent is gone or left with `/clear`. Connected to the coordinator these are the chats of all your
+computers, connected to one computer its own. `/` searches them by title, project or computer; a
+number or Enter opens one to read, new messages come in while it is open, and Enter in it goes to
+the live chat while there is one. While a computer can't be reached, its chats say as of when they
+are shown. Ctrl+r tries again what couldn't be read; Esc, or A again, goes back. Nothing of them is
+kept once the chooser closes.
+
 In the message box:
 
 | Key | Action |
@@ -476,6 +484,7 @@ so is 1–9.
 | `chatActions` | The chat's actions | Alt+. |
 | `openPane` | The chat's terminal pane | Ctrl+o |
 | `connect` | Connect to the coordinator or another computer | Ctrl+t |
+| `allChats` | All chats, to read; again, back | A |
 | `stop` | Stop the agent; again, force stop | Ctrl+x |
 | `queue` | The chat's queue | Q |
 | `reply` | Reply to the selected message | y |

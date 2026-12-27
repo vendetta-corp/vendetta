@@ -96,6 +96,7 @@ impl Router {
             self.state.update = None;
             self.save()?;
         }
+        self.settle_owed()?;
         self.recover_spoken()?;
         self.recover_held_inputs()?;
         if let Ok(agents) = &discovery
@@ -180,8 +181,11 @@ impl Router {
                     destination: update.destination.clone(),
                 });
             }
-            if owned_update && !self.was_left(update) {
-                delivery_event(DeliveryEvent::Received, update, None);
+            if owned_update {
+                if !self.was_left(update) {
+                    delivery_event(DeliveryEvent::Received, update, None);
+                }
+                self.owe(update);
             }
             // Album identity/deferred receipts and the consumed offset must
             // enter the same checkpoint; a crash must not expose partial siblings.
@@ -371,7 +375,8 @@ impl Router {
         // snapshot and durable authority write. A topic cannot appear in that
         // gap, nor can an exiting agent's topic be archived as an ordinary
         // exit. Routers share the lock; the deletion takes it alone.
-        let _creation_lock = if self.bindings_due(agents) {
+        let missed = self.find_missed();
+        let _creation_lock = if self.bindings_due(agents) || self.opens_missed() {
             let directory = self
                 .store
                 .path
@@ -432,6 +437,7 @@ impl Router {
         if !agents.is_empty() {
             self.next_agent = (self.next_agent + TOPICS_PER_TICK) % agents.len();
         }
+        self.open_missed(missed)?;
         self.regroup_chats(agents)?;
         self.arrange_places(agents)?;
         self.offer_initial_sessions(agents)?;

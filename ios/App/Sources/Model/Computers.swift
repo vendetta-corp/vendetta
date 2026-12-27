@@ -46,6 +46,7 @@ struct ComputerStores {
 
     func erase() {
         persistence.clear()
+        LogStore(beside: persistence).clear()
         blobs.clear()
         drafts.clearAll()
         if let suite { defaults.removePersistentDomain(forName: suite) }
@@ -178,6 +179,8 @@ final class Computers {
 
     /// Unpaired: nothing of any computer stays.
     func forget() {
+        // Before the files go: a save still under way would write them again.
+        models.values.forEach { $0.log.clear() }
         for id in defaults.stringArray(forKey: Self.usedKey) ?? [] {
             stores(Computer(id: id, name: "")).erase()
             models[id] = nil

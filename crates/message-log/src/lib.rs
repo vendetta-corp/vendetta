@@ -16,12 +16,18 @@ mod reader;
 #[cfg(test)]
 mod reader_tests;
 #[cfg(test)]
+mod session_tests;
+mod sessions;
+mod sums;
+#[cfg(test)]
 mod tests;
 mod types;
 mod write;
 
 pub use copy::{Copied, Stands, Want};
 pub use disk::{Fill, Room, Watch};
+pub use sessions::{NewPiece, PIECE, Piece, SessionCopy, hash, pack};
+pub use sums::{Sum, Sums};
 pub use types::*;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
@@ -108,6 +114,12 @@ impl Log {
             FORMAT => {}
             other => return Err(Error::Newer(other)),
         }
+        // A message is asked for by its id alone, and those on their way across all chats.
+        making.execute_batch(
+            "CREATE INDEX IF NOT EXISTS row_request ON row (request) WHERE request IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS row_unsettled ON row (id)
+                 WHERE state IN ('waiting', 'given');",
+        )?;
         let epoch = making.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
         making.commit()?;
         fs::File::open(folder)?.sync_all()?;

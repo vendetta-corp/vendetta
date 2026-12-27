@@ -204,6 +204,7 @@ pub(super) fn subject(event: &Value) -> Option<String> {
         "group" => ("group", &event["group"]["id"]),
         "queue" => ("queue", &event["topic"]),
         "agent_progress" => ("agent_progress", &event["topic"]),
+        "chat_line" => ("chat_line", &event["topic"]),
         "read" => ("read", &event["topic"]),
         "tasks" => return Some("tasks".into()),
         "project_files" => return Some("project_files".into()),
@@ -217,6 +218,20 @@ pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
+/// Where a snapshot of a chat's `messages` begins: its newest, and in the root chat back to the
+/// oldest card that still waits for the owner, with nothing left out between.
+fn snapshot_from(messages: &VecDeque<wire::Message>) -> usize {
+    let newest = messages.len().saturating_sub(SNAPSHOT_MESSAGES);
+    let open = messages.iter().take(newest).position(undecided);
+    open.unwrap_or(newest)
+}
+
+/// Whether it is a root chat's card that still waits for the owner.
+fn undecided(message: &wire::Message) -> bool {
+    let card = message.secret.as_ref().filter(|_| message.topic.is_none());
+    card.is_some_and(|card| card.decision.is_none())
+}
+
 /// The owner's message as one that waits for its agent, while it does.
 fn waiting_receipt(message: &wire::Message) -> Option<wire::MessageReceipt> {
     let waits = message.from == Sender::Owner && message.receipt == Some(wire::Receipt::Waiting);
@@ -225,6 +240,7 @@ fn waiting_receipt(message: &wire::Message) -> Option<wire::MessageReceipt> {
         id: message.id.clone(),
         receipt: message.receipt,
         cancellable: message.cancellable,
+        reason: message.reason.clone(),
     })
 }
 
@@ -357,7 +373,7 @@ impl State {
     ) -> wire::Snapshot {
         let (messages, joined) = self.snapshot_messages(known);
         wire::Snapshot {
-            lines: Vec::new(),
+            lines: self.chat_lines(),
             epoch: self.epoch.clone(),
             seq: self.seq,
             device: device.to_owned(),
@@ -411,6 +427,8 @@ impl State {
             #[serde(skip_serializing_if = "Vec::is_empty")]
             progress: Vec<wire::AgentProgress>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
+            lines: Vec<wire::ChatLine>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
             older: Vec<String>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             joined: Vec<String>,
@@ -443,6 +461,7 @@ impl State {
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
+            lines: self.chat_lines(),
             older: self.snapshot_older(),
             joined,
             waiting: self.snapshot_waiting(),
@@ -454,13 +473,14 @@ impl State {
         serde_json::to_string(&frame).expect("wire types serialize")
     }
 
-    /// The messages a snapshot carries, without the transcript history the device holds, and
-    /// the chats that go on before them where nothing between is missing on the device.
+    /// The messages a snapshot carries, without the transcript history the device holds but with
+    /// every card that waits, since a device ends one it lacks, and the chats that go on before
+    /// them where nothing between is missing on the device.
     fn snapshot_messages(&self, known: &Known) -> (Vec<Cow<'_, wire::Message>>, Vec<String>) {
         let mut sent = Vec::new();
         let mut joined = Vec::new();
         for (topic, messages) in &self.messages {
-            let skipped = messages.len().saturating_sub(SNAPSHOT_MESSAGES);
+            let skipped = snapshot_from(messages);
             let all = messages.iter();
             let messages = messages.iter().skip(skipped);
             // None of the live ones is an entry that shows beside them.
@@ -483,7 +503,7 @@ impl State {
             if joined_here && goes_on {
                 joined.push(topic.clone().unwrap_or_default());
             }
-            let lacking = messages.filter(|message| !overlap.holds(message));
+            let lacking = messages.filter(|message| undecided(message) || !overlap.holds(message));
             sent.extend(lacking.map(|message| {
                 let new = !overlap.any() && apart(message);
                 let trusted = overlap.joined || overlap.exact;
@@ -546,7 +566,7 @@ impl State {
             .messages
             .iter()
             .filter(|(topic, messages)| {
-                (messages.len() > SNAPSHOT_MESSAGES
+                (snapshot_from(messages) > 0
                     || topic.as_deref().is_some_and(|topic| self.goes_on(topic)))
                     && topic.as_ref().is_none_or(|topic| {
                         self.persisted
@@ -649,6 +669,38 @@ impl State {
             .find(|message| message.id == id)
     }
 
+    /// The send that was message `lost` went again, as message `id`.
+    pub(super) fn note_again(&mut self, lost: String, id: &str) {
+        for last in self.went_again.values_mut().filter(|last| **last == lost) {
+            *last = id.to_owned();
+        }
+        self.went_again.insert(lost, id.to_owned());
+    }
+
+    /// The ID here of the message a reply names as `id`: as sent when it is held, else that of
+    /// its last try, or of the one that stands for transcript entry `entry`, which other servers
+    /// numbered otherwise.
+    pub(crate) fn reply_target(
+        &self,
+        topic: &Option<String>,
+        id: String,
+        entry: Option<&str>,
+    ) -> String {
+        if self.message(topic, &id).is_some() {
+            return id;
+        }
+        if let Some(last) = self.went_again.get(&id) {
+            return last.clone();
+        }
+        let mut messages = self.messages.get(topic).into_iter().flatten();
+        // The first of several is the reply's own words; a notice sent with it comes after.
+        entry
+            .and_then(|entry| {
+                messages.find(|m| m.id == entry || m.copy_of.as_deref() == Some(entry))
+            })
+            .map_or(id, |message| message.id.clone())
+    }
+
     pub(super) fn message_mut(
         &mut self,
         topic: &Option<String>,
@@ -686,8 +738,9 @@ impl State {
         }
         let mut gone = Vec::new();
         while messages.len() > MAX_TOPIC_MESSAGES {
-            // One that still waits is followed on by its ID.
-            let oldest = messages.pop_front();
+            // An open card stays; a message that still waits is followed on by its ID.
+            let at = messages.iter().position(|message| !undecided(message));
+            let oldest = messages.remove(at.unwrap_or(0));
             self.followed
                 .extend(oldest.as_ref().and_then(waiting_receipt));
             gone.extend(oldest);
@@ -716,9 +769,11 @@ impl State {
         }
         crate::app_wire::derive(&mut message);
         self.link_refs(&mut message);
+        self.name_log(&mut message);
         self.push_quiet(message.clone());
         self.stand_for(&message.topic, &message.id);
         self.emit(json!({"type": "message", "message": message}));
+        self.said_in_list(&message);
     }
 
     /// Marks the chat's newest message as where the owner interrupted the
@@ -756,9 +811,11 @@ impl State {
     ) {
         // Revisions follow the clock, so they keep growing across restarts.
         let rev = self.next_id();
+        let log_chat = self.log_chat_of(topic);
         let Some(message) = self.message_mut(topic, id) else {
             return;
         };
+        super::live_log::name_log(message, log_chat);
         crate::app_wire::derive(message);
         message.rev = rev;
         let mut message = message.clone();
@@ -772,6 +829,7 @@ impl State {
             Some(delta) => self.emit(wire::frame("progress", &delta)),
             None => self.emit(json!({"type": "edit", "message": message})),
         }
+        self.said_in_list(&message);
     }
 
     /// The current copy of messages a `progress` event in `events` changed,

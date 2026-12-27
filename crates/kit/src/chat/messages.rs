@@ -55,6 +55,18 @@ pub struct Asking {
     pub whole: bool,
 }
 
+/// The message `id` names among those `find` knows, as a chat shows it (`Chat::shown`).
+pub fn named<'a>(id: &str, find: impl Fn(&str) -> Option<&'a Message>) -> Option<Message> {
+    if let Some(message) = find(id) {
+        return Some(message.clone());
+    }
+    let (held, index) = id.rsplit_once('~')?;
+    let index: usize = index.parse().ok()?;
+    let message = find(held)?;
+    let count = message.responses.as_ref().map_or(0, Vec::len);
+    (index < count).then(|| message.displayed().swap_remove(index))
+}
+
 impl Chat {
     // MARK: Messages
 
@@ -66,6 +78,7 @@ impl Chat {
             .find(|m| m.id == id)
     }
 
+    /// A chat's messages as they came, whatever it is drawn from.
     pub fn list(&self, k: &str) -> &[Message] {
         self.state.messages.get(k).map_or(&[], Vec::as_slice)
     }
@@ -77,6 +90,30 @@ impl Chat {
             .values()
             .flatten()
             .find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
+    }
+
+    /// The owner's send in a chat set aside (`unclaimed`), which no chat shows.
+    pub fn find_aside(&self, client_id: &str) -> Option<&Message> {
+        let mut aside = self.state.unclaimed.values().flatten();
+        aside.find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
+    }
+
+    /// [`Self::find_local`], or [`Self::find_aside`].
+    pub fn find_send(&self, client_id: &str) -> Option<&Message> {
+        self.find_local(client_id)
+            .or_else(|| self.find_aside(client_id))
+    }
+
+    /// The transcript entry message `id` of a chat stands for, which every server names alike: a
+    /// reply names it too (`reply_entry`), as a live message's ID is its own server's. Only for an
+    /// agent's final reply: a notice sent with it has the same entry.
+    pub fn reply_entry(&self, topic: Option<&str>, id: &str) -> Option<&str> {
+        let message = self.find(topic, id)?;
+        if message.history || message.from != Sender::Agent || message.anchor.is_none() {
+            return None;
+        }
+        let entry = message.copy_of.as_deref();
+        entry.or_else(|| message.copies.ids().next())
     }
 
     /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each
@@ -130,6 +167,10 @@ impl Chat {
     /// When a chat was last active, as every screen says it: by its messages (`last_active`),
     /// else when it was made.
     pub fn activity(&self, topic: &Topic) -> i64 {
+        if let Some(line) = self.line(Some(&topic.id)) {
+            let live = self.newest_live(&topic.id, topic.state);
+            return live.map_or(line.active_ms, |live| live.ts.max(line.active_ms));
+        }
         last_active(self.list(&topic.id)).unwrap_or(topic.created_ms)
     }
 
@@ -200,6 +241,13 @@ impl Chat {
     /// `state`, from its newest message outside a folded routine run (its
     /// newest at all when it holds only those); none while it has none.
     pub fn row_preview(&self, topic: Option<&str>, state: AgentState) -> Option<String> {
+        if let (Some(line), Some(id)) = (self.line(topic), topic) {
+            let live = self
+                .newest_live(id, state)
+                .map(|live| live.row_preview(state));
+            let live = live.filter(|said| !said.is_empty());
+            return live.or_else(|| line.preview.clone());
+        }
         let list = self.list(&key(topic));
         latest(list).or(list.last()).map(|m| m.row_preview(state))
     }
@@ -240,14 +288,10 @@ impl Chat {
     /// A message as the chat shows it: a held one, or by `id~index` one of
     /// a running turn's responses (`Message::displayed`).
     pub fn shown(&self, topic: Option<&str>, id: &str) -> Option<Message> {
-        if let Some(message) = self.find(topic, id) {
-            return Some(message.clone());
-        }
-        let (held, index) = id.rsplit_once('~')?;
-        let index: usize = index.parse().ok()?;
-        let message = self.find(topic, held)?;
-        let count = message.responses.as_ref().map_or(0, Vec::len);
-        (index < count).then(|| message.displayed().swap_remove(index))
+        let drawn = self.drawn(&key(topic)).iter().find(|m| m.id == id);
+        drawn
+            .cloned()
+            .or_else(|| named(id, |id| self.find(topic, id)))
     }
 
     /// The prose a shown message reads aloud; with `tool_calls` hidden, a
@@ -637,6 +681,12 @@ impl Chat {
     pub fn mark_all_read(&mut self, topic: Option<&str>) -> Option<u64> {
         let upto = self.unread_upto(topic)?;
         self.mark_read(topic, upto);
+        // The server says how many are left; none, as far as this device knows.
+        if self.line(topic).is_some()
+            && let Some(line) = topic.and_then(|topic| self.state.lines.get_mut(topic))
+        {
+            line.unread = 0;
+        }
         Some(upto)
     }
 
@@ -645,6 +695,9 @@ impl Chat {
     }
 
     pub fn unread(&self, topic: Option<&str>) -> usize {
+        if let Some(line) = self.line(topic) {
+            return line.unread as usize;
+        }
         let muted = self.is_muted(topic);
         let read = self.read_marker(topic);
         let mut count = 0;

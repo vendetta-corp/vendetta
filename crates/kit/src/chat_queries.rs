@@ -72,7 +72,8 @@ impl Chat {
     /// The chats with an agent message newer than what was read, as Mark as
     /// Read would mark them: of `among`, or every held chat.
     pub fn markable(&self, among: Option<&[&str]>) -> Vec<String> {
-        let marks = |id: &str| self.unread_upto(Some(id)).is_some();
+        let logged = |id: &str| self.line(Some(id)).is_some_and(|line| line.unread > 0);
+        let marks = |id: &str| logged(id) || self.unread_upto(Some(id)).is_some();
         match among {
             Some(ids) => ids
                 .iter()

@@ -826,6 +826,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func upsert(messages: [KitMessage])  -> KitReport
     
     /**
+     * The root chat's messages, by id, whose card a computer raised itself and waits for the owner.
+     */
+    func waitingCards()  -> [String]
+    
+    /**
      * Whether a send went to another server than `server` (`Message::went_elsewhere`).
      */
     func wentElsewhere(clientId: String, server: String?)  -> Bool
@@ -1409,6 +1414,16 @@ open func upsert(messages: [KitMessage]) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_upsert(self.uniffiClonePointer(),
         FfiConverterSequenceTypeKitMessage.lower(messages),$0
+    )
+})
+}
+    
+    /**
+     * The root chat's messages, by id, whose card a computer raised itself and waits for the owner.
+     */
+open func waitingCards() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_waiting_cards(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -2939,14 +2954,20 @@ public protocol KitLogBookProtocol: AnyObject, Sendable {
     func deleteChat(worker: String, chat: String) 
     
     /**
-     * A request was refused or lost.
+     * What a chat draws, over all its rows here: `options.rows` and `running` say nothing.
      */
-    func failed(id: String)  -> KitLogChanged
+    func draw(worker: String, chat: String, options: KitRowsOptions)  -> KitLogDrawn
     
     /**
-     * Every kept chat, the last active first, as JSON.
+     * A request was refused or lost: `why`, none where the connection ended.
      */
-    func kept()  -> String
+    func failed(id: String, why: String?)  -> KitLogChanged
+    
+    /**
+     * The chats `query` finds, all for an empty one, and what is said of them: a
+     * `log_says::List` as JSON.
+     */
+    func list(query: String, online: Bool)  -> String
     
     /**
      * The top of a chat's rows was reached.
@@ -2960,12 +2981,18 @@ public protocol KitLogBookProtocol: AnyObject, Sendable {
      */
     func refresh() 
     
-    /**
-     * A chat's rows in order, as JSON wire `LogRow`s.
-     */
-    func rows(worker: String, chat: String)  -> String
-    
     func saved()  -> String
+    
+    /**
+     * What a chat says beside its messages, as JSON (`log_says::Says`); `empty`: it draws none.
+     * `moment`: its `as_of`, as the app writes a time.
+     */
+    func says(worker: String, chat: String, online: Bool, empty: Bool, moment: String)  -> String
+    
+    /**
+     * When a chat's oldest and newest rows here were said; none without any.
+     */
+    func span(worker: String, chat: String)  -> KitLogSpan?
     
     func stand(worker: String, chat: String)  -> KitLogStand
     
@@ -3098,22 +3125,39 @@ open func deleteChat(worker: String, chat: String)  {try! rustCall() {
 }
     
     /**
-     * A request was refused or lost.
+     * What a chat draws, over all its rows here: `options.rows` and `running` say nothing.
      */
-open func failed(id: String) -> KitLogChanged  {
-    return try!  FfiConverterTypeKitLogChanged_lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_method_kitlogbook_failed(self.uniffiClonePointer(),
-        FfiConverterString.lower(id),$0
+open func draw(worker: String, chat: String, options: KitRowsOptions) -> KitLogDrawn  {
+    return try!  FfiConverterTypeKitLogDrawn_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitlogbook_draw(self.uniffiClonePointer(),
+        FfiConverterString.lower(worker),
+        FfiConverterString.lower(chat),
+        FfiConverterTypeKitRowsOptions_lower(options),$0
     )
 })
 }
     
     /**
-     * Every kept chat, the last active first, as JSON.
+     * A request was refused or lost: `why`, none where the connection ended.
      */
-open func kept() -> String  {
+open func failed(id: String, why: String?) -> KitLogChanged  {
+    return try!  FfiConverterTypeKitLogChanged_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitlogbook_failed(self.uniffiClonePointer(),
+        FfiConverterString.lower(id),
+        FfiConverterOptionString.lower(why),$0
+    )
+})
+}
+    
+    /**
+     * The chats `query` finds, all for an empty one, and what is said of them: a
+     * `log_says::List` as JSON.
+     */
+open func list(query: String, online: Bool) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_method_kitlogbook_kept(self.uniffiClonePointer(),$0
+    uniffi_vendetta_kit_fn_method_kitlogbook_list(self.uniffiClonePointer(),
+        FfiConverterString.lower(query),
+        FfiConverterBool.lower(online),$0
     )
 })
 }
@@ -3146,21 +3190,37 @@ open func refresh()  {try! rustCall() {
 }
 }
     
-    /**
-     * A chat's rows in order, as JSON wire `LogRow`s.
-     */
-open func rows(worker: String, chat: String) -> String  {
+open func saved() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_method_kitlogbook_rows(self.uniffiClonePointer(),
-        FfiConverterString.lower(worker),
-        FfiConverterString.lower(chat),$0
+    uniffi_vendetta_kit_fn_method_kitlogbook_saved(self.uniffiClonePointer(),$0
     )
 })
 }
     
-open func saved() -> String  {
+    /**
+     * What a chat says beside its messages, as JSON (`log_says::Says`); `empty`: it draws none.
+     * `moment`: its `as_of`, as the app writes a time.
+     */
+open func says(worker: String, chat: String, online: Bool, empty: Bool, moment: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_method_kitlogbook_saved(self.uniffiClonePointer(),$0
+    uniffi_vendetta_kit_fn_method_kitlogbook_says(self.uniffiClonePointer(),
+        FfiConverterString.lower(worker),
+        FfiConverterString.lower(chat),
+        FfiConverterBool.lower(online),
+        FfiConverterBool.lower(empty),
+        FfiConverterString.lower(moment),$0
+    )
+})
+}
+    
+    /**
+     * When a chat's oldest and newest rows here were said; none without any.
+     */
+open func span(worker: String, chat: String) -> KitLogSpan?  {
+    return try!  FfiConverterOptionTypeKitLogSpan.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitlogbook_span(self.uniffiClonePointer(),
+        FfiConverterString.lower(worker),
+        FfiConverterString.lower(chat),$0
     )
 })
 }
@@ -10473,25 +10533,41 @@ public func FfiConverterTypeKitLogAsk_lower(_ value: KitLogAsk) -> RustBuffer {
 
 
 /**
- * What an answer changed: the list of chats, and the rows or standing of these.
+ * What an answer changed: the list of chats and the unreadable computers, and the rows or standing of these.
  */
 public struct KitLogChanged {
     public var list: Bool
     public var chats: [KitLogName]
     /**
+     * Deleted, held here or not: their files the app keeps go too (`log_blobs_of`).
+     */
+    public var gone: [KitLogName]
+    /**
      * Something was refused: call `again` after so long.
      */
     public var againMs: UInt32?
+    /**
+     * What the reader is told in passing.
+     */
+    public var say: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(list: Bool, chats: [KitLogName], 
         /**
+         * Deleted, held here or not: their files the app keeps go too (`log_blobs_of`).
+         */gone: [KitLogName], 
+        /**
          * Something was refused: call `again` after so long.
-         */againMs: UInt32?) {
+         */againMs: UInt32?, 
+        /**
+         * What the reader is told in passing.
+         */say: String?) {
         self.list = list
         self.chats = chats
+        self.gone = gone
         self.againMs = againMs
+        self.say = say
     }
 }
 
@@ -10508,7 +10584,13 @@ extension KitLogChanged: Equatable, Hashable {
         if lhs.chats != rhs.chats {
             return false
         }
+        if lhs.gone != rhs.gone {
+            return false
+        }
         if lhs.againMs != rhs.againMs {
+            return false
+        }
+        if lhs.say != rhs.say {
             return false
         }
         return true
@@ -10517,7 +10599,9 @@ extension KitLogChanged: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(list)
         hasher.combine(chats)
+        hasher.combine(gone)
         hasher.combine(againMs)
+        hasher.combine(say)
     }
 }
 
@@ -10532,14 +10616,18 @@ public struct FfiConverterTypeKitLogChanged: FfiConverterRustBuffer {
             try KitLogChanged(
                 list: FfiConverterBool.read(from: &buf), 
                 chats: FfiConverterSequenceTypeKitLogName.read(from: &buf), 
-                againMs: FfiConverterOptionUInt32.read(from: &buf)
+                gone: FfiConverterSequenceTypeKitLogName.read(from: &buf), 
+                againMs: FfiConverterOptionUInt32.read(from: &buf), 
+                say: FfiConverterOptionString.read(from: &buf)
         )
     }
 
     public static func write(_ value: KitLogChanged, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.list, into: &buf)
         FfiConverterSequenceTypeKitLogName.write(value.chats, into: &buf)
+        FfiConverterSequenceTypeKitLogName.write(value.gone, into: &buf)
         FfiConverterOptionUInt32.write(value.againMs, into: &buf)
+        FfiConverterOptionString.write(value.say, into: &buf)
     }
 }
 
@@ -10556,6 +10644,160 @@ public func FfiConverterTypeKitLogChanged_lift(_ buf: RustBuffer) throws -> KitL
 #endif
 public func FfiConverterTypeKitLogChanged_lower(_ value: KitLogChanged) -> RustBuffer {
     return FfiConverterTypeKitLogChanged.lower(value)
+}
+
+
+/**
+ * What a chat draws of all its rows here, and the lines between those.
+ */
+public struct KitLogDrawn {
+    public var rows: KitChatRows
+    public var lines: [LogLine]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(rows: KitChatRows, lines: [LogLine]) {
+        self.rows = rows
+        self.lines = lines
+    }
+}
+
+#if compiler(>=6)
+extension KitLogDrawn: Sendable {}
+#endif
+
+
+extension KitLogDrawn: Equatable, Hashable {
+    public static func ==(lhs: KitLogDrawn, rhs: KitLogDrawn) -> Bool {
+        if lhs.rows != rhs.rows {
+            return false
+        }
+        if lhs.lines != rhs.lines {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(rows)
+        hasher.combine(lines)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitLogDrawn: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitLogDrawn {
+        return
+            try KitLogDrawn(
+                rows: FfiConverterTypeKitChatRows.read(from: &buf), 
+                lines: FfiConverterSequenceTypeLogLine.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitLogDrawn, into buf: inout [UInt8]) {
+        FfiConverterTypeKitChatRows.write(value.rows, into: &buf)
+        FfiConverterSequenceTypeLogLine.write(value.lines, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLogDrawn_lift(_ buf: RustBuffer) throws -> KitLogDrawn {
+    return try FfiConverterTypeKitLogDrawn.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLogDrawn_lower(_ value: KitLogDrawn) -> RustBuffer {
+    return FfiConverterTypeKitLogDrawn.lower(value)
+}
+
+
+/**
+ * The computer, hash and type of a stored file.
+ */
+public struct KitLogFile {
+    public var worker: String
+    public var hash: String
+    public var mime: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(worker: String, hash: String, mime: String) {
+        self.worker = worker
+        self.hash = hash
+        self.mime = mime
+    }
+}
+
+#if compiler(>=6)
+extension KitLogFile: Sendable {}
+#endif
+
+
+extension KitLogFile: Equatable, Hashable {
+    public static func ==(lhs: KitLogFile, rhs: KitLogFile) -> Bool {
+        if lhs.worker != rhs.worker {
+            return false
+        }
+        if lhs.hash != rhs.hash {
+            return false
+        }
+        if lhs.mime != rhs.mime {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(worker)
+        hasher.combine(hash)
+        hasher.combine(mime)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitLogFile: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitLogFile {
+        return
+            try KitLogFile(
+                worker: FfiConverterString.read(from: &buf), 
+                hash: FfiConverterString.read(from: &buf), 
+                mime: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitLogFile, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.worker, into: &buf)
+        FfiConverterString.write(value.hash, into: &buf)
+        FfiConverterString.write(value.mime, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLogFile_lift(_ buf: RustBuffer) throws -> KitLogFile {
+    return try FfiConverterTypeKitLogFile.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLogFile_lower(_ value: KitLogFile) -> RustBuffer {
+    return FfiConverterTypeKitLogFile.lower(value)
 }
 
 
@@ -10633,6 +10875,79 @@ public func FfiConverterTypeKitLogName_lower(_ value: KitLogName) -> RustBuffer 
 
 
 /**
+ * When a chat's oldest and newest rows here were said.
+ */
+public struct KitLogSpan {
+    public var oldest: Int64
+    public var newest: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(oldest: Int64, newest: Int64) {
+        self.oldest = oldest
+        self.newest = newest
+    }
+}
+
+#if compiler(>=6)
+extension KitLogSpan: Sendable {}
+#endif
+
+
+extension KitLogSpan: Equatable, Hashable {
+    public static func ==(lhs: KitLogSpan, rhs: KitLogSpan) -> Bool {
+        if lhs.oldest != rhs.oldest {
+            return false
+        }
+        if lhs.newest != rhs.newest {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(oldest)
+        hasher.combine(newest)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitLogSpan: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitLogSpan {
+        return
+            try KitLogSpan(
+                oldest: FfiConverterInt64.read(from: &buf), 
+                newest: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitLogSpan, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.oldest, into: &buf)
+        FfiConverterInt64.write(value.newest, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLogSpan_lift(_ buf: RustBuffer) throws -> KitLogSpan {
+    return try FfiConverterTypeKitLogSpan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLogSpan_lower(_ value: KitLogSpan) -> RustBuffer {
+    return FfiConverterTypeKitLogSpan.lower(value)
+}
+
+
+/**
  * How a chat stands (`log::Stand`).
  */
 public struct KitLogStand {
@@ -10642,11 +10957,11 @@ public struct KitLogStand {
     public var asOf: Int64?
     public var failed: Bool
     public var gone: Bool
-    public var jumped: Bool
+    public var jumped: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(read: Bool, more: Bool, catchingUp: Bool, asOf: Int64?, failed: Bool, gone: Bool, jumped: Bool) {
+    public init(read: Bool, more: Bool, catchingUp: Bool, asOf: Int64?, failed: Bool, gone: Bool, jumped: UInt32) {
         self.read = read
         self.more = more
         self.catchingUp = catchingUp
@@ -10714,7 +11029,7 @@ public struct FfiConverterTypeKitLogStand: FfiConverterRustBuffer {
                 asOf: FfiConverterOptionInt64.read(from: &buf), 
                 failed: FfiConverterBool.read(from: &buf), 
                 gone: FfiConverterBool.read(from: &buf), 
-                jumped: FfiConverterBool.read(from: &buf)
+                jumped: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -10725,7 +11040,7 @@ public struct FfiConverterTypeKitLogStand: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.asOf, into: &buf)
         FfiConverterBool.write(value.failed, into: &buf)
         FfiConverterBool.write(value.gone, into: &buf)
-        FfiConverterBool.write(value.jumped, into: &buf)
+        FfiConverterUInt32.write(value.jumped, into: &buf)
     }
 }
 
@@ -19232,6 +19547,115 @@ public func FfiConverterTypeKitWorker_lower(_ value: KitWorker) -> RustBuffer {
 
 
 /**
+ * A line between a chat's rows.
+ */
+public struct LogLine {
+    /**
+     * The first of its rows, as a message's ID names one.
+     */
+    public var id: String
+    /**
+     * The drawn row it stands under; none above the first.
+     */
+    public var after: String?
+    public var kind: LogLineKind
+    public var lead: String
+    public var what: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The first of its rows, as a message's ID names one.
+         */id: String, 
+        /**
+         * The drawn row it stands under; none above the first.
+         */after: String?, kind: LogLineKind, lead: String, what: String) {
+        self.id = id
+        self.after = after
+        self.kind = kind
+        self.lead = lead
+        self.what = what
+    }
+}
+
+#if compiler(>=6)
+extension LogLine: Sendable {}
+#endif
+
+
+extension LogLine: Equatable, Hashable {
+    public static func ==(lhs: LogLine, rhs: LogLine) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.after != rhs.after {
+            return false
+        }
+        if lhs.kind != rhs.kind {
+            return false
+        }
+        if lhs.lead != rhs.lead {
+            return false
+        }
+        if lhs.what != rhs.what {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(after)
+        hasher.combine(kind)
+        hasher.combine(lead)
+        hasher.combine(what)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLogLine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LogLine {
+        return
+            try LogLine(
+                id: FfiConverterString.read(from: &buf), 
+                after: FfiConverterOptionString.read(from: &buf), 
+                kind: FfiConverterTypeLogLineKind.read(from: &buf), 
+                lead: FfiConverterString.read(from: &buf), 
+                what: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LogLine, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.after, into: &buf)
+        FfiConverterTypeLogLineKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.lead, into: &buf)
+        FfiConverterString.write(value.what, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLogLine_lift(_ buf: RustBuffer) throws -> LogLine {
+    return try FfiConverterTypeLogLine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLogLine_lower(_ value: LogLine) -> RustBuffer {
+    return FfiConverterTypeLogLine.lower(value)
+}
+
+
+/**
  * One shown message's row.
  */
 public struct MessageLook {
@@ -20864,8 +21288,12 @@ public func FfiConverterTypeRunKind_lower(_ value: RunKind) -> RustBuffer {
  */
 public struct SecretCardWords {
     /**
+     * What `agent` is, before it: "Agent", or nothing for a computer's own card.
+     */
+    public var lead: String
+    /**
      * The agent's title quoted as its own words, so one titled "You"
-     * never reads as the owner.
+     * never reads as the owner; the computers that raised the card themselves.
      */
     public var agent: String
     /**
@@ -20924,8 +21352,11 @@ public struct SecretCardWords {
     // declare one manually.
     public init(
         /**
+         * What `agent` is, before it: "Agent", or nothing for a computer's own card.
+         */lead: String, 
+        /**
          * The agent's title quoted as its own words, so one titled "You"
-         * never reads as the owner.
+         * never reads as the owner; the computers that raised the card themselves.
          */agent: String, 
         /**
          * Between who asks and what.
@@ -20961,6 +21392,7 @@ public struct SecretCardWords {
         /**
          * How it ended, as the folded line says; none while open.
          */outcome: String?) {
+        self.lead = lead
         self.agent = agent
         self.verb = verb
         self.what = what
@@ -20989,6 +21421,9 @@ extension SecretCardWords: Sendable {}
 
 extension SecretCardWords: Equatable, Hashable {
     public static func ==(lhs: SecretCardWords, rhs: SecretCardWords) -> Bool {
+        if lhs.lead != rhs.lead {
+            return false
+        }
         if lhs.agent != rhs.agent {
             return false
         }
@@ -21047,6 +21482,7 @@ extension SecretCardWords: Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
+        hasher.combine(lead)
         hasher.combine(agent)
         hasher.combine(verb)
         hasher.combine(what)
@@ -21077,6 +21513,7 @@ public struct FfiConverterTypeSecretCardWords: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SecretCardWords {
         return
             try SecretCardWords(
+                lead: FfiConverterString.read(from: &buf), 
                 agent: FfiConverterString.read(from: &buf), 
                 verb: FfiConverterString.read(from: &buf), 
                 what: FfiConverterString.read(from: &buf), 
@@ -21099,6 +21536,7 @@ public struct FfiConverterTypeSecretCardWords: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: SecretCardWords, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.lead, into: &buf)
         FfiConverterString.write(value.agent, into: &buf)
         FfiConverterString.write(value.verb, into: &buf)
         FfiConverterString.write(value.what, into: &buf)
@@ -23994,6 +24432,90 @@ extension LevelTurnEvent: Equatable, Hashable {}
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum LogLineKind {
+    
+    case tools
+    case question
+    case approval
+    case note
+}
+
+
+#if compiler(>=6)
+extension LogLineKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLogLineKind: FfiConverterRustBuffer {
+    typealias SwiftType = LogLineKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LogLineKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .tools
+        
+        case 2: return .question
+        
+        case 3: return .approval
+        
+        case 4: return .note
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LogLineKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .tools:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .question:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .approval:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .note:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLogLineKind_lift(_ buf: RustBuffer) throws -> LogLineKind {
+    return try FfiConverterTypeLogLineKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLogLineKind_lower(_ value: LogLineKind) -> RustBuffer {
+    return FfiConverterTypeLogLineKind.lower(value)
+}
+
+
+extension LogLineKind: Equatable, Hashable {}
+
+
+
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
  * Where a push leads.
  */
@@ -26328,6 +26850,54 @@ fileprivate struct FfiConverterOptionTypeKitHint: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitHint.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitLogFile: FfiConverterRustBuffer {
+    typealias SwiftType = KitLogFile?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitLogFile.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitLogFile.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitLogSpan: FfiConverterRustBuffer {
+    typealias SwiftType = KitLogSpan?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitLogSpan.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitLogSpan.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -29074,6 +29644,31 @@ fileprivate struct FfiConverterSequenceTypeKitWorker: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeLogLine: FfiConverterRustBuffer {
+    typealias SwiftType = [LogLine]
+
+    public static func write(_ value: [LogLine], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeLogLine.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LogLine] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [LogLine]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeLogLine.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMessageLook: FfiConverterRustBuffer {
     typealias SwiftType = [MessageLook]
 
@@ -30355,6 +30950,27 @@ public func listView(list: KitChatList, chats: [KitViewChat], options: KitViewOp
 })
 }
 /**
+ * What the attachment IDs of a chat's files start with: a deleted one's go by it.
+ */
+public func logBlobsOf(worker: String, chat: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_log_blobs_of(
+        FfiConverterString.lower(worker),
+        FfiConverterString.lower(chat),$0
+    )
+})
+}
+/**
+ * The stored file an attachment ID names; none for any other's.
+ */
+public func logFileOf(blob: String) -> KitLogFile?  {
+    return try!  FfiConverterOptionTypeKitLogFile.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_log_file_of(
+        FfiConverterString.lower(blob),$0
+    )
+})
+}
+/**
  * A manager's colour index, from its chat id, apart from its project's colour.
  */
 public func managerColor(chat: String, project: UInt32?) -> UInt32  {
@@ -31521,10 +32137,10 @@ public func secretQuoted(text: String) -> String  {
     )
 })
 }
-public func secretTimeLeft(expiresMs: Int64, nowMs: Int64) -> String  {
+public func secretTimeLeft(expiresMs: Int64?, nowMs: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_secret_time_left(
-        FfiConverterInt64.lower(expiresMs),
+        FfiConverterOptionInt64.lower(expiresMs),
         FfiConverterInt64.lower(nowMs),$0
     )
 })
@@ -32828,6 +33444,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_list_view() != 30660) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_log_blobs_of() != 24982) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_log_file_of() != 33221) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_manager_color() != 63902) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -33173,7 +33795,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_secret_quoted() != 2158) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_secret_time_left() != 7140) {
+    if (uniffi_vendetta_kit_checksum_func_secret_time_left() != 6230) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_sharing_accessibility() != 37079) {
@@ -33620,6 +34242,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_upsert() != 55923) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_waiting_cards() != 52943) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_went_elsewhere() != 61079) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -33806,10 +34431,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitlogbook_delete_chat() != 42177) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_kitlogbook_failed() != 59121) {
+    if (uniffi_vendetta_kit_checksum_method_kitlogbook_draw() != 39345) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_kitlogbook_kept() != 7775) {
+    if (uniffi_vendetta_kit_checksum_method_kitlogbook_failed() != 56713) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitlogbook_list() != 32271) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitlogbook_older() != 26461) {
@@ -33821,10 +34449,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitlogbook_refresh() != 47474) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_kitlogbook_rows() != 4461) {
+    if (uniffi_vendetta_kit_checksum_method_kitlogbook_saved() != 16295) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_kitlogbook_saved() != 16295) {
+    if (uniffi_vendetta_kit_checksum_method_kitlogbook_says() != 36850) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitlogbook_span() != 57444) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitlogbook_stand() != 26037) {

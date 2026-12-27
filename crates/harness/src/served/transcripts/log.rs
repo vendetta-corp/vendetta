@@ -11,6 +11,7 @@ use std::{
 
 use super::super::Kit;
 use super::history::{history_prompt, history_response, history_thinking};
+use super::progress::agent_text;
 use super::scan::attach_images;
 use super::{MAX_LINE_BYTES, stamp};
 use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted, SaidSince};
@@ -22,7 +23,7 @@ const PART_BYTES: u64 = 1024 * 1024;
 const MARK_BYTES: u64 = 4096;
 /// Raised when this reader takes in a form it passed over before: what was read by an earlier one
 /// is then read again. Part of each mark.
-const READER: u64 = 2;
+const READER: u64 = 3;
 /// The most of a tool call's input that is kept.
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 
@@ -159,7 +160,7 @@ pub(crate) fn said_since(provider: &Kit, since: &SaidSince) -> Result<bool> {
     Ok(false)
 }
 
-fn stamp_ms(value: &Value) -> Option<i64> {
+pub(super) fn stamp_ms(value: &Value) -> Option<i64> {
     let stamp = chrono::DateTime::parse_from_rfc3339(stamp(value)?).ok()?;
     Some(stamp.timestamp_millis())
 }
@@ -190,6 +191,32 @@ fn skip_line(reader: &mut impl BufRead) -> Result<Option<u64>> {
     }
 }
 
+/// What a record is called in the log: by its own id, else by its place.
+pub(super) fn record_source(provider: &Kit, value: &Value, context: &ParseContext<'_>) -> String {
+    provider
+        .record_id(value)
+        .filter(|id| !id.is_empty())
+        .map_or_else(
+            || provider.fallback_id(context.line_start, context.line_hash),
+            str::to_owned,
+        )
+}
+
+/// The part of its record the agent's words are, as [`said`] orders them: after its thinking, a
+/// part each, and what was said to it meanwhile.
+pub(super) fn words_part(provider: &Kit, value: &Value) -> u32 {
+    let before = history_thinking(provider, value).len() + provider.steered_prompts(value).len();
+    before as u32
+}
+
+/// The part of its record the prompt `text` is, that history shows of it: after the forms before it.
+pub(super) fn prompt_part(provider: &Kit, value: &Value, text: &str) -> u32 {
+    let forms = provider.other_forms(value).into_iter();
+    let is = |form: OtherForm| matches!(form, OtherForm::Prompt { text: said, .. } if said == text);
+    let before = forms.map(is).position(|is| is).unwrap_or(0);
+    words_part(provider, value) + before as u32
+}
+
 /// Names what a record said by the record's own id, tool calls by theirs, so that reading it again
 /// names it the same.
 fn add(
@@ -202,13 +229,7 @@ fn add(
     if said.is_empty() {
         return;
     }
-    let source = provider
-        .record_id(value)
-        .filter(|id| !id.is_empty())
-        .map_or_else(
-            || provider.fallback_id(context.line_start, context.line_hash),
-            str::to_owned,
-        );
+    let source = record_source(provider, value, context);
     let ts_ms = stamp_ms(value).unwrap_or(0);
     for (part, (id, said)) in (0..).zip(said) {
         let (source, part) = match id {
@@ -247,7 +268,7 @@ fn said(
     if !others.is_empty() {
         said.extend(others.into_iter().map(|other| match other {
             OtherForm::Command(text) => LogSaid::Prompt {
-                text,
+                text: provider.command_typed(value).unwrap_or(text),
                 images: Vec::new(),
                 command: true,
                 unshown: true,
@@ -277,7 +298,9 @@ fn said(
     } else if let Some(input) = provider.hidden_input(value) {
         said.push(match input {
             HiddenInput::Owner | HiddenInput::Command => LogSaid::Prompt {
-                text: typed(provider, value),
+                text: provider
+                    .command_typed(value)
+                    .unwrap_or_else(|| typed(provider, value)),
                 images: Vec::new(),
                 command: true,
                 unshown: true,
@@ -346,6 +369,7 @@ fn said(
                 call: id.to_owned(),
                 failed: failed.contains(&id),
                 answer: provider.answer(value, id),
+                decided: provider.decided(value, id),
             },
         ));
     }
@@ -354,12 +378,16 @@ fn said(
         .into_iter()
         .zip(provider.full_calls(value))
     {
+        let input = provider.call_input(input);
+        let line = crate::tool_line(name, &input);
         said.push((
             id,
             LogSaid::Call {
                 name: name.to_owned(),
                 asks: provider.asks(name),
-                input: kept_input(&provider.call_input(input)),
+                asked: provider.asked(name, &input),
+                input: kept_input(&input),
+                line: agent_text(&line).into_owned(),
             },
         ));
     }

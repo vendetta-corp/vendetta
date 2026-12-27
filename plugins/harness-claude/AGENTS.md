@@ -1,13 +1,13 @@
 # Claude
 
-Rules for the Claude Mod (`integrations/`), its helper (`src/bridge.rs`) and installer
+The Claude Mod (`integrations/`), its helper (`src/bridge.rs`) and installer
 (`src/install.rs`), and the worker's side of native bridges (`agents::native`,
 `crates/harness/src/native.rs`). Native records live in `records_directory`
 (tmpfs); a failed write logs once to `native-failures.log` and the helper stays up. The worker
 re-reads only woken records.
 `integrations/master` is the Master's launcher (no MCP servers).
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 ## Mod and helper
 
@@ -84,6 +84,8 @@ The owner's rules: change them only when asked; add new ones here.
   before they start.
 - Each prompt is reported read once it joins or enters input, dropped when refused; never sent
   again. `withdraw` only while held, through the same versioned write a join races with.
+- The Mod keeps the ids it took (`taken`): one that comes again is told how it stands, never run.
+  It says so (`keeps_ids`): a saved message goes to no Mod that doesn't, and waits for its reload.
 - Reject remote `/new` and `/clear` before input or durable reset intent; never forward them
   as model text. Keep observing local `/clear`.
 - A built-in that opens a panel never runs from Vendetta: an info-only one run bare is
@@ -102,7 +104,7 @@ plan or other dialog, or close a panel.
   its picks; an answer it cannot take settles `invalid`, the question open. Cancelling needs a
   confirmed abort and tool settlement.
 - Every open permission dialog, a subagent's too, is told as one of `approvals` and answered by
-  its id (`answer_agent_approval`, supervised plugins and the chooser): the call ends refused, or
+  its id (`answer_agent_approval`, the owner's apps and the chooser): the call ends refused, or
   unrun, its identical repeat approved once in the same loop, where Claude would ask, within
   2 minutes of its next whole response (an hour in all), in that turn or its continuation
   (`approvals.js`). A second one moves the record (`approval_ms`), so it is read and alerts.

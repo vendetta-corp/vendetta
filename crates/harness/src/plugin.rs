@@ -644,6 +644,11 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// The slash command a record is of, as it was typed; none where the record says it so itself.
+    fn command_typed(&self, _value: &Value) -> Option<String> {
+        None
+    }
+
     /// Input the agent works on by itself, even past its reply: a stop hook's block, another
     /// agent's message, a continuation. Not context for a prompt, nor a
     /// [follow-up](HiddenInput::FollowUp), which always is such input.
@@ -814,6 +819,13 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// The files and folders a conversation needs to go on elsewhere, besides its `transcript`, and
+    /// the folder their names are told from.
+    fn session_files(&self, transcript: &Path, _id: &str) -> (PathBuf, Vec<PathBuf>) {
+        let folder = transcript.parent().unwrap_or(transcript);
+        (folder.to_owned(), Vec::new())
+    }
+
     /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes
     /// only when all its later records are: one that may not be is not.
     fn quiet(&self, _value: &Value) -> bool {
@@ -827,6 +839,16 @@ pub trait Plugin: Send + Sync {
 
     /// What its tool `name` asks the owner, when it does nothing else.
     fn asks(&self, _name: &str) -> Option<crate::wire::Asks> {
+        None
+    }
+
+    /// What such a call asks, in Markdown, as the owner reads it.
+    fn asked(&self, _name: &str, _input: &Value) -> Option<String> {
+        None
+    }
+
+    /// How the permission of call `id` was decided, in the record of its result.
+    fn decided(&self, _value: &Value, _id: &str) -> Option<crate::wire::Decided> {
         None
     }
 

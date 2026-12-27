@@ -486,7 +486,13 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         if receipt != "missing" {
             second.push(b'\n');
         }
-        let server = fixture.serve_bytes(vec![first, second]);
+        let mut responses = vec![first, second];
+        if receipt == "missing" {
+            // Its next helper asks nothing any more.
+            responses.push(serde_json::to_vec(&fixture.response(None, None)).unwrap());
+            responses[2].push(b'\n');
+        }
+        let server = fixture.serve_bytes(responses);
         let error = fixture
             .client
             .answer(NONCE, &[selection()], false)
@@ -934,4 +940,115 @@ fn a_message_its_harness_blocked_or_rejected_never_went() {
     assert!(never_went(&rejection("refused")));
     assert!(never_went(&TerminalOnly("panel".into()).into()));
     assert!(!never_went(&anyhow::anyhow!("outcome is unknown")));
+}
+
+#[test]
+fn whatever_fails_before_a_byte_is_written_is_refused_and_read_as_no_answer() {
+    vendetta_layers_testing::serve();
+    let choice = || Operation::Choice {
+        model: Some("opus"),
+        effort: None,
+    };
+    let mut fixture = Fixture::new();
+    fixture.client.identity.process_start = "0".into();
+    assert!(rejected(&fixture.client.send(choice()).err().unwrap()));
+    let fixture = Fixture::new();
+    let Fixture {
+        client,
+        listener,
+        _directory,
+    } = fixture;
+    // A bridge that stopped leaves its socket, and one that reloads has none.
+    drop(listener);
+    assert!(rejected(&client.send(choice()).err().unwrap()));
+    // Asking what stands there learns nothing from that.
+    assert!(!rejected(&client.exchange(choice()).err().unwrap()));
+    fs::remove_file(client.socket_path()).unwrap();
+    assert!(rejected(&client.send(choice()).err().unwrap()));
+    assert!(client.exchange(choice()).unwrap().is_none());
+}
+
+#[test]
+fn a_bridge_that_goes_without_an_answer_leaves_the_outcome_unknown() {
+    vendetta_layers_testing::serve();
+    let fixture = Fixture::new();
+    let server = fixture.serve_bytes(vec![Vec::new()]);
+    let error = fixture
+        .client
+        .send(Operation::Choice {
+            model: Some("opus"),
+            effort: None,
+        })
+        .err()
+        .unwrap();
+    assert!(!rejected(&error), "{error:#}");
+    server.join().unwrap();
+}
+
+#[test]
+fn what_a_replaced_helper_left_unanswered_is_asked_again() {
+    vendetta_layers_testing::serve();
+    let fixture = Fixture::new();
+    let line = |response: Value| {
+        let mut bytes = serde_json::to_vec(&response).unwrap();
+        bytes.push(b'\n');
+        bytes
+    };
+    let asked = || line(fixture.response(Some(question()), None));
+    // A reading, cut off in the middle of its answer.
+    let mut half = asked();
+    half.truncate(20);
+    let server = fixture.serve_bytes(vec![half, asked()]);
+    assert!(
+        fixture
+            .client
+            .inspect()
+            .unwrap()
+            .unwrap()
+            .question
+            .is_some()
+    );
+    assert_eq!(server.join().unwrap().len(), 2);
+    // An answer whose question the next helper still asks goes once more...
+    let id = question().id;
+    let answer = || fixture.client.answer(&id, &[selection()], false);
+    let taken = line(fixture.response(None, Some(true)));
+    let server = fixture.serve_bytes(vec![asked(), Vec::new(), asked(), taken]);
+    answer().unwrap();
+    let requests = server.join().unwrap();
+    assert_eq!(requests[1], requests[3]);
+    // ...and one whose question it does not ask is not repeated, its outcome not known.
+    let none = line(fixture.response(None, None));
+    let server = fixture.serve_bytes(vec![asked(), Vec::new(), none]);
+    let error = answer().unwrap_err();
+    assert!(error.is::<CutOff>() && !rejected(&error), "{error:#}");
+    server.join().unwrap();
+    fixture.no_dispatch();
+}
+
+/// Its helper went before it answered, or an earlier worker asked: the Mod says what it took back.
+#[test]
+fn a_prompt_was_withdrawn_when_its_mod_says_so_whatever_the_answer() {
+    vendetta_layers_testing::serve();
+    for (state, id, withdrawn) in [
+        ("cancelled", NONCE, true),
+        ("read", NONCE, false),
+        ("cancelled", OTHER_NONCE, false),
+    ] {
+        let fixture = Fixture::new();
+        let mut refused = fixture.response(None, None);
+        refused["ok"] = json!(false);
+        refused["error"] = json!("unavailable");
+        refused["rejected"] = json!(true);
+        let mut told = fixture.response(None, None);
+        told["deliveries"] = json!([{"id": id, "state": state}]);
+        let server = fixture.serve(vec![refused, told]);
+        let done = fixture.client.withdraw(NONCE);
+        assert_eq!(done.is_ok(), withdrawn, "{state} {id}");
+        assert!(done.err().is_none_or(|error| rejected(&error)));
+        // Asked to once.
+        let ops: Vec<Value> = server.join().unwrap();
+        assert_eq!(ops[0]["op"], "withdraw");
+        assert_eq!(ops[1]["op"], "inspect");
+    }
 }

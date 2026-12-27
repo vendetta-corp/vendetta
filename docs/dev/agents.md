@@ -1,6 +1,6 @@
 # Agents and launches
 
-Rules for discovering, launching, and controlling agents (`agents`, `src/control/methods*`, `integrations/`), auto-delete, project files (`projects`), schedules (`crates/scheduler`, `crates/projects/src/scheduling*`), and webhooks. Also: `teams.md` (teams, mutes, relay), `usage-limits.md`, `deletion.md`, `restart.md`, `placement.md`, `chats.md` (Chats, the Master), `projects.md`.
+Discovering, launching, and controlling agents (`agents`, `src/control/methods*`, `integrations/`), auto-delete, project files (`projects`), schedules (`crates/scheduler`, `crates/projects/src/scheduling*`), and webhooks. Also: `teams.md` (teams, mutes, relay), `usage-limits.md`, `deletion.md`, `restart.md`, `placement.md`, `chats.md` (Chats, the Master), `projects.md`.
 
 ## Where things live
 
@@ -14,7 +14,7 @@ Rules for discovering, launching, and controlling agents (`agents`, `src/control
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked, and add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - Every Vendetta launch (`vendetta agent create`, the TUI, schedules, Telegram, Master startup) uses one launcher: a fresh native pane in the real project's owned `Agents` window, index zero, same tmux socket. No hidden backing servers or projection terminals.
 - Keep physical session/window/pane IDs separate from managed ownership, which is tied to PID and start time.
@@ -25,13 +25,14 @@ These rules are the owner's: change them only when asked, and add new ones here.
 - What ends a provider's prompts is the owner's to set, as the provider's own flag or variable in `[harnesses.PROVIDER] args`/`env`, never a key of ours. Every launch takes them as configured then, a resume, a restart, and the Master's included; the saved launch keeps only what was that launch's own (`SavedLaunch::own`: model, effort, profile).
 - Auto-delete is off unless `[auto_delete] enabled`. A pass deletes a conversation stopped longer than `after` in an included, unskipped project, through `Deletion::carry_out` as a confirmed manual deletion, re-judged from current state right before it goes, at most 16 a pass, never replayed. The dry run deletes nothing.
 - Auto-delete never takes a kept, live, schedule-remembered (`reuse` or exact session), Master, or member-holding manager conversation, nor a member while any of its managers runs; it deletes nothing while kept, team, or schedule state cannot be read.
-- Keeping is the owner's alone; agents are refused. Of plugins, only `approves_secrets` ones may delete a kept one by hand.
+- Only the owner keeps, no agent. Of plugins, `approves_secrets` ones keep or delete.
 - An ephemeral conversation goes once idle for `[auto_delete] ephemeral_after`, whether auto-delete is enabled or not and whatever the project filters say. A live one goes only when idle (state `idle`, no question, not starting, no prompt waiting or sent within that time): one SIGTERM through `close_agent`'s idle guard, deleted once seen exited. Auto-delete's exclusions hold, live aside. At most 4 deletions per one-minute check.
 - Keeping and ephemeral exclude each other: setting one clears the other.
 - `create_agent {ephemeral}` may come from anyone; `ephemeral_agents` is the owner's alone; the Master may do neither.
 - An agent sets only its own plan; the newer of it and the harness's list shows, in memory while its process runs that conversation.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place while live, resumed once exited, replaced only after the owner deleted it or its provider lost it.
 - Webhooks listen only on loopback, answer before the run, run a schedule only while enabled, pass a body only as fenced untrusted data for that run, never store or log it, never retry.
+- A message sent with a `request` is on the disk before its sender hears it was accepted (`control::methods::conversation::inbox`). Its row alone says where it stands: note a give before it, the outcome after. What may have arrived keeps its id.
 
 ## Validation
 

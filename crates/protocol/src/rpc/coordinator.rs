@@ -8,6 +8,7 @@ use super::{conversation::Origin, request};
 use crate::BuildInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The worker ↔ coordinator link's protocol, by what each number added.
 /// 2: the coordinator's proxies, as pipes (`connect`) and the welcome's
@@ -28,6 +29,8 @@ pub const CALLS_PROTOCOL: u32 = 8;
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
 /// A call that reached another worker, whose answer did not come: it may have run.
 pub const WORKER_UNCERTAIN: &str = "worker_uncertain";
+/// Said of a call for a worker that was removed: it never comes back under its id.
+pub const WORKER_REMOVED: &str = "worker_unreachable: its worker is not one of the coordinator's";
 /// A coordinator's method called on a worker.
 pub const NOT_COORDINATOR: &str = "not_coordinator";
 /// A write under a lease whose epoch is no longer the job's.
@@ -743,6 +746,78 @@ pub struct RolloutStart {
 }
 
 request!(RolloutStart = "rollout_start" => Rollout);
+
+/// Compare the lists the coordinator joins from its workers' own with the
+/// answers one worker gives for all. The owner, on the coordinator.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorCompare {}
+
+request!(CoordinatorCompare = "coordinator_compare" => Comparison);
+
+/// Counts, keys, and field names alone: no title and no message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Comparison {
+    /// The worker that gave today's answers.
+    pub relay: String,
+    pub lists: Vec<ListComparison>,
+    /// What each worker was asked for its lists, by its id.
+    pub reads: BTreeMap<String, ReadCost>,
+    /// The CPU time the coordinator used meanwhile, for everything it does.
+    pub cpu_ms: u64,
+    pub took_ms: u64,
+}
+
+/// One list as both have it. A difference counts once it is there before and
+/// after today's answer is read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ListComparison {
+    /// The method that answers it.
+    pub list: String,
+    pub today: usize,
+    pub joined: usize,
+    /// Rows both have, looked at field by field.
+    pub compared: usize,
+    /// Rows left out of the comparison: of a worker whose rows are not its
+    /// present ones, of people who share with the worker that answered, and
+    /// today's notes from before the reading began.
+    pub apart: usize,
+    /// Keys only today's answer has.
+    pub missing: Vec<String>,
+    /// Keys only the joined list has.
+    pub extra: Vec<String>,
+    /// The keys whose rows differ, by field.
+    pub fields: BTreeMap<String, Vec<String>>,
+    /// Alerts and Live Activities whose number the app has today is another in
+    /// the joined list, by that one.
+    pub renumbered: Vec<String>,
+    /// The workers whose rows are not their present ones.
+    pub behind: Vec<ListReads>,
+    /// Why there is nothing to compare with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
+/// How a worker's rows in a joined list stand.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ListReads {
+    pub id: String,
+    /// When they were last its present ones, unless they are now or it never
+    /// gave any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of_ms: Option<i64>,
+    /// Why they are not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// What a worker was asked.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ReadCost {
+    pub asked: u64,
+    /// How long it took to answer, together.
+    pub took_ms: u64,
+}
 
 /// The current or last rollout. Any client, on the coordinator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

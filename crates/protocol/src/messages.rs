@@ -113,15 +113,148 @@ pub struct ProgressContent {
 /// Marks a response of separated progress text as the agent's thinking. A
 /// Unicode noncharacter, removed from all agent text, so it never collides.
 pub const THINKING: char = '\u{FDD0}';
-const THINKING_START: &str = "\u{2029}\u{FDD0}";
+/// Stands around what names a response's record, before its words: `MS:SOURCE`. A Unicode
+/// noncharacter, removed from all agent text. In memory only: a reader gets [`Piece`]s.
+pub const SOURCE_MARK: char = '\u{FDD2}';
+/// Bytes of a [`Piece::source`] at most.
+pub const MAX_SOURCE_BYTES: usize = 256;
 
-/// Whether a cut at `at` falls inside a thinking response of separated
-/// progress text, after its marker.
-pub fn inside_thinking(text: &str, at: usize) -> bool {
-    text[..at].rfind('\u{2029}').is_some_and(|response| {
-        let marker = response + '\u{2029}'.len_utf8();
-        at > marker && text[marker..].starts_with(THINKING)
-    })
+pub fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// What the message log calls the row of a message its sender names `request`, from before it is
+/// given to its agent.
+pub fn given_source(request: &str) -> String {
+    let high = hash_bytes(request.as_bytes());
+    let low = hash_bytes(format!("message {request}").as_bytes()) >> 8;
+    format!("{high:016x}{low:014x}00")
+}
+
+/// Which record of its transcript a response of separated progress text is from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Piece {
+    /// Where its words begin in the text, in bytes.
+    pub at: usize,
+    /// What the message log calls the row the record becomes; empty where only the time is known.
+    pub source: String,
+    /// The record's own time; 0 where it has none.
+    #[serde(default)]
+    pub ts_ms: i64,
+}
+
+impl Piece {
+    fn valid(&self) -> bool {
+        (!self.source.is_empty() || self.ts_ms > 0)
+            && self.source.len() <= MAX_SOURCE_BYTES
+            && !self.source.contains(|c: char| {
+                c.is_control() || matches!(c, '\u{2029}' | '\u{FDD0}'..='\u{FDEF}')
+            })
+    }
+
+    /// The marks that name it, before its words; none where it says nothing, or no source.
+    pub fn mark(&self) -> String {
+        match self.valid() {
+            true => format!("{SOURCE_MARK}{}:{}{SOURCE_MARK}", self.ts_ms, self.source),
+            false => String::new(),
+        }
+    }
+}
+
+/// Whether a response of progress text is thinking, the record it is from, and its words.
+pub fn response_of(text: &str) -> (bool, Option<Piece>, &str) {
+    let (thinking, rest) = match text.strip_prefix(THINKING) {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let named = rest
+        .strip_prefix(SOURCE_MARK)
+        .and_then(|named| named.split_once(SOURCE_MARK));
+    let Some((name, words)) = named else {
+        return (thinking, None, rest);
+    };
+    let piece = name.split_once(':').and_then(|(ts_ms, source)| {
+        Some(Piece {
+            at: 0,
+            source: source.into(),
+            ts_ms: ts_ms.parse().ok()?,
+        })
+    });
+    (thinking, piece, words)
+}
+
+/// Takes the names out of progress text, and says where each stood.
+pub fn take_pieces(text: &mut String) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    if !text.contains(SOURCE_MARK) {
+        return pieces;
+    }
+    let mut out = String::with_capacity(text.len());
+    for (index, response) in text.split('\u{2029}').enumerate() {
+        if index > 0 {
+            out.push('\u{2029}');
+        }
+        let (thinking, piece, words) = response_of(response);
+        if thinking {
+            out.push(THINKING);
+        }
+        if let Some(piece) = piece {
+            pieces.push(Piece {
+                at: out.len(),
+                ..piece
+            });
+        }
+        out.push_str(words);
+    }
+    *text = out;
+    pieces
+}
+
+/// Puts the names [`take_pieces`] took back, those that fit the text.
+pub fn put_pieces(text: &mut String, pieces: &[Piece]) {
+    let mut before = usize::MAX;
+    for piece in pieces.iter().rev() {
+        if piece.at < before && text.is_char_boundary(piece.at) {
+            text.insert_str(piece.at, &piece.mark());
+            before = piece.at;
+        }
+    }
+}
+
+/// What stands before the words of `text` from `at` on, where that is within a response: its marks,
+/// else when the last before it was said.
+pub fn marks_at(text: &str, at: usize) -> String {
+    if text[at..].starts_with('\u{2029}') {
+        return String::new();
+    }
+    if let Some(marks) = response_marks(text, at) {
+        return text[marks].to_owned();
+    }
+    let known = text[..at].rsplit('\u{2029}').find_map(|response| {
+        let (_, piece, _) = response_of(response);
+        piece.map(|piece| piece.ts_ms).filter(|ts_ms| *ts_ms > 0)
+    });
+    let time = Piece {
+        ts_ms: known.unwrap_or_default(),
+        ..Piece::default()
+    };
+    time.mark()
+}
+
+/// The marks before the words of the response a cut at `at` falls into: whether it is thinking and
+/// its record's name, both kept by what is left of it. None for a response without any.
+pub fn response_marks(text: &str, at: usize) -> Option<std::ops::Range<usize>> {
+    let start = text[..at]
+        .rfind('\u{2029}')
+        .map_or(0, |response| response + '\u{2029}'.len_utf8());
+    let response = &text[start..];
+    let end = start + response.len() - response_of(response).2.len();
+    (at > start && end > start).then_some(start..end)
 }
 
 impl Default for ProgressContent {
@@ -158,20 +291,27 @@ pub fn trim_progress(text: &mut String) {
         }
         quoted = inside_quote(start);
     }
-    // A cut thinking response keeps its marker.
-    let thinking = inside_thinking(text, start);
-    if thinking {
-        start += THINKING_START.len();
-        while !text.is_char_boundary(start) {
-            start += 1;
+    // A cut response keeps its marks. Room for them may cut into the next, which has its own.
+    let cut = start;
+    let mut marks = None;
+    while let Some(held) = response_marks(text, start) {
+        let mut next = held.end.max(cut + '\u{2029}'.len_utf8() + held.len());
+        while !text.is_char_boundary(next) {
+            next += 1;
         }
+        marks = Some(format!("\u{2029}{}", &text[held]));
+        if next <= start {
+            break;
+        }
+        start = past_tool_key(text, next);
+        marks.take_if(|_| response_marks(text, start).is_none());
     }
     text.drain(..start);
     if quoted {
         text.insert_str(0, "> ");
     }
-    if thinking {
-        text.insert_str(0, THINKING_START);
+    if let Some(marks) = marks {
+        text.insert_str(0, &marks);
     }
 }
 
@@ -234,6 +374,12 @@ pub enum InputBlockReason {
     Busy,
     /// The agent's terminal may show another conversation than the one listed.
     ConversationUnknown,
+    /// The disk of the agent's computer has no room to save the message.
+    DiskFull,
+    /// The agent isn't running; what waits for it goes once it runs again.
+    Ended,
+    /// A file the message names is no longer there.
+    FilesGone,
 }
 
 impl InputBlockReason {
@@ -294,6 +440,13 @@ impl InputBlockReason {
             }
             Self::ConversationUnknown => {
                 "Its terminal may show another conversation than this one; look at the terminal, or try again in a moment."
+            }
+            Self::DiskFull => {
+                "The disk of the agent's computer is full, so the message could not be saved there. Free some room, then send it again."
+            }
+            Self::Ended => "The agent isn't running; the message goes once it runs again.",
+            Self::FilesGone => {
+                "A file of the message is no longer on the agent's computer, so nothing was sent. Send the message again."
             }
             Self::Busy => {
                 "Another key sequence is being typed into the agent's pane; try again shortly."
@@ -497,7 +650,7 @@ mod tests {
             "{text:?}"
         );
         assert!(text.ends_with("é\u{2029}\n\n\u{2029}After"));
-        assert!(!inside_thinking(&text, text.len()));
+        assert!(response_marks(&text, text.len()).is_none());
         // Past the thinking response, a cut keeps no marker.
         let mut text = format!(
             "\u{2029}{THINKING}Old\u{2029}\n\n\u{2029}{}",
@@ -505,6 +658,80 @@ mod tests {
         );
         trim_progress(&mut text);
         assert!(!text.contains(THINKING) && text.starts_with('é'));
+    }
+
+    #[test]
+    fn a_response_keeps_its_records_name_however_it_is_cut() {
+        let piece = |source: &str, ts_ms| Piece {
+            at: 0,
+            source: source.into(),
+            ts_ms,
+        };
+        let (first, second) = (piece("a/0", 5), piece("b/1", 7));
+        let named = format!(
+            "\u{2029}{THINKING}{}Thought\u{2029}\n\n\u{2029}{}{}",
+            first.mark(),
+            second.mark(),
+            "é".repeat(300)
+        );
+        // Taken out and put back, it is the same.
+        let mut text = named.clone();
+        let pieces = take_pieces(&mut text);
+        assert!(!text.contains(SOURCE_MARK));
+        assert!(text[pieces[0].at..].starts_with("Thought\u{2029}"));
+        assert!(text[pieces[1].at..].starts_with('é'));
+        put_pieces(&mut text, &pieces);
+        assert_eq!(text, named);
+        // A place that is no place in the text is passed over.
+        put_pieces(
+            &mut text,
+            &[Piece {
+                at: 99_999,
+                ..first.clone()
+            }],
+        );
+        assert_eq!(text, named);
+
+        // Cut anywhere, every response left is whole marks and words, by its own name.
+        for more in 0..named.len() {
+            let filler = MAX_PROGRESS_TEXT_BYTES - named.len() + more;
+            let mut text = format!("{named}\u{2029}{}", "x".repeat(filler));
+            trim_progress(&mut text);
+            assert!(text.len() <= MAX_PROGRESS_TEXT_BYTES + 1, "{more}");
+            for response in text.split('\u{2029}') {
+                let (thinking, named, words) = response_of(response);
+                assert!(
+                    !words.contains([SOURCE_MARK, THINKING]),
+                    "{more}: {words:?}"
+                );
+                let is = named.map(|named| (named.source, named.ts_ms));
+                if thinking {
+                    assert_eq!(is, Some(("a/0".into(), 5)), "{more}");
+                } else if words.contains('é') {
+                    assert_eq!(is, Some(("b/1".into(), 7)), "{more}");
+                }
+            }
+        }
+        let time = piece("", 5);
+        let marked = format!("{}word", time.mark());
+        assert_eq!(response_of(&marked), (false, Some(time.clone()), "word"));
+        assert_eq!(piece("", 0).mark(), "");
+        // What goes on in another message says what it is part of, or when at the earliest.
+        let text = format!(
+            "\u{2029}{THINKING}{}Thought\u{2029}\n\n⏺ Bash(ls)",
+            first.mark()
+        );
+        let within = text.find("ought").unwrap();
+        assert_eq!(
+            marks_at(&text, within),
+            format!("{THINKING}{}", first.mark())
+        );
+        assert_eq!(marks_at(&text, text.find("Bash").unwrap()), time.mark());
+        assert_eq!(marks_at(&text, 0), "");
+        assert_eq!(marks_at("no marks", 3), "");
+        for bad in ["two\nlines", "\u{FDD2}", &"x".repeat(MAX_SOURCE_BYTES + 1)] {
+            assert_eq!(piece(bad, 1).mark(), "");
+        }
     }
 
     #[test]

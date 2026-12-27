@@ -286,9 +286,9 @@ pub enum SecretScope {
     Always,
 }
 
-/// The agent that asks.
+/// The agent that asks, or the computers that raised the card themselves.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRequester {
     /// The agent's title.
@@ -306,6 +306,10 @@ pub struct SecretRequester {
     /// The person whose agent it is, for a vault the admin shares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// No agent asks: the computers whose own settings wait for the owner, one
+    /// card for all with the same change; empty for one that has no name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computers: Option<Vec<String>>,
 }
 
 /// An item a read asks for, as its password manager describes it.
@@ -416,8 +420,9 @@ pub struct SecretCard {
     /// Only while open: the settling edit drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    /// When it expires undecided.
-    pub expires_ms: Millis,
+    /// When it expires undecided; absent for one that waits until it is decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<Millis>,
     /// The ways to allow, the first the default.
     pub choices: Vec<SecretChoice>,
     /// Deny's button.

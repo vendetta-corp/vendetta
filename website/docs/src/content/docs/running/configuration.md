@@ -153,8 +153,10 @@ It may name `workflow_install`, `workflow_update`, `workflow_remove`, `workflow_
 Approvals stay yours whatever it says: permission prompts, secret requests and grants, the
 secrets policy, vault settings.
 
-A name applies only once you confirm it, at your terminal or on the card in an agent's chat
-in the Vendetta app or the chooser, so an agent that edits the file grants itself nothing.
+A name applies only once you confirm it: the worker puts a card under **Needs you** in the
+Vendetta app and among the chooser's secret requests, with a line per name saying what it lets
+agents do, the new ones marked. You can confirm at your terminal too. An agent that
+edits the file grants itself nothing.
 Removing a name applies at once; put back later, it waits for your confirm again.
 
 ```sh
@@ -162,8 +164,8 @@ vendetta owner status    # what each name lets agents do, what is in force, what
 vendetta owner confirm   # review agents_may as it stands, and confirm it
 ```
 
-An agent that changed it at your request runs `vendetta owner confirm` too: that puts the
-card in its chat, with a line per name saying what it lets agents do, the new ones marked.
+An agent that changed it at your request can run `vendetta owner confirm` to wait for your
+answer on that card.
 
 The same two commands show and confirm a harness's changed
 [launch settings](/running/coordinator/#shared-launch-arguments) from the coordinator.

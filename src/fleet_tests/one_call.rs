@@ -122,6 +122,67 @@ fn a_request_id_is_its_workers_own() {
     assert_eq!(marks.next().unwrap()["outcome"], "running");
 }
 
+/// The asking worker's list, and B's own for a moment, can be older than a
+/// restart in the agent's terminal: a call that changes something goes to the
+/// process that runs now, also when that comes only while it waits. A read
+/// waits for none, and `restart_agent` never goes to another process.
+#[test]
+fn a_call_reaches_an_agent_that_restarted_since_it_was_listed() {
+    timers(&[("RUNS_AGAIN", "20000")]);
+    let coordinator = Coordinator::start("");
+    let b = Worker::start("b", "");
+    let b_id = b.join(&coordinator, "b");
+    let x = StandIn::join(&coordinator, "x");
+    let from_x = x.link(&coordinator, refuse_all());
+    let start = || b.0.start_agent(&b.0.dir, "theirs");
+    let end = |agent: &crate::world::Agent| {
+        // SAFETY: the test's own agent.
+        unsafe { libc::kill(i32::try_from(agent.pid).unwrap(), libc::SIGKILL) };
+        wait(|| "it ends".into(), || (!agent.alive()).then_some(()));
+    };
+    let first = start();
+    let listed = vendetta_protocol::worker_key(&b_id, &process_of(&b, "theirs")).unwrap();
+    let call = |method: &str, params: Value| {
+        from_x.call(
+            "fleet_call",
+            json!({"key": listed, "method": method, "params": params}),
+        )
+    };
+    let read = || call("read_agent_question", json!({"id": ""}));
+    // Read first, B's listing on this link still names a process as it ends.
+    read().unwrap();
+    end(&first);
+    let second = start();
+    let closed = call("close_agent", json!({"id": ""})).unwrap();
+    assert_eq!(closed["terminated"], true, "{closed}");
+    assert!(!second.alive());
+
+    let third = start();
+    // Once B lists it.
+    wait(|| "a read reaches it".into(), || read().ok());
+    let restart = call("restart_agent", json!({"id": "", "force": true}));
+    assert!(
+        restart
+            .as_ref()
+            .map_or(true, |said| said["restarted"] == false),
+        "{restart:?}"
+    );
+    assert!(third.alive());
+    end(&third);
+    let asked = std::time::Instant::now();
+    assert!(read().is_err());
+    assert!(asked.elapsed() < Duration::from_secs(10), "a read waited");
+    // Nothing runs it as this one is asked.
+    let fourth = thread::scope(|scope| {
+        let asking = scope.spawn(|| call("close_agent", json!({"id": ""})));
+        let fourth = start();
+        let closed = asking.join().unwrap().unwrap();
+        assert_eq!(closed["terminated"], true, "{closed}");
+        fourth
+    });
+    assert!(!fourth.alive());
+}
+
 /// Who speaks is said by the worker that asks, and B's agent reads it so.
 #[test]
 fn a_calls_words_are_whose_the_asking_worker_says() {
@@ -222,4 +283,30 @@ fn a_worker_older_than_the_call_needs_the_update() {
     drop(slept);
     let _linked = old.link(&coordinator, refuse_all());
     assert_eq!(state("old"), "linked");
+}
+
+/// What the coordinator asks one worker for its plugins goes to one that
+/// reaches the others, though an older one enrolled first.
+#[test]
+fn plugins_go_to_a_worker_that_needs_no_update_first() {
+    let coordinator = Coordinator::start("");
+    let (asked, heard) = std::sync::mpsc::channel();
+    let answers = |name: &'static str| -> Answer {
+        let asked = Mutex::new(asked.clone());
+        Arc::new(move |method, _| match method {
+            "delete_bound_chats" => {
+                asked.lock().unwrap().send(name)?;
+                Ok(json!({"topics": 0, "left": []}))
+            }
+            _ => bail!("The stand-in serves no {method}"),
+        })
+    };
+    let old = StandIn::join(&coordinator, "old");
+    let new = StandIn::join(&coordinator, "new");
+    let _slept = old.link_speaking(&coordinator, CALLS_PROTOCOL - 1, answers("old"));
+    let linked = new.link(&coordinator, answers("new"));
+    let key = vendetta_protocol::conversation_key("", "fixture", 0, "", "gone");
+    let gone = json!({"deleted": [{"conversation": key, "processes": []}]});
+    linked.call("fleet_chats_deleted", gone).unwrap();
+    assert_eq!(heard.recv_timeout(WAIT).unwrap(), "new");
 }

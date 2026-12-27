@@ -1,6 +1,6 @@
 # Chat router
 
-Routing agents to one chat platform, its checkpoints, and the `Transport` trait. Telegram, Discord, and the app plugin each run it; these rules hold on every platform.
+Routing agents to one chat platform, its checkpoints, and the `Transport` trait. Telegram, Discord, and the app plugin each run it.
 
 ## Files
 
@@ -28,6 +28,7 @@ The owner's rules: change only when asked; add new ones here.
 ### Prompts and receipts
 
 - Text, voice, and photo prompts use normal submission while idle, ready, or running, never an automatic interrupt. Keep question, approval, identity, and ambiguity guards through final submission. One sent while an approval is open, or refused for what passes by itself (`waiting::passing`), waits in memory, saying why; never a thread. `/stop` drops what waits.
+- A message with a `request` for an agent that `saves_messages` (`goes_saved`) goes to the worker whatever the agent does and waits there. A try without an answer is made again; after one, only the worker may say it was not taken. After a restart (`src/owed.rs`) its device sends what the worker never got.
 - Input that comes while the agents can't be listed is not taken (`src/unlisted.rs`): the offset stays before it, so it goes once, in order, by whichever router comes next. Never refuse for a passing fault, or send the owner to a terminal for one.
 - An unconfirmed prompt or answer is never resent: its message says it may not have arrived; the next goes to the live agent. A dropped receipt is told, never resent; only the owner's Resend sends again.
 - A refusal for an open question shows its card; state changes sync at once. Any other refusal before sending is settled and never stops the router.

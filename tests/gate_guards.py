@@ -863,7 +863,7 @@ def retry_cases():
         (root / 'debs').mkdir()
         (root / 'apt-get').write_text(f'#!/bin/sh\nn=$(ls {root}/debs | wc -l)\n[ $n -lt "$2" ] || exec sleep 50\n'  # sleep-ok: stopped after a second
                                       f'head -c 9000 /dev/urandom > {root}/debs/$n\n[ $n -ge 3 ] || exec sleep 50\n')  # sleep-ok: the same
-        slow = lambda most, **more: subprocess.run([ROOT / '.github/scripts/retry', 'sudo', 'apt-get', 'install', most], capture_output=True,
+        slow = lambda most, command=('sudo', 'apt-get', 'install'), **more: subprocess.run([ROOT / '.github/scripts/retry', *command, most], capture_output=True,
                                            text=True, timeout=60, env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_LIMIT': '1',
                                                                        'RETRY_PAUSE': '0', 'RETRY_APT': f'{root}/debs', **more}).returncode
         check('an apt that gets further each time goes on', slow('9') == 0 and len(list((root / 'debs').iterdir())) == 4)
@@ -872,6 +872,13 @@ def retry_cases():
         check('one that stops getting further is given up', slow('2') == 1 and len(list((root / 'debs').iterdir())) == 2)
         many = slow('9', RETRY_TOTAL='0')
         check('nor does one that gets further go on past the time for all', many == 1 and len(list((root / 'debs').iterdir())) == 3)
+        for file in (root / 'debs').iterdir():
+            file.unlink()
+        (root / 'mended').unlink()
+        (root / 'dnf').write_text((root / 'apt-get').read_text())
+        (root / 'dnf').chmod(0o755)
+        check('a dnf that gets further each time goes on, with no dpkg', slow('9', ('dnf', '-y'), RETRY_DNF=f'{root}/debs') == 0
+              and len(list((root / 'debs').iterdir())) == 4 and not (root / 'mended').exists())
         (root / 'root').unlink()
         check('what hangs, twice', tried('exec sleep 50') == (1, 2))  # sleep-ok: stopped after a second
         check('what hangs under sudo is stopped by root', tried('exec sleep 50', 'sudo') == (1, 2)  # sleep-ok: the same
@@ -927,6 +934,9 @@ def programs_cases():
                 for n, end in enumerate(ends, 1)]}) + "';;")
             one, two = ('programs-1', False), ('programs-2', False)
             got = fetch(f'case "$*" in {lists(one, two)} {gives} esac')
+            began = time.monotonic()
+            now = fetch(f'case "$*" in {lists(one, two)} {gives} esac', FETCH_FIRST='30')
+            check('and at once when they are there already', now == got and time.monotonic() - began < 15, str(now))
             check('the programs are fetched once both parts are there', got == {'done', 'programs-1.tar.zst', 'programs-2.tar.zst'}, str(got))
             for name, there in {'one part': (one,), 'a part whose time is over': (one, ('programs-2', True)),
                                 'one part twice': (one, one), 'none': ()}.items():

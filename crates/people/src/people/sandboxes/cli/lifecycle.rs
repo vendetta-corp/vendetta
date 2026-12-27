@@ -999,6 +999,7 @@ pub(super) fn remove(
             ""
         }
     );
+    println!("What the history already has of its chats stays until you delete each chat");
     Ok(())
 }
 
@@ -1068,6 +1069,8 @@ impl<'a> Purge<'a> {
         for volume in self.volumes {
             runtime.volume_remove(volume)?;
         }
+        // Its chats were in what is gone now: no later sandbox's are theirs.
+        super::super::projects::unmade(&self.sandbox.directory)?;
         remove_folder(&self.sandbox.directory)?;
         self.held.forget();
         Ok(())

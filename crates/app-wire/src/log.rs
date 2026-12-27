@@ -60,9 +60,10 @@ pub struct LogComputers {
 pub struct LogChat {
     pub id: String,
     pub harness: String,
-    /// The app chat of its conversation, when there is one.
+    /// Its conversation's name, the one its live chat has as `fleet_key`: the same after a log is
+    /// lost and made anew, when `id` is another. Absent for a chat with no conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub topic: Option<String>,
+    pub fleet_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,7 +174,8 @@ pub struct ChatInLog {
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChatLine {
     pub topic: String,
-    /// The newest message outside a folded routine run, in one line; absent while there is none.
+    /// The newest message outside a folded routine run, or at all in a chat of those alone, in one
+    /// line; absent while there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
     /// When that was said, else when the chat was made.
@@ -183,6 +185,9 @@ pub struct ChatLine {
     pub unread: u32,
     /// Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row.
     pub read_n: Rev,
+    /// The place of the chat's newest row in `log_chat`, 0 while it has none: what "Mark as read"
+    /// from a list sends as `n`, also for a chat never opened on the device.
+    pub newest_n: Rev,
     /// The chat in the log all this is of, its `LogChat::id`.
     pub log_chat: String,
 }
@@ -231,6 +236,9 @@ pub struct LogChanges {
     pub at: Option<LogPlace>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// As a computer's `earlier`, with `at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<u32>,
 }
 
 /// `file`'s answer.

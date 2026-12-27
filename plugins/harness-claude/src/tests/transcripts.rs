@@ -95,7 +95,7 @@ fn a_page_ends_at_a_time_and_a_reply_names_its_entry() {
         Some(&cursor),
     );
     let live = live.unwrap().messages;
-    let records = live.iter().map(|message| message.record.unwrap());
+    let records = live.iter().map(|message| message.record.as_ref().unwrap());
     let named: Vec<_> = records.map(|record| (record.ts_ms, record.key)).collect();
     let entries: Vec<_> = all.iter().map(|entry| (entry.ts_ms, entry.key)).collect();
     assert_eq!(named, entries);
@@ -1989,6 +1989,64 @@ both! {
 }
 
 both! {
+    fn a_conversation_s_files_are_its_own_and_no_link() {
+        use vendetta_harness::wire::SessionRef;
+        let dir = tempdir();
+        let config = dir.path().join("config");
+        let project = config.join("projects/-project");
+        fs::create_dir_all(&project).unwrap();
+        let (path, _) = claude_file(dir.path());
+        let transcript = project.join(format!("{CLAUDE_SESSION}.jsonl"));
+        fs::rename(&path, &transcript).unwrap();
+        let own = |name: &str| name.replace("ID", CLAUDE_SESSION);
+        let mut names = vec![own("projects/-project/ID.jsonl")];
+        for name in [
+            "projects/-project/ID/subagents/agent-1.jsonl",
+            "projects/-project/ID/subagents/agent-1.meta.json",
+            "projects/-project/ID/tool-results/one.txt",
+            "file-history/ID/0a@v1",
+            "tasks/ID/1.json",
+            "uploads/ID/photo.png",
+        ] {
+            names.push(own(name));
+        }
+        for name in names.iter().skip(1).cloned().chain([
+            own("projects/-project/memory/MEMORY.md"),
+            own("session-env/ID/hook.sh"),
+            own("file-history/other/0a@v1"),
+        ]) {
+            let path = config.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x").unwrap();
+        }
+        let elsewhere = dir.path().join("secret");
+        fs::write(&elsewhere, "x").unwrap();
+        let link = project.join(CLAUDE_SESSION).join("tool-results/link.txt");
+        std::os::unix::fs::symlink(&elsewhere, link).unwrap();
+
+        let session = SessionRef { session_id: CLAUDE_SESSION.into(), hint: Some(transcript) };
+        let listed = || {
+            let found = harness().session_files(&session).unwrap().unwrap();
+            assert_eq!(found.files[0].name, own("projects/-project/ID.jsonl"));
+            let mut names: Vec<String> = found.files.into_iter().map(|file| file.name).collect();
+            names.sort();
+            (names, found.left_out)
+        };
+        names.sort();
+        assert_eq!(listed(), (names.clone(), 0));
+
+        // A folder that cannot be read is left out alone, and counted.
+        use std::os::unix::fs::PermissionsExt;
+        let closed = config.join(own("file-history/ID"));
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        // Not so for root.
+        let left_out = u64::from(fs::read_dir(&closed).is_err());
+        let found = listed();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        names.retain(|name| left_out == 0 || !name.starts_with("file-history"));
+        assert_eq!(found, (names, left_out));
+    }
+
     fn the_log_reads_a_transcript_in_whole_lines_and_from_the_start_once_it_was_replaced() {
         use vendetta_harness::wire::{Asks, LogRead, LogSaid, Noted, SessionRef};
         let dir = tempdir();
@@ -2038,7 +2096,7 @@ both! {
 
 both! {
     fn every_form_has_its_words_in_the_log_and_the_owners_in_history_too() {
-        use vendetta_harness::wire::{HistoryRead, LogRead, LogSaid, Noted, SessionRef};
+        use vendetta_harness::wire::{HistoryRead, LogRead, LogSaid, Noted, SessionRef, row_source};
         let steered = |text: &str| json!([
             {"type": "tool_result", "tool_use_id": "t", "content": "ok"},
             {"type": "text", "text": format!("The user sent a new message while you were working:\n{text}")},
@@ -2124,6 +2182,16 @@ both! {
             assert_eq!(prompts[1..], Vec::from_iter(shown), "{what}, in history");
             let part = harness().log_part(&LogRead { session, offset: 0, mark: 0 }).unwrap().unwrap();
             assert_eq!((part.from, part.to > offset), (0, true));
+            // History names each by the row the log has of it.
+            let rows = part.records.iter().filter_map(|record| match &record.said {
+                LogSaid::Prompt { text, unshown: false, .. } if !text.is_empty() => {
+                    Some((text.as_str(), row_source(&record.source, record.part)))
+                }
+                _ => None,
+            });
+            let named = history.iter().filter(|entry| entry.owner && !entry.hidden);
+            let named = named.map(|entry| (entry.text.as_str(), entry.source.clone().unwrap()));
+            assert_eq!(Vec::from_iter(named), Vec::from_iter(rows), "{what}, by its row");
             let said = part.records.iter().filter(|record| record.source == "said");
             let said: Vec<_> = said.filter_map(|record| match &record.said {
                 LogSaid::Prompt { text, images, command: false, unshown, given } => Some(format!(
@@ -2140,4 +2208,151 @@ both! {
             assert_eq!(said.join(" + "), expected.trim_start_matches('-'), "{what}");
         }
     }
+}
+
+/// The log keeps what the owner answered, not the words Claude tells its model.
+#[test]
+fn a_questions_answer_is_logged_in_the_owners_words() {
+    use vendetta_harness::wire::{LogRead, LogSaid, SessionRef};
+    let told = "Your questions have been answered. You can now continue.";
+    let asked = json!([{"question": "Which color?"}, {"question": "How many?"}]);
+    let none = json!(null);
+    let one = json!({"Which color?": {"notes": "A dark one"}});
+    let blank = json!({"Which color?": {"notes": " "}, "How many?": {"preview": "2"}});
+    let red = json!({"Which color?": "Red"});
+    let both = json!({"How many?": "Two", "Which color?": "Red"});
+    for (questions, answers, notes, expected) in [
+        (&asked, red.clone(), &none, "Red"),
+        (&asked, red.clone(), &one, "Red\nA dark one"),
+        (&asked, red.clone(), &blank, "Red"),
+        (
+            &asked,
+            both.clone(),
+            &one,
+            "Which color? Red\nA dark one\nHow many? Two",
+        ),
+        (&asked, both, &none, "Which color? Red\nHow many? Two"),
+        (&json!([]), red, &none, told),
+        (&asked, json!({"Which color?": ["Red"]}), &none, told),
+    ] {
+        let dir = tempdir();
+        let (path, mut file) = claude_file(dir.path());
+        let content = json!([{"type": "tool_result", "tool_use_id": "ask", "content": told}]);
+        let mut record = claude_record(dir.path(), "answer", "user", "", content);
+        record["toolUseResult"] = json!({"questions": questions, "answers": answers});
+        if !notes.is_null() {
+            record["toolUseResult"]["annotations"] = notes.clone();
+        }
+        writeln!(file, "{record}").unwrap();
+        let session = SessionRef {
+            session_id: CLAUDE_SESSION.into(),
+            hint: Some(path),
+        };
+        let part = harness()
+            .log_part(&LogRead {
+                session,
+                offset: 0,
+                mark: 0,
+            })
+            .unwrap()
+            .unwrap();
+        let answer = part
+            .records
+            .into_iter()
+            .find_map(|record| match record.said {
+                LogSaid::Result { answer, .. } => answer,
+                _ => None,
+            });
+        assert_eq!(answer.as_deref(), Some(expected), "{answers}");
+    }
+}
+
+/// What a running turn shows, and the reply that ends it, name the very rows the message log keeps
+/// of them, with the rows' own time: the two readers count a record's parts alike.
+#[test]
+fn what_is_shown_live_names_its_row_in_the_log() {
+    use vendetta_harness::wire::{LogRead, LogSaid, SessionRef, row_source};
+    let dir = tempdir();
+    let (path, mut file) = claude_file(dir.path());
+    let mark = vendetta_protocol::SOURCE_MARK;
+    let content = ProgressContent {
+        separate_responses: true,
+        tool_calls: true,
+        edits: true,
+        ..ProgressContent::default()
+    };
+    let progress = |content| {
+        let hint = Some(path.as_path());
+        read_progress("claude", CLAUDE_SESSION, "chat", hint, None, true, content).unwrap()
+    };
+    let hint = Some(path.as_path());
+    let start = read("claude", CLAUDE_SESSION, "chat", hint, None).unwrap();
+    let mut second = 0;
+    let mut write = |id: &str, stop: &str, content| {
+        let mut record = claude_record(dir.path(), id, "assistant", stop, content);
+        second += 1;
+        record["timestamp"] = json!(format!("2026-10-13T18:00:0{second}.000Z"));
+        writeln!(file, "{record}").unwrap();
+    };
+    let thinking = |text: String| json!({"type": "thinking", "thinking": text});
+    let thoughts = [
+        " ".into(),
+        "First thought".into(),
+        format!("Second {mark}thought"),
+    ];
+    write("thinking", "tool_use", json!(thoughts.map(thinking)));
+    let both = json!([
+        {"type": "thinking", "thinking": "Before the words"},
+        {"type": "text", "text": "Same words"},
+        {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}},
+    ]);
+    write("both", "tool_use", both);
+    write(
+        "again",
+        "tool_use",
+        json!([{"type": "text", "text": "Same words"}]),
+    );
+    let live = progress(content);
+    assert!(!live.text.contains(mark));
+    let words = |piece: &vendetta_protocol::Piece| {
+        let words = live.text[piece.at..].split('\u{2029}').next().unwrap();
+        words.split("\n\n").next().unwrap().to_owned()
+    };
+    let live_rows = live.pieces.iter();
+    let mut shown: Vec<_> = live_rows
+        .map(|piece| (piece.source.clone(), piece.ts_ms, words(piece)))
+        .collect();
+    // Every other reader asks without the edits, and is told no names.
+    let plain = ProgressContent {
+        edits: false,
+        ..content
+    };
+    assert!(progress(plain).pieces.is_empty());
+
+    write("end", "end_turn", json!([{"type": "text", "text": "Done"}]));
+    let end = read("claude", CLAUDE_SESSION, "chat", hint, Some(&start.cursor)).unwrap();
+    let end = end.messages.last().unwrap();
+    let record = end.record.clone().unwrap();
+    shown.push((record.source.unwrap(), record.ts_ms, end.text.clone()));
+
+    let session = SessionRef {
+        session_id: CLAUDE_SESSION.into(),
+        hint: Some(path.clone()),
+    };
+    let log = LogRead {
+        session,
+        offset: 0,
+        mark: 0,
+    };
+    let log = harness().log_part(&log).unwrap().unwrap();
+    let rows: Vec<_> = (log.records.into_iter())
+        .filter_map(|row| match row.said {
+            LogSaid::Thinking { text } | LogSaid::Reply { text, .. } => {
+                Some((row_source(&row.source, row.part), row.ts_ms, text))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, rows);
+    assert_eq!(rows.len(), 6);
 }

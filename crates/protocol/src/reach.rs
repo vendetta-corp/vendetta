@@ -29,7 +29,8 @@ pub enum Reach {
     /// or a secret request, which these may ask of another's.
     Given(Asker),
     /// It runs on the worker `at` names, for the owner only (`jobs` for this
-    /// worker's agents too), else on this one.
+    /// worker's agents too, and what `[owner] agents_may` names where both
+    /// workers let agents), else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),
@@ -100,6 +101,48 @@ pub const SHARED: &[&str] = &[
     "wait_for_agent",
 ];
 
+/// The owner's to call: of plugins, only one that speaks for them (the app,
+/// Telegram, Discord) may, wherever what it names runs. Who else may is each
+/// method's own to say.
+pub const OF_THE_OWNER: &[&str] = &[
+    "adopt_declared",
+    "answer_agent_approval",
+    "answer_agent_dialog",
+    "approve_project_item",
+    "coordinator_invite",
+    "coordinator_remove",
+    "credential_approve",
+    "credential_forget",
+    "credential_sync",
+    "delete_agent",
+    "delete_history",
+    "delete_selection",
+    "ephemeral_agents",
+    "host_create",
+    "host_destroy",
+    "host_start",
+    "host_stop",
+    "host_update",
+    "keep_agents",
+    "people_add",
+    "people_connect",
+    "people_master",
+    "people_remove",
+    "people_rename",
+    "people_update",
+    "project_set",
+    "rollout_start",
+    "sandbox_project_remove",
+    "sandbox_recreate",
+    "share",
+    "sharing_search",
+    "sharing_set",
+    "start_declared",
+    "trust_project",
+    "unshare",
+    "worker_set_icon",
+];
+
 const ID: &[&str] = &["id"];
 const ID_OR_CONVERSATION: &[&str] = &["id", "conversation_key"];
 
@@ -125,6 +168,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "read_agent_question",
             "read_agent_todos",
             "restart_agent",
+            "resume_agent",
             "send_image",
             "send_message",
             "wait_for_agent",
@@ -149,8 +193,6 @@ const TABLE: &[(Reach, &[&str])] = &[
     (Agent(ID_OR_CONVERSATION, Owner), &["set_agent_choice"]),
     (Agent(&["conversation_key"], Owner), &["read_agent_tool"]),
     (Agent(&["key"], Owner), &["agent_instructions"]),
-    // The reconciler resumes the declared agents it placed elsewhere.
-    (Agent(ID, OwnerOrWorker), &["resume_agent"]),
     (
         Agent(&["agents"], Owner),
         &["ephemeral_agents", "keep_agents"],
@@ -166,7 +208,10 @@ const TABLE: &[(Reach, &[&str])] = &[
         &["conversation_unsaved"],
     ),
     (Given(Anyone), &["prompts"]),
-    (Given(OwnerOrWorker), &["cancel_alert", "cancel_prompt"]),
+    (
+        Given(OwnerOrWorker),
+        &["cancel_alert", "cancel_prompt", "edit_prompt"],
+    ),
     (Given(Owner), &["secret_decide"]),
     // Listings merged across the workers.
     (
@@ -223,6 +268,7 @@ const TABLE: &[(Reach, &[&str])] = &[
     (
         Fleet,
         &[
+            "coordinator_compare",
             "coordinator_invite",
             "coordinator_remove",
             "coordinator_status",
@@ -441,6 +487,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "schedule_upsert",
             "set_declared",
             "team_update",
+            "transcript_part",
         ],
     ),
     // docs/dev/coordinator.md, "Behavior to preserve".
@@ -473,6 +520,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "chat_log_chats",
             "chat_log_file",
             "chat_log_page",
+            "chat_log_row",
         ],
     ),
     (
@@ -637,6 +685,7 @@ mod tests {
             "record_prompt",
             "report_shown",
             "team_update",
+            "transcript_part",
         ],
         // An agent's, which its handler sends on or the coordinator records.
         &[
@@ -660,6 +709,7 @@ mod tests {
         &[
             "approve_project_item",
             "cancel_alert",
+            "chat_log_row",
             "coordinator_remove",
             "create_schedule",
             "delete_schedule",

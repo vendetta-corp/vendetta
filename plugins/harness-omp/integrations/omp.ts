@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { approvalArguments, boundedApproval, boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type Approval, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
+import { approvalArguments, callKey, boundedApproval, boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type Approval, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionApprovalAnswer, ExtensionApprovalPrompt, ExtensionContext, ExtensionUIContext, ExtensionUIDialogOptions, ProviderConfig, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
@@ -1110,6 +1110,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     const approval = describeApproval(randomBytes(16).toString("hex"), { ...request, input: callInputs.get(call) });
     // What the model's provider warns of stands in omp's dialog alone.
     if (/^Provider safety checks:$/m.test(prompt.full)) approval.whole = false;
+    approval.call = callKey(call);
     if (!boundedApproval(approval)) return;
     answerable = { approval, call, answer };
     return answerable;
@@ -1275,7 +1276,8 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       todos: readTodos,
       subagents: readSubagents,
       commands: readCommands,
-      inspect: () => ({ question: approvals.size ? null : pending?.question ?? review?.question ?? null, images_supported: typeof pi.sendUserMessage === "function",
+      inspect: () => ({ question: approvals.size ? null : pending?.question ?? review?.question ?? null,
+        ...(!approvals.size && pending ? { question_call: callKey(pending.toolCallId) } : {}), images_supported: typeof pi.sendUserMessage === "function",
         approvals: approvals.size === 1 && answerable && approvals.has(answerable.call) ? [answerable.approval] : [],
         replaced: replaced() }),
       approve,

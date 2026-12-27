@@ -1,7 +1,7 @@
 ---
 title: "Hosts"
 description: "A worker joined to a coordinator can make more hosts as VMs on its own machine."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -93,9 +93,11 @@ over 120 times at once waits for the rest, two a second.
 Manage the fleet from one of your own workers.
 
 A made host is told every project's name, git address, checkout paths, default place, and workflow
-names, and your other workers' names, ids, systems, and tags. It is also told the fleet's teams,
-mutes, order, and pins with their chats' ids, the shared settings, placement rules, and plugins, and
-which workers run the Master and the [jobs that run once](/running/coordinator/#jobs-that-run-once).
+names, and your other workers' names, ids, systems, and tags. It is also told which of its own
+agents a project file declares, the fleet's teams,
+mutes, order, and pins with their chats' ids, the shared settings that apply to it, placement
+rules, and plugins, and which workers run the Master and the
+[jobs that run once](/running/coordinator/#jobs-that-run-once).
 
 Beside its agents, everything on the host can use what the host is given:
 
@@ -166,6 +168,12 @@ jobs:
 The runner has 10 minutes from the start to join, and the queue, your setup and Tailscale all count.
 Keep the setup short, and leave a long build to the agent.
 
+A Vendetta built from main is no release: write `main` for VERSION, or in Vendetta's own repository use
+`./integrations/github-action`. The runner then installs GitHub's build of the commit your worker runs.
+GitHub keeps one for 5 days, and only of a commit whose `after-merge` run on main is green. Without one
+the run fails and says what to do. A computer on a build GitHub no longer keeps has to be updated before
+it can start a run.
+
 **Tailscale**, by which the runner reaches your coordinator. In the policy file, let the tag reach the
 coordinator's port and nothing else: code on the runner can add machines with this tag, also after the
 run is over. A rule that lets everything (`*`) reach everything covers the tag on both sides. Narrow
@@ -190,8 +198,8 @@ which are no secrets, as the repository's variables `TS_CLIENT_ID` and `TS_AUDIE
 **The token** agents push with: a [fine-grained one](https://github.com/settings/personal-access-tokens/new)
 for this repository alone, with **Contents** and **Pull requests** set to read and write. Save it as
 the repository's secret `VENDETTA_GH_TOKEN`. Pushes made with it start your other workflows.
-Without it a new run fails with "github-NAME ended before its worker linked" and a link to the run's
-page, where the checkout step says `Input required and not supplied: token`.
+Without it a new run fails with "github-NAME ended before its worker linked: Input required and not
+supplied: token" and a link to the run's page.
 
 What to know before you use it:
 

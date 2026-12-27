@@ -31,12 +31,17 @@ use vendetta_harness::{
     OtherForm, ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout,
     TurnEvent, Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
-    wire::{AccountLimits, Asks},
+    wire::{AccountLimits, Asks, Decided, DecidedBy},
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
     PaneTitle, ProviderId, Refusals, Runtime, Script, TitleStep,
 };
+
+/// How the Mod's refusals begin that say the owner's answer from Vendetta (`bridge.js`, `plans.js`).
+const APPROVED: &str = "The owner approved this call from Vendetta, but it has not run yet";
+const DECLINED: &str = "The owner declined this call from Vendetta.";
+const PLAN_REJECTED: &str = "The owner rejected this plan from Vendetta";
 
 /// Claude's native built-in tools, which a session profile may name.
 pub const PROFILE_TOOLS: &[&str] = &[
@@ -507,6 +512,23 @@ impl Plugin for Claude {
         .then_some(HiddenInput::Wake)
     }
 
+    fn command_typed(&self, value: &Value) -> Option<String> {
+        // `/rename`, `/context` and `/usage` are kept as lines of the system.
+        let system = value["type"] == "system" && value["subtype"] == "local_command";
+        let content = match system {
+            true => &value["content"],
+            false => reminder_content(value)?,
+        };
+        let text = content.as_str()?;
+        let tagged = |tag: &str| {
+            let (_, rest) = text.split_once(&format!("<{tag}>"))?;
+            Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+        };
+        let name = tagged("command-name")?;
+        let typed = format!("{name} {}", tagged("command-args").unwrap_or_default());
+        Some(typed.trim().to_owned())
+    }
+
     /// Claude tags what is only context, or puts it in blocks.
     fn goes_on(&self, value: &Value) -> bool {
         root(value)
@@ -576,6 +598,20 @@ impl Plugin for Claude {
         true
     }
 
+    /// What Claude Code keeps by the conversation's id: its folder beside the transcript
+    /// (subagents, large tool outputs, MCP tasks), the edit snapshots `/rewind` goes back to, its
+    /// task list, and files sent to it from the phone. What hooks saved of its environment stays
+    /// here, since that may hold secrets, and so does what a project's conversations share.
+    fn session_files(&self, transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
+        let own = transcript.with_extension("");
+        let Some(root) = usage::config_root(transcript) else {
+            let folder = transcript.parent().unwrap_or(transcript);
+            return (folder.to_owned(), vec![own]);
+        };
+        let kept = ["file-history", "tasks", "uploads"].map(|folder| root.join(folder).join(id));
+        (root, std::iter::once(own).chain(kept).collect())
+    }
+
     fn quiet(&self, value: &Value) -> bool {
         quiet::quiet(value)
     }
@@ -594,12 +630,86 @@ impl Plugin for Claude {
         }
     }
 
-    /// Claude keeps a question's answers beside the result's words.
+    fn asked(&self, name: &str, input: &Value) -> Option<String> {
+        match self.asks(name)? {
+            Asks::Approval => input["plan"].as_str().map(str::to_owned),
+            Asks::Question => {
+                let questions = input["questions"].as_array()?.iter();
+                let asked = questions.filter_map(|question| {
+                    let mut asked = format!("**{}**", question["question"].as_str()?.trim());
+                    for (at, option) in question["options"]
+                        .as_array()
+                        .iter()
+                        .copied()
+                        .flatten()
+                        .enumerate()
+                    {
+                        let break_ = if at == 0 { "\n\n" } else { "\n" };
+                        asked += &format!("{break_}- {}", option["label"].as_str()?);
+                        let more = option["description"].as_str().unwrap_or_default().trim();
+                        if !more.is_empty() {
+                            asked += &format!(": {more}");
+                        }
+                    }
+                    Some(asked)
+                });
+                Some(asked.collect::<Vec<_>>().join("\n\n"))
+            }
+        }
+        .filter(|asked| !asked.trim().is_empty())
+    }
+
+    /// Claude says why a call it did not run was refused. The owner's answer from Vendetta is one
+    /// of the Mod's refusals, told by its words. One that was stopped, or never answered, is no
+    /// decision, and neither is a kind not known here.
+    fn decided(&self, value: &Value, id: &str) -> Option<Decided> {
+        let by = match value["toolDenialKind"].as_str()? {
+            "user-rejected" if value["toolDenialUnanswered"] != true => DecidedBy::Owner,
+            "permission-rule"
+            | "automode-blocked"
+            | "automode-unavailable"
+            | "automode-parsing-error" => DecidedBy::Rule,
+            _ => return None,
+        };
+        let text = self.result_text(value, id)?;
+        let answers = [(APPROVED, true), (DECLINED, false), (PLAN_REJECTED, false)];
+        let answer = answers.iter().find(|(words, _)| text.contains(words));
+        Some(match answer {
+            Some((_, allowed)) => Decided {
+                allowed: *allowed,
+                by: DecidedBy::Owner,
+            },
+            None => Decided { allowed: false, by },
+        })
+    }
+
+    /// Claude keeps a question's answers beside the result's words, which speak to the model.
     fn answer(&self, value: &Value, id: &str) -> Option<String> {
-        value["toolUseResult"]["answers"]
-            .is_object()
-            .then(|| self.result_text(value, id))
-            .flatten()
+        let answers = value["toolUseResult"]["answers"].as_object()?;
+        let questions = value["toolUseResult"]["questions"].as_array();
+        let asked = questions.into_iter().flatten();
+        let asked = asked.filter_map(|question| question["question"].as_str());
+        let given: Vec<_> = asked
+            .filter_map(|asked| {
+                let mut answer = answers.get(asked)?.as_str()?.to_owned();
+                let note = &value["toolUseResult"]["annotations"][asked]["notes"];
+                if let Some(note) = note.as_str().filter(|note| !note.trim().is_empty()) {
+                    answer = format!("{answer}\n{note}");
+                }
+                Some((asked, answer))
+            })
+            .collect();
+        match &given[..] {
+            // Not all is known here: as Claude words it.
+            _ if given.is_empty() || given.len() < answers.len() => self.result_text(value, id),
+            [(_, answer)] => Some(answer.clone()),
+            _ => {
+                let lines = given
+                    .iter()
+                    .map(|(asked, answer)| format!("{asked} {answer}"));
+                Some(lines.collect::<Vec<_>>().join("\n"))
+            }
+        }
     }
 
     fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
@@ -1136,7 +1246,7 @@ fn other_form(value: &Value) -> Option<OtherForm> {
         if !queued_prompt(queued) {
             return None;
         }
-        let text = content_text(&queued["prompt"]);
+        let text = vendetta_harness::native::unmarked(&content_text(&queued["prompt"])).to_owned();
         let images = content_images(&queued["prompt"]);
         let meta = queued["isMeta"] == true || value["isMeta"] == true;
         let said = is_said(&text) || text.is_empty() && !images.is_empty();

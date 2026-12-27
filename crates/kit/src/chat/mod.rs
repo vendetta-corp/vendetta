@@ -6,10 +6,11 @@
 //! people) pass through for the app to read itself.
 
 mod events;
+mod log;
 mod messages;
 mod state;
 
-pub use messages::{Asking, last_active};
+pub use messages::{Asking, last_active, named};
 pub(crate) use state::strip_nulls;
 pub use state::{
     Changes, ChatChange, ChatReport, Effect, FORMAT, Features, KNOWN_KEYS, MAX_MESSAGES, PAIRED,
@@ -17,6 +18,7 @@ pub use state::{
 };
 
 use crate::models::Delivery;
+use log::Logged;
 use serde::Deserialize;
 use serde_json::Value;
 use state::{has_null, id, seq_of, text};
@@ -31,6 +33,10 @@ pub struct Chat {
     /// Where each send taken out unconfirmed went, by client ID: one going
     /// again under its ID may still have run there.
     pub(super) unanswered: HashMap<String, Vec<String>>,
+    /// The chats drawn from the message log, by topic, as last drawn (`log.rs`).
+    logged: HashMap<String, Logged>,
+    /// Chats that had messages as they got their `log`: drawn from those until its rows are read.
+    unswitched: std::collections::HashSet<String>,
 }
 
 impl Chat {
@@ -199,6 +205,7 @@ impl Chat {
             | "media_result"
             | "tool_detail_result"
             | "transcribe_result"
+            | "log_result"
             | "push_registered"
             | "web_push_registered"
             | "web_push_unregistered" => pass,

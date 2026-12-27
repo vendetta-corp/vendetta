@@ -10,8 +10,6 @@ follows it, at iOS's sizes. The public per-client table is in
   `PluginUI.swift`; figures `PluginFigureViews.swift` / `PluginFigures.swift`;
   diffs `DiffViews.swift` / `DiffUI.swift`; `nav` in `FloatingMenu`
   and `DockStatus` (`Quiet.swift`); page viewer `AppPageView.swift`, `PageViewModel.swift`.
-- `lanes` are columns from 900 pt, else swipe pages under tabs. A page without lanes is a
-  document. iOS draws no `usage` yet.
 - isim gives a page's first control the page's identifier, so a row's words also carry
   `ui-row-open-KEY`.
 - A `table` sizes columns by the widest cell drawn and never narrows after, so an updating
@@ -43,8 +41,6 @@ follows it, at iOS's sizes. The public per-client table is in
 - Files: `apps/tui/src/plugin_page.rs` (and `plugin_page/`), `pages_ui.rs`. It reads pages
   from the worker (`ui_page`, patched on `ui` events) and acts with `ui_call`; its
   `agent` cards are matched to its handles by process.
-- `lanes` are columns from 100 columns, else one lane under tabs. `nav`
-  entries are tabs.
 - Routes: `chat`/`terminal` open the agent bound to the topic (asking plugins serving
   `bound_topics`); `{chat: {}}` and `o` open the node's `chat_key` agent; `copy` is OSC 52,
   plain and wrapped for tmux passthrough; `forward` picks a live agent, then a Message

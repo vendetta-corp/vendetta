@@ -43,6 +43,46 @@ pub(super) fn passing(reason: Option<vendetta_protocol::InputBlockReason>) -> bo
     matches!(reason, None | Some(Busy | NativeInspection | UnknownState))
 }
 
+/// What a message waits for, as the agent's worker says, `name` its harness.
+pub(super) fn words(name: &str, reason: Option<vendetta_protocol::InputBlockReason>) -> String {
+    use vendetta_protocol::InputBlockReason::{
+        Approval, NativeInspection, QuestionPending, Unavailable, UnknownState,
+    };
+    match reason {
+        Some(Approval) => format!("{name} asks for approval"),
+        Some(QuestionPending) => format!("{name} asks a question"),
+        None | Some(NativeInspection | UnknownState | Unavailable) => {
+            format!("{name} can't take it this moment")
+        }
+        Some(reason) => reason.message().trim_end_matches('.').to_owned(),
+    }
+}
+
+/// What a chat that marks no message says of `count` that wait, `why` first.
+pub(super) fn wait_line(why: &str, count: usize, owner_chat: bool) -> String {
+    let goes = match count {
+        1 => "Your message goes",
+        _ => "Your messages go",
+    };
+    let stop = if owner_chat {
+        "/stop drops what waits and ends the agent."
+    } else {
+        "/stop drops what waits."
+    };
+    format!("{why}. {goes} once it can. {stop}")
+}
+
+/// What a chat says of `count` messages dropped for a stop.
+pub(super) fn dropped_line(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("The message that waited for the agent was dropped.".to_owned()),
+        _ => Some(format!(
+            "The {count} messages that waited for the agent were dropped."
+        )),
+    }
+}
+
 /// Why an agent takes no message now.
 #[derive(Clone, Copy)]
 pub(super) enum Block {
@@ -360,11 +400,14 @@ impl Router {
         }
         for send in self.sending.iter_mut().filter(|send| send.key == key) {
             dropped.extend(send.held.drain(..));
+            send.dropped = true;
         }
         if let Some(held) = self.held_prompts.remove(key) {
             dropped.extend(held.updates);
         }
-        self.dropped(key, &dropped)
+        let saved = self.cancel_saved(key);
+        self.dropped(key, &dropped)?;
+        Ok(dropped_line(dropped.len() + saved))
     }
 
     /// Drops what waited for the agent of the conversation `key` if a Stop
@@ -586,8 +629,9 @@ impl Router {
             }
             return Ok(false);
         };
-        // Which worker to ask of its process is not known.
-        if listed.is_none() && self.unnamed(index) {
+        // Which worker to ask of its process is not known, or that one just started and may list it
+        // yet: nothing goes to it before, and a try would use up the one that restores it.
+        if listed.is_none() && (self.unnamed(index) || self.partial_listing) {
             return Ok(false);
         }
         match self.lost(key, listed, alone) {
@@ -657,14 +701,14 @@ impl Router {
             })
     }
 
-    /// The dropped inputs' records go, and each message shows it was cancelled:
-    /// what the chat says of them.
-    pub(super) fn dropped(&mut self, key: &str, dropped: &[Incoming]) -> Result<Option<String>> {
+    /// The dropped inputs' records go, and each message shows it was cancelled.
+    pub(super) fn dropped(&mut self, key: &str, dropped: &[Incoming]) -> Result<()> {
         if dropped.is_empty() {
-            return Ok(None);
+            return Ok(());
         }
         for update in dropped {
             self.release_held_input(key, update.sequence);
+            self.disown(update.sequence);
         }
         for topic in &mut self.state.topics {
             // A resume's first prompt that never went leaves nothing uncertain.
@@ -685,9 +729,6 @@ impl Router {
                 );
             }
         }
-        Ok(Some(match dropped.len() {
-            1 => "The message that waited for the agent was dropped.".to_owned(),
-            count => format!("The {count} messages that waited for the agent were dropped."),
-        }))
+        Ok(())
     }
 }

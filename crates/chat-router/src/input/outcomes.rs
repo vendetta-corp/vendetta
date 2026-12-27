@@ -25,6 +25,9 @@ impl Router {
             && fresh.process_key == current.process_key
         {
             self.active()?;
+            if self.goes_saved(update, &fresh) {
+                return Ok(true);
+            }
             if self.hold_behind_state(index, update, &fresh)? {
                 return Ok(false);
             }
@@ -232,7 +235,14 @@ impl Router {
         if !super::preflight_refused(error) {
             return Ok(false);
         }
-        let cause = error.chain().nth(1).map(ToString::to_string);
+        let is_full = |cause: &(dyn std::error::Error + 'static)| {
+            let kind = cause.downcast_ref().map(std::io::Error::kind);
+            kind == Some(std::io::ErrorKind::StorageFull)
+        };
+        let cause = match error.chain().any(is_full) {
+            true => Some("the disk is full".to_owned()),
+            false => error.chain().nth(1).map(ToString::to_string),
+        };
         let _ = self.notice(
             &update.destination,
             &match cause {

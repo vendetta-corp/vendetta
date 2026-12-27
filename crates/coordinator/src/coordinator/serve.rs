@@ -150,6 +150,8 @@ pub struct Coordinator {
     pub relays: super::plugins::Relays,
     pub projects: super::projects::Projects,
     pub schedules: super::schedules::Schedules,
+    /// The workers' lists joined here.
+    pub joined: Arc<super::joined::Joined>,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
     pub proxies: super::Proxies,
     /// Each worker's targets of them, as it last answered (`proxies.rs`).
@@ -247,6 +249,7 @@ pub fn serve() -> Result<()> {
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
+        joined: Arc::default(),
         master: super::master::Master::new(
             super::config_path(),
             config.coordinator.master_worker.clone(),
@@ -428,6 +431,7 @@ pub fn serve() -> Result<()> {
         coordinator.master.refresh();
         coordinator.settings.refresh();
         coordinator.router.quieted();
+        coordinator.joined.tick(&coordinator);
         // The Master or a lease moved, or a worker left: schedules follow.
         if let Err(error) = coordinator
             .schedules
@@ -1216,16 +1220,7 @@ fn leave_out_made_runs(made: &[(String, String)], answer: &mut Value) {
         if !made.iter().any(|(id, _)| worker["id"] == *id) {
             continue;
         }
-        let Some(listing) = worker["result"].as_object_mut() else {
-            continue;
-        };
-        listing.remove("runs");
-        let projects = listing.get_mut("projects").and_then(Value::as_array_mut);
-        for project in projects.into_iter().flatten() {
-            if let Some(places) = project.get_mut("places").and_then(Value::as_array_mut) {
-                places.retain(|place| place["kind"] != "run");
-            }
-        }
+        super::joins::leave_out_made_runs(&mut worker["result"]);
     }
 }
 
@@ -1333,6 +1328,7 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool)
     coordinator.credentials.drop_worker(id)?;
     coordinator.installs.drop_worker(id);
     coordinator.router.forget(id);
+    coordinator.joined.forget(id);
     drop_shared(coordinator, id, made)
 }
 

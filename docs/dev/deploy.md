@@ -1,6 +1,7 @@
 # Deploying
 
 `scripts/deploy/deploy.py` installs GitHub's build (`docs/deploy.md`); `host.sh` runs on each machine, in bash 3.2.
+`iphone.py` uploads the iPhone app `ios-app.yml` built, once `after-merge` is green. Ask for that build before, as soon as the commit is on main: `gh workflow run ios-app.yml --ref main -f commit=SHA` (the full one).
 
 ## A checkout
 

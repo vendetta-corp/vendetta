@@ -96,6 +96,19 @@ jobs:
             | tar -czf "out/$TARGET-${PART%/*}.tar.gz" -C target/release -T -
           tar -tzf "out/$TARGET-${PART%/*}.tar.gz"
           echo "NAME=$TARGET-${PART%/*}" >> "$GITHUB_ENV"
+      # On the kind of machine they are for. The others are started by the worker alone, and take no --version.
+      - name: The programs start
+        timeout-minutes: 2
+        run: |
+          cd target/release
+          for program in vendetta vendetta-tui vendetta-web; do
+            [ ! -e "$program" ] || "./$program" --version
+          done
+          [ -e vendetta-web ] || exit 0
+          ./vendetta-web --listen 127.0.0.1:8742 &
+          trap 'kill $!' EXIT
+          curl -fsS --max-time 10 --retry 10 --retry-max-time 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8742/ \
+            | grep -F '<html data-apart ' > /dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: part-${{ env.NAME }}
@@ -123,16 +136,20 @@ jobs:
     name: ${{ matrix.target }} HUD
     runs-on: ${{ matrix.runner }}
     container: fedora:43
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - name: Build tools
-        run: |
-          try() { timeout -k 10 180 "$@" || timeout -k 10 180 "$@"; }
-          try dnf -y -q install git gcc gcc-c++ clang pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel
+      # Twice, each with a limit: a stuck mirror. The checkout that brings `retry` needs git.
+      - run: timeout -k 10 120 dnf -y -q install git || timeout -k 10 120 dnf -y -q install git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.tag }}
+      # Downloaded first: a slow mirror's time limit never stops an install halfway.
+      - name: Build tools
+        run: |
+          tools='gcc gcc-c++ clang pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel'
+          .github/scripts/retry dnf -y -q install --downloadonly $tools
+          .github/scripts/retry dnf -y -q install $tools
       - name: Rust
         run: |
           .github/scripts/retry curl -sSf -o /tmp/rustup.sh https://sh.rustup.rs

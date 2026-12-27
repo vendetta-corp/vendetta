@@ -567,11 +567,12 @@ pub fn binds_chats(plugin: &str) -> bool {
     binders().iter().any(|(_, binder)| binder == plugin)
 }
 
-/// The topics a deletion already on its way deletes; none does for one whose
-/// conversation ran again since.
-pub fn on_their_way() -> Result<Vec<TopicRef>> {
+/// The topics a deletion already on its way deletes, of conversation `of` alone
+/// when it is named; none does for one whose conversation ran again since.
+pub fn on_their_way(of: Option<&str>) -> Result<Vec<TopicRef>> {
     Ok(list(&directory())?
         .iter()
+        .filter(|request| of.is_none_or(|of| conversation(&request.entry) == of))
         .filter(|request| {
             !request.ran_again
                 && matches!(
@@ -615,6 +616,44 @@ fn binders_running(serving: &[(String, String)]) -> Result<()> {
     Ok(())
 }
 
+/// Refused as other chats are bound to a conversation of the plan by now; nothing was written.
+#[derive(Debug)]
+pub struct ChatsChanged {
+    /// Every chat confirmed is still there, beside others.
+    pub added: bool,
+    /// Those bound now, each with its process.
+    pub now: Vec<crate::agents::deletion::SeenChat>,
+}
+
+impl std::fmt::Display for ChatsChanged {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Topics or chats changed; review a fresh confirmation")
+    }
+}
+
+impl std::error::Error for ChatsChanged {}
+
+/// Whether the chats bound `now` are those `confirmed`, entry by entry.
+pub(super) fn chats_unchanged(
+    now: &[Vec<TopicRef>],
+    confirmed: &[(Entry, Vec<TopicRef>)],
+) -> std::result::Result<(), ChatsChanged> {
+    let mut pairs = now.iter().zip(confirmed.iter().map(|(_, bound)| bound));
+    if pairs.clone().all(|(now, confirmed)| now == confirmed) {
+        return Ok(());
+    }
+    // One gone from any of them may be with a process the conversation runs in again.
+    let added = pairs.all(|(now, confirmed)| confirmed.iter().all(|chat| now.contains(chat)));
+    let now = now.iter().zip(confirmed).flat_map(|(now, (entry, _))| {
+        let process = process(entry);
+        now.iter().map(move |chat| (process.clone(), chat.clone()))
+    });
+    Err(ChatsChanged {
+        added,
+        now: now.collect(),
+    })
+}
+
 pub fn prepare(directory: &Path, entries: &[(Entry, Vec<TopicRef>)]) -> Result<Vec<Request>> {
     prepare_from(directory, entries, &ask_services)
 }
@@ -626,16 +665,15 @@ fn prepare_from(
 ) -> Result<Vec<Request>> {
     let _parent = private_directory(directory)?;
     // Validate the whole confirmation before writing any authority.
-    for (entry, confirmed) in entries {
+    let mut now = Vec::with_capacity(entries.len());
+    for (entry, _) in entries {
         ensure!(
             entry.pid > 0 && !entry.boot.is_empty() && !entry.process_start.is_empty(),
             "Conversation has incomplete process identity"
         );
-        ensure!(
-            topics_from(entry, source)? == *confirmed,
-            "Topics or chats changed; review a fresh confirmation"
-        );
+        now.push(topics_from(entry, source)?);
     }
+    chats_unchanged(&now, entries)?;
     let path = directory.join("lifecycle");
     let _lock = private_directory(&path)?;
     let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
@@ -1003,8 +1041,15 @@ mod tests {
         let rebound = binding(&resumed, "10");
         assert_eq!(topics_from(&resumed, &rebound).unwrap(), confirmed);
         assert!(topics_from(&original, &rebound).unwrap().is_empty());
-        assert!(prepare_from(root.path(), &[(original, confirmed)], &rebound).is_err());
-        assert!(list(root.path()).unwrap().is_empty());
+        let added = |entries: &[(Entry, Vec<TopicRef>)]| {
+            let refused = prepare_from(root.path(), entries, &rebound).unwrap_err();
+            assert!(list(root.path()).unwrap().is_empty());
+            refused.downcast::<ChatsChanged>().unwrap().added
+        };
+        assert!(!added(&[(original.clone(), confirmed.clone())]));
+        // One bound since is told apart, but never hides one that is gone.
+        assert!(added(&[(resumed.clone(), Vec::new())]));
+        assert!(!added(&[(resumed, Vec::new()), (original, confirmed)]));
     }
 
     #[test]
@@ -1113,14 +1158,14 @@ mod tests {
         let made = prepare_from(&directory(), &plan, &bound).unwrap();
         let step = |from, to| transition(&directory(), &made[0].id, from, to);
         step(State::Prepared, State::Ready).unwrap();
-        assert_eq!(on_their_way().unwrap(), topics);
+        assert_eq!(on_their_way(None).unwrap(), topics);
         let mut again = first;
         again.process_start = "200".into();
         again.updated_ms = chrono::Utc::now().timestamp_millis() + 1000;
         ran_again(&directory(), &again).unwrap();
         assert!(step(State::Ready, State::Uncertain).is_err());
         // Deleted once more, its topic goes with that request, not with this one.
-        assert!(on_their_way().unwrap().is_empty());
+        assert!(on_their_way(None).unwrap().is_empty());
     }
 
     /// Sets `path`'s times `seconds` back, as a folder last changed then.

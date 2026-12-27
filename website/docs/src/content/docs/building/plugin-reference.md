@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -284,9 +284,9 @@ Vendetta's own plugins follow these.
   stuck or when the connection ends, so the worker restarts you.
 - **Treat agent text as untrusted.** Transcripts and terminal screens can contain
   anything. Never run them, or render them as markup.
-- **Leave decisions to the person.** No method answers a provider's permission dialog.
-  `close_agent` and `delete_history` act at once, so show what they will do and get
-  confirmation first.
+- **Leave decisions to the person.** A permission dialog's answer, a deletion, and the other
+  calls that are [the owner's to decide](/building/protocol/#who-may-call) are refused to your plugin.
+  `close_agent` acts at once, so show what it will do and get confirmation first.
 - **Keep what agents say private.** Alerts and transcripts hold your agents' words. Keep
   them out of logs and files unless that is the plugin's job, as the example does by
   writing only who and what.
@@ -449,7 +449,7 @@ add an entry to
 |---|---|
 | Stuck on `starting` | It never called `report_health`, or a wrapper forked it instead of using `exec`. |
 | `report_health is only available to supervised plugins` | The process that connected is not the one the worker started: `exec` it, or run it from the worker rather than by hand. |
-| `unavailable` | It exited. The worker's log says why. |
+| `unavailable` | It exited. The worker's log says why. Write its process ID, a new line and the reason to the file `VENDETTA_LAST_ERROR` names before it exits, and an update that fails on it says that reason too, on one line of at most 300 characters. |
 | The connection closes with no response | A malformed frame, a field the protocol does not have, or an unknown `subscribe` topic. |
 | `vendetta` refuses the config | A bad plugin name, an empty `command`, no `command` for a plugin Vendetta does not ship, a manifest key on one it does, two enabled plugins with the same role, or a `host_only` plugin in a person's config. |
 
@@ -746,8 +746,8 @@ answers `describe`, `check`, `hosts`, `create`, and `destroy`, and `not_supporte
 |---|---|
 | `describe` | `{kinds, run: {name, glyph, svg}}`; `run` is what makes it a run's kind. `name` as people read one ("Acme run"), `glyph` its mark in a terminal, `svg` its mark elsewhere: a static square SVG in one colour, at most 8 KiB, which apps tint. Asked about each minute, so it asks no network. |
 | `check` `{repositories}` | `{URL: {available, reason?}}`: which of the clone URLs a run can start of now, `reason` for people, on one line of at most 300 characters. Asked every 10 minutes while the project is listed, and at each launch. It answers for each URL by itself: one whose service is away or not logged in is `available: false` with that `reason`, never an error, which would stand for them all. One it makes no runs of, such as another service's, is left out. A URL is as a checkout's `origin` writes it: HTTPS or SSH, with `.git` or without. |
-| `hosts` | `{NAME: {status}}`: each run this worker started, from its `create` on; one that ended is `stopped` or left out. Asked every 10 seconds for each run being made, until its worker links, and each minute while there is a run whose worker joined. One answer covers every run: ask the service for a list, one request per repository at a service that lists by repository, never one per run. An error when any of them does not answer, never the last answer again: a run is ended only while the service answers. One that is `stopped` or left out twice, a minute apart, is `destroy`ed and removed from the coordinator, whatever its worker does. |
-| `create` `{spec}` | `{page?}` once the run is asked for: its page at the service, which the error of a run that ends before its worker links names. `spec` is `name`, `repository` (its clone URL, no login in it), `version`?, `config`, and `enroll`, whose `code` lives 10 minutes. The worker makes several at once. After an error the code is ended and `destroy` called, so a run it started all the same is ended too. `url` is this worker's own `[coordinator] url`: refuse one the machine cannot reach, such as a loopback one. |
+| `hosts` | `{NAME: {status, reason?}}`: each run this worker started, from its `create` on; one that ended is `stopped` or left out, `reason` why when the service says, for people: the error of a run that ends before its worker links holds it. Asked every 10 seconds for each run being made, until its worker links, and each minute while there is a run whose worker joined. One answer covers every run: ask the service for a list, one request per repository at a service that lists by repository, never one per run, but for the `reason` of one that just failed. An error when any of them does not answer, never the last answer again: a run is ended only while the service answers. One that is `stopped` or left out twice, a minute apart, is `destroy`ed and removed from the coordinator, whatever its worker does. |
+| `create` `{spec}` | `{page?}` once the run is asked for: its page at the service, which the error of a run that ends before its worker links names. `spec` is `name`, `repository` (its clone URL, no login in it), `version`?, `commit`?, `config`, and `enroll`, whose `code` lives 10 minutes. The worker makes several at once. After an error the code is ended and `destroy` called, so a run it started all the same is ended too. `url` is this worker's own `[coordinator] url`: refuse one the machine cannot reach, such as a loopback one. |
 | `destroy` `{name}` | `null` once the run ended and no machine of it can join any more, one still queued included; also when it had already ended, or was never started. An error is tried again. |
 
 `hosts` and `destroy` name a run by its NAME alone, and two workers may pick one name for theirs at
@@ -767,8 +767,9 @@ runs then never changes when the `spec` grows. The machine hides the code and th
 its log before anything prints there.
 
 The machine installs Vendetta `version`, the release of the worker that asks (`v1.2.3`, as
-`install.sh --release` takes it). A worker that is no release's build sends none: the machine then
-installs the version its own setup names.
+`install.sh --release` takes it). A worker that is no release's build sends none, but the `commit` it was
+built from, when it knows one: the machine then installs the version its own setup names, else GitHub's
+build of that commit (`scripts/deploy/deploy.py COMMIT --download`). With neither it fails, saying what to do.
 
 It writes `config`, clones `repository`, and opens a terminal session in that clone, by which its
 worker knows where agents start. Then it joins, the code on stdin:

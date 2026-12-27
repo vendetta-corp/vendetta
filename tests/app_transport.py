@@ -336,8 +336,11 @@ def delete_history(client, env, root, binary):
                         'the app router did not settle its deletion')
     assert receipts[0]['topics'][0]['destination']['thread'] == chat, receipts
     wait_for(lambda: not picture.exists(), "the deleted chat's picture file was kept")
+    # Asked again, it is gone, as its deletion's receipt says; one nobody ever had is refused.
     replayed = agents('delete', {'conversation_key': conversation})
-    assert not replayed['ok'], replayed
+    assert replayed['ok'] and replayed['value'] == {'conversation_key': conversation}, replayed
+    never = agents('delete', {'conversation_key': conversation.replace('app-delete-', 'app-nobody-')})
+    assert not never['ok'] and 'Unknown agent' in never['message'], never
     saved = json.loads((Path(env['XDG_STATE_HOME']) / 'vendetta/teams.json').read_text())
     assert all(conversation not in team['members'] for team in saved['managers'].values()), saved
     # A live idle agent is stopped first, then deleted with its chat.

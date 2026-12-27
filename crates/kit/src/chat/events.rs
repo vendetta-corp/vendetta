@@ -21,6 +21,17 @@ fn settles(m: &Message, early: Option<&(u64, bool)>) -> bool {
     sent(m) && !early && m.history
 }
 
+/// A secret request's card that ended without a word on how.
+fn close_secret(message: &mut Message) {
+    if let Some(secret) = message.secret.as_mut() {
+        secret.decision.get_or_insert(wire::SecretDecision {
+            state: wire::SecretState::Closed,
+            scope: None,
+            vault: None,
+        });
+    }
+}
+
 impl Chat {
     pub(super) fn apply_snapshot(&mut self, frame: &Value) -> Vec<Effect> {
         let (Some(epoch), Some(seq)) = (text(frame, "epoch"), seq_of(frame)) else {
@@ -125,7 +136,17 @@ impl Chat {
                 moved.extend(retopic(held, to));
             }
         }
+        self.unswitched.retain(|k| topics.contains_key(k));
+        for topic in topics.values() {
+            self.switches(topic);
+        }
         self.state.topics = topics;
+        let topics = &self.state.topics;
+        (self.logged).retain(|k, _| topics.get(k).is_some_and(|topic| topic.log.is_some()));
+        self.state.lines = each::<wire::ChatLine>(frame.get("lines"))
+            .into_iter()
+            .map(|line| (line.topic.clone(), line))
+            .collect();
         self.upsert_all(moved);
         let root_read = text(frame, "root_read")
             .and_then(|r| r.parse().ok())
@@ -204,10 +225,24 @@ impl Chat {
             id: m.id.clone(),
             receipt: m.receipt,
             cancellable: m.cancellable,
+            reason: m.reason.clone(),
         }));
         self.came_early(&messages);
+        let carried: BTreeSet<String> = messages.iter().map(|m| m.id.clone()).collect();
         // Read whole, revisions included.
         self.upsert_all(messages);
+        // A snapshot carries every card that waits in the root chat: one it lacks has ended.
+        let ended: Vec<String> = crate::secret_card::waiting(self.list(ROOT))
+            .into_iter()
+            .filter(|m| !carried.contains(&m.id))
+            .map(|m| m.id.clone())
+            .collect();
+        for id in ended {
+            self.update(None, &id, |m| {
+                m.buttons.clear();
+                close_secret(m);
+            });
+        }
         let mut noted = BTreeSet::new();
         for (k, at, id) in oldest {
             self.reach(&k, at, id.clone());
@@ -241,14 +276,9 @@ impl Chat {
     /// stays in its chat without a word on its delivery. `unsaid` names the
     /// chats it says nothing of before a message, which stay as they are.
     fn settle_waiting(&mut self, listed: &[wire::MessageReceipt], unsaid: &HashMap<String, u64>) {
-        let still: HashMap<(&str, &str), bool> = listed
+        let still: HashMap<(&str, &str), &wire::MessageReceipt> = listed
             .iter()
-            .map(|w| {
-                (
-                    (w.topic.as_deref().unwrap_or(ROOT), w.id.as_str()),
-                    w.cancellable,
-                )
-            })
+            .map(|w| ((w.topic.as_deref().unwrap_or(ROOT), w.id.as_str()), w))
             .collect();
         for (k, list) in &mut self.state.messages {
             let from = unsaid.get(k).copied().unwrap_or(0);
@@ -519,7 +549,8 @@ impl Chat {
 
     /// Asks for the messages of a gap in chat `k` down to `boundary`.
     pub(super) fn fill_gap(&mut self, k: &str, boundary: u64) -> Vec<Effect> {
-        if self.state.fetching.contains(k) {
+        // What this app draws from the log lacks nothing.
+        if self.state.fetching.contains(k) || self.logged(Some(k)).is_some() {
             return vec![];
         }
         let Some(before) = self.gap_end(k, boundary) else {
@@ -695,7 +726,11 @@ impl Chat {
                         .as_deref()
                         .and_then(|fleet_key| self.state.unclaimed.remove(fleet_key))
                         .map(|held| retopic(held, &topic.id).collect::<Vec<_>>());
+                    let is_logged = topic.log.is_some();
+                    self.switches(&topic);
                     self.state.topics.insert(topic.id.clone(), topic);
+                    // Drawn from its messages again: what was missing among them is wanted.
+                    let unlogged = !is_logged && self.logged.remove(&k).is_some();
                     if let Some(held) = held {
                         self.upsert_all(held);
                     }
@@ -705,7 +740,9 @@ impl Chat {
                         self.state.early.remove(&k);
                     }
                     // Its history is read: what was missing here before can be had again.
-                    if read && let Some(&boundary) = self.state.gaps.get(&k) {
+                    if (read || unlogged)
+                        && let Some(&boundary) = self.state.gaps.get(&k)
+                    {
                         return self.fill_gap(&k, boundary);
                     }
                 }
@@ -724,6 +761,9 @@ impl Chat {
                     return vec![];
                 };
                 let gone = self.state.topics.remove(&id);
+                self.state.lines.remove(&id);
+                self.logged.remove(&id);
+                self.unswitched.remove(&id);
                 self.changes.topics.insert(id.clone());
                 if self.state.progress.remove(&id).is_some() {
                     self.changes.progress = true;
@@ -795,8 +835,12 @@ impl Chat {
             "receipt" => {
                 if let Ok(told) = wire::MessageReceipt::deserialize(frame) {
                     self.update(told.topic.as_deref(), &told.id, |m| {
+                        let waited = waits(m);
                         m.receipt = told.receipt;
                         m.cancellable = told.cancellable;
+                        if waited || waits(m) {
+                            waits_for(m, told.reason);
+                        }
                     });
                 }
             }
@@ -828,13 +872,7 @@ impl Chat {
                             }
                         }
                         // And a secret request's card: it ended.
-                        if let Some(secret) = m.secret.as_mut() {
-                            secret.decision.get_or_insert(wire::SecretDecision {
-                                state: wire::SecretState::Closed,
-                                scope: None,
-                                vault: None,
-                            });
-                        }
+                        close_secret(m);
                     });
                 }
             }
@@ -873,7 +911,20 @@ impl Chat {
                     }
                 }
             }
+            "chat_line" => {
+                if let Ok(line) = wire::ChatLine::deserialize(frame) {
+                    self.changes.topics.insert(line.topic.clone());
+                    self.state.lines.insert(line.topic.clone(), line);
+                }
+            }
             "read" => {
+                if let (Some(topic), Some(n)) = (text(frame, "topic"), frame["n"].as_u64())
+                    && let Some(line) = self.state.lines.get_mut(&topic)
+                    && text(frame, "log_chat").as_ref() == Some(&line.log_chat)
+                {
+                    line.read_n = line.read_n.max(n);
+                    self.changes.topics.insert(topic);
+                }
                 if let Some(upto) = id(frame, "upto").and_then(|u| u.parse().ok()) {
                     self.mark_read(text(frame, "topic").as_deref(), upto);
                 }
@@ -962,19 +1013,28 @@ fn waits(message: &Message) -> bool {
     message.from == Sender::Owner && message.receipt == Some(wire::Receipt::Waiting)
 }
 
-/// Sets whether an owner's message waits, and with Cancel (`waits`): one that
-/// doesn't loses a waiting receipt alone. True when that changed it.
-fn settle(message: &mut Message, waits: Option<bool>) -> bool {
-    let waiting = Some(wire::Receipt::Waiting);
-    let receipt = match waits {
-        Some(_) => waiting,
-        None if message.receipt == waiting => None,
-        None => message.receipt,
-    };
-    let next = (receipt, waits.unwrap_or(false));
-    if (message.receipt, message.cancellable) == next {
-        return false;
+/// Sets what a waiting owner's message waits for; why one was refused stays.
+fn waits_for(message: &mut Message, reason: Option<String>) {
+    if message.delivery != Some(Delivery::Rejected) {
+        message.reason = reason;
     }
-    (message.receipt, message.cancellable) = next;
-    true
+}
+
+/// Sets whether an owner's message waits, with Cancel and for what (`listed`): one that
+/// doesn't loses a waiting receipt alone. True when that changed it.
+fn settle(message: &mut Message, listed: Option<&wire::MessageReceipt>) -> bool {
+    let before = (message.receipt, message.cancellable, message.reason.clone());
+    match listed {
+        Some(listed) => {
+            message.receipt = Some(wire::Receipt::Waiting);
+            waits_for(message, listed.reason.clone());
+        }
+        None if waits(message) => {
+            message.receipt = None;
+            waits_for(message, None);
+        }
+        None => {}
+    }
+    message.cancellable = listed.is_some_and(|listed| listed.cancellable);
+    before != (message.receipt, message.cancellable, message.reason.clone())
 }

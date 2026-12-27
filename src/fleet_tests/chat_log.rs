@@ -8,7 +8,7 @@ use super::{
 };
 use vendetta_protocol::{
     Event, Topic,
-    rpc::chat_log::{LogChanges, LogChats, LogPage},
+    rpc::chat_log::{LogChanges, LogChats, LogPage, LogRow, OneLogRow},
 };
 use vendetta_protocol_rt::Client;
 
@@ -18,6 +18,12 @@ fn ask<T: serde::de::DeserializeOwned>(app: &Client, method: &str, params: Value
 
 fn texts(page: &LogPage) -> Vec<&str> {
     page.rows.iter().map(|row| row.text.as_str()).collect()
+}
+
+/// What a list says is the newest in the chat `id`.
+fn said(chats: &LogChats, id: &str) -> Option<String> {
+    let chat = chats.chats.iter().find(|chat| chat.id == id)?;
+    chat.said.as_ref().map(|row| row.text.clone())
 }
 
 #[test]
@@ -42,6 +48,18 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     copies.same(&b, &id, &["said-before-clear"]);
     let after = clear(&b, &mut one, "after", "said-after-clear");
     copies.same(&b, &id, &["said-before-clear", "said-after-clear"]);
+    // Named though nobody asks for the history.
+    wait(
+        || "both chats have their project and title".into(),
+        || {
+            let listed = b.owner("chat_log_chats", json!({"worker": id}));
+            let listed: LogChats = serde_json::from_value(listed).unwrap();
+            let named = |chat: &vendetta_protocol::rpc::chat_log::LogChat| {
+                chat.project.is_some() && chat.title.is_some()
+            };
+            (listed.chats.len() == 2 && listed.chats.iter().all(named)).then_some(())
+        },
+    );
     let relayed = connect(&socket);
 
     let app = Client::connect(&socket, "message-log").unwrap();
@@ -63,6 +81,36 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     // The computer itself says the same, but for where it stands.
     let own: LogPage = serde_json::from_value(b.owner("chat_log_page", page.clone())).unwrap();
     assert_eq!(own.rows, copied.rows);
+    let own: LogChats = serde_json::from_value(b.owner("chat_log_chats", json!({}))).unwrap();
+    for (conversation, text) in [(&before, "said-before-clear"), (&after, "said-after-clear")] {
+        for listed in [&chats, &own] {
+            assert_eq!(said(listed, &chat(conversation)).as_deref(), Some(text));
+        }
+    }
+
+    // One row, by its key or as the last said by a time, from the copy and from the computer.
+    let one_row = |by: Value| {
+        let mut asked = json!({"worker": id, "chat": chat(&before)});
+        asked
+            .as_object_mut()
+            .unwrap()
+            .extend(by.as_object().unwrap().clone());
+        asked
+    };
+    let row = |by: Value| -> Option<LogRow> {
+        let there: OneLogRow = ask(&app, "chat_log_row", one_row(by.clone()));
+        let own: OneLogRow = serde_json::from_value(b.owner("chat_log_row", one_row(by))).unwrap();
+        assert_eq!(own, there);
+        there.row
+    };
+    let (first, last) = (&copied.rows[0], &copied.rows[1]);
+    for kept in [first, last] {
+        assert_eq!(row(json!({"key": kept.key})).as_ref(), Some(kept));
+    }
+    assert_eq!(row(json!({"key": last.key + 1000})), None);
+    assert_eq!(row(json!({"until_ms": last.at_ms})).as_ref(), Some(last));
+    assert_eq!(row(json!({"until_ms": first.at_ms - 1})), None);
+    let by_key = one_row(json!({"key": last.key}));
 
     // What is said next is told, and read on from there.
     b.0.reply(&one, "said-while-reading");
@@ -98,6 +146,14 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
         "an agent",
         b.0.as_agent(&one, "chat_log_page", page.clone()),
     );
+    refused(
+        "the relayed app",
+        relayed.call("chat_log_row", by_key.clone()),
+    );
+    refused(
+        "an agent",
+        b.0.as_agent(&one, "chat_log_row", by_key.clone()),
+    );
 
     // The newer one goes alone: the one its process left by `/clear` is still listed and read.
     let there = |key: &str| vendetta_protocol::worker_key(&id, key).unwrap();
@@ -120,9 +176,14 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     let refused = app.call("delete_agent", json!({"agent": there(&before)}));
     let refused = refused.unwrap_err().to_string();
     assert!(refused.contains("its chat stays"), "{refused}");
-    let page = json!({"worker": id, "chat": chat(&before)});
+    let chat = chat(&before);
+    let page = json!({"worker": id, "chat": chat});
     let copied: LogPage = ask(&app, "chat_log_page", page);
     assert_eq!(texts(&copied), ["Go", "said-before-clear"]);
+    let chats: LogChats = ask(&app, "chat_log_chats", json!({"worker": id}));
+    assert_eq!(said(&chats, &chat).as_deref(), Some("said-before-clear"));
+    let kept: OneLogRow = ask(&app, "chat_log_row", by_key);
+    assert_eq!(kept.row.unwrap().text, "said-before-clear");
 
     coordinator.restore();
     wait(

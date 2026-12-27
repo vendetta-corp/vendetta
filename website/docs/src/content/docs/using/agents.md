@@ -171,7 +171,8 @@ Claude's own APIs, and bridges its questions and permission dialogs.
 - **Prompts.** A prompt sent mid-turn shows above Claude's prompt, marked sent from
   Vendetta, and joins the next tool result as a typed one does, or runs next if the turn
   ends first. A slash command runs as if typed; one sent mid-turn runs once the turn
-  ends. A command Claude doesn't know is refused.
+  ends. Only the first that waits shows there; one sent after a slash command goes once
+  that has ended. A command Claude doesn't know is refused.
 - **Approvals.** Each permission dialog reaches the iPhone and web apps and the chooser as
   a card with **Allow once** and **Deny**; a subagent's names the subagent. Several open at
   once are answered one by one, in any order. One that only the terminal can answer says so

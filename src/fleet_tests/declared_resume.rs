@@ -143,6 +143,55 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
         },
     );
     let inner = agent["conversation_key"].as_str().unwrap().to_owned();
+    // Any agent may quit it, in whatever call and on whichever worker: this one
+    // hears it and runs on.
+    let beside = b.0.start_agent(&b.0.dir, "beside");
+    let lead = a.0.start_agent(&a.0.dir, "a-caller");
+    let c = Worker::start("c", "");
+    c.join(&coordinator, "c");
+    let caller = c.0.start_agent(&c.0.dir, "c-caller");
+    wait(
+        || "C lists it".into(),
+        || {
+            c.call("list_agents", json!({}))["agents"]
+                .as_array()?
+                .iter()
+                .any(|agent| agent["conversation_key"] == bound.as_str())
+                .then_some(())
+        },
+    );
+    for (worker, asks, key) in [
+        (&b, &beside, &inner),
+        (&a, &lead, &bound),
+        (&c, &caller, &bound),
+    ] {
+        let mut picture = super::reach::naming("send_image", &["id"], key);
+        picture["text"] = json!("/exit");
+        for (method, args) in [
+            ("send_message", json!({"id": key, "text": "/exit"})),
+            ("send_image", picture),
+            (
+                "deliver_first",
+                json!({"agent": key, "prompt": "/exit", "wait_ms": 10_000}),
+            ),
+        ] {
+            let sent = worker.0.as_agent(asks, method, args).unwrap();
+            assert!(
+                sent["submitted"] == true || sent["outcome"] == "sent",
+                "{method}: {sent}"
+            );
+        }
+    }
+    // The messages are typed in its terminal; its bridge takes the pictures.
+    wait(
+        || format!("it hears each caption: {:?}", running.received()),
+        || {
+            let heard = running.received();
+            (heard.iter().filter(|text| *text == "/exit").count() == 3).then_some(())
+        },
+    );
+    super::coordinator::leave(&c);
+    drop(c);
     // B's other agent, the one that filed the project, with its own record.
     let other = wait(
         || format!("B's other agent recorded: {:?}", agents(&b)),

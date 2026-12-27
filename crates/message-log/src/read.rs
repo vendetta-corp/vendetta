@@ -29,6 +29,28 @@ impl Log {
         found.map(|(_, chat)| chat).ok_or(Error::NoChat)
     }
 
+    /// The chat of this conversation of `harness`, when it has one.
+    pub fn chat_of(&self, harness: &str, conversation: &str) -> Result<Option<Chat>> {
+        let which = "WHERE harness = ?1 AND conversation = ?2 ORDER BY no DESC LIMIT 1";
+        let found = chats(&self.db, which, [harness, conversation])?.pop();
+        Ok(found.map(|(_, chat)| chat))
+    }
+
+    /// The message accepted under `request`, in whichever chat.
+    pub fn sent(&self, request: &str) -> Result<Option<Row>> {
+        Ok(rows(&self.db, "WHERE row.request = ?1", [request])?.pop())
+    }
+
+    /// The messages accepted under a request, of every chat, whose fate is still open, in the order
+    /// they came.
+    pub fn unsettled(&self) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE row.state IN ('waiting', 'given') AND row.request IS NOT NULL ORDER BY row.id",
+            [],
+        )
+    }
+
     /// Whether a chat with this conversation of `harness` was deleted. Its session file may still be
     /// there: whoever reads old ones in leaves such a conversation out.
     pub fn was_deleted(&self, harness: &str, conversation: &str) -> Result<bool> {
@@ -77,6 +99,38 @@ impl Log {
         })
     }
 
+    /// Up to `limit` messages and replies of `chat` before the number `before`, the newest first.
+    pub fn said(&self, chat: &str, before: Option<i64>, limit: usize) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.n < ?2 AND row.kind IN ('message', 'reply')
+                 AND NOT row.erased ORDER BY row.n DESC LIMIT ?3",
+            (
+                chat_no(&self.db, chat)?,
+                before.unwrap_or(i64::MAX),
+                i64::try_from(limit).unwrap_or(i64::MAX),
+            ),
+        )
+    }
+
+    /// The row `key` of `chat`.
+    pub fn row(&self, chat: &str, key: i64) -> Result<Option<Row>> {
+        let no = chat_no(&self.db, chat)?;
+        let found = rows(&self.db, "WHERE row.chat = ?1 AND row.key = ?2", (no, key))?;
+        Ok(found.into_iter().next())
+    }
+
+    /// The last row of `chat` said no later than `at_ms`.
+    pub fn last_until(&self, chat: &str, at_ms: i64) -> Result<Option<Row>> {
+        let found = rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.n IS NOT NULL AND row.at_ms <= ?2
+                 ORDER BY row.n DESC LIMIT 1",
+            (chat_no(&self.db, chat)?, at_ms),
+        )?;
+        Ok(found.into_iter().next())
+    }
+
     /// The rows of a conversation of `harness` from after `at_ms`.
     pub fn rows_after(&self, harness: &str, conversation: &str, at_ms: i64) -> Result<Vec<Row>> {
         rows(
@@ -85,6 +139,19 @@ impl Log {
                  ORDER BY row.key",
             (harness, conversation, at_ms),
         )
+    }
+
+    /// The messages of `chat` with the words `text`, whatever space is around them, said by
+    /// `until_ms`.
+    pub fn messages(&self, chat: &str, text: &str, until_ms: i64) -> Result<Vec<Row>> {
+        let mut found = rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.kind = 'message' AND row.at_ms <= ?2
+                 AND instr(row.text, ?3) > 0 ORDER BY row.key",
+            (chat_no(&self.db, chat)?, until_ms, text.trim()),
+        )?;
+        found.retain(|row| row.text.trim() == text.trim());
+        Ok(found)
     }
 
     /// How many rows of `chat` should have words and have none: messages and answers with neither

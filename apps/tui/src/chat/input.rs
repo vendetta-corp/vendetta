@@ -11,6 +11,10 @@ use vendetta_kit::waiting;
 impl ChatView {
     pub(crate) fn paste(&mut self, text: &str) {
         match self.focus {
+            Focus::Search if self.model.log.shown => {
+                self.search_saved(|query| query.push_str(&crate::dialog::one_line(text)));
+            }
+            _ if self.model.log.shown => {}
             Focus::Composer => {
                 if !self.paste_files(text) {
                     self.composer.paste(text);
@@ -99,6 +103,10 @@ impl ChatView {
             self.list_key_at = Some(std::time::Instant::now());
         }
         match self.focus {
+            Focus::Search if self.model.log.shown => {
+                self.saved_search_key(key);
+                return Outcome::Stay;
+            }
             Focus::Search => return self.search_key(key),
             Focus::Composer => return self.composer_key(key),
             Focus::List | Focus::Chat => {}
@@ -120,6 +128,9 @@ impl ChatView {
                 }
             }
             return Outcome::Stay;
+        }
+        if self.model.log.shown {
+            return self.saved_key(key, page);
         }
         // Rename and Delete are the terminal's own fixed keys.
         if key.modifiers.is_empty() {
@@ -242,7 +253,7 @@ impl ChatView {
     /// approval settled or longer than its card shows, or answered question
     /// opens or closes it; true when it was one.
     pub(super) fn toggle_selected(&mut self) -> bool {
-        let Some(topic) = self.model.open.clone() else {
+        let Some(topic) = self.reading() else {
             return false;
         };
         let Some(id) = self.model.ui(&topic).view.selected.clone() else {
@@ -266,25 +277,21 @@ impl ChatView {
         }
         let foldable = id.starts_with("responses-")
             || id.starts_with(transcript::EDIT_PREFIX)
-            || self
-                .model
-                .chat
-                .shown(Some(&topic), &id)
-                .is_some_and(|message| {
-                    let pending = self.drawn.as_ref().is_some_and(|d| {
-                        d.transcript
-                            .cards
-                            .iter()
-                            .any(|c| c.message == id && !c.choices.is_empty())
-                    });
-                    vendetta_kit::rows::is_resolved_question(&message)
-                        || transcript::is_team_update(&message)
-                        || message.answered.is_some()
-                        || message
-                            .approval
-                            .as_ref()
-                            .is_some_and(|a| !pending || vendetta_kit::approval::card(a).folds())
+            || self.held_message(&id).is_some_and(|message| {
+                let pending = self.drawn.as_ref().is_some_and(|d| {
+                    d.transcript
+                        .cards
+                        .iter()
+                        .any(|c| c.message == id && !c.choices.is_empty())
                 });
+                vendetta_kit::rows::is_resolved_question(&message)
+                    || transcript::is_team_update(&message)
+                    || message.answered.is_some()
+                    || message
+                        .approval
+                        .as_ref()
+                        .is_some_and(|a| !pending || vendetta_kit::approval::card(a).folds())
+            });
         if !foldable {
             return false;
         }
@@ -300,6 +307,7 @@ impl ChatView {
         let open = self.model.open.clone();
         match action {
             ChatAction::SearchChats => self.focus = Focus::Search,
+            ChatAction::AllChats => self.show_saved(),
             ChatAction::NewAgent => return self.new_agent(),
             ChatAction::SelectAgents => {
                 if let Some(topic) = self.selected_topic()
@@ -442,9 +450,13 @@ impl ChatView {
                 let started = open
                     .as_deref()
                     .is_some_and(|topic| self.model.retry_start(topic));
+                if !started {
+                    self.model.retry_live();
+                }
                 if let Some(topic) = self
                     .open()
                     .filter(|t| !started && t.history == Some(TopicHistory::Failed))
+                    .filter(|t| !self.model.is_logged(&t.id))
                 {
                     let topic = topic.id.clone();
                     self.model.retry_history(&topic);
@@ -493,11 +505,11 @@ impl ChatView {
             }
             ChatAction::Top => match self.focus {
                 Focus::Chat => self.scroll(isize::MAX / 2),
-                _ => self.selected = 0,
+                _ => self.move_selection(isize::MIN / 2),
             },
             ChatAction::Bottom => match self.focus {
                 Focus::Chat => {
-                    if let Some(topic) = self.model.open.clone() {
+                    if let Some(topic) = self.reading() {
                         let view = &mut self.model.ui(&topic).view;
                         view.scroll = 0;
                         view.selected = None;
@@ -505,7 +517,7 @@ impl ChatView {
                         self.mark_read();
                     }
                 }
-                _ => self.selected = self.rows.len().saturating_sub(1),
+                _ => self.move_selection(isize::MAX / 2),
             },
             // Handled before an action is looked up.
             ChatAction::Row(_) | ChatAction::ListPage(_) => {}
@@ -523,6 +535,12 @@ impl ChatView {
     }
 
     pub(super) fn move_selection(&mut self, by: isize) {
+        if self.model.log.shown {
+            let chats = self.model.log_list().chats.len();
+            let selected = &mut self.model.log.selected;
+            *selected = crate::select::step(*selected, by, chats);
+            return;
+        }
         self.selected = crate::select::step(self.selected, by, self.rows.len());
     }
 
@@ -670,7 +688,7 @@ impl ChatView {
             return;
         }
         let at = ratatui::layout::Position::new(mouse.column, mouse.row);
-        if self.transcript_area.contains(at) && self.model.open.is_some() {
+        if self.transcript_area.contains(at) && self.reading().is_some() {
             self.scroll(by);
         } else if self.list_area.contains(at) {
             self.move_selection(-by);

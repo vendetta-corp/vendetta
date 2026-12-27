@@ -1,11 +1,12 @@
 //! `log`: chats read from the message log (docs/app-protocol.md, "The message log"), beside the
 //! chats the router shows. A computer's app reads that computer's log; the coordinator's the
-//! copies of every computer's. No app shows it yet: [`compare`] says where the two part, by counts
-//! and ids, never by words.
+//! copies of every computer's. The apps list and show them to read, and draw their own
+//! chats the old way still: [`compare`] says where the two part, by counts and ids, never by words.
 
 use super::{CALL_TIMEOUT, Lane, Shared, run_time, spawn_reply, spawn_request};
-use crate::app::log_anchor;
+use crate::app::{log_anchor, sent_as};
 use crate::app_wire as wire;
+use crate::media_store::FilesOf;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +22,9 @@ use vendetta_protocol_rt::{Client, deadline};
 const NAME: &str = "message-log";
 /// How often one chat is compared, at most.
 const COMPARE: Duration = Duration::from_secs(60);
+/// How long the news of a row waits for the message it is to name it, and how often that is looked at.
+const NAMING: Duration = Duration::from_millis(250);
+const STEP: Duration = Duration::from_millis(50);
 /// The newest replies compared, and how old one is that both have had time for.
 const COMPARED: u32 = 200;
 const SETTLED: Duration = Duration::from_secs(30);
@@ -31,6 +35,8 @@ pub(super) struct Log {
     client: Mutex<Option<Arc<Client>>>,
     followers: Mutex<Followers>,
     compared: Mutex<HashMap<String, (Instant, Parted)>>,
+    /// Chats' conversations, by computer and the log's own ID: a row names its chat alone.
+    conversations: Mutex<HashMap<(String, String), Option<String>>>,
 }
 
 /// Connections that asked for the log, each with the computers it was told have something new and
@@ -38,6 +44,8 @@ pub(super) struct Log {
 #[derive(Default)]
 struct Followers {
     told: HashMap<u64, HashSet<String>>,
+    /// The messages with files noted late whose rows each was sent again, by their counts.
+    filed: HashMap<u64, HashSet<u64>>,
     /// A thread listens for them.
     listening: bool,
 }
@@ -70,11 +78,11 @@ pub(super) fn request(
         "log",
         request,
         action,
-        move |shared| answer(shared, &asked, args),
+        move |shared| answer(shared, connection, &asked, args),
     )
 }
 
-fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
+fn answer(shared: &Shared, connection: u64, action: &str, args: wire::LogArgs) -> Result<Value> {
     let worker = args.worker.clone().unwrap_or_default();
     let chat = || args.chat.clone().context("Missing chat");
     let value = match action {
@@ -99,8 +107,11 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
                 limit: args.limit.map(|limit| limit as usize),
             };
             let page: rpc::LogPage = call(shared, &asked)?;
+            if let Some(missing) = args.missing {
+                tell_missing(&asked, missing, &page);
+            }
             serde_json::to_value(wire::LogPage {
-                rows: rows(shared, page.rows),
+                rows: rows(shared, &worker, page.rows),
                 more: page.more,
                 at: place(page.at),
             })
@@ -111,15 +122,19 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
                 after: given(args.at.context("Missing place")?),
                 open: args.open,
             };
-            let changes: rpc::LogChanges = call(shared, &asked)?;
+            let mut changes: rpc::LogChanges = call(shared, &asked)?;
+            if !changes.behind && !changes.anew {
+                filed(shared, connection, &asked, &mut changes.rows);
+            }
             serde_json::to_value(wire::LogChanges {
                 behind: changes.behind,
                 anew: changes.anew,
-                rows: rows(shared, changes.rows),
+                rows: rows(shared, &worker, changes.rows),
                 chats: chats(shared, &worker, changes.chats),
                 gone: changes.gone,
                 at: changes.at.map(place),
                 more: changes.more,
+                earlier: changes.earlier,
             })
         }
         "file" => {
@@ -135,6 +150,28 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
         _ => bail!("Unknown log action"),
     };
     Ok(value?)
+}
+
+/// Says that an app missed rows between those it had, and reads the chat again; and whether this
+/// page of it lacks some too, so that the log does. Counts and the chat's id alone.
+fn tell_missing(asked: &rpc::ChatLogPage, missing: u32, page: &rpc::LogPage) {
+    let chat = &asked.chat;
+    if asked.before.is_none() {
+        eprintln!("Message log: an app missed {missing} rows of chat {chat} and reads it again");
+    }
+    // A copy with more to come may have a part of a move.
+    let lacks = lacking(page, asked.before);
+    if lacks > 0 && page.at.seen <= page.at.rev {
+        eprintln!("Message log: the log itself lacks {lacks} rows of chat {chat}");
+    }
+}
+
+/// How many rows are missing between those of a page, and between it and its ends.
+fn lacking(page: &rpc::LogPage, before: Option<i64>) -> i64 {
+    let mut last = (!page.more).then_some(0);
+    let places = page.rows.iter().filter_map(|row| row.n).chain(before);
+    let lacks = places.filter_map(|n| last.replace(n).map(|last| (n - last - 1).max(0)));
+    lacks.sum()
 }
 
 /// Deletes the chat everywhere, as Delete does, whether or not an agent of it is listed.
@@ -202,9 +239,16 @@ fn computers(shared: &Shared) -> Result<wire::LogComputers> {
 }
 
 fn chats(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::LogChat> {
-    let state = shared.hub.lock();
+    let mut known = lock(&shared.log.conversations);
+    for chat in &chats {
+        let named = (worker.to_owned(), chat.id.clone());
+        known.insert(named, chat.conversation.clone());
+    }
+    drop(known);
+    let own = (!worker.is_empty()).then_some(worker);
     let chats = chats.into_iter().map(|chat| wire::LogChat {
-        topic: (chat.conversation.as_ref()).and_then(|key| state.log_topic(worker, key)),
+        fleet_key: (chat.conversation.as_ref())
+            .map(|key| vendetta_protocol::reference::place_hash(key, own)),
         id: chat.id,
         harness: chat.harness,
         project: chat.project,
@@ -217,22 +261,49 @@ fn chats(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::L
     chats.collect()
 }
 
-fn rows(shared: &Shared, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
+/// The conversation of the chat a row names. One no list has said yet is looked up once.
+fn conversation(shared: &Shared, worker: &str, chat: &str) -> Option<String> {
+    let named = (worker.to_owned(), chat.to_owned());
+    if let Some(known) = lock(&shared.log.conversations).get(&named) {
+        return known.clone();
+    }
+    let found = kept(shared, worker, |kept| kept.id == chat).ok()?;
+    let conversation = found.and_then(|found| found.conversation);
+    lock(&shared.log.conversations).insert(named, conversation.clone());
+    conversation
+}
+
+fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
+    let mut topics: HashMap<String, Option<String>> = HashMap::new();
+    for row in &rows {
+        if !topics.contains_key(&row.chat) {
+            let topic = conversation(shared, worker, &row.chat)
+                .and_then(|key| shared.hub.lock().log_topic(worker, &key));
+            topics.insert(row.chat.clone(), topic);
+        }
+    }
     let drawn = rows.into_iter().map(|row| {
-        // Its views know the chat a message is in by the row's.
-        let topic = Some(row.chat.clone());
         // Let go between rows: a page of long ones takes a while to draw.
-        let message = (shared.hub).log_message(&shared.hub.lock(), &topic, &row);
+        let message = (shared.hub).log_message(&shared.hub.lock(), &topics[&row.chat], &row);
         let data = |name: &str| row.data.as_ref().map(|data| data[name].clone());
+        let text = |name: &str| data(name).and_then(|text| text.as_str().map(str::to_owned));
         let name = match row.kind.as_str() {
             "tool" | "question" | "approval" => Some(row.text.clone()),
-            "notice" => data("what").and_then(|what| what.as_str().map(str::to_owned)),
+            // The call's own row names the tool.
+            "decision" => row.about.is_none().then(|| row.text.clone()),
+            "notice" => text("what"),
             _ => None,
         };
         wire::LogRow {
-            source: None,
-            decision: None,
-            line: None,
+            source: row.source,
+            decision: (data("allowed").and_then(|allowed| allowed.as_bool()))
+                .filter(|_| row.kind == "decision")
+                .map(|allowed| wire::LogDecision {
+                    call: text("call"),
+                    allowed,
+                    by: text("by").unwrap_or_default(),
+                }),
+            line: text("line"),
             message,
             name,
             failed: data("failed").and_then(|failed| failed.as_bool()),
@@ -257,6 +328,81 @@ fn rows(shared: &Shared, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
         }
     });
     drawn.collect()
+}
+
+/// Adds to `rows` those of the open chats whose files were noted after they may have been sent, as a
+/// video's that was converted first: nothing of the row itself changed.
+fn filed(
+    shared: &Shared,
+    connection: u64,
+    asked: &rpc::ChatLogChanges,
+    rows: &mut Vec<rpc::LogRow>,
+) {
+    // Let go before the state is locked: who holds that takes this.
+    let noted = shared.hub.media().noted();
+    for (count, noted) in noted {
+        let sent = lock(&shared.log.followers);
+        if (sent.filed.get(&connection)).is_some_and(|sent| sent.contains(&count)) {
+            continue;
+        }
+        drop(sent);
+        let row = shared.hub.lock().row_of_noted(&noted);
+        let Some((log, said_ms)) =
+            row.filter(|(log, _)| log.worker == asked.worker && asked.open.contains(&log.chat))
+        else {
+            continue;
+        };
+        let Ok(row) = noted_row(shared, log, said_ms, &noted.of) else {
+            continue;
+        };
+        // One that is not here yet comes with its files.
+        if let Some(row) = row
+            && rows
+                .iter()
+                .all(|known| (&known.chat, known.key) != (&row.chat, row.key))
+        {
+            rows.push(row);
+        }
+        let mut followers = lock(&shared.log.followers);
+        if followers.told.contains_key(&connection) {
+            followers.filed.entry(connection).or_default().insert(count);
+        }
+    }
+}
+
+fn noted_row(
+    shared: &Shared,
+    log: wire::ChatInLog,
+    said_ms: i64,
+    of: &FilesOf,
+) -> Result<Option<rpc::LogRow>> {
+    let last: rpc::OneLogRow = call(
+        shared,
+        &rpc::ChatLogRow {
+            worker: log.worker.clone(),
+            chat: log.chat.clone(),
+            key: None,
+            until_ms: Some(said_ms),
+        },
+    )?;
+    let Some(n) = last.row.and_then(|row| row.n) else {
+        return Ok(None);
+    };
+    // Others may have been said at the same time.
+    let page: rpc::LogPage = call(
+        shared,
+        &rpc::ChatLogPage {
+            worker: log.worker,
+            chat: log.chat,
+            before: Some(n + 1),
+            limit: Some(10),
+        },
+    )?;
+    let is_it = |row: &rpc::LogRow| match of {
+        FilesOf::Reply(anchor) => log_anchor(row).as_ref() == Some(anchor),
+        FilesOf::Sent(name) => sent_as(row) == Some(name),
+    };
+    Ok(page.rows.into_iter().rev().find(is_it))
 }
 
 fn place(place: rpc::LogPlace) -> wire::LogPlace {
@@ -287,14 +433,17 @@ fn given(place: wire::LogPlace) -> rpc::LogPlace {
     }
 }
 
-fn connect(shared: &Shared) -> Result<Client> {
+pub(super) fn connect(shared: &Shared) -> Result<Client> {
     deadline::by(Instant::now() + CALL_TIMEOUT, || {
         Client::connect(&shared.control, NAME)
     })
 }
 
 /// Asks on the log's own connection, made anew once it closed.
-fn call<R: vendetta_protocol::rpc::Request>(shared: &Shared, asked: &R) -> Result<R::Reply> {
+pub(super) fn call<R: vendetta_protocol::rpc::Request>(
+    shared: &Shared,
+    asked: &R,
+) -> Result<R::Reply> {
     let client = {
         let mut held = lock(&shared.log.client);
         match &*held {
@@ -326,13 +475,24 @@ fn follow(shared: &Arc<Shared>, connection: u64, action: &str, args: &wire::LogA
 }
 
 pub(super) fn forget(shared: &Shared, connection: u64) {
-    lock(&shared.log.followers).told.remove(&connection);
+    let mut followers = lock(&shared.log.followers);
+    followers.told.remove(&connection);
+    followers.filed.remove(&connection);
 }
 
 /// Passes on which computers have something new, while a connection asks for it.
 fn listen(shared: &Shared) {
     let mut events = None;
+    let mut noted = u64::MAX;
     loop {
+        let files = shared.hub.media().noted();
+        for (_, files) in files.iter().filter(|(count, _)| *count > noted) {
+            let row = shared.hub.lock().row_of_noted(files);
+            if let Some((log, _)) = row {
+                tell(shared, &log.worker);
+            }
+        }
+        noted = files.last().map_or(0, |(count, _)| *count);
         {
             let mut followers = lock(&shared.log.followers);
             if followers.told.is_empty() || shared.stop.load(Ordering::Acquire) {
@@ -357,11 +517,29 @@ fn listen(shared: &Shared) {
             }
         };
         match client.next_event(Duration::from_secs(1)) {
-            Ok(Some(Event::ChatLog { worker })) => tell(shared, &worker),
+            Ok(Some(Event::ChatLog { worker })) => {
+                rows_named(shared, &worker);
+                tell(shared, &worker);
+            }
             Ok(Some(_)) => tell(shared, ""),
             Ok(None) => {}
             Err(_) => events = None,
         }
+    }
+}
+
+/// Waits a moment for the messages just sent to have the names of their rows, so an app hears those
+/// before it asks for the rows.
+fn rows_named(shared: &Shared, worker: &str) {
+    let until = Instant::now() + vendetta_protocol::timer("ROW_NAMED", NAMING);
+    let mut state = shared.hub.lock();
+    while state.awaits_a_row(worker, vendetta_protocol::now_ms().cast_signed()) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || shared.stop.load(Ordering::Acquire) {
+            return;
+        }
+        let waited = shared.hub.changed.wait_timeout(state, left.min(STEP));
+        state = waited.unwrap_or_else(|poison| poison.into_inner()).0;
     }
 }
 
@@ -436,23 +614,23 @@ fn parted(shared: &Shared, topic: &str) -> Result<Option<Parted>> {
         },
     )?;
     let shown = shared.hub.lock().shown_replies(topic);
-    let logged = page.rows.iter();
-    let logged = logged.filter_map(|row| Some((row.at_ms, log_anchor(row)?)));
-    let from = page.rows.first().map(|row| row.at_ms).filter(|_| page.more);
     let until = crate::app_devices::now_ms() - SETTLED.as_millis() as i64;
-    Ok(Some(count(shown, logged.collect(), from, until)))
+    Ok(Some(count(shown, &page, until)))
 }
 
-/// How many replies are shown alone, and logged alone, of the time both reach back to. A reply's
-/// time differs a little between the two.
-fn count(
-    shown: Vec<(i64, String)>,
-    logged: Vec<(i64, String)>,
-    from: Option<i64>,
-    until: i64,
-) -> Parted {
+/// How many replies are shown alone, and logged alone, of the time both reach back to: where the log
+/// has more than its `page`, that of the first reply there. Other rows may be of long before those
+/// around them, as a decision noted late is. A reply's time differs a little between the two.
+fn count(shown: Vec<(i64, String)>, page: &rpc::LogPage, until: i64) -> Parted {
+    let logged = page.rows.iter();
+    let logged = logged.filter_map(|row| Some((row.at_ms, log_anchor(row)?)));
+    let logged: Vec<(i64, String)> = logged.collect();
     let oldest = shown.iter().map(|(at, _)| *at).min().unwrap_or(until);
-    let from = from.unwrap_or(i64::MIN).max(oldest);
+    let reaches = match page.more {
+        true => logged.first().map_or(until, |(at, _)| *at),
+        false => i64::MIN,
+    };
+    let from = reaches.max(oldest);
     let ids = |of: &[(i64, String)]| -> BTreeSet<String> {
         of.iter().map(|(_, anchor)| anchor.clone()).collect()
     };
@@ -472,20 +650,58 @@ mod tests {
 
     #[test]
     fn replies_in_one_of_the_two_alone_are_counted_where_both_reach() {
-        let of = |replies: &[(i64, &str)]| -> Vec<_> {
+        let shown = |replies: &[(i64, &str)]| -> Vec<_> {
+            let anchor = vendetta_protocol::reference::reply_anchor;
             let replies = replies.iter();
-            replies
-                .map(|(at, anchor)| (*at, (*anchor).into()))
-                .collect()
+            replies.map(|(at, text)| (*at, anchor(text))).collect()
         };
-        let logged = of(&[(1, "old"), (10, "a"), (20, "b"), (30, "c"), (99, "new")]);
+        let page = |rows: &[(i64, &str, &str)], more: bool| rpc::LogPage {
+            rows: (rows.iter())
+                .map(|(at_ms, kind, text)| rpc::LogRow {
+                    at_ms: *at_ms,
+                    kind: (*kind).into(),
+                    text: (*text).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            more,
+            ..Default::default()
+        };
+        let reply = |at: i64, text: &'static str| (at, "reply", text);
+        let (a, b, c) = (reply(10, "a"), reply(20, "b"), reply(30, "c"));
+        let all = page(&[reply(1, "old"), a, b, c, reply(99, "new")], false);
         // Before what the chat shows, and too new to be sure of.
-        let same = of(&[(10, "a"), (21, "b"), (30, "c")]);
-        assert_eq!(count(same, logged.clone(), None, 50), (0, 0));
-        let other = of(&[(10, "a"), (25, "x"), (30, "c")]);
-        assert_eq!(count(other, logged.clone(), None, 50), (1, 1));
-        // Older than the log's page reaches.
-        let long = of(&[(2, "older"), (10, "a"), (20, "b"), (30, "c")]);
-        assert_eq!(count(long, logged[1..].to_vec(), Some(10), 50), (0, 0));
+        let same = shown(&[(10, "a"), (21, "b"), (30, "c")]);
+        assert_eq!(count(same, &all, 50), (0, 0));
+        let other = shown(&[(10, "a"), (25, "x"), (30, "c")]);
+        assert_eq!(count(other, &all, 50), (1, 1));
+        // Older than the log's page reaches, also where that begins with a notice of long before.
+        let long = || shown(&[(5, "older"), (10, "a"), (20, "b"), (30, "c")]);
+        assert_eq!(count(long(), &page(&[a, b, c], true), 50), (0, 0));
+        let late = (3, "notice", "");
+        assert_eq!(count(long(), &page(&[late, b, c], true), 50), (0, 0));
+        assert_eq!(count(long(), &page(&[late, b], true), 50), (1, 0));
+        // Without a reply the page says nothing of them.
+        assert_eq!(count(long(), &page(&[late], true), 50), (0, 0));
+    }
+
+    #[test]
+    fn a_page_that_lacks_rows_is_told_from_a_whole_one() {
+        let page = |places: &[i64], more: bool| rpc::LogPage {
+            rows: (places.iter())
+                .map(|n| rpc::LogRow {
+                    n: Some(*n),
+                    ..Default::default()
+                })
+                .collect(),
+            more,
+            ..Default::default()
+        };
+        assert_eq!(lacking(&page(&[1, 2, 3], false), None), 0);
+        assert_eq!(lacking(&page(&[7, 8], true), Some(9)), 0);
+        assert_eq!(lacking(&page(&[], false), None), 0);
+        // Between two, at its end, and at the chat's beginning.
+        assert_eq!(lacking(&page(&[7, 10], true), Some(12)), 3);
+        assert_eq!(lacking(&page(&[3], false), None), 2);
     }
 }

@@ -52,6 +52,40 @@ pub const PAIR: &str = "pair";
 /// order, at most [`MAX_ENDED_CHATS`].
 pub const ENDED_CHATS: &str = "ended_chats";
 pub const MAX_ENDED_CHATS: usize = 2000;
+/// The methods of the chat plugins' services that are the owner's alone: of
+/// plugins, only one that speaks for the owner may call them.
+pub const OF_THE_OWNER: &[&str] = &[
+    BOUND_TOPICS,
+    "delete_start",
+    ENDED_CHATS,
+    ENDPOINT,
+    PAIR,
+    "starts",
+];
+
+/// `app_chats {}`, for the worker alone, in the service of a plugin that serves the apps:
+/// `{chats: [AppChat]}`, its chats that have a conversation, for the message log's check.
+pub const APP_CHATS: &str = "app_chats";
+
+/// A chat of the app and its conversation ([`APP_CHATS`]), whatever worker it runs on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppChat {
+    pub topic: String,
+    pub conversation_key: String,
+    pub history: AppHistory,
+}
+
+/// A chat's earlier messages in the app ([`AppChat`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppHistory {
+    #[default]
+    Shown,
+    /// They have their turn yet: chats nobody opened are read one at a time.
+    Waits,
+    /// They could not be read, or an app opened the chat and waits for them.
+    Lacks,
+}
 
 /// An exited chat the apps list ([`ENDED_CHATS`]), whatever its age or worker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

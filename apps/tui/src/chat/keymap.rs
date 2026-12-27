@@ -86,6 +86,8 @@ pub(crate) enum ChatAction {
     FindInChat,
     /// `g`: the next letter opens that plugin page.
     GoToPage,
+    /// Every chat of the message log in place of the list, and back.
+    AllChats,
     /// Pick the computer Chats connects to.
     Connect,
     /// Move the selected chat up one slot among its siblings.
@@ -169,6 +171,12 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         Connect,
         "Connect to the coordinator or another computer",
         &["Ctrl+t"],
+    ),
+    (
+        "allChats",
+        AllChats,
+        "Every chat of any age, to read; again, back",
+        &["A"],
     ),
     ("reply", Reply, "Reply to the selected message", &["y"]),
     (
@@ -496,13 +504,16 @@ impl ChatKeys {
             };
             bindings.push((*chat, keys));
         }
-        // Its default gives way to a key the owner gave another action.
-        if !overrides.contains_key("connect") {
+        // Their defaults give way to a key the owner gave another action.
+        for gives in [Connect, AllChats] {
+            if overrides.contains_key(id(gives)) {
+                continue;
+            }
             let taken: Vec<Key> = (bindings.iter())
-                .filter(|(action, _)| *action != Connect)
+                .filter(|(action, _)| *action != gives)
                 .flat_map(|(_, keys)| keys.clone())
                 .collect();
-            if let Some((_, keys)) = bindings.iter_mut().find(|(action, _)| *action == Connect) {
+            if let Some((_, keys)) = bindings.iter_mut().find(|(action, _)| *action == gives) {
                 keys.retain(|key| !taken.contains(key));
             }
         }

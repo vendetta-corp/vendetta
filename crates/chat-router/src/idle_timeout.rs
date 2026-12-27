@@ -67,7 +67,7 @@ impl HeldPrompt {
 pub(super) struct HeldReceipt {
     conversation_key: String,
     destination: Destination,
-    sequences: Vec<i64>,
+    pub(super) sequences: Vec<i64>,
     recovery_notified: bool,
 }
 
@@ -738,6 +738,7 @@ impl Router {
             self.held_prompts.remove(&key);
         }
         self.release_held_input(&key, sequence);
+        self.disown(sequence);
         self.save()?;
         Ok(true)
     }
@@ -758,6 +759,7 @@ impl Router {
             self.state.spoken.retain(|receipt| {
                 receipt.destination != *destination || receipt.sequence != sequence
             });
+            self.disown(sequence);
             self.save()?;
             return Ok(true);
         }
@@ -779,6 +781,7 @@ impl Router {
             return Ok(false);
         };
         self.release_held_input(&key, sequence);
+        self.disown(sequence);
         self.save()?;
         Ok(true)
     }
@@ -796,7 +799,8 @@ impl Router {
         if held.updates.is_empty() {
             self.held_prompts.remove(key);
         }
-        self.dropped(key, &dropped)
+        self.dropped(key, &dropped)?;
+        Ok(waiting::dropped_line(dropped.len()))
     }
 
     /// The rest of an album under way for conversation `old`, whose chat is

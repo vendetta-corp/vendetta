@@ -112,6 +112,9 @@ pub struct State {
     /// The owner's pins, from the snapshot and the `pinned` event.
     #[serde(default)]
     pub pinned: Pinned,
+    /// What the server says of each chat drawn from the message log, by topic.
+    #[serde(default)]
+    pub lines: BTreeMap<String, wire::ChatLine>,
 }
 
 /// The owner's pins (docs/app-protocol.md, `pinned`).
@@ -451,10 +454,11 @@ pub(super) fn delivery(previous: &Message, incoming: &Message) -> Option<Deliver
     later(previous.delivery, incoming.delivery)
 }
 
-/// Why a refused owner message was refused, as a new copy of it arrives.
+/// Why an owner message was refused, or what it waits for, as a new copy of it arrives.
 pub(super) fn reason(previous: &Message, incoming: &Message) -> Option<String> {
     if incoming.delivery != Some(Delivery::Rejected) {
-        return None;
+        let waits = incoming.receipt == Some(wire::Receipt::Waiting);
+        return incoming.reason.clone().filter(|_| waits);
     }
     incoming.reason.clone().or_else(|| previous.reason.clone())
 }
@@ -465,6 +469,16 @@ pub(super) fn brings_alert(message: &Message, previous: Option<&Message>) -> boo
         && message.alert.is_some()
         && !message.history
         && previous.is_none_or(|p| p.alert.is_none())
+}
+
+/// `held` with what follows its first `from` replaced by `added`.
+fn spliced<T: Clone + Default>(held: &[T], from: usize, added: &[T]) -> Vec<T> {
+    let mut next = held[..from.min(held.len())].to_vec();
+    if !added.is_empty() {
+        next.resize(from, T::default());
+        next.extend_from_slice(added);
+    }
+    next
 }
 
 /// The message a progress change makes of `held`, when `held` is at its
@@ -501,6 +515,9 @@ pub(super) fn applied(delta: &wire::ProgressDelta, held: &Message) -> Option<Mes
     }
     let same = held.same.as_deref().unwrap_or_default();
     next.same = Some(same.iter().take(from).chain(&delta.same).cloned().collect());
+    // One for each response, or none at all.
+    next.sources = spliced(&held.sources, from, &delta.sources);
+    next.said_ms = spliced(&held.said_ms, from, &delta.said);
     next.thinking = (!delta.thinking.is_empty()).then(|| delta.thinking.clone());
     next.links = (!delta.links.is_empty()).then(|| delta.links.clone());
     next.refs = (!delta.refs.is_empty()).then(|| delta.refs.clone());

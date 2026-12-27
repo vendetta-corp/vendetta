@@ -41,6 +41,8 @@ pub struct ProgressResult {
     /// The sub-agents its harness lists from its own records.
     pub subagents: Vec<vendetta_harness::native::Subagent>,
     pub edits: Vec<vendetta_protocol::relayed::LiveEdit>,
+    /// Which records the text's responses are from, asked for with the edits.
+    pub pieces: Vec<vendetta_protocol::Piece>,
     pub supported: bool,
     pub turn_id: Option<String>,
     pub schedule_run: Option<String>,
@@ -83,6 +85,9 @@ pub struct HistoryEntry {
     /// A final reply's record.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) record: Option<String>,
+    /// What the message log calls the row of a prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) source: Option<String>,
     /// A prompt given while the agent was not done with what it was given before.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) joined: bool,
@@ -104,6 +109,7 @@ impl HistoryEntry {
             interrupted: self.interrupted,
             error: self.error,
             record: self.record,
+            source: self.source,
             joined: self.joined,
         }
     }
@@ -127,6 +133,7 @@ impl From<wire::HistoryEntry> for HistoryEntry {
             interrupted: entry.interrupted,
             error: entry.error,
             record: entry.record,
+            source: entry.source,
             joined: entry.joined,
         }
     }
@@ -367,6 +374,7 @@ pub fn read_progress(
             tools: Vec::new(),
             subagents: Vec::new(),
             edits: Vec::new(),
+            pieces: Vec::new(),
             supported: false,
             turn_id: None,
             schedule_run: None,
@@ -393,6 +401,7 @@ pub fn read_progress(
         tools: progress.tools,
         subagents: progress.subagents,
         edits: progress.edits,
+        pieces: progress.pieces,
         supported: true,
         turn_id: progress.turn_id,
         schedule_run: progress.schedule_run,

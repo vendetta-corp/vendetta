@@ -12,10 +12,11 @@ use crate::{
     rpc::Remote,
     served::Served,
     wire::{
-        Cursor, HistoryContent, HistoryEntry, HistoryRead, Message, MessagesRead, ProgressRead,
-        SessionRef, ToolCall, Usage,
+        Cursor, HistoryContent, HistoryEntry, HistoryRead, LogPart, LogRead, Message, MessagesRead,
+        ProgressRead, SessionRef, ToolCall, Usage,
     },
 };
+use anyhow::Context;
 pub use anyhow::Result;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
@@ -93,6 +94,17 @@ fn session(session_id: &str, hint: Option<&Path>) -> SessionRef {
     }
 }
 
+/// What the message log would keep of a transcript, whether or not `plugin` keeps one yet.
+pub fn log_of(plugin: &'static dyn Plugin, session_id: &str, hint: &Path) -> Result<LogPart> {
+    let read = LogRead {
+        session: session(session_id, Some(hint)),
+        offset: 0,
+        mark: 0,
+    };
+    let log = Served::new(plugin).log_of(&read)?;
+    log.context("No such transcript")
+}
+
 fn messages_read(
     session_id: &str,
     conversation: &str,
@@ -149,6 +161,7 @@ pub struct ProgressResult {
     pub tools: Vec<ToolCall>,
     pub subagents: Vec<crate::native::Subagent>,
     pub edits: Vec<vendetta_protocol::relayed::LiveEdit>,
+    pub pieces: Vec<vendetta_protocol::Piece>,
     pub turn_id: Option<String>,
     pub schedule_run: Option<String>,
     pub reset: bool,
@@ -176,6 +189,7 @@ pub fn read_progress(
         tools: progress.tools,
         subagents: progress.subagents,
         edits: progress.edits,
+        pieces: progress.pieces,
         turn_id: progress.turn_id,
         schedule_run: progress.schedule_run,
         reset: progress.reset,

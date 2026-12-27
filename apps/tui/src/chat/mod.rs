@@ -17,6 +17,7 @@ pub(crate) mod hosts;
 pub(crate) mod images;
 pub(crate) mod keymap;
 pub(crate) mod list;
+mod live;
 pub(crate) mod markdown;
 pub(crate) mod model;
 pub(crate) mod naming;
@@ -25,6 +26,7 @@ pub(crate) mod presence;
 mod queue;
 pub(crate) mod reader;
 mod reading;
+mod saved;
 pub(crate) mod session;
 mod snooze;
 pub(crate) mod transcript;
@@ -318,6 +320,8 @@ pub(crate) struct ChatView {
     answer_guard: std::time::Duration,
     /// The transcript's height when last drawn.
     height: usize,
+    /// Lines above the transcript that take its own, as drawn last.
+    notes: usize,
     /// Where the transcript and the list were last drawn, for the wheel.
     transcript_area: Rect,
     list_area: Rect,
@@ -444,6 +448,7 @@ impl ChatView {
             moved: false,
             answer_guard: answer_guard(),
             height: 0,
+            notes: 0,
             transcript_area: Rect::default(),
             list_area: Rect::default(),
             here: false,
@@ -540,23 +545,39 @@ impl ChatView {
             }
         }
         self.model.ask_busy_tool_details_again();
+        self.model.log_again();
+        if self.model.live_due() {
+            self.generation += 1;
+            changed.open = true;
+        }
         let delivered = self.deliver();
         self.settle(changed) || delivered
     }
 
     fn absorb(&mut self, incoming: session::Incoming, changed: &mut Changed) {
         let applied = self.model.apply(incoming);
-        if applied.open {
+        // Only what the chat on screen shows is built again.
+        if if self.model.log.shown {
+            applied.log_open
+        } else {
+            applied.open
+        } {
             self.generation += 1;
         }
         changed.list |= applied.list;
         changed.open |= applied.open;
         changed.link |= applied.link;
+        changed.log |= applied.log;
+        changed.log_open |= applied.log_open;
     }
 
     /// Sends what the model asked to and keeps the list and read markers up
     /// with what changed; true when something changed to draw.
     fn settle(&mut self, mut changed: Changed) -> bool {
+        if changed.open {
+            self.model.draw_live();
+        }
+        self.model.log_ask();
         self.flush();
         if changed.any() {
             self.refresh_menu();

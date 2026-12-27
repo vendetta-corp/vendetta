@@ -1,9 +1,10 @@
 //! Sandbox declared-agent sync and coordinator fleet handover and
 //! placement helpers.
 
-use super::{Reconciler, TELL_AGAIN, agents::listed};
+use super::{Reconciler, TELL_AGAIN, agents::listed, launch::closed_since};
 use crate::projects::file;
-use serde_json::Value;
+use anyhow::Result;
+use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     time::Instant,
@@ -11,22 +12,27 @@ use std::{
 use vendetta_agents::agents::bindings::{self, Declared};
 
 impl Reconciler {
-    /// Tells each running sandbox which of its agents its project file
+    /// Tells each running sandbox which of its agents a project file
     /// declares, when that changed and every [`TELL_AGAIN`], as its worker
     /// keeps that in memory only.
     pub(super) fn tell_sandboxes(&mut self) {
-        let Ok(store) = bindings::current() else {
-            return;
-        };
         let now = Instant::now();
-        let running: Vec<(String, String)> = self
+        let running: Vec<String> = self
             .view
             .sandboxes()
             .filter(|(_, _, up)| *up)
-            .map(|(folder, name, _)| (folder.to_owned(), name.to_owned()))
+            .map(|(_, name, _)| name.to_owned())
             .collect();
-        for (folder, name) in running {
-            let keys = declared_in(&store, &folder, &name);
+        if running.is_empty() {
+            return;
+        }
+        let mut declared = bindings::declared_in_sandboxes();
+        for name in running {
+            let keys: Vec<String> = declared
+                .remove(&name)
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
             let due = match self.told.get(&name) {
                 Some((sent, at)) => *sent != keys || now.duration_since(*at) >= TELL_AGAIN,
                 None => !keys.is_empty(),
@@ -59,13 +65,16 @@ impl Reconciler {
     /// coordinator's, under this worker's root; those of one another worker
     /// runs now, which the coordinator holds, are dropped here (their agents
     /// run on, that worker's to keep); and each changed one is sent up.
-    pub(super) fn hand_over(&mut self, heartbeat: &vendetta_protocol_rt::Heartbeat) {
+    ///
+    /// Fails, and takes none up, while this worker's own history can't say
+    /// whether one it had for another worker was closed here since.
+    pub(super) fn hand_over(&mut self, heartbeat: &vendetta_protocol_rt::Heartbeat) -> Result<()> {
         let Some(me_id) = vendetta_base::enrollment::worker_id() else {
-            return;
+            return Ok(());
         };
         let me = crate::projects::registry::me();
         if me.is_empty() {
-            return;
+            return Ok(());
         }
         let projects = crate::projects::registry::store();
         let shared = crate::projects::registry::bindings();
@@ -94,28 +103,36 @@ impl Reconciler {
                 .cloned()
                 .unwrap_or_default()
         };
+        let key_of = |declared: &Declared| file::project_key(&declared.folder);
+        let bound: HashSet<String> = bindings::current()
+            .map_err(anyhow::Error::msg)?
+            .agents
+            .iter()
+            .filter_map(key_of)
+            .collect();
+        let mut taken: HashMap<&str, Vec<Declared>> = HashMap::new();
+        for (id, root) in roots.iter().filter(|(id, _)| !bound.contains(*id)) {
+            let mut agents: Vec<Declared> = held(id)
+                .into_iter()
+                .filter_map(|agent| taken_binding(agent, root, &me_id, &me))
+                .collect();
+            for agent in &mut agents {
+                agent.paused = agent.paused || self.closed_here(agent)?;
+            }
+            taken.insert(id, agents);
+        }
         let mut sends: Vec<(String, Vec<Value>)> = Vec::new();
         let handed = bindings::update(|store| {
-            let key_of = |declared: &Declared| file::project_key(&declared.folder);
             store.agents.retain(|declared| match key_of(declared) {
                 Some(id) => {
                     roots.contains_key(&id) || !shared.contains_key(&id) || runs_declared(&id)
                 }
                 None => true,
             });
-            for (id, root) in &roots {
-                if store
-                    .agents
-                    .iter()
-                    .any(|declared| key_of(declared).as_deref() == Some(id))
-                {
-                    continue;
+            for (id, agents) in taken {
+                if !(store.agents.iter()).any(|declared| key_of(declared).as_deref() == Some(id)) {
+                    store.agents.extend(agents);
                 }
-                let taken: Vec<Declared> = held(id)
-                    .into_iter()
-                    .filter_map(|agent| taken_binding(agent, root, &me_id, &me))
-                    .collect();
-                store.agents.extend(taken);
             }
             for id in roots.keys() {
                 let mine: Vec<Value> = store
@@ -132,7 +149,7 @@ impl Reconciler {
         });
         if let Err(error) = handed {
             eprintln!("Project files: bindings not handed over: {error:#}");
-            return;
+            return Ok(());
         }
         for (id, agents) in sends {
             if !vendetta_base::link::linked() {
@@ -143,6 +160,24 @@ impl Reconciler {
                 eprintln!("Project files: bindings of {id} not sent: {error:#}");
             }
         }
+        Ok(())
+    }
+
+    /// Whether the last run of an agent of this worker's own, bound by another
+    /// worker until now, was closed: that one never learned it.
+    fn closed_here(&mut self, declared: &Declared) -> Result<bool> {
+        let Some(conversation) = declared.conversation_key.as_deref().filter(|key| {
+            vendetta_protocol::worker_identity(key).is_none()
+                && vendetta_protocol::sandbox_identity(key).is_none()
+        }) else {
+            return Ok(false);
+        };
+        let (control, _) = self.control()?;
+        let history = control.call("list_history", json!({"conversation_key": conversation}))?;
+        let entries = history["entries"].as_array().into_iter().flatten();
+        Ok({ entries }
+            .filter(|entry| entry["conversation_key"] == conversation)
+            .any(|entry| closed_since(declared, entry).is_some()))
     }
 
     /// The other workers' places, and while an agent of ours is placed on
@@ -193,28 +228,6 @@ impl Reconciler {
             .of(declared.root())
             .map(|(name, up)| (name.to_owned(), up))
     }
-}
-
-/// The sandbox's own keys of what a folder's file declares in sandbox `name`.
-pub(super) fn declared_in(store: &bindings::Store, folder: &str, name: &str) -> Vec<String> {
-    let mut keys: Vec<String> = store
-        .agents
-        .iter()
-        .filter(|agent| agent.active() && agent.folder == folder)
-        .flat_map(|agent| {
-            [
-                agent.conversation_key.as_deref(),
-                agent.process_key.as_deref(),
-            ]
-        })
-        .flatten()
-        .filter_map(vendetta_protocol::sandbox_identity)
-        .filter(|(sandbox, _)| *sandbox == name)
-        .map(|(_, inner)| inner.to_owned())
-        .collect();
-    keys.sort();
-    keys.dedup();
-    keys
 }
 
 /// A binding as the coordinator keeps it: no folder, its keys wrapped as

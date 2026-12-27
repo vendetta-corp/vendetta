@@ -4,3 +4,9 @@
 # Here, not in Cargo.toml: a user's ~/.cargo/config.toml [profile.test] would override the manifest.
 [profile.test]
 debug = 0
+
+# macOS's own temporary folder lies behind a symlink, which state folders refuse, and is too long for a
+# socket's path; its limit of 256 open files, which the worker raises for itself, is too low for some
+# tests. Whatever cargo runs there, each test included, starts with these.
+[target.'cfg(target_os = "macos")']
+runner = ["sh", "-c", 'ulimit -Sn 10240; export TMPDIR=/private/tmp; exec "$@"', "sh"]

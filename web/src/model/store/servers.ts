@@ -161,6 +161,12 @@ export class ServersSlice {
     return first.device === this.device && ago > -AHEAD_MS && ago < KNOWN_MS;
   }
 
+  /** `mayRepeat`, by the server that serves now: the send went to no other. */
+  knownHere(this: AppStore, id: string): boolean {
+    const server = this.direct?.id ?? "";
+    return this.mayRepeat(id) && !this.firstSent.get(id)?.to?.some((to) => to !== server);
+  }
+
   /** Forgets the sends held that Vendetta has by now, and the `ended` one: answered, or discarded. */
   settleHeld(this: AppStore, ended?: string) {
     const settled = (id: string) => !["sending", "failed", undefined].includes(chat.findLocal(this.state, id)?.delivery);
@@ -201,8 +207,8 @@ export class ServersSlice {
       if (!this.isOnline || this.leaving) break;
       const message = chat.findLocal(this.state, id);
       if (message?.delivery === "sending") {
-        this.byItself.add(id);
-        const why = this.mayRepeat(id) ? await this.sendAgain(message, id) : UNCONFIRMED;
+        this.askAgain.add(id);
+        const why = this.knownHere(id) ? await this.sendAgain(message, id) : UNCONFIRMED;
         if (why) this.failLocal(id, why);
       }
       if (!this.leaving) this.held.delete(id);

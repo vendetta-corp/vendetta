@@ -221,6 +221,34 @@ fn pinned_pages_persist_follow_their_files_and_stop_at_ten() {
     assert!(hub.lock().pin_page(&chat, &blobs[0]).is_err());
 }
 
+/// The device's own id of a message is what its worker saves it under; a short one may be another
+/// device's too.
+#[test]
+fn a_message_goes_under_its_devices_own_id_when_no_other_has_it() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let long = "2b1f0c1e-5b0a-4a53-9a0e-6f3f6c1d2e4b";
+    for (client_id, request) in [(long, Some(long)), ("c-1", None)] {
+        hub.submit(OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: client_id.into(),
+            device: None,
+            topic: Some(chat.clone()),
+            text: Some("words".into()),
+            reply_to: None,
+            progress_item: None,
+            attachments: Vec::new(),
+            page: None,
+            marks: Vec::new(),
+        })
+        .unwrap();
+        let state = hub.lock();
+        assert_eq!(state.incoming.back().unwrap().request.as_deref(), request);
+    }
+}
+
 #[test]
 fn pages_send_text_with_their_title_and_file() {
     let (directory, hub, app) = hub();
@@ -381,6 +409,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
     .unwrap();
     let prompt = hub.lock().incoming.back().unwrap().text.clone().unwrap();
     let entry = crate::HistoryEntry {
+        source: None,
         owner: true,
         text: prompt,
         ts_ms: crate::app_devices::now_ms(),

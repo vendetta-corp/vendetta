@@ -162,6 +162,7 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "chat_log_chats"
                 | "chat_log_file"
                 | "chat_log_page"
+                | "chat_log_row"
                 | "check_links"
                 | "check_project_file"
                 | "conversation_unsaved"
@@ -584,6 +585,8 @@ impl Control {
             turn_started_ms: agent.turn_started_ms,
             permission_mode: agent.permission_mode.clone(),
             choice_ms: agent.choice_ms,
+            saves_messages: !agent.session_id.is_empty()
+                && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str()),
         };
         if let Some(pane) = pane {
             described.project = pane.project().to_owned();

@@ -62,6 +62,10 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
                 row(7, "message", json!({"text": "", "files":
                     [{"hash": "h", "size": 3, "media_type": "image/png"}]})),
                 row(8, "message", json!({"data": {"unshown": true}})),
+                row(9, "decision", json!({"about": 3, "text": "Bash", "data":
+                    {"what": "decision", "call": "k1", "allowed": false, "by": "rule"}})),
+                row(10, "decision", json!({"text": "Bash", "data":
+                    {"what": "decision", "call": "k2", "allowed": true, "by": "owner"}})),
             ]}),
             "chat_log_changes" => json!({"rows": [row(8, "reply", json!({}))], "at": at(8),
                 "gone": ["x"]}),
@@ -121,6 +125,8 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
             None,
             words(6),
             Some(String::new()),
+            None,
+            None,
             None
         ]
     );
@@ -138,6 +144,17 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
     assert!(!page.to_string().contains("PRIVATE"), "a tool's input");
     assert!(!page.to_string().contains("words 8"), "an unshown prompt");
     assert_eq!(rows[3]["name"], "compacted");
+    let rule = json!({"call": "k1", "allowed": false, "by": "rule"});
+    assert_eq!(
+        (&rows[8]["decision"], &rows[8]["about"]),
+        (&rule, &json!(3))
+    );
+    // A subagent's call has no row to say its tool.
+    assert!(rows[8]["name"].is_null() && rows[2]["decision"].is_null());
+    assert_eq!(
+        (&rows[9]["name"], &rows[9]["decision"]["by"]),
+        (&json!("Bash"), &json!("owner"))
+    );
     assert_eq!(rows[6]["files"][0]["mime"], "image/png");
 
     // The place goes back as it came.
@@ -161,6 +178,9 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
     more();
     assert_eq!(next_of(&mut socket, "log")["worker"], WORKER);
     more();
+    // The next it hears is another computer's: the second was handled before it asks again.
+    worker.event(json!({"kind": "chat_log", "worker": "off"}));
+    assert_eq!(next_of(&mut socket, "log")["worker"], "off");
     assert_eq!(log(&mut socket, "changes", ask)["ok"], true);
     more();
     assert_eq!(next_of(&mut socket, "log")["worker"], WORKER);

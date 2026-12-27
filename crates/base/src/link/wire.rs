@@ -33,7 +33,8 @@ pub enum Own {
         /// The proxies this coordinator runs for its workers (`proxies.rs`).
         #[serde(default)]
         proxies: Proxies,
-        /// Negotiated link protocol version (omitted when answering a protocol 6 worker).
+        /// The coordinator's newest link protocol; the link speaks the older of
+        /// it and the hello's (omitted when answering a protocol 6 worker).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         protocol: Option<u32>,
     },
@@ -156,10 +157,10 @@ pub enum Own {
         version: u64,
         records: Vec<vendetta_schedule::Record>,
     },
-    /// `coordinator.toml`'s `[[shared]]` entries and `[[placement]]` rules,
-    /// whole, at link and whenever they change; `name` is the worker's own at
-    /// the coordinator, which `on.worker` selects. The worker resolves them
-    /// into `shared.toml`.
+    /// `coordinator.toml`'s `[[shared]]` entries that select this worker, and
+    /// every `[[placement]]` rule, at link and whenever they or its tags
+    /// change; `name` is the worker's own at the coordinator, which
+    /// `on.worker` selects. The worker resolves them into `shared.toml`.
     SharedSettings {
         version: u64,
         name: String,

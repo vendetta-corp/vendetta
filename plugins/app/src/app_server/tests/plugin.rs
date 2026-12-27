@@ -214,6 +214,7 @@ impl Plugin {
             has_master: false,
             idle: IDLE,
             watch_worker: true,
+            chats_from_log: true,
             coordinator: false,
         };
         let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();

@@ -212,7 +212,13 @@ impl Projects {
                     .collect();
                 if contained {
                     reply.trust.clear();
-                    reply.bindings.clear();
+                    // Of its own agents alone.
+                    reply.bindings.retain(|_, agents| {
+                        if let Value::Array(agents) = agents {
+                            agents.retain(|agent| runs_on(agent, caller));
+                        }
+                        agents.as_array().is_some_and(|agents| !agents.is_empty())
+                    });
                 }
                 serde_json::to_value(reply)?
             }
@@ -303,6 +309,23 @@ impl Projects {
         Ok((answer, changed))
     }
 
+    /// Every one of `workers`' places, by its name.
+    pub(super) fn places(&self, workers: &[Worker]) -> Vec<WorkerPlace> {
+        let view = View {
+            caller: "",
+            workers,
+            sandboxes: Vec::new(),
+        };
+        places(&self.file.lock().unwrap(), &view)
+    }
+
+    /// The tags worker `id` last said it has; none before its first sync.
+    pub(super) fn tags(&self, id: &str) -> Option<Vec<String>> {
+        let file = self.file.lock().unwrap();
+        let mut places = file.places.get(id)?.iter();
+        Some(places.find(|place| place.place == HOST)?.tags.clone())
+    }
+
     /// Drops what a removed worker filed: its checkouts and places.
     pub(crate) fn drop_worker(&self, id: &str) -> Result<()> {
         let mut file = self.file.lock().unwrap();
@@ -317,6 +340,16 @@ impl Projects {
         }
         Ok(())
     }
+}
+
+/// Whether a kept binding's agent runs on `worker`.
+fn runs_on(agent: &Value, worker: &str) -> bool {
+    ["conversation_key", "process_key"].iter().any(|field| {
+        agent[*field]
+            .as_str()
+            .and_then(vendetta_protocol::worker_identity)
+            .is_some_and(|(id, _)| id == worker)
+    })
 }
 
 /// Keeps a contained worker's place by a name a place has, with the system
@@ -486,8 +519,26 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
     if !records.iter().any(|record| record.id == CHATS_ID) {
         records.push(chats_record());
     }
-    let places = file
-        .places
+    ProjectsSyncReply {
+        me: view.name(view.caller).unwrap_or_default().to_owned(),
+        records,
+        places: places(file, view),
+        trust: file.trust.clone(),
+        bindings: file.bindings.clone(),
+        workflows: file.workflows.clone(),
+        made: Vec::new(),
+        runs: view
+            .workers
+            .iter()
+            .filter(|worker| worker.run.is_some())
+            .map(|worker| worker.name.clone())
+            .collect(),
+    }
+}
+
+/// Every worker's places but the caller's own.
+fn places(file: &File, view: &View) -> Vec<WorkerPlace> {
+    file.places
         .iter()
         .filter(|(id, _)| id.as_str() != view.caller)
         .filter_map(|(id, places)| Some((id, view.name(id)?, places)))
@@ -502,22 +553,7 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
                 ..place.clone()
             })
         })
-        .collect();
-    ProjectsSyncReply {
-        me: view.name(view.caller).unwrap_or_default().to_owned(),
-        records,
-        places,
-        trust: file.trust.clone(),
-        bindings: file.bindings.clone(),
-        workflows: file.workflows.clone(),
-        made: Vec::new(),
-        runs: view
-            .workers
-            .iter()
-            .filter(|worker| worker.run.is_some())
-            .map(|worker| worker.name.clone())
-            .collect(),
-    }
+        .collect()
 }
 
 #[cfg(test)]
@@ -571,6 +607,42 @@ mod tests {
         }
         // A real change is still one.
         assert!(sync_from("aaaa", "/a/moved"));
+    }
+
+    #[test]
+    fn a_contained_worker_is_told_the_bindings_of_its_own_agents_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+        let [alpha, lab] = ["00112233aabbccdd", "ffeeddccbbaa0011"];
+        let workers = [worker(alpha, "alpha"), worker(lab, "lab")];
+        let serve = |caller: &str, method: &str, params: Value| {
+            projects
+                .serve(
+                    &workers,
+                    &BTreeSet::new(),
+                    caller,
+                    &[lab.to_owned()],
+                    method,
+                    params,
+                )
+                .unwrap()
+                .0
+        };
+        serve(alpha, "projects_sync", sync("/a/api"));
+        let agent = |id: &str, worker: &str| {
+            let own = vendetta_protocol::process_key("b", "claude", 7, "9");
+            json!({"id": id, "process_key": vendetta_protocol::worker_key(worker, &own)})
+        };
+        let id = "git:git.example.dev/o/api";
+        serve(
+            alpha,
+            "projects_bindings",
+            json!({"id": id, "agents": [agent("writer", lab), agent("lead", alpha)]}),
+        );
+        let told = serve(lab, "projects_sync", sync("/l/api"));
+        assert_eq!(told["bindings"], json!({id: [agent("writer", lab)]}));
+        let told = serve(alpha, "projects_sync", sync("/a/api"));
+        assert_eq!(told["bindings"][id].as_array().map(Vec::len), Some(2));
     }
 
     #[test]

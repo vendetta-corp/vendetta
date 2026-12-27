@@ -220,7 +220,7 @@ def run(temp, env, shop):
     wait_for(lambda: starts(), 'The bystander did not start')
     found = wait_for(lambda: (lambda file: file and file['agents'] and file)(ours()),
                      lambda: f'The project file was not found: {ours()}', timeout=90)
-    owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
+    owned_worker.Control(env).call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
     # Each as first listed with its session named: solo, idle after its brief, stops 3 s later, which a loaded
     # host can take to read four listings.
     seen = {}

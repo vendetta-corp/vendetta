@@ -886,6 +886,54 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
     Ok(Appended::Written)
 }
 
+/// Whether the worker ever had `entry`'s process among its running agents: only those are observed,
+/// and what an agent runs in a turn of its own is known by its hooks alone.
+pub fn observed(entry: &Entry) -> bool {
+    observed_in(&directory(), entry)
+}
+
+fn observed_in(dir: &Path, entry: &Entry) -> bool {
+    !entry.exited || dir.join(format!("{}.json", observation(entry))).exists()
+}
+
+/// The name of the journal of what was observed of `entry`'s process.
+fn observation(entry: &Entry) -> String {
+    observation_of(&entry.provider, entry.pid, &entry.process_start)
+}
+
+fn observation_of(provider: &str, pid: u32, process_start: &str) -> String {
+    format!("observed-{provider}-{pid}-{process_start}")
+}
+
+/// Records those of a listing's agents, by `process_keys`, that no journal was observed of yet:
+/// one that ends before anybody asks for the history ran among them all the same.
+pub fn sight<'a>(
+    process_keys: impl Iterator<Item = &'a str>,
+    panes: &[Pane],
+    unplaced: &[Discovered],
+) {
+    let dir = directory();
+    let new: std::collections::HashSet<(u32, &str)> = process_keys
+        .filter_map(vendetta_protocol::process_identity)
+        .filter(|(_, provider, pid, start)| {
+            let name = observation_of(provider, *pid, start);
+            !dir.join(format!("{name}.json")).exists()
+        })
+        .map(|(_, _, pid, start)| (pid, start))
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    for mut entry in live_entries(panes, unplaced) {
+        if new.contains(&(entry.pid, entry.process_start.as_str())) {
+            if entry.updated_ms == 0 {
+                entry.updated_ms = chrono::Utc::now().timestamp_millis();
+            }
+            observe(&dir, &entry);
+        }
+    }
+}
+
 /// Records a live agent's observation, as [`append`] does, unless its
 /// journal already holds this same observation: a listing reads, and only
 /// writes, locks, and parses journals when something changed.
@@ -894,10 +942,7 @@ fn observe(dir: &Path, observation: &Entry) {
         static RECORDED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
             std::sync::Mutex::new(None);
     }
-    let name = format!(
-        "observed-{}-{}-{}",
-        observation.provider, observation.pid, observation.process_start
-    );
+    let name = self::observation(observation);
     let fingerprint = serde_json::to_string(observation).unwrap_or_default();
     let key = dir.join(&name).to_string_lossy().into_owned();
     {
@@ -1093,10 +1138,11 @@ pub fn conversations(all: bool) -> Vec<Entry> {
 /// Those of `keys` that a journal records, at any age, though a listing may
 /// give another conversation of its process, as after `/clear`.
 pub fn recorded_of(keys: &[&str]) -> Vec<String> {
+    let keys: std::collections::HashSet<&str> = keys.iter().copied().collect();
     let now = chrono::Utc::now().timestamp_millis();
     let mut found: Vec<String> =
         load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
-            keys.iter().any(|key| entry.is_conversation(key))
+            keys.contains(entry.conversation().as_str())
         })
         .iter()
         .map(Entry::conversation)
@@ -1104,6 +1150,18 @@ pub fn recorded_of(keys: &[&str]) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Whether `key` names a conversation a journal records, at any age. A process has
+/// one of its own key only while it names none: what recorded it before that is no
+/// conversation once it named one.
+pub fn is_recorded(key: &str) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    let process = vendetta_protocol::process_identity(key).is_some();
+    let of = load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
+        entry.is_conversation(key) || process && entry.process() == key
+    });
+    !of.is_empty() && of.iter().all(|entry| entry.is_conversation(key))
 }
 
 /// Whether a process ran the conversation of `request` after that was made.
@@ -1326,13 +1384,8 @@ fn own_session_file(
         .map(|entry| PathBuf::from(entry.session_file))
 }
 
-/// The sessions the journals named for this process record it in.
-pub(crate) fn sessions_of(
-    boot: &str,
-    provider: &str,
-    pid: u32,
-    process_start: &str,
-) -> std::collections::BTreeSet<String> {
+/// What the journals named for this process record of it.
+fn entries_of(boot: &str, provider: &str, pid: u32, process_start: &str) -> Vec<Entry> {
     let suffix = format!("-{provider}-{pid}-{process_start}.json");
     let named = |path: &Path| {
         path.file_name()
@@ -1346,8 +1399,29 @@ pub(crate) fn sessions_of(
         .filter_map(|(path, _)| read_journal(&path))
         .flatten()
         .filter(|entry| entry.boot == boot && !entry.session_id.is_empty())
-        .map(|entry| entry.session_id)
         .collect()
+}
+
+/// The sessions the journals named for this process record it in.
+pub(crate) fn sessions_of(
+    boot: &str,
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+) -> std::collections::BTreeSet<String> {
+    let entries = entries_of(boot, provider, pid, process_start).into_iter();
+    entries.map(|entry| entry.session_id).collect()
+}
+
+/// The conversation this worker's process `key` ran last, by its journals.
+pub fn last_conversation(key: &str) -> Option<String> {
+    let (boot, provider, pid, start) = vendetta_protocol::process_identity(key)?;
+    let entries = entries_of(boot, provider, pid, start).into_iter();
+    let last = entries.max_by_key(|entry| entry.updated_ms)?;
+    let session = &last.session_id;
+    Some(vendetta_protocol::conversation_key(
+        boot, provider, pid, start, session,
+    ))
 }
 
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {

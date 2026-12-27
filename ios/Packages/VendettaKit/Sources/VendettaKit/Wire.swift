@@ -434,7 +434,7 @@ public struct WireSecretConfirm: Codable, Equatable, Sendable {
 	}
 }
 
-/// The agent that asks.
+/// The agent that asks, or the computers that raised the card themselves.
 public struct WireSecretRequester: Codable, Equatable, Sendable {
 	/// The agent's title.
 	public let name: String
@@ -446,14 +446,18 @@ public struct WireSecretRequester: Codable, Equatable, Sendable {
 	public let worker: String?
 	/// The person whose agent it is, for a vault the admin shares.
 	public let person: String?
+	/// No agent asks: the computers whose own settings wait for the owner, one
+	/// card for all with the same change; empty for one that has no name.
+	public let computers: [String]?
 
-	public init(name: String, provider: String?, project: String?, sandbox: String?, worker: String?, person: String?) {
+	public init(name: String, provider: String?, project: String?, sandbox: String?, worker: String?, person: String?, computers: [String]?) {
 		self.name = name
 		self.provider = provider
 		self.project = project
 		self.sandbox = sandbox
 		self.worker = worker
 		self.person = person
+		self.computers = computers
 	}
 }
 
@@ -592,8 +596,8 @@ public struct WireSecretCard: Codable, Equatable, Sendable {
 	/// The command it will run, cut to 200 characters; the agent's words too.
 	/// Only while open: the settling edit drops it.
 	public let command: String?
-	/// When it expires undecided.
-	public let expires_ms: Int64
+	/// When it expires undecided; absent for one that waits until it is decided.
+	public let expires_ms: Int64?
 	/// The ways to allow, the first the default.
 	public let choices: [WireSecretChoice]
 	/// Deny's button.
@@ -601,7 +605,7 @@ public struct WireSecretCard: Codable, Equatable, Sendable {
 	/// Absent while open.
 	public let decision: WireSecretDecision?
 
-	public init(request: String, access: WireSecretAccess, requester: WireSecretRequester, items: [WireSecretItem]?, save: WireSecretSave?, ask: WireSecretAsk?, confirm: WireSecretConfirm?, reason: String?, command: String?, expires_ms: Int64, choices: [WireSecretChoice], deny: String, decision: WireSecretDecision?) {
+	public init(request: String, access: WireSecretAccess, requester: WireSecretRequester, items: [WireSecretItem]?, save: WireSecretSave?, ask: WireSecretAsk?, confirm: WireSecretConfirm?, reason: String?, command: String?, expires_ms: Int64?, choices: [WireSecretChoice], deny: String, decision: WireSecretDecision?) {
 		self.request = request
 		self.access = access
 		self.requester = requester
@@ -987,7 +991,7 @@ public struct WireOrigin: Codable, Equatable, Sendable {
 public struct WireSpoken: Codable, Equatable, Sendable {
 	/// The mark it is the note of; absent for the message's own text.
 	public let mark: UInt32?
-	/// The recording, live only: `fetch` serves it until the plugin restarts.
+	/// The recording, while the server keeps it.
 	public let blob: WireBlobRef?
 	/// What it said, once transcribed and sent.
 	public let transcript: String?
@@ -1049,7 +1053,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// computer the chat runs on, unlike this message's own `ts`. 0 where that is not known.
 	public let said: [Int64]?
 	/// The chat in the log that `sources` and `call` are of, its `LogChat::id`: a chat can get
-	/// another, and what was said before that is not in it.
+	/// another, and what was said before that is not in it. It comes with the first of them, in a
+	/// whole `edit` where they come later than the message: a `progress` event never changes it.
 	public let log_chat: String?
 	/// The code changes a running turn's tool calls make, live and in
 	/// memory only: each `key` is the one the tool line of a `responses`
@@ -1293,12 +1298,15 @@ public struct WireMessageReceipt: Codable, Equatable, Sendable {
 	public let receipt: WireReceipt?
 	/// As the message's own.
 	public let cancellable: Bool?
+	/// What a waiting one waits for, as the message's own.
+	public let reason: String?
 
-	public init(topic: String?, id: String, receipt: WireReceipt?, cancellable: Bool?) {
+	public init(topic: String?, id: String, receipt: WireReceipt?, cancellable: Bool?, reason: String?) {
 		self.topic = topic
 		self.id = id
 		self.receipt = receipt
 		self.cancellable = cancellable
+		self.reason = reason
 	}
 }
 
@@ -2595,7 +2603,8 @@ public struct WireHarnesses: Codable, Equatable, Sendable {
 /// that of every chat: it says a running turn's newest words and an open card in place of `preview`.
 public struct WireChatLine: Codable, Equatable, Sendable {
 	public let topic: String
-	/// The newest message outside a folded routine run, in one line; absent while there is none.
+	/// The newest message outside a folded routine run, or at all in a chat of those alone, in one
+	/// line; absent while there is none.
 	public let preview: String?
 	/// When that was said, else when the chat was made.
 	public let active_ms: Int64
@@ -2604,15 +2613,19 @@ public struct WireChatLine: Codable, Equatable, Sendable {
 	public let unread: UInt32
 	/// Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row.
 	public let read_n: UInt64
+	/// The place of the chat's newest row in `log_chat`, 0 while it has none: what "Mark as read"
+	/// from a list sends as `n`, also for a chat never opened on the device.
+	public let newest_n: UInt64
 	/// The chat in the log all this is of, its `LogChat::id`.
 	public let log_chat: String
 
-	public init(topic: String, preview: String?, active_ms: Int64, unread: UInt32, read_n: UInt64, log_chat: String) {
+	public init(topic: String, preview: String?, active_ms: Int64, unread: UInt32, read_n: UInt64, newest_n: UInt64, log_chat: String) {
 		self.topic = topic
 		self.preview = preview
 		self.active_ms = active_ms
 		self.unread = unread
 		self.read_n = read_n
+		self.newest_n = newest_n
 		self.log_chat = log_chat
 	}
 }
@@ -3498,8 +3511,9 @@ public struct WireLogComputers: Codable, Equatable, Sendable {
 public struct WireLogChat: Codable, Equatable, Sendable {
 	public let id: String
 	public let harness: String
-	/// The app chat of its conversation, when there is one.
-	public let topic: String?
+	/// Its conversation's name, the one its live chat has as `fleet_key`: the same after a log is
+	/// lost and made anew, when `id` is another. Absent for a chat with no conversation.
+	public let fleet_key: String?
 	public let project: String?
 	public let title: String?
 	public let created: Int64
@@ -3509,10 +3523,10 @@ public struct WireLogChat: Codable, Equatable, Sendable {
 	/// Read up to this place.
 	public let read_n: UInt64
 
-	public init(id: String, harness: String, topic: String?, project: String?, title: String?, created: Int64, n: UInt64, ts: Int64, read_n: UInt64) {
+	public init(id: String, harness: String, fleet_key: String?, project: String?, title: String?, created: Int64, n: UInt64, ts: Int64, read_n: UInt64) {
 		self.id = id
 		self.harness = harness
-		self.topic = topic
+		self.fleet_key = fleet_key
 		self.project = project
 		self.title = title
 		self.created = created
@@ -3656,8 +3670,10 @@ public struct WireLogChanges: Codable, Equatable, Sendable {
 	/// Ask after this next; at once with `more`.
 	public let at: WireLogPlace?
 	public let more: Bool?
+	/// As a computer's `earlier`, with `at`.
+	public let earlier: UInt32?
 
-	public init(behind: Bool?, anew: Bool?, rows: [WireLogRow]?, chats: [WireLogChat]?, gone: [String]?, at: WireLogPlace?, more: Bool?) {
+	public init(behind: Bool?, anew: Bool?, rows: [WireLogRow]?, chats: [WireLogChat]?, gone: [String]?, at: WireLogPlace?, more: Bool?, earlier: UInt32?) {
 		self.behind = behind
 		self.anew = anew
 		self.rows = rows
@@ -3665,6 +3681,7 @@ public struct WireLogChanges: Codable, Equatable, Sendable {
 		self.gone = gone
 		self.at = at
 		self.more = more
+		self.earlier = earlier
 	}
 }
 

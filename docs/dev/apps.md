@@ -1,6 +1,6 @@
 # Apps
 
-The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS app (`ios/`). Routing and delivery rules: `crates/chat-router/AGENTS.md`. Beside this file: [iOS checks](apps-ios-checks.md) (also the isim and Xcode-pieces setup), [iOS builds and CI](apps-ios-build.md), [command mode](apps-command.md), [extensions and pins](apps-extensions.md), [transport tests](apps-transport-tests.md), [web e2e impact](web-impact.md). Live Activities: `docs/dev/plans/live-activities.md`; a new agent's chat: `docs/dev/plans/new-agent-chat.md`.
+The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS app (`ios/`). Routing and delivery rules: `crates/chat-router/AGENTS.md`. See [iOS checks](apps-ios-checks.md), [iOS builds and CI](apps-ios-build.md), [command mode](apps-command.md), [extensions and pins](apps-extensions.md), [transport tests](apps-transport-tests.md), [web e2e impact](web-impact.md). Live Activities: `docs/dev/plans/live-activities.md`; a new agent's chat: `docs/dev/plans/new-agent-chat.md`.
 
 ## Rules
 
@@ -13,7 +13,7 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 - `crates/list-order`: the list order and its client views (`fixtures/list-order/`), wrapped by the kit's `chat_list.rs`.
 - The kit's chat engine (`chat.rs`) takes frames carrying chat state and reports which chats, topics, and messages changed; others pass through. Snapshots hold 20 messages per chat; apps call `load_older` at a chat's top, and as one that draws no message opens.
 - iOS: `ChatState` is a copy of the one `ChatEngine` the app owns and takes each report in place; a copy that changes on its own copies the engine first. `AppModel` changes its state only in place.
-- Web (`src/kit/chatState.ts`): each change returns a new state replacing only what the report names; an engine changes only from the newest state it made, so nothing applies twice to one state.
+- Web (`src/kit/chatState.ts`): each change returns a new state replacing only what the report names; an engine changes only from the newest state it made.
 - After changing the kit's exported API, doc comments too, run `ios/scripts/kit.sh bindings` and commit what it writes (the gate's `kit.sh check`). `crates/kit/src/ffi_c.rs` is declared by hand in `VendettaKitC.h`: change both together.
 - The link (`link.rs`), request retries (`requests.rs`) and the endpoint switch (`carry_switch.rs`) hold no socket or timer: each app owns those and asks the kit what to send, wait and keep. Web takes plain `ws://` to loopback always; iOS only when a DEBUG build allows it.
 - A chat's rows come with each shown message's look (`row_look.rs`: card, run, day, quote, cut, footer), worked out when its messages change; the apps draw it and never decide it per row. Its days follow the day starts each app's calendar works out for the chat's messages (`row_look::day_of`).
@@ -35,7 +35,7 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 - iOS chats are a `UICollectionView` (`Views/ChatList.swift`) that measures its own rows and redraws a row only when its `ChatView.RowLook` changes; `ChatScrollTests` hold its scrolling.
 - Common chat rows (text, Markdown, owner prompts, working lines, cards, Progress) are drawn by UIKit in `Views/ChatBubble.swift`, laid out once for measuring and drawing; the rest stay SwiftUI (`MessageRow`). A look change to a row both draw goes in both, checked side by side in light and dark.
 - While a chat covers the home list (`AppModel.homeCovered`) the list holds still; home views never read `model.state`.
-- Harness logos are the SVGs in each provider crate's `logo/`, fetched as blobs; missing or loading shows the generic `cpu` icon. They are their owners' trademarks, shown only to name the harness: never redraw them. Sources: Claude claude.ai/favicon.svg (#D97757); Codex OpenAI's mark (path: Simple Icons, CC0); OMP oh-my-pi `assets/icon.svg` (MIT); OpenCode opencode.ai/favicon-v3.svg without its tile (MIT).
+- Harness logos are the SVGs in each provider crate's `logo/`, fetched as blobs; missing or loading shows the generic `cpu` icon. Trademarks, shown only to name the harness: never redraw them. Sources: Claude claude.ai/favicon.svg (#D97757); Codex OpenAI's mark (path: Simple Icons, CC0); OMP oh-my-pi `assets/icon.svg` (MIT); OpenCode opencode.ai/favicon-v3.svg without its tile (MIT).
 - Web mock: `web/mock/server.ts`, state in `mock/world.ts`, one file per request area. iOS mock knobs are `MUX_*` environment variables.
 
 ## Validation

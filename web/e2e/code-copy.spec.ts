@@ -16,13 +16,8 @@ async function open(page: Page) {
   await online(page);
 }
 
-/** The clipboard's text/plain, and whether it holds text/html too. */
-async function clipboard(page: Page) {
-  return page.evaluate(async () => {
-    const [item] = await navigator.clipboard.read();
-    return { text: await (await item.getType("text/plain")).text(), types: item.types };
-  });
-}
+/** The clipboard's text; "" when it is empty, where a Mac's holds nothing at all. */
+const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
 test("a code block copies its exact source, by its button and by selection", async ({ browserName, page }) => {
   test.skip(browserName !== "chromium", "only Chrome grants the clipboard to tests");
@@ -32,7 +27,7 @@ test("a code block copies its exact source, by its button and by selection", asy
   await expect(block).toBeVisible();
 
   await block.getByRole("button", { name: "Copy code" }).click();
-  await expect.poll(async () => (await clipboard(page)).text).toBe(TOML);
+  await expect.poll(() => clipboard(page)).toBe(TOML);
 
   // Select the whole block, as a drag across it does, and copy.
   await page.evaluate(() => navigator.clipboard.writeText(""));
@@ -44,16 +39,18 @@ test("a code block copies its exact source, by its button and by selection", asy
     getSelection()!.addRange(range);
   });
   await page.keyboard.press("ControlOrMeta+c");
-  await expect.poll(async () => (await clipboard(page)).text).toBe(TOML);
+  await expect.poll(() => clipboard(page)).toBe(TOML);
 
-  // A mouse drag from the first line to the last.
-  await page.evaluate(() => navigator.clipboard.writeText(""));
+  // A mouse drag from the first line to the last, with nothing selected: a press on a selection would drag that.
+  await page.evaluate(() => {
+    getSelection()!.removeAllRanges();
+    return navigator.clipboard.writeText("");
+  });
   const box = (await pre.boundingBox())!;
   await page.mouse.move(box.x + 1, box.y + 1);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 1, box.y + box.height - 1, { steps: 5 });
   await page.mouse.up();
   await page.keyboard.press("ControlOrMeta+c");
-  const dragged = await clipboard(page);
-  expect(dragged.text).toBe(TOML);
+  await expect.poll(() => clipboard(page)).toBe(TOML);
 });

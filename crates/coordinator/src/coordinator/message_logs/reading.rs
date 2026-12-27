@@ -154,7 +154,8 @@ fn computers(coordinator: &Coordinator, params: Value) -> Result<Value> {
             None => Some(changed_ms(logs, &worker)),
         };
         let at = logs.with(&worker, |copied| {
-            Ok((Source::Copy(copied).place()?, copied.lost()?))
+            let source = Source::Copy(copied);
+            Ok((source.place()?, source.earlier()?))
         });
         if let Err(error) = &at {
             eprintln!("Coordinator: worker {worker}'s message log copy can't be read: {error}");
@@ -240,7 +241,7 @@ fn delete(coordinator: &Coordinator, params: Value) -> Result<Value> {
              it once the computer is back"
         );
     }
-    let Some((harness, session)) = vendetta_protocol::conversation_identity(agent) else {
+    let Some((harness, session)) = vendetta_protocol::logged_identity(agent) else {
         bail!("It names no agent's conversation");
     };
     if !copied(logs)?.iter().any(|copied| copied == id) {

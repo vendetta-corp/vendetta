@@ -35,6 +35,7 @@ impl Router {
         // and what waited for it would hold up every chat.
         let listed = self.call("list_agents", json!({}));
         let result = listed.map_err(|error| error.context(unlisted::Unlisted))?;
+        self.partial_listing = result["partial"] == true;
         // Asked only where a key of another place (a worker, a sandbox, a person)
         // is in play, listed or held.
         let wrapped = |key: &str| {
@@ -69,61 +70,34 @@ impl Router {
             {
                 continue;
             }
-            // Another worker writes its entries as it likes: one that cannot be
-            // read is left out, and holds up no other chat.
-            let elsewhere = value["process_key"]
-                .as_str()
-                .is_none_or(|key| vendetta_protocol::worker_identity(key).is_some());
-            let read = serde_json::from_value(value.clone())
-                .ok()
-                // A sandbox it names must be one this plugin can read: it is
-                // never matched by pane or process, as a host agent would be.
-                .filter(|agent: &Agent| {
-                    agent
-                        .sandbox
-                        .as_ref()
-                        .is_none_or(|sandbox| vendetta_protocol::valid_sandbox_name(&sandbox.name))
-                })
-                .context("Invalid agent discovery metadata");
-            let mut agent = match read {
-                Err(_) if elsewhere => continue,
-                read => read?,
-            };
-            // Another person's agent: listed only with its sharer, in a
-            // group of their own; one that names no valid person is skipped.
-            if let Some(shared) = &agent.shared {
-                if !vendetta_protocol::valid_person_name(&shared.person)
-                    || vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(
-                        &agent.process_key,
-                    ))
-                    .is_none_or(|(person, _)| person != shared.person)
-                {
-                    continue;
-                }
-                agent.project = crate::shared_project(&shared.person, &agent.project);
+            if let Some(agent) = listed_agent(value)? {
+                agents.push(agent);
             }
-            // A provider that titles a shared conversation by its first prompt
-            // names it by the worker's sender line: no title at all.
-            if vendetta_protocol::sharing::Sender::parse(agent.title.trim()).is_some() {
-                agent.title.clear();
-            }
-            let known = bounded(&agent.id, 512)
-                && bounded(&agent.conversation_key, 8192)
-                && bounded(&agent.process_key, 8192)
-                && (agent.session_id.is_empty() == (agent.conversation_key == agent.process_key));
-            let placed = bounded(crate::project_key(&agent), 8192)
-                && crate::project_title(&agent).len() <= 8192;
-            if elsewhere && !(known && placed) {
-                continue;
-            }
-            ensure!(known, "Invalid agent identity");
-            agents.push(agent);
         }
+        self.drop_replaced(&mut agents);
         self.personal_master = self
             .master(&agents)
             .map(|master| (master.conversation_key.clone(), master.process_key.clone()));
         self.observe_agents(&agents);
         Ok(agents)
+    }
+
+    /// Drops from a listing a process that has exited while another runs its conversation: right
+    /// after it was replaced, both are listed.
+    fn drop_replaced(&self, agents: &mut Vec<Agent>) {
+        let shared = |agent: &Agent| {
+            let mut others = agents.iter();
+            others.any(|other| {
+                other.conversation_key == agent.conversation_key
+                    && other.process_key != agent.process_key
+            })
+        };
+        let gone: Vec<String> = agents
+            .iter()
+            .filter(|agent| shared(agent) && self.control.process_gone(&agent.process_key).gone)
+            .map(|agent| agent.process_key.clone())
+            .collect();
+        agents.retain(|agent| !gone.contains(&agent.process_key));
     }
 
     /// Whether the worker marks `agent` the Master, while the owner has one.
@@ -323,6 +297,9 @@ impl Router {
     pub(super) fn target_in(&mut self, agents: &[Agent], key: &str, root: bool) -> Result<Agent> {
         let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key) else {
             // Out of reach is not gone.
+            if self.partial_listing {
+                return Err(anyhow::anyhow!("The worker just started").context(unlisted::Unlisted));
+            }
             if let Some((why, once)) = self.worker_away(key) {
                 let sentence = format!("{why}. Try again once {once}");
                 return Err(sandboxes::SandboxRefused::new(&sentence).into());
@@ -494,6 +471,9 @@ impl Router {
                 return Err(sandboxes::SandboxRefused::gone(sentence).into());
             }
             return Err(sandboxes::SandboxRefused::new(&self.unnamed_sentence()).into());
+        }
+        if !live && self.partial_listing {
+            return Err(anyhow::anyhow!("The worker just started").context(unlisted::Unlisted));
         }
         // History has it running, but this discovery did not name it: a scan
         // that briefly lost the agent's session. The running agent gets the
@@ -749,4 +729,57 @@ impl Router {
             .context("Invalid agent snapshot")?
             .into())
     }
+}
+
+/// An entry of `list_agents` or `list_history`, read; none for one to leave out.
+pub(super) fn listed_agent(value: &Value) -> Result<Option<Agent>> {
+    // Another worker writes its entries as it likes: one that cannot be
+    // read is left out, and holds up no other chat.
+    let elsewhere = value["process_key"]
+        .as_str()
+        .is_none_or(|key| vendetta_protocol::worker_identity(key).is_some());
+    let read = serde_json::from_value(value.clone())
+        .ok()
+        // A sandbox it names must be one this plugin can read: it is
+        // never matched by pane or process, as a host agent would be.
+        .filter(|agent: &Agent| {
+            agent
+                .sandbox
+                .as_ref()
+                .is_none_or(|sandbox| vendetta_protocol::valid_sandbox_name(&sandbox.name))
+        })
+        .context("Invalid agent discovery metadata");
+    let mut agent = match read {
+        Err(_) if elsewhere => return Ok(None),
+        read => read?,
+    };
+    // Another person's agent: listed only with its sharer, in a
+    // group of their own; one that names no valid person is skipped.
+    if let Some(shared) = &agent.shared {
+        if !vendetta_protocol::valid_person_name(&shared.person)
+            || vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(
+                &agent.process_key,
+            ))
+            .is_none_or(|(person, _)| person != shared.person)
+        {
+            return Ok(None);
+        }
+        agent.project = crate::shared_project(&shared.person, &agent.project);
+    }
+    // A provider that titles a shared conversation by its first prompt
+    // names it by the worker's sender line: no title at all.
+    if vendetta_protocol::sharing::Sender::parse(agent.title.trim()).is_some() {
+        agent.title.clear();
+    }
+    let known = bounded(&agent.id, 512)
+        && bounded(&agent.conversation_key, 8192)
+        && bounded(&agent.process_key, 8192)
+        && (agent.session_id.is_empty() == (agent.conversation_key == agent.process_key));
+    let placed =
+        bounded(crate::project_key(&agent), 8192) && crate::project_title(&agent).len() <= 8192;
+    if elsewhere && !(known && placed) {
+        return Ok(None);
+    }
+    ensure!(known, "Invalid agent identity");
+    Ok(Some(agent))
 }

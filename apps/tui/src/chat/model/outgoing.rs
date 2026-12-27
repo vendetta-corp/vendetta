@@ -17,6 +17,8 @@ pub(super) struct Sending {
     uploads: Vec<Upload>,
     /// The server knew it for the one it may have as its uploads began.
     known: bool,
+    /// A restart lost it, though the chat may show it taken.
+    pub(super) lost: bool,
 }
 
 struct Upload {
@@ -63,6 +65,9 @@ pub(crate) enum Arrived {
     /// An image's bytes for its inline preview.
     Preview { blob: String, bytes: Vec<u8> },
 }
+
+/// Why a send whose chat the server just started without did not go.
+const CHAT_AWAY: &str = "Its chat was away. Not sent.";
 
 /// How many recent sends keep their files and mentions, for Send again.
 pub(super) const SENDS_KEPT: usize = 64;
@@ -133,7 +138,9 @@ impl Model {
             return;
         }
         let text = shown_text(message);
-        let reply = message.reply_to.clone();
+        // As it was sent: drawn from the message log, it names what is on screen.
+        let sent = self.chat.find(Some(&topic), &message.id);
+        let reply = sent.unwrap_or(message).reply_to.clone();
         let kept = self.kept(message).cloned();
         let attachments = kept
             .as_ref()
@@ -210,6 +217,9 @@ impl Model {
             &attachments,
             &mentions,
         );
+        if let Some(sending) = self.sending.get_mut(client_id) {
+            sending.lost = true;
+        }
         true
     }
 
@@ -393,6 +403,7 @@ impl Model {
                 frame,
                 uploads,
                 known,
+                lost: false,
             };
             self.sending.insert(client_id.clone(), sending);
         }
@@ -400,8 +411,13 @@ impl Model {
     }
 
     /// Writes a send to the server now, the one that knows its ID.
-    fn write_send(&mut self, client_id: String, frame: Value) {
+    fn write_send(&mut self, client_id: String, mut frame: Value) {
         let server = self.server();
+        if let Some(reply) = frame["reply_to"].as_str()
+            && let Some(entry) = self.chat.reply_entry(frame["topic"].as_str(), reply)
+        {
+            frame["reply_entry"] = json!(entry);
+        }
         // Kept as it first was, whatever comes after.
         self.attempts
             .entry(client_id.clone())
@@ -431,7 +447,7 @@ impl Model {
     fn known_here(&self, client_id: &str) -> bool {
         let server = self.server();
         let server = server.as_deref().unwrap_or(vendetta_kit::chat::PAIRED);
-        let message = self.chat.find_local(client_id);
+        let message = self.chat.find_send(client_id);
         let elsewhere = message.is_some_and(|m| m.went_to.iter().any(|to| to != server));
         self.known_again(client_id) && !elsewhere
     }
@@ -475,7 +491,19 @@ impl Model {
         }) else {
             return Changed::default();
         };
+        // One found nowhere wasn't taken: it still goes.
+        let going = self
+            .chat
+            .find_send(&client_id)
+            .is_none_or(|m| m.delivery == Some(models::Delivery::Sending));
         let sending = self.sending.get_mut(&client_id).expect("found");
+        if !going && !sending.lost {
+            // Taken meanwhile, by its first attempt: it neither goes nor fails.
+            self.sending.remove(&client_id);
+            self.attempts.remove(&client_id);
+            self.settled(&client_id);
+            return Changed::default();
+        }
         let upload = &mut sending.uploads[at];
         if let Some(message) = status["message"].as_str() {
             // The server no longer holds it: once more from the start.
@@ -496,7 +524,14 @@ impl Model {
                     // It may have run before: the owner's to send again.
                     return self.fail_sending(&client_id, vendetta_kit::chat::UNCONFIRMED);
                 }
-                self.write_send(client_id, sending.frame);
+                let mut frame = sending.frame;
+                // Its chat may have another ID by now, or none while it is set aside.
+                if let Some(shown) = self.chat.find_local(&client_id) {
+                    frame["topic"] = json!(shown.topic);
+                } else if self.chat.find_aside(&client_id).is_some() {
+                    return self.fail_sending(&client_id, CHAT_AWAY);
+                }
+                self.write_send(client_id, frame);
             }
             return Changed::default();
         }
@@ -573,15 +608,18 @@ impl Model {
             self.toast = Some(("It is still sending.".into(), false));
             return;
         }
+        let name = blob.file_name.clone().unwrap_or_else(|| {
+            let extension = blob.mime.split('/').nth(1).unwrap_or("bin");
+            format!("attachment.{extension}")
+        });
+        if self.read_logged(&blob.id, Some(name.clone())) {
+            return;
+        }
         if models::is_video(blob) {
             self.media(&blob.id);
             return;
         }
         let request = self.next_id("open");
-        let name = blob.file_name.clone().unwrap_or_else(|| {
-            let extension = blob.mime.split('/').nth(1).unwrap_or("bin");
-            format!("attachment.{extension}")
-        });
         self.outbox
             .push(json!({"type": "fetch", "blob": blob.id, "request": request}));
         self.fetching
@@ -614,6 +652,9 @@ impl Model {
             self.previews_asked.remove(blob);
             return;
         }
+        if self.fetch_logged(blob) {
+            return;
+        }
         let request = self.next_id("preview");
         self.outbox
             .push(json!({"type": "fetch", "blob": blob, "request": request}));
@@ -634,24 +675,27 @@ impl Model {
                 blob: blob.to_owned(),
                 bytes,
             }),
-            Fetching::Open { name, .. } => {
-                let name: String = name
-                    .chars()
-                    .map(|c| if c == '/' || c.is_control() { '_' } else { c })
-                    .collect();
-                let folder = self.open_folder.clone();
-                let short: String = blob.chars().rev().take(8).collect();
-                let path = folder.join(format!("{short}-{name}"));
-                let written = path.exists()
-                    || attach::private_dir(&folder)
-                        .and_then(|()| Ok(vendetta_safe_fs::write_private_new(&path, &bytes)?))
-                        .is_ok();
-                if written {
-                    self.arrived.push(Arrived::Open(path));
-                } else {
-                    self.toast = Some((format!("Could not keep {name} to open it"), true));
-                }
-            }
+            Fetching::Open { name, .. } => self.open_bytes(blob, &name, &bytes),
+        }
+    }
+
+    /// Opens a file's `bytes` from a private copy, told from others of its `name` by its `id`.
+    pub(super) fn open_bytes(&mut self, id: &str, name: &str, bytes: &[u8]) {
+        let name: String = name
+            .chars()
+            .map(|c| if c == '/' || c.is_control() { '_' } else { c })
+            .collect();
+        let folder = self.open_folder.clone();
+        let short: String = id.chars().rev().take(8).collect();
+        let path = folder.join(format!("{short}-{name}"));
+        let written = path.exists()
+            || attach::private_dir(&folder)
+                .and_then(|()| Ok(vendetta_safe_fs::write_private_new(&path, bytes)?))
+                .is_ok();
+        if written {
+            self.arrived.push(Arrived::Open(path));
+        } else {
+            self.toast = Some((format!("Could not keep {name} to open it"), true));
         }
     }
 
