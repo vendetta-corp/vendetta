@@ -207,18 +207,29 @@ impl Router {
                         .map(|input| input.receipt)
                 })
             {
-                if self.deferred_inputs.len() >= MAX_PENDING || update.callback.is_some() {
+                let stops = (update.callback.as_ref())
+                    .is_some_and(|callback| callback.data == crate::STOP_WAITING);
+                if self.deferred_inputs.len() >= MAX_PENDING
+                    || (update.callback.is_some() && !stops)
+                {
                     self.rejected_input(update, Refusal::AlbumPending, "Album input is pending and this later control or overflow input could not be retained. Nothing from this update was submitted.")?;
                     return Ok(true);
                 }
                 if self.deferred_inputs.iter().any(|input| {
-                    input.update.destination == update.destination
+                    !stops
+                        && input.update.destination == update.destination
                         && input.update.message_id == update.message_id
                 }) {
                     return Ok(true);
                 }
+                let target = match self.album_binding(&update.destination) {
+                    Err(error) if self.unlisted(&error) => {
+                        return self.input_preflight(update, Err(error));
+                    }
+                    target => target?,
+                };
                 let mut update = update.clone();
-                update.album_target = self.album_binding(&update.destination)?;
+                update.album_target = target;
                 self.state.albums[receipt].deferred_count += 1;
                 self.save()?;
                 self.deferred_inputs.push(Deferred { receipt, update });

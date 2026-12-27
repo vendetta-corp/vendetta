@@ -899,17 +899,11 @@ impl Hub {
 }
 
 impl Hub {
-    /// The owner stops the agent of the chat `topic`: what waits there and no router took yet
-    /// is not sent.
+    /// The owner stops the agent of the chat `topic`: what was sent there before is not sent
+    /// on, whether a router took it or not.
     pub(crate) fn stop_waiting(&self, connection: u64, topic: &str) {
         let mut state = self.lock();
-        let mut waits = state.incoming.iter().rev();
-        let Some(destination) = waits
-            .find(|update| {
-                update.callback.is_none() && update.destination.thread.as_deref() == Some(topic)
-            })
-            .map(|update| update.destination.clone())
-        else {
+        let Some(destination) = state.destination(Some(topic)) else {
             return;
         };
         press_on(

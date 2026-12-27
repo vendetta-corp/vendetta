@@ -224,14 +224,12 @@ fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
     assert!(!app.input_delivery(&destination, &mine, None).unwrap());
 }
 
-/// A Stop reaches what no router took yet, and queues nothing where nothing waits.
+/// A Stop follows what was sent before it, also what the router already holds.
 #[test]
 fn a_stop_is_queued_behind_what_waits_in_its_chat() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let topic = destination.thread.clone();
-    hub.stop_waiting(1, topic.as_deref().unwrap());
-    assert!(hub.lock().incoming.is_empty());
     hub.submit(OwnerInput {
         page_marks: None,
         preamble: None,

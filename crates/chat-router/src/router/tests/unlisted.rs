@@ -225,6 +225,129 @@ fn a_photo_waits_for_the_listing() {
     }
 }
 
+/// The Stop that the apps queue.
+fn app_stop(sequence: i64, router: &Router) -> Incoming {
+    let mut stop = rich_update(
+        sequence,
+        router.state.topics[0].destination.clone().unwrap(),
+    );
+    stop.message_id = None;
+    stop.callback = Some(crate::Callback {
+        id: "stop".into(),
+        data: crate::STOP_WAITING.into(),
+        message_id: String::new(),
+    });
+    stop
+}
+
+fn stop(typed: bool, sequence: i64, router: &mut Router, harness: &Arc<Mutex<Harness>>) {
+    if typed {
+        update(router, harness, sequence, "/stop", false);
+    } else {
+        let stop = app_stop(sequence, router);
+        harness.lock().rich_updates.push(stop);
+    }
+}
+
+/// The router holds what waits for an approval, and what comes after joins it.
+#[test]
+fn a_stop_drops_what_is_held_when_the_listing_fails() {
+    for (typed, telegram) in [(true, true), (true, false), (false, true), (false, false)] {
+        let (_directory, harness, mut router) = platform_fixture("approval", telegram);
+        harness.lock().holds_behind_questions = true;
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "one sentinel", false);
+        router.tick().unwrap();
+        harness.lock().fail_discovery = true;
+        update(&mut router, &harness, 2, "two sentinel", false);
+        let _ = router.tick();
+        assert_eq!(router.held_prompts["conversation-a"].len(), 2);
+        stop(typed, 3, &mut router, &harness);
+        let _ = router.tick();
+        let what = format!("typed {typed}, telegram {telegram}: {}", told(&harness));
+        let dropped = "The 2 messages that waited for the agent were dropped.";
+        assert_eq!(told(&harness).matches(dropped).count(), 1, "{what}");
+        harness.lock().agents[0]["state"] = json!("running");
+        harness.lock().fail_discovery = false;
+        ticks(&mut router);
+        assert!(sent_prompts(&harness).is_empty(), "{what}");
+        if !typed {
+            update(&mut router, &harness, 4, "after sentinel", false);
+            ticks(&mut router);
+            assert_eq!(sent_prompts(&harness).len(), 1, "{what}");
+        }
+    }
+}
+
+/// An album still collected when the Stop comes, and one that was held.
+#[test]
+fn a_stop_drops_an_album_that_the_router_took() {
+    for (typed, held, telegram) in [
+        (true, true, true),
+        (true, false, true),
+        (true, false, false),
+        (false, true, true),
+        (false, false, true),
+    ] {
+        let (_directory, harness, mut router) = platform_fixture("running", telegram);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        for sequence in 1..=2 {
+            let file = (format!("file-{sequence}"), b"sentinel".to_vec());
+            harness.lock().documents.extend([file]);
+            let mut member = rich_update(sequence, destination.clone());
+            member.message_id = Some(sequence.to_string());
+            member.media_group_id = Some("album-group".into());
+            member.document = Some(remote_document(&format!("file-{sequence}")));
+            harness.lock().rich_updates.push(member);
+        }
+        router.tick().unwrap();
+        harness.lock().fail_discovery = true;
+        if held {
+            quiet_album(&mut router);
+            let _ = router.tick();
+            assert_eq!(router.held_prompts["conversation-a"].len(), 1);
+        }
+        stop(typed, 3, &mut router, &harness);
+        let _ = router.tick();
+        quiet_album(&mut router);
+        let _ = router.tick();
+        harness.lock().fail_discovery = false;
+        ticks(&mut router);
+        let what = format!("typed {typed}, held {held}: {}", told(&harness));
+        assert!(sent_prompts(&harness).is_empty(), "{what}");
+        assert!(what.contains("The message that waited"), "{what}");
+    }
+}
+
+#[test]
+fn a_stop_drops_a_voice_note_while_the_listing_fails() {
+    for (typed, heard) in [(true, true), (true, false), (false, true), (false, false)] {
+        let (_directory, harness, mut router) = voice_fixture("running", "unused");
+        let (gate, _, transcriber) = gated("spoken sentinel", 10, false);
+        router.transcriber = Some(transcriber);
+        queue_voice(&router, &harness, 1);
+        router.tick().unwrap();
+        harness.lock().fail_discovery = true;
+        if heard {
+            gate.store(true, Ordering::Release);
+            let started = Instant::now();
+            while router.held_prompts.is_empty() && started.elapsed() < Duration::from_secs(10) {
+                let _ = router.tick();
+            }
+            assert_eq!(router.held_prompts["conversation-a"].len(), 1);
+        }
+        stop(typed, 2, &mut router, &harness);
+        let _ = router.tick();
+        gate.store(true, Ordering::Release);
+        harness.lock().fail_discovery = false;
+        ticks(&mut router);
+        let what = format!("typed {typed}, heard {heard}: {}", told(&harness));
+        assert!(sent_prompts(&harness).is_empty(), "{what}");
+        assert!(what.contains("The message that waited"), "{what}");
+    }
+}
+
 /// The Stop typed in the chat, and the one the apps queue: also for a router made anew.
 #[test]
 fn a_stop_takes_back_what_came_before_it_and_only_that() {
@@ -241,13 +364,7 @@ fn a_stop_takes_back_what_came_before_it_and_only_that() {
         if typed {
             update(&mut router, &harness, 3, "/stop", false);
         } else {
-            let mut stop = rich_update(3, router.state.topics[0].destination.clone().unwrap());
-            stop.message_id = None;
-            stop.callback = Some(crate::Callback {
-                id: "stop".into(),
-                data: crate::STOP_WAITING.into(),
-                message_id: String::new(),
-            });
+            let stop = app_stop(3, &router);
             harness.lock().rich_updates.push(stop);
         }
         update(&mut router, &harness, 4, "after sentinel", false);

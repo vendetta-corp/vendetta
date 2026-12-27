@@ -173,6 +173,17 @@ impl Router {
         said.map_or(Ok(()), |said| self.notice(&update.destination, said))
     }
 
+    /// A Stop in the chat `destination`: what waits there for its agent is not sent, and the
+    /// chat is told.
+    pub(super) fn drop_waiting_at(&mut self, destination: &Destination) -> Result<()> {
+        if let Some(key) = self.waiting_at(destination)
+            && let Some(dropped) = self.drop_waiting(&key)?
+        {
+            self.notice(destination, &dropped)?;
+        }
+        Ok(())
+    }
+
     /// Leaves `update`, and with it `later`, all that came after, for a later tick, each shown
     /// as waiting.
     pub(super) fn leave(
@@ -189,6 +200,10 @@ impl Router {
         self.state.update = None;
         self.save()?;
         self.active()?;
+        // What was held before it may be sent before it is taken.
+        if self.asks(update) == Asks::Stop {
+            self.drop_waiting_at(&update.destination)?;
+        }
         self.waits(update, error)?;
         for update in later {
             if update.callback.is_none() && self.owned(update) && !self.was_left(update) {
@@ -256,6 +271,15 @@ impl Router {
 
     /// Holds `update`, which was taken already, until its agent can be looked for again.
     pub(super) fn hold_unlisted(&mut self, update: &Incoming) -> Result<()> {
+        // Held, it would go to the agent as a prompt.
+        if self.asks(update) == Asks::Stop {
+            self.drop_waiting_at(&update.destination)?;
+            return self.rejected_input(
+                update,
+                Refusal::Preflight,
+                "Vendetta can't reach its agents this moment, so the agent was not stopped. Send /stop again shortly.",
+            );
+        }
         let topic = self.state.topics.iter().find(|topic| {
             topic.destination.as_ref() == Some(&update.destination)
                 && !topic.deleted
