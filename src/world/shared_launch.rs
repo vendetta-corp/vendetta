@@ -1,6 +1,6 @@
 //! Who takes the launch settings a coordinator shares (`[[shared]]`
 //! `harnesses.ID.args` and `env`): the owner's joined worker launches with
-//! them; its sandbox's agents and a person's worker never do, so neither's
+//! them once the owner confirmed them there; its sandbox's agents and a person's worker never do, so neither's
 //! approvals change with the owner's flags.
 
 use super::coordinator::Coordinator;
@@ -44,9 +44,35 @@ fn shared_launch_settings_reach_the_owners_worker_but_no_sandbox_or_person() {
         ],
     );
     host.worker.join(&coordinator, "box").unwrap();
-    wait("the host launches with the shared settings", || {
-        policy(&host.worker).arguments == [FLAG]
+    let state = || host.worker.call("owner_agents", json!({})).unwrap();
+    wait("the shared settings wait for the owner", || {
+        state()["launch"].is_object()
     });
+    let waiting = state();
+    let changes = waiting["launch"]["changes"].to_string();
+    assert!(
+        changes.contains(FLAG) && changes.contains("SHARED_SWITCH=1"),
+        "{changes}"
+    );
+    let before = policy(&host.worker);
+    assert!(before.arguments.is_empty(), "{before:?}");
+    assert!(before.environment.is_empty(), "{before:?}");
+    // The list alone confirms the list alone; other settings than those that
+    // wait, nothing.
+    let owner = host.worker.owner();
+    let confirm = |launch: Value| {
+        host.worker.as_agent(
+            &owner,
+            "owner_agents_confirm",
+            json!({"agents_may": [], "launch": launch}),
+        )
+    };
+    assert!(confirm(Value::Null).unwrap()["launch"].is_object());
+    assert!(confirm(json!("another")).is_err());
+    assert!(policy(&host.worker).arguments.is_empty());
+    let confirmed = confirm(waiting["launch"]["hash"].clone()).unwrap();
+    assert!(confirmed["launch"].is_null(), "{confirmed}");
+    assert_eq!(policy(&host.worker).arguments, [FLAG]);
     assert_eq!(policy(&host.worker).environment, ["SHARED_SWITCH=1"]);
 
     // An agent the host starts in its sandbox.

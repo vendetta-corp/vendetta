@@ -58,8 +58,13 @@ pub(crate) enum Choice {
 
 /// A request's answers in the card's order, the keys as on an approval:
 /// 1 its default scope, 2 Deny, then its other scopes with Always last (it
-/// asks first), then, for a save with a choice, the vault.
+/// asks first), then, for a save with a choice, the vault. Launch settings
+/// are only denied: a card's lines are cut here, so the owner confirms them
+/// where they show whole.
 pub(crate) fn choices(request: &SecretRequest) -> Vec<Choice> {
+    if launches(request) {
+        return vec![Choice::Deny];
+    }
     if request.access == Access::Ask {
         return vec![Choice::Answer, Choice::Deny];
     }
@@ -117,6 +122,13 @@ fn is_command(request: &SecretRequest) -> bool {
         .confirm
         .as_ref()
         .is_some_and(|confirm| confirm.subject == ConfirmSubject::Command)
+}
+
+fn launches(request: &SecretRequest) -> bool {
+    request
+        .confirm
+        .as_ref()
+        .is_some_and(|confirm| confirm.launches())
 }
 
 /// A choice's words on `request`'s card.
@@ -256,6 +268,9 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
                     confirm.map_or("config's secrets", |confirm| confirm.title.as_str())
                 ),
                 match confirm.map(|confirm| confirm.subject) {
+                    _ if launches(request) => {
+                        "read it whole and confirm it with vendetta owner confirm"
+                    }
                     Some(ConfirmSubject::OwnerAgents) => {
                         "config.toml · [owner] agents_may: what agents do in your place"
                     }

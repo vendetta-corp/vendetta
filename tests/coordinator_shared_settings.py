@@ -164,6 +164,20 @@ def main():
         assert 'resume_after_limit = true' in shared(b) and 'resume_after_limit' not in shared(a), \
             (shared(a), shared(b))
         assert '"auto"' in show(a, 'icons') and '# default' in show(a, 'icons'), show(a, 'icons')
+        # A harness's launch settings wait for the owner on the worker they reach.
+        assert '--shared-flag' not in shared(b) and 'SHARED_SWITCH' not in shared(b), shared(b)
+
+        def confirm_launch(shows):
+            waiting.wait(lambda: b['control'].call('owner_agents').get('launch'),
+                         'b has no launch settings that wait', 30)
+            changes = b['control'].call('owner_agents')['launch']['changes']
+            assert all(any(text in change['detail'] for change in changes) for text in shows), changes
+            state = b['control'].call('owner_agents_confirm', {
+                'agents_may': [], 'launch': b['control'].call('owner_agents')['launch']['hash']})
+            assert 'launch' not in state, state
+
+        assert 'launch' not in a['control'].call('owner_agents'), a['control'].call('owner_agents')
+        confirm_launch(['--shared-flag', 'SHARED_SWITCH=1'])
         launch = {'harnesses.claude.args': '["--shared-flag"]', 'harnesses.claude.env.SHARED_SWITCH': '"1"'}
         for key, value in launch.items():
             assert show(b, key) == f'{key} = {value}  # coordinator', show(b, key)
@@ -240,11 +254,13 @@ def main():
         # So do B's launch settings.
         coordinator_config.write_text(''.join(line for line in coordinator_config.read_text().splitlines(True)
                                               if not line.startswith('settings.harnesses.claude.')))
+        confirm_launch(['none'])
         waiting.wait(lambda: '--shared-flag' not in shared(b) and 'SHARED_SWITCH' not in shared(b),
                      lambda: f'b kept removed launch settings: {shared(b)!r}', 30)
         for key in launch:
             assert show(b, key) == f'{key} is unset', show(b, key)
-        print('PASS a harness\'s shared args and env reach B alone, and leave it once removed')
+        print('PASS a harness\'s shared args and env reach B alone, and leave it once removed, '
+              'each time once the owner confirmed')
 
         # The coordinator down: each worker keeps its shared.toml and its values.
         kept = {name: shared(worker) for name, worker in workers.items()}
