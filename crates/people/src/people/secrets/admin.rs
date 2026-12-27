@@ -425,7 +425,8 @@ fn actor(person: &str, actor: Option<Actor>) -> Actor {
             name: clean(&name, 60),
             path: path.iter().take(8).map(|part| clean(part, 60)).collect(),
         },
-        Some(Actor::Owner) | None => Actor::Owner,
+        // A worker asks for no item itself.
+        Some(Actor::Owner | Actor::Worker { .. }) | None => Actor::Owner,
     }
 }
 

@@ -45,10 +45,11 @@ use vendetta_protocol::{
     Event,
     secrets::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
-        ConfigReference, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode, Grant, GrantItem,
-        GrantedBy, Item, MAX_REASON, MAX_WAIT_MS, PluginReference, Policy, ProviderStatus,
-        REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs, SaveArgs, SaveTarget, Saved,
-        Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue, Subject, UrlsArgs,
+        ConfigChange, ConfigReference, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode, Grant,
+        GrantItem, GrantedBy, Item, MAX_REASON, MAX_WAIT_MS, PluginReference, Policy,
+        ProviderStatus, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs, SaveArgs,
+        SaveTarget, Saved, Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue,
+        Subject, UrlsArgs,
     },
 };
 
@@ -244,6 +245,9 @@ pub const ADMIN_PLUGIN: &str = "admin";
 pub type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 pub type Alert = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub type Notify = Box<dyn Fn(&str, &str) + Send + Sync>;
+/// Tells the owner a line wherever they hear of the worker, each chat platform's
+/// root chat included.
+pub type Tell = Box<dyn Fn(&str) + Send + Sync>;
 pub type ReadConfig = Box<dyn Fn() -> Result<policy::FromConfig> + Send + Sync>;
 
 pub struct Secrets {
@@ -256,6 +260,7 @@ pub struct Secrets {
     /// Whether the worker is stopping, and so keeps no value.
     pub(crate) stopping: Mutex<Option<fn() -> bool>>,
     pub(crate) alert: Mutex<Option<Alert>>,
+    pub(crate) tell: Mutex<Option<Tell>>,
     /// The pending config hash the owner was last alerted of.
     pub(crate) alerted: Mutex<Option<String>>,
     /// The `{ secret }` references the coordinator's `coordinator.toml` names,
@@ -271,18 +276,23 @@ pub struct Secrets {
     pub(crate) declared: Mutex<std::collections::BTreeMap<String, Vec<ConfigReference>>>,
 }
 
-/// What waits for a confirmation: its hash, and the card's lines as
-/// `(title, detail)`.
-pub type Waiting = (String, Vec<(String, String)>);
-
 /// What the worker gives the card confirming `[owner] agents_may` and the
 /// coordinator's shared launch settings (`secret_confirm` with subject `owner_agents`).
 pub trait OwnerAgents: Send + Sync {
-    /// What waits for the owner: its hash and the card's lines, `None` when
-    /// nothing does.
-    fn waiting(&self) -> Result<Option<Waiting>>;
-    /// The owner confirms what `hash` names, refused when something else waits now.
+    /// What waits for the owner, as the card's lines; none when nothing does.
+    fn waiting(&self) -> Result<Vec<ConfigChange>>;
+    /// The owner confirms the lines `hash` names
+    /// ([`vendetta_protocol::secrets::changes_hash`]), refused when others
+    /// wait now.
     fn confirm(&self, hash: &str) -> Result<()>;
+    /// What the owner denied last, by its hash, kept across restarts: it
+    /// waits on, and is not put before them again.
+    fn denied(&self) -> Option<String>;
+    fn deny(&self, hash: Option<&str>);
+    /// Whether an app shows the owner the worker's own card, and pushes it.
+    fn in_an_app(&self) -> bool;
+    /// This worker's name, as the owner knows it.
+    fn worker(&self) -> String;
 }
 
 pub(crate) use vendetta_protocol::now_ms;
@@ -398,6 +408,7 @@ impl Secrets {
             publish: Mutex::new(None),
             stopping: Mutex::new(None),
             alert: Mutex::new(None),
+            tell: Mutex::new(None),
             alerted: Mutex::new(None),
             coordinator: Mutex::new(None),
             notify: Mutex::new(None),
@@ -429,8 +440,9 @@ impl Secrets {
     /// time; every few seconds, alerts the owner of config secrets waiting
     /// for confirmation. `notify` sends an agent, by conversation key, a
     /// decision's one-line notice, never holding up the decision.
-    pub fn start(&'static self, alert: Alert, notify: Notify) -> Result<()> {
+    pub fn start(&'static self, alert: Alert, tell: Tell, notify: Notify) -> Result<()> {
         *self.alert.lock().unwrap() = Some(alert);
+        *self.tell.lock().unwrap() = Some(tell);
         *self.notify.lock().unwrap() = Some(notify);
         vendetta_instance::Builder::new()
             .name("vendetta-secrets".into())
