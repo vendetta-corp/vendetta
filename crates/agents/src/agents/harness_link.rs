@@ -274,12 +274,17 @@ pub fn link(id: &str) -> Result<HarnessLink> {
 /// (`harnesses::serve_in_process`), each on a socket of this process.
 mod loopback {
     use super::*;
-    use std::sync::Mutex;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
     use vendetta_harness::served::Served;
 
-    /// Each fixture harness served on a socket of this process, reached as
-    /// a plugin's is.
-    static SERVED: Mutex<Vec<Option<Arc<Remote>>>> = Mutex::new(Vec::new());
+    vendetta_instance::instance_local! {
+        /// Each fixture harness served on a socket of this process, reached as
+        /// a plugin's is: once for each worker, so that it reads that one's folders.
+        static SERVED: Mutex<Vec<Option<Arc<Remote>>>> = Mutex::new(Vec::new());
+    }
 
     pub(super) fn remote(index: usize) -> Result<Arc<Remote>> {
         let mut served = SERVED.lock().unwrap();
@@ -291,8 +296,10 @@ mod loopback {
         }
         let harness = vendetta_base::harnesses::all()[index].plugin;
         let id = harness.declaration().id;
-        let path =
-            vendetta_protocol_rt::dirs::of_test_process("loopback").join(format!("{id}.sock"));
+        static SOCKETS: AtomicUsize = AtomicUsize::new(0);
+        let socket = SOCKETS.fetch_add(1, Ordering::Relaxed);
+        let path = vendetta_protocol_rt::dirs::of_test_process("loopback")
+            .join(format!("{id}-{socket}.sock"));
         vendetta_harness::rpc::serve_at(&path, Arc::new(Served::new(harness)), std::process::id())?;
         let pid = std::process::id();
         let remote = Arc::new(Remote::connect(

@@ -230,13 +230,7 @@ fn app(words: &[&str]) -> Result<()> {
 /// coordinator resolves it (`master.rs`), when linked; then the others in the
 /// order they enrolled. One that hangs comes last.
 fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
-    let linked = |id: &str| {
-        coordinator
-            .router
-            .link(id)
-            .ok()
-            .filter(|link| !link.closed())
-    };
+    let linked = |id: &str| coordinator.router.linked(id).filter(|link| !link.closed());
     let master = coordinator.master.resolve(&coordinator.registry);
     let mut records = coordinator.registry.records();
     records.sort_by_key(|record| record.enrolled_ms);
