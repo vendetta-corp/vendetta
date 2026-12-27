@@ -58,7 +58,7 @@ pub fn installed() -> Option<std::sync::Arc<std::sync::Mutex<Prompts>>> {
 
 /// The worker's prompt activity by conversation (see [`Prompts::activity`]);
 /// none outside the worker.
-pub(super) fn activity() -> HashMap<String, (i64, bool)> {
+pub fn activity() -> HashMap<String, (i64, bool)> {
     installed()
         .map(|prompts| {
             prompts
@@ -67,6 +67,16 @@ pub(super) fn activity() -> HashMap<String, (i64, bool)> {
                 .activity()
         })
         .unwrap_or_default()
+}
+
+/// Whether a prompt sent to `conversation` after `at_ms` still waits; none outside the worker.
+pub fn waits_since(conversation: &str, at_ms: i64) -> bool {
+    installed().is_some_and(|prompts| {
+        let prompts = prompts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        prompts.waits_since(conversation, at_ms)
+    })
 }
 
 /// Tells the worker who sent a prompt this process submitted outside it
@@ -436,6 +446,13 @@ impl Prompts {
         }
         listed.sort_by_key(|prompt| std::cmp::Reverse(prompt.changed_ms));
         listed
+    }
+
+    /// A waiting prompt has not changed since it was sent.
+    fn waits_since(&self, conversation: &str, at_ms: i64) -> bool {
+        self.prompts.iter().any(|prompt| {
+            prompt.waiting() && prompt.conversation_key == conversation && prompt.changed_ms > at_ms
+        })
     }
 
     /// Each conversation's newest prompt change and whether a prompt still
@@ -1214,6 +1231,31 @@ mod tests {
         // Withdrawn: no longer held.
         assert!(prompts.cancel(&held, 40));
         assert!(prompts.held(&process).is_empty());
+    }
+
+    /// An old one still waiting is no newer for another that changed since.
+    #[test]
+    fn a_waiting_prompt_counts_by_its_own_time() {
+        let mut prompts = Prompts::default();
+        let (pid, start) = own();
+        let process = target(pid, &start, "claude");
+        let mut sent = |delivery, now| {
+            let bridge = Some(Watch::Bridge {
+                command: format!("c{now}"),
+            });
+            prompts.track(
+                process.clone(),
+                Some(delivery),
+                bridge,
+                Origin::owner(),
+                "text",
+                now,
+            );
+            prompts.waits_since(&process.conversation_key, 20)
+        };
+        assert!(!sent(Delivery::Waiting, 10));
+        assert!(!sent(Delivery::Read, 30));
+        assert!(sent(Delivery::Waiting, 40));
     }
 
     #[test]

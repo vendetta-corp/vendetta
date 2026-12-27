@@ -13,13 +13,16 @@ use super::super::Kit;
 use super::history::{history_prompt, history_response, history_thinking};
 use super::scan::attach_images;
 use super::{MAX_LINE_BYTES, stamp};
-use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted};
-use crate::{HiddenInput, NotYet, ParseContext, hash_bytes};
+use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted, SaidSince};
+use crate::{HiddenInput, LogOnly, NotYet, ParseContext, hash_bytes};
 
 /// How much of a transcript one call reads, past which it ends with the line it is in.
 const PART_BYTES: u64 = 1024 * 1024;
 /// How much before an offset its mark is made of.
 const MARK_BYTES: u64 = 4096;
+/// Raised when this reader takes in a form it passed over before: what was read by an earlier one
+/// is then read again. Part of each mark.
+const READER: u64 = 1;
 /// The most of a tool call's input that is kept.
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 
@@ -65,9 +68,7 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
                 source: provider.fallback_id(to, 0),
                 part: 0,
                 ts_ms: 0,
-                said: LogSaid::Notice {
-                    what: Noted::TooLong,
-                },
+                said: noted(Noted::TooLong),
             });
             to += count + rest;
             continue;
@@ -93,9 +94,7 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
                     source: provider.fallback_id(to, context.line_hash),
                     part: 0,
                     ts_ms: 0,
-                    said: LogSaid::Notice {
-                        what: Noted::Unreadable,
-                    },
+                    said: noted(Noted::Unreadable),
                 }),
             }
         }
@@ -111,12 +110,66 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
     }))
 }
 
-/// A hash of the transcript's last bytes before `end`.
+/// Whether the transcript has anything said to the agent after `since.at_ms`. It is read whole;
+/// an error is that it can't be told, as by a record nobody knows, or one still being written.
+pub(crate) fn said_since(provider: &Kit, since: &SaidSince) -> Result<bool> {
+    let path = provider
+        .resolve(&since.session_id, Some(&since.path))?
+        .context("Its transcript is not there")?;
+    let mut reader = BufReader::new(File::open(&path)?);
+    let mut line = Vec::new();
+    let mut unknown = None;
+    let mut at = 0;
+    loop {
+        line.clear();
+        let count = (&mut reader)
+            .take(MAX_LINE_BYTES as u64 + 1)
+            .read_until(b'\n', &mut line)? as u64;
+        if count == 0 {
+            break;
+        }
+        ensure!(
+            line.ends_with(b"\n"),
+            "A record is too long, or not whole yet"
+        );
+        let value: Value = serde_json::from_slice(&line).context("A record is not readable")?;
+        let context = ParseContext {
+            line_start: at,
+            line_hash: 0,
+            blob_root: None,
+            text_end: usize::MAX,
+        };
+        at += count;
+        if provider.quiet(&value) || stamp_ms(&value).is_some_and(|ms| ms <= since.at_ms) {
+            continue;
+        }
+        if stamp_ms(&value).is_some()
+            && let Ok(said) = said(provider, &value, &context)
+            && said.iter().any(|(_, said)| said.told())
+        {
+            return Ok(true);
+        }
+        unknown.get_or_insert(at);
+    }
+    ensure!(
+        unknown.is_none(),
+        "A record that ends at byte {} is of no known kind",
+        unknown.unwrap_or_default()
+    );
+    Ok(false)
+}
+
+fn stamp_ms(value: &Value) -> Option<i64> {
+    let stamp = chrono::DateTime::parse_from_rfc3339(stamp(value)?).ok()?;
+    Some(stamp.timestamp_millis())
+}
+
+/// A hash of the transcript's last bytes before `end`, as this reader makes it.
 fn mark(file: &File, end: u64) -> Result<u64> {
     let length = end.min(MARK_BYTES);
     let mut last = vec![0; length as usize];
     file.read_exact_at(&mut last, end - length)?;
-    Ok(hash_bytes(&last))
+    Ok(hash_bytes(&last).wrapping_add(READER))
 }
 
 /// Reads past the rest of a line: its bytes, or `None` when it has no end yet.
@@ -156,9 +209,7 @@ fn add(
             || provider.fallback_id(context.line_start, context.line_hash),
             str::to_owned,
         );
-    let ts_ms = stamp(value)
-        .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
-        .map_or(0, |stamp| stamp.timestamp_millis());
+    let ts_ms = stamp_ms(value).unwrap_or(0);
     for (part, (id, said)) in (0..).zip(said) {
         let (source, part) = match id {
             Some(id) => (id, 0),
@@ -187,37 +238,52 @@ fn said(
         text,
         images: Vec::new(),
         command: false,
+        unshown: false,
     };
     said.extend(provider.steered_prompts(value).into_iter().map(prompt));
     let is_error = provider.is_error(value);
-    if provider.is_links_continuation(value) {
-        said.push(LogSaid::Notice {
-            what: Noted::SentBack,
+    if let Some(only) = provider.log_only(value) {
+        said.push(match only {
+            LogOnly::Command(text) => LogSaid::Prompt {
+                text,
+                images: Vec::new(),
+                command: true,
+                unshown: true,
+            },
+            LogOnly::Prompt { text, images } => LogSaid::Prompt {
+                text,
+                images,
+                command: false,
+                unshown: true,
+            },
+            LogOnly::Told(text) => LogSaid::Notice {
+                what: Noted::Told,
+                text,
+            },
+            LogOnly::Reload => noted(Noted::Reloaded),
         });
+    } else if provider.is_links_continuation(value) {
+        said.push(noted(Noted::SentBack));
     } else if provider.is_continuation(value) {
-        said.push(LogSaid::Notice {
-            what: Noted::Continued,
-        });
+        said.push(noted(Noted::Continued));
     } else if let Some(input) = provider.hidden_input(value) {
         said.push(match input {
             HiddenInput::Owner | HiddenInput::Command => LogSaid::Prompt {
                 text: typed(provider, value),
                 images: Vec::new(),
                 command: true,
+                unshown: true,
             },
-            HiddenInput::Interrupt | HiddenInput::StepStop => LogSaid::Notice {
-                what: Noted::Interrupted,
-            },
-            HiddenInput::FollowUp(_) => LogSaid::Notice {
-                what: Noted::FollowUp,
-            },
-            HiddenInput::Wake => LogSaid::Notice { what: Noted::Woken },
+            HiddenInput::Interrupt | HiddenInput::StepStop => noted(Noted::Interrupted),
+            HiddenInput::FollowUp(_) => noted(Noted::FollowUp),
+            HiddenInput::Wake => noted(Noted::Woken),
         });
     } else if let Some(text) = history_prompt(provider, value) {
         said.push(LogSaid::Prompt {
             text,
             images: provider.prompt_images(value),
             command: false,
+            unshown: false,
         });
     } else if provider.is_final_record(value) {
         if let Some(mut message) = provider.parse_final(value, context)? {
@@ -252,8 +318,13 @@ fn said(
                 text: String::new(),
                 images,
                 command: false,
+                unshown: false,
             });
         }
+    }
+    // Also beside a tool's result.
+    if said.is_empty() && provider.holds_words(value) {
+        said.push(noted(Noted::UnknownForm));
     }
     let mut said: Vec<_> = said.into_iter().map(|said| (None, said)).collect();
     let failed = provider.failed(value);
@@ -282,6 +353,13 @@ fn said(
         ));
     }
     Ok(said)
+}
+
+fn noted(what: Noted) -> LogSaid {
+    LogSaid::Notice {
+        what,
+        text: String::new(),
+    }
 }
 
 /// The words of input the harness logs in a form of its own, as it logged them.

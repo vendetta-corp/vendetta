@@ -719,6 +719,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     crate::worker::fleet::changed(hooks);
     // Deletions made while unlinked, or that it did not answer.
     crate::worker::fleet::retell_deleted();
+    vendetta_agents::agents::message_log::linked();
     vendetta_projects::projects::registry::want_sync();
     *WANT_APP.lock().unwrap() = None;
     ask_app(&link, hooks);

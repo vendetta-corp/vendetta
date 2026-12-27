@@ -176,7 +176,7 @@ struct Copy {
 impl Copy {
     fn follow(&mut self, log: &Log, limit: usize) {
         loop {
-            let step = log.changes(self.at.as_ref(), limit).unwrap();
+            let step = log.changes(self.at.as_ref(), limit, usize::MAX).unwrap();
             for change in step.changes {
                 match change {
                     Change::Chat { chat, .. } => {
@@ -185,7 +185,7 @@ impl Copy {
                     Change::Row(row) => {
                         self.rows.insert((row.chat.clone(), row.key), row);
                     }
-                    Change::Gone { chat, .. } => {
+                    Change::Gone(Gone { chat, .. }) => {
                         self.chats.remove(&chat);
                         self.rows.retain(|(of, _), _| *of != chat);
                     }

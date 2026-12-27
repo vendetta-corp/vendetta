@@ -25,6 +25,7 @@ mod joins;
 mod leases;
 mod links;
 mod master;
+mod message_logs;
 mod model_choice;
 mod notes;
 mod odd_answers;
@@ -108,7 +109,13 @@ pub(crate) struct Coordinator {
 impl Coordinator {
     /// Runs one, `extra` following its `[coordinator]` table.
     pub(crate) fn start(extra: &str) -> Self {
-        let world = crate::world::coordinator::Coordinator::start("coordinator", extra);
+        Self::start_with(extra, &[])
+    }
+
+    /// As [`Self::start`], with `variables` in its environment.
+    pub(crate) fn start_with(extra: &str, variables: &[(&str, &str)]) -> Self {
+        let world =
+            crate::world::coordinator::Coordinator::start_with("coordinator", extra, variables);
         let direct = world.url();
         let relay = Relay::start(direct.trim_start_matches("http://").parse().unwrap());
         Self {

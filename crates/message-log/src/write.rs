@@ -3,7 +3,7 @@
 use crate::{Log, chat_no, next_rev, read::rows, types::*};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
-use std::{fmt::Write, fs, path::Path};
+use std::{collections::HashMap, fmt::Write, fs, path::Path};
 
 impl Log {
     /// Adds `chat`, or describes it anew. A deleted one stays deleted; a new one with a deleted
@@ -27,29 +27,32 @@ impl Log {
         }
         let writing = self.begin()?;
         let rev = next_rev(&writing)?;
-        writing
-            .prepare_cached(
-                "INSERT INTO chat (id, rev, home, term, harness, conversation, project, title,
-                                   created_ms, read_n, muted, moved_from)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-                 ON CONFLICT (id) DO UPDATE SET rev = ?2, home = ?3, term = ?4, harness = ?5,
-                     conversation = ?6, project = ?7, title = ?8, created_ms = ?9, read_n = ?10,
-                     muted = ?11, moved_from = ?12",
-            )?
-            .execute(params![
-                chat.id,
-                rev,
-                chat.home,
-                chat.term,
-                chat.harness,
-                chat.conversation,
-                chat.project,
-                chat.title,
-                chat.created_ms,
-                read_n,
-                chat.muted,
-                chat.moved_from,
-            ])?;
+        let chat = Chat {
+            read_n,
+            ..chat.clone()
+        };
+        write_chat(&writing, rev, &chat)?;
+        Ok(writing.commit()?)
+    }
+
+    /// Has every follower get the chats of this conversation again, whole: for one that dropped its
+    /// copy of them.
+    pub fn resend(&mut self, harness: &str, conversation: &str) -> Result<()> {
+        let chats = self.chats_of(harness, conversation)?;
+        let writing = self.begin()?;
+        for chat in chats {
+            let no = chat_no(&writing, &chat)?;
+            // Keys tell a chat's rows apart, so past the newest number they do as change numbers.
+            let (past, last): (i64, i64) = writing.query_row(
+                "SELECT rev, (SELECT coalesce(max(key), 0) FROM row WHERE chat = ?1) FROM log",
+                [no],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let chat_rev = past + last + 1;
+            writing.execute("UPDATE row SET rev = ?2 + key WHERE chat = ?1", (no, past))?;
+            writing.execute("UPDATE chat SET rev = ?2 WHERE no = ?1", (no, chat_rev))?;
+            writing.execute("UPDATE log SET rev = ?1", [chat_rev])?;
+        }
         Ok(writing.commit()?)
     }
 
@@ -121,16 +124,72 @@ impl Log {
         for entry in entries {
             write_entry(&writing, &folder, no, entry)?;
         }
-        if let Some((path, to)) = read_to {
-            writing
-                .prepare_cached(
-                    "INSERT INTO session_file (chat, path, read_to, mark) VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT (chat, path) DO UPDATE SET read_to = ?3, mark = ?4",
-                )?
-                .execute((no, path, to.offset, to.mark))?;
+        if let Some(read_to) = read_to {
+            note_read(&writing, no, read_to)?;
         }
         Ok(writing.commit()?)
     }
+
+    /// Puts the rows into the order their session file, read again to its end, has them in
+    /// (`order`), and notes how far that was. Rows it does not name stay behind the one before
+    /// them. Only for taking in what an earlier reader left out: a row's place is else its own
+    /// for good.
+    pub fn put_in_order(
+        &mut self,
+        chat: &str,
+        order: &[Source],
+        read_to: (&str, ReadTo),
+    ) -> Result<()> {
+        let no = chat_no(&self.db, chat)?;
+        let mut places = HashMap::new();
+        for (place, source) in order.iter().enumerate() {
+            places.entry(source).or_insert(place + 1);
+        }
+        let writing = self.begin()?;
+        let mut rows = Vec::new();
+        {
+            let mut all = writing.prepare_cached(
+                "SELECT key, n, source, part FROM row WHERE chat = ?1 AND n IS NOT NULL ORDER BY n",
+            )?;
+            let mut all = all.query([no])?;
+            let mut place = 0;
+            while let Some(row) = all.next()? {
+                let (key, n): (i64, i64) = (row.get(0)?, row.get(1)?);
+                if let Some(id) = row.get(2)? {
+                    let part = row.get(3)?;
+                    place = places.get(&Source { id, part }).copied().unwrap_or(place);
+                }
+                rows.push((place, key, n));
+            }
+        }
+        rows.sort_by_key(|(place, ..)| *place);
+        let moved: Vec<(i64, i64)> = (1..)
+            .zip(&rows)
+            .filter(|(to, (_, _, n))| to != n)
+            .map(|(to, (_, key, _))| (*key, to))
+            .collect();
+        for (key, _) in &moved {
+            writing
+                .prepare_cached("UPDATE row SET n = NULL WHERE chat = ?1 AND key = ?2")?
+                .execute((no, key))?;
+        }
+        for (key, to) in &moved {
+            writing
+                .prepare_cached("UPDATE row SET n = ?3, rev = ?4 WHERE chat = ?1 AND key = ?2")?
+                .execute((no, key, to, next_rev(&writing)?))?;
+        }
+        note_read(&writing, no, read_to)?;
+        Ok(writing.commit()?)
+    }
+}
+
+fn note_read(db: &Connection, no: i64, (path, to): (&str, ReadTo)) -> Result<()> {
+    db.prepare_cached(
+        "INSERT INTO session_file (chat, path, read_to, mark) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (chat, path) DO UPDATE SET read_to = ?3, mark = ?4",
+    )?
+    .execute((no, path, to.offset, to.mark))?;
+    Ok(())
 }
 
 fn write_entry(db: &Connection, folder: &Path, no: i64, entry: &Entry) -> Result<()> {
@@ -333,4 +392,30 @@ fn by_request(db: &Connection, no: i64, request: &str) -> Result<Option<Row>> {
         (no, request),
     )?
     .pop())
+}
+
+pub(crate) fn write_chat(db: &Connection, rev: i64, chat: &Chat) -> Result<()> {
+    db.prepare_cached(
+        "INSERT INTO chat (id, rev, home, term, harness, conversation, project, title,
+                           created_ms, read_n, muted, moved_from)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT (id) DO UPDATE SET rev = ?2, home = ?3, term = ?4, harness = ?5,
+             conversation = ?6, project = ?7, title = ?8, created_ms = ?9, read_n = ?10,
+             muted = ?11, moved_from = ?12",
+    )?
+    .execute(params![
+        chat.id,
+        rev,
+        chat.home,
+        chat.term,
+        chat.harness,
+        chat.conversation,
+        chat.project,
+        chat.title,
+        chat.created_ms,
+        chat.read_n,
+        chat.muted,
+        chat.moved_from,
+    ])?;
+    Ok(())
 }

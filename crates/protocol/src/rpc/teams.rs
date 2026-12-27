@@ -386,6 +386,12 @@ pub struct DeleteAgent {
     /// while a process runs it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exited: bool,
+    /// How long ago the owner asked, when its computer was off then: refused if it is not proved unused since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_ms_ago: Option<i64>,
+    /// When that was, by the clock of whoever noted it. The earlier of the two counts: either clock may be wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at_ms: Option<i64>,
 }
 
 request!(DeleteAgent = "delete_agent" => AgentDeleted);

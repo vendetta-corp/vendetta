@@ -13,6 +13,7 @@ pub mod deleted_chats;
 pub mod enroll;
 pub mod installs;
 pub mod leases;
+pub mod message_logs;
 use vendetta_base::link;
 pub mod master;
 pub mod plugin_secrets;
