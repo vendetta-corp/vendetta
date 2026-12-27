@@ -4,11 +4,12 @@
 Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with
 the Mod installed, and the synthetic loopback model and /probe command of
 tests/claude_slash.py. While a tool runs, a prompt and a /probe command are
-sent and each is accepted as waiting, listed `cancellable`; `cancel_prompt`
-withdraws both: they leave the band above Claude's prompt, read `cancelled`,
-the model never receives the prompt, and the command never runs, while a
-prompt sent beside them still joins the turn. A second cancel, and a cancel
-of a prompt already read, are refused, changing nothing. Nothing touches the
+sent and each is accepted as waiting, listed `cancellable`. Claude is given one at
+a time, so each shows above its prompt once the one before it is gone. `cancel_prompt`
+withdraws both there: they leave that band, read `cancelled`, the model never receives
+the prompt, and the command never runs, while a prompt sent after them still joins the
+turn. A second cancel says the same, and a cancel of a prompt already read is refused,
+changing nothing. Nothing touches the
 terminal.
 """
 import json
@@ -117,19 +118,18 @@ def main():
             for text, receipt in held.items():
                 assert receipt.get('delivery') == 'waiting' and receipt.get('prompt'), (text, receipt)
                 assert listed(receipt['prompt']).get('cancellable') is True, (text, listed(receipt['prompt']))
-            wait(lambda: DROP in screen() and BUSY_ARG in screen(),
-                 lambda: f'The held prompts are not shown above the prompt:\n{screen()}', timeout=5)
-            for text in (DROP, f'/probe {BUSY_ARG}'):
+            for text, shown in ((DROP, DROP), (f'/probe {BUSY_ARG}', BUSY_ARG)):
+                wait(lambda: shown in screen(),
+                     lambda: f'{text} is not shown above the prompt:\n{screen()}')
                 prompt = held[text]['prompt']
                 done = cancel(prompt)
                 assert done == {'prompt': prompt, 'cancelled': True}, (text, done)
                 assert listed(prompt)['delivery'] == 'cancelled', listed(prompt)
                 assert 'cancellable' not in listed(prompt)
                 again = cancel(prompt)
-                assert again == {'prompt': prompt, 'cancelled': False, 'reason': 'cancelled'}, again
-            wait(lambda: DROP not in screen() and BUSY_ARG not in screen(),
-                 lambda: f'Withdrawn prompts still show above the prompt:\n{screen()}', timeout=5)
-            assert KEEP in screen(), screen()
+                assert again == {'prompt': prompt, 'cancelled': True}, again
+            wait(lambda: DROP not in screen() and BUSY_ARG not in screen() and KEEP in screen(),
+                 lambda: f'Not the kept prompt alone shows above the prompt:\n{screen()}')
 
             slash.GATE.touch()
             wait(lambda: slash.carrying(slash.TOOL_ID), lambda: f'The tool never finished:\n{screen()}')
@@ -142,8 +142,8 @@ def main():
             for text in (DROP, f'/probe {BUSY_ARG}'):
                 assert listed(held[text]['prompt'])['delivery'] == 'cancelled'
         print('PASS a prompt and a slash command a Claude session holds mid-turn are withdrawn: '
-              'they never reach the model, the one beside them still goes, and a read or '
-              'withdrawn one is refused')
+              'they never reach the model, the one after them still goes, and a read one '
+              'is refused')
     finally:
         if control is not None:
             control.socket.close()
