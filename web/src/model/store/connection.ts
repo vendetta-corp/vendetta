@@ -173,7 +173,8 @@ export class ConnectionSlice {
     credentials.clear();
     this.held.clear();
     this.firstSent.clear();
-    this.byItself.clear();
+    this.askAgain.clear();
+    this.lostUploading.clear();
     await heldSends.clear();
     this.cancelSave();
     await persistence.clear();

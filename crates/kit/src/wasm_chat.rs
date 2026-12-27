@@ -618,6 +618,13 @@ impl WebChatEngine {
             .is_some_and(|m| m.may_run_twice(server.as_deref()))
     }
 
+    /// Whether a send in a chat set aside still waits for Vendetta; none when it is in none.
+    #[wasm_bindgen(js_name = asideSending)]
+    pub fn aside_sending(&self, client_id: &str) -> Option<bool> {
+        let message = self.chat.find_aside(client_id)?;
+        Some(message.delivery == Some(Delivery::Sending))
+    }
+
     /// Sends still unconfirmed fail; the report's `failed` lists their client IDs.
     #[wasm_bindgen(js_name = failUnconfirmed)]
     pub fn fail_unconfirmed(&mut self, keep: Vec<String>) -> String {

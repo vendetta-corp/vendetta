@@ -926,6 +926,9 @@ impl Model {
             ) else {
                 continue;
             };
+            if let Some(sending) = self.sending.get_mut(client_id) {
+                sending.lost = true;
+            }
             if self.unanswered.contains_key(client_id) || !self.resent.insert(client_id.into()) {
                 continue;
             }

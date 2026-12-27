@@ -136,8 +136,10 @@ export class AppStore {
   firstSent = new Map<string, FirstSent>();
   /** Tells the other tabs on this server which sends the owner discarded. @internal */
   discards = "BroadcastChannel" in globalThis ? new BroadcastChannel(`vendetta-discards${here && `.${here}`}`) : undefined;
-  /** Held sends going again by themselves, which they may for a day. @internal */
-  byItself = new Set<string>();
+  /** Sends going again that this server would know: whether it still does is asked once their files are up. @internal */
+  askAgain = new Set<string>();
+  /** Those a restart lost, though the chat may show them taken, until their files are up. @internal */
+  lostUploading = new Set<string>();
   /** The device Vendetta knows this browser as: another pairing is another. @internal */
   device: string | undefined;
   /** This page's pairing ended, or it only made one: nothing more is saved here. @internal */
