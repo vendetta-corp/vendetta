@@ -153,6 +153,21 @@ impl Copied {
         Ok(Page { at, ..page })
     }
 
+    /// As [`Log::said`].
+    pub fn said(&self, chat: &str, before: Option<i64>, limit: usize) -> Result<Vec<Row>> {
+        self.wherever(|log| log.said(chat, before, limit))
+    }
+
+    /// As [`Log::row`].
+    pub fn row(&self, chat: &str, key: i64) -> Result<Option<Row>> {
+        self.wherever(|log| log.row(chat, key))
+    }
+
+    /// As [`Log::last_until`].
+    pub fn last_until(&self, chat: &str, at_ms: i64) -> Result<Option<Row>> {
+        self.wherever(|log| log.last_until(chat, at_ms))
+    }
+
     pub fn news(
         &self,
         after: &Position,

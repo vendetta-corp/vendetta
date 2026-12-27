@@ -51,6 +51,7 @@ pub(crate) const NEVER_ASKED: &[&str] = &[
     "chat_log_chats",
     "chat_log_file",
     "chat_log_page",
+    "chat_log_row",
     "answer_agent_dialog",
     "answer_agent_approval",
     "answer_agent_question",

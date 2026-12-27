@@ -866,6 +866,11 @@
                 "null"
               ]
             },
+            "chats_from_log": {
+              "default": true,
+              "description": "The apps draw a chat the message log keeps from that log. Off, they draw every chat from the\nmessages they are sent, as they do one no log is kept of.",
+              "type": "boolean"
+            },
             "command": {
               "default": null,
               "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
