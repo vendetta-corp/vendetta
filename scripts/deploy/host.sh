@@ -247,7 +247,7 @@ install_here() {
         VENDETTA_RELEASE_URL="file://$here" bash ./install.sh --release "main-${commit:0:9}"
         # GitHub has no such release: plugins are built from the checkout, which must be at the commit.
         [[ -e "$source/.git" ]] || source="$here/kit"
-        checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
+        [[ ! -e "$source/.git" ]] || checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
         (. ./install.sh; save_record "$config/install.toml" "$(record plugins)" "$source" "$commit")
         bring_up needed
     fi

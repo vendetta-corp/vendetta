@@ -44,7 +44,8 @@ ssh = "me@coordinator.example"
 - **People** on a machine are updated after it (`vendetta people update`), once the commit's `sandbox-image`
   run has ended.
 - **Plugins:** `vendetta plugin install` builds from the checkout the install came from, which a deploy moves to
-  the commit when it is clean and on no branch; else it says so.
+  the commit when it is clean and on no branch; else it says so. Without a checkout, add the plugin to `plugins`
+  in `~/.config/vendetta/install.toml`, and the next deploy installs it.
 
 TestFlight builds and rounds built on your own machine:
 
