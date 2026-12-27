@@ -383,8 +383,8 @@ fn unhealthy(before: &Before, expected: &str) -> Result<Option<String>> {
     if running.pid != pid || !running.ready {
         return Ok(Some("the worker is not ready".into()));
     }
-    let client =
-        vendetta_protocol_rt::Client::connect(&vendetta_protocol_rt::socket_path()?, "update")?;
+    let socket = vendetta_protocol_rt::socket_path()?;
+    let client = vendetta_protocol_rt::Client::connect(&socket, "update")?;
     client.call_timeout(
         "list_agents",
         serde_json::json!({}),
@@ -392,15 +392,38 @@ fn unhealthy(before: &Before, expected: &str) -> Result<Option<String>> {
     )?;
     for plugin in plugins {
         if !running.plugins.get(plugin).is_some_and(|state| up(state)) {
-            return Ok(Some(format!("plugin {plugin} is not up")));
+            return Ok(Some(not_up(&socket, plugin)));
         }
     }
     Ok(None)
 }
 
+/// A plugin that is down, with what it last ended on: the owner may have no terminal to look in.
+fn not_up(socket: &Path, plugin: &str) -> String {
+    let file = vendetta_protocol_rt::last_error_file(socket, plugin);
+    match vendetta_protocol_rt::last_error(&file, None) {
+        Some(why) => format!("plugin {plugin} is not up: {why}"),
+        None => format!("plugin {plugin} is not up"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_that_is_down_is_named_with_its_own_last_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("notify.sock");
+        assert_eq!(not_up(&socket, "app"), "plugin app is not up");
+        let file = vendetta_protocol_rt::last_error_file(&socket, "app");
+        vendetta_protocol_rt::keep_last_error(&file, 7, "unknown field `web`");
+        assert_eq!(
+            not_up(&socket, "app"),
+            "plugin app is not up: unknown field `web`"
+        );
+        assert_eq!(not_up(&socket, "hud"), "plugin hud is not up");
+    }
 
     #[test]
     fn a_processs_config_and_socket_come_from_its_command_line() {

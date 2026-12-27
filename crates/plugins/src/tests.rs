@@ -488,6 +488,49 @@ fn lease_jobs_come_from_the_manifest_or_a_plugins_own_table() {
 }
 
 #[test]
+fn what_a_plugin_last_ended_on_is_kept_beside_its_workers_socket() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("control.sock");
+    let kept = |name: &str| {
+        let file = vendetta_protocol_rt::last_error_file(&control, name);
+        vendetta_protocol_rt::last_error(&file, None)
+    };
+    // One of an earlier worker's says nothing of this one's.
+    let up = vendetta_protocol_rt::last_error_file(&control, "up");
+    vendetta_protocol_rt::keep_last_error(&up, 1, "before");
+    // A program a plugin runs may write its file too: only the plugin's own word counts.
+    let config = load(&format!(
+        "[plugins.terminal-tmux]\nsocket = '{}'\n\
+         [plugins.up]\ncommand = ['/bin/sh', '-c', 'exec sleep 600']\n\
+         [plugins.says]\ncommand = ['/bin/sh', '-c', 'printf \"$$\\\\nno such key\" > $VENDETTA_LAST_ERROR; exit 1']\n\
+         [plugins.quiet]\ncommand = ['/bin/sh', '-c', 'exit 3']\n\
+         [plugins.child]\ncommand = ['/bin/sh', '-c', 'printf \"1\\\\nnot mine\" > $VENDETTA_LAST_ERROR; exit 4']\n",
+        directory.path().join("tmux.sock").display(),
+    ))
+    .unwrap();
+    let supervisor = Supervisor::start(
+        &config,
+        &toml::Table::new(),
+        &control,
+        None,
+        &Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    for (name, why) in [
+        ("says", "no such key"),
+        ("quiet", "it ended with exit status: 3"),
+        ("child", "it ended with exit status: 4"),
+    ] {
+        wait_for(name, || kept(name).as_deref() == Some(why));
+    }
+    wait_for("it did not start", || {
+        supervisor.states()["up"] == "starting"
+    });
+    wait_for("the earlier one's stayed", || kept("up").is_none());
+}
+
+#[test]
 fn an_on_demand_plugin_runs_from_an_ask_until_it_goes_unasked() {
     // SAFETY: nextest runs each test in its own process.
     unsafe { std::env::set_var("VENDETTA_TEST_PLUGIN_IDLE_MS", "400") };

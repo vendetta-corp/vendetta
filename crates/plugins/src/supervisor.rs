@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::SOCKET_ENV;
+use vendetta_protocol_rt::{keep_last_error, last_error_file};
 
 const CONFIG_ENV: &str = "VENDETTA_CONFIG";
 const FIRST_RESTART: Duration = Duration::from_secs(1);
@@ -454,6 +455,12 @@ impl Run {
 }
 
 fn supervise(run: &Run) {
+    let last_error = {
+        let launch = run.launch.lock().unwrap();
+        last_error_file(&launch.control, &launch.name)
+    };
+    // What an earlier worker's plugin ended on says nothing of this one.
+    let _ = std::fs::remove_file(&last_error);
     let mut delay = FIRST_RESTART;
     let mut allow_scope = true;
     // Its starts in a row that ran out of time to declare.
@@ -512,7 +519,7 @@ fn supervise(run: &Run) {
                 } else {
                     IDLE_CHECK
                 };
-                let deliberate = wait(
+                let ended = wait(
                     child,
                     stdin,
                     ack,
@@ -534,8 +541,11 @@ fn supervise(run: &Run) {
                 supervision.revoke(pid, &start);
                 supervision.forget_health(&launch.name);
                 run.slot.lock().unwrap().running = false;
-                if !deliberate {
+                if let Some(how) = ended {
                     eprintln!("Plugin {} exited; restarting", launch.name);
+                    if vendetta_protocol_rt::last_error(&last_error, Some(pid)).is_none() {
+                        keep_last_error(&last_error, pid, &how);
+                    }
                     if used_scope && started.elapsed() < Duration::from_secs(2) {
                         // A systemd-run failure after spawn exits almost immediately
                         // (e.g. broken user bus); retry plainly with setsid at once.
@@ -549,6 +559,7 @@ fn supervise(run: &Run) {
             Err(error) => {
                 run.slot.lock().unwrap().spawned = true;
                 eprintln!("Plugin {} did not start: {error:#}", launch.name);
+                keep_last_error(&last_error, 0, &format!("it did not start: {error:#}"));
             }
         }
         // A lost lease stops it on purpose: it waits for the lease again.
@@ -637,6 +648,10 @@ fn build_plugin_command(
     if let Some(ack_path) = ack_path {
         command.env(vendetta_protocol_rt::HANDOVER_ACK_ENV, ack_path);
     }
+    command.env(
+        vendetta_protocol_rt::LAST_ERROR_ENV,
+        last_error_file(&launch.control, &launch.name),
+    );
     if let Some(config) = &launch.config {
         command.env(CONFIG_ENV, config);
     }
@@ -736,7 +751,7 @@ fn spawn(
 
 /// Wait for the plugin to exit. On shutdown, close its stdin, ask it to
 /// terminate, and kill it only after the grace period unless it acknowledges
-/// handover/drain. Returns whether the plugin was stopped on purpose.
+/// handover/drain. Returns how the plugin ended by itself, or none where it was stopped.
 fn wait(
     mut child: Child,
     mut stdin: ChildStdin,
@@ -745,14 +760,19 @@ fn wait(
     check: Duration,
     stop: impl Fn() -> bool,
     standby: impl Fn() -> bool,
-) -> bool {
+) -> Option<String> {
     let exits = Exits::of(child.id());
     loop {
-        if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+        let ended = match child.try_wait() {
+            Ok(Some(status)) => Some(format!("it ended with {status}")),
+            Ok(None) => None,
+            Err(error) => Some(format!("it ended: {error}")),
+        };
+        if ended.is_some() {
             if let Some((_, ack_path)) = ack {
                 let _ = std::fs::remove_file(ack_path);
             }
-            return false;
+            return ended;
         }
         if stop() {
             break;
@@ -780,7 +800,7 @@ fn wait(
             if let Some((_, ack_path)) = ack {
                 let _ = std::fs::remove_file(ack_path);
             }
-            return true;
+            return None;
         }
         if let Some((listener, ack_path)) = &ack
             && let Ok((stream, _)) = listener.accept()
@@ -801,7 +821,7 @@ fn wait(
                 .spawn(move || {
                     let _ = child.wait();
                 });
-            return true;
+            return None;
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -810,5 +830,5 @@ fn wait(
     }
     let _ = child.kill();
     let _ = child.wait();
-    true
+    None
 }

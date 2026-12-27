@@ -120,11 +120,51 @@ pub fn control_socket() -> Result<PathBuf> {
         .with_context(|| format!("{SOCKET_ENV} is not set; this plugin is started by the worker"))
 }
 
-/// Runs `run` as a binary's `main`: an error is printed after `label` and
-/// exits with status 1.
+/// The file a plugin leaves its last error in; see [`last_error`].
+pub const LAST_ERROR_ENV: &str = "VENDETTA_LAST_ERROR";
+/// More of an error than this is cut: it goes into one line for the owner.
+const LAST_ERROR_CHARS: usize = 300;
+
+/// Where the supervisor on the control socket `control` keeps why its plugin `name` last ended
+/// by itself: the process it was, then the reason.
+pub fn last_error_file(control: &Path, name: &str) -> PathBuf {
+    control.with_extension("errors").join(name)
+}
+
+/// Why process `pid`, or whichever ran last without one, ended by itself, on one line.
+pub fn last_error(file: &Path, pid: Option<u32>) -> Option<String> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let (by, why) = text.split_once('\n')?;
+    (pid.is_none_or(|pid| by == pid.to_string()) && !why.is_empty()).then(|| why.to_owned())
+}
+
+/// Keeps why process `pid` ended, or did not start.
+pub fn keep_last_error(file: &Path, pid: u32, why: &str) {
+    let mut words = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((cut, _)) = words.char_indices().nth(LAST_ERROR_CHARS) {
+        words.truncate(cut);
+        words.push('…');
+    }
+    if let Some(folder) = file.parent() {
+        let _ = crate::private_state_directory(folder);
+    }
+    let _ = std::fs::write(file, format!("{pid}\n{words}"));
+}
+
+/// Leaves the error this plugin ends on for its supervisor. A program a plugin runs has the
+/// same file and may write it too: the supervisor takes only its plugin's own.
+pub fn leave_error(error: &anyhow::Error) {
+    if let Some(file) = vendetta_instance::var_os(LAST_ERROR_ENV) {
+        keep_last_error(Path::new(&file), std::process::id(), &format!("{error:#}"));
+    }
+}
+
+/// Runs `run` as a binary's `main`: an error is printed after `label`, left for the
+/// supervisor and exits with status 1.
 pub fn run_main(label: &str, run: impl FnOnce() -> Result<()>) {
     if let Err(error) = run() {
         eprintln!("{label}: {error:#}");
+        leave_error(&error);
         std::process::exit(1);
     }
 }
@@ -151,6 +191,24 @@ pub fn idle(client: &Client, heartbeat: &Heartbeat, notice: &str) -> Result<()> 
 mod tests {
     use super::*;
     use std::{os::unix::net::UnixListener, time::Instant};
+
+    #[test]
+    fn a_last_error_is_one_short_line_and_its_own_processs() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = last_error_file(&directory.path().join("notify.sock"), "app");
+        assert_eq!(last_error(&file, None), None);
+        keep_last_error(
+            &file,
+            7,
+            "Parse config.toml:\n  line 3, unknown field `web`",
+        );
+        let said = "Parse config.toml: line 3, unknown field `web`".to_owned();
+        assert_eq!(last_error(&file, None), Some(said.clone()));
+        assert_eq!(last_error(&file, Some(7)), Some(said));
+        assert_eq!(last_error(&file, Some(8)), None);
+        keep_last_error(&file, 7, &"ж".repeat(1000));
+        assert_eq!(last_error(&file, None).unwrap().chars().count(), 301);
+    }
 
     #[test]
     fn a_stopping_plugin_waits_to_be_heard_and_no_longer() {

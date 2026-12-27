@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -449,7 +449,7 @@ add an entry to
 |---|---|
 | Stuck on `starting` | It never called `report_health`, or a wrapper forked it instead of using `exec`. |
 | `report_health is only available to supervised plugins` | The process that connected is not the one the worker started: `exec` it, or run it from the worker rather than by hand. |
-| `unavailable` | It exited. The worker's log says why. |
+| `unavailable` | It exited. The worker's log says why. Write its process ID, a new line and the reason to the file `VENDETTA_LAST_ERROR` names before it exits, and an update that fails on it says that reason too. |
 | The connection closes with no response | A malformed frame, a field the protocol does not have, or an unknown `subscribe` topic. |
 | `vendetta` refuses the config | A bad plugin name, an empty `command`, no `command` for a plugin Vendetta does not ship, a manifest key on one it does, two enabled plugins with the same role, or a `host_only` plugin in a person's config. |
 
