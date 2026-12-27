@@ -280,8 +280,17 @@ impl Findings {
         self.saved.copied.as_ref()
     }
 
-    pub(super) fn copied_to(&mut self, at: Position, now_ms: i64) {
+    /// The copy, which stands at `at`, is being compared: those of `chats` it does not come to have
+    /// their turn the next time, and of the others only what changes after `at`.
+    pub(super) fn copy_compares(&mut self, at: Position, chats: &[String]) {
+        for chat in chats {
+            self.missed(Kind::Copy, chat);
+        }
         self.saved.copied = Some(at);
+    }
+
+    /// The copy was compared as a whole.
+    pub(super) fn copy_compared(&mut self, now_ms: i64) {
         self.saved.copied_ms = now_ms;
         self.save();
     }
@@ -470,9 +479,7 @@ mod tests {
         }
 
         fn everything_compared(&mut self, now_ms: i64) {
-            let at = r#"{"epoch": "one", "rev": 1, "seen": 1}"#;
-            let at = serde_json::from_str(at).unwrap();
-            self.findings.copied_to(at, now_ms);
+            self.findings.copy_compared(now_ms);
             self.findings.app_compared(now_ms);
         }
 

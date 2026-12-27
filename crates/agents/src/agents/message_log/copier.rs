@@ -325,7 +325,10 @@ fn copy_whole(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<bool
                 found.copy_asked()
             });
             if asked {
-                let _ = compare_copy(link);
+                let _ = compare_copy(|chats| {
+                    let there = ask_rested(link, "log_sums", json!({ "chats": chats }), LOG_REST)?;
+                    serde_json::from_value(there).map_err(failed)
+                });
             }
         }
         Err(Stop::Refused) => found(|found| found.copy_goes(true)),
@@ -335,8 +338,11 @@ fn copy_whole(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<bool
 }
 
 /// Compares the copy with the log, both as they were where the copy stands: the chats changed since
-/// the last time, and those found to differ or passed over then.
-fn compare_copy(link: &Arc<Link>) -> std::result::Result<(), Stop> {
+/// the last time, and those found to differ or passed over then. `ask` has the copy's sums of some
+/// chats; where it fails, the next time goes on.
+pub(super) fn compare_copy(
+    mut ask: impl FnMut(&[String]) -> std::result::Result<Sums, Stop>,
+) -> std::result::Result<(), Stop> {
     let (from, mut chats) = found(|found| {
         let mut chats = found.of(Kind::Copy);
         chats.append(&mut found.missed_of(Kind::Copy));
@@ -345,24 +351,25 @@ fn compare_copy(link: &Arc<Link>) -> std::result::Result<(), Stop> {
     let log = open()?;
     chats.extend(lock(&log).changed_after(from.as_ref()).map_err(failed)?);
     let chats: Vec<String> = chats.into_iter().collect();
-    let mut first: Option<Position> = None;
+    let mut began = false;
     // Asked of no chat, it says where it stands.
     for part in chats
         .chunks(SUMS)
         .chain(chats.is_empty().then_some(&[][..]))
     {
-        let there = ask_rested(link, "log_sums", json!({ "chats": part }), LOG_REST)?;
-        let there: Sums = serde_json::from_value(there).map_err(failed)?;
+        let there = ask(part)?;
         let at = there.at.clone().context("the copy stands nowhere")?;
         let log = lock(&log);
         // An error where the log is another one by now.
         log.changes(Some(&at), 0, 0).map_err(failed)?;
+        if !std::mem::replace(&mut began, true) {
+            found(|found| found.copy_compares(at.clone(), &chats));
+        }
         same(&log, &at, part, &there).map_err(failed)?;
-        first.get_or_insert(at);
+        drop(log);
+        found(|found| found.save());
     }
-    if let Some(at) = first {
-        found(|found| found.copied_to(at, now_ms()));
-    }
+    found(|found| found.copy_compared(now_ms()));
     Ok(())
 }
 

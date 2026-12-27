@@ -7,7 +7,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 use vendetta_harness::wire::{Hello, HistoryEntry, LogPart};
-use vendetta_message_log::Copied;
+use vendetta_message_log::{Content, Copied, Message, State};
 use vendetta_protocol::{
     conversation_key,
     reference::conversation_hash,
@@ -57,9 +57,12 @@ fn what_the_log_lacks_is_found_until_it_has_it_or_the_history_drops_it() {
     let missing = found(|found| found.lost(&chat)).unwrap();
     let session = session(&key(), Some(&desk.transcript()));
     let stays = |ask: &dyn Fn(&HistoryRead) -> Option<Vec<HistoryEntry>>| {
-        missing.stays(&keeper.log(), &chat, &session, ask).unwrap()
+        missing.stays(&keeper.log, &chat, &session, ask).unwrap()
     };
-    let ask = |read: &HistoryRead| desk.claude.history(read).unwrap();
+    let ask = |read: &HistoryRead| {
+        assert!(keeper.log.try_lock().is_ok(), "the log is free meanwhile");
+        desk.claude.history(read).unwrap()
+    };
     assert_eq!(stays(&ask), Some(true));
     let without = |read: &HistoryRead| {
         let mut apps = ask(read)?;
@@ -71,6 +74,38 @@ fn what_the_log_lacks_is_found_until_it_has_it_or_the_history_drops_it() {
 
     keeper.delete(&key()).unwrap();
     assert!(of(Found::History).is_empty());
+}
+
+#[test]
+fn a_message_the_agent_never_took_is_no_difference_and_hides_none() {
+    let desk = Desk::new("constant-untaken");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let chat = keeper.chats[&key()].id.clone();
+    for state in [State::MayHaveArrived, State::Refused, State::Cancelled] {
+        let message = Message {
+            request: format!("{state:?}"),
+            why: None,
+            content: Content {
+                text: format!("{MARK} {state:?}"),
+                ..Content::default()
+            },
+        };
+        let row = keeper.log().accept(&chat, &message).unwrap();
+        keeper.log().give(&chat, row.key, None).unwrap();
+        keeper.log().settle(&chat, row.key, state, None).unwrap();
+        let newest = rows(&keeper).pop().unwrap();
+        assert_eq!((newest.key, newest.state), (row.key, Some(state)));
+        keeper.check(&desk.claude, &key()).unwrap();
+        assert!(of(Found::History).is_empty(), "{state:?}");
+    }
+    let replies = rows(&keeper);
+    let reply = replies.iter().find(|row| row.kind == Kind::Reply).unwrap();
+    keeper.log().erase(&chat, reply.key).unwrap();
+    keeper.check(&desk.claude, &key()).unwrap();
+    assert_eq!(of(Found::History), BTreeSet::from([chat]));
 }
 
 /// The same words twice are two entries: one that the log has does not stand for one it lacks.
@@ -282,7 +317,62 @@ fn a_copy_is_wrong_only_where_it_should_have_all() {
 }
 
 #[test]
+fn a_comparison_with_the_copy_that_was_cut_goes_on_where_it_was() {
+    let desk = Desk::new("constant-cut");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let first = keeper.chats[&key()].clone();
+    for n in 0..59 {
+        let mut chat = first.clone();
+        chat.id = format!("chat-{n}");
+        chat.conversation = Some(format!("conversation-{n}"));
+        keeper.log().put_chat(&chat).unwrap();
+        let message = Message {
+            request: format!("request-{n}"),
+            why: None,
+            content: Content::default(),
+        };
+        keeper.log().accept(&chat.id, &message).unwrap();
+    }
+    copier::opened(&keeper.log);
+    let room = Room {
+        accept: 0,
+        delete: 0,
+    };
+    let mut copy = Copied::open(&desk.folder.path().join("copy"), room).unwrap();
+    copy.take(&keeper.log().changes(None, 1000, usize::MAX).unwrap())
+        .unwrap();
+    // The chats asked about until the call that fails, if any does.
+    let compare = |fails: usize| {
+        let mut asked = Vec::new();
+        let mut calls = 0;
+        let done = copier::compare_copy(|chats| {
+            calls += 1;
+            if calls == fails {
+                return Err(anyhow::anyhow!("the link is down").into());
+            }
+            asked.extend_from_slice(chats);
+            Ok(copy.sums(chats).unwrap())
+        });
+        assert_eq!(done.is_err(), fails > 0);
+        asked
+    };
+    assert!(compare(1).is_empty());
+    let mut all = compare(2);
+    assert_eq!(all.len(), 25);
+    let saved = fs::read_to_string(directory().join("check.json")).unwrap();
+    assert!(saved.contains("chat-"), "over a restart too");
+    all.extend(compare(0));
+    assert_eq!(all.len(), 60);
+    assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), 60);
+    assert!(compare(0).is_empty() && of(Found::Copy).is_empty());
+}
+
+#[test]
 fn the_app_and_this_computer_are_compared_both_ways() {
+    vendetta_layers_testing::serve();
     let desk = Desk::new("constant-app");
     let _entered = desk.instance.enter();
     desk.listed();
@@ -318,9 +408,27 @@ fn the_app_and_this_computer_are_compared_both_ways() {
     }
 }
 
+#[test]
+fn a_chat_whose_harness_is_switched_off_is_not_wrong_in_the_app() {
+    let desk = Desk::new("constant-off");
+    let _entered = desk.instance.enter();
+    let chats = [("1", Lacks), ("2", Waits)].map(|(topic, history)| AppChat {
+        topic: topic.into(),
+        conversation_key: conversation_key("", "switched-off", 0, "", topic),
+        history,
+    });
+    for _ in 0..2 {
+        constant::compare(&chats, &[], Instant::now());
+        assert!(of(Found::Loading).is_empty());
+        // The daily line says that they were not compared.
+        assert_eq!(found(|found| found.missed_of(Found::Loading)).len(), 2);
+    }
+}
+
 /// The app reads the chats nobody opened one at a time, those of all computers in one row.
 #[test]
 fn a_chat_that_waits_for_its_turn_is_wrong_only_once_the_row_stands_still() {
+    vendetta_layers_testing::serve();
     let desk = Desk::new("constant-row");
     let _entered = desk.instance.enter();
     let own = |n: usize| conversation_key("", "fixture", 0, "", &format!("own-{n}"));

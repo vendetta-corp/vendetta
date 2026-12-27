@@ -3,12 +3,12 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashSet, fmt};
+use std::{collections::HashSet, fmt, sync::Mutex};
 use vendetta_harness::{
     hash_bytes,
     wire::{HistoryContent, HistoryEntry, HistoryRead, SessionRef},
 };
-use vendetta_message_log::{Kind, Log, Result, Row};
+use vendetta_message_log::{Kind, Log, Result, Row, State};
 
 /// The most the harness gives at once.
 const ENTRIES: usize = crate::agents::transcripts::MAX_HISTORY_ENTRIES;
@@ -122,10 +122,10 @@ impl Difference {
 
 impl Lost {
     /// Whether the history, asked by `ask`, still has the entry and the log has it less often. None
-    /// when the history cannot be asked. Reads all of the chat.
+    /// when the history cannot be asked. Reads all of the chat; the log is not held during `ask`.
     pub(super) fn stays(
         &self,
-        log: &Log,
+        log: &Mutex<Log>,
         chat: &str,
         session: &SessionRef,
         ask: impl Fn(&HistoryRead) -> Option<Vec<HistoryEntry>>,
@@ -146,7 +146,7 @@ impl Lost {
                 continue;
             }
             let kept: Vec<Drawn> = apps.iter().map(|(entry, _)| *entry).collect();
-            let ours = drawn(log, chat, &kept, usize::MAX)?;
+            let ours = drawn(&super::copier::lock(log), chat, &kept, usize::MAX)?;
             let ours = between(&ours, apps[0].1 - SKEW_MS, until + SKEW_MS);
             let times = |of: &[Drawn], entry| of.iter().filter(|one| *one == entry).count();
             let mut entries = apps.iter().filter(is).map(|(entry, _)| entry);
@@ -212,6 +212,10 @@ fn drawn(log: &Log, chat: &str, apps: &[Drawn], most: usize) -> Result<Vec<(Draw
         let page = log.page(chat, before, ROWS)?;
         before = page.rows.first().and_then(|row| row.n);
         for row in page.rows.into_iter().rev() {
+            // The agent never took it, as far as is known: no history has it.
+            if row.state.is_some_and(|state| state != State::Read) {
+                continue;
+            }
             if !after.as_ref().is_some_and(takes_back)
                 && matches!(row.kind, Kind::Message | Kind::Reply | Kind::Thinking)
                 && !is(&row, |data| {

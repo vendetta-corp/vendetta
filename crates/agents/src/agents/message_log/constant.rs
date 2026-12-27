@@ -185,11 +185,19 @@ pub(super) fn compare(chats: &[AppChat], agents: &[Value], now: Instant) {
             (conversation_hash(key), Look::from(wrong))
         })
         .collect();
+    // The app cannot read those of a harness whose plugin is switched off or not running.
+    let mut served: BTreeMap<&str, bool> = BTreeMap::new();
+    let mut is_served = |key| {
+        conversation_identity(key).is_some_and(|(harness, _)| {
+            *(served.entry(harness)).or_insert_with(|| harness_link::link(harness).is_ok())
+        })
+    };
     let loading = chats
         .iter()
         .map(|chat| {
             let look = match chat.history {
                 AppHistory::Shown => Look::Right,
+                _ if !is_served(&chat.conversation_key) => Look::Unknown,
                 AppHistory::Lacks => Look::Wrong,
                 // It has its turn, as long as any of those that waited had it.
                 AppHistory::Waits if row_moves || !waited.contains(&chat.topic) => Look::Unknown,

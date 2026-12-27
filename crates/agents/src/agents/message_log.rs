@@ -947,7 +947,7 @@ impl Keeper {
                 true => Some(true),
                 false => {
                     let ask = |read: &HistoryRead| harness.history(read).ok().flatten();
-                    before.stays(&self.log(), &chat.id, &session, ask)?
+                    before.stays(&self.log, &chat.id, &session, ask)?
                 }
             };
             match stays {
