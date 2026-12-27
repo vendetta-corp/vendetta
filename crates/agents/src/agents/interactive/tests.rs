@@ -436,6 +436,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         "malformed",
         "missing",
         "terminal",
+        "unsent",
         "stopped",
     ] {
         let fixture = Fixture::new();
@@ -468,6 +469,9 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         if receipt == "foreign" {
             response["identity"]["session_id"] = json!("another-session");
         }
+        if receipt == "unsent" {
+            response["error"] = json!("terminal_draft");
+        }
         if receipt == "terminal" {
             response["error"] = json!("terminal_prompt");
             response["rejected"] = json!(false);
@@ -499,6 +503,10 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             .err()
             .unwrap();
         assert_eq!(rejected(&error), receipt == "rejected");
+        assert_eq!(
+            error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalDraft),
+            receipt == "unsent"
+        );
         // Dispatched, and waiting on a dialog in the terminal: told as such.
         assert_eq!(
             error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalPrompt),
@@ -1051,4 +1059,20 @@ fn a_prompt_was_withdrawn_when_its_mod_says_so_whatever_the_answer() {
         assert_eq!(ops[0]["op"], "withdraw");
         assert_eq!(ops[1]["op"], "inspect");
     }
+}
+
+/// An agent whose own integration says it shows no conversation takes the
+/// message that starts one; one only its process names has said nothing.
+#[test]
+fn an_agent_that_shows_no_conversation_is_asked_only_when_it_says_so() {
+    vendetta_layers_testing::serve();
+    let start = crate::agents::discovery::process_start(std::process::id());
+    let client = |source: &str| {
+        let mut agent = agent();
+        agent.session_id.clear();
+        agent.source = source.into();
+        Client::new(&agent, &start, "/run/interactive".into())
+    };
+    assert_eq!(client("plugin").unwrap().identity.session_id, "");
+    assert!(client("process").is_err());
 }

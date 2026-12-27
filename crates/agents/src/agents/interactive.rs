@@ -19,6 +19,7 @@ use std::{
 };
 pub use vendetta_harness::native::directory;
 use vendetta_harness::native::{DialogEnd, StoredRow};
+use vendetta_harness::wire::Process;
 use vendetta_media::Image;
 use vendetta_protocol::{
     Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
@@ -216,6 +217,7 @@ enum Operation<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         prompt: Option<&'a str>,
     },
+    End,
     Approve {
         approval_id: &'a str,
         allow: bool,
@@ -805,6 +807,21 @@ pub fn interrupt(agent: &Agent, start: &str, send_now: SendNow) -> Result<()> {
         .interrupt(send_now)
 }
 
+/// Ends what conversation `session_id` runs on its harness's shared server,
+/// asked of `client`, an agent of harness `provider` that shows it. One that
+/// has no such work, or no bridge, takes nothing.
+pub(super) fn end(provider: &str, client: &Process, session_id: &str) -> Result<()> {
+    let ended = directory()
+        .and_then(|directory| {
+            Client::of(provider, client.pid, &client.start, session_id, directory)
+        })
+        .map(|client| client.exchange(Operation::End));
+    match ended {
+        Ok(Err(error)) if !rejected(&error) => Err(error),
+        _ => Ok(()),
+    }
+}
+
 struct Client {
     identity: Identity,
     directory: PathBuf,
@@ -821,18 +838,39 @@ struct Reached {
 impl Client {
     fn new(agent: &Agent, start: &str, directory: PathBuf) -> Result<Self> {
         ensure!(
-            crate::agents::harness::capabilities(agent.provider.as_str()).native_interaction,
+            // One that shows no conversation says so itself, and takes the message that starts one.
+            !agent.session_id.is_empty() || agent.source != "process",
+            "Invalid native session identity"
+        );
+        Self::of(
+            agent.provider.as_str(),
+            agent.pid,
+            start,
+            &agent.session_id,
+            directory,
+        )
+    }
+
+    fn of(
+        provider: &str,
+        pid: u32,
+        start: &str,
+        session_id: &str,
+        directory: PathBuf,
+    ) -> Result<Self> {
+        ensure!(
+            crate::agents::harness::capabilities(provider).native_interaction,
             "Provider does not support native interaction"
         );
         ensure!(
-            agent.pid > 0
+            pid > 0
                 && !start.is_empty()
                 && start.len() <= 32
                 && start.bytes().all(|byte| byte.is_ascii_digit()),
             "Invalid native process identity"
         );
         ensure!(
-            !agent.session_id.is_empty() && agent.session_id.len() <= MAX_ID_BYTES,
+            session_id.len() <= MAX_ID_BYTES,
             "Invalid native session identity"
         );
         ensure!(
@@ -845,10 +883,10 @@ impl Client {
         );
         Ok(Self {
             identity: Identity {
-                provider: agent.provider.to_string(),
-                pid: agent.pid,
+                provider: provider.to_owned(),
+                pid,
                 process_start: start.to_owned(),
-                session_id: agent.session_id.clone(),
+                session_id: session_id.to_owned(),
             },
             directory,
         })
@@ -1181,6 +1219,11 @@ impl Client {
             }
             if response.rejected == Some(true) && response.error.as_deref() == Some("after_turn") {
                 return Err(anyhow::Error::new(AfterTurn));
+            }
+            if response.rejected == Some(true)
+                && response.error.as_deref() == Some("terminal_draft")
+            {
+                return Err(InputBlockReason::TerminalDraft.into());
             }
             if response.rejected == Some(true)
                 && let Some(output) = response

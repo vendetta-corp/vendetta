@@ -459,7 +459,9 @@ impl Monitor {
             // A conversation Vendetta resumed is known before its provider
             // reports it, from the launch that resumed it in this pane.
             for agent in &mut pane.agents {
+                // One that reports it shows none has left the one resumed.
                 if agent.session_id.is_empty()
+                    && agent.source == "process"
                     && agent.pid == pane.pid
                     && !shared::conversation_unknown(agent.provider.as_str(), agent.pid)
                     && let Some(id) = crate::agents::launch::resumed_session(
@@ -648,10 +650,10 @@ impl Monitor {
                 pid,
                 start: start.clone(),
             };
-            let shares =
-                |harness: &registry::Harness| harness.declaration.detect.shared_server.is_some();
             let tie = match detected {
-                Some(harness) if shares(harness) => shared::tie(harness.id().as_str(), &process),
+                Some(harness) if shared::asks(harness) => {
+                    shared::tie(harness.id().as_str(), &process)
+                }
                 _ => shared::Tie::Own,
             };
             // Its own records, or while its server runs its conversation, the
@@ -725,7 +727,7 @@ impl Monitor {
                 transcripts.extend(shown.transcript.clone());
             }
             let ancestry = ancestry(pid, &processes);
-            if shares(harness) {
+            if shared::asks(harness) {
                 let pane = ancestry.iter().find_map(|pid| panes.get(pid));
                 let pane = pane.map(|pane| Pane::clone(pane));
                 let scanned = scans.entry(harness.id().to_string()).or_default();

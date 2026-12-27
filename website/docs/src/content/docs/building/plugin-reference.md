@@ -502,7 +502,11 @@ giving their titles: when a title or the folder named in `watch` changed, and ag
 before it types. One whose title does not settle it, since any program can write a title,
 is answered with `look` and asked about again with its `screen`: its cells and, while it
 shows, its cursor. One not known
-for certain is answered with none, shown with none, and typed nothing. An agent that
+for certain is answered with none, shown with none, and typed nothing. With
+`recorded` in `shared_server` the worker never asks: each terminal's own integration records
+the conversation it shows, with an empty `session_id` for none, and answers its bridge's
+`end`, sent before the last terminal that shows a conversation is stopped, by ending what
+that conversation runs on the server. An agent that
 started too lately to tell whether it is a client goes in `starting`: until it tells, a
 terminal that closes leaves its turn running. A hook under the server records the
 conversation as the server's (`HookRecord::shared`), for whichever terminals show it.

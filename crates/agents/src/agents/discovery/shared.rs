@@ -3,7 +3,7 @@
 //! a thread of its own, never by the scan, which uses the last answer; a
 //! client not known for certain is shown with no conversation.
 
-use crate::agents::{harness::detect, harness_link, harness_plugins, hooks, stopping};
+use crate::agents::{harness::detect, harness_link, harness_plugins, hooks, interactive, stopping};
 use crate::terminals::{
     screen::drawn,
     terminal::{Pane, Terminal},
@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
+use vendetta_base::harnesses::Harness;
 use vendetta_harness::{
     native::Drawn,
     status::HookRecord,
@@ -403,10 +404,22 @@ pub fn conversation_unknown(id: &str, pid: u32) -> bool {
     shares(id) && tie(id, &running(pid)) == Tie::Unsure
 }
 
-/// Whether harness `id`'s agents may share a server.
+/// Whether `harness`'s agents may share a server, and it says what each shows.
+pub(super) fn asks(harness: &Harness) -> bool {
+    let shared = harness.declaration.detect.shared_server.as_ref();
+    shared.is_some_and(|server| !server.recorded)
+}
+
 fn shares(id: &str) -> bool {
+    vendetta_base::harnesses::get(id).is_some_and(asks)
+}
+
+/// Whether the terminals of harness `id` say themselves what each shows of
+/// what their shared server runs.
+fn recorded(id: &str) -> bool {
     vendetta_base::harnesses::get(id)
-        .is_some_and(|harness| harness.declaration.detect.shared_server.is_some())
+        .and_then(|harness| harness.declaration.detect.shared_server.as_ref())
+        .is_some_and(|server| server.recorded)
 }
 
 /// What is read of the terminals that show agents.
@@ -549,6 +562,22 @@ impl Ended {
     }
 }
 
+/// Ends what the conversation that `client` records it shows runs in its
+/// harness's shared server, asked of its own bridge; None with no conversation.
+fn end_recorded(id: &str, client: &Process) -> Option<Ended> {
+    let session_id = hooks::shown_by(client)?;
+    if stopping::goes_on(client, &showing(id, &session_id)) {
+        return Some(Ended::ShownElsewhere);
+    }
+    Some(match interactive::end(id, client, &session_id) {
+        Ok(()) => Ended::Yes,
+        Err(error) => {
+            eprintln!("vendetta: what {id} runs for a stopped agent may go on: {error:#}");
+            Ended::Refused
+        }
+    })
+}
+
 /// Ends what the conversations that `closing`, agents each of a harness, show
 /// run in the servers they share, before those agents are stopped: all of them
 /// together, in the time one takes. What another terminal shows, or may, goes
@@ -560,6 +589,10 @@ pub(crate) fn end_conversations(
     let mut servers: BTreeMap<(&str, Process), Vec<usize>> = BTreeMap::new();
     let mut ended: Vec<Option<Ended>> = Vec::new();
     for (at, (id, client)) in closing.iter().enumerate() {
+        if recorded(id) {
+            ended.push(end_recorded(id, client));
+            continue;
+        }
         ended.push(match shares(id).then(|| tie(id, client)) {
             None | Some(Tie::Own) => None,
             Some(Tie::Unasked) => known(|known| known.of(id).next().map(|_| Ended::Unknown)),
