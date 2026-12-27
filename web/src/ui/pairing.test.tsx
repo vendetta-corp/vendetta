@@ -109,6 +109,22 @@ it("a browser with no room for a pairing says so before the code is spent", asyn
   expect(connect).toHaveBeenCalledOnce();
 });
 
+it("unpairing leaves the pushes another tab gave to another server since", async () => {
+  localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "one", server: "wss://hub.example/v1", token: "t" }, { key: "two", server: "wss://attic.example/v1", token: "t" }]));
+  sessionStorage.setItem("server", "one");
+  localStorage.setItem("vendetta.webPush", '"one"');
+  await open(true);
+  const [{ store }, push] = await Promise.all([import("../model/store"), import("../model/push")]);
+  expect(store.pushEnabled).toBe(true);
+  localStorage.setItem("vendetta.webPush", '"two"');
+  const unsubscribe = vi.spyOn(push, "unsubscribe").mockResolvedValue(undefined);
+  const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
+  await store.unpair();
+  expect(unsubscribe).not.toHaveBeenCalled();
+  expect(localStorage.getItem("vendetta.webPush")).toBe('"two"');
+  reload.mockRestore();
+});
+
 it("unpairing ends the browser's pushes, turned on in another tab since, before the page reloads", async () => {
   localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "one", server: "wss://hub.example/v1", token: "t" }]));
   await open(true);

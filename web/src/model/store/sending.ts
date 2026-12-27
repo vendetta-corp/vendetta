@@ -107,8 +107,11 @@ export class SendingSlice {
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
     const server = this.direct?.id;
     if (delivery !== "notSent") this.noteWent(clientId, server);
-    // Held as the owner leaves this server: it goes again there.
-    if (this.leaving) return delivery;
+    // Held as the owner leaves this server, it goes again there; or here, when leaving fails.
+    if (this.leaving) {
+      this.held.add(clientId);
+      return delivery;
+    }
     if (delivery !== "notSent") this.state = chat.wentTo(this.state, clientId, server);
     if (delivery === "written") this.unanswered.set(clientId, { frame, again, server });
     else {
@@ -335,6 +338,7 @@ export class SendingSlice {
     this.release(message.clientId);
     this.marks.discarded(message.clientId);
     this.settleHeld(message.clientId);
+    this.discards?.postMessage(message.clientId);
     this.scheduleSave();
     this.changed();
   }

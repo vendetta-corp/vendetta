@@ -31,7 +31,7 @@ import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { Speaker, VoiceMode } from "./speech";
-import { type Place, placeHere, pushesOn, visiting } from "./servers";
+import { type Place, here, placeHere, pushesOn, visiting } from "./servers";
 import { BlobCache, type FirstSent, credentials, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { VideoUploads } from "./upload";
@@ -134,6 +134,8 @@ export class AppStore {
   held = new Set<string>();
   /** When each send not yet confirmed first went, as this browser keeps it (`heldSends`). @internal */
   firstSent = new Map<string, FirstSent>();
+  /** Tells the other tabs on this server which sends the owner discarded. @internal */
+  discards = "BroadcastChannel" in globalThis ? new BroadcastChannel(`vendetta-discards${here && `.${here}`}`) : undefined;
   /** Held sends going again by themselves, which they may for a day. @internal */
   byItself = new Set<string>();
   /** The device Vendetta knows this browser as: another pairing is another. @internal */
@@ -479,6 +481,7 @@ export class AppStore {
         this.over = true;
         location.reload();
       });
+    if (this.discards) this.discards.onmessage = ({ data }) => this.discarded(String(data));
     void keptVoice.load().then((saved) => {
       const known = new Set(this.kept.map((k) => k.clientId));
       this.kept = [...saved.filter((k) => !known.has(k.clientId)), ...this.kept];

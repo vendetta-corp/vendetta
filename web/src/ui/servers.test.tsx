@@ -359,6 +359,65 @@ test("a message stopped by a move the browser had no room for goes after all", a
   expect(mine("Written meanwhile")).toHaveLength(1);
 }, 60_000);
 
+test("nor does one stay on its way whose link check ended during such a move", async () => {
+  const { store } = await open();
+  let checked = (_: "notSent") => {};
+  const check = vi.spyOn(store.session!, "sendChecked").mockReturnValueOnce(new Promise((resolve) => (checked = resolve)));
+  store.send("Checked meanwhile", "t4");
+  await waitFor(() => expect(check).toHaveBeenCalled());
+  vi.spyOn(store, "leave").mockImplementation(async () => {
+    checked("notSent");
+    await waitFor(() => expect(store.held.size).toBe(1));
+    return false;
+  });
+  await store.moveTo((await import("../model/servers")).places()[1]);
+  await waitFor(async () => expect(await heard()).toHaveLength(1));
+  await waitFor(() => expect(mine("Checked meanwhile")[0]?.querySelector(".receipt")).toBeTruthy());
+}, 60_000);
+
+test("a deleted chat takes its failed messages' records with it, deleted while the link was down too", async () => {
+  const { user, store } = await open();
+  const fails = async (topic: string, text: string) => {
+    await go(topic);
+    await mock("/fail?request=send&message=No%20such%20agent");
+    await user.type(screen.getByRole("textbox", { name: "Message" }), `${text}{Enter}`);
+    await waitFor(() => expect(mine(text)[0]?.querySelector(".failed-mark")).toBeTruthy());
+  };
+  const texts = async () => Object.values(await kept()).map((held) => held.message?.text).sort();
+  await fails("t4", "In the first");
+  await fails("t5", "In the second");
+  await waitFor(async () => expect(await texts()).toEqual(["In the first", "In the second"]));
+  await mock("/forget?topic=t4");
+  await waitFor(async () => expect(await texts()).toEqual(["In the second"]));
+  // Its snapshot after a while away lacks the chat.
+  store.session!.stop();
+  await mock("/forget?topic=t5");
+  store.session!.start();
+  store.session!.resync();
+  await waitFor(async () => expect(await texts()).toEqual([]));
+}, 60_000);
+
+test("a message discarded in one tab goes from another that still shows it", async () => {
+  const { user, store } = await open();
+  await mock("/fail?request=send&message=No%20such%20agent");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Never mind{Enter}");
+  await waitFor(() => expect(mine("Never mind")[0]?.querySelector(".failed-mark")).toBeTruthy());
+  const [[id]] = Object.entries(await kept());
+  const other = new BroadcastChannel("vendetta-discards.one");
+  other.postMessage(id);
+  await waitFor(() => expect(mine("Never mind")).toHaveLength(0));
+  await waitFor(async () => expect(await kept()).toEqual({}));
+  // And says so of its own.
+  await mock("/fail?request=send&message=No%20such%20agent");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Nor this{Enter}");
+  await waitFor(() => expect(mine("Nor this")[0]?.querySelector(".failed-mark")).toBeTruthy());
+  const told = new Promise((heard) => (other.onmessage = (event) => heard(event.data)));
+  const message = store.state.messages.t4.find((m) => m.text === "Nor this")!;
+  store.discard(message);
+  expect(await told).toBe(message.clientId);
+  other.close();
+}, 60_000);
+
 test("a notification of another server shows its chat there, says so, and leaves the owner's choice", async () => {
   const { store } = await open("#/topic/t4", SERVERS, {});
   localStorage.setItem("vendetta.webPush", '"two"');

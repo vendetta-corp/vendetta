@@ -220,6 +220,20 @@ describe("the servers a page at its own address keeps", () => {
     expect(JSON.stringify(localStorage)).not.toMatch(/for x/);
   });
 
+  it("keeps to the pairing it loaded with", async () => {
+    await pair("wss://second.example/v1", "second-token");
+    const second = (await page()).places()[0].key;
+    const servers = await hub("x");
+    const first = servers.placeHere()!.key;
+    servers.choose(servers.places().find((place) => place.key === "x"));
+    const open = await page();
+    localStorage.setItem(`vendetta.${first}.endpoints`, JSON.stringify(coordinatorOf()));
+    localStorage.setItem(`vendetta.${second}.endpoints`, JSON.stringify(coordinatorOf("x")));
+    expect(open.placeHere()?.pairing.key).toBe(second);
+    open.credentials.clear();
+    expect((await page()).places().map((place) => place.pairing.token)).toEqual(["second-token", "second-token"]);
+  });
+
   it("listed by two coordinators, a computer goes on with the one it was chosen under", async () => {
     await pair("wss://second.example/v1", "second-token");
     const list = (await page()).places()[0].key;

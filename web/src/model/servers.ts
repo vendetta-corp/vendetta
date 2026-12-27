@@ -141,6 +141,9 @@ export const linked = here === NEW ? link : undefined;
 /** The server this page is on; none while it pairs, nor on a page a host serves. */
 export const placeHere = () => places().find((place) => place.key === here);
 
+/** The pairing whose token this page holds: its computer may be another coordinator's by now. */
+const pairedBy = placeHere()?.pairing.key;
+
 /** A small value kept for this page's server alone. */
 export const readHere = <T>(name: string, fallback: T): T => readLocal(named(here, name), fallback);
 export const writeHere = (name: string, value: unknown) => writeLocal(named(here, name), value);
@@ -227,7 +230,7 @@ export function lastPlace(): Place | undefined {
 export const pushPlace = (): Place | undefined => places().find((place) => place.key === readLocal<unknown>("webPush", false));
 
 /** The server that pushes for this page's: its coordinator, whichever of its computers the page is on. */
-export const pushesFor = (): Place | undefined => places().find((place) => place.key === placeHere()?.pairing.key);
+export const pushesFor = (): Place | undefined => places().find((place) => place.key === pairedBy);
 
 /** Whether this browser takes the pushes of this page's server, or of its coordinator. */
 export const pushesOn = (): boolean => (apart ? !!placeHere() && pushPlace()?.key === pushesFor()?.key : readLocal<unknown>("webPush", false) === true);
@@ -256,8 +259,7 @@ export const credentials = {
     if (!apart) return writeLocal("credentials", null);
     dropLocal(named(NEW, ""));
     tabs()?.removeItem(NEXT);
-    // The one this page's token is of.
-    const pairing = placeHere()?.pairing ?? pairings().find((pairing) => pairing.used?.some(({ key }) => key === here));
+    const pairing = pairings().find((pairing) => pairing.key === pairedBy);
     if (!pairing) return;
     const left = pairings().filter((other) => other.key !== pairing.key);
     writeLocal("servers", left);

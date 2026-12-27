@@ -167,6 +167,27 @@ export class ServersSlice {
     void heldSends.drop(done);
   }
 
+  /**
+   * Forgets the sends whose chat is no longer there, as `before` had them. A chat a server that just
+   * started names by no key yet may be one of them: the kit keeps theirs until it does.
+   */
+  forgetGone(this: AppStore, before: chat.ChatState) {
+    const unnamed = Object.values(this.state.topics).some((topic) => !topic.fleetKey);
+    for (const id of [...this.firstSent.keys()]) {
+      const topic = chat.findLocal(before, id)?.topic;
+      if (topic && !this.state.topics[topic] && !chat.findLocal(this.state, id) && !(unnamed && before.topics[topic]?.fleetKey)) this.settleHeld(id);
+    }
+  }
+
+  /** Another tab on this server discarded a send: here it goes too, or this copy would bring it back. */
+  discarded(this: AppStore, id: string) {
+    if (chat.findLocal(this.state, id)?.delivery !== "failed") return;
+    this.state = chat.discard(this.state, id);
+    this.settleHeld(id);
+    this.scheduleSave();
+    this.changed();
+  }
+
   /** The server is back and has said what it holds: each held send it never had goes, in order. */
   async sendHeld(this: AppStore) {
     if (!this.held.size || this.sendingHeld) return;
