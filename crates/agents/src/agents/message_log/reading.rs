@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, TryLockError},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Copied, Kept, Kind, Log, News, Page, Position, Row};
+use vendetta_message_log::{Copied, Error, Kept, Kind, Log, News, Page, Position, Row};
 use vendetta_protocol::rpc::chat_log::{
     ChatLog, ChatLogChanges, ChatLogChats, ChatLogFile, ChatLogPage, ChatLogRow, ChatLogs,
     LogChanges, LogChat, LogChats, LogComputer, LogFile, LogFilePart, LogPage, LogPlace, LogRow,
@@ -86,11 +86,16 @@ impl Source<'_> {
     }
 
     fn row(&self, asked: &ChatLogRow) -> Result<Option<Row>> {
-        Ok(match (asked.key, asked.until_ms) {
-            (Some(key), None) => of!(self, log => log.row(&asked.chat, key))?,
-            (None, Some(at_ms)) => of!(self, log => log.last_until(&asked.chat, at_ms))?,
+        let found = match (asked.key, asked.until_ms) {
+            (Some(key), None) => of!(self, log => log.row(&asked.chat, key)),
+            (None, Some(at_ms)) => of!(self, log => log.last_until(&asked.chat, at_ms)),
             _ => bail!("Name the row by key or until_ms"),
-        })
+        };
+        match found {
+            // A chat that is gone has none.
+            Err(Error::NoChat | Error::Gone) => Ok(None),
+            found => Ok(found?),
+        }
     }
 
     fn news(&self, after: &Position, open: &[String]) -> vendetta_message_log::Result<News> {
@@ -400,6 +405,23 @@ mod tests {
 
     fn ask(log: &Log, method: &str, params: Value) -> Value {
         answer(&Source::Own(log), method, params).unwrap()
+    }
+
+    #[test]
+    fn a_chat_that_is_gone_has_no_row() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = log(folder.path(), &[(Kind::Reply, "Done", Value::Null)]);
+        for by in [json!({"key": 1}), json!({"until_ms": 5_000})] {
+            let row = |chat: &str| {
+                let mut asked = by.clone();
+                asked["chat"] = json!(chat);
+                ask(&log, "chat_log_row", asked)["row"].clone()
+            };
+            assert_eq!(
+                (&row("c")["text"], row("gone")),
+                (&json!("Done"), Value::Null)
+            );
+        }
     }
 
     #[test]

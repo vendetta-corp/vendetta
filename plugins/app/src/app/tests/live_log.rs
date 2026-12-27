@@ -372,6 +372,44 @@ fn after_a_clear_the_chat_names_the_new_log_and_what_was_said_before_none_of_it(
     assert_eq!(desk.line(0).log_chat, "new");
 }
 
+/// The same on the coordinator, whose keys name the computer: a message from before the chat had a
+/// log is of none, not of the one the chat names next.
+#[test]
+fn after_a_clear_on_the_coordinator_an_old_message_is_not_of_the_new_log() {
+    const WORKER: &str = "57d7de7dc0f986f4";
+    let desk = Desk::new();
+    let there = |name| vendetta_protocol::worker_key(WORKER, &conversation(name)).unwrap();
+    let bind = |name| {
+        desk.hub.lock().set_chats(vec![BoundChat {
+            topic: desk.chats[0].clone(),
+            conversation_key: there(name),
+            ..Default::default()
+        }]);
+    };
+    bind("one");
+    let old = desk.reply(0, "a", 10_000);
+    bind("next");
+    let mut chat = kept("new", 1, 20_000, "words of b");
+    chat.log.worker = WORKER.into();
+    let mut state = desk.hub.lock();
+    state.logs_listed(WORKER, vec![(there("next"), chat)], true);
+    let message = state.message(&Some(desk.chats[0].clone()), &old).unwrap();
+    assert_eq!(message.log_chat.as_deref(), Some(""));
+    drop(state);
+    assert_eq!(desk.log(0).as_deref(), Some("new"));
+}
+
+#[test]
+fn a_whole_list_without_a_conversation_s_newer_log_names_the_older() {
+    let desk = Desk::new();
+    let mut newer = kept("newer", 1, 1_000, "after");
+    newer.created_ms = 2;
+    desk.list("one", newer);
+    let older = vec![(conversation("one"), kept("older", 1, 1_000, "before"))];
+    desk.hub.lock().logs_listed("", older, true);
+    assert_eq!(desk.log(0).as_deref(), Some("older"));
+}
+
 /// On the coordinator two computers' chats may be told apart by their computer alone.
 #[test]
 fn a_chat_of_another_computer_names_that_one_s_log() {

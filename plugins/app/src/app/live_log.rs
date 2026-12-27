@@ -79,10 +79,9 @@ impl State {
     ) {
         let mut moved: HashSet<String> = HashSet::new();
         if whole {
-            let now: HashSet<&String> = chats.iter().map(|(key, _)| key).collect();
-            let gone = self.logs.kept.iter();
-            let gone = gone.filter(|(key, kept)| kept.log.worker == worker && !now.contains(key));
-            moved.extend(gone.map(|(key, _)| key.clone()));
+            let before = self.logs.kept.iter();
+            let before = before.filter(|(_, kept)| kept.log.worker == worker);
+            moved.extend(before.map(|(key, _)| key.clone()));
             self.logs.kept.retain(|key, _| !moved.contains(key));
         }
         for (key, chat) in chats {
@@ -241,7 +240,8 @@ impl State {
     /// A chat has another conversation than `before`, as after `/clear`: what landed until now is of
     /// no chat of the log that it will name.
     pub(super) fn left_conversation(&mut self, topic: &str, before: &str) {
-        if vendetta_protocol::conversation_identity(before).is_none() {
+        let own = vendetta_protocol::on_its_worker(before);
+        if vendetta_protocol::conversation_identity(own).is_none() {
             return;
         }
         let left = self.logs.kept.get(before);
@@ -373,6 +373,13 @@ impl State {
             (read > 0).then(|| (topic, log, (read / 1000).cast_signed()))
         };
         topics.filter_map(place).collect()
+    }
+
+    /// A chat whose read row could not be asked for: it is still to be found.
+    pub(crate) fn still_unplaced(&mut self, topic: String, log: &wire::ChatInLog) {
+        if self.logs.named.get(&topic) == Some(log) && !self.logs.read.contains_key(&topic) {
+            self.logs.unplaced.insert(topic);
+        }
     }
 
     pub(crate) fn place_read(&mut self, topic: &str, log: &wire::ChatInLog, n: u64) {

@@ -72,14 +72,25 @@ fn answer(rows: &[Value], works: bool, method: &str, params: &Value) -> Value {
 
 impl Desk {
     fn new(on: bool, rows: Vec<Value>) -> Self {
+        Self::with(on, rows, |_, _| None)
+    }
+
+    /// One whose worker answers as `other` does, where that has an answer.
+    fn with(
+        on: bool,
+        rows: Vec<Value>,
+        other: impl Fn(&str, &Value) -> Option<Reply> + Send + Sync + 'static,
+    ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("control.sock");
         let rows = Arc::new(Mutex::new(rows));
         let works = Arc::new(AtomicBool::new(true));
         let (held, working) = (rows.clone(), works.clone());
         let worker = Worker::serve(path.clone(), move |method, params| {
-            let works = working.load(Ordering::Relaxed);
-            Reply::Ok(answer(&held.lock().unwrap(), works, method, params))
+            other(method, params).unwrap_or_else(|| {
+                let works = working.load(Ordering::Relaxed);
+                Reply::Ok(answer(&held.lock().unwrap(), works, method, params))
+            })
         });
         let fixture = fixture_in(Some(path.to_str().unwrap()), |options| Options {
             watch_worker: true,
@@ -135,19 +146,24 @@ impl Desk {
     }
 
     fn reply(&self, text: &str, source: &str, said_ms: i64) -> String {
-        let mut state = self.hub().lock();
-        let id = state.next_id().to_string();
-        let (topic, kind) = (Some(self.topic.clone()), wire::Kind::Text);
-        let from = wire::Sender::Agent;
-        let mut message = wire::Message::new(id.clone(), topic, from, 1, kind, text.into());
-        message.format = wire::TextFormat::Markdown;
-        message.anchor = Some(vendetta_protocol::reference::reply_anchor(text));
-        (message.sources, message.said) = (vec![source.into()], vec![said_ms]);
-        state.push_message(message);
-        drop(state);
-        self.hub().changed.notify_all();
-        id
+        say(self.hub(), &self.topic, text, source, said_ms)
     }
+}
+
+/// A final reply comes live in the chat `topic`, of the row `source` said at `said_ms`.
+fn say(hub: &Hub, topic: &str, text: &str, source: &str, said_ms: i64) -> String {
+    let mut state = hub.lock();
+    let id = state.next_id().to_string();
+    let (topic, kind) = (Some(topic.to_owned()), wire::Kind::Text);
+    let from = wire::Sender::Agent;
+    let mut message = wire::Message::new(id.clone(), topic, from, 1, kind, text.into());
+    message.format = wire::TextFormat::Markdown;
+    message.anchor = Some(vendetta_protocol::reference::reply_anchor(text));
+    (message.sources, message.said) = (vec![source.into()], vec![said_ms]);
+    state.push_message(message);
+    drop(state);
+    hub.changed.notify_all();
+    id
 }
 
 fn line_where(socket: &mut Client, is_it: impl Fn(&Value) -> bool) -> Value {
@@ -317,4 +333,119 @@ fn a_row_goes_out_again_once_its_file_is_noted() {
     assert!(ask(&mut socket, 2).is_empty());
     // Another device may have got it before the file too.
     assert_eq!(ask(&mut pair(&desk.fixture).0, 2).len(), 1);
+}
+
+/// What a list has of the chats `names`, each of the conversation and log of that name.
+fn listed(names: &[&str]) -> Value {
+    let chats = names.iter().map(|name| {
+        json!({"id": name, "harness": "claude", "conversation": key("conversation", &["claude", name]),
+            "created_ms": 1, "n": 9, "at_ms": i64::MAX / 2, "read_n": 0})
+    });
+    json!({"chats": chats.collect::<Vec<_>>(), "more": false})
+}
+
+/// After a start the logs may be listed before the computer's own id is known.
+#[test]
+fn a_quiet_chat_names_its_log_once_the_computer_s_own_id_is_known() {
+    const OWN: &str = "00112233aabbccdd";
+    let rows = vec![row(1, "reply", 1_000, "Before")];
+    let desk = Desk::with(true, rows, |method, _| {
+        let computers = json!({"computers": [{"worker": OWN, "at": at(1), "failed": false}]});
+        (method == "chat_log").then_some(Reply::Ok(computers))
+    });
+    wait_for("its log is not listed", || {
+        (desk.hub().lock().logged_workers().contains(OWN)).then_some(())
+    });
+    let named = |snapshot: &Value| {
+        let log = &snapshot["topics"][0]["log"];
+        log.is_object().then(|| log.clone())
+    };
+    desk.hub().lock().set_worker_id(Some(OWN.into()));
+    // Nothing more is said in it.
+    let log = desk.joined("no log", named);
+    assert_eq!(log, json!({"worker": OWN, "chat": "c"}));
+}
+
+/// A lookup that fails loses no chat's read place, and a chat that is gone holds up no other's.
+#[test]
+fn a_failed_lookup_keeps_the_read_places_still_to_be_found() {
+    // SAFETY: this test's own process, before any other thread reads its environment.
+    unsafe { std::env::set_var("VENDETTA_TEST_LIVE_LOG_AGAIN_MS", "50") };
+    const NAMES: [&str; 4] = ["a", "b", "c", "gone"];
+    let (known, asked) = (Arc::new(AtomicBool::new(false)), AtomicUsize::new(0));
+    let there = known.clone();
+    let desk = Desk::with(
+        true,
+        vec![row(1, "reply", 1, "-")],
+        move |method, params| {
+            Some(match method {
+                "chat_log_chats" if there.load(Ordering::Acquire) => Reply::Ok(listed(&NAMES)),
+                "chat_log_chats" => Reply::Ok(listed(&[])),
+                "chat_log" if !there.load(Ordering::Acquire) => Reply::Ok(json!({"computers": []})),
+                "chat_log_row" => match asked.fetch_add(1, Ordering::AcqRel) {
+                    0 => Reply::Err("The log cannot be read now".into()),
+                    1 => Reply::Cut,
+                    _ if params["chat"] == "gone" => Reply::Ok(json!({})),
+                    _ => Reply::Ok(json!({"row": row(4, "reply", 1_000, "Read")})),
+                },
+                _ => return None,
+            })
+        },
+    );
+    let mut app = crate::app::App::with_hub(desk.fixture.hub.clone(), desk.fixture.stop.clone());
+    let bound: Vec<_> = NAMES
+        .iter()
+        .map(|name| BoundChat {
+            topic: app
+                .create(&format!("✓ shop / {name}"), None)
+                .unwrap()
+                .thread
+                .unwrap(),
+            conversation_key: key("conversation", &["claude", name]),
+            ..Default::default()
+        })
+        .collect();
+    let topics: Vec<_> = bound.iter().map(|chat| chat.topic.clone()).collect();
+    desk.hub().lock().set_chats(bound);
+    // One message of each is read, the one after it not.
+    for topic in &topics {
+        let read = say(desk.hub(), topic, "First", "s1", 1_000);
+        say(desk.hub(), topic, "Second", "s2", 2_000);
+        let read = [(Some(topic.clone()), read.parse().unwrap())];
+        desk.hub().lock().mark_reads(&read).unwrap();
+    }
+    known.store(true, Ordering::Release);
+    desk.tell();
+    desk.joined("a read place was lost", |snapshot| {
+        let lines = snapshot["lines"].as_array()?;
+        let read = |topic: &String| {
+            let line = lines.iter().find(|line| line["topic"] == **topic);
+            line.map(|line| line["read_n"].as_u64())
+        };
+        let read: Vec<_> = topics.iter().filter_map(read).collect();
+        let last = read.last().copied()?;
+        (read.len() == 4 && read[..3].iter().all(|n| *n == Some(4)) && last == Some(0))
+            .then_some(())
+    });
+}
+
+#[test]
+fn a_computer_whose_log_cannot_be_read_holds_up_no_other() {
+    const BAD: &str = "00112233aabbccdd";
+    let rows = vec![row(1, "reply", 1_000, "Before")];
+    let desk = Desk::with(true, rows, |method, params| {
+        Some(match method {
+            "chat_log" => Reply::Ok(json!({"computers": [
+                {"worker": BAD, "at": at(1), "failed": false},
+                {"worker": "", "at": at(1), "failed": false}]})),
+            _ if params["worker"] == BAD => Reply::Err("The log cannot be read".into()),
+            _ => return None,
+        })
+    });
+    let preview = |words: &'static str| {
+        move |snapshot: &Value| (snapshot["lines"][0]["preview"] == words).then_some(())
+    };
+    desk.joined("no line", preview("Before"));
+    desk.add(row(2, "reply", 2_000, "After"));
+    desk.joined("its list stands still", preview("After"));
 }

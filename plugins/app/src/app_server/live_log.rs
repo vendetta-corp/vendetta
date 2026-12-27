@@ -9,15 +9,19 @@ use std::{
     collections::{BTreeSet, HashMap},
     sync::{Arc, atomic::Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{Event, Topic, rpc::chat_log as rpc};
-use vendetta_protocol_rt::Client;
+use vendetta_protocol_rt::{Answered, Client};
 
 /// Running agents write their logs several times a second: what is new is asked for this often.
 const REST: Duration = Duration::from_millis(500);
-/// How soon what could not be read is tried again.
+/// How soon what could not be read is tried again; `VENDETTA_TEST_LIVE_LOG_AGAIN_MS` in a test.
 const AGAIN: Duration = Duration::from_secs(5);
+
+fn again() -> Duration {
+    vendetta_protocol::timer("LIVE_LOG_AGAIN", AGAIN)
+}
 
 /// The logs followed.
 #[derive(Default)]
@@ -28,6 +32,10 @@ struct Follower {
     /// The computers with something new; and whether to ask which there are.
     news: BTreeSet<String>,
     all: bool,
+    /// This computer's id as its chats were listed: their conversations are named by it.
+    own: String,
+    /// When a computer whose log could not be read is asked again.
+    again: Option<Instant>,
 }
 
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
@@ -39,7 +47,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                 if follower.step(&shared).is_err() {
                     // The worker is away: what the chats say of the log stays.
                     follower.events = None;
-                    thread::sleep(AGAIN);
+                    thread::sleep(again());
                 }
             }
         })?;
@@ -54,14 +62,21 @@ impl Follower {
             self.events = Some(client);
             self.all = true;
         }
-        if self.all {
+        let own = shared.hub.lock().log_worker();
+        if self.own != own {
+            self.own = own;
+            self.stands.clear();
+            self.all = true;
+        }
+        if self.all || self.again.is_some_and(|again| again <= Instant::now()) {
+            self.again = None;
             self.computers(shared)?;
             self.all = false;
         }
         while let Some(worker) = self.news.pop_first() {
             if let Err(error) = self.changes(shared, &worker) {
-                self.news.insert(worker);
-                return Err(error);
+                self.passed_over(error)?;
+                self.stands.remove(&worker);
             }
         }
         place_reads(shared)?;
@@ -101,10 +116,10 @@ impl Follower {
                 Some((_, known)) if *known == earlier => {
                     self.news.insert(computer.worker);
                 }
-                _ => {
-                    list(shared, &computer.worker)?;
-                    self.stands.insert(computer.worker, (at, earlier));
-                }
+                _ => match list(shared, &computer.worker) {
+                    Ok(()) => drop(self.stands.insert(computer.worker, (at, earlier))),
+                    Err(error) => self.passed_over(error)?,
+                },
             }
         }
         self.stands.retain(|worker, _| there.contains(worker));
@@ -113,6 +128,16 @@ impl Follower {
             shared.hub.lock().logs_listed(worker, Vec::new(), true);
             shared.hub.changed.notify_all();
         }
+        Ok(())
+    }
+
+    /// One computer's log that cannot be read holds up no other's: it is listed anew later. No
+    /// answer at all ends the step.
+    fn passed_over(&mut self, error: anyhow::Error) -> Result<()> {
+        if !error.is::<Answered>() {
+            return Err(error);
+        }
+        self.again = Some(Instant::now() + again());
         Ok(())
     }
 
@@ -201,14 +226,25 @@ fn kept(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<(String,
 /// one that was, as a row and a message share no number.
 fn place_reads(shared: &Shared) -> Result<()> {
     let unplaced = shared.hub.lock().unplaced_reads();
-    for (topic, log, until_ms) in unplaced {
+    let mut unplaced = unplaced.into_iter();
+    while let Some((topic, log, until_ms)) = unplaced.next() {
         let asked = rpc::ChatLogRow {
             worker: log.worker.clone(),
             chat: log.chat.clone(),
             key: None,
             until_ms: Some(until_ms),
         };
-        let found: rpc::OneLogRow = log::call(shared, &asked)?;
+        let found: rpc::OneLogRow = match log::call(shared, &asked) {
+            Ok(found) => found,
+            Err(error) => {
+                let mut state = shared.hub.lock();
+                state.still_unplaced(topic, &log);
+                for (topic, log, _) in unplaced {
+                    state.still_unplaced(topic, &log);
+                }
+                return Err(error);
+            }
+        };
         if let Some(n) = found.row.and_then(|row| row.n) {
             shared
                 .hub
