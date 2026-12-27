@@ -477,6 +477,15 @@ mod tests {
     }
 
     #[test]
+    fn a_harness_with_settings_is_turned_off_and_keeps_them() {
+        let (_temp, path) = config("[harnesses.codex]\ncommand = [\"/opt/codex\"]\n");
+        disable("harness-codex", &path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[harnesses.codex]\ncommand = [\"/opt/codex\"]"));
+        assert!(!plugins(&path).unwrap()["harness-codex"].enabled);
+    }
+
+    #[test]
     fn a_plugin_is_found_by_its_name_or_its_group() {
         let (_temp, path) = config("");
         assert_eq!(named("ntfy", &path).unwrap(), "ntfy");

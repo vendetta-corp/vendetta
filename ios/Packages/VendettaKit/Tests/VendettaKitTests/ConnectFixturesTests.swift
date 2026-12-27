@@ -34,6 +34,7 @@ final class ConnectFixturesTests: XCTestCase {
                 case "failed": endpoints.failed(nowMs: at)
                 case "retry": XCTAssertEqual(endpoints.retryDue(nowMs: at), expect.string, what)
                 case "back": endpoints.coordinatorAnswered()
+                case "alive": endpoints.alive(nowMs: at)
                 case "resumed": endpoints.resumed(nowMs: at)
                 case "direct": XCTAssertEqual(endpoints.direct()?.name, expect.string, what)
                 case "workers": endpoints.workers(workers: Session.workers(step["workers"]))
@@ -67,12 +68,17 @@ final class FleetFactory: SocketFactory, @unchecked Sendable {
     var deskTopics = "[]"
     /// The paired server is a worker itself (`self_worker`), still listing desk with its endpoint.
     var pairedWorker = false
+    /// Whether the paired server's list has desk linked.
+    var deskLinked = true
 
     func connect(_ url: URL) async throws -> SocketConnection {
         try lock.withLock {
             let worker = url.absoluteString == Self.desk
             if down && !worker { throw SessionError(message: "unavailable") }
-            var workers = worker ? "" : #","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(Self.desk)","state":"linked"}]"#
+            // desk's own app names itself, unlinked while the coordinator is down.
+            var workers = worker
+                ? #","self_worker":"00112233aabbccdd","workers":[{"id":"00112233aabbccdd","name":"desk","state":"\#(down ? "unreachable" : "linked")"}]"#
+                : #","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(Self.desk)","state":"\#(deskLinked ? "linked" : "unreachable")"}]"#
             if pairedWorker && !worker { workers += #","self_worker":"8899aabbccddeeff""# }
             let socket = ScriptedSocket(replies: [
                 #"{"type":"snapshot","epoch":"e","seq":3,"groups":[],"topics":\#(worker ? deskTopics : coordinatorTopics),"messages":[]\#(workers)}"#
@@ -103,6 +109,12 @@ actor EndpointCount {
     var seen: [Bool] = []
     func add() { count += 1 }
     func saw(_ unreachable: Bool) { seen.append(unreachable) }
+}
+
+/// The servers a send was said to go to.
+actor NotedServers {
+    var servers: [String?] = []
+    func add(_ server: String?) { servers.append(server) }
 }
 
 actor DirectRecorder {
@@ -272,11 +284,12 @@ final class SessionFallbackTests: XCTestCase {
         await session.stop()
     }
 
-    /// A worker's pairing never moves to another worker, whatever its list names, and its
-    /// other workers' chats are read-only.
+    /// A worker's pairing never moves to another worker, whatever its list names, and another
+    /// worker's chats are out of reach only while that worker is unlinked.
     func testAWorkersPairingNeverFallsBack() async throws {
         let factory = FleetFactory()
         factory.pairedWorker = true
+        factory.deskLinked = false
         let endpoints = KitEndpoints(coordinator: FleetFactory.coordinator.absoluteString, fallbackMs: 300, retryMs: 1_000)
         let session = Session(
             factory: factory, url: FleetFactory.coordinator, credentials: .token("secret"), pingInterval: 60,
@@ -287,17 +300,49 @@ final class SessionFallbackTests: XCTestCase {
         XCTAssertFalse(endpoints.hasWorkers())
         XCTAssertTrue(endpoints.workerUnreachable(worker: "00112233aabbccdd"))
         XCTAssertFalse(endpoints.workerUnreachable(worker: "8899aabbccddeeff"))
-        XCTAssertEqual(endpoints.unreachableNote(name: "desk"), "desk can't be reached from here, so this chat is read-only.")
+        XCTAssertTrue(endpoints.unreachableNote(name: "desk").hasPrefix("desk isn't linked to the coordinator."))
 
         factory.setDown(true)
         // Well past the fallback: still trying its own server only.
         try await Task.sleep(nanoseconds: 1_500_000_000)
         XCTAssertNil(endpoints.direct())
         XCTAssertEqual(endpoints.target(nowMs: Session.now()).url, FleetFactory.coordinator.absoluteString)
+        factory.lock.withLock { factory.deskLinked = true }
         factory.setDown(false)
         let back = await eventually(10) { await session.state == .online }
         XCTAssertTrue(back)
+        let linked = await eventually { !endpoints.workerUnreachable(worker: "00112233aabbccdd") }
+        XCTAssertTrue(linked, "linked again, desk's chats take input here")
         XCTAssertEqual(Set(factory.hellos.map(\.url)), [FleetFactory.coordinator.absoluteString])
+        await session.stop()
+    }
+
+    /// The coordinator answered again, and the app is already said to be back on it: a send
+    /// written before the worker's link closes still went to the worker.
+    func testASendNamesTheServerItsOwnConnectionGoesTo() async throws {
+        let factory = FleetFactory()
+        // Never due: the test says itself when the coordinator answered.
+        let endpoints = KitEndpoints(coordinator: FleetFactory.coordinator.absoluteString, fallbackMs: 300, retryMs: 600_000)
+        let session = Session(
+            factory: factory, url: FleetFactory.coordinator, credentials: .token("secret"), pingInterval: 60,
+            resume: { ("e", 3) }, endpoints: endpoints, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        let online = await eventually { await session.state == .online && endpoints.hasWorkers() }
+        XCTAssertTrue(online)
+        let noted = NotedServers()
+        let send: JSON = ["type": "send", "client_id": "c1", "text": "hi"]
+        let first = await session.sendChecked(send) { await noted.add($0) }
+        XCTAssertEqual(first, .written)
+
+        factory.setDown(true)
+        let direct = await eventually { await session.state == .online && endpoints.direct()?.name == "desk" }
+        XCTAssertTrue(direct)
+        endpoints.coordinatorAnswered()
+        XCTAssertNil(endpoints.direct())
+        let second = await session.sendChecked(send) { await noted.add($0) }
+        XCTAssertEqual(second, .written)
+        let servers = await noted.servers
+        XCTAssertEqual(servers, [nil, "00112233aabbccdd"])
         await session.stop()
     }
 

@@ -296,6 +296,12 @@ listen = "{relay_socket}"
             # its volumes, resuming the agent, and removing the old image on both sides.
             conversation = agent['conversation_key']
             run([*inside, 'sh', '-c', 'echo kept > /home/agent/.claude/kept'], env=boxed)
+            # Its history has to name its transcript, which then stays: the next step takes the folder from its
+            # worker, and an agent with none is not resumed.
+            def named():
+                entries = control.call('list_history', {'conversation_keys': [conversation]})['entries']
+                return any(entry.get('session_file') for entry in entries)
+            wait(named, "the agent's transcript in its history", timeout=60)
             # Volumes an earlier container wrote in another user mapping: the new
             # container's entrypoint writes Claude's settings as it starts.
             # Claude's lock and temporary files may go meanwhile: what stays is root's.
@@ -356,9 +362,17 @@ listen = "{relay_socket}"
             job = next(job for job in jobs if job['kind'] == 'sandboxes_update')
             wait(lambda: next(j for j in control.call('jobs')['jobs'] if j['id'] == job['id'])['state'] == 'done',
                  lambda: f'the update job to end: {control.call("jobs")}', timeout=300)
+
+            def not_resumed():
+                kept = control.call('list_history', {'conversation_keys': [conversation]})['entries']
+                tried = run([*inside, 'vendetta', 'agent', 'resume', conversation[conversation.rindex('vendetta:conversation:'):]], env=boxed,
+                            check=False)
+                return (f'the agent {conversation} to be resumed on the new image\nagents: {sandbox_agents(control)}\n'
+                        f'its history: {kept}\nresumed by hand: {tried.returncode} {tried.stdout[-600:]} {tried.stderr[-600:]}\n'
+                        f'worker: {(scratch / "worker.log").read_text(errors="replace")[-4000:]}')
             resumed = wait(lambda: next((a for a in sandbox_agents(control)
                                          if a['conversation_key'] == conversation), None),
-                           'the agent to be resumed on the new image', timeout=120)
+                           not_resumed, timeout=120)
             assert resumed['process_key'] != agent['process_key'], resumed
             remote_tags = remote.podman('images', '--format', '{{.Repository}}:{{.Tag}}').stdout.split()
             assert not [t for t in remote_tags if t.endswith(tag.split('/')[-1])], remote_tags
@@ -393,12 +407,15 @@ listen = "{relay_socket}"
         assert ssh_tree() == before, 'the test changed ~/.ssh'
         print('PASS nothing was written to ~/.ssh')
     finally:
+        left = {}
         reaper.end_ssh_masters(short)
         if remote is not None:
-            names = remote.podman('ps', '-a', '--format', '{{.Names}}', check=False).stdout.split()
-            for owned in names:
-                if owned.startswith(prefix):
-                    remote.podman('rm', '--force', owned, check=False)
+            # Its storage goes below, after which Podman no longer knows a container it left running.
+            store = remote.root / 'podman'
+            said = remote.podman('rm', '--all', '--force', '--time', '0', check=False)
+            left = podman_pause.outlasting(store)
+            if left:
+                remote.podman('unshare', 'kill', '-9', *[str(pid) for pids in left.values() for pid in pids], check=False)
             remote.podman('volume', 'prune', '--force', check=False)
             remote.podman('rmi', '--all', '--force', check=False)
             remote.stop()
@@ -417,6 +434,7 @@ listen = "{relay_socket}"
                 print(f'Kept {folder}')
             else:
                 shutil.rmtree(folder, ignore_errors=True)
+        assert not left, f'containers podman rm left running, now killed: {left}\n{said.stdout}{said.stderr}'
 
 
 if __name__ == '__main__':

@@ -90,17 +90,17 @@ final class NewAgentFormTests: XCTestCase {
         form.know(try known([chats, down]))
         XCTAssertEqual(form.shown.lost, "worker_unreachable")
         XCTAssertEqual(form.shown.refused, "vm is unreachable")
-        XCTAssertEqual(form.offered?.placeViews.last?.status, "Not reachable now")
+        XCTAssertEqual(form.places.last?.status, "Not reachable now")
         // Its host answers: the sandbox itself is gone.
         form.know(try known([chats, less]))
         XCTAssertEqual(form.shown.lost, "place_unknown")
         XCTAssertEqual(form.shown.host.said, "vm, sandbox shop")
         XCTAssertEqual(form.shown.refused, "Sandbox shop is no longer listed")
-        XCTAssertEqual(form.offered?.placeViews.last?.status, "No longer listed")
+        XCTAssertEqual(form.places.last?.status, "No longer listed")
         XCTAssertTrue(form.blocked)
         XCTAssertTrue(form.picksPlace, "one place is left, to pick instead")
-        XCTAssertEqual(form.offered?.places.map(\.place), ["vm", "vm/shop"])
-        XCTAssertEqual(form.offered?.placeViews.last?.starts, false)
+        XCTAssertEqual(form.places.map(\.place), ["vm", "vm/shop"])
+        XCTAssertEqual(form.places.last?.starts, false)
         form.pick(place: "vm")
         XCTAssertNil(form.shown.refused)
         // Back again before another was picked, it starts there.
@@ -117,6 +117,83 @@ final class NewAgentFormTests: XCTestCase {
         never.know(try known([moved]))
         XCTAssertEqual(never.create["place"], "vm")
         XCTAssertNil(never.shown.refused)
+    }
+
+    private let acme = WireRunKind(kind: "acme", name: "Acme run", glyph: "A", svg: "<svg/>", png: "")
+    /// `shop` where new runs are made, for `reason` not now; `acme-login` is one going.
+    private func running(reason: String? = nil, going: Bool = true) -> ProjectSession {
+        var shop = shop
+        let new = WireProjectPlace(
+            place: "vm/acme", kind: .run, on: "vm", os: "", tags: [], checkout: nil, clonable: reason == nil, refused: nil, reason: reason)
+        shop.places += [new] + (going ? [place("acme-login")] : [])
+        shop.runs = [acme]
+        return shop
+    }
+    private func knownRunning(_ shop: ProjectSession) throws -> NewAgentForm.Known {
+        var known = try known([chats, shop])
+        known.runWorkers = ["acme-login"]
+        return known
+    }
+
+    /// A new run stands after the hosts, one going among them, and takes a name, which says whether it joins that one.
+    func testANewRunTakesAName() throws {
+        var form = try form()
+        form.know(try knownRunning(running()))
+        XCTAssertEqual(form.places.map(\.name), ["vm", "mac", "acme-login", "New Acme run", "shop"])
+        XCTAssertNil(form.shown.run)
+        form.pick(place: "vm/acme")
+        XCTAssertEqual(form.shown.run?.label, "Run name")
+        XCTAssertEqual(form.shown.note, "Starts a new Acme run first")
+        XCTAssertEqual(form.create["place"], "vm/acme")
+        XCTAssertEqual(form.shown.logins, [], "its worker takes the coordinator's")
+        form.runName = "arm-build"
+        XCTAssertEqual(form.create["place"], "vm/acme-arm-build")
+        XCTAssertNil(form.shown.refused)
+        form.runName = "login"
+        XCTAssertEqual(form.shown.note, "The agent joins acme-login")
+        form.runName = "Arm build"
+        XCTAssertEqual(form.shown.run?.problem, "A run's name has only a-z, 0-9 and -.")
+        XCTAssertEqual(form.shown.refused, form.shown.run?.problem)
+        XCTAssertFalse(form.blocked, "the name is why, not the place")
+        // Picked again it keeps the name; another place, or project, has none.
+        form.pick(place: "vm/acme")
+        XCTAssertEqual(form.runName, "Arm build")
+        form.pick(place: "mac")
+        XCTAssertNil(form.shown.run)
+        form.pick(place: "vm/acme")
+        XCTAssertEqual(form.runName, "")
+        form.runName = "x"
+        form.pick(project: chats)
+        XCTAssertEqual(form.runName, "")
+    }
+
+    /// One that cannot start says why, offers no name, and is no project's default.
+    func testARunThatCannotStartSaysWhy() throws {
+        let shop = running(reason: "me/shop has no workflow")
+        let off = try XCTUnwrap(shop.placeViews.first { $0.run != nil })
+        XCTAssertFalse(off.starts)
+        XCTAssertEqual(off.status, "me/shop has no workflow")
+        XCTAssertEqual(shop.placeViews.filter(\.canBeDefault).map(\.place), ["vm", "mac", "acme-login", "vm/shop"])
+        var form = try form()
+        form.know(try knownRunning(shop))
+        form.pick(place: "vm/acme")
+        XCTAssertNil(form.shown.run)
+        XCTAssertEqual(form.shown.refused, "Can't start here: me/shop has no workflow")
+    }
+
+    /// A kind goes with the last worker that makes it: the run picked keeps its name and its mark.
+    func testARunPickedThatEndsKeepsItsKind() throws {
+        var form = try form()
+        form.know(try knownRunning(running()))
+        form.pick(place: "acme-login")
+        form.know(try knownRunning(shop))
+        XCTAssertEqual(form.runs, [acme])
+        XCTAssertEqual(form.places.last?.name, "acme-login")
+        XCTAssertEqual(form.places.last?.run, "acme")
+        XCTAssertEqual(form.shown.refused, "acme-login is no longer listed")
+        form.pick(place: "vm")
+        XCTAssertEqual(form.runs, [])
+        XCTAssertNil(form.shown.refused)
     }
 
     /// A shared project whose sharer unlinks stays picked, and Start waits.

@@ -179,7 +179,7 @@ mod tests {
         assert!(position("bin/vendetta-harness-claude") < position("bin/vendetta"));
         assert!(entries[position("bin/vendetta-harness-codex")].install);
         assert!(entries[position("bin/vendetta-hud")].optional);
-        assert!(entries[position("share/vendetta/web")].folder);
+        assert!(entries[position("share/vendetta/marketplace/vendetta")].folder);
         assert!(parse("bin a/b").is_err());
         assert!(parse("bin x odd").is_err());
         assert!(parse("data ../x").is_err());
@@ -203,20 +203,16 @@ mod tests {
             some("bin/vendetta-new-plugin")
         );
         assert_eq!(
-            unit("share/vendetta/web/index.html"),
-            some("share/vendetta/web")
-        );
-        assert_eq!(
             unit("share/vendetta/marketplace/vendetta/gym/app.json"),
             some("share/vendetta/marketplace/vendetta")
         );
         for path in [
             "bin/vendetta/x",
             "bin/",
-            "share/vendetta/web",
-            "share/vendetta/webx/a",
+            "share/vendetta/marketplace/vendetta",
+            "share/vendetta/marketplace/vendettax/a",
             "share/vendetta/marketplace/local/a",
-            "share/vendetta/web/../../x",
+            "share/vendetta/marketplace/vendetta/../../x",
             "/bin/vendetta",
             "etc/passwd",
         ] {
@@ -229,8 +225,8 @@ mod tests {
         let layout = Layout::at(Path::new("/p"), PathBuf::from("/d/vendetta"));
         assert_eq!(layout.target("bin/vendetta"), Path::new("/p/bin/vendetta"));
         assert_eq!(
-            layout.target("share/vendetta/web"),
-            Path::new("/d/vendetta/web")
+            layout.target("share/vendetta/marketplace/vendetta"),
+            Path::new("/d/vendetta/marketplace/vendetta")
         );
         assert_eq!(layout.releases, Path::new("/p/lib/vendetta/releases"));
     }

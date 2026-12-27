@@ -241,6 +241,18 @@ struct InterruptedMark: View {
     }
 }
 
+/// Under what was said in a chat of the message log, which never got it.
+struct UnloggedMark: View {
+    var body: some View {
+        Text("Not in the message log")
+            .font(Quiet.Fonts.meta)
+            .foregroundStyle(Quiet.ink2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+            .accessibilityIdentifier("unlogged")
+    }
+}
+
 /// In the message box for an exited chat whose conversation can't continue: why, and Delete.
 struct EndedComposerNote: View {
     var note: String
@@ -257,6 +269,34 @@ struct EndedComposerNote: View {
             Button("Delete", role: .destructive, action: delete)
                 .buttonStyle(QueueAction(tone: Quiet.alarmInk))
                 .accessibilityIdentifier("ended-delete")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+    }
+}
+
+/// What a chat says of its deletion that waits for its computer: in the message field's place while
+/// it waits, over it once that computer kept the chat.
+struct DeletionComposerNote: View {
+    var note: KitDeletionNote
+    var busy = false
+    var takeBack: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(note.text)
+                .secondFont()
+                .foregroundStyle(Quiet.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("deletion-note")
+            if let button = note.button {
+                Button(button, action: takeBack)
+                    .buttonStyle(QueueAction(tone: Quiet.ink))
+                    .disabled(busy)
+                    .accessibilityIdentifier("deletion-take-back")
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

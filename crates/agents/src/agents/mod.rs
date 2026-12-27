@@ -3,6 +3,7 @@
 //! the `vendetta agent` CLI.
 
 pub mod above;
+pub mod after_escape;
 pub mod agent_cli;
 pub mod annotations;
 #[cfg(test)]
@@ -17,6 +18,7 @@ pub mod declared;
 pub mod deletion;
 pub mod dialogs;
 pub mod discovery;
+pub mod early_keys;
 pub mod handle;
 pub mod harness;
 pub mod harness_link;
@@ -37,6 +39,7 @@ pub mod listed;
 pub mod logins;
 pub mod logos;
 pub mod master_start;
+pub mod message_log;
 pub(crate) mod model_moves;
 pub mod mutes;
 pub mod names;
@@ -55,6 +58,7 @@ pub mod restarts;
 pub(crate) mod screen_answers;
 pub mod screen_input;
 pub mod screen_prompts;
+pub mod servers;
 pub mod session_profiles;
 pub mod shared;
 pub mod stopping;
@@ -63,3 +67,4 @@ pub mod teams;
 pub mod terminal;
 pub mod titles;
 pub mod transcripts;
+pub mod waiting_deletions;

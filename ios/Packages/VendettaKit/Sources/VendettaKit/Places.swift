@@ -12,21 +12,14 @@ public enum ProjectPlace {
     /// a sandbox as "build on vm"; on a direct pairing the worker's own as "This computer".
     public static func title(_ place: String) -> String { launchPlaceTitle(place: place) }
 
-    /// A project's sandbox, not a host.
-    public static func isSandbox(_ place: WireProjectPlace) -> Bool { place.kind == .sandbox }
-
-    /// An SF Symbol: a laptop for a Mac, a desktop for another host, a box for a sandbox.
+    /// An SF Symbol: a laptop for a Mac, a desktop for another host, a box for a sandbox, a rack for a run, which has its own mark.
     public static func symbol(_ view: PlaceView) -> String {
-        switch view.glyph {
+        if view.run != nil { return "server.rack" }
+        return switch view.glyph {
         case "sandbox": "shippingbox"
         case "laptop": "laptopcomputer"
         default: "desktopcomputer"
         }
-    }
-
-    /// The places as a picker groups them: hosts, then sandboxes, each in the order given.
-    public static func groups(_ places: [WireProjectPlace]) -> (hosts: [WireProjectPlace], sandboxes: [WireProjectPlace]) {
-        (places.filter { !isSandbox($0) }, places.filter(isSandbox))
     }
 
     /// A folder as people read it, with the home folder as ~.

@@ -1,6 +1,6 @@
 # Git proxy
 
-Rules for `plugins/git-proxy` (the admin's git login), `git_proxy`, and `crates/git-proxy`;
+`plugins/git-proxy` (the admin's git login), `git_proxy`, and `crates/git-proxy`;
 their sockets and HTTP relay live in `crates/socket-proxy` (shared with the Claude proxy,
 GitHub, and tools plugins).
 
@@ -12,7 +12,7 @@ before the container starts.
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - The login never leaves `vendetta-git-proxy`: its token comes from the configured
   `TokenSource` (run as the admin, with the host's `env` and session bus), is held in memory

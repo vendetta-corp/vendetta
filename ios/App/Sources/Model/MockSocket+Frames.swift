@@ -14,6 +14,7 @@ extension MockSocket {
         if handleUi(frame) { return }
         if handleCommand(frame) { return }
         if handleVoiceCall(frame) { return }
+        if MockLog.shared.handle(frame, self) { return }
         switch frame["type"].string {
         case "hello":
             let missed = MockPerf.connected()
@@ -39,7 +40,7 @@ extension MockSocket {
                 }
                 return
             }
-            if frame["token"].string == MockServer.token {
+            if frame["token"].string == MockServer.token, !(worker && MockFleet.refuses) {
                 push(snapshot())
                 push(uiFrame())
                 pushLost()
@@ -60,6 +61,9 @@ extension MockSocket {
             }
         case "upload_start", "upload_chunk", "upload_cancel":
             Self.uploads.handle(frame, self)
+        case "push_token", "live":
+            Self.tokens.append((worker, frame))
+            push(frame["type"] == "live" ? ["type": "live_registered", "start": true, "activities": 0, "status": true] : ["type": "push_registered"])
         case "send" where frame["page_marks"].array != nil:
             takePageMarks(frame)
         case "send":
@@ -251,6 +255,11 @@ extension MockSocket {
             }
             if topic == "t-coach" {
                 coach(after: frame["text"].string ?? "")
+                return
+            }
+            let command = (frame["text"].string ?? "").split(separator: " ", maxSplits: 1).map(String.init)
+            if let chat = topic.string, command.count == 2, ["/model", "/effort"].contains(command[0]) {
+                switchChoice(chat, model: command[0] == "/model" ? command[1] : nil, effort: command[0] == "/effort" ? command[1] : nil)
                 return
             }
             if let chat = topic.string, ["/mute", "/unmute"].contains(frame["text"].string ?? "") {
@@ -480,6 +489,16 @@ extension MockSocket {
                 let chat = topic ?? entry?["topic"].string
                 let state = chat.flatMap { id in snapshot()["topics"].array?.first { $0["id"].string == id } }?["state"].string
                     ?? entry?["state"].string
+                // Its computer is off: only that computer knows whether it may go.
+                let off = topic.flatMap { id in
+                    MockFleet.on && !MockFleet.vmLinked && MockFleet.worker(of: ["id": .string(id)])["name"] == "vm" ? id : nil
+                }
+                if let off, frame["args"]["waits"].bool == true {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true,
+                          "value": ["conversation_key": .string(key), "waits": true, "computer": "vm"]])
+                    setDeletion(off, ["state": "waits", "computer": "vm"])
+                    return
+                }
                 let refusal: String? =
                     if chat == "t-master" { "The Master is never deleted; stop it instead" }
                     else if entry == nil && (chat.map { id in snapshot()["topics"].array?.contains { $0["id"].string == id } != true } ?? true) {
@@ -510,6 +529,12 @@ extension MockSocket {
                 var gone: [String: JSON] = ["conversation_key": .string(key)]
                 if let why = Self.continues[topic ?? key] { gone["continues"] = .string(why) }
                 value = .object(gone)
+            case "take_back_deletion":
+                let topic = frame["args"]["topic"].string ?? ""
+                push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true,
+                      "value": ["conversation_key": .string(Self.conversationKey(topic))]])
+                setDeletion(topic, nil)
+                return
             case "create", "assign", "release", "managers":
                 team(frame)
                 return
@@ -567,6 +592,16 @@ extension MockSocket {
             case "info":
                 // As an agent's records read: model, context, session, and limits.
                 let topic = frame["args"]["topic"].string ?? ""
+                if let left = Self.unanswered[topic], left > 0 {
+                    Self.unanswered[topic] = left - 1
+                    return
+                }
+                if let left = Self.unbound[topic], left > 0 {
+                    Self.unbound[topic] = left - 1
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "That chat has no conversation"])
+                    return
+                }
                 let provider = Self.provider(topic), codex = provider == "codex"
                 let soon = (now + 8_040_000)
                 let choice = Self.agentChoices[topic] ?? (name: codex ? "GPT-5.5" : "Opus 5.5", effort: "xhigh")
@@ -907,11 +942,18 @@ extension MockSocket {
             Self.presences.append(frame)
         case "read":
             Self.reads.append(frame)
+            MockLog.shared.read(frame)
         default:
             break
         }
     }
 
+    /// `topic`'s deletion as its devices hear of it from here on; nil when there is none.
+    func setDeletion(_ topic: String, _ deletion: JSON?) {
+        Self.deletions[topic] = deletion
+        guard let now = snapshot()["topics"].array?.first(where: { $0["id"].string == topic }) else { return }
+        event(["type": "topic", "topic": now])
+    }
 }
 
 #endif

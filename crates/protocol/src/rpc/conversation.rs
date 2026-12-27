@@ -56,6 +56,9 @@ pub struct AgentQuestion {
     pub id: String,
     pub question_pending: bool,
     pub question: Option<crate::Question>,
+    /// The key of the tool call that asks it, where the harness tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
     /// Its answers may carry images.
     pub images_supported: bool,
 }
@@ -219,6 +222,9 @@ pub enum OriginKind {
     Person,
     /// A supervised plugin, through `plugin_prompt`: `name` is its label.
     Plugin,
+    /// Relayed from another worker or a sandbox's host, where no agent sent
+    /// it and nothing says the owner did: a script, or a plugin by itself.
+    Unconfirmed,
 }
 
 impl Origin {
@@ -248,6 +254,29 @@ pub struct SendMessage {
     /// are always the agent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// The sender's own id of the message, 1 to 64 letters, digits, `-` or
+    /// `_`, the same with every try. To an agent listed with
+    /// `saves_messages`, the message is saved on its computer before this
+    /// answers: it waits there until the agent takes it, and the same id
+    /// again sends nothing and answers how it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// The files the text names, by their paths on the agent's computer, each
+    /// written for this message alone in a messaging or `stage_agent_file`
+    /// folder: they stay until a saved message was given, and go with one that
+    /// never is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+}
+
+impl SendMessage {
+    /// Whether `request` can be a message's id.
+    pub fn is_request(request: &str) -> bool {
+        (1..=64).contains(&request.len())
+            && request
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    }
 }
 
 request!(SendMessage = "send_message" => Sent);
@@ -263,6 +292,7 @@ pub struct Sent {
     /// Nothing was sent.
     #[serde(default, skip_serializing_if = "off")]
     pub rejected: bool,
+    /// Why nothing was sent, or, once `submitted`, why a saved message waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<SendRefusal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -280,6 +310,19 @@ pub struct Sent {
     /// title such as `Settings`), closed with Esc so this could go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_panel: Option<String>,
+    /// Its row in the message log, where that took it before the agent got it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<GivenRow>,
+}
+
+/// The message log's row of a message sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GivenRow {
+    /// The row's `source`: of one saved before its agent gets it, its `request`; of any other sent
+    /// with a `request`, `given_source` of that.
+    pub source: String,
+    /// The row's `at_ms`; 0 while not known.
+    pub ts_ms: i64,
 }
 
 /// A running agent's new model, effort, or both, by its handle or
@@ -332,7 +375,10 @@ pub enum SendRefusal {
 /// What [`SetAgentChoice`] did.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChoiceSet {
-    pub id: String,
+    /// The agent's handle; null for another worker's or a sandbox's asked by
+    /// its conversation key.
+    #[serde(default)]
+    pub id: Option<String>,
     pub changed: bool,
     /// Not finished: it may yet change, ask, or be refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -398,9 +444,29 @@ request!(CancelPrompt = "cancel_prompt" => Cancelled);
 pub struct Cancelled {
     pub prompt: String,
     pub cancelled: bool,
-    /// Why not: `gone`, `delivered`, or why the prompt cannot be withdrawn.
+    /// Why not: `gone`, `delivered`, `never` (no message of that request is here, and one that
+    /// still comes is not taken), or why the prompt cannot be withdrawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+/// Changes the words of a saved message that its agent has not been given
+/// yet, by its `prompt` id.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditPrompt {
+    pub prompt: String,
+    pub text: String,
+}
+
+request!(EditPrompt = "edit_prompt" => Edited);
+
+/// What [`EditPrompt`] did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Edited {
+    pub prompt: String,
+    /// False once the agent has it, or its fate is settled: nothing changed.
+    pub edited: bool,
 }
 
 /// An agent's messages since a cursor.
@@ -466,6 +532,9 @@ pub struct AgentMessage {
     /// Its harness's own words for why the turn ended without a reply.
     #[serde(default, skip_serializing_if = "off")]
     pub error: bool,
+    /// The record it was read from: `read_agent_history` gives the same `ts_ms` and `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<crate::relayed::Record>,
 }
 
 /// An agent's progress since a cursor.
@@ -519,6 +588,10 @@ pub struct AgentProgress {
     /// status of earlier ones (no `files`). In memory only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<crate::relayed::LiveEdit>,
+    /// With `content.edits` and `separate_responses`: which record each response of `text` is
+    /// from, as the message log's rows name it (`chat_log_page`'s `source`), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<crate::Piece>,
     pub turn_id: Option<String>,
     pub schedule_run: Option<String>,
     pub reset: bool,
@@ -550,13 +623,16 @@ pub struct QuestionAnswered {
     pub reason: Option<String>,
 }
 
-/// Allows or denies an agent's approval request.
+/// Allows or denies an agent's approval request, or approves or rejects its plan.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerAgentApproval {
     pub id: String,
     pub approval_id: String,
     pub allow: bool,
+    /// Why a plan is rejected, which its agent reads: for nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
 }
 
 request!(AnswerAgentApproval = "answer_agent_approval" => ApprovalAnswered);
@@ -641,6 +717,9 @@ pub struct ReadAgentHistory {
     /// also say whether they `joined` a turn.
     #[serde(default, skip_serializing_if = "off")]
     pub hidden: bool,
+    /// Only entries up to this time, the newest of them: the page before one read earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_ms: Option<i64>,
 }
 
 request!(ReadAgentHistory = "read_agent_history" => AgentHistory);
@@ -690,6 +769,9 @@ pub struct HistoryMessage {
     /// images alone, without text, shows only with `hidden`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
+    /// What the message log calls the row of a prompt, as `chat_log_page` has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// A prompt given while the agent was not done with what it was given before, asked with `hidden`:
     /// the next reply may answer both.
     #[serde(default, skip_serializing_if = "off")]

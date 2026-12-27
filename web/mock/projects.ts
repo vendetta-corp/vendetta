@@ -6,13 +6,14 @@
 // `/chats-places` gives Chats another worker's place, vm, and one that refuses; `/fleet-places`
 // gives every other project the fleet's workers, mac (macOS, no checkout, so a start clones it
 // there first) and edge, enrolled but not linked now, and its own sandbox, not made yet.
+// `/runs` offers a new run in each, and in vendetta the one going.
 import type { J } from "./base";
 import { colorList, setColor } from "./colors";
-import { relayed } from "./fleet";
+import { RUN, RUN_KIND, makesRuns, relayed } from "./fleet";
 
 interface Place {
   place: string;
-  kind?: "host" | "sandbox";
+  kind?: "host" | "sandbox" | "run";
   on?: string;
   os: string;
   tags: string[];
@@ -87,6 +88,14 @@ export function fleetWorkers() {
   }
 }
 
+/** `/runs`: every project but Chats offers a new run, which `peak-coach` cannot start for `reason`; vendetta lists the one going. */
+export function offerRuns(reason: string) {
+  for (const record of records.filter((r) => !r.chats)) {
+    if (record.name === "vendetta") record.places.push({ place: RUN.name, kind: "host", os: "linux", tags: [], checkout: "/home/runner/work/vendetta/vendetta", clonable: false });
+    record.places.push({ place: RUN_KIND.kind, kind: "run", os: "", tags: [], ...(record.name === "peak-coach" ? { clonable: false, reason } : { clonable: true }) });
+  }
+}
+
 /** `/checkouts`: some of vendetta's chats work in its worktree. */
 export function setWorktreeChats(on: boolean) {
   worktreeChats = on;
@@ -102,12 +111,13 @@ export function projectChoices(empty: boolean): J {
   const shown = empty ? records.slice(0, 1) : records;
   const colors = new Map(colorList(shown.map((r) => r.name)).filter((c) => !c.person).map((c) => [c.project, c.color]));
   const own = relayed();
-  const named = <P extends { place: string; kind?: string; on?: string }>(p: P): P => (!own ? p : p.place === "host" ? { ...p, place: own } : p.kind === "sandbox" ? { ...p, on: p.on ?? own } : p);
+  const named = <P extends { place: string; kind?: string; on?: string }>(p: P): P => (!own ? p : p.place === "host" ? { ...p, place: own } : p.kind === "sandbox" ? { ...p, on: p.on ?? own } : p.kind === "run" ? { ...p, place: `${own}/${p.place}`, on: own } : p);
   return {
     projects: shown.map((r) => {
       const { places, checkouts, default_place, ...rest } = structuredClone(r);
       return { ...rest, default_place: named({ place: default_place }).place, places: places.map(named), checkouts: checkouts.map(named), color: colors.get(r.name) ?? 0, agents: 0 };
     }),
+    ...(makesRuns() ? { runs: [RUN_KIND] } : {}),
   };
 }
 
@@ -115,15 +125,24 @@ export const recordById = (id: unknown) => records.find((r) => r.id === id);
 export const recordNamed = (name: string) => records.find((r) => r.name === name);
 
 /** A place as the records keep it: a coordinator's app names its own worker's by that worker. */
-const ownPlace = (place: string) => (place === relayed() ? "host" : place);
+const ownPlace = (place: string) => (place === relayed() ? "host" : place.replace(new RegExp(`^${relayed()}/(?=${RUN_KIND.kind}(-|$))`), ""));
 
 /** Where `create` with `project_id` starts, or why it cannot. */
-export function placeFor(record: Record_, place: unknown): { place?: Place; refusal?: string } {
+export function placeFor(record: Record_, place: unknown): { place?: Place; /** The new run's name, where one is typed. */ run?: string; refusal?: string } {
   const named = typeof place === "string" ? ownPlace(place) : record.default_place;
-  const found = record.places.find((p) => p.place === named);
+  const listed = record.places.find((p) => p.place === named);
+  const found = listed ?? record.places.find((p) => p.kind === "run" && named.startsWith(`${p.place}-`));
   if (!found) return { refusal: `place_unknown: no place is named ${named}` };
   if (found.refused) return { refusal: found.reason ?? found.refused };
-  return { place: found };
+  if (found.kind === "run" && !found.clonable) return { refusal: found.reason };
+  return { place: found, ...(found !== listed ? { run: named } : {}) };
+}
+
+/** Where a start on `place` says it goes, as the server names it: nowhere for this computer's own. */
+export function startsAt(place: Place): { place: string } | undefined {
+  if (place.place === "host") return undefined;
+  const on = place.on ?? relayed();
+  return { place: place.kind === "sandbox" && on ? `${on}/${place.place}` : place.place };
 }
 
 /** `project_set`: each field given, as the worker checks it; the old name when it was renamed. */

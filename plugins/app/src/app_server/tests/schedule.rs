@@ -80,6 +80,54 @@ fn schedules_reach_the_scheduler_tools_once_and_lost_replies_stay_uncertain() {
     );
 }
 
+/// Every other worker is asked for its runs, so the read has a connection of its
+/// own: while one hangs, the app's other calls go on. Its answer then says whose
+/// runs are missing.
+#[test]
+fn a_hung_workers_runs_hold_no_other_call_and_are_named_missing() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let (answer, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let (asked, reading) = std::sync::mpsc::channel();
+    let asked = Mutex::new(asked);
+    fake_control(socket_path.clone(), move |method, _| match method {
+        "schedule_history" => {
+            asked.lock().unwrap().send(()).unwrap();
+            let _ = held.lock().unwrap().recv();
+            Some(Ok(json!({
+                "history": [],
+                "unanswered": [{"id": "w2", "name": "mini", "why": "It did not answer in time.",
+                                "asked": true}],
+            })))
+        }
+        "scheduler_status" => Some(Ok(json!({"running": true, "schedules": []}))),
+        _ => Some(Ok(json!({}))),
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"schedule","request":"runs","action":"history","args":{"id":"daily"}}),
+    );
+    reading.recv().unwrap();
+    write(
+        &mut socket,
+        json!({"type":"schedule","request":"list","action":"list"}),
+    );
+    let listed = next_of(&mut socket, "schedule_result");
+    assert_eq!(listed["request"], "list", "{listed}");
+    answer.send(()).unwrap();
+    let runs = next_of(&mut socket, "schedule_result");
+    assert_eq!(runs["request"], "runs");
+    assert_eq!(
+        runs["value"],
+        json!({"history": [], "missing": [
+            "mini did not answer; the runs it keeps are missing. It did not answer in time."
+        ]})
+    );
+}
+
 #[test]
 fn tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation() {
     let directory = tempfile::tempdir().unwrap();

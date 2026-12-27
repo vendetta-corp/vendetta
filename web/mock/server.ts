@@ -19,15 +19,15 @@ import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
 import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
 import { lostRequest, repeated, resetLedger, tellLost } from "./ledger";
-import { VM, WORKER, coordinatorDown, demoHosts, fleetFields, fleetRequest, handleWorkers, renumbered, resetFleet, workerOf } from "./fleet";
+import { RUN, VM, WORKER, coordinatorDown, demoHosts, fleetFields, fleetRequest, handleWorkers, renumbered, resetFleet, runNamed, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
-import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
+import { emit, epoch, followed, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
-import { fleetChats, fleetWorkers, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
+import { fleetChats, fleetWorkers, offerRuns, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
 import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, addLive, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, sandboxes, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setPicturesWithheld, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
-import { handleAgents } from "./agents";
+import { choiceChanged, handleAgents } from "./agents";
 import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handleOlder, handleRetryHistory, historyRetry, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, releaseTurns, resetTurns, turnHold } from "./chat";
 import { handlePage, handleTimer, pageStateRoute, watches } from "./pages";
@@ -42,6 +42,7 @@ import { handleToolDetail, resetToolDetails, toolDetailsRoute } from "./tool_det
 import { elevenLabsClose, elevenLabsMessage, elevenLabsOpen, handleVoice, resetVoice, voiceDropped, voiceRoute, voiceUpgrade } from "./voice";
 import { crowdedRoute } from "./rows";
 import { arrangeChanges, demoChanges } from "./diff";
+import { handleLog, logRoute, resetLog } from "./log";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
   reset();
@@ -75,6 +76,7 @@ function reset() {
   resetStarts();
   resetMedia();
   resetUploads();
+  resetLog();
   teamChoiceSets.length = 0;
   teamUpdates.global = false;
   teamUpdates.overrides.clear();
@@ -198,6 +200,8 @@ function handle(ws: any, frame: J) {
       return handleAgents(ws, frame);
     case "command":
       return handleCommand(ws, frame);
+    case "log":
+      return handleLog(ws, frame);
     case "workers":
       return handleWorkers(frame, (value) => out(ws, JSON.stringify(value)), !!features.admin);
     default:
@@ -328,6 +332,12 @@ const served = Bun.serve<J>({
       fleetWorkers();
       return new Response("fleet-places");
     }
+    if (url.pathname === "/runs") {
+      for (const topic of Object.values(topics)) topic.worker ??= { ...WORKER };
+      topics.t2.worker = runNamed(RUN.name);
+      offerRuns(url.searchParams.get("reason") ?? "me/peak-coach has no .github/workflows/vendetta.yml on its default branch, main");
+      return new Response("runs");
+    }
     if (url.pathname === "/checkouts") {
       // Some of vendetta's chats work in its worktree: the next snapshot says so.
       setWorktreeChats(true);
@@ -439,6 +449,11 @@ const served = Bun.serve<J>({
     if (url.pathname === "/agent-choices") {
       // The `set_choice` arguments the mock took, in order.
       return Response.json(agentChoiceSets);
+    }
+    // The server says a chat's model or effort changed.
+    if (url.pathname === "/choice") {
+      choiceChanged(url.searchParams.get("topic")!);
+      return new Response("ok");
     }
     if (url.pathname === "/team-choices") {
       // The `set_team_choice` arguments the mock took, in order.
@@ -585,6 +600,14 @@ const served = Bun.serve<J>({
       emit({ type: "topic", topic: topics[topic] });
       return new Response("set");
     }
+    if (url.pathname === "/deletion") {
+      // The computer of a chat whose deletion waited was asked (`state=sent`), or kept it (`state=refused`, with `reason`).
+      const topic = url.searchParams.get("topic") ?? "";
+      if (!topics[topic]) return new Response("no such topic", { status: 404 });
+      topics[topic].deletion = { state: url.searchParams.get("state"), computer: "vm", reason: url.searchParams.get("reason") ?? undefined };
+      emit({ type: "topic", topic: topics[topic] });
+      return new Response("set");
+    }
     if (url.pathname === "/reload-pending") {
       // A chat's session waits to reload for new tools, or (with `off`) has reloaded.
       const topic = url.searchParams.get("topic") ?? "";
@@ -670,8 +693,15 @@ const served = Bun.serve<J>({
       const topic = url.searchParams.get("topic");
       const count = Number(url.searchParams.get("add") ?? 0);
       if (topic && !topics[topic]) topics[topic] = { id: topic, title: "Long chat", state: "idle", group: "g-shop", master: false, read: "0", created_ms: Date.now() - 3_600_000 };
+      // `forget=TOPIC`: that chat's waiting prompts are gone from memory; with `follow`, the router
+      // still knows their IDs, which the snapshot lists.
+      const forget = url.searchParams.get("forget");
+      const waits = (m: J) => m.topic === forget && m.from === "owner" && m.receipt === "waiting";
+      const gone = messages.filter(waits);
+      messages.splice(0, messages.length, ...messages.filter((m) => !waits(m)));
       for (const ws of sockets) ws.close();
       restartLog();
+      if (url.searchParams.has("follow")) followed.push(...gone.map(({ topic, id, receipt, cancellable }) => ({ topic, id, receipt, cancellable })));
       // `long=1`: the agent's replies are long Markdown, as a manager's reports are.
       const long = url.searchParams.get("long") === "1";
       for (let i = 0; i < count; i++) {
@@ -770,6 +800,8 @@ const served = Bun.serve<J>({
     }
     const crowded = crowdedRoute(url);
     if (crowded) return crowded;
+    const logged = logRoute(url);
+    if (logged) return logged;
     const uploaded = uploadsRoute(url);
     if (uploaded) return uploaded;
     const media = serveMedia(request, url);
@@ -827,7 +859,7 @@ const served = Bun.serve<J>({
     const fleetAnswer = fleetRequest(url, sockets);
     if (fleetAnswer) return fleetAnswer;
     if (url.pathname === "/v1" && (refused() || coordinatorDown(url))) return new Response("Unavailable", { status: 503 });
-    if (url.pathname === "/v1" && server.upgrade(request, { data: { authed: false, worker: workerOf(url) } })) return undefined;
+    if (url.pathname === "/v1" && server.upgrade(request, { data: { authed: false, worker: workerOf(url), host: request.headers.get("host") } })) return undefined;
     return new Response("Not found", { status: 404 });
   },
   websocket: {
@@ -892,7 +924,8 @@ const served = Bun.serve<J>({
         ws.close();
         return void handle(ws, frame);
       }
-      const key = `${frame.type}.${frame.action}`;
+      // `log.earlier`: a page of the log before the newest one.
+      const key = frame.type === "log" && frame.args?.before !== undefined && "log.earlier" in failures ? "log.earlier" : `${frame.type}.${frame.action}`;
       const respond = () =>
         key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key].message, ...(failures[key].reason && { reason: failures[key].reason }) })) : handle(ws, frame);
       const lag = delays[key] ?? delays[frame.type] ?? 0;

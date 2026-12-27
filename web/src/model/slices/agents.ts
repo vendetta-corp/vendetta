@@ -11,14 +11,16 @@ import { type Choice as LaunchPick, type LaunchProvider, type Login, choiceArgs,
 import { groupTitle } from "../../kit/sharing";
 import { selectable } from "../../kit/teams";
 import { parseColors, recolored } from "../../kit/colors";
-import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/projectFiles";
+import { type ProjectFile, changedRefusal, fileKey, parseProjectFiles } from "../../kit/projectFiles";
 import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
 import { restartOffersForce } from "../../kit/restart";
 import { type AgentToast, type ToastSubject, agentToast, idleWords } from "../../kit/agentToasts";
 import * as kit from "../../kit/rust";
 import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, uploads } from "../store";
+import { RUN_WAIT } from "../store/types";
 import type { VoiceNote } from "../recorder";
+import { during } from "../unfinished";
 import { uploads as uploaded } from "../upload";
 
 /** Seconds a manager's start may take: Vendetta answers once the manager has taken its brief. */
@@ -26,6 +28,9 @@ export const MANAGER_TIMEOUT = 210;
 
 /** A team change's answer when a manager was not told: why. */
 const unnotified = (value: Record<string, unknown>): string | undefined => (value.notified === false ? (str(value.notice_error) ?? "it did not take the message") : undefined);
+
+/** A new agent as the form gives it. */
+type NewAgentArgs = { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string; opens?: () => boolean };
 
 export class AgentsSlice {
   /** The toast after an `agents` action, in the kit's words (`agent_toasts`). */
@@ -46,15 +51,16 @@ export class AgentsSlice {
   }
 
   trustProject(this: AppStore, file: ProjectFile, trusted: boolean): Promise<RequestOutcome> {
-    return fileAction(this, file.folder, "trust_project", { folder: file.folder, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}'s vendetta.toml` : `No longer trusting ${file.project}'s vendetta.toml`);
+    return fileAction(this, fileKey(file), "trust_project", { folder: file.folder, at: file.worker, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}'s vendetta.toml` : `No longer trusting ${file.project}'s vendetta.toml`);
   }
 
   approveProjectItem(this: AppStore, file: ProjectFile, kind: string, id: string): Promise<RequestOutcome> {
-    return fileAction(this, `${file.folder} ${kind}:${id}`, "approve_project_item", { folder: file.folder, kind, id, hash: file.hash }, `Approved ${id}`);
+    return fileAction(this, `${fileKey(file)} ${kind}:${id}`, "approve_project_item", { folder: file.folder, at: file.worker, kind, id, hash: file.hash }, `Approved ${id}`);
   }
 
-  startDeclared(this: AppStore, folder: string, id: string, name = id): Promise<RequestOutcome> {
-    return fileAction(this, `${folder} agent:${id}`, "start_declared", { folder, id }, `Starting ${name}`);
+  /** Starts agent `id` of `file`, or of the file a chat's declaration names. */
+  startDeclared(this: AppStore, file: { folder: string; worker?: string }, id: string, name = id): Promise<RequestOutcome> {
+    return fileAction(this, `${fileKey(file)} agent:${id}`, "start_declared", { folder: file.folder, at: file.worker, id }, `Starting ${name}`);
   }
 
   // MARK: Agents
@@ -213,7 +219,11 @@ export class AgentsSlice {
    * chat, starts either in that manager's team. `opens`, asked as it is
    * answered, says whether its chat may still open.
    */
-  async createAgent(this: AppStore, args: { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string; opens?: () => boolean }): Promise<RequestOutcome> {
+  createAgent(this: AppStore, args: NewAgentArgs): Promise<RequestOutcome> {
+    return during("A new agent is still being started here. Wait a moment.", this.startAgent(args));
+  }
+
+  async startAgent(this: AppStore, args: NewAgentArgs): Promise<RequestOutcome> {
     const from = location.hash;
     // Neither a project nor a folder: a chat, in a new folder in Chats.
     const payload: Record<string, unknown> = {};
@@ -569,7 +579,7 @@ export class AgentsSlice {
     this.changed();
     // Vendetta answers once the agent has exited, or `{stopping: true}` when it runs on: its
     // topic's `stoppingMs` then shows it stopping, and Force stop after a while.
-    const outcome = await this.call("agents", "stop", { topic }, 60);
+    const outcome = await this.call("agents", "stop", { topic }, RUN_WAIT);
     const stopping = new Set(this.stopping);
     stopping.delete(topic);
     this.stopping = stopping;
@@ -584,7 +594,7 @@ export class AgentsSlice {
   async forceStopAgent(this: AppStore, topic: string): Promise<RequestOutcome> {
     this.forceStopping = new Set(this.forceStopping).add(topic);
     this.changed();
-    const outcome = await this.call("agents", "force_stop", { topic }, 30);
+    const outcome = await this.call("agents", "force_stop", { topic }, RUN_WAIT);
     const busy = new Set(this.forceStopping);
     busy.delete(topic);
     this.forceStopping = busy;
@@ -600,7 +610,7 @@ export class AgentsSlice {
   async restartAgent(this: AppStore, topic: string, force = false): Promise<RequestOutcome> {
     this.restarting = new Set(this.restarting).add(topic);
     this.changed();
-    const outcome = await this.call("agents", "restart", force ? { topic, force: true } : { topic }, 60);
+    const outcome = await this.call("agents", "restart", force ? { topic, force: true } : { topic }, RUN_WAIT);
     const restarting = new Set(this.restarting);
     restarting.delete(topic);
     this.restarting = restarting;
@@ -637,7 +647,7 @@ export class AgentsSlice {
     this.resuming = new Map(this.resuming).set(key, { key, topic: entry.topic, since: Date.now() });
     this.changed();
     setTimeout(() => this.settleStarting() && this.changed(), RESUME_WAIT);
-    const outcome = await this.call("agents", "resume", { id: entry.id }, 60);
+    const outcome = await this.call("agents", "resume", { id: entry.id }, RUN_WAIT);
     if (outcome.kind === "failed" && this.resuming.has(key)) {
       const resuming = new Map(this.resuming);
       resuming.delete(key);
@@ -674,24 +684,42 @@ export class AgentsSlice {
     this.deleting = new Set([...this.deleting, ...targets.map(keyOf)]);
     this.changed();
     const deleted: { title: string; continues?: string }[] = [];
-    let firstError: string | undefined;
+    const waiting: { title: string; computer?: string; kept: boolean }[] = [];
+    const stayed: { title: string; why: string; uncertain: boolean }[] = [];
     for (const target of targets) {
-      const outcome = await this.call("agents", "delete", target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }, 60);
+      const outcome = await this.call("agents", "delete", { ...(target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }), waits: true }, RUN_WAIT);
       const rest = new Set(this.deleting);
       rest.delete(keyOf(target));
       this.deleting = rest;
-      if (outcome.kind === "done") {
+      if (outcome.kind === "done" && obj(outcome.value).waits === true) {
+        // Its computer is off: the chat stays, and says so itself.
+        waiting.push({ title: target.title, computer: str(obj(outcome.value).computer), kept: !!target.topic && !!this.state.topics[target.topic]?.kept });
+      } else if (outcome.kind === "done") {
         // Why what it was doing goes on without it.
         deleted.push({ title: target.title, continues: str(obj(outcome.value).continues) });
         const key = str(obj(outcome.value).conversation_key) ?? target.conversationKey;
         // Its entry goes now; its app chat goes with the server's topic_deleted.
         this.history = this.history?.filter((e) => !(key && e.conversationKey === key) && !(target.topic && e.topic === target.topic));
-      } else firstError ??= agentToast("delete", outcome.kind, outcome.message)?.text ?? outcome.message;
+      } else stayed.push({ title: target.title, why: agentToast("delete", outcome.kind, outcome.message)?.text ?? outcome.message, uncertain: outcome.kind === "uncertain" });
       this.changed();
     }
-    const said = JSON.parse(kit.launchDeletionOutcome(JSON.stringify(deleted), targets.length, firstError)) as AgentToast;
+    const said = JSON.parse(kit.launchDeletionOutcome(JSON.stringify(deleted), JSON.stringify(waiting), JSON.stringify(stayed))) as AgentToast;
     this.showSaid(said);
     this.refreshHistory();
+  }
+
+  /** Takes back a chat's deletion that waits for its computer; or, once that computer refused it, puts its note away. Never resent. */
+  async takeBackDeletion(this: AppStore, topic: string): Promise<void> {
+    if (this.takingBack.has(topic)) return;
+    const refused = this.state.topics[topic]?.deletion?.state === "refused";
+    this.takingBack = new Set(this.takingBack).add(topic);
+    this.changed();
+    const outcome = await this.call("agents", "take_back_deletion", { topic }, 20);
+    const rest = new Set(this.takingBack);
+    rest.delete(topic);
+    this.takingBack = rest;
+    this.sayAgent("take_back_deletion", outcome, { name: displayName(this.state, topic), on: refused });
+    this.changed();
   }
 }
 

@@ -121,6 +121,10 @@ impl Serialize for Refusal {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Event {
     Received,
+    /// The agents could not be listed: it waits, and goes once they can be.
+    Waits,
+    /// A Stop came before it was sent: it is not sent.
+    TakenBack,
     Dispatching,
     Handled,
     Accepted,
@@ -154,7 +158,19 @@ enum Cause {
     Invalid,
     Changed,
     UnknownAgent,
-    Unclassified,
+    /// The router's connection to its worker had ended: each call fails at once until
+    /// the router connects again.
+    ConnectionClosed,
+    /// The worker took no new connection beside one a call holds up.
+    NoConnection,
+    /// The time for it was up before it was asked.
+    NoTime,
+    /// The worker answered that the place it asked was not reached or did not answer.
+    Unanswered,
+    /// The worker answered with an error that has no code here.
+    WorkerError,
+    /// The router could not use the answer, or refused by itself.
+    Router,
 }
 
 impl Cause {
@@ -200,13 +216,22 @@ impl Cause {
                 ("unknown_agent:", Self::UnknownAgent),
                 ("Unknown agent", Self::UnknownAgent),
                 ("Agent closed", Self::UnknownAgent),
+                ("Control connection is closed", Self::ConnectionClosed),
+                ("The worker takes no new connection", Self::NoConnection),
+                ("No time is left", Self::NoTime),
             ] {
                 if text.starts_with(prefix) {
                     return cause;
                 }
             }
         }
-        Self::Unclassified
+        if vendetta_protocol_rt::unanswered(error) {
+            Self::Unanswered
+        } else if error.is::<vendetta_protocol_rt::Answered>() {
+            Self::WorkerError
+        } else {
+            Self::Router
+        }
     }
 }
 
@@ -224,6 +249,7 @@ pub(crate) fn cause_of(error: &anyhow::Error) -> String {
 #[derive(Debug)]
 pub(crate) struct ControlFailure {
     cause: Cause,
+    unanswered: bool,
     location: &'static Location<'static>,
 }
 
@@ -232,8 +258,18 @@ impl ControlFailure {
     pub(crate) fn new(error: &anyhow::Error) -> Self {
         Self {
             cause: Cause::from_error(error),
+            unanswered: vendetta_protocol_rt::unanswered(error),
             location: Location::caller(),
         }
+    }
+}
+
+/// Whether a read of the router's failed for want of an answer
+/// (`vendetta_protocol_rt::unanswered`).
+pub(crate) fn unanswered(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<ControlFailure>() {
+        Some(failure) => failure.unanswered,
+        None => vendetta_protocol_rt::unanswered(error),
     }
 }
 
@@ -243,7 +279,7 @@ impl ControlFailure {
         let cause = serde_json::to_value(self.cause)
             .ok()
             .and_then(|value| value.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "unclassified".into());
+            .unwrap_or_else(|| "router".into());
         let file = self.location.file().rsplit('/').next().unwrap_or_default();
         format!("{cause} at {file}:{}", self.location.line())
     }
@@ -251,7 +287,7 @@ impl ControlFailure {
 
 impl fmt::Display for ControlFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("Agent control operation failed; inspect the provider terminal")
+        formatter.write_str("Vendetta could not reach the agent this moment")
     }
 }
 
@@ -410,7 +446,7 @@ mod tests {
             worker("unknown_agent: Unknown agent PRIVATE_KEY"),
             "unknown_agent"
         );
-        assert_eq!(worker("PRIVATE words of no code"), "unclassified");
+        assert_eq!(worker("PRIVATE words of no code"), "router");
     }
 
     #[test]
@@ -535,8 +571,27 @@ mod tests {
         ));
         assert!(matches!(
             Cause::from_error(&anyhow::anyhow!("Something else")),
-            Cause::Unclassified
+            Cause::Router
         ));
+        let answered = |text: &str| anyhow::Error::new(vendetta_protocol_rt::Answered(text.into()));
+        for (error, cause) in [
+            (
+                anyhow::anyhow!("Control connection is closed"),
+                "connection_closed",
+            ),
+            (
+                anyhow::anyhow!("The worker takes no new connection: PRIVATE"),
+                "no_connection",
+            ),
+            (
+                anyhow::anyhow!("No time is left to ask for list_agents"),
+                "no_time",
+            ),
+            (answered("coordinator_busy: PRIVATE"), "unanswered"),
+            (answered("PRIVATE words"), "worker_error"),
+        ] {
+            assert_eq!(cause_of(&error), cause);
+        }
     }
 
     #[test]

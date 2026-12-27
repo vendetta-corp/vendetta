@@ -170,6 +170,25 @@ pub fn zombie(pid: u32) -> bool {
     with_stat(pid, ended).unwrap_or(false)
 }
 
+/// Stopped by a signal, as Ctrl+Z does, until it is continued.
+pub fn suspended(pid: u32) -> bool {
+    with_stat(pid, |fields| fields.first() == Some(&"T")).unwrap_or(false)
+}
+
+/// Whether every thread of it is stopped or ended.
+pub fn halted(pid: u32) -> bool {
+    let Ok(threads) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return true;
+    };
+    threads.flatten().all(|thread| {
+        let stat = thread.path().join("stat");
+        let state = stat.to_str().and_then(read_small);
+        // A name may hold a bracket.
+        let state = state.as_deref().and_then(|stat| stat.rsplit_once(") "));
+        state.is_none_or(|(_, rest)| rest.starts_with(['T', 't', 'Z', 'X', 'x']))
+    })
+}
+
 /// `stat`'s state says it ended: a zombie, or dead.
 fn ended(fields: &[&str]) -> bool {
     matches!(fields.first().copied(), Some("Z" | "X" | "x"))

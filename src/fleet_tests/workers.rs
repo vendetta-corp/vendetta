@@ -94,6 +94,72 @@ fn a_worker_lists_the_fleets_workers_with_their_icons_while_its_link_is_down_too
 }
 
 #[test]
+fn a_worker_asks_again_for_a_list_of_workers_it_could_not_take() {
+    timers(&[("COORDINATOR_POLL", "200"), ("WORKERS_AGAIN", "1000")]);
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let icon = |worker: &Worker| -> Value {
+        let listed = workers(worker);
+        let b = listed.into_iter().find(|(name, ..)| name == "b");
+        b.map_or(Value::Null, |(.., icon)| icon)
+    };
+    wait(
+        || format!("a lists both: {:?}", workers(&a)),
+        || (workers(&a).len() == 2).then_some(()),
+    );
+    // A folder where A keeps the list: the next one cannot be kept.
+    let kept = a.state().join("coordinator/workers.json");
+    std::fs::remove_file(&kept).unwrap();
+    std::fs::create_dir_all(kept.join("in the way")).unwrap();
+    b.owner("worker_set_icon", json!({"id": b_id, "icon": "🦀"}));
+    wait(
+        || "A's ask failed and waits to go again".into(),
+        || {
+            a.0.run(crate::worker::coordinator::workers_asked_again)
+                .then_some(())
+        },
+    );
+    // Nothing changes on the coordinator from here on.
+    std::fs::remove_dir_all(&kept).unwrap();
+    wait(
+        || format!("a asks again: {:?}", workers(&a)),
+        || (icon(&a) == json!("🦀")).then_some(()),
+    );
+}
+
+/// A worker that never heard its coordinator's app address refuses that app's
+/// page: it asks until it has it, not once per link.
+#[test]
+fn a_worker_asks_again_for_the_coordinators_app_address() {
+    timers(&[("COORDINATOR_POLL", "200"), ("WORKERS_AGAIN", "1000")]);
+    let coordinator = Coordinator::start(
+        "[plugins.app]\ncommand = [\"cat\"]\npublic_url = \"wss://fleet-app.example/v1\"\n",
+    );
+    let a = Worker::start("a", "");
+    // A folder where A keeps the address: its first answer is lost.
+    let kept = a.state().join("coordinator/app.json");
+    std::fs::create_dir_all(kept.join("in the way")).unwrap();
+    a.join(&coordinator, "a");
+    wait(
+        || "A's ask failed and waits to go again".into(),
+        || {
+            a.0.run(crate::worker::coordinator::app_asked_again)
+                .then_some(())
+        },
+    );
+    std::fs::remove_dir_all(&kept).unwrap();
+    wait(
+        || "A has the address, still on its first link".into(),
+        || {
+            let told: Value = serde_json::from_slice(&std::fs::read(&kept).ok()?).ok()?;
+            (told["app_url"] == "wss://fleet-app.example/v1").then_some(())
+        },
+    );
+}
+
+#[test]
 fn requests_that_are_no_workers_link_keep_no_worker_from_joining() {
     timers(&[("COORDINATOR_POLL", "200")]);
     let coordinator = Coordinator::start("");

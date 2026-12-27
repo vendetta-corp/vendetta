@@ -5,7 +5,8 @@ use super::router::{Message, SandboxBudget, held_by, muted_there, process_gone, 
 use super::{HOLD, REPEAT, SHOWN_WAIT};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap, HashSet},
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -13,24 +14,55 @@ use vendetta_agents::agents::history::Activity;
 /// The state transitions give an agent running only for the background work its
 /// ended turn left.
 const BACKGROUND: &str = "background";
-/// How far apart a hook and a listing may date one failure.
+/// How far apart a hook and a listing may date one event.
 const SAME_FAILURE: Duration = Duration::from_secs(2);
 
-/// The processes whose turn the last listing saw running, kept so a worker that
-/// restarts, as a deploy does, tells of a turn that ended while it was down.
+/// What a worker that restarts, as a deploy does, goes on from ([`Kept`]).
 pub(super) const RUNNING_FILE: &str = "running.json";
 /// How often the kept list is rewritten while unchanged, proving it current.
 pub(super) const RUNNING_REFRESH: Duration = Duration::from_secs(60);
 /// How old a kept list a starting worker still takes.
 pub(super) const RUNNING_FRESH_MS: i64 = 5 * 60_000;
-/// The most running processes kept, within the state file's bound.
-const RUNNING_KEPT: usize = 32;
+/// The most processes kept in each list, and the file's bound.
+const RUNNING_KEPT: usize = 128;
+const RUNNING_BYTES: u64 = 256 * 1024;
 
-#[derive(Default, Serialize, Deserialize)]
-pub(super) struct Running {
+/// The turns running, and those whose end is still to be told, so that a
+/// restart loses none and repeats none.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Kept {
     pub(super) saved_ms: i64,
+    /// The processes whose turn the last listing saw running.
     pub(super) processes: Vec<String>,
+    /// Those whose last event waits to be told, here or in the managers' relay.
+    pub(super) untold: Vec<String>,
+    /// Those running only for background work their ended turn left.
+    pub(super) waiting: Vec<String>,
+    /// The turn end each process last told of.
+    pub(super) told: BTreeMap<String, End>,
+    /// When the last event the owner was alerted of happened, by chat, within
+    /// the repeat window.
+    pub(super) alerted: BTreeMap<String, i64>,
+    /// What the managers' relay still held.
+    pub(super) owed: BTreeMap<String, vendetta_agents::agents::relay::Owed>,
+    /// The last turn the managers of each waiting member heard of.
+    pub(super) relayed: BTreeMap<String, u64>,
 }
+
+impl Kept {
+    pub(super) fn load(dir: &Path) -> Option<Self> {
+        vendetta_protocol_rt::load_json(&dir.join(RUNNING_FILE), RUNNING_BYTES).ok()
+    }
+
+    pub(super) fn save(&self, dir: &Path) -> anyhow::Result<()> {
+        vendetta_protocol_rt::write_private(&dir.join(RUNNING_FILE), &serde_json::to_vec(self)?)
+    }
+}
+
+/// A turn's end: when, by its record, which keeps that time while the work it
+/// left comes and goes, and whether it completed or failed.
+pub(super) type End = (i64, Activity);
 
 /// The previous state of an agent no listing showed yet.
 static UNSEEN: (String, bool) = (String::new(), false);
@@ -67,6 +99,18 @@ pub(super) struct Transitions {
     /// Quiet turns' ends an event told, as `recent` keeps alerts: they hold
     /// back only a listing's showing of that same end.
     pub(super) quiet_ended: HashMap<String, (Instant, i64)>,
+    /// The turn end last told of each process: a server that stops listening
+    /// for a while and serves again ends no turn anew.
+    pub(super) told: HashMap<String, End>,
+    /// The processes whose told end the clock, set back since, puts ahead of
+    /// now: what ends before it may be news.
+    ahead: HashSet<String>,
+    /// What the last worker alerted of, as [`Kept::alerted`]: an event told by
+    /// its hook alone is not told again by the listing.
+    alerted: HashMap<String, i64>,
+    /// The conversation and turn end of each process last seen running only
+    /// for background work.
+    waiting: HashMap<String, (String, i64)>,
 }
 
 #[derive(Clone)]
@@ -102,10 +146,10 @@ pub(super) struct Awaiting {
     pub(super) held: Vec<Held>,
     /// What sandboxes' agents may still alert the owner of.
     pub(super) budget: SandboxBudget,
-    /// Quiet turns whose end an event told, by chat and when it happened,
+    /// Quiet turns whose end an event told, by process, chat, and when it happened,
     /// for [`Transitions`] to take: a listing showing the same end later is
     /// no alert either, whatever its own quiet mark says by then.
-    pub(super) quiet_ended: Vec<(String, i64)>,
+    pub(super) quiet_ended: Vec<(String, String, i64)>,
 }
 
 pub(super) struct Held {
@@ -161,21 +205,27 @@ impl Awaiting {
 }
 
 impl Transitions {
-    /// A starting worker's: the turns its predecessor saw running, when it kept
-    /// them recently, are its first listing's previous state; otherwise that
-    /// listing is a baseline.
-    pub(super) fn resumed(kept: Option<Running>, now_ms: i64) -> Self {
+    /// A starting worker's: the turns its predecessor saw running or never told
+    /// the end of, when it kept them recently, are its first listing's previous
+    /// state; otherwise that listing is a baseline.
+    pub(super) fn resumed(kept: Option<Kept>, now_ms: i64) -> Self {
+        let told = kept.as_ref().map(|kept| kept.told.clone());
+        let alerted = kept.as_ref().map(|kept| kept.alerted.clone());
         let states = kept
             .filter(|kept| (0..RUNNING_FRESH_MS).contains(&now_ms.saturating_sub(kept.saved_ms)))
             .map(|kept| {
-                kept.processes
-                    .into_iter()
+                let running = kept.processes.into_iter().chain(kept.untold);
+                let waiting = kept.waiting.into_iter();
+                running
                     .map(|process| (process, ("running".to_owned(), false)))
+                    .chain(waiting.map(|process| (process, (BACKGROUND.to_owned(), false))))
                     .collect()
             });
         Self {
             baseline_ms: if states.is_some() { now_ms } else { 0 },
             states,
+            told: told.into_iter().flatten().collect(),
+            alerted: alerted.into_iter().flatten().collect(),
             ..Self::default()
         }
     }
@@ -194,11 +244,99 @@ impl Transitions {
         running
     }
 
+    /// What the next worker goes on from. `relaying` are the processes whose
+    /// event the managers' relay still holds: not told yet.
+    pub(super) fn kept(&self, relaying: &HashSet<String>, saved_ms: i64) -> Kept {
+        let mut untold: Vec<String> = relaying
+            .iter()
+            .chain(self.pending.iter().map(|(_, observed)| &observed.process))
+            .cloned()
+            .collect();
+        untold.sort();
+        untold.dedup();
+        untold.truncate(RUNNING_KEPT);
+        let mut told: Vec<(&String, &End)> = self
+            .told
+            .iter()
+            .filter(|(process, _)| !relaying.contains(*process))
+            .collect();
+        told.sort_by_key(|(process, (at_ms, _))| (std::cmp::Reverse(*at_ms), *process));
+        told.truncate(RUNNING_KEPT);
+        let ended = self
+            .states
+            .iter()
+            .flatten()
+            .filter(|(process, (state, _))| {
+                state == BACKGROUND && untold.binary_search(process).is_err()
+            });
+        let mut waiting = Vec::new();
+        let mut relayed = BTreeMap::new();
+        for (process, _) in ended {
+            let end = self.waiting.get(process);
+            if end.is_some_and(|(_, at_ms)| self.already_told(process, *at_ms, Activity::Completed))
+            {
+                continue;
+            }
+            waiting.push(process.clone());
+            if let Some((member, _)) = end
+                && let Some(turn) = vendetta_agents::agents::relay::last_told(member)
+            {
+                relayed.insert(member.clone(), turn);
+            }
+        }
+        waiting.sort();
+        waiting.truncate(RUNNING_KEPT);
+        // One its managers wait for is told again, to them.
+        let relayed_chats: HashSet<String> = relaying
+            .iter()
+            .filter_map(|process| self.listed.get(process))
+            .map(|listed| held_by(&listed.key))
+            .collect();
+        let alerted = self.recent.iter();
+        let alerted = alerted
+            .filter(|(chat, (_, at_ms))| *at_ms > 0 && !relayed_chats.contains(*chat))
+            .map(|(chat, (_, at_ms))| (chat.clone(), *at_ms));
+        Kept {
+            saved_ms,
+            alerted: alerted.take(RUNNING_KEPT).collect(),
+            owed: BTreeMap::new(),
+            processes: self.running(),
+            told: told
+                .into_iter()
+                .map(|(process, end)| (process.clone(), *end))
+                .collect(),
+            untold,
+            waiting,
+            relayed,
+        }
+    }
+
+    /// Keeps that the turn `process` ended at `at_ms` was told.
+    pub(super) fn ended(&mut self, process: &str, activity: Activity, at_ms: i64) {
+        if at_ms > 0 && matches!(activity, Activity::Completed | Activity::Error) {
+            self.told.insert(process.to_owned(), (at_ms, activity));
+            self.ahead.remove(process);
+        }
+    }
+
+    /// Whether that end was told, or one after it: the work a turn left ends
+    /// as it wakes the next, whose own end may be told first.
+    fn already_told(&self, process: &str, at_ms: i64, activity: Activity) -> bool {
+        self.told.get(process).is_some_and(|(told_ms, told)| {
+            (at_ms, activity) == (*told_ms, *told)
+                || activity == Activity::Completed
+                    && (1..*told_ms).contains(&at_ms)
+                    && !self.ahead.contains(process)
+        })
+    }
+
     pub(super) fn observe(&mut self, listing: &[serde_json::Value], now: Instant) {
         let baseline = self.states.is_none();
         let mut states = HashMap::new();
         let mut listed = HashMap::new();
         let now_ms = chrono::Utc::now().timestamp_millis();
+        let ahead = self.told.iter().filter(|(_, (at_ms, _))| *at_ms > now_ms);
+        self.ahead.extend(ahead.map(|(process, _)| process.clone()));
         for agent in listing {
             let (Some(process), Some(provider), Some(key)) = (
                 agent["process_key"].as_str(),
@@ -226,6 +364,11 @@ impl Transitions {
                 "running" if jobs.is_some() => BACKGROUND.to_owned(),
                 state => state.to_owned(),
             };
+            if state == BACKGROUND {
+                let ended = agent["updated_ms"].as_i64().unwrap_or(0);
+                self.waiting
+                    .insert(process.to_owned(), (key.to_owned(), ended));
+            }
             let question = agent["question_pending"].as_bool().unwrap_or(false);
             // An agent first listed after the baseline, as one that started
             // and asked before a listing showed it, changed from nothing.
@@ -413,6 +556,9 @@ impl Transitions {
         };
         self.failed.retain(|process, _| live(process));
         self.opened.retain(|process, _| live(process));
+        self.told.retain(|process, _| live(process));
+        self.ahead.retain(|process| live(process));
+        self.waiting.retain(|process, _| live(process));
     }
 
     /// The agents that exited since the last call.
@@ -426,7 +572,8 @@ impl Transitions {
         }
     }
 
-    /// An event told a quiet turn's end, at `at_ms`.
+    /// An event told a quiet turn's end, at `at_ms`: it alerts nobody, now or
+    /// when work it left goes and comes.
     pub(super) fn quiet_ended(&mut self, chat: String, now: Instant, at_ms: i64) {
         self.quiet_ended.insert(chat, (now, at_ms));
     }
@@ -443,8 +590,20 @@ impl Transitions {
         self.pending = held;
         let mut alerts = Vec::new();
         for (_, observed) in due {
+            let (at_ms, activity) = (observed.updated_ms, observed.activity);
+            // Told already: a server it left stopped listening for a while.
+            if observed.background == 0 && self.already_told(&observed.process, at_ms, activity) {
+                continue;
+            }
             // A quiet turn's end is no alert, nor does it hold back the next.
             let chat = held_by(&observed.key);
+            // The last worker told it, by its hook's time.
+            let same = SAME_FAILURE.as_millis() as u64;
+            let heard = self.alerted.get(&chat);
+            if observed.background == 0 && heard.is_some_and(|told| told.abs_diff(at_ms) < same) {
+                self.ended(&observed.process, activity, at_ms);
+                continue;
+            }
             if observed.activity == Activity::Completed
                 && (observed.quiet
                     || self.quiet_ended.get(&chat).is_some_and(|(_, at_ms)| {
@@ -453,6 +612,9 @@ impl Transitions {
                             || observed.updated_ms.abs_diff(*at_ms) < repeat.as_millis() as u64
                     }))
             {
+                if observed.background == 0 {
+                    self.ended(&observed.process, activity, at_ms);
+                }
                 continue;
             }
             // A turn that resumed or ended within the hold was a flicker, not an alert.
@@ -475,10 +637,16 @@ impl Transitions {
                     || observed.updated_ms == 0
                     || observed.updated_ms.abs_diff(*at_ms) < window.as_millis() as u64
             });
-            if repeated || current.is_none_or(|(state, _)| state == "running") {
+            if current.is_none_or(|(state, _)| state == "running") {
                 continue;
             }
             // Its managers' early word holds back nobody's alert once the work ends.
+            if observed.background == 0 {
+                self.ended(&observed.process, activity, at_ms);
+            }
+            if repeated {
+                continue;
+            }
             if observed.background == 0 {
                 self.recent.insert(chat, (now, observed.updated_ms));
             }

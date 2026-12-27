@@ -102,6 +102,11 @@ impl Shared {
         })
     }
     fn give(&self, choice: DialogChoice) -> (Given, Codex) {
+        self.give_within(Duration::from_millis(200), choice)
+    }
+    /// The answer has `closes_within` to show as taken: long where it is, as
+    /// a wait between two looks can take several times what it asks for.
+    fn give_within(&self, closes_within: Duration, choice: DialogChoice) -> (Given, Codex) {
         let Holds::View(open) = self.shown("") else {
             panic!("nothing asks");
         };
@@ -110,7 +115,7 @@ impl Shared {
             read: &|text| Ok(Some(self.shown(text))),
             input: self,
             ended: &|| false,
-            closes_within: Duration::from_millis(200),
+            closes_within,
             until: Instant::now() + Duration::from_secs(10),
         };
         let given = answering.give(&open, &choice).unwrap();
@@ -203,7 +208,8 @@ fn the_same_asked_again_is_an_answer_taken() {
     assert_eq!((given, codex.picked), (Given::Taken, vec![2]));
     let field = Shared::field("", |_| true);
     field.0.lock().unwrap().again = true;
-    let (given, codex) = field.give(DialogChoice::Text("7".into()));
+    let words = DialogChoice::Text("7".into());
+    let (given, codex) = field.give_within(Duration::from_secs(10), words);
     assert_eq!((given, codex.said), (Given::Taken, vec!["7".to_owned()]));
 }
 

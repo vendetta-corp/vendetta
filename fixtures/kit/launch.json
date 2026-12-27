@@ -200,6 +200,292 @@
     "starts": false,
     "note": "Can't start here: Its remote does not answer from there"
    }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "acme",
+    "clonable": true
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "title": "New Acme run",
+    "name": "New Acme run",
+    "host": null,
+    "sandbox_name": null,
+    "detail": "",
+    "note": "Starts a new Acme run first",
+    "status": "Starts one for this agent",
+    "starts": true,
+    "sandbox": false,
+    "run": "acme",
+    "can_be_default": false
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "desk/acme",
+    "clonable": true,
+    "on": "desk"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "name": "New Acme run",
+    "host": null,
+    "detail": "",
+    "run": "acme",
+    "can_be_default": false
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "acme",
+    "clonable": false,
+    "reason": "me/shop has no workflow on its default branch"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "note": "Can't start here: me/shop has no workflow on its default branch",
+    "status": "me/shop has no workflow on its default branch",
+    "starts": false,
+    "can_be_default": false
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "acme",
+    "clonable": false
+   },
+   "project": "vendetta",
+   "view": {
+    "name": "New acme run",
+    "status": "None can be made now",
+    "starts": false,
+    "can_be_default": false
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "desk/acme",
+    "clonable": false,
+    "on": "desk",
+    "refused": "worker_unreachable"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "note": "desk is unreachable",
+    "starts": false,
+    "can_be_default": false
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "desk/acme",
+    "clonable": true,
+    "on": "desk"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "beside": [
+    {
+     "os": "",
+     "tags": [],
+     "kind": "run",
+     "place": "desk/acme",
+     "clonable": true,
+     "on": "desk"
+    },
+    {
+     "os": "",
+     "tags": [],
+     "kind": "run",
+     "place": "vm/acme",
+     "clonable": false,
+     "on": "vm"
+    }
+   ],
+   "view": {
+    "name": "New Acme run",
+    "detail": "From desk",
+    "status": "Starts one for this agent"
+   }
+  },
+  {
+   "place": {
+    "os": "",
+    "tags": [],
+    "kind": "run",
+    "place": "desk/acme",
+    "clonable": true,
+    "on": "desk"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "beside": [
+    {
+     "os": "",
+     "tags": [],
+     "kind": "run",
+     "place": "desk/acme",
+     "clonable": true,
+     "on": "desk"
+    },
+    {
+     "os": "",
+     "tags": [],
+     "kind": "run",
+     "place": "vm/other",
+     "clonable": false,
+     "on": "vm"
+    }
+   ],
+   "view": {
+    "detail": ""
+   }
+  },
+  {
+   "place": {
+    "os": "linux",
+    "tags": [],
+    "kind": "host",
+    "place": "acme-login",
+    "clonable": false,
+    "refused": "place_unknown"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "name": "acme-login",
+    "host": "acme-login",
+    "note": "acme-login is no longer listed",
+    "status": "No longer listed",
+    "starts": false,
+    "run": "acme"
+   }
+  },
+  {
+   "place": {
+    "place": "acme-login",
+    "kind": "host",
+    "os": "linux",
+    "tags": [],
+    "clonable": false,
+    "checkout": "/home/runner/work/vendetta"
+   },
+   "project": "vendetta",
+   "runs": [
+    {
+     "kind": "acme",
+     "name": "Acme run"
+    }
+   ],
+   "view": {
+    "name": "acme-login",
+    "host": "acme-login",
+    "run": null,
+    "glyph": "desktop",
+    "starts": true
+   }
+  }
+ ],
+ "run_names": [
+  {
+   "place": "acme",
+   "typed": "",
+   "becomes": "acme",
+   "problem": null
+  },
+  {
+   "place": "acme",
+   "typed": "  ",
+   "becomes": "acme",
+   "problem": null
+  },
+  {
+   "place": "acme",
+   "typed": " login ",
+   "becomes": "acme-login",
+   "problem": null
+  },
+  {
+   "place": "desk/acme",
+   "typed": "login-2",
+   "becomes": "desk/acme-login-2",
+   "problem": null
+  },
+  {
+   "place": "acme",
+   "typed": "Fix login",
+   "becomes": null,
+   "problem": "A run's name has only a-z, 0-9 and -."
+  },
+  {
+   "place": "acme",
+   "typed": "вход",
+   "becomes": null,
+   "problem": "A run's name has only a-z, 0-9 and -."
+  },
+  {
+   "place": "acme",
+   "typed": "login-",
+   "becomes": null,
+   "problem": "A run's name cannot end with -."
   }
  ],
  "args": [
@@ -960,8 +1246,7 @@
      "title": "Release"
     }
    ],
-   "total": 1,
-   "error": null,
+   "stayed": [],
    "toast": [
     "Deleted Release",
     "done"
@@ -976,8 +1261,7 @@
      "title": "b"
     }
    ],
-   "total": 2,
-   "error": null,
+   "stayed": [],
    "toast": [
     "Deleted 2 chats",
     "done"
@@ -985,8 +1269,12 @@
   },
   {
    "deleted": [],
-   "total": 1,
-   "error": "Not yours",
+   "stayed": [
+    {
+     "title": "x1",
+     "why": "Not yours"
+    }
+   ],
    "toast": [
     "Not yours",
     "error"
@@ -994,12 +1282,25 @@
   },
   {
    "deleted": [],
-   "total": 3,
-   "error": "Not yours",
+   "stayed": [
+    {
+     "title": "x1",
+     "why": "Not yours"
+    },
+    {
+     "title": "x2",
+     "why": "Not yours"
+    },
+    {
+     "title": "x3",
+     "why": "Not yours"
+    }
+   ],
    "toast": [
-    "Not yours",
+    "x1, x2 and x3 were not deleted: Not yours.",
     "error"
-   ]
+   ],
+   "stays": true
   },
   {
    "deleted": [
@@ -1007,12 +1308,21 @@
      "title": "a"
     }
    ],
-   "total": 3,
-   "error": "Not yours",
+   "stayed": [
+    {
+     "title": "b",
+     "why": "Not yours"
+    },
+    {
+     "title": "c",
+     "why": "It is kept; stop keeping it first. Nothing was deleted."
+    }
+   ],
    "toast": [
-    "Deleted 1 of 3; Not yours",
+    "Deleted 1 of 3. b was not deleted: Not yours. c was not deleted: It is kept; stop keeping it first.",
     "error"
-   ]
+   ],
+   "stays": true
   },
   {
    "deleted": [
@@ -1021,8 +1331,7 @@
      "continues": "Its turn may go on."
     }
    ],
-   "total": 1,
-   "error": null,
+   "stayed": [],
    "toast": [
     "Deleted Release. Its turn may go on.",
     "warning"
@@ -1043,8 +1352,7 @@
      "continues": "Another terminal has it open."
     }
    ],
-   "total": 3,
-   "error": null,
+   "stayed": [],
    "toast": [
     "Deleted 3 chats. b: Its turn may go on. c: Another terminal has it open.",
     "warning"
@@ -1058,13 +1366,56 @@
      "continues": "Its turn may go on."
     }
    ],
-   "total": 2,
-   "error": "It is kept; stop keeping it first. Nothing was deleted.",
+   "stayed": [
+    {
+     "title": "b",
+     "why": "It is kept; stop keeping it first. Nothing was deleted."
+    }
+   ],
    "toast": [
-    "Deleted 1 of 2; It is kept; stop keeping it first. Nothing was deleted. a: Its turn may go on.",
+    "Deleted 1 of 2. b was not deleted: It is kept; stop keeping it first. a: Its turn may go on.",
     "error"
    ],
    "stays": true
-  }
+  },
+  {
+   "deleted": [
+    {
+     "title": "a"
+    }
+   ],
+   "stayed": [
+    {
+     "title": "b",
+     "why": "Not yours"
+    },
+    {
+     "title": "c",
+     "why": "Not yours"
+    },
+    {
+     "title": "d",
+     "why": "Not yours"
+    },
+    {
+     "title": "e",
+     "why": "Not yours"
+    },
+    {
+     "title": "f",
+     "why": "Late. It may have been deleted; check before trying again.",
+     "uncertain": true
+    }
+   ],
+   "toast": [
+    "Deleted 1 of 6. b, c and 2 more were not deleted: Not yours. f: Late. It may have been deleted; check before trying again.",
+    "error"
+   ],
+   "stays": true
+  },
+  {"deleted": [], "waiting": [{"title": "Release", "computer": "mini"}], "stayed": [], "toast": ["Release will be deleted when mini is back", "done"], "stays": true},
+  {"deleted": [], "waiting": [{"title": "Release", "computer": "mini", "kept": true}], "stayed": [], "toast": ["Release will be deleted when mini is back, unless it is still kept", "done"], "stays": true},
+  {"deleted": [], "waiting": [{"title": "a"}, {"title": "b"}], "stayed": [], "toast": ["a and b will be deleted when their computer is back", "done"], "stays": true},
+  {"deleted": [{"title": "a"}], "waiting": [{"title": "b", "computer": "mini"}, {"title": "c", "computer": "mini"}, {"title": "d", "computer": "attic"}], "stayed": [{"title": "e", "why": "Not yours"}], "toast": ["Deleted 1 of 5. b and c will be deleted when mini is back. d will be deleted when attic is back. e was not deleted: Not yours.", "error"], "stays": true}
  ]
 }

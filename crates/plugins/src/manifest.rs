@@ -54,6 +54,8 @@ pub struct Manifest {
     /// With `default_on`: not on a worker that joined a coordinator, which keeps its
     /// own table's word (the coordinator runs it once for all).
     pub standalone: bool,
+    /// With `default_on`: only on a worker that joined a coordinator.
+    pub joined_only: bool,
     /// The `vendetta` commands a plugin Vendetta ships registers; any other's
     /// come from its table.
     pub commands: &'static [crate::commands::Shipped],
@@ -89,6 +91,7 @@ const NONE: Manifest = Manifest {
     harness: false,
     default_on: false,
     standalone: false,
+    joined_only: false,
     commands: &[],
     lease: None,
     on_demand: false,
@@ -174,6 +177,9 @@ pub(crate) const SHIPPED: [(&str, Manifest); 38] = [
         Manifest {
             proxies: true,
             drain_on_stop: true,
+            // The reserve for the coordinator's login.
+            default_on: true,
+            joined_only: true,
             commands: &[(
                 "claude-proxy",
                 "The Claude proxy: the admin's Claude login for sandboxes and instances (status)",

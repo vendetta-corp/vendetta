@@ -1,8 +1,9 @@
 //! Talking to an agent: its messages, progress, questions, approvals, prompts, and interrupts.
 
 mod files;
+pub(in crate::control) mod inbox;
 mod interaction;
-mod prompts;
+pub(in crate::control::methods) mod prompts;
 
 use super::*;
 use vendetta_protocol::rpc::conversation::{
@@ -22,6 +23,9 @@ pub(super) const METHODS: &[Method] = &[
     ("read_agent_file_image", files::read_agent_file),
     ("read_agent_file", files::read_agent_file_piece),
     ("read_agent_page", files::read_agent_file),
+    ("read_page", files::read_page),
+    ("page_state", files::page_state),
+    ("save_page_state", files::save_page_state),
     ("read_agent_progress", read_agent_progress),
     ("read_agent_tool", read_agent_tool),
     ("read_agent_todos", read_agent_todos),
@@ -38,6 +42,7 @@ pub(super) const METHODS: &[Method] = &[
     ("interrupt_agent", prompts::interrupt_agent),
     ("record_prompt", prompts::record_prompt),
     ("cancel_prompt", prompts::cancel_prompt),
+    ("edit_prompt", inbox::edit_prompt),
     ("notify_reply", prompts::notify_reply),
     ("acknowledge_members", prompts::acknowledge_members),
     ("caller_identity", prompts::caller_identity),
@@ -66,6 +71,7 @@ fn read_agent_history(control: &mut Control, _name: &str, arguments: Value) -> R
             hidden: args.hidden,
         },
         control.process_started_ms(&args.id),
+        args.before_ms,
     )?;
     control.read_by_manager(
         &conversation,
@@ -133,6 +139,9 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             .iter()
             .map(|message| vendetta_protocol::reference::reply_anchor(&message.text)),
     );
+    if !result.messages.is_empty() {
+        vendetta_agents::agents::message_log::said(&provider, &session_id);
+    }
     let mut messages: Vec<AgentMessage> = result
         .messages
         .iter()
@@ -145,6 +154,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             final_reference: message.final_reference.clone(),
             images_error: None,
             error: message.error,
+            record: message.record.clone(),
         })
         .collect();
     let local_root = result.local_root.clone();
@@ -226,6 +236,9 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
     if let Some(path) = result.path {
         control.transcript_paths.insert(args.id.clone(), path);
     }
+    if result.supported && args.cursor.as_ref() != Some(&result.cursor) {
+        vendetta_agents::agents::message_log::said(&provider, &session_id);
+    }
     let mut tools = result.tools;
     // Codex's sub-agents are in its own records, which its harness reads.
     let mut subagents = result.subagents;
@@ -255,6 +268,7 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
         tools,
         subagents,
         edits: result.edits,
+        pieces: result.pieces,
         turn_id: result.turn_id,
         schedule_run: result.schedule_run,
         reset: result.reset,

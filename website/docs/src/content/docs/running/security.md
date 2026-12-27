@@ -53,7 +53,7 @@ With a new install's config, Vendetta itself connects to nothing. Each row below
 
 Also true:
 
-- The web client and the iPhone app connect only to the address you publish.
+- The iPhone app and the web client connect only to the hosts you pair them with, and a host refuses any web page but the web client's.
 - Your providers talk to their own services as they always do, with their own logins. Two things differ: Claude's Mod names a new session started by a Vendetta prompt with a short title from Claude's small model, and Claude inside a sandbox sends no credential and reaches Anthropic only through the proxy.
 - A sandbox's network reaches the internet.
 - Telegram and Discord chats are not end-to-end encrypted.
@@ -133,6 +133,7 @@ Agents and plugins reach your password manager only through the worker, and only
 | Kept | Holds | Never holds |
 | --- | --- | --- |
 | History journals, seven days | States and metadata | Prompts, messages, tool arguments |
+| The message log, `log/` | Claude conversations, also in your sandboxes: messages, replies, thinking, tool calls with what they were given, and pictures, readable by your user alone, until you or auto-delete delete the conversation. With a coordinator, a copy there too, with Claude's session files whole | What tools gave back; the session files on the coordinator hold that |
 | Status records | Each live agent's state | Prompts, answers, tool arguments |
 | Messaging checkpoints | IDs, cursors, receipts | Credentials, prompts, replies |
 | The worker's log | Each message's handling by ID and category | Content |
@@ -142,7 +143,7 @@ Agents and plugins reach your password manager only through the worker, and only
 | Changes | Revisions and where each comment was | A comment's text, which stays in the agent's chat |
 | Kept dictations | Recordings not yet delivered, for a week at most | |
 
-The apps read conversations from the providers' transcripts, and each paired device keeps its own copy. The speech plugin keeps neither audio nor transcripts; nor do voice calls. Conversations themselves are the providers' files, in the providers' folders.
+The apps read conversations from the providers' transcripts, and each paired device keeps its own copy. The speech plugin keeps neither audio nor transcripts; nor do voice calls. Conversations themselves are the providers' files, in the providers' folders. The message log is a copy of Claude's on the computer the agent runs on and on your coordinator, which the apps don't show yet.
 
 Desktop and ntfy alerts leave out conversation titles and reply text unless you opt in with `[notifications] include_title` and `include_reply`.
 

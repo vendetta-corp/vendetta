@@ -735,9 +735,7 @@ mod tests {
 
     #[test]
     fn grants_are_named_without_values() {
-        let grant = GrantedBy::Grant {
-            grant: "g-1".to_owned(),
-        };
+        let grant = GrantedBy::grant("g-1");
         assert_eq!(granted_words(Some(&grant)), "by grant g-1");
         assert_eq!(granted_words(Some(&GrantedBy::Allow)), "by an allow entry");
         assert_eq!(granted_words(None), "");

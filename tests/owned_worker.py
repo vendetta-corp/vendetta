@@ -97,6 +97,12 @@ def native_records(env):
     return state
 
 
+def kept_runs(env, schedule):
+    """The runs of `schedule` that the worker of `env` made; `schedule_history` lists every worker's."""
+    state = Path(env['XDG_STATE_HOME']) / 'vendetta/schedules/state.json'
+    return [run for run in json.loads(state.read_text())['history'] if run['id'] == schedule]
+
+
 def terminal_socket(env, kind='tmux'):
     """The socket the worker's `kind` terminal serves for `env`'s state directory."""
     control = control_socket(env)
@@ -111,6 +117,10 @@ TREE_LAYOUT = '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { widt
 # Vendetta's keys in tmux; a host binds only the keys its table names.
 TMUX_KEYS = ('[plugins.terminal-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\n'
              'master = "alt+shift+a"\nprevious = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
+
+
+# For a worker joined to a coordinator that gives it a Claude login: its reserve would read this account's own.
+NO_RESERVE = '\n[plugins.claude-proxy]\nenabled = false\n'
 
 
 def tmux_table(socket):
@@ -193,12 +203,6 @@ def own_data(env):
         if not containers.exists() and not containers.is_symlink():
             containers.parent.mkdir(parents=True, exist_ok=True)
             containers.symlink_to(Path(owner) / 'containers', target_is_directory=True)
-        # The app plugin serves the web client from the data folder; a stand-in
-        # page, so a test never serves the owner's installed one.
-        web = Path(env['XDG_DATA_HOME']) / 'vendetta/web'
-        web.mkdir(parents=True, exist_ok=True)
-        if not (web / 'index.html').exists():
-            (web / 'index.html').write_text('<!doctype html><title>Vendetta test</title>\n')
     return Path(env['XDG_DATA_HOME']) / 'vendetta'
 
 

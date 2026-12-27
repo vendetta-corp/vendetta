@@ -105,6 +105,17 @@
    null
   ],
   [
+   "https://web.example.ts.net/#/at/a.example.ts.net:8743/pair/ABCDEFGHJKLMNPQRSTUV",
+   [
+    "wss://a.example.ts.net:8743/v1",
+    "ABCDEFGHJKLMNPQRSTUV"
+   ]
+  ],
+  [
+   "https://web.example.ts.net/#/at/a.example.ts.net:8743/view/plan",
+   null
+  ],
+  [
    "https://example.com",
    null
   ]

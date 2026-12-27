@@ -89,6 +89,7 @@ extension ChatState {
         if awaitingCopies != Int(s.awaitingCopies) { awaitingCopies = Int(s.awaitingCopies) }
         for topic in report.topics {
             topics[topic.id] = Topic(kit: topic)
+            active[topic.id] = topic.active
             changes.topics.insert(topic.id)
         }
         for id in report.removedTopics {
@@ -337,11 +338,12 @@ extension Topic {
             tools: t.tools.map { ToolCall(name: $0.name, detail: $0.detail, done: $0.done) },
             subagents: (decoded(t.subagents) as [WireSubagent]?)?.map(Subagent.init(wire:)) ?? [],
             pins: t.pins.map { PagePin(page: $0.page, title: $0.title, blob: $0.blob) }, muted: t.muted, kept: t.kept, ephemeral: t.ephemeral,
-            reloadPending: t.reloadPending, staleMs: t.staleMs, stoppingMs: t.stoppingMs, staleBuild: decoded(t.staleBuild), history: t.history.flatMap(WireTopicHistory.init(rawValue:)), ended: t.ended, limitResetsMs: t.limitResetsMs,
-            background: t.backgroundJobs.map { WireTopicBackground(jobs: $0, since_ms: t.backgroundSinceMs ?? 0) }, turnStartedMs: t.turnStartedMs, permissionMode: t.permissionMode, deletesMs: t.deletesMs, sandbox: decoded(t.sandbox), worker: decoded(t.worker), checkout: decoded(t.checkout), declared: decoded(t.declared),
+            reloadPending: t.reloadPending, staleMs: t.staleMs, stoppingMs: t.stoppingMs, staleBuild: decoded(t.staleBuild), deletion: t.deletion, history: t.history.flatMap(WireTopicHistory.init(rawValue:)), ended: t.ended, limitResetsMs: t.limitResetsMs,
+            background: t.backgroundJobs.map { WireTopicBackground(jobs: $0, since_ms: t.backgroundSinceMs ?? 0) }, turnStartedMs: t.turnStartedMs, permissionMode: t.permissionMode, choiceMs: t.choiceMs, deletesMs: t.deletesMs, sandbox: decoded(t.sandbox), worker: decoded(t.worker), checkout: decoded(t.checkout), declared: decoded(t.declared),
             shared: decoded(t.shared), shares: decoded(t.shares) ?? [], start: decoded(t.start),
             conversation: t.conversation, fleetKey: t.fleetKey, provider: t.provider,
             snoozedUntilMs: t.snoozedUntilMs, settled: decoded(t.settled), git: decoded(t.git))
+        log = t.log.map { LogName(worker: $0.worker, chat: $0.chat) }
         menu = t.menu
     }
 }
@@ -529,6 +531,8 @@ struct Pack {
         message.isThinking = bool() ? true : nil
         message.step = bool() ? true : nil
         message.isBlank = bool()
+        message.row = ostr()
+        message.unlogged = bool()
         return message
     }
 }

@@ -18,7 +18,7 @@ const PROMPT: &str = "ready\n";
 /// A terminal of one pane showing `screen`, `None` when it cannot be read; a
 /// key makes it show `then`: its prompt, as when the key closed its dialog.
 #[derive(Clone)]
-struct Stub(Arc<Mutex<Shown>>);
+pub(super) struct Stub(Arc<Mutex<Shown>>);
 
 struct Shown {
     screen: Option<&'static str>,
@@ -34,7 +34,7 @@ struct Shown {
 }
 
 impl Stub {
-    fn new(screen: Option<&'static str>) -> Self {
+    pub(super) fn new(screen: Option<&'static str>) -> Self {
         Self(Arc::new(Mutex::new(Shown {
             screen,
             then: Some(PROMPT),
@@ -53,7 +53,7 @@ impl Stub {
         self.0.lock().unwrap().title = Some(title);
         self
     }
-    fn typed(&self) -> Vec<String> {
+    pub(super) fn typed(&self) -> Vec<String> {
         self.0.lock().unwrap().typed.clone()
     }
     fn captures(&self) -> usize {
@@ -136,7 +136,7 @@ impl Terminal for Stub {
 
 /// An agent of the harness that reads its screen, in pane `id` of a terminal
 /// that is not tmux.
-fn shown_in(id: &str, state: &str) -> Pane {
+pub(super) fn shown_in(id: &str, state: &str) -> Pane {
     shown_of(vendetta_layers_testing::SCREENED, id, state)
 }
 
@@ -387,7 +387,6 @@ impl Input for Killing<'_> {
 fn a_paste_is_taken_back_past_a_look_or_a_key_that_fails() {
     use screen_input::{TakenBack, Unsent, take_back};
     let instance = vendetta_instance::Instance::new("take-back");
-    instance.set_var("VENDETTA_TEST_TAKE_BACK_MS", "400");
     let _entered = instance.enter();
     let text: Vec<&str> = "a b c d e f g h i j k l m n o p q r s t"
         .split(' ')
@@ -405,7 +404,10 @@ fn a_paste_is_taken_back_past_a_look_or_a_key_that_fails() {
     }
     let mut its = Lines::new(&text);
     its.lost = 5..usize::MAX;
+    // Only this one lasts until the limit, so the others keep the real one.
+    instance.set_var("VENDETTA_TEST_TAKE_BACK_MS", "100");
     assert_eq!(back(&its, false), TakenBack::Part);
+    instance.set_var("VENDETTA_TEST_TAKE_BACK_MS", "5000");
     assert_eq!(its.lines.lock().unwrap().len(), text.len() - 4);
     its.lost = 0..0;
     assert_eq!(back(&its, false), TakenBack::No);

@@ -46,6 +46,8 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     public typealias Pending = WirePendingItem
 
     public var folder: String
+    /// The worker that runs it, whose folder that is.
+    public var worker: String?
     public var project: String
     /// What the owner was shown; trusting and approving send it back.
     public var hash: String
@@ -58,13 +60,24 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
     public var agents: [Agent]
     public var schedules: [WireFileSchedule]
     public var pending: [Pending]
-    public var id: String { folder }
+    public var id: String { Self.id(folder: folder, worker: worker) }
+
+    /// What names one file: its folder on its worker, as two workers may each run one in the same folder.
+    public static func id(folder: String, worker: String?) -> String {
+        worker.map { "\($0):\(folder)" } ?? folder
+    }
+
+    /// Whether `declared`, a chat's, is by this file.
+    public func declares(_ declared: WireDeclared?) -> Bool {
+        declared.map { $0.folder == folder && $0.worker == worker } ?? false
+    }
 
     /// What the kit worked out of it once: its lines and needs.
     let view: KitFileView?
 
     public init(wire: WireProjectFile) {
         folder = wire.folder
+        worker = wire.worker
         project = wire.project
         hash = wire.hash ?? ""
         state = wire.state
@@ -87,18 +100,34 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
 
     /// `agents` `trust_project`, with the hash shown.
     public func trust(_ trusted: Bool = true) -> JSON {
-        ["folder": .string(folder), "trusted": .bool(trusted), "hash": .string(hash)]
+        named(["trusted": .bool(trusted), "hash": .string(hash)])
     }
 
     /// `agents` `approve_project_item`, with the hash shown.
     public func approve(_ item: Pending) -> JSON {
-        ["folder": .string(folder), "kind": .string(item.kind), "id": .string(item.id), "hash": .string(hash)]
+        named(["kind": .string(item.kind), "id": .string(item.id), "hash": .string(hash)])
     }
 
-    /// `agents` `start_declared`.
-    public static func start(folder: String, id: String) -> JSON {
-        ["folder": .string(folder), "id": .string(id)]
+    /// `agents` `start_declared`, of an agent this file declares.
+    public func start(_ agent: Agent) -> JSON { named(["id": .string(agent.id)]) }
+
+    /// `agents` `start_declared`, of a chat's agent, by what the chat says declares it.
+    public static func start(_ declared: WireDeclared) -> JSON {
+        named(["id": .string(declared.id)], folder: declared.folder, worker: declared.worker)
     }
+
+    /// `args` with the folder and the worker that name this file.
+    private func named(_ args: [String: JSON]) -> JSON { Self.named(args, folder: folder, worker: worker) }
+
+    private static func named(_ args: [String: JSON], folder: String, worker: String?) -> JSON {
+        var args = args
+        args["folder"] = .string(folder)
+        if let worker { args["at"] = .string(worker) }
+        return .object(args)
+    }
+
+    /// The worker a decision about it takes effect on, as its dialogs open; empty with no fleet.
+    public var runsOn: String { worker.map { "It runs on \($0).\n\n" } ?? "" }
 
     /// The worker refused a trust or approval because the file changed since
     /// it was shown: the app reads the files again and says so.
@@ -135,7 +164,28 @@ extension WireDeclared {
     public var startable: Bool { paused || idle_stopped || failed != nil }
 
     /// Paused, idle-stopped, or failed, in words; nil while it runs as declared.
-    public var stateLabel: String? { declaredLine(paused: paused, idleStopped: idle_stopped, failed: failed) }
+    /// The kit's words, asked once for each state: a row's mark asks as it draws.
+    public var stateLabel: String? {
+        let state = DeclaredState(paused: paused, idleStopped: idle_stopped, failed: failed)
+        return DeclaredState.lock.withLock {
+            if let known = DeclaredState.said[state] { return known }
+            let words = declaredLine(paused: paused, idleStopped: idle_stopped, failed: failed)
+            // A failure's reason can be any text: start over well before it grows.
+            if DeclaredState.said.count >= 1000 { DeclaredState.said.removeAll() }
+            DeclaredState.said[state] = .some(words)
+            return words
+        }
+    }
+}
+
+/// What `WireDeclared.stateLabel` words, and its words so far.
+private struct DeclaredState: Hashable {
+    var paused: Bool
+    var idleStopped: Bool
+    var failed: String?
+
+    static let lock = NSLock()
+    nonisolated(unsafe) static var said: [DeclaredState: String?] = [:]
 }
 
 extension Topic {
@@ -154,10 +204,10 @@ extension Topic {
             default: .exited
             }
         self.init(
-            id: Self.placeholderPrefix + file.folder + "#" + agent.id, title: agent.title, state: state, manager: manager,
+            id: ProjectFiles.placeholderId(file, agent.id), title: agent.title, state: state, manager: manager,
             muted: agent.manager != nil,
             declared: WireDeclared(
-                folder: file.folder, id: agent.id, paused: agent.state == .paused,
+                folder: file.folder, worker: file.worker, id: agent.id, paused: agent.state == .paused,
                 idle_stopped: agent.state == .idleStopped, failed: agent.state == .failed ? agent.reason ?? "failed" : nil))
     }
 }
@@ -181,7 +231,7 @@ public struct ProjectFiles: Equatable, Sendable {
 
     public func agent(_ declared: WireDeclared?) -> WireDeclaredAgent? {
         guard let declared else { return nil }
-        return files.first { $0.folder == declared.folder }?.agents.first { $0.id == declared.id }
+        return files.first { $0.declares(declared) }?.agents.first { $0.id == declared.id }
     }
 
     /// The project's section with each declared agent no chat shows added as
@@ -196,9 +246,9 @@ public struct ProjectFiles: Equatable, Sendable {
         let flat = TreeSection.flat(section.rows)
         let wanted = Set(files.flatMap { $0.agents.compactMap(\.conversation_key) })
         let key = Placing(
-            rows: flat.map { Placing.Row(id: $0.topic.id, folder: $0.topic.declared?.folder, declared: $0.topic.declared?.id, depth: $0.depth) },
+            rows: flat.map { Placing.Row(id: $0.topic.id, folder: $0.topic.declared?.folder, worker: $0.topic.declared?.worker, declared: $0.topic.declared?.id, depth: $0.depth) },
             files: files.map { file in
-                Placing.File(folder: file.folder, agents: file.agents.map {
+                Placing.File(folder: file.folder, worker: file.worker, agents: file.agents.map {
                     Placing.Agent(id: $0.id, manager: $0.manager, key: $0.conversation_key, superseded: $0.state == .superseded, manages: $0.manages == true)
                 })
             },
@@ -233,13 +283,13 @@ public struct ProjectFiles: Equatable, Sendable {
     /// Placing's inputs, as the kit reads them.
     struct Placing {
         struct Row {
-            var id: String, folder: String?, declared: String?, depth: Int
+            var id: String, folder: String?, worker: String?, declared: String?, depth: Int
         }
         struct Agent {
             var id: String, manager: String?, key: String?, superseded: Bool, manages: Bool
         }
         struct File {
-            var folder: String, agents: [Agent]
+            var folder: String, worker: String?, agents: [Agent]
         }
         struct Key {
             var key: String, topic: String
@@ -248,9 +298,9 @@ public struct ProjectFiles: Equatable, Sendable {
 
         func kit() -> [KitPlaced] {
             placeDeclared(
-                rows: rows.map { KitDeclaredChat(id: $0.id, folder: $0.folder, declared: $0.declared, depth: UInt32($0.depth)) },
+                rows: rows.map { KitDeclaredChat(id: $0.id, folder: $0.folder, worker: $0.worker, declared: $0.declared, depth: UInt32($0.depth)) },
                 files: files.map { file in
-                    KitDeclaredFile(folder: file.folder, agents: file.agents.map {
+                    KitDeclaredFile(folder: file.folder, worker: file.worker, agents: file.agents.map {
                         KitDeclaredAgent(id: $0.id, manager: $0.manager, conversationKey: $0.key, superseded: $0.superseded, manages: $0.manages)
                     })
                 },
@@ -259,7 +309,7 @@ public struct ProjectFiles: Equatable, Sendable {
     }
 
     static func placeholderId(_ file: ProjectFile, _ id: String) -> String {
-        Topic.placeholderPrefix + file.folder + "#" + id
+        Topic.placeholderPrefix + file.id + "#" + id
     }
 }
 

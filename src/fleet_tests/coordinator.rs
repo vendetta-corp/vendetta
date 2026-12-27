@@ -42,7 +42,7 @@ fn linked(worker: &Worker) -> Option<Value> {
     Some(worker.status()).filter(|status| status["state"] == "linked")
 }
 
-fn leave(worker: &Worker) {
+pub(super) fn leave(worker: &Worker) {
     worker
         .0
         .run(|| crate::worker::coordinator::leave(Some(worker.0.config().to_owned())))
@@ -93,14 +93,22 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         launching.path().join("terminal"),
         launching.path().join("fixture"),
     );
+    // Each system's `script` gives a command a terminal in its own way.
+    let script = match cfg!(target_os = "macos") {
+        true => "script -q /dev/null \"$@\"",
+        false => "setsid script -qec \"$*\" /dev/null",
+    };
     for (script, text) in [
         (
             &terminal,
-            "#!/bin/sh\ncd \"$2\" && shift 3 && setsid script -qec \"$*\" /dev/null </dev/null >/dev/null 2>&1 &\n".to_owned(),
+            format!("#!/bin/sh\ncd \"$2\" && shift 3 && {script} </dev/null >/dev/null 2>&1 &\n"),
         ),
         (
             &fixture,
-            format!("#!/bin/sh\nexec \"$(cat '{}.path')\" \"$@\"\n", fixture.display()),
+            format!(
+                "#!/bin/sh\nexec \"$(cat '{}.path')\" \"$@\"\n",
+                fixture.display()
+            ),
         ),
     ] {
         std::fs::write(script, text).unwrap();
@@ -329,6 +337,13 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
     let shot = project.join("shot.png");
     std::fs::write(&shot, &png).unwrap();
     let path = shot.display().to_string();
+    // Each of the owner's calls has a connection of its own, which finds the
+    // agent by its conversation and knows it by its own handle.
+    let id = &seen["conversation_key"];
+    let as_listed_on_a = |answer: &Value| {
+        let handle = answer["id"].as_str().unwrap_or_default();
+        assert!(handle.starts_with("worker-"), "{answer}");
+    };
     // A caller that is not the owner reads nothing of B's disk.
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
     // Its photo and its first message there are an agent's, not the owner's.
@@ -361,21 +376,61 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         a.0.as_agent(
             &caller,
             "read_agent_file_image",
-            json!({"id": seen["id"], "path": path}),
+            json!({"id": id, "path": path}),
         )
         .unwrap_err();
     assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
-    let owned = a.owner("list_agents", json!({}));
-    let id = owned["agents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["worker"]["pid"] == agent.pid)
-        .map(|entry| entry["id"].clone())
-        .unwrap();
     let read = a.owner("read_agent_file_image", json!({"id": id, "path": path}));
-    assert_eq!(read["id"], id, "{read}");
+    as_listed_on_a(&read);
     assert_eq!(read["image"]["data"], data.as_str(), "{read}");
+    // A page of B's pages folder, for the owner on A alone.
+    let pages =
+        b.0.instance
+            .run(vendetta_protocol_rt::state_directory)
+            .join("pages");
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(pages.join("plan.html"), "<title>Plan</title>").unwrap();
+    let page = json!({"page": "plan", "at": "b"});
+    let refused =
+        a.0.as_agent(&caller, "read_page", page.clone())
+            .unwrap_err();
+    assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    let plan = base64::engine::general_purpose::STANDARD.encode("<title>Plan</title>");
+    assert_eq!(
+        a.owner("read_page", page.clone()),
+        json!({"page": "plan", "data": plan})
+    );
+    let missing = a
+        .try_owner("read_page", json!({"page": "no-such", "at": "b"}))
+        .unwrap_err();
+    assert!(
+        format!("{missing:#}").contains("No page no-such"),
+        "{missing:#}"
+    );
+    // What the page saved is read and saved beside it on B, by the owner alone.
+    let state = pages.join("plan.state.json");
+    let save = json!({"page": "plan", "at": "b", "state": {"done": 1}});
+    for (method, args) in [("page_state", &page), ("save_page_state", &save)] {
+        let refused = a.0.as_agent(&caller, method, args.clone()).unwrap_err();
+        assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    }
+    assert!(!state.exists());
+    let unsaved = a.owner("page_state", page.clone());
+    assert_eq!(unsaved["state"], Value::Null, "{unsaved}");
+    assert_eq!(a.owner("save_page_state", save), json!({"page": "plan"}));
+    let kept: Value = serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    assert_eq!(kept, json!({"done": 1}));
+    let read = a.owner("page_state", page.clone());
+    assert_eq!(read["state"], json!({"done": 1}), "{read}");
+    let again = json!({"page": "plan", "at": "b", "etag": read["etag"]});
+    let same = a.owner("page_state", again.clone());
+    assert_eq!(
+        (&same["unchanged"], &same["state"]),
+        (&json!(true), &Value::Null)
+    );
+    // B's agent writes it too.
+    std::fs::write(&state, "{\"done\": 22}").unwrap();
+    assert_eq!(a.owner("page_state", again)["state"], json!({"done": 22}));
     // A linked document on B's disk, read in pieces for the owner on A.
     let doc = project.join("protocol.md");
     let doc_bytes = b"# Fleet Protocol\n";
@@ -410,7 +465,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         a.0.as_agent(
             &caller,
             "read_agent_file",
-            json!({"id": seen["id"], "anchor": &anchor, "path": doc_path}),
+            json!({"id": id, "anchor": &anchor, "path": doc_path}),
         )
         .unwrap_err();
     assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
@@ -418,7 +473,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         "read_agent_file",
         json!({"id": id, "anchor": &anchor, "path": doc_path, "offset": 0}),
     );
-    assert_eq!(piece["id"], id, "{piece}");
+    as_listed_on_a(&piece);
     assert_eq!(piece["size"], doc_bytes.len() as u64, "{piece}");
     assert_eq!(
         piece["data"],
@@ -521,7 +576,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         a.0.as_agent(
             &caller,
             "stage_agent_file",
-            json!({"id": seen["id"], "offset": 0, "size": 1, "data": "YQ==", "extension": "pdf"}),
+            json!({"id": id, "offset": 0, "size": 1, "data": "YQ==", "extension": "pdf"}),
         )
         .unwrap_err();
     assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");

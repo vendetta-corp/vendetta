@@ -66,6 +66,9 @@ fn plain_entry(entry: &crate::StatusEntry) -> Value {
 }
 
 impl Transport for FakeTransport {
+    fn owner_not_done(&self, _: &Destination) -> bool {
+        self.0.lock().owner_not_done
+    }
     fn capabilities(&self) -> Capabilities {
         // Read before the lock below: `platform` takes it too.
         let platform = self.platform();
@@ -82,9 +85,15 @@ impl Transport for FakeTransport {
             question_cards: state.question_cards,
             approval_buttons: state.approval_buttons,
             takes_files: state.takes_files,
+            shows_pages: state.shows_pages,
+            wants_history: state.wants_history,
             away_from_worker: state.away_from_worker,
             ..Capabilities::default()
         }
+    }
+    fn page_link(&self, page: &str) -> Option<String> {
+        let shown = self.0.lock().shows_pages;
+        shown.then(|| format!("https://own.ts.net/?page={page}"))
     }
     fn status_drawing(&self) -> Option<Arc<dyn crate::StatusDrawing>> {
         let harness = self.0.lock();
@@ -136,11 +145,17 @@ impl Transport for FakeTransport {
     fn set_chats(&mut self, chats: &[crate::Chat]) {
         self.0.lock().chats = Some(chats.to_vec());
     }
+    fn history_lacking(&mut self, destination: &Destination) {
+        self.0.lock().lacking.push(destination.clone());
+    }
     fn set_quiet(&mut self, quiet: bool) {
         self.0.lock().quiet = quiet;
     }
     fn set_routine(&mut self, routine: bool) {
         self.0.lock().routine = routine;
+    }
+    fn set_flagged(&mut self, flagged: bool) {
+        self.0.lock().flagged = flagged;
     }
     fn set_alerting(&mut self, alerting: bool) {
         self.0.lock().alerting = alerting;
@@ -324,6 +339,9 @@ impl Transport for FakeTransport {
         self.0.lock().placed_first.push(destination.clone());
         Ok(())
     }
+    fn opened_histories(&mut self) -> Vec<Destination> {
+        self.0.lock().opened_histories.clone()
+    }
     fn opened_for(&mut self, agent: &Agent) -> crate::Opened {
         self.0
             .lock()
@@ -443,6 +461,9 @@ impl Transport for FakeTransport {
         harness.tracked.push((destination.clone(), id.clone()));
         Ok(id)
     }
+    fn root_chat(&self) -> Option<Destination> {
+        self.0.lock().root.clone()
+    }
     fn shows_message(&self, _destination: &Destination, id: &str) -> Option<bool> {
         Some(self.0.lock().shown.as_ref()?.contains(id))
     }
@@ -471,7 +492,7 @@ impl Transport for FakeTransport {
     }
     fn input_delivery(
         &mut self,
-        _destination: &Destination,
+        destination: &Destination,
         message_id: &str,
         delivery: Option<crate::app_wire::Receipt>,
     ) -> Result<bool> {
@@ -479,6 +500,14 @@ impl Transport for FakeTransport {
         if !harness.holds_behind_questions {
             return Ok(false);
         }
+        let shown = harness.input_deliveries.iter().rev();
+        let last = shown.clone().find(|(id, _)| id == message_id).cloned();
+        if delivery.is_none()
+            && last.is_some_and(|(_, last)| last != Some(crate::app_wire::Receipt::Waiting))
+        {
+            return Ok(false);
+        }
+        harness.delivered_to = Some(destination.clone());
         harness.input_deliveries.push((message_id.into(), delivery));
         Ok(true)
     }
@@ -487,7 +516,27 @@ impl Transport for FakeTransport {
         if !harness.holds_behind_questions {
             return Ok(false);
         }
+        if !harness.shows_waiting(message_id) {
+            return Ok(false);
+        }
         harness.cancellables.push(message_id.into());
+        Ok(true)
+    }
+    fn input_waits(
+        &mut self,
+        _destination: &Destination,
+        message_id: &str,
+        why: &str,
+    ) -> Result<bool> {
+        let mut harness = self.0.lock();
+        if !harness.holds_behind_questions {
+            return Ok(false);
+        }
+        // As the apps: a reason only for a message that is marked waiting.
+        if !harness.shows_waiting(message_id) {
+            return Ok(false);
+        }
+        harness.waits.push((message_id.into(), why.into()));
         Ok(true)
     }
     fn edit(
@@ -552,7 +601,7 @@ impl Transport for FakeTransport {
         ensure!(!harness.fail_edit, "lost keyboard edit receipt");
         Ok(())
     }
-    fn send(&mut self, _destination: &Destination, message: &crate::Rendered) -> Result<()> {
+    fn send(&mut self, destination: &Destination, message: &crate::Rendered) -> Result<()> {
         let mut harness = self.0.lock();
         let text = message.payload["text"]
             .as_str()
@@ -582,13 +631,19 @@ impl Transport for FakeTransport {
         if let Some((attempt, retry_after)) = harness.refuse_send_at
             && attempt == harness.send_attempts
         {
+            if let Some(delay) = retry_after.filter(|_| harness.discord) {
+                return Err(crate::RateLimited(delay).into());
+            }
             return Err(crate::Refused { retry_after }.into());
         }
         harness.sent.push(message.payload.clone());
+        harness.sent_chats.push(destination.clone());
         let quiet = harness.quiet;
         harness.sent_quiet.push(quiet);
         let routine = harness.routine;
         harness.sent_routine.push(routine);
+        let flagged = harness.flagged;
+        harness.sent_flagged.push(flagged);
         let alerting = harness.alerting;
         harness.sent_alerting.push(alerting);
         if let Some(stop) = &harness.stop_after_send {
@@ -629,6 +684,10 @@ impl Transport for FakeTransport {
             .cloned()
             .context("Unknown fixture photo")?;
         vendetta_media::Image::from_bytes(bytes)
+    }
+    fn input_lost(&mut self, _: &Destination, _: &str, request: &str) -> Result<bool> {
+        self.0.lock().lost.push(request.into());
+        Ok(true)
     }
     fn download_voice(
         &mut self,

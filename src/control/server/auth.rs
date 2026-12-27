@@ -62,6 +62,45 @@ impl Peer {
     }
 }
 
+/// Refuses what no other worker asks over the coordinator's link, whose
+/// calls run as the owner's here: a secret of this worker's to any, and to
+/// all but the owner's workers its open requests' cards ([`cards`]) and what
+/// names a worker (`Reach::At`), such as its hosts. The coordinator refuses
+/// them too.
+pub(super) fn refuse_linked(control: &Control, method: &str) -> Result<()> {
+    if !control.is_coordinator_link() {
+        return Ok(());
+    }
+    ensure!(
+        cards(method) || !vendetta_secrets::methods::serves(method),
+        "owner_only: {method} is not served over the coordinator's link"
+    );
+    if cards(method)
+        || vendetta_protocol::reach::reach(method) == Some(vendetta_protocol::reach::Reach::At)
+    {
+        control.require_linked_owner(method)?;
+    }
+    Ok(())
+}
+
+/// Refuses the message log to every plugin but this worker's own app. The coordinator's reads the
+/// copies there, not this log through its relay.
+pub(super) fn refuse_log(peer: &Peer, method: &str) -> Result<()> {
+    let app = |plugin: String| plugin == "app";
+    ensure!(
+        !method.starts_with("chat_log") || peer.plugin().is_none_or(app),
+        "owner_only: {method} is for the owner and their app"
+    );
+    Ok(())
+}
+
+/// Whether `method` lists or decides open secret requests, which one of the
+/// owner's workers does for another's.
+pub(super) fn cards(method: &str) -> bool {
+    use vendetta_protocol::secrets::{SECRET_DECIDE, SECRET_REQUESTS};
+    [SECRET_REQUESTS, SECRET_DECIDE].contains(&method)
+}
+
 /// A live supervised peer as secrets' caller: its name, whether it
 /// holds `approves_secrets`, and whether it is also the app plugin
 /// (`serves_apps`), which alone changes the policy.
@@ -91,6 +130,7 @@ pub(crate) fn agent_ref(agent: &Value) -> vendetta_protocol::secrets::AgentRef {
         project: text("project"),
         sandbox: None,
         person: None,
+        worker: None,
     }
 }
 
@@ -291,7 +331,7 @@ pub(super) fn git_proxy_role(peer: &Peer, as_proxy: Option<&str>, method: &str) 
 }
 
 /// The first kind of caller a method allows that this peer is: a supervised
-/// plugin, the owner, the configured Master or one under it, then
+/// plugin, the owner or a plugin that speaks for them, the configured Master or one under it, then
 /// anyone. The Master is looked up only when nothing before it matched; why
 /// it could not be, when nothing matched, follows the refusal.
 pub(super) fn service_caller(
@@ -310,7 +350,10 @@ pub(super) fn service_caller(
     let mut why = String::new();
     if allowed.contains(&CallerKind::Owner) {
         match control.owner_check() {
-            Ok(()) => return Ok(caller(CallerKind::Owner, None)),
+            Ok(()) if control.decides_for_owner() => {
+                return Ok(caller(CallerKind::Owner, None));
+            }
+            Ok(()) => why = ": owner_only: this plugin does not speak for the owner".into(),
             Err(why @ Refusal::Starting) => return Err(format!(": {why}")),
             Err(refusal) => why = format!(": owner_only: {refusal}"),
         }

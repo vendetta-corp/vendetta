@@ -51,7 +51,7 @@ export function demoSubagents(at: number): J[] {
 export const topics: Record<string, J> = {
   master: { id: "master", title: "Master", state: "idle", group: "g-chats", master: true, read: "0", created_ms: now - 600 * minute },
   // Running, with a tool call in flight: live state that never shows in its messages.
-  t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, managers: ["t2"], read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
+  t1: { id: "t1", fleet_key: "fleet-t1", title: "Web client parity", state: "running", group: "g-mux", master: false, managers: ["t2"], read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
   // A manager: Web client parity and Resumed audit are its team.
   t2: { id: "t2", title: "Fix the HUD resize", state: "question", group: "g-mux", master: false, manager: true, read: "0", created_ms: now - 200 * minute },
   // Waiting on approval, its session reloads for new tools the admin shared once it is idle.
@@ -226,7 +226,7 @@ export function derive(message: J): J {
   if (!out.responses) delete out.thinking;
   if (out.buttons) {
     out.buttons = out.buttons.map((row: J[]) =>
-      row.map((b) => ({ ...b, role: b.data.startsWith("x:") && b.data.endsWith(":yes") ? "destructive" : /^(cancel|no)$/i.test(b.text) || /^[ak]:.*:deny$/.test(b.data) || b.data.endsWith(":no") ? "cancel" : undefined })),
+      row.map((b) => ({ ...b, role: b.data.startsWith("x:") && b.data.endsWith(":yes") ? "destructive" : /^(cancel|no)$/i.test(b.text) || /^(a:.*:reject|[ak]:.*:deny)$/.test(b.data) || b.data.endsWith(":no") ? "cancel" : undefined })),
     );
   }
   const parts: string[] = out.responses ?? [out.kind === "voice" ? out.transcript ?? "" : out.text];
@@ -895,13 +895,14 @@ export const INITIAL_PROJECT_FILES: J[] = [
       { id: "meals", name: "Meal planner", state: "untrusted", manager: "coach", provider: "codex", manages: false },
     ],
     schedules: [{ id: "morning-plan", cron: "30 7 * * *", timezone: "Europe/Athens", agent: "coach", provider: "claude", reuse: false }],
+    workflows: ["review-rules"],
   },
   {
     folder: "/home/demo/billing", project: "billing", hash: "billing-1", state: "trusted", trusted: true,
     agents: [
       { id: "lead", name: "Billing lead", state: "running", conversation_key: "claude:billing-lead", provider: "claude", model: "opus", effort: "high", manages: true },
       { id: "backend", name: "Invoice API", state: "paused", manager: "lead", provider: "codex", manages: false },
-      { id: "tests", name: "Ledger tests", state: "failed", reason: "crash_loop", manager: "lead", provider: "claude", model: "sonnet", manages: false },
+      { id: "tests", name: "Ledger tests", state: "failed", reason: "crash_loop: it exited soon after starting, five times in a row", manager: "lead", provider: "claude", model: "sonnet", manages: false },
       BILLING_DOCS,
     ],
     schedules: [{ id: "nightly-review", cron: "0 3 * * *", timezone: "Europe/Athens", agent: "lead", provider: "claude", reuse: false }, BILLING_DEPS],
@@ -929,7 +930,7 @@ export const features: J = { ...INITIAL_FEATURES };
 export const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
 /** People, shares, sandbox projects, and jobs (mock/sharing.ts). */
 export const sharing = createSharing({ add, emit, out, later, blob, svg, voice, groups, topics, features, sandboxes });
-/** Made-up providers' plugins for Settings → Connections, New project, and People (mock/providers.ts). */
+/** Made-up providers' plugins and the connections they offer (mock/providers.ts). */
 export const connections = createProviders();
 sharing.install();
 

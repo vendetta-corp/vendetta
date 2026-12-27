@@ -18,7 +18,13 @@ use std::{
 };
 use vendetta_protocol::{
     Event, Frame, Harnesses, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic,
-    WORKER_STARTING, Welcome, deadline, read_frame_within, rpc, starting_limit,
+    WORKER_STARTING, Welcome, deadline, read_frame_within,
+    rpc::{
+        self,
+        coordinator::{COORDINATOR_UNREACHABLE, WORKER_UNCERTAIN},
+        projects::refusals::WORKER_UNREACHABLE,
+    },
+    starting_limit,
 };
 
 /// The connection ended or timed out after a request was written, so the core
@@ -50,6 +56,29 @@ pub fn uncertain(error: &anyhow::Error) -> bool {
     error.downcast_ref::<Uncertain>().is_some()
 }
 
+/// What a refusal starts with when the place asked was not reached, or was and
+/// did not answer.
+const UNANSWERED: &[&str] = &[
+    "coordinator_busy",
+    COORDINATOR_UNREACHABLE,
+    "peer_unreachable",
+    "sandbox_busy",
+    "sandbox_stopped",
+    "sandbox_unreachable",
+    "sandbox_updating",
+    WORKER_STARTING,
+    WORKER_UNCERTAIN,
+    WORKER_UNREACHABLE,
+];
+
+/// Whether a read failed for want of an answer from where it was asked: any
+/// other error is that place's answer.
+pub fn unanswered(error: &anyhow::Error) -> bool {
+    let text = error.to_string();
+    let code = text.split(':').next().unwrap_or_default();
+    uncertain(error) || UNANSWERED.contains(&code)
+}
+
 /// Whether the worker answered that it only just started ([`WORKER_STARTING`]).
 fn starting(error: &anyhow::Error) -> bool {
     error
@@ -61,7 +90,8 @@ type Reply = std::result::Result<Value, String>;
 
 struct Shared {
     writer: Mutex<UnixStream>,
-    pending: Mutex<Option<HashMap<u64, Sender<Reply>>>>,
+    /// Who waits for each answer to come; none where the caller gave up.
+    pending: Mutex<Option<HashMap<u64, Option<Sender<Reply>>>>>,
     next: AtomicU64,
     /// Events came faster than they were taken, and some were dropped.
     overflowed: AtomicBool,
@@ -250,6 +280,33 @@ impl Client {
         self.call_inner(method, params, Some(timeout))
     }
 
+    /// The web link of a page in this worker's pages folder; see [`Self::page_web`].
+    pub fn page_link(&self, page: &str) -> Option<String> {
+        let (web, page) = self.page_web(page)?;
+        Some(web.page(&page))
+    }
+
+    /// Where a page in this worker's pages folder is linked, and its name there: in the
+    /// coordinator's app when it has one, which knows the page by this
+    /// worker's name too, else in the worker's own app; none without either.
+    pub fn page_web(&self, page: &str) -> Option<(vendetta_protocol::WebClient, String)> {
+        let ask = |method| {
+            self.call_timeout(method, serde_json::json!({}), Duration::from_secs(5))
+                .unwrap_or_default()
+        };
+        let fleet = ask("coordinator_status");
+        let web = |url: &Value, web_address: &Value| {
+            vendetta_protocol::WebClient::new(url.as_str()?, web_address.as_str())
+        };
+        if let Some(worker) = fleet["worker_name"].as_str()
+            && let Some(web) = web(&fleet["app_url"], &fleet["web_address"])
+        {
+            return Some((web, vendetta_protocol::fleet_page(worker, page)));
+        }
+        let own = ask("app_address");
+        Some((web(&own["url"], &own["web_address"])?, page.to_owned()))
+    }
+
     /// Calls a typed worker method ([`vendetta_protocol::rpc`]).
     pub fn request<R: rpc::Request>(&self, request: &R) -> Result<R::Reply> {
         let reply = self.call_inner(R::METHOD, request.params()?, None)?;
@@ -319,7 +376,7 @@ impl Client {
             .unwrap()
             .as_mut()
             .context("Control connection is closed")?
-            .insert(id, tx);
+            .insert(id, Some(tx));
         let written = {
             let stream = self.shared.writer.lock().unwrap();
             let deadline = Instant::now() + timeout.unwrap_or_else(write_wait);
@@ -331,7 +388,7 @@ impl Client {
             written
         };
         if let Err(error) = written {
-            self.forget(id);
+            self.give_up(id);
             // A partial write may still reach the core as a complete frame.
             return Err(Uncertain(format!("Control request {method} failed: {error}")).into());
         }
@@ -346,16 +403,27 @@ impl Client {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(message)) => Err(Answered(message).into()),
             Err(reason) => {
-                self.forget(id);
+                self.give_up(id);
                 Err(Uncertain(format!("Control request {method} {reason}")).into())
             }
         }
     }
 
-    fn forget(&self, id: u64) {
-        if let Some(pending) = self.shared.pending.lock().unwrap().as_mut() {
-            pending.remove(&id);
+    fn give_up(&self, id: u64) {
+        if let Some(pending) = self.shared.pending.lock().unwrap().as_mut()
+            && let Some(waiter) = pending.get_mut(&id)
+        {
+            *waiter = None;
         }
+    }
+
+    /// The core still owes the answer to a call given up on, and answers a
+    /// connection's calls in turn: the next would wait behind it.
+    pub fn behind(&self) -> bool {
+        let pending = self.shared.pending.lock().unwrap();
+        pending
+            .as_ref()
+            .is_some_and(|pending| pending.values().any(Option::is_none))
     }
 
     pub fn subscribe(&self, topics: &[Topic]) -> Result<()> {
@@ -448,7 +516,7 @@ fn read_loop(
                     .lock()
                     .unwrap()
                     .as_mut()
-                    .and_then(|pending| pending.remove(&id));
+                    .and_then(|pending| pending.remove(&id).flatten());
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(reply);
                 }
@@ -472,6 +540,8 @@ fn read_loop(
             Frame::Request { .. } => break,
         }
     }
+    // Ended by a frame it can't read, no one reads what the core still writes.
+    let _ = reader.get_ref().shutdown(std::net::Shutdown::Both);
     // Dropping the waiters wakes every in-flight call as uncertain.
     shared.pending.lock().unwrap().take();
 }
@@ -518,6 +588,83 @@ mod tests {
         }
     }
 
+    /// The core would write to it until the socket is full, and wait there.
+    #[test]
+    fn a_connection_with_a_frame_it_cannot_read_is_closed() {
+        let (_directory, path, server) = serve(|reader, writer| {
+            writeln!(
+                writer,
+                r#"{{"type":"event","seq":1,"event":{{"kind":"unheard of"}}}}"#
+            )
+            .unwrap();
+            let wait = Some(Duration::from_secs(5));
+            reader.get_ref().set_read_timeout(wait).unwrap();
+            assert!(read_frame(reader).unwrap().is_none());
+        });
+        let client = Client::connect(&path, "test").unwrap();
+        server.join().unwrap();
+        assert!(client.closed());
+    }
+
+    #[test]
+    fn a_page_is_linked_in_the_coordinators_app_else_in_the_workers_own() {
+        let own = json!({"url": "wss://desk.ts.net:8743/v1", "port": 8743});
+        let hub = "wss://hub.ts.net/v1";
+        for (fleet, address, link) in [
+            (
+                json!({"state": "linked", "app_url": hub, "worker_name": "desk"}),
+                own.clone(),
+                Some("https://hub.ts.net/?page=desk~plan%20b"),
+            ),
+            // Joined while the coordinator runs no app, or before it said the name.
+            (
+                json!({"state": "linked", "worker_name": "desk"}),
+                own.clone(),
+                Some("https://desk.ts.net:8743/?page=plan%20b"),
+            ),
+            (
+                json!({"state": "linked", "app_url": hub}),
+                own.clone(),
+                Some("https://desk.ts.net:8743/?page=plan%20b"),
+            ),
+            (
+                json!({"state": "off"}),
+                own,
+                Some("https://desk.ts.net:8743/?page=plan%20b"),
+            ),
+            (json!({"state": "off"}), json!({}), None),
+            // In the web app at an address of its own, once that is set.
+            (
+                json!({"state": "linked", "app_url": hub, "worker_name": "desk", "web_address": "https://web.ts.net"}),
+                json!({}),
+                Some("https://web.ts.net/#/at/hub.ts.net/view/desk~plan%20b"),
+            ),
+            (
+                json!({"state": "off"}),
+                json!({"url": "wss://desk.ts.net:8743/v1", "port": 8743, "web_address": "https://web.ts.net"}),
+                Some("https://web.ts.net/#/at/desk.ts.net:8743/view/plan%20b"),
+            ),
+        ] {
+            let said = fleet.to_string();
+            let (_directory, path, server) = serve(move |reader, writer| {
+                while let Ok(Some(Frame::Request { id, method, .. })) = read_frame(reader) {
+                    let result = match method.as_str() {
+                        "coordinator_status" => fleet.clone(),
+                        "app_address" => address.clone(),
+                        other => panic!("unexpected {other}"),
+                    };
+                    let (result, error) = (Some(result), None);
+                    write_frame(writer, &Frame::Response { id, result, error }).unwrap();
+                }
+            });
+            let client = Client::connect(&path, "test").unwrap();
+            assert_eq!(client.page_link("plan b").as_deref(), link, "{said}");
+            client.close();
+            drop(client);
+            server.join().unwrap();
+        }
+    }
+
     #[test]
     fn a_worker_just_started_is_asked_again_unless_the_caller_does() {
         let answers = |error: Option<&'static str>| {
@@ -547,10 +694,12 @@ mod tests {
 
     #[test]
     fn a_call_asked_again_ends_at_its_own_timeout() {
+        // The steps between them are what a timeout begun again would add.
+        const ASKED: u32 = 7;
+        let timeout = Duration::from_millis(1800);
         let (_directory, path, server) = serve(|reader, writer| {
-            let began = Instant::now();
             let error = Some("worker_starting: x".to_owned());
-            while began.elapsed() < Duration::from_millis(700) {
+            for _ in 0..ASKED {
                 let (id, _) = request(reader);
                 let (result, error) = (None, error.clone());
                 write_frame(writer, &Frame::Response { id, result, error }).unwrap();
@@ -561,10 +710,10 @@ mod tests {
         let client = Client::connect(&path, "test").unwrap();
         let began = Instant::now();
         let error = client
-            .call_timeout("secret_policy", json!({}), Duration::from_secs(1))
+            .call_timeout("secret_policy", json!({}), timeout)
             .unwrap_err();
         assert!(uncertain(&error), "{error:#}");
-        assert!(began.elapsed() < Duration::from_millis(1600));
+        assert!(began.elapsed() < timeout + Duration::from_millis(100) * ASKED);
         drop(client);
         server.join().unwrap();
     }

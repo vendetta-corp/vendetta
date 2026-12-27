@@ -114,8 +114,13 @@ pub(crate) const CANCEL_WAITING: &str = "n:cancel";
 /// The owner's own message's entries, as the apps' menu has them: Send now
 /// while it waits on a `working` agent, Cancel while Vendetta can still keep
 /// it back, Send again on a failed or refused send that can go `again` as it
-/// was, and Discard on a failed one.
-pub(crate) fn own_entries(message: &Message, working: bool, again: bool) -> Vec<Entry> {
+/// was, warning when it may run `twice`, and Discard on a failed one.
+pub(crate) fn own_entries(
+    message: &Message,
+    working: bool,
+    again: bool,
+    twice: bool,
+) -> Vec<Entry> {
     let entry = |label: &str, act| Entry {
         label: label.into(),
         act,
@@ -135,7 +140,12 @@ pub(crate) fn own_entries(message: &Message, working: bool, again: bool) -> Vec<
         }
     }
     if again {
-        out.push(entry("Send again", Act::SendAgain));
+        let label = if twice {
+            "Send again · check the chat first: it may run twice"
+        } else {
+            "Send again"
+        };
+        out.push(entry(label, Act::SendAgain));
     }
     if failed && message.client_id.is_some() {
         out.push(entry("Discard", Act::Discard));

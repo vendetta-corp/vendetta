@@ -3,9 +3,9 @@
 The overview shows your agents in four lanes: **Needs you**, **Working**, **Ready**, and
 **Ended today**, ordered with the newest reply or finished turn first. An agent moves to
 its lane by itself as its state changes. It is the `dashboard` plugin's page
-(`[plugins.dashboard]`, in the example config), which the chooser, the web client, and
+(`[plugins.dashboard]`, in the example config), which the chooser, the web app, and
 the iPhone app each draw (with a **Projects** subpage to manage projects, pin them, and
-launch agents). With the plugin off, the web client opens on the chat list and
+launch agents). With the plugin off, the web app opens on the chat list and
 the chooser's overview says to turn it on.
 
 Each card shows the agent's title; its question, approval, tool call, or last reply
@@ -30,8 +30,9 @@ shows on its card with the item, the agent's reason and command, and its answers
 
 Press **w** in the chooser, or **Alt+w** in tmux for a popup. Below 100 columns, one lane
 shows at a time under tabs with their counts. Other plugins' pages sit beside it as tabs,
-then, while agents ask for secrets, **N secret requests**: every open request, its agent
-shown on the overview or not. A page without lanes, such as [Changes](changes.md), scrolls as one
+then, while any wait, **N secret requests**: every open request, its agent
+shown on the overview or not, and what waits in your workers' own settings
+([shared launch arguments](coordinator.md#shared-launch-arguments)). A page without lanes, such as [Changes](changes.md), scrolls as one
 column.
 
 | Key | Action |
@@ -63,12 +64,12 @@ card to open it.
 
 ## In the apps
 
-![The overview in the web client](images/web-dashboard.png)
+![The overview in the web app](images/web-dashboard.png)
 
 <p align="center"><img src="images/ios-dashboard.png" width="280" alt="The overview dashboard on an iPhone"></p>
 
-The iPhone and iPad apps' **Overview**, in More, shows the lanes; the web client's
-Home with no chat open is described in [apps](apps.md#web-client), and the lanes stay at
+The iPhone and iPad apps' **Overview**, in More, shows the lanes; the web app's
+Home with no chat open is described in [apps](apps.md#home), and the lanes stay at
 **Overview** in its Ctrl+K actions. Answer a question or an approval on its card; one with more
 steps opens its chat. Click or tap a card to open its chat; hover, or hold on the iPhone,
 for its other actions. On an iPhone the lanes are pages: swipe between them, or tap their

@@ -45,6 +45,7 @@ extension ChatAction {
         case .pause: "pause.circle"
         case .stop: "stop.circle"
         case .delete: "trash"
+        case .takeBack: "arrow.uturn.backward"
         case .photos: "photo.on.rectangle"
         case .refresh: "arrow.clockwise"
         case .search: "magnifyingglass"
@@ -268,13 +269,14 @@ struct ChatActions: ViewModifier {
         case .stopManaging: modals?.dialog = .dissolve(topic: topic.id, title: title)
         case .retry: Task { await model.retryStart(topic: topic.id) }
         case .start:
-            if let declared = topic.declared { Task { await model.startDeclared(folder: declared.folder, id: declared.id) } }
+            if let declared = topic.declared { Task { await model.startDeclared(declared) } }
         case .restart:
             Task {
                 if await model.restart(topic: topic.id) { modals?.dialog = .restart(topic.id) }
             }
         case .stop, .pause: stop(topic)
         case .delete: modals?.dialog = .delete(topic: topic.id, title: title)
+        case .takeBack: Task { await model.takeBackDeletion(topic: topic.id) }
         // Only in the open chat's bar.
         case .photos, .refresh, .search, .agents, .newInTeam, .plugins: break
         }
@@ -310,6 +312,9 @@ private struct ChatSwipes: View {
                 }
                 .tint(stopShown?.destructive == true ? Quiet.alarm : Quiet.muted)
                 .disabled(stopShown?.acts == false)
+            case .takeBack:
+                Button { perform(.takeBack) } label: { Label(item.title, systemImage: item.action.symbol) }.tint(Quiet.muted)
+                    .disabled(!item.enabled)
             case .pin, .unpin:
                 Button { perform(item.action) } label: { Label(item.title, systemImage: item.action.symbol) }.tint(Quiet.muted)
             case .snooze, .unsnooze:
@@ -522,7 +527,7 @@ struct ChatPictureSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    RowMark(symbol: info?.master == true ? "crown" : info?.picture == nil ? "person" : nil, picture: info?.picture, size: 96)
+                    RowMark(symbol: info?.master == true ? "crown" : "person", picture: info?.picture, size: 96)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
                 }

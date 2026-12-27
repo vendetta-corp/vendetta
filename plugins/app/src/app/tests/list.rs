@@ -58,6 +58,7 @@ fn the_list_comes_in_the_snapshot_and_again_only_when_it_changed() {
                         state: *state,
                         turn_started_ms: None,
                         permission_mode: None,
+                        choice_ms: None,
                     },
                 )
             })
@@ -206,5 +207,72 @@ fn a_batch_keeps_the_last_list_in_the_first_ones_place() {
             {"type": "pinned", "seq": 3, "agents": ["t1"], "projects": []},
             {"type": "projects", "seq": 5},
         ]})
+    );
+}
+
+#[test]
+fn ended_chats_are_the_exited_ones_the_list_holds() {
+    let (_directory, hub, mut app) = hub();
+    let ended = topic(&mut app).thread.unwrap();
+    let running = topic(&mut app).thread.unwrap();
+    let unbound = topic(&mut app).thread.unwrap();
+    // A Chats agent's team member in another project, and that member's own.
+    let chats = app.create_group("Chats", "Chats").unwrap();
+    let lead = app.create("▶ Chats / lead", Some(&chats)).unwrap();
+    let lead = lead.thread.unwrap();
+    let group = hub.lock().topic(&ended).unwrap().group.clone();
+    let [member, under] = ["member", "under"].map(|name| {
+        let name = format!("▶ vendetta / {name}");
+        app.create(&name, group.as_deref()).unwrap().thread.unwrap()
+    });
+    let mut state = hub.lock();
+    let managed = |manager: &String| Placement {
+        managers: vec![manager.clone()],
+        ..Default::default()
+    };
+    state.set_teams(HashMap::from([
+        (member.clone(), managed(&lead)),
+        (under.clone(), managed(&member)),
+    ]));
+    for (chat, key) in [(&member, "conv-member"), (&under, "conv-under")] {
+        state.conversation_keys.insert(chat.clone(), key.into());
+    }
+    for (chat, key) in [(&ended, "conv-ended"), (&running, "conv-running")] {
+        state.conversation_keys.insert(chat.clone(), key.into());
+    }
+    let live = |state| crate::app::Live {
+        state,
+        turn_started_ms: None,
+        permission_mode: None,
+        choice_ms: None,
+    };
+    state.set_live_states(&HashMap::from([
+        ("conv-ended".to_owned(), live(TopicState::Exited)),
+        ("conv-running".to_owned(), live(TopicState::Running)),
+        ("conv-member".to_owned(), live(TopicState::Exited)),
+        ("conv-under".to_owned(), live(TopicState::Exited)),
+    ]));
+    // One that never got a conversation has no key to name it by.
+    state.persisted.topics.get_mut(&unbound).unwrap().name = "× vendetta / tests".into();
+    let listed = state.ended_chats();
+    let mut places: Vec<(&str, &str, &str)> = listed
+        .iter()
+        .map(|chat| {
+            (
+                chat.conversation_key.as_str(),
+                chat.project.as_str(),
+                chat.title.as_str(),
+            )
+        })
+        .collect();
+    places.sort_unstable();
+    // Each once, in its own project, though Chats nests the team first.
+    assert_eq!(
+        places,
+        [
+            ("conv-ended", "vendetta", "tests"),
+            ("conv-member", "vendetta", "member"),
+            ("conv-under", "vendetta", "under"),
+        ]
     );
 }

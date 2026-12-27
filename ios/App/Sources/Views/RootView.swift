@@ -6,10 +6,16 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The open screen, restored when the app relaunches.
-    @SceneStorage("route") private var savedRoute = ""
+    @SceneStorage private var savedRoute: String
     @State private var restored = false
     /// The mock's previews of every official app (`vendetta://mock-previews`).
     @State private var previewGallery = false
+
+    /// Each computer has its own open screen.
+    init(computer: Computer? = nil) {
+        let key = computer.map { $0.isPaired ? "route" : "route-\($0.id)" } ?? "route"
+        _savedRoute = SceneStorage(wrappedValue: "", key)
+    }
 
     var body: some View {
         content
@@ -19,7 +25,7 @@ struct RootView: View {
             .onChange(of: AccentStore.shared.choice, initial: true) { _, _ in AccentStore.shared.applyToWindows() }
             .onChange(of: AccentStore.shared.custom) { _, _ in AccentStore.shared.applyToWindows() }
             .onChange(of: AccentStore.shared.matchProjects) { _, _ in AccentStore.shared.applyToWindows() }
-            .onChange(of: model.accentContext(model.current), initial: true) { _, context in
+            .onChange(of: model.accentContext(model.onScreen), initial: true) { _, context in
                 // The accent follows the screen, without driving a cross-root animation during navigation transitions.
                 guard AccentStore.shared.context != context else { return }
                 AccentStore.shared.context = context
@@ -85,9 +91,9 @@ struct RootView: View {
             .onChange(of: !model.wide && !model.path.isEmpty) { _, covered in model.homeCovered = covered }
             .onChange(of: model.current, initial: true) { _, route in
                 if restored { savedRoute = route?.path ?? "" }
-                // The search lists the last visited first.
-                model.noteVisit(route)
             }
+            // The search lists the last visited first.
+            .onChange(of: model.onScreen, initial: true) { _, route in model.noteVisit(route) }
             .onOpenURL { url in
                 guard model.hasCredentials else { return }
                 if url.isFileURL {
@@ -120,7 +126,8 @@ struct RootView: View {
                     // its conversation's hash, as notification taps do.
                     Task { await model.openReference(reference) }
                 } else if let route = Route(url: url) {
-                    model.openLink(route)
+                    // A Live Activity's, which the paired server fills.
+                    model.openLink(route, sender: .paired)
                 }
             }
     }
@@ -237,6 +244,8 @@ struct RouteDestination: View {
     var body: some View {
         if case .topic(let topic) = route {
             ChatView(topic: topic).id(topic).toolbar(.hidden, for: .tabBar)
+        } else if case .log(let name) = route {
+            LogChatView(name: name).id(name).toolbar(.hidden, for: .tabBar)
         } else {
             screen.tabBarGround()
         }
@@ -244,7 +253,7 @@ struct RouteDestination: View {
 
     @ViewBuilder private var screen: some View {
         switch route {
-        case .topic: EmptyView()
+        case .topic, .log: EmptyView()
         case .project(let project): ProjectView(project: project)
         case .tasks: TasksView()
         case .task(let id): TasksView(open: id)
@@ -253,6 +262,7 @@ struct RouteDestination: View {
         case .projectSchedules(let project): SchedulesView(project: project)
         case .schedule(let id): ScheduleDetailView(id: id)
         case .settings: SettingsView()
+        case .bottomBar: BarSettings()
         case .history: HistoryScreen()
         case .plugin(let plugin, let page): PluginPageScreen(plugin: plugin, page: page)
         }
@@ -266,7 +276,11 @@ extension RootView {
         restored = true
         // A link or a push that came first has the screen.
         if model.hasCredentials, model.current == nil, model.pendingPush == nil, let route = Route(path: savedRoute) {
-            model.movingScreens { model.show(route) }
+            model.movingScreens {
+                // The saved screen stood on Inbox's stack, whatever tab the launch starts on.
+                if !model.wide { model.tab = .inbox }
+                model.show(route)
+            }
         }
     }
 }
@@ -428,7 +442,18 @@ struct ConnectionBanner: View {
     @State private var slow = false
 
     var body: some View {
-        content.task(id: model.link == .connecting) {
+        Group {
+            // One view through every try, which would close its menu.
+            if let unreached = model.computers?.unreached {
+                Menu { ComputerItems(retry: true) } label: {
+                    banner(unreached, icon: "wifi.slash", id: "unreached-banner")
+                }
+                .buttonStyle(.plain)
+            } else {
+                content
+            }
+        }
+        .task(id: model.link == .connecting) {
             slow = false
             guard model.link == .connecting else { return }
             try? await Task.sleep(nanoseconds: 1_500_000_000)

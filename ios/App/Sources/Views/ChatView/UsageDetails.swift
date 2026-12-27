@@ -31,15 +31,24 @@ final class AgentInfoReader {
         if let reading {
             await reading.value
         } else {
-            let task = Task { await fetch(model) }
+            // Its last step, so nobody who waited for it finds it still out.
+            let task = Task {
+                await fetch(model)
+                reading = nil
+            }
             reading = task
             await task.value
-            reading = nil
         }
         guard asked else { return }
         let left = 0.4 - Date().timeIntervalSince(tapped)
         if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
         self.asked = false
+    }
+
+    /// The agent's model or effort changed: a read already out may be from before that.
+    func changed(_ model: AppModel) async {
+        await reading?.value
+        await read(model, asked: false)
     }
 
     private func fetch(_ model: AppModel) async {

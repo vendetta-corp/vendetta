@@ -241,11 +241,11 @@ def main():
                                     'the tool detail')
             running = detail(burst, keys['Read'])['detail']
             assert running['name'] == 'Read' and running['status'] == 'ok', running
-            assert str(target) in running['input'], running
+            assert str(target) in [field['text'] for field in running['input']], running
             assert 'before = 0' in running['output'] and not running.get('output_truncated'), running
             edit = detail(burst, keys['Edit'])['detail']
             assert edit['name'] == 'Edit' and edit['status'] == 'ok', edit
-            assert OLD in edit['input'] and NEW in edit['input'], edit
+            assert {OLD, NEW} <= {field['text'] for field in edit['input']}, edit
             print('PASS a tool line expands to its input and its result while the turn runs')
             assert 'detail' not in detail(burst, 'knosuchcall'), 'an unknown key has a detail'
             assert 'detail' not in detail(burst, keys['Read'], topic=None), 'the root chat has a tool call'

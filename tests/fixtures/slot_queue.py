@@ -152,7 +152,7 @@ def say(what):
 
 
 def wait(asked):
-    """Waits for the slot; its number, from 1. The locks stay open in this process."""
+    """Waits for the slot: its number, from 1, and the locks' open files."""
     folder, came, own = asked.folder, time.monotonic(), asked.own
     line = Line(folder, asked.pool, own, ALL if asked.alone else len(asked.names))
     said, pause = set(), min(ASK, 0.05)
@@ -184,7 +184,7 @@ def wait(asked):
         what = take([] if asked.alone and before else asked.names[claimed:], got := {})
         if not what:
             line.leave()
-            return next(number for number, name in enumerate(asked.names, 1) if name in got)
+            return next(number for number, name in enumerate(asked.names, 1) if name in got), list(got.values())
         for found in got.values():
             os.close(found)
         if what not in said:
@@ -211,7 +211,7 @@ def main(argv):
     # A waiter ends of Ctrl-C at once, unless it was started to ignore it.
     if signal.getsignal(signal.SIGINT) != signal.SIG_IGN:
         signal.signal(signal.SIGINT, signal.SIG_DFL)
-    number = wait(asked) if asked.pool else 1
+    number, locks = wait(asked) if asked.pool else (1, [])
     if asked.ports:
         for name, port in PORTS.items():
             os.environ[name] = os.environ.get(name) or str(port + 10 * (number - 1))
@@ -219,7 +219,7 @@ def main(argv):
     os.environ.pop('LC_CTYPE', None)
     if asked.ctype is not None:
         os.environ['LC_CTYPE'] = asked.ctype
-    slot_hold.hold(asked.token, command)
+    slot_hold.hold(asked.token, command, locks)
     if asked.token:
         os.environ['VENDETTA_TEST_RUN'] = asked.token
     # Python ignores these, and the command would too.

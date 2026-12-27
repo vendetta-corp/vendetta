@@ -21,11 +21,6 @@ pub fn command_agent_line(text: &str) -> Option<String> {
     command::agent_line(text)
 }
 
-#[wasm_bindgen(js_name = commandAgentLineLabel)]
-pub fn command_agent_line_label(text: &str) -> Option<String> {
-    command::agent_line_label(text)
-}
-
 /// `[{text, label?, hash}]`.
 #[wasm_bindgen(js_name = commandAgentLines)]
 pub fn command_agent_lines(markdown: &str) -> String {
@@ -105,6 +100,14 @@ impl WebChatEngine {
             &self.chat.state.messages,
             &away,
         ))
+    }
+
+    /// The root chat's messages, by id, whose card a computer raised itself and waits for the owner.
+    #[wasm_bindgen(js_name = waitingCards)]
+    pub fn waiting_cards(&self) -> Vec<String> {
+        let root = self.chat.state.messages.get("");
+        let waiting = crate::secret_card::waiting(root.map_or(&[], Vec::as_slice));
+        waiting.iter().map(|message| message.id.clone()).collect()
     }
 
     /// A message's Markdown: its text, or a running turn's responses.

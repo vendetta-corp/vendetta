@@ -17,6 +17,13 @@ a cheap check.
   (`plugins/harness-claude/src/bridge.rs`, `BEAT`); a real change still writes at once.
   Bench at a 5 s beat (`--claude-records 12`): `control-events` 2.11 → 1.57% of a core idle,
   4.06 → 2.29% with 5 agents running; the worker tree 12.6 → 8.3% with 5 running.
+- The Claude Mod polled its helper every 250 ms and posted its state every 500 ms. For each
+  `$.http.fetch` Claude lists its `sessions` folder and reads every file in it, so an idle
+  session cost more with each session beside it, and with each file a restarted container left.
+  The helper now holds one poll until a command comes, 20 s at most, and an unchanged state is
+  not sent again. Posts of an idle session: 360 → 3 a minute. With 951 session files, on top of
+  Claude alone: 14.4 → 0.7% of a core each (2.1.356), 18.4 → 1.4% (2.1.337); 11,430 → 97 reads a
+  second. `bridge.test.mjs` counts an idle minute's posts and native calls.
 - Keep a beat well inside the reader's freshness window. A 5 s beat against the worker's 5 s
   window let each record go stale for a moment before every rewrite: live, a running chat's
   topic flipped stale and back three times per 10 s, each flip a ~750 B frame to every device.
@@ -26,6 +33,15 @@ a cheap check.
 - Plugin supervision polled each child with `try_wait` every 100 ms (~220 wakeups a
   second); a pidfd and an eventfd now wake it on exit (`crates/plugins/src/lib.rs`).
 - The Personal Hub plugin listed agents every 3 s; it now lists after an `agents` event.
+- The message log reads nothing in a worker's first 30 s but the chats a client just read from. Its thread
+  spun until then, as the flag that wakes it was cleared only by the work it put off. An idle worker's CPU
+  in its first 25 s: 26.9 → 0.4 s. A flag that ends a rest is cleared by every pass.
+- The app's server follows the message log for its chats' lines (`plugins/app/src/app_server/live_log.rs`):
+  it asks after a `chat_log` event, rests 500 ms so what comes meanwhile goes in one call, and waits 5 s
+  after an error. No calls while nothing is written; 1.6 a second at 3.3 writes a second, 1.8 at 9.5, for
+  0.2 to 0.3% of a core (Mac mini, debug build, one chat, the stand-in worker's answers included).
+- A `log` event waits at most 250 ms, on the hub's changes and every 50 ms, and only while a message sent in
+  the last 10 s has no name for its row.
 
 ## Write only what changed
 
@@ -34,6 +50,11 @@ A save rewrites what changed, not the whole store, and skips the write when noth
 - The messaging router rewrote its 2.17 MB state file twice per progress edit to move a
   transcript cursor. Cursors and running-turn receipts now go to a small side file
   (`crates/chat-router/src/cursors.rs`): ~2 KB per save, 5.0 → 2.1 ms.
+- The message log is written as a client reads new words, not every 5 s, and each write waits for
+  the disk (`synchronous = FULL`). On a Mac mini (M1), 5 agents, each at the pace of the busiest
+  two minutes of a real chat (4.5 answers a second together): 1.0 → 3.3 writes a second, 58 → 150 KB
+  a second to its journal, its thread 0.13 → 0.3% of a core. At eight times that pace 9.5 writes a
+  second and 0.8%: it rests nine times as long as it worked, and what came meanwhile goes in one.
 - The Resources page republished as CPU percentages flickered: 29 → 5 `ui` frames in 3
   minutes in the bench once its nav badge moved in steps (below: live it still sent 31).
 
@@ -146,6 +167,12 @@ change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
   and 4.3 ms; a chat's change on a project's screen 43.8 → 27.2 and 28.3 ms. The other screens
   show no gain: on a busier computer they measured the same or slower. Working lists out in
   `onChange` and setting state instead draws the screen twice for each change of a chat.
+- A chat drawn from the message log is drawn on from the first row that changed
+  (`crates/kit/src/live_log.rs`): a word the agent says draws no row again, a new row only itself,
+  and what a row names (`source`, `about`, a decided call) is looked up by key, never searched for.
+  Release, M-series Mac: a word at 500 / 5,000 rows 1.5 / 12.8 → 0.003 ms, at 20,000 with
+  a decision for every fifth row 120 → 0.006 ms; the first drawing of 5,000 takes 7 ms.
+  `a_word_more_draws_no_row_again` counts the rows.
 - An alert's sound set up `AVAudioSession` and `AVAudioPlayer` on the main thread; a simulator
   without audio held it ~25 s per call (a 30 s freeze in the UI tests). They run on their own queue.
 
@@ -188,6 +215,12 @@ subscribed connections idle:
 - Unchanged within noise: control-method medians (`list_agents` 1.1–1.4 → 1.2 ms), the worker's
   CPU with 5 agents running (5.5–6.9 → 6.0–6.4%), a state change reaching the app (41–50 →
   43–46 ms median).
+
+That thread also keeps the login connections waiting for the coordinator, looked at together every
+50 ms and whenever the link or its word changes, and reads refused requests as they come: each of
+both held a thread, the refused without a bound. One listener on a Mac, three runs each: 64 waiting
+67 → 3 threads in the process, 9.3–11.2 → 1.3–1.4 ms of CPU a second (unoptimized build); with 180
+refused clients that stay silent too, 247 → 3.
 
 Link pipes, each a proxied Claude or git connection, held two threads on each end for their
 whole life and a `pipe connect` thread to join one. One `link pipes` thread per link now waits on
@@ -317,6 +350,34 @@ linked workers, 20 status writes and history changes a second for 10 s:
   1.3 → 0.5, its relayed history reads 1.2 → 0.4.
 - A client reading `list_agents`, `list_history` and `overview` after each of its worker's own
   changes, 58 reads each: 58 → 1 relayed asks of each.
+
+## Agents go to the coordinator as they change
+
+A worker tells the coordinator the agents that changed, at most every 500 ms, and the coordinator
+answers the others from its copies (`base::link::agents`, `coordinator/agents.rs`). Most `agents`
+events of a worker change nothing in its list: of 793 looks in 5 minutes at 21 live agents, 3 found
+an entry changed. Two linked workers in one process, 50 agents of 1.4 KB on one with 6 events and
+0.1 changes a second, the other's list read after each event, 60 s, both links:
+
+- To the coordinator 20.7 MB → 20 KB, from it 22.0 MB → 436 KB: the whole list for each change, to
+  a worker that reads it.
+
+## After a restart, read and send only what is lacking
+
+The app plugin keeps messages in memory only, so a restart loses every chat's history. It reads
+back the chats an app opens, running agents', and the exited ones unread or active in the last day
+(`crates/chat-router/src/histories.rs`), one read a worker and four in all; then the rest, one each
+2 s while nothing else is read, of which it keeps and sends the newest message alone. A worker out
+of reach is asked at most every 5 s, then less often. An app is not sent what its `known` says it
+holds. 1,400 chats, 40 of them running, 10 unread and 5 active lately, 7 of 400 messages; debug
+build, the plugin in a process of its own, the first 45 s (`measures_a_restart`):
+
+- An app that is up to date: the list shows after 1.43 → 0.22 s; 5,856 messages → 0;
+  161 → 108 KB after the snapshot, of which most says that a chat was read; 164 → 75 transcripts
+  read; CPU 5.9 → 5.4 s, peak memory 98 → 86 MB.
+- One a message behind in each chat: the open chat's newest message after 4.07 → 0.37 s; 5,872
+  messages → 75.
+- The rest take 45 min at their pace, 23 s of CPU and 0.5 MB sent in all.
 
 ## Keep JSON as text
 

@@ -344,7 +344,13 @@
      "key": "kaaaaaaaaaaaa",
      "name": "Bash",
      "status": "ok",
-     "input": "ls",
+     "input": [
+      {
+       "label": "command",
+       "text": "ls",
+       "style": "code"
+      }
+     ],
      "output": "files"
     }
    },
@@ -366,7 +372,13 @@
        "key": "kaaaaaaaaaaaa",
        "name": "Bash",
        "status": "ok",
-       "input": "ls",
+       "input": [
+        {
+         "label": "command",
+         "text": "ls",
+         "style": "code"
+        }
+       ],
        "output": "files"
       }
      }
@@ -466,6 +478,43 @@
      "busy": false,
      "reason": null,
      "value": null
+    }
+   ]
+  },
+  {
+   "name": "an uncertain failure of a cut link, its code left out",
+   "frame": {
+    "type": "schedule_result",
+    "request": "s1",
+    "ok": false,
+    "message": "worker_uncertain: worker_unreachable: the link ended; it may have run",
+    "uncertain": true
+   },
+   "effects": [
+    {
+     "kind": "result",
+     "request": "s1",
+     "ok": false,
+     "message": "the link ended; it may have run",
+     "uncertain": true,
+     "busy": false,
+     "reason": null,
+     "value": null
+    }
+   ]
+  },
+  {
+   "name": "a toast of a cut link, its code left out",
+   "frame": {
+    "type": "toast",
+    "text": "worker_uncertain: the link ended; it may have run",
+    "warning": true
+   },
+   "effects": [
+    {
+     "kind": "toast",
+     "text": "the link ended; it may have run",
+     "warning": true
     }
    ]
   },

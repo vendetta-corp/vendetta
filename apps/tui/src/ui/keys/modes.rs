@@ -252,6 +252,7 @@ pub(super) fn handle_mode(
         Mode::Kill {
             deletion,
             sandbox_plan,
+            elsewhere,
         } => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
@@ -261,9 +262,11 @@ pub(super) fn handle_mode(
                     // The worker rebuilds the plan from its own state and
                     // carries it out only if it is what was confirmed.
                     let deletion = deletion.clone();
+                    let mut elsewhere = std::mem::take(elsewhere);
                     match deletion_request(&deletion, sandbox_plan.as_ref()) {
                         Ok(_) if app.deleting.is_some() => {
                             app.error = "Another deletion is still under way.".into();
+                            elsewhere.clear();
                         }
                         Ok((method, arguments)) => {
                             let socket = terminals.socket().to_path_buf();
@@ -275,10 +278,16 @@ pub(super) fn handle_mode(
                             app.deleting = Some((deletion, reply));
                             app.notice = "Deleting…".into();
                         }
-                        Err(error) => app.error = format!("{error:#}"),
+                        Err(error) => {
+                            app.error = format!("{error:#}");
+                            elsewhere.clear();
+                        }
                     }
                     app.tags.clear();
                     app.mode = Mode::Normal;
+                    if !elsewhere.is_empty() {
+                        app.delete_elsewhere_mode(elsewhere);
+                    }
                 }
                 _ => {}
             }
@@ -317,11 +326,11 @@ pub(super) fn handle_mode(
             }
             Some(Flow::Stay)
         }
-        Mode::FileInfo(folder) => {
-            let folder = folder.clone();
+        Mode::FileInfo(place) => {
+            let place = place.clone();
             match action {
                 Some(Action::Cancel | Action::Confirm | Action::Quit) => app.mode = Mode::Normal,
-                Some(Action::Trust) => app.decide_file(&folder),
+                Some(Action::Trust) => app.decide_file(&place),
                 Some(Action::Down) => app.scroll_help(true, 1),
                 Some(Action::Up) => app.scroll_help(false, 1),
                 Some(Action::PageDown) => app.scroll_help(true, 10),
@@ -338,13 +347,10 @@ pub(super) fn handle_mode(
                 Some(Action::Confirm) => {
                     if let Mode::ProjectFile(confirm) = std::mem::take(&mut app.mode) {
                         // Sent once with the hash shown; never retried.
-                        match crate::server::shared(terminals.socket())
-                            .map_err(|error| format!("{error:#}"))
-                            .and_then(|server| crate::project_file_ui::send(&server, &confirm))
-                        {
-                            Ok(notice) => app.notice = notice,
-                            Err(error) => app.error = error,
-                        }
+                        app.notice = confirm.progress().into();
+                        app.change_file(terminals.socket(), move |server| {
+                            crate::project_file_ui::send(server, &confirm)
+                        });
                     }
                 }
                 _ => {}

@@ -336,9 +336,9 @@ fn people_overview_shows_each_person_their_address_and_how_to_connect() {
     assert_eq!(
         call("people_connect", json!({"name": "ana"})).unwrap(),
         json!({"url": "https://vendetta-ana.example.ts.net/", "code": "K7Q-2MX",
-               "qr": "https://vendetta-ana.example.ts.net/#pair=K7Q-2MX",
+               "qr": "vendetta://pair?url=wss://vendetta-ana.example.ts.net/v1&code=K7Q-2MX",
                "expires_ms": 1_795_000_600_000u64,
-               "invite": "Open https://vendetta-ana.example.ts.net/ and enter K7Q-2MX."})
+               "invite": "In the Vendetta app on your iPhone, enter vendetta-ana.example.ts.net and K7Q-2MX."})
     );
     let connect = call("people_connect", json!({"name": "boris"})).unwrap();
     assert_eq!(

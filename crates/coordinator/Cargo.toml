@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-coordinator"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "The coordinator layer of the vendetta binary: the coordinator that links an owner's workers, and updates"
 license = "AGPL-3.0-only"
@@ -28,9 +28,11 @@ vendetta-base = { path = "../base" }
 vendetta-handover = { path = "../handover" }
 vendetta-link = { path = "../link" }
 vendetta-people = { path = "../people" }
+memchr = "2"
 vendetta-plugins = { path = "../plugins" }
 vendetta-projects = { path = "../projects" }
 vendetta-protocol = { path = "../protocol" }
+vendetta-message-log = { path = "../message-log" }
 vendetta-protocol-rt = { path = "../protocol-rt" }
 vendetta-scheduler = { path = "../scheduler" }
 vendetta-secrets = { path = "../secrets" }

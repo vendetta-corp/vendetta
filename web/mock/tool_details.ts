@@ -38,12 +38,12 @@ export function toolDetailsRoute(url: URL): Response | undefined {
       overrides[key] = null;
       return new Response("ok");
     }
-    const base = structuredClone(overrides[key] ?? details[key] ?? { key, name: "Bash", status: "ok", input: "" }) as J;
+    const base = structuredClone(overrides[key] ?? details[key] ?? { key, name: "Bash", status: "ok", input: [] }) as J;
     const status = url.searchParams.get("status");
     const input = url.searchParams.get("input");
     const output = url.searchParams.get("output");
     if (status) base.status = status;
-    if (input !== null) base.input = input;
+    if (input !== null) base.input = [{ label: "command", text: input, style: "code" }];
     if (output !== null) base.output = output;
     if (url.searchParams.has("input_truncated")) base.input_truncated = url.searchParams.get("input_truncated") !== "0";
     if (url.searchParams.has("output_truncated")) base.output_truncated = url.searchParams.get("output_truncated") !== "0";
@@ -62,6 +62,7 @@ export function toolDetailsRoute(url: URL): Response | undefined {
       "⏺ Bash(cargo clippy --all-targets)\uFDD1kfail1\uFDD1",
       "⏺ Grep(tool_detail)\uFDD1ktrunc1\uFDD1",
       "⏺ Read(src/gone.rs)\uFDD1kmiss1\uFDD1",
+      "⏺ Agent(Fix the retry test)\uFDD1kagent1\uFDD1",
     ].join("\n\n");
     base.responses[0] = `${base.responses[0]}\n\n${extraLines}`;
   }

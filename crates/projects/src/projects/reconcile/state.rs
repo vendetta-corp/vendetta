@@ -248,6 +248,15 @@ pub(super) fn record_seen(
     };
     found.starting = None;
     if let Some(process) = process {
+        // Someone started it again, there or here: that ends its pause, unless
+        // it is a run being stopped that was not seen before.
+        let known = found.process_key.as_deref();
+        if known.is_some_and(|known| bindings::later_run(process, known))
+            && vendetta_agents::agents::stopping::ended(process)
+                != Some(vendetta_protocol::rpc::agents::EndedBy::Stopped)
+        {
+            found.paused = false;
+        }
         found.process_key = Some(process.to_owned());
     }
     if let Some(conversation) = conversation {
@@ -309,12 +318,15 @@ pub(super) fn places_for(folder: &str) -> crate::projects::placement::Places {
         }
     }
     // With a coordinator, each other worker's checkout of it: on `WORKER`
-    // or `WORKER/SANDBOX`, its main checkout there when it has several.
+    // or `WORKER/SANDBOX`, its main checkout there when it has several;
+    // never a run, which ends with its agents.
+    let runs = crate::projects::registry::runs();
     let fleet = crate::projects::registry::fleet_places();
     let mut theirs: Vec<&vendetta_protocol::rpc::projects::Checkout> = record
         .into_iter()
         .flat_map(|record| record.checkouts.iter())
         .filter(|checkout| !checkout.worker.is_empty() && checkout.state == CheckoutState::Present)
+        .filter(|checkout| !runs.contains(&checkout.place))
         .collect();
     theirs.sort_by_key(|checkout| checkout.path.len());
     let local = candidates.len();

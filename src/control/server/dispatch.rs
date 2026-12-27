@@ -261,9 +261,7 @@ pub(super) fn try_handle(
             if method == "host_calls" {
                 let _: vendetta_protocol::rpc::ui::HostCalls = serde_json::from_value(params)?;
                 return Ok(serde_json::to_value(
-                    vendetta_protocol::rpc::ui::HostCallList {
-                        calls: vendetta_people::people::sandboxes::host_calls::untaken(),
-                    },
+                    vendetta_people::people::sandboxes::host_calls::held(),
                 )?);
             }
             if method == "host_take" {
@@ -286,6 +284,13 @@ pub(super) fn try_handle(
                 vendetta_protocol::rpc::ui::KnownAgent {
                     agent: control.known_agent(&args.key),
                 },
+            )?)
+        })(),
+        "transcript_part" => (|| -> Result<Value> {
+            ensure!(reporter, "{method} is only for this sandbox's host");
+            let args: vendetta_protocol::rpc::ui::TranscriptPart = serde_json::from_value(params)?;
+            answer(vendetta_agents::agents::message_log::sandboxes::part(
+                &args,
             )?)
         })(),
         "ui_take" => (|| -> Result<Value> {
@@ -334,6 +339,10 @@ pub(super) fn try_handle(
             let _: rpc_plugins::ListServices = arguments(params)?;
             answer(vendetta_plugins::services::listing())
         })(),
+        // Another of the owner's workers, which `refuse_linked` let through.
+        method if super::auth::cards(method) && control.is_coordinator_link() => {
+            crate::worker::cards::for_another(method, params, stop)
+        }
         vendetta_protocol::secrets::SECRET_CALLER => (|| -> Result<Value> {
             let listed = super::ensure_listed();
             let agent = (!reporter && secrets_plugin(peer).is_none())
@@ -399,17 +408,48 @@ pub(super) fn try_handle(
             })
         })(),
         method if vendetta_secrets::methods::serves(method) => (|| -> Result<Value> {
+            use crate::worker::cards;
+            use vendetta_protocol::secrets::{self as wire, SECRET_DECIDE, SECRET_REQUESTS};
+            use vendetta_secrets::methods;
             let who = secrets_caller(&mut *control, peer, reporter)?;
-            let peer = writer.peer()?;
-            while_connected(&peer, stop, |stop| {
-                vendetta_secrets::methods::serve(
-                    vendetta_people::secrets::worker(),
-                    method,
-                    params,
-                    who,
-                    stop,
-                )
-            })
+            let secrets = vendetta_people::secrets::worker();
+            let request = params["request"].as_str().map(str::to_owned);
+            let several = params["also"]
+                .as_array()
+                .is_some_and(|also| !also.is_empty());
+            if method == SECRET_DECIDE && several {
+                let who = methods::decider(secrets, method, &who)?;
+                let over_ssh = || control.over_ssh();
+                return cards::decide_each(arguments(params)?, &who, over_ssh, |args| {
+                    methods::serve_as(secrets, SECRET_DECIDE, json!(args), &who, stop)
+                });
+            }
+            if method == SECRET_DECIDE && request.as_deref().is_some_and(cards::elsewhere) {
+                let who = methods::decider(secrets, method, &who)?;
+                return cards::decide(arguments(params)?, &who, || control.over_ssh());
+            }
+            // Every other worker's cards beside this one's.
+            let decider = (method == SECRET_REQUESTS)
+                .then(|| methods::decider(secrets, method, &who).ok())
+                .flatten();
+            let own = match &decider {
+                Some(decider) if !methods::has_own(secrets, decider) => {
+                    let _: wire::RequestsArgs = arguments(params)?;
+                    json!(wire::RequestsAnswer::default())
+                }
+                _ => while_connected(&writer.peer()?, stop, |stop| {
+                    methods::serve(secrets, method, params, who, stop)
+                })?,
+            };
+            let Some(decider) = decider else {
+                return Ok(own);
+            };
+            answer(cards::requests(
+                serde_json::from_value(own)?,
+                &decider,
+                request.as_deref(),
+                || control.over_ssh(),
+            ))
         })(),
         // Whoever the method names: checked here, from the kernel's peer.
         "service_call" => (|| -> Result<Value> {
@@ -608,7 +648,7 @@ pub(super) fn try_handle(
             if !crate::worker::proxies::counts(as_proxy, vendetta_base::proxies::CLAUDE_PLUGIN) {
                 return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
             }
-            vendetta_people::claude_proxy::report(&args, as_proxy.is_some())?;
+            vendetta_people::claude_proxy::report(&args, as_proxy.is_none().then_some(connection))?;
             *proxy_reported = as_proxy.is_none();
             Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
         })(),

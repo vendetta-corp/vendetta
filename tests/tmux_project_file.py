@@ -25,6 +25,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import chooser_rows  # noqa: E402
 from fixtures import pane_input  # noqa: E402
 from project_file import FAKE  # noqa: E402
 from fixtures import build  # noqa: E402
@@ -128,7 +129,7 @@ def main():
             drain()
 
         def selected():
-            return next((row.split('││')[0] for row in screen().splitlines() if row.startswith('│›')), '')
+            return chooser_rows.selected(screen())
 
         def select_project(name):
             """Select the project row `name` with Tab, waiting for each move."""
@@ -204,7 +205,7 @@ def main():
             key('Enter')
             wait_for(lambda: '≡ ⚿ ⚑ Lead' in screen() and '≡ ⚿ Helper' in screen(),
                      'the declared agents were not listed')
-            rows = [row.split('││')[0] for row in screen().splitlines()]
+            rows = chooser_rows.left(screen())
             file_row = next(row for row in rows if 'vendetta.toml' in row)
             assert '▾ ≡ vendetta.toml  ⚿ Waiting for trust' in file_row, file_row
             lead = next(row for row in rows if 'Lead' in row and '≡' in row)
@@ -267,12 +268,12 @@ def main():
             key('Enter')
             # Both running: the member may start a moment after its manager.
             def nested():
-                rows = [row.split('││')[0] for row in screen().splitlines()]
+                rows = chooser_rows.left(screen())
                 lead = next((row for row in rows if '[Manager] Lead' in row and '└' in row), None)
                 helper = next((row for row in rows if 'Helper' in row and '└' in row), None)
                 return lead and helper and helper.index('└') > lead.index('└')
             wait_for(nested, 'the running team was not listed, its member beneath its manager', timeout=30)
-            rows = [row.split('││')[0] for row in screen().splitlines()]
+            rows = chooser_rows.left(screen())
             lead = next(row for row in rows if '[Manager] Lead' in row and '└' in row)
             helper = next(row for row in rows if 'Helper' in row and '└' in row)
             assert '≡' in lead and '≡' in helper, (lead, helper)
@@ -340,8 +341,7 @@ def main():
             select_project('shop')
             key('Enter')
             wait_for(lambda: 'shop · tabs / panes' in screen(), 'Enter did not open the project')
-            wait_for(lambda: any('Helper' in row.split('││')[0] and '≡ ‖' in row.split('││')[0]
-                                 for row in screen().splitlines()),
+            wait_for(lambda: any('Helper' in row and '≡ ‖' in row for row in chooser_rows.left(screen())),
                      'the paused agent did not show paused in its project')
             for _ in range(6):
                 if 'Helper' in selected():

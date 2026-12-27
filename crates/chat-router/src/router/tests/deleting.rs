@@ -175,6 +175,7 @@ fn stop_says_why_the_agents_turn_goes_on() {
 fn stop_says_an_agent_is_still_stopping_and_why_its_turn_goes_on() {
     for why in [None, Some("Its turn may go on.")] {
         let (_directory, harness, mut router) = platform_fixture("running", true);
+        harness.lock().agents[0]["kept"] = json!(true);
         router.tick().unwrap();
         harness.lock().close_stopping = true;
         harness.lock().close_continues = why.map(str::to_owned);
@@ -199,9 +200,10 @@ fn stop_says_an_agent_is_still_stopping_and_why_its_turn_goes_on() {
             "{sent:?}"
         );
         // Its exit is not confirmed: the topic waits, and nothing signals it again.
+        // That it is kept is for a deletion alone to say.
         assert!(matches!(
             router.state.topics[0].pending,
-            Some(Pending::Terminate { .. })
+            Some(Pending::Terminate { kept: false, .. })
         ));
         update(&mut router, &harness, 2, "/stop", false);
         let _ = router.tick();
@@ -565,7 +567,7 @@ fn a_prompt_to_another_workers_chat_out_of_reach_says_so_and_never_to_delete_it(
     assert_eq!(
         texts,
         [
-            "Nothing was submitted and this prompt will not be replayed. This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back"
+            "Nothing was submitted and this prompt will not be replayed. This chat's agent runs on another worker, and this one has no link to the coordinator now. Send it again once it is linked"
         ]
     );
     // Linked, unable to tell whether that worker is: it may be down, never "delete it".
@@ -633,11 +635,194 @@ fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_h
     assert!(at("plan_history_deletion") < at("delete_history"));
 }
 
+/// Another worker's conversation is deleted by that worker, which then has its
+/// chats deleted. The chat goes alone only where that worker has no record of
+/// it, stays, told why, where nothing was deleted, and is never deleted, nor the
+/// request repeated, while nobody knows.
+#[test]
+fn delete_deletes_another_workers_conversation_on_its_worker() {
+    let nothing = |why| {
+        Some(format!(
+            "The agent has stopped, but nothing was deleted: {why}. Send /delete again"
+        ))
+    };
+    // The reply, what the chat is told, and whether the router deletes the chat.
+    let cases = [
+        (None, None, false),
+        (
+            Some(Ok(
+                json!({"deleted": false, "rejected": true, "reason": "It has an owner."}),
+            )),
+            nothing("It has an owner"),
+            false,
+        ),
+        (
+            Some(Err(
+                "worker_unreachable: b is not linked to the coordinator now",
+            )),
+            nothing("b is not linked to the coordinator now"),
+            false,
+        ),
+        (Some(Err("unknown_agent: Unknown agent")), None, true),
+        (Some(Ok(json!({"deleted": false}))), None, false),
+        (Some(Ok(json!({}))), None, false),
+        (Some(Err("worker_uncertain: b's link ended")), None, false),
+        // It went off once the agent had stopped.
+        (
+            Some(Ok(
+                json!({"deleted": false, "reason": "Its computer is off",
+                "deletion": {"asked_ms": 1, "state": "waits", "computer": "beta"}}),
+            )),
+            Some("Will be deleted when beta is back. Until then /undelete takes it back.".into()),
+            false,
+        ),
+    ];
+    for (reply, told, chat_goes) in cases {
+        let what = format!("{reply:?}");
+        let deletes_there = reply.is_none();
+        let uncertain = told.is_none() && !chat_goes && !deletes_there;
+        let (_directory, harness, mut router) = fixture("running");
+        let wrapped = |key: &str| vendetta_protocol::worker_key("00112233aabbccdd", key).unwrap();
+        let key = wrapped("vendetta:conversation:v1/3:omp/3:abc");
+        let process = wrapped(&vendetta_protocol::process_key("boot", "omp", 7, "11"));
+        harness.lock().agents[0]["conversation_key"] = json!(key);
+        harness.lock().agents[0]["process_key"] = json!(process);
+        router.tick().unwrap();
+        harness.lock().delete_agent_reply = reply;
+        harness.lock().history = vec![json!({"id": "history-1", "conversation_key": key,
+            "process_key": process, "provider": "omp", "exited": true})];
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        let clicked = router.handle(&delete_click(&router, true));
+        assert_eq!(clicked.is_err(), uncertain, "{what}: {clicked:?}");
+        if let Err(error) = clicked {
+            assert!(
+                error.to_string().contains("outcome is uncertain"),
+                "{what}: {error:#}"
+            );
+        }
+        let _ = router.tick();
+        let deletes: Vec<_> = harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name.contains("delet"))
+            .map(|(name, args)| (name.clone(), args["agent"].clone()))
+            .filter(|(name, _)| !["deletions_list", "waiting_deletions"].contains(&name.as_str()))
+            .collect();
+        assert_eq!(deletes, [("delete_agent".to_owned(), json!(key))], "{what}");
+        assert_eq!(
+            harness.lock().deleted_topics.len(),
+            usize::from(chat_goes),
+            "{what}"
+        );
+        assert_eq!(harness.lock().history.is_empty(), deletes_there, "{what}");
+        let said = sent_texts(&harness);
+        match &told {
+            Some(told) => assert!(
+                said.iter().any(|text| text.contains(told)),
+                "{what}: {said:?}"
+            ),
+            None => assert!(
+                !said.iter().any(|text| text.contains("nothing was deleted")),
+                "{what}: {said:?}"
+            ),
+        }
+        if !uncertain {
+            assert!(router.state.topics[0].pending.is_none(), "{what}");
+        }
+    }
+}
+
+/// Another Delete ends right as this one plans: its request takes the chat, once,
+/// and nobody is told that nothing was deleted.
+#[test]
+fn a_delete_that_another_one_was_faster_than_says_nothing_untrue() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    router.tick().unwrap();
+    let topic = &router.state.topics[0];
+    harness.lock().history = vec![json!({"id": "history-1", "exited": true,
+        "conversation_key": topic.conversation_key, "process_key": topic.process_key,
+        "provider": topic.provider})];
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    let click = delete_click(&router, true);
+    local_request(&mut router, &harness, DeletionState::Ready);
+    harness.lock().history_taken = true;
+    router.handle(&click).unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert!(harness.lock().deleted_topics.is_empty());
+    router.tick().unwrap();
+    assert_eq!(harness.lock().deleted_topics.len(), 1);
+    assert_eq!(harness.lock().lifecycle, ["terminated", "deleted"]);
+    let said = sent_texts(&harness);
+    assert!(
+        !said.iter().any(|text| text.contains("nothing was deleted")),
+        "{said:?}"
+    );
+}
+
+/// The history still shows the agent running once the wait for its exit is over:
+/// one kept since the owner asked stays, any other chat goes alone.
+#[test]
+fn a_chat_kept_meanwhile_stays_though_its_exit_was_not_seen() {
+    for kept in [false, true] {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        let topic = &router.state.topics[0];
+        harness.lock().history = vec![json!({"id": "history-1", "exited": false,
+            "conversation_key": topic.conversation_key, "process_key": topic.process_key,
+            "provider": topic.provider, "kept": kept})];
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        router.handle(&delete_click(&router, true)).unwrap();
+        assert_eq!(harness.lock().deleted_topics.len(), usize::from(!kept));
+        assert_eq!(router.state.topics[0].deleted, !kept);
+        assert!(router.state.topics[0].pending.is_none());
+        let said = sent_texts(&harness);
+        let told = said
+            .iter()
+            .any(|text| text.contains("nothing was deleted: It is kept"));
+        assert_eq!(told, kept, "{said:?}");
+    }
+}
+
+/// Its worker went away between the stop and the deletion.
+#[test]
+fn delete_says_the_agent_stopped_when_its_worker_then_goes() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    harness.lock().history_refused_once_stopped =
+        Some("worker_unreachable: b is not linked to the coordinator now");
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    router.handle(&delete_click(&router, true)).unwrap();
+    router.tick().unwrap();
+    assert_eq!(harness.lock().lifecycle, ["terminated"]);
+    assert!(harness.lock().deleted_topics.is_empty());
+    assert!(router.state.topics[0].pending.is_none());
+    let said = sent_texts(&harness);
+    let told: Vec<_> = said
+        .iter()
+        .filter(|text| text.contains("deleted"))
+        .collect();
+    assert_eq!(
+        told.last().unwrap().as_str(),
+        "The agent has stopped, but nothing was deleted: b is not linked to the coordinator now. Send /delete again to delete it."
+    );
+    assert!(
+        !said.iter().any(|text| text.contains("Nothing was sent")),
+        "{said:?}"
+    );
+}
+
 #[test]
 fn delete_terminates_before_removing_topic_and_stays_deleted_until_resumed() {
     let (directory, harness, mut router) = fixture("running");
-    // The worker cannot plan its conversation's deletion: its topic goes alone.
+    // The worker cannot plan its conversation's deletion: its topic goes alone,
+    // as no mark set since could keep it.
     harness.lock().refuse_history_plan = true;
+    harness.lock().agents[0]["kept"] = json!(true);
     router.tick().unwrap();
     let destination = router.state.topics[0].destination.clone().unwrap();
     update(&mut router, &harness, 1, "/delete", false);
@@ -690,6 +875,7 @@ fn delete_terminates_before_removing_topic_and_stays_deleted_until_resumed() {
 fn deletion_does_not_replay_uncertain_termination_or_topic_removal() {
     for fail_close in [true, false] {
         let (directory, harness, mut router) = fixture("running");
+        harness.lock().agents[0]["kept"] = json!(true);
         router.tick().unwrap();
         harness.lock().fail_close = fail_close;
         harness.lock().fail_delete = !fail_close;

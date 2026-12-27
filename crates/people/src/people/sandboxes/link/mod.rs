@@ -127,6 +127,8 @@ pub struct Link {
     activity_seq: Mutex<Option<(i64, u64)>>,
     /// The newest note number of its worker taken (`read_notes`).
     notes_seen: Mutex<Option<u64>>,
+    /// Its agents' calls the host answers now.
+    serving: host_calls::Serving,
 }
 
 /// A sandbox's listings, as its own worker returned them (keys unwrapped).
@@ -213,6 +215,7 @@ impl Link {
             team_updates_sync: Mutex::new((0, None)),
             activity_seq: Mutex::new(None),
             notes_seen: Mutex::new(None),
+            serving: Default::default(),
             copied: Mutex::new(None),
             platform: Mutex::new((None, None)),
             own: std::sync::OnceLock::new(),
@@ -578,6 +581,18 @@ impl Link {
                 && conn.hello.lock().unwrap().is_some()
                 && conn.fresh.load(Ordering::Acquire)
         })
+    }
+
+    /// Which of its links is up, by a number no two that are up share; none when it does not run.
+    pub(super) fn linked(&self) -> Option<usize> {
+        let conn = self.conn.lock().unwrap().clone()?;
+        (self.live() && !self.known().paused()).then(|| Arc::as_ptr(&conn).addr())
+    }
+
+    /// Reads its history as last listed.
+    pub(super) fn with_history<T: Default>(&self, read: impl FnOnce(&[Value]) -> T) -> T {
+        let snapshot = self.snapshot.lock().unwrap();
+        snapshot.history.as_deref().map(read).unwrap_or_default()
     }
 
     /// While its container is made again (`cli::updating`), it reads

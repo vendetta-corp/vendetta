@@ -21,7 +21,6 @@ pub(super) use vendetta_agents::terminals::terminal::{
 
 pub(super) use vendetta_agents::agents::handle::SharedScan;
 pub(super) use vendetta_agents::agents::listed::{MASTER, Stale};
-pub(super) use vendetta_agents::agents::prompts::quits;
 pub(crate) use vendetta_protocol::{
     InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
 };
@@ -40,6 +39,7 @@ pub(in crate::control::methods) use agent_ops::idle_activity_key;
 pub(in crate::control::methods) use agent_ops::{AgentProcess, CLOSE_EXIT, idle_state};
 pub(in crate::control::methods) use auth::claimed_origin;
 pub(crate) use auth::{CalledBy, ancestors, decode_image};
+pub(crate) use conversation::inbox::start as start_inbox;
 pub(in crate::control::methods) use deletion_ops::{
     ArchiveKey, process_gone, replaced_process_exited,
 };
@@ -57,7 +57,7 @@ pub(in crate::control::methods) use scan::{
 };
 #[cfg(test)]
 pub(in crate::control::methods) use scan::{RELAYED_READ, Scans, launch_generation};
-pub(crate) use scan::{agents_launched, invalidate_scans, reads_recent_scan};
+pub(crate) use scan::{agents_launched, changes_nothing, invalidate_scans, reads_recent_scan};
 pub(in crate::control::methods) use team_ops::{MAX_TEAM_CALL, conversation_of, pins_view, place};
 #[cfg(test)]
 pub(in crate::control::methods) use team_ops::{known, pinned_conversation, unlisted};
@@ -118,6 +118,14 @@ pub(crate) struct Control {
     /// The text this control sends is as the agent gets it already
     /// (`prompt_lines::written`).
     pub(in crate::control) as_written: bool,
+    /// What this control sends goes to its agent now or not at all, whatever its request: its sender
+    /// tries it again itself.
+    pub(in crate::control) past_inbox: bool,
+    /// Whether the message of the inbox this control gives was written by the
+    /// owner themselves, as was decided when it was taken.
+    saved_owners: Option<bool>,
+    /// The schedule that sent it.
+    saved_schedule: Option<String>,
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
     /// The listed agent a create or delete no agent runs is made for, as its
@@ -149,6 +157,9 @@ pub(crate) struct Control {
     coordinator_link: bool,
     /// Whether the linked caller is an owner worker.
     linked_owner: bool,
+    /// The coordinator's link asks for one who is not the owner on the worker
+    /// it comes from, so nobody is the owner here: [`Self::set_for_agent`].
+    for_agent: bool,
     /// Lists only sandboxes' agents and conversations, never this host's:
     /// a person's link, whose shares are sandbox projects alone, so no
     /// listing it makes needs a scan of `/proc` or the terminals.
@@ -196,6 +207,9 @@ impl Control {
             prompts: vendetta_agents::agents::prompts::installed(),
             sending_as: None,
             as_written: false,
+            past_inbox: false,
+            saved_owners: None,
+            saved_schedule: None,
             creating_for: None,
             named_caller: None,
             naming: None,
@@ -209,6 +223,7 @@ impl Control {
             without_peers: false,
             coordinator_link: false,
             linked_owner: false,
+            for_agent: false,
             sandboxes_only: false,
         }
     }
@@ -244,7 +259,9 @@ impl Control {
     /// The origin a prompt this caller sends a sandbox's agent has: checked
     /// and decided here, as for the host's own agents (`send_message`): a
     /// worker relaying over the coordinator's link, or a sandbox's host,
-    /// decided it; anyone else may only claim a schedule or dictation.
+    /// decided it; anyone else may only claim a schedule or dictation. The
+    /// owner's only when it is their own (`owners_own`), as the receiver takes
+    /// this worker's word for it.
     pub(crate) fn origin_for_sandbox(&mut self, claimed: Option<Value>) -> Result<Value> {
         let claimed = match claimed.filter(|claim| !claim.is_null()) {
             Some(claim) => {
@@ -257,7 +274,16 @@ impl Control {
             }
             None => None,
         };
-        Ok(serde_json::to_value(self.prompt_origin(claimed)?)?)
+        use vendetta_agents::agents::prompts::{Origin, OriginKind};
+        let mut origin = self.prompt_origin(claimed.clone())?;
+        // Unknown while this worker starts, the message still goes, unconfirmed.
+        if origin.kind == OriginKind::Owner
+            && !conversation::prompts::owners_own(self, "send_message", claimed.as_ref())
+                .unwrap_or(false)
+        {
+            origin = Origin::of(OriginKind::Unconfirmed, None);
+        }
+        Ok(serde_json::to_value(origin)?)
     }
 
     /// Whether the text this control sends is as the agent gets it already: a
@@ -313,6 +339,12 @@ impl Control {
         self
     }
 
+    /// Holds this link's calls from now on to what an agent of this worker's
+    /// may, or to the owner's rights again.
+    pub(crate) fn set_for_agent(&mut self, for_agent: bool) {
+        self.for_agent = for_agent;
+    }
+
     pub(super) fn sandbox_link(mut self, link: bool) -> Self {
         self.sandbox_link = link;
         self
@@ -345,7 +377,8 @@ impl Control {
     }
 
     pub(crate) fn fleet_handle(&mut self, target: crate::worker::fleet::Target) -> String {
-        self.fleet_handles.handle("fleet", target)
+        let namespace = self.namespace.clone();
+        self.fleet_handles.handle(&namespace, target)
     }
 
     pub(crate) fn fleet_target(&self, id: &str) -> Option<crate::worker::fleet::Target> {
@@ -431,7 +464,8 @@ impl Control {
         &self,
         plan: &vendetta_agents::agents::deletion::Deletion,
     ) -> Result<()> {
-        vendetta_agents::agents::deletion::carry_out(plan, &self.terminals, self.caller()).map(drop)
+        vendetta_agents::agents::deletion::carry_out(plan, &self.terminals, self.caller(), false)
+            .map(drop)
     }
 
     pub(crate) fn terminals(&self) -> &vendetta_agents::terminals::terminal::Terminals {
@@ -448,6 +482,7 @@ pub(super) fn empty(value: &Value) -> Result<()> {
 }
 
 pub(crate) mod agents;
+mod chat_log;
 mod conversation;
 mod coordinator;
 mod credentials;
@@ -486,6 +521,7 @@ pub(crate) fn dispatches(name: &str) -> bool {
 
 const METHODS: &[&[Method]] = &[
     agents::METHODS,
+    chat_log::METHODS,
     conversation::METHODS,
     coordinator::METHODS,
     credentials::METHODS,

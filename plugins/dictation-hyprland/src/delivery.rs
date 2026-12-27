@@ -105,7 +105,7 @@ pub fn deliver(transcript: &str, target: &WindowTarget, config: &Settings) -> Re
         command_timeout(config),
         &config.hyprctl_command,
     )?;
-    if !status.success() || output.as_slice().trim_ascii() != b"ok" {
+    if !status.success() || output.trim_ascii() != b"ok" {
         return Ok(Outcome::TargetUnavailable);
     }
     Ok(Outcome::Pasted)
@@ -533,7 +533,8 @@ esac
         executable(&helper, "#!/bin/sh\nexec 3<&0\n(sleep 5) <&3 &\nexit 0\n");
         let config = Settings {
             wl_copy_command: helper.to_string_lossy().into_owned(),
-            command_timeout_ms: 50,
+            // Time enough for the helper to start and exit: on macOS a new script takes over 50 ms.
+            command_timeout_ms: 500,
             ..Settings::default()
         };
         let transcript = "x".repeat(2 * 1024 * 1024);
@@ -543,6 +544,6 @@ esac
         let error = format!("{error:#}");
 
         assert!(error.contains("beyond its deadline"));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }

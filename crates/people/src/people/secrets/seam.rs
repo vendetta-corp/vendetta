@@ -7,14 +7,15 @@ use std::{sync::atomic::AtomicBool, time::Duration};
 use vendetta_protocol::secrets::{AgentRef, AuditEntry, ErrorCode, SERVICE_PREFIX};
 
 /// The host serves a sandbox agent's `secret_*` call as it does a local
-/// agent's, for `agent` under its sandbox-wrapped key.
+/// agent's, for `agent` under its sandbox-wrapped key, whose link may be down
+/// by the time there is an answer.
 pub(crate) fn serve_agent(
     method: &str,
     params: Value,
     agent: AgentRef,
     stop: &AtomicBool,
-) -> Result<Value> {
-    vendetta_secrets::methods::serve_as(
+) -> vendetta_secrets::Handing<'static> {
+    vendetta_secrets::methods::serve_handing(
         crate::secrets::worker(),
         method,
         params,

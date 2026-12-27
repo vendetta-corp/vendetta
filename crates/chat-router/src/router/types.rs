@@ -96,8 +96,7 @@ impl Resumed {
             Self::Host { target, server } => {
                 agent.sandbox.is_none()
                     && agent.server_key.as_deref() == Some(server.as_str())
-                    && format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane)
-                        == *target
+                    && agent.target() == *target
             }
             Self::Sandbox { name, process } => {
                 agent
@@ -127,12 +126,17 @@ pub struct Message {
     pub(super) final_reference: Option<vendetta_protocol::FinalReference>,
     #[serde(default)]
     pub(super) schedule_run: Option<String>,
+    #[serde(default)]
+    pub(super) record: Option<vendetta_protocol::relayed::Record>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct QuestionState {
     pub(super) id: String,
     pub(super) question: Option<vendetta_protocol::Question>,
+    /// The key of the tool call that asks it.
+    #[serde(default)]
+    pub(super) call: Option<String>,
     pub(super) images_supported: bool,
     /// The agent's terminal could not be read: `question` is what it last
     /// showed, and none is not known to be none.
@@ -195,6 +199,10 @@ pub enum Pending {
         /// Its topic is deleted once the agent has exited.
         #[serde(default)]
         delete: bool,
+        /// The owner kept it already when they asked: a mark set since stops
+        /// the deletion.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        kept: bool,
     },
     DeleteTopic {
         sequence: i64,
@@ -218,13 +226,24 @@ pub struct RenameIntent {
     pub(crate) name: Option<String>,
 }
 
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Progress {
     pub(super) message_id: String,
     pub(super) chunks: usize,
     pub(super) total_chunks: usize,
+    /// Of the chunks sent, without those of the task list the Master's chat adds.
     pub(super) fingerprint: String,
+    /// How many of the chunks sent are of that task list.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) listed: usize,
+    /// Of that whole task list, which may change before a reply cut part-way goes on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) footer: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -244,6 +263,8 @@ pub(super) struct LiveText {
     pub(super) cursor: Option<String>,
     pub(super) turn_id: Option<String>,
     pub(super) text: String,
+    /// The marks of what was cut off whole: a tool line after it says no time of its own.
+    pub(super) below: String,
     pub(super) sent: Option<String>,
     pub(super) next_edit: Option<Instant>,
     /// A failed progress send or edit waits until then before trying again.
@@ -256,6 +277,46 @@ pub(super) struct LiveText {
     pub(super) shown: usize,
     /// The turn's code changes by key, in memory only, for the transports that draw them.
     pub(super) edits: Vec<crate::app_wire::LiveEdit>,
+}
+
+impl LiveText {
+    /// The running message is done: the next starts with what it never showed, under the marks of
+    /// the response that was cut there.
+    pub(super) fn go_on_below(&mut self) {
+        if !self.text.is_empty() {
+            let rest = self.text.get(self.shown..).unwrap_or_default();
+            let rest = rest.trim_start_matches('\n').to_owned();
+            self.below = vendetta_protocol::marks_at(&self.text, self.text.len() - rest.len());
+            self.text.clear();
+            self.push(&rest);
+        }
+        self.shown = 0;
+        self.sent = None;
+        self.next_edit = None;
+    }
+
+    pub(super) fn push(&mut self, text: &str) {
+        if text.is_empty() || !self.text.is_empty() {
+            self.text.push_str(text);
+            return;
+        }
+        let text = text.trim_start_matches('\n');
+        let marks = std::mem::take(&mut self.below);
+        if !text.starts_with('\u{2029}') {
+            self.text.push_str(&marks);
+        }
+        self.text.push_str(text);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.text.clear();
+        self.below.clear();
+        self.edits.clear();
+        self.shown = 0;
+        self.sent = None;
+        self.next_edit = None;
+        self.schedule_run = None;
+    }
 }
 
 #[derive(Deserialize)]
@@ -274,6 +335,8 @@ pub(super) struct Commentary {
     pub(super) subagents: Vec<crate::app_wire::Subagent>,
     #[serde(default)]
     pub(super) edits: Vec<crate::app_wire::LiveEdit>,
+    #[serde(default)]
+    pub(super) pieces: Vec<vendetta_protocol::Piece>,
 }
 
 #[derive(Deserialize)]
@@ -316,6 +379,10 @@ pub(super) struct DialogNotice {
 /// command, file, or other input; what its agent says the call is for only when there is no
 /// other), and why the provider asks.
 pub(super) fn approval_text(open: &vendetta_protocol::relayed::Approval) -> String {
+    if open.plan.is_some() {
+        // Its words are on the card alone.
+        return "Approval needed\n\nIts plan is ready.".into();
+    }
     let named = ["command", "file_path", "url", "path", "pattern", "query"];
     let said = open.input.get("description");
     let shown = named
@@ -387,13 +454,18 @@ pub struct Topic {
     pub(crate) deleted: bool,
     #[serde(default)]
     pub(super) superseded: bool,
-    /// The fleet worker that held the conversation when it was bound here,
-    /// while its key names none: the coordinator's app sees the worker it is
-    /// relayed through unwrapped and every other wrapped, so one
-    /// conversation comes under either form as the relay moves, and is
-    /// still this topic's (`topics.rs`, `fleet_form`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The worker that held the conversation when it was bound, of a topic
+    /// saved before every key named its computer: read by the repair alone (`names.rs`).
+    #[serde(default, skip_serializing)]
     pub(super) worker: Option<String>,
+    /// The process keys its conversation was listed by before it had a
+    /// session, as the worker last gave them: links made then open this chat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) process_key_spent: bool,
     #[serde(default)]
     pub(super) closing: bool,
     pub(super) state: Option<AgentState>,

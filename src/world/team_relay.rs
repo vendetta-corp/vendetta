@@ -14,10 +14,6 @@ pub(super) const NOTICE: &str = "Vendetta team update";
 /// How every notice ends.
 pub(super) const ENDS: &str = "grouped and summarized with these links.";
 
-/// The alert repeat window (`ALERT_REPEAT`) here: an agent's event within it
-/// of its last alerted one is that one again, told to nobody.
-const REPEAT: std::time::Duration = std::time::Duration::from_millis(1000);
-
 /// A worker and its fixture agents by name, each titled with its name.
 pub(super) struct Team {
     /// Ends its tmux server when dropped (first: its socket is in the
@@ -28,6 +24,10 @@ pub(super) struct Team {
     pub(super) key: HashMap<String, String>,
     /// The owner at a terminal, as owner-only calls need.
     pub(super) owner: Agent,
+    /// The alert repeat window (`ALERT_REPEAT`).
+    repeat: std::time::Duration,
+    /// When each agent was last set to a state other than running.
+    stopped: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// Kept subscribed: a worker keeps notifications only while one is.
     _listener: vendetta_protocol_rt::Client,
 }
@@ -57,13 +57,12 @@ impl Team {
         place: impl Fn(&Worker, &str) -> (PathBuf, Option<&'static str>),
         timers: &[(&str, &str)],
     ) -> Self {
-        let repeat = REPEAT.as_millis().to_string();
         // SAFETY: set before the worker starts any thread of this test process.
         unsafe {
             for (name, value) in [
                 ("VENDETTA_TEST_RELAY_WINDOW_MS", "500"),
                 ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "200"),
-                ("VENDETTA_TEST_ALERT_REPEAT_MS", repeat.as_str()),
+                ("VENDETTA_TEST_ALERT_REPEAT_MS", "1000"),
                 ("VENDETTA_TEST_ALERT_HOLD_MS", "250"),
                 ("VENDETTA_TEST_AGENT_SCAN_MS", "100"),
             ]
@@ -73,6 +72,7 @@ impl Team {
                 std::env::set_var(name, value);
             }
         }
+        let repeat = vendetta_protocol::timer("ALERT_REPEAT", std::time::Duration::MAX);
         let (dir, instance) = super::worker::folders("relay");
         let path = dir.path().to_path_buf();
         let tmux = path.join("tmux.sock");
@@ -139,6 +139,8 @@ impl Team {
             agents,
             key,
             owner,
+            repeat,
+            stopped: Default::default(),
             _listener: listener,
             _tmux: tmux_owned,
         }
@@ -147,6 +149,17 @@ impl Team {
     /// `method` called by the owner at their terminal.
     pub(super) fn as_owner(&self, method: &str, params: Value) -> anyhow::Result<Value> {
         self.worker.as_agent(&self.owner, method, params)
+    }
+
+    /// Its worker restarted, as a deploy does.
+    fn restarted(self) -> Self {
+        let worker = self.worker.restart(&[]).unwrap();
+        let listener = worker.subscribed(&[Topic::Notifications]);
+        Self {
+            worker,
+            _listener: listener,
+            ..self
+        }
     }
 
     pub(super) fn agent(&self, name: &str) -> &Agent {
@@ -178,7 +191,24 @@ impl Team {
     }
 
     pub(super) fn set(&self, name: &str, changes: Value) {
+        let stops = changes["state"]
+            .as_str()
+            .is_some_and(|state| state != "running");
         self.worker.status(self.agent(name), changes);
+        if stops {
+            let mut stopped = self.stopped.lock().unwrap();
+            stopped.insert(name.to_owned(), std::time::Instant::now());
+        }
+    }
+
+    /// Waits until `name`'s next event is past the repeat window of its last:
+    /// within it, it would be that one again, told to nobody.
+    pub(super) fn past_repeat(&self, name: &str) {
+        let last = self.stopped.lock().unwrap().get(name).copied();
+        if let Some(last) = last {
+            // sleep-ok: the alert repeat window is a timer no event ends.
+            std::thread::sleep(self.repeat.saturating_sub(last.elapsed()));
+        }
     }
 
     /// `manager` takes `members`, muted, once briefed.
@@ -217,8 +247,9 @@ impl Team {
             .collect()
     }
 
-    /// `name` runs, as the worker's scan sees.
+    /// `name` runs, as the worker's scan sees, its last event past repeating.
     pub(super) fn run(&self, name: &str) {
+        self.past_repeat(name);
         self.set(name, json!({"state": "running", "detail": "Working"}));
         wait(&format!("{name} runs"), || self.state(name) == "running");
         self.worker.seen_running(self.agent(name));
@@ -511,7 +542,6 @@ fn a_notices_turn_is_quiet_unless_flagged_a_read_reply_is_not_relayed_and_a_refu
     let second = "RELAY_REPLY_TWO: read by the manager already.";
     let before = team.typed("manager").len();
     turn("finisher", second);
-    let second_ended = std::time::Instant::now();
     std::thread::sleep(SCANS);
     let read = team
         .worker
@@ -538,8 +568,6 @@ fn a_notices_turn_is_quiet_unless_flagged_a_read_reply_is_not_relayed_and_a_refu
     );
     wait("the manager asks", || team.state("manager") == "input");
     let before = team.typed("manager").len();
-    // sleep-ok: the finisher's next turn past the repeat window of its last, which it would repeat.
-    std::thread::sleep((REPEAT + SCANS).saturating_sub(second_ended.elapsed()));
     team.turn("finisher", "RELAY_REPLY_THREE");
     let mut fallback = Vec::new();
     wait("the owner gets the refused event", || {
@@ -727,17 +755,7 @@ fn a_member_of_two_managers_reaches_each_and_the_owner_only_when_neither_takes_i
             .collect()
     };
 
-    // Each finisher turn ends past the repeat window of its last, which it
-    // would repeat, told to nobody.
-    let mut ended: Option<std::time::Instant> = None;
-    let mut turn = |text: &str| {
-        if let Some(last) = ended {
-            // sleep-ok: the alert repeat window is a timer no event ends.
-            std::thread::sleep((REPEAT + SCANS).saturating_sub(last.elapsed()));
-        }
-        team.turn("finisher", text);
-        ended = Some(std::time::Instant::now());
-    };
+    let turn = |text: &str| team.turn("finisher", text);
 
     // Each gets its own notice; both took it, so the owner hears nothing.
     let (manager_before, co_before) = (team.typed("manager").len(), team.typed("co").len());
@@ -797,9 +815,13 @@ fn turns(team: &Team, turns: &[(&str, &str)]) {
 fn a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_waits() {
     let team = Team::start("", &["manager", "finisher", "approver"]);
     team.assign("manager", &["finisher", "approver"]);
-    team.worker
-        .configure("[teams]\nremind_after = \"1s\"\n")
-        .unwrap();
+    // Long while the manager acts, then short: what waits then is due.
+    let remind_after = |period: &str| {
+        team.worker
+            .configure(&format!("[teams]\nremind_after = \"{period}\"\n"))
+            .unwrap();
+    };
+    remind_after("1s");
     let key = &team.key;
     let reply = |name: &str, text: &str| format!("[reply]({})", link(&key[name], Some(text)));
 
@@ -817,8 +839,9 @@ fn a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_wai
         "{update}"
     );
 
-    // The approver's turn, in the same notice, is the one not acted on.
+    // The approver's turn is the one not acted on.
     let before = team.typed("manager").len();
+    remind_after("1h");
     turns(
         &team,
         &[
@@ -838,6 +861,7 @@ fn a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_wai
         )
         .unwrap();
     assert_eq!(sent["submitted"], true, "{sent}");
+    remind_after("1s");
     let update = team.typed_after("manager", before, "the second reminder", |text| {
         text.split_once(REMINDED)
             .is_some_and(|(_, later)| later.contains(ENDS))
@@ -883,14 +907,130 @@ fn a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_wai
 }
 
 #[test]
+fn a_held_turn_outlives_a_worker_restart_and_is_told_once() {
+    let team = Team::start("", &["manager", "finisher", "approver"]);
+    team.assign("manager", &["finisher", "approver"]);
+    team.worker
+        .configure("[teams]\nhold_background = \"5s\"\n")
+        .unwrap();
+    team.run("finisher");
+    team.worker
+        .reply(team.agent("finisher"), "RELAY_OVER_RESTART");
+    let before = team.typed("manager").len();
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": [{"id": "b1", "kind": "shell"}]}),
+    );
+    team.worker.seen_ended(team.agent("finisher"));
+    let team = team.restarted();
+    let told = team.typed_after("manager", before, "the held turn", |text| {
+        text.contains("RELAY_OVER_RESTART")
+    });
+    assert!(
+        told.contains("finished its turn; 1 background job still running: [reply]"),
+        "{told}"
+    );
+    // Told before the next restart, its work's end tells it no second time.
+    team.worker.seen_told(team.agent("finisher"));
+    let told_at = team.typed("manager").len();
+    let team = team.restarted();
+    wait("the finisher is listed", || {
+        team.state("finisher") == "running"
+    });
+    let updated_ms = team.listed("finisher")["updated_ms"].clone();
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": [], "updated_ms": updated_ms}),
+    );
+    wait("the background work ends", || {
+        team.state("finisher") == "idle"
+    });
+    team.turn("approver", "RELAY_AFTER_RESTARTS");
+    let later = team.typed_after("manager", told_at, "the later notice", |text| {
+        text.split_once("RELAY_AFTER_RESTARTS")
+            .is_some_and(|(_, after)| after.contains(ENDS))
+    });
+    assert!(
+        !later.contains("RELAY_OVER_RESTART"),
+        "told again:\n{later}"
+    );
+}
+
+#[test]
+fn a_held_turn_whose_next_runs_at_a_restart_is_counted_in_the_nexts_update() {
+    let team = Team::start("", &["manager", "finisher"]);
+    team.assign("manager", &["finisher"]);
+    team.run("finisher");
+    team.worker
+        .reply(team.agent("finisher"), "RELAY_HELD_FIRST");
+    let before = team.typed("manager").len();
+    let work = json!([{"id": "b1", "kind": "shell"}]);
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": work}),
+    );
+    team.worker.seen_owed(team.agent("finisher"));
+    // Twice, the next turn running on.
+    team.run("finisher");
+    let team = team.restarted().restarted();
+    wait("the finisher runs on", || {
+        team.state("finisher") == "running"
+    });
+    team.worker.seen_running(team.agent("finisher"));
+    // More than how far apart one end may be dated.
+    // sleep-ok: two ends' times are apart, which no event says.
+    std::thread::sleep(std::time::Duration::from_millis(2_100));
+    team.worker.reply(team.agent("finisher"), "RELAY_NEXT");
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": []}),
+    );
+    let told = team.typed_after("manager", before, "the next turn's update", |text| {
+        text.contains("RELAY_NEXT")
+    });
+    assert!(
+        told.contains("(after 1 earlier turn ended with work running, untold)"),
+        "{told}"
+    );
+}
+
+#[test]
+fn a_restart_before_the_managers_hear_of_an_approval_alerts_the_owner_no_second_time() {
+    let team = Team::placed_with(
+        "",
+        &["manager", "approver"],
+        |worker, _| (worker.dir.join("work"), None),
+        &[("VENDETTA_TEST_RELAY_WINDOW_MS", "3000")],
+    );
+    team.assign("manager", &["approver"]);
+    team.run("approver");
+    let before = team.typed("manager").len();
+    team.set(
+        "approver",
+        json!({"state": "approval", "detail": "Run the build?"}),
+    );
+    wait("the owner hears", || team.alerted("approver").len() == 1);
+    team.worker.seen_owed(team.agent("approver"));
+    assert_eq!(team.typed("manager").len(), before, "its managers wait");
+    let told = team.alerted("approver");
+    let team = team.restarted();
+    team.typed_after("manager", before, "the approval's update", |text| {
+        text.contains("waits on a permission dialog")
+    });
+    let again: Vec<Value> = team.alerted("approver");
+    let again = again.iter().filter(|alert| !told.contains(alert)).count();
+    assert_eq!(again, 0);
+}
+
+#[test]
 fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_next_replaces_it() {
     let team = Team::start("", &["manager", "finisher", "approver"]);
     team.assign("manager", &["finisher", "approver"]);
     team.worker
-        .configure("[teams]\nhold_background = \"1s\"\n")
+        .configure("[teams]\nhold_background = \"2s\"\n")
         .unwrap();
     let key = &team.key;
-    let hold = std::time::Duration::from_secs(1);
+    let hold = std::time::Duration::from_secs(2);
 
     // Told only after the hold, with what still runs; it reads running meanwhile.
     team.set(
@@ -931,7 +1071,6 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
     wait("the background work ends", || {
         team.state("finisher") == "idle"
     });
-    let work_ended = std::time::Instant::now();
     team.turn("approver", "RELAY_AFTER_BACKGROUND");
     let later = team.typed_after("manager", told_at, "the later notice", |text| {
         text.split_once("RELAY_AFTER_BACKGROUND")
@@ -942,10 +1081,8 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
         "told again:\n{later}"
     );
 
-    // A held turn the next replaces is never told; the next says so. Both
-    // end past the repeat window of the work's end, which they would repeat.
-    // sleep-ok: the alert repeat window is a timer no event ends.
-    std::thread::sleep((REPEAT + SCANS).saturating_sub(work_ended.elapsed()));
+    // A held turn the next replaces is never told; the next says so.
+    team.past_repeat("finisher");
     team.set(
         "finisher",
         json!({"state": "running", "detail": "Working", "background": []}),

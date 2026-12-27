@@ -10,6 +10,7 @@ pub mod credentials;
 pub mod git_proxy;
 pub mod hosts;
 pub mod identity;
+mod jobs;
 pub mod login_bridge;
 pub mod people;
 pub mod proxies;

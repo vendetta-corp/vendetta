@@ -6,9 +6,11 @@
 //! (`proxies.rs`), windowed as `vendetta_link::pipes` carries them.
 //! One thread owns the WebSocket ([`drive`]); everything else queues lines.
 
+pub mod agents;
 mod calls;
 mod driver;
 mod forward;
+pub mod settled;
 #[cfg(test)]
 mod tests;
 pub mod wire;
@@ -28,13 +30,16 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_link::{Channels, EVENTS, Pipe, Pipes, Side, pipes::SuspendedPipe};
-use vendetta_protocol::{Event, Frame};
+use vendetta_protocol::{
+    Event, Frame,
+    rpc::coordinator::{COORDINATOR_UNREACHABLE, LINK_PROTOCOL},
+};
 use vendetta_protocol_rt::Uncertain;
 use wire::{Line, Own};
 
@@ -50,6 +55,32 @@ const LOCAL_WRITE: Duration = Duration::from_secs(5);
 /// Connections to the coordinator's proxies open at once on one link: as
 /// many as a worker's target takes of both (`plugins/claude-proxy`).
 pub(crate) const PIPES: usize = 192;
+
+/// How long the other end has to answer a channel's hello.
+/// `VENDETTA_TEST_LINK_HELLO_MS` in a test.
+fn hello_time() -> Duration {
+    vendetta_protocol::deadline("LINK_HELLO", Duration::from_secs(10))
+}
+
+/// A call that was never sent: the link is down, or the other end gave its
+/// channel no hello. In the words of a worker, whose other end is the
+/// coordinator; there it is a worker (`route.rs`, which says so).
+#[derive(Debug)]
+pub struct Unsent(String);
+
+impl Unsent {
+    pub fn why(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{COORDINATOR_UNREACHABLE}: {}", self.0)
+    }
+}
+
+impl std::error::Error for Unsent {}
 
 enum Reply {
     Done(Value),
@@ -96,16 +127,28 @@ pub struct Link {
     next_id: AtomicU64,
     closed: AtomicBool,
     suspending: AtomicBool,
-    resumable_pipes: AtomicBool,
+    /// The link protocol both ends speak.
+    protocol: AtomicU32,
     /// The peer's channels into this end: the local stream serving each.
     served: Mutex<HashMap<u32, UnixStream>>,
     /// Channels this end opened as streams ([`Link::open_stream`]): the far
-    /// end of each, with its generation, as a number is used again.
-    streams: Mutex<HashMap<u32, (u64, UnixStream)>>,
-    generation: AtomicU64,
+    /// end of each. Its reader holds the number until its last line is read.
+    streams: Mutex<HashMap<u32, UnixStream>>,
     accept: Accept,
     on_event: OnEvent,
     seq: AtomicU64,
+    /// Lines and pings heard from the peer.
+    heard: AtomicU64,
+    /// When it was last heard, and last asked whether it is there
+    /// ([`Self::answers`]), in milliseconds from `began`.
+    began: Instant,
+    heard_ms: AtomicU64,
+    asked_ms: AtomicU64,
+    /// It was heard since it was asked.
+    answered: AtomicBool,
+    /// `heard` when a channel's hello went unanswered: nothing more is asked of a peer that
+    /// hangs until it is heard again, so it costs each caller nothing.
+    hung: Mutex<Option<u64>>,
     /// Connections to the coordinator's proxies, the worker's end opening them.
     pipes: Arc<Pipes>,
     /// Written whenever a line is queued, so [`drive`] sends it at once
@@ -143,13 +186,18 @@ impl Link {
                 next_id: AtomicU64::new(1),
                 closed: AtomicBool::new(false),
                 suspending: AtomicBool::new(false),
-                resumable_pipes: AtomicBool::new(true),
+                protocol: AtomicU32::new(LINK_PROTOCOL),
                 served: Mutex::default(),
                 streams: Mutex::default(),
-                generation: AtomicU64::new(0),
                 accept,
                 on_event,
                 seq: AtomicU64::new(0),
+                heard: AtomicU64::new(0),
+                began: Instant::now(),
+                heard_ms: AtomicU64::new(0),
+                asked_ms: AtomicU64::new(0),
+                answered: AtomicBool::new(false),
+                hung: Mutex::default(),
                 pipes: {
                     let this = this.clone();
                     Pipes::with_most(
@@ -168,12 +216,17 @@ impl Link {
         )
     }
 
-    pub fn set_resumable_pipes(&self, resumable: bool) {
-        self.resumable_pipes.store(resumable, Ordering::Release);
+    /// Its ends agreed on link protocol `protocol`: the newest until told.
+    pub fn agreed(&self, protocol: u32) {
+        self.protocol.store(protocol, Ordering::Release);
+    }
+
+    pub fn protocol(&self) -> u32 {
+        self.protocol.load(Ordering::Acquire)
     }
 
     pub fn resumable_pipes(&self) -> bool {
-        self.resumable_pipes.load(Ordering::Acquire)
+        self.protocol() >= 7
     }
 
     /// Readable whenever a line is queued, until the next [`Driver::pass`].
@@ -191,7 +244,7 @@ impl Link {
     }
 
     fn send_bytes(&self, line: Vec<u8>) -> Result<()> {
-        ensure!(!self.closed(), "coordinator_unreachable: the link is down");
+        ensure!(!self.closed(), Unsent("the link is down".into()));
         let size = line.len();
         let queued = self.queued.fetch_add(size, Ordering::AcqRel) + size;
         if queued > self.bound || self.out.try_send(line).is_err() {
@@ -201,7 +254,7 @@ impl Link {
             } else {
                 self.close();
             }
-            bail!("coordinator_unreachable: the link stopped reading");
+            bail!(Unsent("the link stopped reading".into()));
         }
         // Full, it is awake already.
         let _ = (&self.wake.1).write(&[0]);
@@ -265,7 +318,7 @@ impl Link {
         for (_, stream) in self.served.lock().unwrap().drain() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
-        for (_, (_, stream)) in self.streams.lock().unwrap().drain() {
+        for (_, stream) in self.streams.lock().unwrap().drain() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         self.channels.clear();
@@ -434,8 +487,11 @@ impl Link {
         self.pipes.len()
     }
 
-    fn fail_channel(&self, c: u32, error: &str) {
+    /// The peer closed the own channel `c`: what waits on it fails, and what its holder
+    /// asks later is not sent. One step under the calls' lock, so no call comes in between.
+    fn channel_closed(&self, c: u32, error: &str) {
         let mut pending = self.pending.lock().unwrap();
+        self.channels.closed(c);
         let keys: Vec<_> = pending
             .keys()
             .filter(|(channel, _)| *channel == c)
@@ -451,7 +507,14 @@ impl Link {
     fn request(&self, c: u32, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = mpsc::sync_channel(1);
-        self.pending.lock().unwrap().insert((c, id), sender);
+        {
+            let mut pending = self.pending.lock().unwrap();
+            ensure!(
+                !self.channels.is_closed(c),
+                Unsent("the other side closed the connection; try again".into())
+            );
+            pending.insert((c, id), sender);
+        }
         let frame = Frame::Request {
             id,
             method: method.into(),
@@ -477,9 +540,57 @@ impl Link {
         self.lease_for_caller(false)
     }
 
+    /// The peer said something.
+    pub fn hear(&self) {
+        self.heard.fetch_add(1, Ordering::AcqRel);
+        self.heard_ms.store(self.now_ms(), Ordering::Release);
+        if self.asked_ms.swap(0, Ordering::AcqRel) != 0 {
+            self.answered.store(true, Ordering::Release);
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.began.elapsed().as_millis() as u64
+    }
+
+    /// Whether the peer was heard within `fresh`. If not it is asked, once
+    /// each `fresh` until it is heard: a peer that hangs, or that the network
+    /// lost, keeps its link up until its silence ends it.
+    pub fn answers(&self, fresh: Duration) -> bool {
+        let (now, fresh) = (self.now_ms(), fresh.as_millis() as u64);
+        if now.saturating_sub(self.heard_ms.load(Ordering::Acquire)) < fresh {
+            return true;
+        }
+        let asked = self.asked_ms.load(Ordering::Acquire);
+        if asked == 0 || now.saturating_sub(asked) >= fresh {
+            self.asked_ms.store(now.max(1), Ordering::Release);
+            let _ = self.send(&Line::Other(Own::Ping));
+        }
+        false
+    }
+
+    /// Whether the peer was heard since [`Self::answers`] asked it, once.
+    pub fn answered(&self) -> bool {
+        self.answered.swap(false, Ordering::AcqRel)
+    }
+
+    /// The peer left a hello unanswered.
+    pub fn unanswered(&self) {
+        *self.hung.lock().unwrap() = Some(self.heard.load(Ordering::Acquire));
+    }
+
+    /// Whether the peer left a hello unanswered and was not heard since.
+    pub fn hangs(&self) -> bool {
+        *self.hung.lock().unwrap() == Some(self.heard.load(Ordering::Acquire))
+    }
+
     /// A channel of this end's, said hello on, noting whether the caller is
-    /// an owner worker.
+    /// an owner worker. [`Unsent`] when no hello came back.
     pub fn lease_for_caller(self: &Arc<Self>, owner_caller: bool) -> Result<Lease> {
+        ensure!(
+            self.closed() || !self.hangs(),
+            Unsent("The other side did not answer in time".into())
+        );
         let c = self
             .channels
             .allocate()
@@ -498,8 +609,19 @@ impl Link {
         } else {
             json!({"plugin": "coordinator-link", "protocol": vendetta_protocol::PROTOCOL})
         };
-        self.request(c, "hello", hello, Duration::from_secs(10))
-            .map_err(|error| anyhow!("{error:#}"))?;
+        let (began, whole) = (Instant::now(), hello_time());
+        self.request(c, "hello", hello, whole).map_err(|error| {
+            match error.downcast::<Uncertain>() {
+                Ok(unanswered) => {
+                    // A caller with less time left says nothing of the peer.
+                    if began.elapsed() >= whole {
+                        self.unanswered();
+                    }
+                    Unsent(unanswered.0).into()
+                }
+                Err(error) => error,
+            }
+        })?;
         Ok(lease)
     }
 
@@ -508,29 +630,33 @@ impl Link {
     /// events included. Closing the stream closes the channel; the channel's
     /// or the link's end shuts the stream.
     pub fn open_stream(self: &Arc<Self>) -> Result<UnixStream> {
+        let (near, far) = UnixStream::pair()?;
+        far.set_write_timeout(Some(LOCAL_WRITE))?;
+        let reader = far.try_clone()?;
         let c = self
             .channels
             .allocate()
             .context("coordinator_busy: every channel of the link is in use; try again")?;
-        let (near, far) = UnixStream::pair()?;
-        far.set_write_timeout(Some(LOCAL_WRITE))?;
-        let reader = far.try_clone()?;
-        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
-        self.streams.lock().unwrap().insert(c, (generation, far));
-        if let Err(error) = self.send(&Line::Open { c }) {
-            self.streams.lock().unwrap().remove(&c);
-            self.channels.reuse(c);
+        self.streams.lock().unwrap().insert(c, far);
+        let opened = self.send(&Line::Open { c }).and_then(|()| {
+            let kind = forward::Kind::Opened { c };
+            Ok(self.forwards.add(self, kind, reader)?)
+        });
+        if let Err(error) = opened {
+            self.stream_ended(c);
             return Err(error);
         }
-        if let Err(error) = self
-            .forwards
-            .add(self, forward::Kind::Opened { c, generation }, reader)
-        {
-            self.streams.lock().unwrap().remove(&c);
-            let _ = self.send(&Line::Close { c });
-            return Err(error.into());
-        }
         Ok(near)
+    }
+
+    /// The stream on the own channel `c` is read to its end: the channel closes, unless the
+    /// peer or the link closed it, and its number is let go.
+    fn stream_ended(&self, c: u32) {
+        let open = self.streams.lock().unwrap().remove(&c).is_some();
+        if open {
+            let _ = self.send(&Line::Close { c });
+        }
+        self.channels.let_go(c);
     }
 
     /// One line from the peer; the link's own lines go back to the caller.
@@ -551,16 +677,18 @@ impl Link {
                     .lock()
                     .unwrap()
                     .get(&c)
-                    .and_then(|(_, stream)| stream.try_clone().ok());
+                    .and_then(|stream| stream.try_clone().ok());
                 if let Some(mut stream) = stream {
                     let written = stream
                         .write_all(frame.get().as_bytes())
                         .and_then(|()| stream.write_all(b"\n"));
                     if written.is_err()
-                        && let Some((_, stream)) = self.streams.lock().unwrap().remove(&c)
+                        && let Some(stream) = self.streams.lock().unwrap().remove(&c)
                     {
+                        // Before its reader sees the end and lets the number go.
+                        let told = self.send(&Line::Close { c });
                         let _ = stream.shutdown(std::net::Shutdown::Both);
-                        self.send(&Line::Close { c })?;
+                        told?;
                     }
                 } else if self.channels.ours(c) && c != EVENTS {
                     let frame: Frame =
@@ -588,11 +716,11 @@ impl Link {
                 }
             }
             Line::Closed { c, error } => {
-                if let Some((_, stream)) = self.streams.lock().unwrap().remove(&c) {
+                // The stream first: once the number is free, it is the next one's.
+                if let Some(stream) = self.streams.lock().unwrap().remove(&c) {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                 }
-                self.fail_channel(c, error.as_deref().unwrap_or("Channel closed"));
-                self.channels.reuse(c);
+                self.channel_closed(c, error.as_deref().unwrap_or("Channel closed"));
             }
             Line::Pipe(Pipe::Shut { s, error }) => {
                 if self.resumable_pipes()
@@ -623,23 +751,21 @@ impl Link {
     fn open_served(self: &Arc<Self>, c: u32) -> Result<()> {
         let mut served = self.served.lock().unwrap();
         self.channels.accept(c)?;
-        let stream = match (self.accept)() {
-            Ok(stream) => stream,
-            Err(error) => {
-                self.channels.ended(c);
-                return Err(error);
-            }
-        };
-        // A local reader that stops reading loses its channel, never the link.
-        stream.set_write_timeout(Some(LOCAL_WRITE))?;
-        let reader = stream.try_clone()?;
-        served.insert(c, stream);
-        if let Err(error) = self.forwards.add(self, forward::Kind::Served { c }, reader) {
+        let opened = (|| -> Result<()> {
+            let stream = (self.accept)()?;
+            // A local reader that stops reading loses its channel, never the link.
+            stream.set_write_timeout(Some(LOCAL_WRITE))?;
+            let reader = stream.try_clone()?;
+            served.insert(c, stream);
+            Ok(self
+                .forwards
+                .add(self, forward::Kind::Served { c }, reader)?)
+        })();
+        if opened.is_err() {
             served.remove(&c);
             self.channels.ended(c);
-            return Err(error.into());
         }
-        Ok(())
+        opened
     }
 
     fn write_served(&self, c: u32, frame: &[u8]) {
@@ -666,7 +792,8 @@ impl Link {
     }
 }
 
-/// A channel this end opened; closed when dropped.
+/// A channel this end opened; closed when dropped. Once the peer closed it, no call goes on
+/// it any more.
 pub struct Lease {
     link: Arc<Link>,
     c: u32,
@@ -679,8 +806,11 @@ impl Lease {
 }
 
 impl Drop for Lease {
+    /// The number is let go behind the close: whoever has it next opens it after that.
     fn drop(&mut self) {
-        let _ = self.link.send(&Line::Close { c: self.c });
-        self.link.fail_channel(self.c, "Channel closed");
+        if !self.link.channels.is_closed(self.c) {
+            let _ = self.link.send(&Line::Close { c: self.c });
+        }
+        self.link.channels.let_go(self.c);
     }
 }

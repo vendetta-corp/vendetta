@@ -29,7 +29,7 @@ Folders ruled from elsewhere: `crates/{tmux,terminal}`, `plugins/{terminal-*,sho
 
 - tmux is optional. Agents are found in `/proc`, keyed by boot, PID and process start time; a pane is only where one is shown. Agents outside tmux are listed by git project and controlled through native channels; agents in another tmux server, or whose environment names another state directory, stay unlisted. One worker and scheduler per user.
 - Match status records to PID and process start time. Quiet output alone never makes a running agent idle.
-- Hooks only observe. Only the owner decides approvals. Integration errors never break the provider's UI. Never persist prompts, answers, messages or tool arguments (exceptions: `docs/dev/people.md`, `crates/chat-router/AGENTS.md`).
+- Hooks only observe. Only the owner decides approvals. Integration errors never break the provider's UI. Never persist prompts, answers, messages or tool arguments (exceptions: `docs/dev/people.md`, `crates/chat-router/AGENTS.md`, and the message log, `crates/message-log`, alone: its words go to no log line, error or fixture).
 - Root sessions get one system-prompt line pointing at the `vendetta` skill; teammates and task agents don't.
 - Installing preserves other hooks, extensions and config. No credentials or network are required; messaging is opt-in.
 - Worker, scheduler and plugins exit on any panic or a quiet heartbeat so the supervisor restarts them; keep every blocking call bounded below the heartbeat limit.
@@ -38,8 +38,8 @@ Folders ruled from elsewhere: `crates/{tmux,terminal}`, `plugins/{terminal-*,sho
 
 - New worktree: `tests/worktree NAME` (warm target).
 - Run every build and test through `tests/slot`. While working, test only what you touch: `cargo check -p CRATE`, `cargo nextest run -p CRATE NAME`, `tests/slot --integration python3 tests/X.py`.
-- Before merging: the pull request's `gate` and Mac jobs green on GitHub (`docs/dev/gate.md`). They replace `tests/run.py --changed main --run` here, which is for a change with no pull request. A failure that passes on its one rerun is a flake to report.
-- Deploy runs `--tier deploy` (seconds of smoke); `.github/workflows/nightly.yml` runs `--tier nightly` (`docs/dev/nightly.md`). Never per change. No automated test needs a login.
+- Before merging: only the pull request's `gate`, green on GitHub (`docs/dev/gate.md`). It replaces `tests/run.py --changed main --run` here, which is for a change with no pull request. A failure that passes on its one rerun is a flake to report.
+- After merges GitHub runs their Mac and nightly checks (`docs/dev/nightly.md`). Red: fix or revert; deploy only a commit whose `after-merge` run is green. No automated test needs a login.
 - A new test gets a `map.toml` entry with a `tier` (`nightly` if it builds `itest` or starts a worker, browser, container or VM), `exclusive` if it holds the desktop, a fixed port, the container runtime or timing, `dirs = "real"` for rootless Podman. Wait on events and `VENDETTA_TEST_<NAME>_MS` timers, never fixed sleeps.
 - Live tests use their own sessions and clients, leave user sessions alone, and detach their client before removing their session. Assert rendered state, not raw terminal output. Never repurpose `HOME` or `CODEX_HOME`; keep transcripts and credentials out of the repo.
 

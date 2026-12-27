@@ -43,7 +43,8 @@ use vendetta_base::{
     park::{Park, Pool},
 };
 use vendetta_protocol::rpc::coordinator::{
-    ListWorkersReply, PluginInstallConfirm, PluginInstallRetry, PluginInstalls, WorkerSetIcon,
+    FleetCall, ListWorkersReply, PluginInstallConfirm, PluginInstallRetry, PluginInstalls,
+    WorkerSetIcon,
 };
 
 /// How long a new connection has to say its first line.
@@ -124,7 +125,7 @@ fn coordinator_handover_path() -> PathBuf {
 }
 
 pub struct Coordinator {
-    pub registry: Registry,
+    pub registry: Arc<Registry>,
     pub invites: Invites,
     pub leases: Leases,
     pub credentials: super::credentials::Credentials,
@@ -139,18 +140,28 @@ pub struct Coordinator {
     pub installs: Arc<super::installs::Installs>,
     /// Deleted agents whose chats its app may still hold.
     pub deleted_chats: super::deleted_chats::DeletedChats,
+    /// The deletions that wait for a worker that is off.
+    pub deletions: super::waiting_deletions::WaitingDeletions,
+    /// The workers' message logs, copied.
+    pub message_logs: Arc<super::message_logs::MessageLogs>,
     /// Whether it runs an app of its own.
     pub runs_app: bool,
     /// Where that app is relayed to, while it is connected.
     pub app_relay: std::sync::Mutex<Option<super::plugins::AppRelay>>,
+    /// The one worker all of a plugin's connections go to, by plugin.
+    pub relays: super::plugins::Relays,
     pub projects: super::projects::Projects,
     pub schedules: super::schedules::Schedules,
+    /// The workers' lists joined here.
+    pub joined: Arc<super::joined::Joined>,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
     pub proxies: super::Proxies,
     /// Each worker's targets of them, as it last answered (`proxies.rs`).
     pub proxy_targets: super::proxies::Targets,
     /// Its own app's address, which a worker asks for (`coordinator_app`).
     pub app_url: Option<String>,
+    /// The web app's, where links to it open.
+    pub web_address: Option<String>,
     /// `[[shared]]` and `[[placement]]`, told every link (`settings.rs`).
     pub settings: super::settings::SharedSettings,
     /// The `{ secret }` references `coordinator.toml`'s plugin tables name,
@@ -224,21 +235,23 @@ pub fn serve() -> Result<()> {
     });
     let pools = Pools::new(CALLS);
     let calls = Calls::start("coord-poll-fleet", pools.links.clone(), pools.calls.clone())?;
+    let registry = Arc::new(Registry::open(
+        state.join("workers.json"),
+        vendetta_people::people::sharing::build_info(),
+        {
+            let subscribers = subscribers.clone();
+            Box::new(move |event| subscribers.publish(event))
+        },
+    )?);
     let coordinator = Arc::new(Coordinator {
-        registry: Registry::open(
-            state.join("workers.json"),
-            vendetta_people::people::sharing::build_info(),
-            {
-                let subscribers = subscribers.clone();
-                Box::new(move |event| subscribers.publish(event))
-            },
-        )?,
+        router: super::route::Router::new(registry.clone()),
+        registry,
         invites: Invites::default(),
         leases: Leases::open(state.join("leases.json"), super::now_ms())?,
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
-        router: super::route::Router::default(),
         projects: super::projects::Projects::open(state.join("projects.json"))?,
+        joined: Arc::default(),
         master: super::master::Master::new(
             super::config_path(),
             config.coordinator.master_worker.clone(),
@@ -251,13 +264,21 @@ pub fn serve() -> Result<()> {
             state.join("installs.json"),
         )?),
         deleted_chats: super::deleted_chats::DeletedChats::open(state.join("deleted-chats.json"))?,
+        deletions: super::waiting_deletions::WaitingDeletions::open(
+            state.join("waiting-deletions.json"),
+        )?,
+        message_logs: Arc::new(super::message_logs::MessageLogs::open(
+            state.join("message-logs"),
+        )?),
         runs_app: vendetta_plugins::enabled_plugins(&super::plugins::plugins(&config)?)
             .any(|(name, _)| name == vendetta_plugins::APP),
         app_relay: Default::default(),
+        relays: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
         app_url: super::app_url(&config.plugins),
+        web_address: super::web_address(&config.plugins),
         settings: super::settings::SharedSettings::new(
             super::config_path(),
             config.shared.clone(),
@@ -333,6 +354,18 @@ pub fn serve() -> Result<()> {
                     .run(|keys| super::plugins::delete_chats(&coordinator, keys));
             })?;
     }
+    {
+        let coordinator = coordinator.clone();
+        vendetta_instance::Builder::new()
+            .name("coordinator deletions".into())
+            .spawn(move || super::waiting_deletions::run(&coordinator))?;
+    }
+    {
+        let registry = coordinator.registry.clone();
+        vendetta_instance::Builder::new()
+            .name("coordinator addresses".into())
+            .spawn(move || check_addresses(&registry))?;
+    }
     super::plugins::copy_devices(coordinator.clone())?;
     // Its plugins that need no worker (password managers, proxies) start now;
     // those relayed to one start once the first links.
@@ -372,6 +405,8 @@ pub fn serve() -> Result<()> {
                 } else {
                     Duration::ZERO
                 });
+                // Held while they start: a coordinator that stops meanwhile waits, then ends them.
+                let mut supervisors = coordinator.plugins_supervisor.lock().unwrap();
                 if stopping().is_some() {
                     return;
                 }
@@ -381,13 +416,7 @@ pub fn serve() -> Result<()> {
                     &coordinator.supervision,
                     super::plugins::Group::Linked,
                 ) {
-                    Ok(supervisor) => {
-                        coordinator
-                            .plugins_supervisor
-                            .lock()
-                            .unwrap()
-                            .push(supervisor);
-                    }
+                    Ok(supervisor) => supervisors.push(supervisor),
                     Err(error) => {
                         eprintln!("Coordinator: its plugins did not start: {error:#}");
                         std::process::exit(1);
@@ -412,6 +441,8 @@ pub fn serve() -> Result<()> {
         }
         coordinator.master.refresh();
         coordinator.settings.refresh();
+        coordinator.router.quieted();
+        coordinator.joined.tick(&coordinator);
         // The Master or a lease moved, or a worker left: schedules follow.
         if let Err(error) = coordinator
             .schedules
@@ -425,6 +456,68 @@ pub fn serve() -> Result<()> {
         while stopping().is_none() && Instant::now() < until {
             thread::sleep(STOP_CHECK);
         }
+    }
+}
+
+/// How often a linked worker's app address is checked.
+const ADDRESS_CHECK: Duration = Duration::from_secs(60);
+/// How soon a first miss is checked again: an app may start just after its
+/// worker's link.
+const ADDRESS_RETRY: Duration = Duration::from_secs(5);
+/// How long an app address has to answer.
+const ADDRESS_WAIT: Duration = Duration::from_secs(5);
+
+/// A worker's app address as last checked `at`, and how many checks in a row
+/// it missed.
+pub(super) struct Checked {
+    url: String,
+    misses: u32,
+    at: Instant,
+}
+
+/// Checks each linked worker's app address, a new one at once, so apps are
+/// offered none where nothing serves.
+fn check_addresses(registry: &Registry) {
+    let heartbeat =
+        vendetta_protocol_rt::Heartbeat::new("Coordinator addresses", Duration::from_secs(120));
+    let mut checked = HashMap::new();
+    let every = (ADDRESS_CHECK, ADDRESS_RETRY);
+    while stopping().is_none() {
+        check_due(registry, &mut checked, every, &|| heartbeat.beat());
+        heartbeat.beat();
+        thread::sleep(TICK);
+    }
+}
+
+/// One pass: the addresses new since `checked`, or checked `every` ago, a
+/// first miss `retry` ago.
+pub(super) fn check_due(
+    registry: &Registry,
+    checked: &mut HashMap<String, Checked>,
+    (every, retry): (Duration, Duration),
+    beat: &dyn Fn(),
+) {
+    let addresses = registry.app_addresses();
+    checked.retain(|id, _| addresses.iter().any(|(linked, _)| linked == id));
+    for (id, url) in addresses {
+        let last = checked.get(&id).filter(|last| last.url == url);
+        if last.is_some_and(|last| last.at.elapsed() < if last.misses == 1 { retry } else { every })
+        {
+            continue;
+        }
+        let misses = last.map_or(0, |last| last.misses);
+        beat();
+        let answered = super::client::app_answers(&url, ADDRESS_WAIT);
+        let at = Instant::now();
+        if let Some(answered) = answered {
+            registry.address_checked(&id, &url, answered, at);
+        }
+        let misses = if answered == Some(false) {
+            misses.saturating_add(1)
+        } else {
+            0
+        };
+        checked.insert(id, Checked { url, misses, at });
     }
 }
 
@@ -818,12 +911,14 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>, slot: Slot) -> Result
             return Ok(None);
         }
         Line::Other(Own::Leave { worker_id, token }) => {
+            let made = coordinator.registry.provisioned(&worker_id);
             let own = match coordinator
                 .registry
                 .leave(&worker_id, &token)
                 .and_then(|()| coordinator.leases.drop_worker(&worker_id))
                 .and_then(|()| drop_places(coordinator, &worker_id))
                 .and_then(|()| coordinator.credentials.drop_worker(&worker_id))
+                .and_then(|()| drop_shared(coordinator, &worker_id, made))
             {
                 Ok(()) => Own::Left,
                 Err(error) => Own::Refused {
@@ -857,14 +952,14 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>, slot: Slot) -> Result
             return Ok(None);
         }
     };
-    if let Some(plugins) = &hello.plugins_state {
+    if let Some(plugins) = &hello.plugins_state
+        && coordinator.registry.is_owner_worker(&id)
+    {
         coordinator
             .installs
             .report(&id, &hello_name(coordinator, &id), plugins);
     }
-    let peer_protocol = hello
-        .protocol
-        .min(vendetta_protocol::rpc::coordinator::LINK_PROTOCOL);
+    let peer_protocol = hello.protocol;
     Ok(Session::start(
         socket,
         coordinator,
@@ -918,13 +1013,7 @@ fn handshake<C: tungstenite::handshake::server::Callback>(
 }
 
 fn hello_name(coordinator: &Coordinator, id: &str) -> String {
-    coordinator
-        .registry
-        .list()
-        .into_iter()
-        .find(|worker| worker.id == id)
-        .map(|worker| worker.name)
-        .unwrap_or_default()
+    coordinator.registry.name(id).unwrap_or_default()
 }
 
 /// A call from worker `id` on a channel it opened: the fleet's (`route.rs`),
@@ -935,39 +1024,52 @@ pub(super) fn worker_call(
     method: &str,
     params: Value,
 ) -> Result<Value> {
-    if method == "fleet_master" {
-        let master = coordinator
-            .master
-            .resolve(&coordinator.registry)
-            .context("master_unknown: no worker runs the Master")?;
-        return coordinator.router.master(id, &master.id, params);
+    let contained = super::policy::admit(coordinator, id, method)?;
+    // An older one asks in words of its own: it hears of its update, and why.
+    if method.starts_with("fleet_") {
+        coordinator.registry.current(id)?;
+    }
+    if method == "fleet_call" {
+        return whole_call(coordinator, id, contained, params);
+    }
+    if method == "fleet_delete_later" {
+        let asked = super::waiting_deletions::ask(coordinator, &serde_json::from_value(params)?)?;
+        return Ok(serde_json::to_value(asked)?);
+    }
+    if method == "fleet_take_back_deletion" {
+        return super::waiting_deletions::take_back(coordinator, params);
     }
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
     }
-    // A worker removed from the fleet has no conversations any more; one that
-    // is only not linked now is refused below.
-    if method == "fleet_call"
-        && params["method"] == "list_history"
-        && let Some((worker, _)) = params["key"]
-            .as_str()
-            .and_then(vendetta_protocol::worker_identity)
-        && !coordinator
-            .registry
-            .records()
-            .iter()
-            .any(|record| record.id == worker)
-    {
-        return Ok(json!({"entries": []}));
+    if method.starts_with("log_") {
+        return super::message_logs::call(coordinator, id, method, params);
     }
-    if method.starts_with("fleet_") {
-        let owner_caller = coordinator.registry.is_owner_worker(id);
-        return coordinator.router.handle(id, owner_caller, method, params);
+    if method == "fleet_list" && contained {
+        return Ok(json!({"workers": []}));
+    }
+    if method == "fleet_list" {
+        let asked = params["method"] == "list_projects";
+        // Before the call and after: one may leave, or join, while it is asked.
+        let mut made = if asked {
+            made_workers(coordinator)
+        } else {
+            Vec::new()
+        };
+        let mut answer = (coordinator.router).handle(id, !contained, method, params)?;
+        if asked {
+            made.extend(made_workers(coordinator));
+            leave_out_made_runs(&made, &mut answer);
+        }
+        return Ok(answer);
     }
     if method.starts_with("shared_") {
-        return coordinator
-            .shared
-            .serve(id, &hello_name(coordinator, id), method, &params);
+        let name = hello_name(coordinator, id);
+        if contained {
+            return (coordinator.shared).serve_made(id, &name, method, &params);
+        }
+        let made = coordinator.registry.all_provisioned();
+        return (coordinator.shared).serve(id, &name, Some(&made), method, &params);
     }
     if method.starts_with("projects_") {
         // The projects a schedule runs in, which keep their records.
@@ -982,6 +1084,7 @@ pub(super) fn worker_call(
             &coordinator.registry.list(),
             &scheduled,
             id,
+            &coordinator.registry.all_provisioned(),
             method,
             params,
         )?;
@@ -998,35 +1101,30 @@ pub(super) fn worker_call(
     match method {
         // Asked once per link; a worker whose coordinator predates it hears
         // "Unknown method" and knows of no app.
-        "coordinator_app" => return Ok(json!({ "app_url": coordinator.app_url })),
+        "coordinator_app" => {
+            return Ok(json!({
+                "app_url": coordinator.app_url, "web_address": coordinator.web_address,
+            }));
+        }
         // What its app shows of the fleet, kept for while the link is down.
         "list_workers" => {
-            return Ok(serde_json::to_value(ListWorkersReply {
-                workers: coordinator.registry.list(),
-            })?);
+            let mut workers = coordinator.registry.list();
+            workers.retain(|worker| !contained || worker.id == id);
+            return Ok(serde_json::to_value(ListWorkersReply { workers })?);
         }
-        // The owner's, whom the asking worker checked; a host another worker made runs agents
-        // the owner did not vouch for, and sets none.
+        // The owner's, whom the asking worker checked.
         "worker_set_icon" => {
-            ensure!(
-                !coordinator.registry.provisioned(id),
-                "admin_only: worker {id} runs on a host another worker made, and sets no icons"
-            );
             let set: WorkerSetIcon = serde_json::from_value(params)?;
             coordinator.registry.set_icon(&set.id, set.icon)?;
             return Ok(json!({}));
         }
         // The owner's fleet installs (`installs.rs`), whom the asking worker
-        // checked at their terminal; a host another worker made confirms none.
+        // checked at their terminal.
         "plugin_installs" => {
             let _: PluginInstalls = serde_json::from_value(params)?;
             return Ok(serde_json::to_value(coordinator.installs.whole())?);
         }
         "plugin_install_confirm" | "plugin_install_retry" => {
-            ensure!(
-                !coordinator.registry.provisioned(id),
-                "admin_only: worker {id} runs on a host another worker made, and confirms no installs"
-            );
             let entry = if method == "plugin_install_confirm" {
                 let confirm: PluginInstallConfirm = serde_json::from_value(params)?;
                 coordinator.installs.confirm(confirm.id, |entry| {
@@ -1039,12 +1137,8 @@ pub(super) fn worker_call(
             return Ok(serde_json::to_value(entry)?);
         }
         // The owner's save into the coordinator's `local://`, whom the asking
-        // worker checked at their terminal; a made host saves none.
+        // worker checked at their terminal.
         "coordinator_local_secret" => {
-            ensure!(
-                coordinator.registry.is_owner_worker(id),
-                "admin_only: worker {id} is not one of the owner's own, and saves no secrets here"
-            );
             return super::plugin_secrets::owner_call(coordinator, &params);
         }
         "schedules_commit" => {
@@ -1054,6 +1148,11 @@ pub(super) fn worker_call(
             )?);
         }
         "schedules_claim" => {
+            ensure!(
+                !contained || said(&params["record"]) <= MADE_RUN,
+                "{}: worker {id} says too much of a run",
+                vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+            );
             let claimed = coordinator
                 .schedules
                 .claim(id, params)
@@ -1075,7 +1174,89 @@ pub(super) fn worker_call(
     result
 }
 
-/// A worker's calls about the hosts it makes: an invite for one, the
+/// The most bytes of a run a contained worker's claim says: every worker is
+/// told them.
+const MADE_RUN: usize = 8 * 1024;
+
+/// The bytes of a claim's record that are the run's.
+fn said(record: &Value) -> usize {
+    ["last_claimed_at", "last_outcome", "conversation"]
+        .iter()
+        .map(|field| record[field].to_string().len())
+        .sum()
+}
+
+/// Worker `id`'s `fleet_call`: one whole call on the worker it names. A
+/// `contained` one tells a manager of its agents a team update, and no more.
+fn whole_call(
+    coordinator: &Coordinator,
+    id: &str,
+    contained: bool,
+    params: Value,
+) -> Result<Value> {
+    let router = &coordinator.router;
+    let call: FleetCall = match serde_json::from_value(params) {
+        // What it may say is told by what it may do, before how it says it.
+        Err(_) if contained => FleetCall::default(),
+        call => call?,
+    };
+    if contained {
+        let host = hello_name(coordinator, id);
+        return router.team_update(&coordinator.shared, id, &host, call);
+    }
+    let master = coordinator.master.resolve(&coordinator.registry);
+    let to = router.named(&call, master.as_ref().map(|master| master.id.as_str()))?;
+    if call.method == "list_history" && coordinator.registry.name(&to).is_none() {
+        return history_of_former(coordinator, &to, &call.params);
+    }
+    if call.method != "create_agent" {
+        return router.call(id, true, &to, call);
+    }
+    // While an agent starts on a contained worker for a manager's team, that
+    // worker may add it.
+    let _joining = (call.params["managed_by"].as_str())
+        .map(|manager| coordinator.shared.joining(&to, manager));
+    // Before the call and after: one may leave, or join, while it is asked.
+    let mut made = made_workers(coordinator);
+    let answer = router.call(id, true, &to, call)?;
+    made.extend(made_workers(coordinator));
+    refuse_made_run(&made, &to, &answer)?;
+    Ok(answer)
+}
+
+/// The contained workers' ids and names.
+fn made_workers(coordinator: &Coordinator) -> Vec<(String, String)> {
+    let records = coordinator.registry.records().into_iter();
+    let made = records.filter(super::registry::Record::made);
+    made.map(|record| (record.id, record.name)).collect()
+}
+
+/// Drops the runs contained workers, `made`, offer in a `fleet_list` of
+/// `list_projects`: they make none.
+fn leave_out_made_runs(made: &[(String, String)], answer: &mut Value) {
+    for worker in answer["workers"].as_array_mut().into_iter().flatten() {
+        if !made.iter().any(|(id, _)| worker["id"] == *id) {
+            continue;
+        }
+        super::joins::leave_out_made_runs(&mut worker["result"]);
+    }
+}
+
+/// Refuses the answer of worker `id`, one of the contained workers `made`, that it
+/// makes a run for a launch: the launch is asked again on the place such an
+/// answer names, whichever it is.
+fn refuse_made_run(made: &[(String, String)], id: &str, answer: &Value) -> Result<()> {
+    let made = made.iter().find(|(known, _)| known == id);
+    ensure!(
+        answer["job"].is_null() || answer["clone"].is_object() || made.is_none(),
+        "{}: {} runs on a host another worker made, and makes no runs",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST,
+        made.map_or(id, |(_, name)| name)
+    );
+    Ok(())
+}
+
+/// A worker's calls about the hosts it makes: an invite for one, its end, the
 /// workers it made, and removing one of those. Its own only; the worker
 /// asks them for its owner alone (`crates/people/src/hosts/`).
 fn hosts_call(
@@ -1085,8 +1266,8 @@ fn hosts_call(
     params: &Value,
 ) -> Result<Option<Value>> {
     use vendetta_protocol::rpc::hosts::{
-        CoordinatorInviteFor, CoordinatorProvisioned, CoordinatorRemoveProvisioned,
-        ProvisionedWorkers,
+        CoordinatorCancelInvite, CoordinatorInviteFor, CoordinatorProvisioned,
+        CoordinatorRemoveProvisioned, ProvisionedWorkers,
     };
     let answer = match method {
         "coordinator_invite_for" => {
@@ -1095,11 +1276,12 @@ fn hosts_call(
                 asked.provisioned_by == id,
                 "A worker asks an invite for its own host only"
             );
-            // A worker on a made host makes none itself.
-            coordinator
-                .registry
-                .refuse_provisioned(id, "makes no hosts")?;
-            serde_json::to_value(coordinator.invites.invite_for(asked.name, id)?)?
+            serde_json::to_value(coordinator.invites.invite_for(asked.name, id, asked.run)?)?
+        }
+        "coordinator_cancel_invite" => {
+            let cancel: CoordinatorCancelInvite = serde_json::from_value(params.clone())?;
+            coordinator.invites.cancel(&cancel.name, id);
+            json!({})
         }
         "coordinator_provisioned" => {
             let _: CoordinatorProvisioned = serde_json::from_value(params.clone())?;
@@ -1115,7 +1297,7 @@ fn hosts_call(
                 .iter()
                 .any(|worker| worker.id == remove.id);
             ensure!(made, "Worker {} is not one this worker made", remove.id);
-            remove_worker(coordinator, &remove.id)?;
+            remove_worker(coordinator, &remove.id, false)?;
             json!({})
         }
         _ => return Ok(None),
@@ -1123,17 +1305,59 @@ fn hosts_call(
     Ok(Some(answer))
 }
 
-/// Removes an enrolled worker: its token refused, its leases, projects'
-/// places, and sealed keys gone.
-pub(super) fn remove_worker(coordinator: &Coordinator, id: &str) -> Result<()> {
+/// `list_history` of a worker that is not enrolled, `args` naming its
+/// conversations by its own keys. One that left may join again with all of them,
+/// so it is only away. A removed one has none any more, and each named counts as
+/// deleted; nor has a run that ended.
+fn history_of_former(coordinator: &Coordinator, worker: &str, args: &Value) -> Result<Value> {
+    let former = coordinator.registry.former(worker);
+    let removed = former.as_ref().is_some_and(|former| former.removed);
+    if let Some(former) = former.filter(|_| !removed) {
+        anyhow::bail!(
+            "worker_unreachable: {} left the coordinator, and has its conversations again once it joins",
+            former.name
+        );
+    }
+    let mut history = json!({"entries": []});
+    if removed {
+        let named = vendetta_people::people::remote::keys_in(
+            args,
+            &["conversation_key", "conversation_keys"],
+        );
+        history["deleted"] = named
+            .into_iter()
+            .filter_map(|key| vendetta_protocol::worker_key(worker, key))
+            .map(|key| json!({"conversation_key": key}))
+            .collect();
+    }
+    Ok(history)
+}
+
+/// Removes an enrolled worker, `by_owner` for good: its token refused, its
+/// leases, projects' places, and sealed keys gone. It confirms the deletions that
+/// waited for it.
+pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool) -> Result<()> {
+    let made = coordinator.registry.provisioned(id);
     ensure!(
-        coordinator.registry.remove(id)?,
+        coordinator.registry.remove(id, by_owner)?,
         "No worker {id} is enrolled"
     );
+    coordinator.deletions.worker_removed(id)?;
     coordinator.leases.drop_worker(id)?;
     drop_places(coordinator, id)?;
     coordinator.credentials.drop_worker(id)?;
     coordinator.installs.drop_worker(id);
+    coordinator.router.forget(id);
+    coordinator.joined.forget(id);
+    drop_shared(coordinator, id, made)
+}
+
+/// Worker `id`, gone, leaves nothing in the shared stores when it was `made`
+/// by another. An owner's worker that joins again finds its teams there.
+fn drop_shared(coordinator: &Coordinator, id: &str, made: bool) -> Result<()> {
+    if made {
+        coordinator.shared.drop_worker(id)?;
+    }
     Ok(())
 }
 

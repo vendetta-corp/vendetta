@@ -390,7 +390,16 @@ impl Hub {
 
     /// Record owner input as a message and queue its router updates. Returns
     /// the owner message ID shown to every device.
-    pub(crate) fn submit(&self, mut input: OwnerInput) -> Result<String> {
+    pub(crate) fn submit(&self, input: OwnerInput) -> Result<String> {
+        self.submit_reply(input, None)
+    }
+
+    /// As [`Self::submit`], for a reply to a `row` of the message log, which `reply_to` names.
+    pub(crate) fn submit_reply(
+        &self,
+        mut input: OwnerInput,
+        row: Option<wire::Message>,
+    ) -> Result<String> {
         let mut state = self.lock();
         let destination = state
             .destination(input.topic.as_deref())
@@ -458,7 +467,8 @@ impl Hub {
                 let info = state
                     .page_info(page)
                     .context("That page is no longer in the pages folder")?;
-                Some((info.title, path))
+                let place = state.page_place(input.topic.as_deref(), page, &path);
+                Some((info.title, place))
             }
             None => None,
         };
@@ -504,7 +514,10 @@ impl Hub {
                 Some((id, index)) => (id, Some(index.parse::<usize>().ok().context(GONE)?)),
                 None => (target.as_str(), None),
             };
-            let message = state.message(&input.topic, id).context(GONE)?.clone();
+            let message = match row {
+                Some(row) => row,
+                None => state.message(&input.topic, id).context(GONE)?.clone(),
+            };
             let question = message.from == Sender::Agent
                 && (message.reply_prompt
                     || message.format == TextFormat::Question
@@ -526,10 +539,7 @@ impl Hub {
                 });
             } else if question {
                 reply_to = Some(target.clone());
-            } else if message.kind == Kind::Text
-                && message.blobs.is_empty()
-                && !message.text.trim().is_empty()
-            {
+            } else if message.kind == Kind::Text && !message.text.trim().is_empty() {
                 reply_text = Some(crate::ReplyText {
                     text: message.text.clone(),
                     owner: message.from == Sender::Owner,
@@ -680,12 +690,17 @@ impl Hub {
             });
             update.sequence = state.next_id() as i64;
         }
+        let id = &input.client_id;
+        // One that long is no other device's too.
+        let own =
+            id.len() >= 32 && vendetta_protocol::rpc::conversation::SendMessage::is_request(id);
         let first = &mut updates[0];
+        first.request = own.then(|| id.clone());
         first.text = match (&page, &input.text, &input.page_marks) {
             (_, text, Some(marked)) => {
                 Some(crate::page_marks::prompt(text.as_deref(), &marked.block))
             }
-            (Some((title, path)), Some(text), None) => Some(page_prompt(title, path, text)),
+            (Some((title, place)), Some(text), None) => Some(page_prompt(title, place, text)),
             _ => input.text.clone(),
         };
         first.reply_to = reply_to;
@@ -735,6 +750,7 @@ impl Hub {
         // Saved before it goes on: the same send again is answered with it
         // while it waits for the router, and once the router has taken it.
         if let Some(device) = &input.device {
+            let before = state.command(device, &input.client_id);
             state.record_command(
                 device,
                 &input.client_id,
@@ -744,6 +760,9 @@ impl Hub {
                     topic: message.topic.clone(),
                 },
             )?;
+            if let Some(ledger::Outcome::Lost { message: lost, .. }) = before {
+                state.note_again(lost, &message_id);
+            }
         }
         message.client_id = Some(input.client_id);
         message.reply_to = input.reply_to;
@@ -772,6 +791,18 @@ impl Hub {
         let destination = state
             .destination(topic.as_deref())
             .context("Unknown or deleted app topic")?;
+        let waits = data == crate::SEND_NOW || data == crate::CANCEL_WAITING;
+        let followed = state.followed(&topic, message);
+        if let Some(held) = followed.filter(|_| waits) {
+            ensure!(
+                data != crate::CANCEL_WAITING || held.cancellable,
+                "It waits in the agent's own input, and Vendetta can't take it back."
+            );
+            press_on(&mut state, connection, destination, message, data, None);
+            drop(state);
+            self.input_queued();
+            return Ok(());
+        }
         let Some(target) = state.message(&topic, message) else {
             // Shown before Vendetta restarted, which forgot it: its card says
             // so on every device, and the press fails with why.
@@ -779,14 +810,17 @@ impl Hub {
                 state.issued(message).is_some(),
                 "The message is no longer available"
             );
-            let answerable =
-                wire::Answerable::no_longer(wire::UnanswerableReason::VendettaRestarted);
             let mut frame =
                 serde_json::json!({"type": "buttons_cleared", "topic": topic, "id": message});
-            frame["answerable"] = serde_json::to_value(&answerable)?;
+            let answerable =
+                wire::Answerable::no_longer(wire::UnanswerableReason::VendettaRestarted);
+            if !waits {
+                frame["answerable"] = serde_json::to_value(&answerable)?;
+            }
             state.emit(frame);
             drop(state);
             self.changed.notify_all();
+            ensure!(!waits, NOT_FOLLOWED);
             anyhow::bail!(vendetta_chat_router::app_wire::unanswerable_notice(
                 &answerable
             ));
@@ -831,7 +865,21 @@ impl Hub {
         let asks = target.secret.as_ref().is_some_and(|secret| {
             secret.ask.is_some() && secret.choices.iter().any(|choice| choice.data == data)
         });
+        // Why a plan is rejected: optional, and with nothing else.
+        let rejects = data.ends_with(":reject")
+            && target
+                .approval
+                .as_ref()
+                .is_some_and(|approval| approval.plan);
         let value = match value {
+            Some(words) if rejects => {
+                ensure!(
+                    words.0.chars().count() <= vendetta_protocol::relayed::MAX_PLAN_WORDS,
+                    "What you wrote is too long"
+                );
+                (!words.0.trim().is_empty())
+                    .then(|| vendetta_protocol::secrets::SecretValue::new(words.0))
+            }
             Some(_) if !asks => anyhow::bail!("Only an ask's choice takes a value"),
             Some(value) => {
                 ensure!(!value.0.is_empty(), "Type the value first");
@@ -844,20 +892,84 @@ impl Hub {
             None if asks => anyhow::bail!("Type the value first"),
             None => None,
         };
-        let id = state.register_callback(connection);
-        let mut update = incoming(destination);
-        update.secret_value = value;
-        update.sequence = state.next_id() as i64;
-        update.callback = Some(crate::Callback {
-            id,
-            data: data.into(),
-            message_id: message.into(),
-        });
-        state.incoming.push_back(update);
+        press_on(&mut state, connection, destination, message, data, value);
         drop(state);
         self.input_queued();
         Ok(())
     }
+}
+
+/// Why Send now or Cancel did nothing to a message nobody follows any more.
+const NOT_FOLLOWED: &str = "Vendetta no longer follows this message, so it can't be cancelled or sent sooner. It may still be delivered.";
+
+impl Hub {
+    /// Delete of a chat whose computer is not known, which the router deletes if it is over;
+    /// false when it is not.
+    pub(crate) fn delete_over(&self, connection: u64, topic: &str) -> Result<bool> {
+        let mut state = self.lock();
+        if !state.ended.contains_key(topic) {
+            return Ok(false);
+        }
+        let meta = state.topic(topic).context("That chat is gone")?;
+        let destination = Destination {
+            channel: CHANNEL.into(),
+            thread: Some(meta.id.clone()),
+            group: meta.group.clone(),
+        };
+        press_on(
+            &mut state,
+            connection,
+            destination,
+            "",
+            crate::DELETE_OVER,
+            None,
+        );
+        drop(state);
+        self.input_queued();
+        Ok(true)
+    }
+}
+
+impl Hub {
+    /// The owner stops the agent of the chat `topic`: what was sent there before is not sent
+    /// on, whether a router took it or not.
+    pub(crate) fn stop_waiting(&self, connection: u64, topic: &str) {
+        let mut state = self.lock();
+        let Some(destination) = state.destination(Some(topic)) else {
+            return;
+        };
+        press_on(
+            &mut state,
+            connection,
+            destination,
+            "",
+            crate::STOP_WAITING,
+            None,
+        );
+        drop(state);
+        self.input_queued();
+    }
+}
+
+/// Queues a press for the router, answered on `connection`.
+fn press_on(
+    state: &mut State,
+    connection: u64,
+    destination: Destination,
+    message: &str,
+    data: &str,
+    value: Option<vendetta_protocol::secrets::SecretValue>,
+) {
+    let id = state.register_callback(connection);
+    let mut update = incoming(destination);
+    update.secret_value = value;
+    update.sequence = state.next_id() as i64;
+    update.callback = Some(crate::Callback {
+        id,
+        data: data.into(),
+        message_id: message.into(),
+    });
+    state.incoming.push_back(update);
 }
 
 pub(super) fn incoming(destination: Destination) -> crate::Incoming {

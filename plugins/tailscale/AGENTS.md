@@ -1,12 +1,12 @@
 # Tailscale
 
-Rules for `plugins/tailscale` and `people::tailnet`. The plugin owns the Tailscale wording
+`plugins/tailscale` and `people::tailnet`. The plugin owns the Tailscale wording
 (`wording.rs`); the core checks and shows it. The address in use is kept in the worker's
 state (`app-address.json`), never a config.
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - Serve entries are the plugin's: the core and `vendetta instance` never run `tailscale`, and
   without the plugin nothing serves a person's port.

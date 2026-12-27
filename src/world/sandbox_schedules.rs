@@ -15,7 +15,7 @@
 use super::sandbox::{Host, PREFIX};
 use super::wait;
 use serde_json::{Value, json};
-use vendetta_people::people::sandboxes::cli::Command;
+use vendetta_people::people::sandboxes::cli::{Command, Of};
 
 const NAME: &str = "sched";
 
@@ -150,7 +150,7 @@ fn a_sandboxs_schedules_reach_its_agent_and_a_missed_one_runs_once_it_is_back() 
     add("missed", &due, &[]);
     host.sandbox(Command::Stop {
         name: NAME.into(),
-        person: None,
+        of: Of::default(),
     })
     .unwrap();
     let passed = chrono::DateTime::parse_from_rfc3339(&due).unwrap() + chrono::Duration::seconds(1);
@@ -161,7 +161,7 @@ fn a_sandboxs_schedules_reach_its_agent_and_a_missed_one_runs_once_it_is_back() 
     host.sandbox(Command::Recreate {
         name: NAME.into(),
         stop: false,
-        person: None,
+        of: Of::default(),
     })
     .unwrap();
     wait("the missed schedule once the sandbox is back", || {

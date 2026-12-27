@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_kit::ui::Page;
-use vendetta_protocol::secrets::{Scope, SecretRequest};
+use vendetta_protocol::secrets::{Actor, Scope, SecretRequest};
 
 /// A card answered here stays hidden while the page still asks for its
 /// answers, this long at most.
@@ -40,23 +40,28 @@ pub(super) fn requests_nav(count: usize) -> Nav {
 }
 
 /// Every open secret request, a card per asking agent as the overview draws
-/// it, whether or not the overview shows that agent.
-pub(super) fn requests_page(requests: &[SecretRequest]) -> Page {
+/// it, whether or not the overview shows that agent, and one for what waits in
+/// the workers' own settings, under what is `missing`.
+pub(super) fn requests_page(requests: &[SecretRequest], missing: &[String]) -> Page {
     let mut nodes = serde_json::Map::new();
     let mut keys: Vec<String> = Vec::new();
     for request in requests {
-        let vendetta_protocol::secrets::Actor::Agent(agent) = &request.requester else {
+        let Some(card) = crate::secrets_ui::card_key(request) else {
             continue;
         };
-        let key = format!("request:{}", agent.conversation_key);
+        let key = format!("request:{card}");
         if keys.contains(&key) {
             continue;
         }
+        let (title, project, provider) = match &request.requester {
+            Actor::Agent(agent) => (agent.title.clone(), &agent.project, &agent.provider),
+            _ => (Some(crate::secrets_ui::computers(request)), &None, &None),
+        };
         nodes.insert(
             key.clone(),
             json!({"kind": "agent", "agent": {
-                "title": agent.title, "project": agent.project, "provider": agent.provider,
-                "state": "running", "conversation_key": agent.conversation_key,
+                "title": title, "project": project, "provider": provider,
+                "state": "running", "conversation_key": card,
                 "updated_ms": request.at_ms}}),
         );
         keys.push(key);
@@ -64,8 +69,14 @@ pub(super) fn requests_page(requests: &[SecretRequest]) -> Page {
     // One lane, so its cards draw and answer as the overview's do.
     nodes.insert(
         "top".into(),
-        json!({"kind": "stack", "children": ["head", "lanes"]}),
+        json!({"kind": "stack", "children": ["head", "missing", "lanes"]}),
     );
+    if !missing.is_empty() {
+        nodes.insert(
+            "missing".into(),
+            json!({"kind": "text", "text": missing.join("\n")}),
+        );
+    }
     nodes.insert(
         "head".into(),
         json!({"kind": "header", "title": "Secret requests",
@@ -77,9 +88,9 @@ pub(super) fn requests_page(requests: &[SecretRequest]) -> Page {
     );
     nodes.insert(
         "requests".into(),
-        json!({"kind": "lane", "id": "requests", "title": "Asking for a secret",
+        json!({"kind": "lane", "id": "requests", "title": "Asking you",
             "state": "question", "tone": "ask", "count": "visible",
-            "empty": "No agent asks for a secret", "children": keys}),
+            "empty": "Nothing asks for a secret", "children": keys}),
     );
     Page {
         rev: 0,
@@ -106,7 +117,7 @@ impl Screen {
             .filter(|request| !self.decided.contains_key(&request.id))
             .cloned()
             .collect();
-        requests_page(&open)
+        requests_page(&open, &self.missing)
     }
 
     /// Whether the chooser's list of secret requests shows.
@@ -144,6 +155,13 @@ impl Screen {
             .is_some_and(|id| !listed.contains(id.as_str()))
         {
             self.always = None;
+        }
+        if self
+            .confirming
+            .as_ref()
+            .is_some_and(|(request, _)| !listed.contains(request.id.as_str()))
+        {
+            self.confirming = None;
         }
         let decided: HashSet<String> = self.decided.keys().cloned().collect();
         self.asks = crate::secrets_ui::asks(&self.secrets, &self.vaults, &decided);
@@ -209,6 +227,11 @@ impl Screen {
                 .position(|vault| vault.id == current)
                 .unwrap_or_default();
             self.vault_menu = Some((id.to_owned(), menu));
+            return;
+        }
+        if choice == crate::secrets_ui::Choice::Read {
+            let reading = crate::secrets_ui::reading(&request);
+            self.confirming = Some((request, reading));
             return;
         }
         if choice == crate::secrets_ui::Choice::Allow(Scope::Always) {

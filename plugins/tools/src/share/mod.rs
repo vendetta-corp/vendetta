@@ -131,7 +131,6 @@ impl Sharing {
         gateway: Option<&Gateway>,
     ) -> Option<Value> {
         let listed = gateway.map(Gateway::listed).unwrap_or_default();
-        let failed = gateway.map(|gateway| gateway.failed.lock().unwrap().clone());
         let mcp: Vec<Value> = servers
             .iter()
             .map(|name| {
@@ -139,11 +138,14 @@ impl Sharing {
                     "id": name, "name": name, "transport": "http",
                     "source": "library", "state": "ok", "reason": null,
                 });
-                if let Some((_, why)) = failed.as_ref().and_then(|failed| failed.get(name)) {
+                if let Some(why) = gateway.and_then(|gateway| gateway.trouble(name)) {
                     item["state"] = json!("failed");
                     item["reason"] = json!(match why {
                         crate::gateway::http::Outcome::SignIn =>
                             format!("Needs sign-in: `vendetta mcp login {name}`"),
+                        crate::gateway::http::Outcome::Refused => format!(
+                            "Refused its token: `vendetta mcp login {name}`, or check the secret its header names or the key in its URL"
+                        ),
                         crate::gateway::http::Outcome::Confirm =>
                             "Its secrets wait for you: `vendetta secret confirm`".to_owned(),
                         _ => "Couldn't be reached; the tools plugin's log says why".to_owned(),
@@ -336,6 +338,7 @@ mod tests {
             inside: target_dir.clone(),
             uid: 0,
             owner: String::new(),
+            handed: false,
         };
         let connect: Connect = Arc::new(|| anyhow::bail!("unused"));
         let callers: Callers = Arc::new(|_, _| false);
@@ -432,6 +435,7 @@ mod tests {
             inside: dir.path().join("blocker"),
             uid: 0,
             owner: String::new(),
+            handed: false,
         };
         std::fs::write(&blocked.dir, b"not a dir").unwrap();
         sharing.sync(

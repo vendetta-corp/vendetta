@@ -23,6 +23,29 @@ fn note_numbers_that_go_back_start_afresh() {
     assert_eq!(notes_after(&mut seen, 2), Some(1));
 }
 
+/// A sandbox's caller that went ends its own call alone, whoever else serves one.
+#[test]
+fn a_call_ended_in_the_sandbox_ends_here() {
+    let serving = super::host_calls::Serving::default();
+    let ended = |served: &super::host_calls::Served| served.ended.load(Ordering::Acquire);
+    let (one, two) = (serving.begin(1), serving.begin(2));
+    serving.end(1);
+    assert!(ended(&one) && !ended(&two));
+    // The number again, from a worker started afresh.
+    drop(one);
+    let again = serving.begin(1);
+    assert!(!ended(&again));
+    serving.end(7);
+    assert!(!ended(&again) && !ended(&two));
+    // Gone with the sandbox's worker, a save is still done; its caller gone, it is not.
+    two.finishes();
+    serving.lost(1);
+    serving.lost(2);
+    assert!(ended(&again) && !ended(&two));
+    serving.end(2);
+    assert!(ended(&two));
+}
+
 /// Every field of what changed wakes the refresh, notes too.
 #[test]
 fn a_note_alone_wakes_the_refresh() {
@@ -180,6 +203,7 @@ fn an_old_reporter_is_refused_at_once_and_never_spins() {
         links: Mutex::default(),
         publish: Box::new(|_| {}),
         config: None,
+        chats: Default::default(),
     };
     let links = Arc::new(links);
     for protocol in [2, LINK_PROTOCOL] {
@@ -216,11 +240,46 @@ fn an_old_reporter_is_refused_at_once_and_never_spins() {
 }
 
 #[test]
+fn a_page_named_with_its_sandbox_is_that_sandboxes() {
+    let named = |name: &str| (name.to_owned(), Arc::new(Link::new(sandbox(name))));
+    let links = Links {
+        links: Mutex::new([named("m"), named("a--b")].into()),
+        publish: Box::new(|_| {}),
+        config: None,
+        chats: Default::default(),
+    };
+    for (name, found) in [
+        ("m--plan", Some(("m", "plan"))),
+        ("m--plan--b", Some(("m", "plan--b"))),
+        ("a--b--plan", Some(("a--b", "plan"))),
+        ("a--plan", None),
+        ("plan", None),
+        ("m--", None),
+    ] {
+        let page = links.page(name).unwrap();
+        let page = page
+            .as_ref()
+            .map(|(link, page)| (link.sandbox.name.as_str(), page.as_str()));
+        assert_eq!(page, found, "{name}");
+    }
+    // Two sandboxes fit: neither is asked for the other's page.
+    (links.links.lock().unwrap()).extend([named("a")]);
+    let refused = links
+        .page("a--b--plan")
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("a and a--b"), "{refused}");
+    assert!(links.page("a--plan").unwrap().is_some());
+}
+
+#[test]
 fn a_reporter_that_ends_after_its_hello_backs_off_ever_longer() {
     let links = Arc::new(Links {
         links: Mutex::default(),
         publish: Box::new(|_| {}),
         config: None,
+        chats: Default::default(),
     });
     let link = Arc::new(Link::new(sandbox("m")));
     let mut waits = Vec::new();
@@ -246,6 +305,7 @@ fn a_sandbox_not_read_yet_is_waited_for_and_never_called_unfinished() {
         links: Mutex::default(),
         publish: Box::new(|_| {}),
         config: None,
+        chats: Default::default(),
     });
     let link = Arc::new(Link::new(sandbox("m")));
     // Listed as starting, never absent, until the worker's first look.
@@ -362,7 +422,7 @@ fn a_call_written_before_its_channel_ended_is_uncertain() {
     let conn = deaf();
     let (sender, receiver) = mpsc::sync_channel(1);
     conn.pending.lock().unwrap().insert((3, 1), sender);
-    conn.fail_channel(3, "Channel closed");
+    conn.channel_closed(3, "Channel closed");
     let error = conn
         .wait((3, 1), receiver, Duration::from_secs(1))
         .unwrap_err();
@@ -515,19 +575,22 @@ fn a_link_out_of_channels_refuses_and_keeps_its_calls() {
     assert!(error.to_string().starts_with("sandbox_busy"), "{error}");
     assert!(!conn.closed.load(Ordering::Acquire));
     conn.close();
-    // Numbers the reporter closed are opened again before new ones,
-    // unless free for a call already.
+    // Numbers the reporter closed are opened again before new ones: one free
+    // for a call at once, one a caller holds only once it let it go.
     let conn = deaf();
-    let (five, six) = (
+    let (held, free) = (
         conn.numbers.allocate().unwrap(),
         conn.numbers.allocate().unwrap(),
     );
-    conn.free.lock().unwrap().push(six);
-    conn.closed_channel(five);
-    conn.closed_channel(five);
-    conn.closed_channel(six);
-    assert_eq!(conn.numbers.allocate(), Some(five));
-    assert_eq!(conn.numbers.allocate(), Some(six + 1));
+    conn.free.lock().unwrap().push(free);
+    for c in [held, held, free, free] {
+        conn.channel_closed(c, "Channel closed");
+    }
+    assert!(conn.free.lock().unwrap().is_empty());
+    assert_eq!(conn.numbers.allocate(), Some(free));
+    assert_eq!(conn.numbers.allocate(), Some(free + 1));
+    conn.numbers.let_go(held);
+    assert_eq!(conn.numbers.allocate(), Some(held));
     conn.close();
 }
 

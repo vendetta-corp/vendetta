@@ -127,7 +127,7 @@ fn wrap_person(worker: &str, person: Option<&str>) -> String {
 
 /// A worker's target's folder here, `p/KEY`: short, since a socket's path
 /// is at most 107 bytes and a shared server's is `shared/mcp/NAME.sock` in it.
-fn folder(worker: &str, id: &str) -> PathBuf {
+pub fn folder(worker: &str, id: &str) -> PathBuf {
     let key = super::digest(&format!("{worker}/{id}"));
     super::state_directory().join("p").join(&key[..12])
 }
@@ -279,10 +279,11 @@ pub fn socket(
         return None;
     }
     let git = is_git(socket);
+    let proxies = of(&coordinator.proxies, &coordinator.registry, worker);
     let offered = if git {
-        !coordinator.proxies.git.is_empty()
+        !proxies.git.is_empty()
     } else {
-        coordinator.proxies.claude
+        proxies.claude
     };
     (offered && coordinator.proxy_targets.may_join(worker, git, target))
         .then(|| folder(worker, target).join(socket))
@@ -326,7 +327,7 @@ fn ask_all(
 /// Tells worker `id` its part of a report, on a thread of its own: the
 /// plugin never waits on a worker.
 fn tell(coordinator: &Coordinator, id: &str, method: &'static str, part: Value) {
-    let Ok(link) = coordinator.router.link(id) else {
+    let Some(link) = coordinator.router.linked(id) else {
         return;
     };
     let id = id.to_owned();
@@ -359,6 +360,10 @@ fn targets(coordinator: &Coordinator, plugin: &str) -> Value {
         .collect();
     let mut known = coordinator.proxy_targets.known.lock().unwrap();
     for (id, answer) in answers {
+        // A run is offered no git (`of`).
+        if plugin == GIT && coordinator.registry.is_run(&id) {
+            continue;
+        }
         match answer {
             Ok(answer) => {
                 known.entry(id).or_default().answered(
@@ -426,10 +431,11 @@ pub fn linked(coordinator: &Coordinator, id: &str) {
 }
 
 /// The admin's people as the Master's worker has them, else the first
-/// linked worker's: the plugin names the admin by them.
+/// linked worker of the owner's own: the plugin names the admin by them.
 fn people(coordinator: &Coordinator) -> Value {
     let master = coordinator.master.resolve(&coordinator.registry);
     let mut linked = coordinator.router.all();
+    linked.retain(|(id, _, _)| coordinator.registry.is_owner_worker(id));
     linked.sort_by_key(|(id, _, _)| master.as_ref().is_none_or(|master| &master.id != id));
     linked
         .first()
@@ -650,6 +656,16 @@ impl Told {
         self.folders = told;
         Some(folders)
     }
+}
+
+/// Those of `proxies` worker `id` is offered. Git's reaches every repository
+/// of its login: never a run's.
+pub(super) fn of(proxies: &Proxies, registry: &super::registry::Registry, id: &str) -> Proxies {
+    let mut proxies = proxies.clone();
+    if registry.is_run(id) {
+        proxies.git.clear();
+    }
+    proxies
 }
 
 #[cfg(test)]

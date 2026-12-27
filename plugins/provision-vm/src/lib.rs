@@ -558,6 +558,8 @@ impl Vms {
             HostRequest::Describe => {
                 backend::host_description("vm", self.support(), &self.layout, &self.budget)?
             }
+            // A run kind is asked this; a VM is none.
+            HostRequest::Check { .. } => bail!("{NOT_SUPPORTED}: check"),
             HostRequest::Hosts => json!(self.hosts()?),
             HostRequest::Create { spec } => {
                 self.create_host(spec)?;
@@ -719,6 +721,7 @@ impl Vms {
                 name.clone(),
                 HostInfo {
                     status,
+                    reason: None,
                     cpus: record.cpus,
                     memory: record.memory,
                     disk: record.disk,

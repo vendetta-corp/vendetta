@@ -35,9 +35,15 @@ pub(crate) enum Act {
     Release,
     StopManaging,
     Start,
+    /// A failed start, again.
+    Retry,
     Restart,
     Stop,
     Delete,
+    /// Takes back a deletion that waits; or, once it was refused, puts its note away.
+    TakeBack {
+        refused: bool,
+    },
     /// Hidden until a time the owner picks; or woken.
     Snooze(bool),
     /// Done with; or back.
@@ -87,6 +93,7 @@ pub(crate) fn entries(
         interrupt: true,
         unread: about.unread,
         unreachable: about.unreachable,
+        host_away: about.unreachable,
         pinned: about.pinned,
         pending: about.pending,
         ..chat_menu::Context::default()
@@ -126,9 +133,11 @@ pub(crate) fn entries(
             "removeFromManager" => Act::Release,
             "stopManaging" => Act::StopManaging,
             "start" => Act::Start,
+            "retry" => Act::Retry,
             "restart" => Act::Restart,
             "stop" | "pause" => Act::Stop,
             "delete" => Act::Delete,
+            "takeBack" => Act::TakeBack { refused: false },
             "snooze" => Act::Snooze(true),
             "unsnooze" => Act::Snooze(false),
             "settle" => Act::Settle(true),
@@ -140,6 +149,16 @@ pub(crate) fn entries(
             label: item.title,
             act,
             enabled: item.enabled,
+        });
+    }
+    // The apps' OK beside the note, which has no button here.
+    let refused = topic.deletion.as_ref().map(|deletion| deletion.state)
+        == Some(vendetta_app_wire::DeletionState::Refused);
+    if refused {
+        out.push(Entry {
+            label: "Dismiss \"Not deleted\"".into(),
+            act: Act::TakeBack { refused },
+            enabled: !(context.pending.iter()).any(|pending| pending == "takeBack"),
         });
     }
     // The plugins' items, for a live agent, an ended one, or both.
@@ -169,7 +188,7 @@ pub(crate) fn entries(
         .position(|entry| {
             matches!(
                 entry.act,
-                Act::Start | Act::Restart | Act::Stop | Act::Delete
+                Act::Start | Act::Retry | Act::Restart | Act::Stop | Act::Delete
             )
         })
         .unwrap_or(out.len());
@@ -353,7 +372,7 @@ impl ChatView {
         outcome
     }
 
-    fn run_chat_act(&mut self, topic: &str, act: Act) -> Outcome {
+    pub(super) fn run_chat_act(&mut self, topic: &str, act: Act) -> Outcome {
         let Some(chat) = self.model.topic(topic).cloned() else {
             return Outcome::Stay;
         };
@@ -420,12 +439,15 @@ impl ChatView {
             }
             Act::Start => {
                 if let Some(declared) = &chat.declared {
-                    agent(
-                        "start_declared",
-                        json!({"folder": declared.folder, "id": declared.id}),
-                        subject(false),
-                    );
+                    let mut args = json!({"folder": declared.folder, "id": declared.id});
+                    if let Some(worker) = &declared.worker {
+                        args["at"] = json!(worker);
+                    }
+                    agent("start_declared", args, subject(false));
                 }
+            }
+            Act::Retry => {
+                self.model.retry_start(topic);
             }
             // Leaves the one team it is drawn under, else every team.
             Act::Release => {
@@ -496,6 +518,11 @@ impl ChatView {
                 if settle { "settle" } else { "unsettle" },
                 json!({"topic": topic}),
                 ToastSubject::default(),
+            ),
+            Act::TakeBack { refused } => agent(
+                "take_back_deletion",
+                json!({"topic": topic}),
+                subject(refused),
             ),
             Act::Delete => {
                 self.dialog = Some(Dialog::Delete {

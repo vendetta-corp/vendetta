@@ -3,7 +3,10 @@
 
 use crate::{MAX_CHANNELS, Side};
 use anyhow::{Result, ensure};
-use std::{collections::BTreeSet, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
 
 pub struct Channels {
     side: Side,
@@ -15,10 +18,25 @@ struct State {
     /// The next offset never used; offset 0 is the dialer's [`crate::EVENTS`],
     /// opened by name, and the listener's is unused, so each end opens the same.
     next: u32,
-    /// Own numbers the peer closed, to open again before new ones.
+    /// Own numbers in use. One is opened again only once its holder let it go
+    /// and the peer closed it, in either order: no holder ever meets another's
+    /// channel on its number.
+    ours: BTreeMap<u32, Own>,
+    /// Own numbers in use no longer, to open again before new ones.
     spare: Vec<u32>,
     /// The peer's channels open into this end.
     theirs: BTreeSet<u32>,
+}
+
+/// What an own number in use still waits for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Own {
+    /// Held and open.
+    Open,
+    /// The peer closed it; its holder has it still.
+    Closed,
+    /// Its holder let it go; the peer has not closed it yet.
+    LetGo,
 }
 
 impl Channels {
@@ -41,31 +59,51 @@ impl Channels {
         self.side.owns(c)
     }
 
-    /// A number for a channel this end opens: a spare one, else a new one;
-    /// `None` when every one of [`MAX_CHANNELS`] is in use.
+    /// A number for a channel this end opens, the caller's until it lets it go:
+    /// a spare one, else a new one; `None` when every one of [`MAX_CHANNELS`]
+    /// is in use.
     pub fn allocate(&self) -> Option<u32> {
         let mut state = self.state.lock().unwrap();
-        if let Some(c) = state.spare.pop() {
-            return Some(c);
-        }
-        if state.next >= MAX_CHANNELS {
-            return None;
-        }
-        let c = self.side.number(state.next);
-        state.next += 1;
+        let c = match state.spare.pop() {
+            Some(c) => c,
+            None if state.next < MAX_CHANNELS => {
+                state.next += 1;
+                self.side.number(state.next - 1)
+            }
+            None => return None,
+        };
+        state.ours.insert(c, Own::Open);
         Some(c)
     }
 
-    /// An own channel ended: its number may be opened again.
-    pub fn reuse(&self, c: u32) {
+    /// The peer closed the own channel `c`.
+    pub fn closed(&self, c: u32) {
+        self.over(c, Own::Closed, Own::LetGo);
+    }
+
+    /// The holder of the own channel `c` uses it no more, and told the peer
+    /// to close it unless the peer had.
+    pub fn let_go(&self, c: u32) {
+        self.over(c, Own::LetGo, Own::Closed);
+    }
+
+    /// One of the two that end the own number `c` came: spare after the `other`.
+    fn over(&self, c: u32, came: Own, other: Own) {
         let mut state = self.state.lock().unwrap();
-        let allocated = self.side.owns(c) && c != self.side.number(0) && {
-            let offset = c - self.side.number(0);
-            offset < state.next
-        };
-        if allocated && !state.spare.contains(&c) {
-            state.spare.push(c);
+        match state.ours.get_mut(&c) {
+            Some(own) if *own == Own::Open => *own = came,
+            Some(own) if *own == other => {
+                state.ours.remove(&c);
+                state.spare.push(c);
+            }
+            // The events channel, or told twice.
+            _ => {}
         }
+    }
+
+    /// Whether the peer closed the own channel `c` while its holder has it.
+    pub fn is_closed(&self, c: u32) -> bool {
+        self.state.lock().unwrap().ours.get(&c) == Some(&Own::Closed)
     }
 
     /// The peer opens `c` into this end: refused when the number is this
@@ -131,21 +169,51 @@ mod tests {
     }
 
     #[test]
-    fn numbers_the_peer_closed_open_again_before_new_ones() {
+    fn a_number_opens_again_once_it_is_closed_and_let_go_before_new_ones() {
         let channels = Channels::new(Side::Dialer);
         let first = channels.allocate().unwrap();
         let second = channels.allocate().unwrap();
-        channels.reuse(first);
-        channels.reuse(first);
-        // Not its own, the events channel, or never opened: kept out.
-        channels.reuse(Side::Listener.number(1));
-        channels.reuse(EVENTS);
-        channels.reuse(10);
-        assert_eq!(channels.allocate(), Some(first));
+        // Closed, and still held.
+        channels.closed(first);
+        channels.closed(first);
+        assert!(channels.is_closed(first) && !channels.is_closed(second));
         assert_eq!(channels.allocate(), Some(second + 1));
-        while channels.allocate().is_some() {}
-        assert_eq!(channels.allocate(), None);
-        channels.reuse(second);
+        channels.let_go(first);
+        channels.let_go(first);
+        assert!(!channels.is_closed(first));
+        // Let go, and not closed yet.
+        channels.let_go(second);
+        assert_eq!(channels.allocate(), Some(first));
+        assert_eq!(channels.allocate(), Some(second + 2));
+        channels.closed(second);
         assert_eq!(channels.allocate(), Some(second));
+        // Not its own, the events channel, or never opened: kept out.
+        for c in [Side::Listener.number(1), EVENTS, 10] {
+            channels.closed(c);
+            channels.let_go(c);
+            assert!(!channels.is_closed(c));
+        }
+        assert_eq!(channels.allocate(), Some(second + 3));
+        while channels.allocate().is_some() {}
+        channels.closed(second);
+        assert_eq!(channels.allocate(), None);
+        channels.let_go(second);
+        assert_eq!(channels.allocate(), Some(second));
+    }
+
+    /// Any number of channels, one after another, on a link that stays.
+    #[test]
+    fn numbers_never_run_out_however_long_the_link_stays() {
+        let channels = Channels::new(Side::Listener);
+        for turn in 0..10 * MAX_CHANNELS {
+            let c = channels.allocate().unwrap();
+            if turn % 2 == 0 {
+                channels.closed(c);
+                channels.let_go(c);
+            } else {
+                channels.let_go(c);
+                channels.closed(c);
+            }
+        }
     }
 }

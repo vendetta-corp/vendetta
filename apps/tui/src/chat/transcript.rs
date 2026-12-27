@@ -21,8 +21,11 @@ use vendetta_app_wire::{
     TimerState, ToolDetail, ToolStatus,
 };
 use vendetta_kit::approval::{self, GroupPlace};
+use vendetta_kit::log_view::{LogLine, LogLineKind};
 use vendetta_kit::models::{self, Delivery, Format, Kind, Message, Sender};
-use vendetta_kit::rows::{self, ChatRows, RowsOptions};
+#[cfg(test)]
+use vendetta_kit::rows::RowsOptions;
+use vendetta_kit::rows::{self, ChatRows};
 use vendetta_kit::transcript::line as run_line;
 use vendetta_kit::{question, row_look, team, words};
 
@@ -150,6 +153,7 @@ pub(crate) fn tool_part_key(id: &str) -> Option<&str> {
 
 /// `messages`, a chat's whole list as the engine holds it, drawn `width`
 /// columns wide at `now_ms`.
+#[cfg(test)]
 pub(crate) fn transcript(
     messages: &[Message],
     view: &TranscriptView,
@@ -158,6 +162,23 @@ pub(crate) fn transcript(
     options: &RowsOptions,
 ) -> Transcript {
     let rows = rows::chat_rows(messages, options);
+    drawn(messages, &rows, &[], view, width, now_ms, options.running)
+}
+
+/// `rows` of `messages` drawn, with the message log's `quiet` lines between them.
+pub(crate) fn drawn(
+    messages: &[Message],
+    rows: &ChatRows,
+    quiet: &[LogLine],
+    view: &TranscriptView,
+    width: u16,
+    now_ms: i64,
+    running: bool,
+) -> Transcript {
+    let mut under: HashMap<Option<&str>, Vec<&LogLine>> = HashMap::new();
+    for line in quiet {
+        under.entry(line.after.as_deref()).or_default().push(line);
+    }
     take_links();
     let room = usize::from(width).saturating_sub(2 * GUTTER).max(16);
     let inner = match view.cap {
@@ -167,7 +188,7 @@ pub(crate) fn transcript(
     let margin = (room - inner) / 2;
     let mut out = Drawing {
         view,
-        rows: &rows,
+        rows,
         all: messages,
         width: inner,
         now_ms,
@@ -188,6 +209,7 @@ pub(crate) fn transcript(
     if rows.earlier {
         out.lines.push(Line::styled("↑ Earlier messages", dim()));
     }
+    out.quiet(under.get(&None));
     // The row before's message, while it can head a run; the day it ended.
     let mut previous: Option<&Message> = None;
     let mut last_day: Option<i64> = None;
@@ -223,11 +245,16 @@ pub(crate) fn transcript(
         {
             out.lines.push(Line::styled("■ Interrupted", dim()));
         }
+        if (row.messages.iter()).any(|&at| rows.shown[at].unlogged) {
+            out.lines
+                .push(Line::styled("Not in the message log", dim()));
+        }
         if !row_spanned {
             out.spans.push((row.id.clone(), start..out.lines.len()));
         }
+        out.quiet(under.get(&Some(row.id.as_str())));
     }
-    if options.running {
+    if running {
         let since = models::turn_start(
             messages,
             view.turn_started_ms,
@@ -326,6 +353,29 @@ impl Drawing<'_> {
     /// A clock drawn here next reads differently at `at`.
     fn ticks(&mut self, at: i64) {
         self.changes_at = Some(self.changes_at.map_or(at, |soonest| soonest.min(at)));
+    }
+
+    /// Lines of what draws no message, together, apart from the rows around them.
+    fn quiet(&mut self, lines: Option<&Vec<&LogLine>>) {
+        let Some(lines) = lines else {
+            return;
+        };
+        if !self.lines.is_empty() {
+            self.lines.push(Line::default());
+        }
+        for line in lines {
+            let mark = match line.kind {
+                LogLineKind::Tools => "⚙",
+                LogLineKind::Question => "?",
+                LogLineKind::Approval => "!",
+                LogLineKind::Note => "·",
+            };
+            let mut words = format!("{mark} {}", line.lead);
+            if !line.what.is_empty() {
+                words.push_str(&format!("  {}", line.what));
+            }
+            self.one_line(vec![Span::styled(plain(&words), dim())]);
+        }
     }
 
     fn text(&mut self, text: &str, style: Style) {
@@ -1108,18 +1158,44 @@ impl Drawing<'_> {
                     if show_input {
                         self.lines
                             .push(Line::from(vec![bar.clone(), Span::styled("Input", dim())]));
-                        for raw in detail.input.split('\n') {
-                            let cleaned = clean_code(raw);
-                            if cleaned.is_empty() {
-                                self.lines.push(Line::from(vec![bar.clone()]));
+                        for field in &detail.input {
+                            let indent = "  ".repeat(field.depth as usize + 1);
+                            // A short value beside its label; else the label, then its lines under it.
+                            let (head, rows) = if field.short && !field.label.is_empty() {
+                                (format!("{}  ", field.label), field.text.as_str())
                             } else {
-                                let wrapped = wrap(
-                                    &[Span::styled(cleaned, Style::default().fg(FG))],
-                                    self.width,
-                                    vec![bar.clone(), Span::raw("  ")],
-                                    vec![bar.clone(), Span::raw("  ")],
-                                );
-                                self.lines.extend(wrapped);
+                                if !field.label.is_empty() {
+                                    self.lines.push(Line::from(vec![
+                                        bar.clone(),
+                                        Span::styled(
+                                            format!("{indent}{}", clean_code(&field.label)),
+                                            dim(),
+                                        ),
+                                    ]));
+                                }
+                                (String::new(), field.text.as_str())
+                            };
+                            let under = if field.label.is_empty() || field.short {
+                                indent.clone()
+                            } else {
+                                format!("{indent}  ")
+                            };
+                            for raw in rows.split('\n').filter(|_| !rows.is_empty()) {
+                                let cleaned = clean_code(raw);
+                                if cleaned.is_empty() {
+                                    self.lines.push(Line::from(vec![bar.clone()]));
+                                } else {
+                                    let wrapped = wrap(
+                                        &[
+                                            Span::styled(clean_code(&head), dim()),
+                                            Span::styled(cleaned, Style::default().fg(FG)),
+                                        ],
+                                        self.width,
+                                        vec![bar.clone(), Span::raw(under.clone())],
+                                        vec![bar.clone(), Span::raw(format!("{under}  "))],
+                                    );
+                                    self.lines.extend(wrapped);
+                                }
                             }
                         }
                         if detail.input_truncated {
@@ -1357,7 +1433,11 @@ fn receipt(message: &Message) -> (Vec<Span<'static>>, Option<String>) {
     };
     let (text, style, why) = match (message.receipt, message.delivery) {
         (Some(receipt), _) if !failed => match receipt {
-            Receipt::Waiting => ("◷ Queued", Style::default().fg(YELLOW), None),
+            Receipt::Waiting => (
+                "◷ Queued",
+                Style::default().fg(YELLOW),
+                reason(message.reason.as_deref()),
+            ),
             Receipt::Read => ("Read", dim(), None),
             Receipt::Dropped => ("Not delivered", Style::default().fg(RED), None),
             Receipt::Cancelled => ("Cancelled", dim(), None),

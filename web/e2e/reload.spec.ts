@@ -10,7 +10,7 @@ async function open(page: Page) {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   await page.evaluate(() => {
-    localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }]));
   });
   await page.goto("/#/");
   await page.reload();

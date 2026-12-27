@@ -20,9 +20,9 @@ vi.mock("idb-keyval", () => {
 
 import { BlobCache, DOWNLOADS_LIMIT, overLimit, persistStorage } from "./storage";
 
-const downloads = () => stores.get("vendetta-blobs") ?? new Map();
-const outbox = () => stores.get("vendetta-outbox") ?? new Map();
-const index = () => stores.get("vendetta-blob-index") ?? new Map();
+const downloads = () => stores.get("vendetta-blobs.new") ?? new Map();
+const outbox = () => stores.get("vendetta-outbox.new") ?? new Map();
+const index = () => stores.get("vendetta-blob-index.new") ?? new Map();
 const bytes = (n: number) => new Blob([new Uint8Array(n)]);
 // sleep-ok: no delay, one turn of the event loop for pending promise chains.
 const settle = () => new Promise((resolve) => setTimeout(resolve));
@@ -76,7 +76,7 @@ describe("attachments in this browser", () => {
 
   it("count downloads the index never saw", async () => {
     downloads().set("untracked", bytes(80));
-    stores.set("vendetta-blobs", downloads());
+    stores.set("vendetta-blobs.new", downloads());
     const cache = new BlobCache(100);
     cache.store("fresh", bytes(50));
     await settle();

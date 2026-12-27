@@ -63,6 +63,16 @@ public struct StartTimeline: Equatable, Sendable {
     }
 }
 
+extension WireStart {
+    /// Where its agent will run, as its chat names it once it does (`start_place`): its computer, its sandbox there,
+    /// and the kind of run that computer is, which `workers` tells for one already going.
+    public func goes(among workers: [WireWorkerAddress]) -> (host: String?, sandbox: String?, run: WireRunKind?) {
+        let json = { (value: any Encodable) in (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+        let to = startPlace(start: json(self), workers: json(workers))
+        return (to.host, to.sandbox, to.run.map { WireRunKind(kind: $0.kind, name: $0.name, glyph: $0.glyph, svg: $0.svg, png: $0.png) })
+    }
+}
+
 extension Topic {
     /// Its start as the chat shows it at `now`, while the agent starts. Views
     /// keep a `StartTimeline` instead, as their chat's model does.

@@ -671,3 +671,19 @@ fn an_answer_read_in_pieces_reaches_the_group_whole() {
     let texts: Vec<_> = sent.iter().map(|m| m["text"].clone()).collect();
     assert_eq!(texts, vec![json!("part one,"), json!("part two")]);
 }
+
+/// A sandbox's and another worker's prompts name where they run before the
+/// count this order is of.
+#[test]
+fn prompts_are_in_order_wherever_their_agent_runs() {
+    let order = crate::runtime::delivery::listed_order;
+    for place in ["", "shop:", "00112233aabbccdd/", "00112233aabbccdd/shop:"] {
+        let at = |id: &str| order(&format!("{place}{id}"));
+        assert_eq!(at("5f-9"), Some((0x5f, 9)), "{place}");
+        assert!(
+            at("5f-9") < at("5f-10") && at("5f-10") < at("60-1"),
+            "{place}"
+        );
+        assert_eq!(at("kept-3"), None, "{place}");
+    }
+}

@@ -1,19 +1,18 @@
 //! `vendetta coordinator setup`: a minimal `coordinator.toml`, never over an
 //! existing one without `--force`, then the coordinator's service enabled and
-//! started: the systemd user unit, or the launchd agent, each placed from
-//! `integrations/` when install.sh has not placed it.
+//! started.
 
+use crate::service::Service;
 use anyhow::{Context, Result, bail, ensure};
-use std::{
-    net::SocketAddr,
-    path::{Path, PathBuf},
-    process::Stdio,
-};
+use std::net::SocketAddr;
 
-const UNIT: &str = "vendetta-coordinator.service";
-const UNIT_TEXT: &str = include_str!("../../../../integrations/vendetta-coordinator.service");
-const LABEL: &str = "dev.vendetta.coordinator";
-const PLIST_TEXT: &str = include_str!("../../../../integrations/dev.vendetta.coordinator.plist");
+const SERVICE: Service = Service {
+    program: "vendetta",
+    unit: "vendetta-coordinator.service",
+    unit_text: include_str!("../../../../integrations/vendetta-coordinator.service"),
+    label: "dev.vendetta.coordinator",
+    plist: include_str!("../../../../integrations/dev.vendetta.coordinator.plist"),
+};
 
 pub struct Setup {
     pub listen: SocketAddr,
@@ -36,7 +35,7 @@ pub fn command(setup: Setup) -> Result<()> {
     }
     vendetta_base::files::write_replacing(&path, &text, 0o644)?;
     println!("Wrote {}.", path.display());
-    match start()? {
+    match SERVICE.start()? {
         Some(started) => println!("{started}"),
         None => println!("No user service manager here; start it with `vendetta coordinator run`."),
     }
@@ -78,107 +77,6 @@ fn config_text(setup: &Setup) -> Result<String> {
     Ok(text)
 }
 
-/// Enables and (re)starts the service; `None` without a user service manager.
-fn start() -> Result<Option<String>> {
-    if cfg!(target_os = "macos") {
-        return launchd().map(Some);
-    }
-    let user_manager = vendetta_instance::command("systemctl")
-        .args(["--user", "show-environment"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if !user_manager {
-        return Ok(None);
-    }
-    let unit = config_home()?.join("systemd/user").join(UNIT);
-    place(&unit, UNIT_TEXT)?;
-    for args in [
-        &["daemon-reload"][..],
-        &["enable", UNIT],
-        &["restart", UNIT],
-    ] {
-        run("systemctl", &[&["--user"][..], args].concat())?;
-    }
-    Ok(Some(format!(
-        "Started {UNIT}; it runs from login on. Stop it with `systemctl --user disable --now {UNIT}`."
-    )))
-}
-
-fn launchd() -> Result<String> {
-    let home =
-        PathBuf::from(vendetta_protocol_rt::dirs::var_os("HOME").context("HOME is not set")?);
-    let plist = home
-        .join("Library/LaunchAgents")
-        .join(format!("{LABEL}.plist"));
-    let binary = crate::update::layout::Layout::new()?.bin.join("vendetta");
-    let path = vendetta_instance::var("PATH").unwrap_or_default();
-    place(&plist, &render_plist(&binary.to_string_lossy(), &path))?;
-    // SAFETY: getuid has no preconditions.
-    let domain = format!("gui/{}", unsafe { libc::getuid() });
-    let service = format!("{domain}/{LABEL}");
-    // The agent is placed disabled; enabling it lasts across logins.
-    run("launchctl", &["enable", &service])?;
-    let _ = vendetta_instance::command("launchctl")
-        .args(["bootout", &service])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    run(
-        "launchctl",
-        &["bootstrap", &domain, &plist.to_string_lossy()],
-    )?;
-    Ok(format!(
-        "Started {LABEL}; it runs from login on. Stop it with `launchctl bootout {service}` and `launchctl disable {service}`."
-    ))
-}
-
-/// The launchd agent from its template, as install.sh renders it.
-fn render_plist(binary: &str, path: &str) -> String {
-    let xml = |text: &str| {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    };
-    PLIST_TEXT
-        .replace("@VENDETTA@", &xml(binary))
-        .replace("@PATH@", &xml(path))
-}
-
-/// Writes a service file that is not there yet; install.sh's stays.
-fn place(path: &Path, text: &str) -> Result<()> {
-    if path.exists() {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).with_context(|| format!("Make {}", parent.display()))?;
-    }
-    vendetta_base::files::write_replacing(path, text, 0o644)
-}
-
-fn config_home() -> Result<PathBuf> {
-    vendetta_base::config::default_path()
-        .parent()
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
-        .context("No config folder")
-}
-
-fn run(program: &str, args: &[&str]) -> Result<()> {
-    let status = vendetta_instance::command(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .status()
-        .with_context(|| format!("Run {program}"))?;
-    ensure!(
-        status.success(),
-        "`{program} {}` failed ({status})",
-        args.join(" ")
-    );
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,10 +110,15 @@ mod tests {
     }
 
     #[test]
-    fn the_plist_names_the_binary_escaped() {
-        let plist = render_plist("/Users/a&b/.local/bin/vendetta", "/usr/bin:/bin");
-        assert!(plist.contains("<string>/Users/a&amp;b/.local/bin/vendetta</string>"));
-        assert!(plist.contains("<string>/usr/bin:/bin</string>"));
-        assert!(plist.contains(LABEL) && !plist.contains('@'));
+    fn a_stop_leaves_the_plugins_their_time_to_end() {
+        let seconds = |text: &str, before: &str| -> u64 {
+            let (_, rest) = text.split_once(before).unwrap();
+            let end = rest.find(|it: char| !it.is_ascii_digit()).unwrap();
+            rest[..end].parse().unwrap()
+        };
+        let plugins = vendetta_plugins::SHUTDOWN.as_secs();
+        assert!(seconds(SERVICE.unit_text, "TimeoutStopSec=") > plugins);
+        let exit = "<key>ExitTimeOut</key><integer>";
+        assert!(seconds(SERVICE.plist, exit) > plugins);
     }
 }

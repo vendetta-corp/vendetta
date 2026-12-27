@@ -1,6 +1,6 @@
 //! A program whose work counts without the process that started it: a sandbox
 //! made, files copied, a login refreshed.
-use crate::process::{Pinned, info, table};
+use crate::process::{Pinned, halted, info, table};
 use std::{
     collections::HashMap,
     io::Result,
@@ -83,8 +83,12 @@ impl Drop for LastingChild {
 /// Those `held` that still run and every process that descends from them, each
 /// stopped, so none starts another while the rest are looked for.
 fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
-    /// One that cannot be stopped, as another user's, may start more for ever.
+    /// One that cannot be stopped, as another user's, may start more for ever, and one
+    /// that waits for a disk may not stop.
     const LONGEST: Duration = Duration::from_secs(5);
+    /// Past that, for the levels below, none of which is waited for any more.
+    const REST: Duration = Duration::from_secs(1);
+    let longest = vendetta_protocol::deadline("LASTING_STOP", LONGEST);
     let started = Instant::now();
     // The pid of one that is gone may be another's by now.
     held.retain(|_, process| {
@@ -104,24 +108,26 @@ fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
         true
     };
     loop {
-        let table = table();
-        let mut any = false;
-        loop {
-            let new: Vec<_> = table
+        // One told to stop first ends the fork it is in: a table read before that lacks the child.
+        while started.elapsed() <= longest
+            && held
                 .iter()
-                .map(|(pid, (parent, _))| (*pid, *parent))
-                .filter(|(pid, parent)| !held.contains_key(pid) && held.contains_key(parent))
-                .collect();
-            let mut more = false;
-            for (pid, parent) in new {
-                more |= hold(&mut held, pid, parent);
-            }
-            if !more {
-                break;
-            }
-            any = true;
+                .any(|(pid, process)| process.stop().is_ok() && !halted(*pid))
+        {
+            std::thread::sleep(Duration::from_millis(1));
         }
-        if !any || started.elapsed() > LONGEST {
+        // One level at a time: a process that waits for its child's exec, as after a vfork,
+        // stops only once that child, not stopped before it, went that far.
+        let new: Vec<_> = table()
+            .into_iter()
+            .map(|(pid, (parent, _))| (pid, parent))
+            .filter(|(pid, parent)| !held.contains_key(pid) && held.contains_key(parent))
+            .collect();
+        let mut any = false;
+        for (pid, parent) in new {
+            any |= hold(&mut held, pid, parent);
+        }
+        if !any || started.elapsed() > longest + REST {
             return held;
         }
     }
@@ -173,6 +179,181 @@ mod tests {
         let (child, _stdin, stdout) = sh(nested);
         child.end(SOON);
         assert_eq!(rest(stdout), "");
+    }
+
+    const FORKS: &str = "VENDETTA_TEST_LASTING_FORKS";
+
+    /// The child of the next test: with much memory, so that its fork takes long.
+    #[test]
+    fn forks() {
+        if std::env::var_os(FORKS).is_none() {
+            return;
+        }
+        const SIZE: usize = 128 << 20;
+        // SAFETY: a mapping of its own, written within its size; the fork makes async-signal-safe
+        // calls alone.
+        unsafe {
+            let (access, how) = (
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+            );
+            let memory = libc::mmap(std::ptr::null_mut(), SIZE, access, how, -1, 0);
+            assert_ne!(memory, libc::MAP_FAILED);
+            #[cfg(target_os = "linux")]
+            libc::madvise(memory, SIZE, libc::MADV_NOHUGEPAGE);
+            for at in (0..SIZE).step_by(4096) {
+                memory.cast::<u8>().add(at).write_volatile(1);
+            }
+            println!("up");
+            libc::fork();
+            loop {
+                libc::pause();
+            }
+        }
+    }
+
+    /// This program running its test `name` alone, once that has said `up`.
+    fn this(name: &str) -> (LastingChild, ChildStdin, ChildStdout) {
+        let (_, tests) = module_path!().split_once("::").unwrap();
+        let mut command = vendetta_instance::command(std::env::current_exe().unwrap());
+        command
+            .args([&format!("{tests}::{name}"), "--exact", "--nocapture"])
+            .env(FORKS, "1");
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = LastingChild::spawn(&mut command).unwrap();
+        let (stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+        let mut said = Vec::new();
+        while !said.ends_with(b"up\n") {
+            let mut byte = [0];
+            stdout.read_exact(&mut byte).unwrap();
+            said.extend(byte);
+        }
+        (child, stdin, stdout)
+    }
+
+    /// Told to stop in the middle of a fork, it starts the other one still.
+    #[test]
+    fn one_it_is_just_starting_ends_with_it() {
+        for _ in 0..5 {
+            let (child, _stdin, stdout) = this("forks");
+            drop(child);
+            assert_eq!(rest(stdout), "");
+        }
+    }
+
+    /// The child of the next test: its own child waits, as after a vfork, for one that runs
+    /// another program once a line comes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vforks() {
+        if std::env::var_os(FORKS).is_none() {
+            return;
+        }
+        let program = [c"/bin/sleep".as_ptr(), c"60".as_ptr(), std::ptr::null()];
+        // SAFETY: without CLONE_VM each has memory of its own, and after the fork makes
+        // async-signal-safe calls alone.
+        unsafe {
+            if libc::fork() == 0
+                && libc::syscall(
+                    libc::SYS_clone,
+                    libc::CLONE_VFORK | libc::SIGCHLD,
+                    0,
+                    0,
+                    0,
+                    0,
+                ) == 0
+            {
+                let mut byte = 0u8;
+                libc::write(1, c"up\n".as_ptr().cast(), 3);
+                libc::read(0, (&raw mut byte).cast(), 1);
+                libc::execv(program[0], program.as_ptr());
+                libc::_exit(1);
+            }
+            loop {
+                libc::pause();
+            }
+        }
+    }
+
+    /// The child of the next test: one of its children waits for good, as after a vfork, for an
+    /// exec that never comes; the other has a child and a grandchild.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unstoppable() {
+        if std::env::var_os(FORKS).is_none() {
+            return;
+        }
+        // SAFETY: as in `vforks`; the pipe is this test's own.
+        unsafe {
+            let (mut pipe, mut byte) = ([0; 2], 0u8);
+            assert_eq!(libc::pipe(pipe.as_mut_ptr()), 0);
+            if libc::fork() == 0 {
+                if libc::syscall(
+                    libc::SYS_clone,
+                    libc::CLONE_VFORK | libc::SIGCHLD,
+                    0,
+                    0,
+                    0,
+                    0,
+                ) == 0
+                {
+                    libc::write(pipe[1], c"x".as_ptr().cast(), 1);
+                }
+            } else {
+                libc::read(pipe[0], (&raw mut byte).cast(), 1);
+                if libc::fork() == 0 && libc::fork() == 0 && libc::fork() == 0 {
+                    libc::write(1, c"up\n".as_ptr().cast(), 3);
+                }
+            }
+            // None outlives a failed test for long.
+            libc::alarm(60);
+            loop {
+                libc::pause();
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn all_beside_one_that_cannot_stop_end_too() {
+        // SAFETY: each test runs in a process of its own, set before its threads.
+        unsafe { std::env::set_var("VENDETTA_TEST_LASTING_STOP_MS", "200") };
+        let (child, _stdin, stdout) = this("unstoppable");
+        drop(child);
+        assert_eq!(rest(stdout), "");
+    }
+
+    /// The one that waits cannot stop before the other's exec, which must stay free to come.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn one_that_waits_for_its_childs_exec_ends_at_once() {
+        let (child, mut stdin, stdout) = this("vforks");
+        let root = child.id();
+        let (waits, _) = table()
+            .into_iter()
+            .find(|(_, (parent, _))| *parent == root)
+            .unwrap();
+        let ending = std::thread::spawn(move || {
+            let began = Instant::now();
+            drop(child);
+            began.elapsed()
+        });
+        // Its stop is pending as long as it waits.
+        let told = || {
+            let status = std::fs::read_to_string(format!("/proc/{waits}/status")).unwrap();
+            let pending = status.lines().find_map(|it| it.strip_prefix("ShdPnd:"));
+            let pending = u64::from_str_radix(pending.unwrap().trim(), 16).unwrap();
+            pending & (1 << (libc::SIGSTOP - 1)) != 0
+        };
+        let deadline = Instant::now() + SOON;
+        while !told() {
+            assert!(Instant::now() < deadline, "it was never told to stop");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        stdin.write_all(b"\n").unwrap();
+        assert_eq!(rest(stdout), "");
+        let took = ending.join().unwrap();
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

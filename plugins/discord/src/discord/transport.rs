@@ -86,13 +86,14 @@ impl Discord {
                     None => anyhow!("Discord operation deadline exceeded"),
                 });
             }
-            let response = if matches!(method, "GET" | "DELETE") {
-                let request = if method == "GET" {
-                    self.agent.get(&url)
-                } else {
-                    self.agent.delete(&url)
-                };
-                prepare(request, authenticated.then_some(&*authorization), remaining).call()
+            let authorization = authenticated.then_some(&*authorization);
+            let answer = if method == "GET" {
+                let request = prepare(self.agent.get(&url), authorization, remaining);
+                // Reads alone are left at a stop: what they would find changed nothing.
+                self.cut(move || read_answer(request.call(), missing_status))?
+            } else if method == "DELETE" {
+                let request = prepare(self.agent.delete(&url), authorization, remaining);
+                read_answer(request.call(), missing_status)
             } else {
                 ensure!(
                     matches!(method, "POST" | "PATCH" | "PUT"),
@@ -105,42 +106,46 @@ impl Discord {
                 } else {
                     self.agent.patch(&url)
                 };
-                prepare(request, authenticated.then_some(&*authorization), remaining)
-                    .send_json(payload.unwrap_or(&Value::Null))
+                let request = prepare(request, authorization, remaining);
+                let response = request.send_json(payload.unwrap_or(&Value::Null));
+                read_answer(response, missing_status)
             };
             if self.status_mode.get() {
                 // Successful rate headers describe only that route's bucket,
                 // not a global cooldown. Actual 429 responses are handled below.
-                if missing_status
-                    && response
-                        .as_ref()
-                        .is_ok_and(|response| response.status().as_u16() == 404)
+                if let Err(error) = &answer
+                    && !error.is::<MissingStatus>()
                 {
-                    return Err(MissingStatus.into());
-                }
-                let result = self.response(response);
-                if let Err(error) = &result {
                     let delay = error
                         .downcast_ref::<RateLimited>()
                         .map(|limited| limited.0)
                         .unwrap_or(Duration::from_secs(5));
                     self.defer_status(delay);
                 }
-                return result;
+                return answer;
             }
-            if let Some(result) = self.response_with_retry(response, &mut retried, deadline)? {
+            if let Some(result) = self.or_retry(answer, &mut retried, deadline)? {
                 return Ok(result);
             }
         }
     }
 
-    fn response_with_retry(
+    /// Runs `request`, one that sends nothing, unless a stop leaves it.
+    pub(super) fn cut<T: Send + 'static>(
         &self,
-        response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+        request: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T> {
+        vendetta_http::cut(|| self.stop.load(Ordering::Relaxed), request).ok_or_else(stopped)
+    }
+
+    /// The answer, or `None` once a short rate limit is waited out.
+    fn or_retry(
+        &self,
+        answer: Result<Value>,
         retried: &mut Option<Duration>,
         deadline: Instant,
     ) -> Result<Option<Value>> {
-        match self.response(response) {
+        match answer {
             Ok(value) => Ok(Some(value)),
             Err(error) => {
                 let Some(RateLimited(delay)) = error.downcast_ref::<RateLimited>() else {
@@ -160,64 +165,68 @@ impl Discord {
             }
         }
     }
+}
 
-    fn response(
-        &self,
-        response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    ) -> Result<Value> {
-        let mut response =
-            response.map_err(|_| anyhow!("Discord transport failure; outcome may be uncertain"))?;
-        let status = response.status().as_u16();
-        if status == 429 {
-            let header_delay = response.headers().get("retry-after").map(|header| {
-                header
-                    .to_str()
-                    .ok()
-                    .and_then(|text| text.parse::<f64>().ok())
-                    .and_then(retry_duration)
-            });
-            let envelope: Option<Value> = response
-                .body_mut()
-                .with_config()
-                .limit(MAX_RESPONSE)
-                .read_json()
-                .ok();
-            let delay = envelope
-                .as_ref()
-                .and_then(|envelope| envelope["retry_after"].as_f64().and_then(retry_duration));
-            let valid_envelope = envelope
-                .as_ref()
-                .is_some_and(|envelope| envelope["global"].is_boolean());
-            // An explicit 429 rejects the mutation even if its body or retry
-            // metadata is unreadable. Defer conservatively; never replay it
-            // immediately or misclassify that rejection as an uncertain write.
-            let delay = match (delay, header_delay) {
-                (Some(delay), None) if valid_envelope => delay,
-                (Some(delay), Some(Some(header))) if valid_envelope => delay.max(header),
-                (delay, header) => delay
-                    .unwrap_or(UNKNOWN_RATE_LIMIT_DELAY)
-                    .max(header.flatten().unwrap_or(UNKNOWN_RATE_LIMIT_DELAY))
-                    .max(UNKNOWN_RATE_LIMIT_DELAY),
-            };
-            return Err(RateLimited(delay).into());
-        }
-        if matches!(status, 403 | 404) {
-            return Err(RejectedScope("Discord resource is missing or inaccessible").into());
-        }
-        ensure!(
-            (200..300).contains(&status),
-            "Discord HTTP failure ({status}); not retried; outcome may be uncertain"
-        );
-        if status == 204 {
-            return Ok(Value::Null);
-        }
-        response
+/// What Discord answered. With `missing_status`, a 404 is a [`MissingStatus`].
+fn read_answer(
+    response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    missing_status: bool,
+) -> Result<Value> {
+    let mut response =
+        response.map_err(|_| anyhow!("Discord transport failure; outcome may be uncertain"))?;
+    let status = response.status().as_u16();
+    if missing_status && status == 404 {
+        return Err(MissingStatus.into());
+    }
+    if status == 429 {
+        let header_delay = response.headers().get("retry-after").map(|header| {
+            header
+                .to_str()
+                .ok()
+                .and_then(|text| text.parse::<f64>().ok())
+                .and_then(retry_duration)
+        });
+        let envelope: Option<Value> = response
             .body_mut()
             .with_config()
             .limit(MAX_RESPONSE)
             .read_json()
-            .map_err(|_| anyhow!("Discord invalid or oversized response; outcome may be uncertain"))
+            .ok();
+        let delay = envelope
+            .as_ref()
+            .and_then(|envelope| envelope["retry_after"].as_f64().and_then(retry_duration));
+        let valid_envelope = envelope
+            .as_ref()
+            .is_some_and(|envelope| envelope["global"].is_boolean());
+        // An explicit 429 rejects the mutation even if its body or retry
+        // metadata is unreadable. Defer conservatively; never replay it
+        // immediately or misclassify that rejection as an uncertain write.
+        let delay = match (delay, header_delay) {
+            (Some(delay), None) if valid_envelope => delay,
+            (Some(delay), Some(Some(header))) if valid_envelope => delay.max(header),
+            (delay, header) => delay
+                .unwrap_or(UNKNOWN_RATE_LIMIT_DELAY)
+                .max(header.flatten().unwrap_or(UNKNOWN_RATE_LIMIT_DELAY))
+                .max(UNKNOWN_RATE_LIMIT_DELAY),
+        };
+        return Err(RateLimited(delay).into());
     }
+    if matches!(status, 403 | 404) {
+        return Err(RejectedScope("Discord resource is missing or inaccessible").into());
+    }
+    ensure!(
+        (200..300).contains(&status),
+        "Discord HTTP failure ({status}); not retried; outcome may be uncertain"
+    );
+    if status == 204 {
+        return Ok(Value::Null);
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(MAX_RESPONSE)
+        .read_json()
+        .map_err(|_| anyhow!("Discord invalid or oversized response; outcome may be uncertain"))
 }
 
 impl Transport for Discord {
@@ -551,8 +560,11 @@ impl Transport for Discord {
                 .as_bytes()
                 .chain(image.bytes())
                 .chain(suffix.as_bytes());
-            if let Some(response) = self.response_with_retry(
-                request.build().send(ureq::SendBody::from_reader(&mut body)),
+            if let Some(response) = self.or_retry(
+                read_answer(
+                    request.build().send(ureq::SendBody::from_reader(&mut body)),
+                    false,
+                ),
                 &mut retried,
                 deadline,
             )? {
@@ -711,8 +723,11 @@ impl Transport for Discord {
                 .as_bytes()
                 .chain(file.bytes.as_slice())
                 .chain(suffix.as_bytes());
-            if let Some(response) = self.response_with_retry(
-                request.build().send(ureq::SendBody::from_reader(&mut body)),
+            if let Some(response) = self.or_retry(
+                read_answer(
+                    request.build().send(ureq::SendBody::from_reader(&mut body)),
+                    false,
+                ),
                 &mut retried,
                 deadline,
             )? {

@@ -152,15 +152,19 @@ impl Projects {
     }
 
     /// A `projects_*` call from worker `caller`: its answer, and whether the
-    /// records changed, which the other workers are then told.
+    /// records changed, which the other workers are then told. A caller among
+    /// those on hosts another worker `made` files its places alone, and is
+    /// given no project's trust or declared agents: it runs no project's file.
     pub fn serve(
         &self,
         workers: &[Worker],
         scheduled: &BTreeSet<String>,
         caller: &str,
+        made: &[String],
         method: &str,
         params: Value,
     ) -> Result<(Value, bool)> {
+        let contained = made.iter().any(|id| id == caller);
         let mut file = self.file.lock().unwrap();
         let before = file.clone();
         let view = View {
@@ -177,7 +181,12 @@ impl Projects {
         };
         let answer = match method {
             "projects_sync" => {
-                let sync: ProjectsSync = serde_json::from_value(params)?;
+                let mut sync: ProjectsSync = serde_json::from_value(params)?;
+                if contained {
+                    sync.records.clear();
+                    sync.trust.clear();
+                    sync.places.retain_mut(short);
+                }
                 let view = View {
                     sandboxes: sync
                         .places
@@ -196,7 +205,22 @@ impl Projects {
                     ..
                 } = &mut *file;
                 workflows.retain(|id, _| projects.iter().any(|record| record.id == *id));
-                serde_json::to_value(reply(&file, &view))?
+                let mut reply = reply(&file, &view);
+                let mut made = made.iter().filter(|id| !contained || *id == caller);
+                reply.made = (made.by_ref())
+                    .filter_map(|id| Some(view.name(id)?.to_owned()))
+                    .collect();
+                if contained {
+                    reply.trust.clear();
+                    // Of its own agents alone.
+                    reply.bindings.retain(|_, agents| {
+                        if let Value::Array(agents) = agents {
+                            agents.retain(|agent| runs_on(agent, caller));
+                        }
+                        agents.as_array().is_some_and(|agents| !agents.is_empty())
+                    });
+                }
+                serde_json::to_value(reply)?
             }
             "projects_set" => {
                 let set: ProjectsSet = serde_json::from_value(params)?;
@@ -285,6 +309,23 @@ impl Projects {
         Ok((answer, changed))
     }
 
+    /// Every one of `workers`' places, by its name.
+    pub(super) fn places(&self, workers: &[Worker]) -> Vec<WorkerPlace> {
+        let view = View {
+            caller: "",
+            workers,
+            sandboxes: Vec::new(),
+        };
+        places(&self.file.lock().unwrap(), &view)
+    }
+
+    /// The tags worker `id` last said it has; none before its first sync.
+    pub(super) fn tags(&self, id: &str) -> Option<Vec<String>> {
+        let file = self.file.lock().unwrap();
+        let mut places = file.places.get(id)?.iter();
+        Some(places.find(|place| place.place == HOST)?.tags.clone())
+    }
+
     /// Drops what a removed worker filed: its checkouts and places.
     pub(crate) fn drop_worker(&self, id: &str) -> Result<()> {
         let mut file = self.file.lock().unwrap();
@@ -299,6 +340,28 @@ impl Projects {
         }
         Ok(())
     }
+}
+
+/// Whether a kept binding's agent runs on `worker`.
+fn runs_on(agent: &Value, worker: &str) -> bool {
+    ["conversation_key", "process_key"].iter().any(|field| {
+        agent[*field]
+            .as_str()
+            .and_then(vendetta_protocol::worker_identity)
+            .is_some_and(|(id, _)| id == worker)
+    })
+}
+
+/// Keeps a contained worker's place by a name a place has, with the system
+/// and tags one may have.
+fn short(place: &mut WorkerPlace) -> bool {
+    if place.os.len() > 32 || !place.os.chars().all(|c| c.is_ascii_alphanumeric()) {
+        place.os.clear();
+    }
+    if vendetta_base::settings::sandboxes::validate_tags("tags", &place.tags).is_err() {
+        place.tags.clear();
+    }
+    place.place == HOST || vendetta_protocol::valid_sandbox_name(&place.place)
 }
 
 /// Files a worker's sync: its own checkouts in place of those held, a record
@@ -456,8 +519,26 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
     if !records.iter().any(|record| record.id == CHATS_ID) {
         records.push(chats_record());
     }
-    let places = file
-        .places
+    ProjectsSyncReply {
+        me: view.name(view.caller).unwrap_or_default().to_owned(),
+        records,
+        places: places(file, view),
+        trust: file.trust.clone(),
+        bindings: file.bindings.clone(),
+        workflows: file.workflows.clone(),
+        made: Vec::new(),
+        runs: view
+            .workers
+            .iter()
+            .filter(|worker| worker.run.is_some())
+            .map(|worker| worker.name.clone())
+            .collect(),
+    }
+}
+
+/// Every worker's places but the caller's own.
+fn places(file: &File, view: &View) -> Vec<WorkerPlace> {
+    file.places
         .iter()
         .filter(|(id, _)| id.as_str() != view.caller)
         .filter_map(|(id, places)| Some((id, view.name(id)?, places)))
@@ -472,15 +553,7 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
                 ..place.clone()
             })
         })
-        .collect();
-    ProjectsSyncReply {
-        me: view.name(view.caller).unwrap_or_default().to_owned(),
-        records,
-        places,
-        trust: file.trust.clone(),
-        bindings: file.bindings.clone(),
-        workflows: file.workflows.clone(),
-    }
+        .collect()
 }
 
 #[cfg(test)]
@@ -517,6 +590,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     caller,
+                    &[],
                     "projects_sync",
                     sync(path),
                 )
@@ -533,6 +607,42 @@ mod tests {
         }
         // A real change is still one.
         assert!(sync_from("aaaa", "/a/moved"));
+    }
+
+    #[test]
+    fn a_contained_worker_is_told_the_bindings_of_its_own_agents_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+        let [alpha, lab] = ["00112233aabbccdd", "ffeeddccbbaa0011"];
+        let workers = [worker(alpha, "alpha"), worker(lab, "lab")];
+        let serve = |caller: &str, method: &str, params: Value| {
+            projects
+                .serve(
+                    &workers,
+                    &BTreeSet::new(),
+                    caller,
+                    &[lab.to_owned()],
+                    method,
+                    params,
+                )
+                .unwrap()
+                .0
+        };
+        serve(alpha, "projects_sync", sync("/a/api"));
+        let agent = |id: &str, worker: &str| {
+            let own = vendetta_protocol::process_key("b", "claude", 7, "9");
+            json!({"id": id, "process_key": vendetta_protocol::worker_key(worker, &own)})
+        };
+        let id = "git:git.example.dev/o/api";
+        serve(
+            alpha,
+            "projects_bindings",
+            json!({"id": id, "agents": [agent("writer", lab), agent("lead", alpha)]}),
+        );
+        let told = serve(lab, "projects_sync", sync("/l/api"));
+        assert_eq!(told["bindings"], json!({id: [agent("writer", lab)]}));
+        let told = serve(alpha, "projects_sync", sync("/a/api"));
+        assert_eq!(told["bindings"][id].as_array().map(Vec::len), Some(2));
     }
 
     #[test]
@@ -565,7 +675,7 @@ mod tests {
         let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
         let serve = |caller: &str, method: &str, args: Value| {
             let (answer, _) = projects
-                .serve(&workers, &BTreeSet::new(), caller, method, args)
+                .serve(&workers, &BTreeSet::new(), caller, &[], method, args)
                 .unwrap();
             answer
         };
@@ -614,7 +724,7 @@ mod tests {
         let projects = Projects::open(temp.path().join("projects.json")).unwrap();
         let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
         let serve = |caller: &str, method: &str, params: Value| {
-            projects.serve(&workers, &BTreeSet::new(), caller, method, params)
+            projects.serve(&workers, &BTreeSet::new(), caller, &[], method, params)
         };
         serve("aaaa", "projects_sync", sync("/a/api")).unwrap();
         assert!(
@@ -677,6 +787,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                &[],
                 "projects_sync",
                 sync("/a/api"),
             )
@@ -687,6 +798,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "bbbb",
+                &[],
                 "projects_sync",
                 sync("/b/api"),
             )
@@ -717,6 +829,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                &[],
                 "projects_trust",
                 json!({"id": "git:git.example.dev/o/api"}),
             )
@@ -726,6 +839,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                &[],
                 "projects_sync",
                 sync("/a/api"),
             )
@@ -738,6 +852,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "bbbb",
+                &[],
                 "projects_set",
                 json!({"id": "git:git.example.dev/o/api", "default_place": "host", "name": "web"}),
             )
@@ -749,6 +864,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                &[],
                 "projects_sync",
                 sync("/a/api"),
             )
@@ -762,6 +878,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     "aaaa",
+                    &[],
                     "projects_set",
                     json!({"id": "git:git.example.dev/o/api", "default_place": "gamma"}),
                 )
@@ -775,6 +892,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "bbbb",
+                &[],
                 "projects_sync",
                 json!({"records": [], "places": []}),
             )
@@ -810,6 +928,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                &[],
                 "projects_sync",
                 json!({"records": all, "places": [],
                        "trust": {"local:host:trusted": {"trusted_ms": 1}}}),
@@ -820,6 +939,7 @@ mod tests {
                 &workers,
                 &BTreeSet::new(),
                 "aaaa",
+                &[],
                 "projects_bindings",
                 json!({"id": "local:host:bound", "agents": [{"name": "a"}]}),
             )
@@ -831,6 +951,7 @@ mod tests {
                 &workers,
                 &scheduled,
                 "aaaa",
+                &[],
                 "projects_sync",
                 json!({"records": [], "places": []}),
             )
@@ -865,6 +986,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     "aaaa",
+                    &[],
                     "projects_bindings",
                     json!({"id": id, "agents": [{"id": agent}]}),
                 )
@@ -889,6 +1011,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     "aaaa",
+                    &[],
                     "projects_sync",
                     json!({"records": [git("/h/home"), own.clone()], "places": places,
                            "trust": trust}),
@@ -902,6 +1025,7 @@ mod tests {
                     &workers,
                     &BTreeSet::new(),
                     "aaaa",
+                    &[],
                     "projects_sync",
                     json!({"records": [own.clone()], "places": places}),
                 )

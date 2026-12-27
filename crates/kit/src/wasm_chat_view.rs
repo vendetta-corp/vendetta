@@ -25,6 +25,7 @@ struct WebTopic {
     settled: Option<wire::Settled>,
     stopping_ms: Option<i64>,
     stale_build: Option<wire::StaleBuild>,
+    deletion: Option<crate::deletion::Note>,
     declared: Option<wire::Declared>,
     shared: Option<wire::SharedFrom>,
     start: Option<wire::Start>,
@@ -49,6 +50,11 @@ fn menu_chat(topic: Option<&str>) -> chat_menu::Chat {
         settled: t.settled,
         stopping_ms: t.stopping_ms,
         stale_build: t.stale_build,
+        deletion: t.deletion.map(|note| wire::TopicDeletion {
+            state: note.state,
+            computer: None,
+            reason: None,
+        }),
         declared: t.declared,
         shared: t.shared,
         start: t.start,
@@ -146,6 +152,12 @@ pub fn markdown_rendered(text: &str) -> String {
     serde_json::to_string(&crate::excerpt::rendered(text)).unwrap_or_default()
 }
 
+/// Plain text with its bare addresses as links, as JSON runs (`markdown::linked`).
+#[wasm_bindgen(js_name = markdownLinked)]
+pub fn markdown_linked(text: &str) -> String {
+    serde_json::to_string(&crate::markdown::linked(text)).unwrap_or_default()
+}
+
 /// The reference a link names, as JSON `{hash, anchor?}` (`crate::references`).
 #[wasm_bindgen(js_name = referenceParse)]
 pub fn reference_parse(link: &str) -> Option<String> {
@@ -230,7 +242,7 @@ impl WebChatEngine {
     /// The message a reply's anchor names in a chat (`references::reply`).
     #[wasm_bindgen(js_name = referenceReply)]
     pub fn reference_reply(&self, topic: Option<String>, anchor: &str) -> Option<String> {
-        crate::references::reply(&self.chat.state, topic.as_deref(), anchor)
+        self.chat.reference_reply(topic.as_deref(), anchor)
     }
 }
 

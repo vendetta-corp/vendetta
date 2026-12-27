@@ -33,7 +33,8 @@ pub enum Own {
         /// The proxies this coordinator runs for its workers (`proxies.rs`).
         #[serde(default)]
         proxies: Proxies,
-        /// Negotiated link protocol version (omitted when answering a protocol 6 worker).
+        /// The coordinator's newest link protocol; the link speaks the older of
+        /// it and the hello's (omitted when answering a protocol 6 worker).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         protocol: Option<u32>,
     },
@@ -156,10 +157,10 @@ pub enum Own {
         version: u64,
         records: Vec<vendetta_schedule::Record>,
     },
-    /// `coordinator.toml`'s `[[shared]]` entries and `[[placement]]` rules,
-    /// whole, at link and whenever they change; `name` is the worker's own at
-    /// the coordinator, which `on.worker` selects. The worker resolves them
-    /// into `shared.toml`.
+    /// `coordinator.toml`'s `[[shared]]` entries that select this worker, and
+    /// every `[[placement]]` rule, at link and whenever they or its tags
+    /// change; `name` is the worker's own at the coordinator, which
+    /// `on.worker` selects. The worker resolves them into `shared.toml`.
     SharedSettings {
         version: u64,
         name: String,
@@ -172,6 +173,11 @@ pub enum Own {
     /// Coordinator to worker: `installs.json`, whole, at link and whenever it
     /// changes: what each worker installs without asking again.
     Installs(FleetInstalls),
+    /// Worker to coordinator: its live agents, only those that changed
+    /// ([`super::agents`]).
+    Agents(super::agents::Told),
+    /// Coordinator to worker: its next `agents` line is to be the whole list.
+    AgentsAgain {},
 }
 
 pub type Line = vendetta_link::Line<Own>;
@@ -214,16 +220,21 @@ pub struct File {
 
 /// The events a worker passes on to its fleet: what makes a listing change.
 pub fn passed_on(event: &vendetta_protocol::Event) -> bool {
+    if let vendetta_protocol::Event::Secrets { changed } = event {
+        return changed.contains(&vendetta_protocol::secrets::Changed::Requests);
+    }
     matches!(
         event,
         vendetta_protocol::Event::Agents
             | vendetta_protocol::Event::History
             | vendetta_protocol::Event::Sandboxes
             | vendetta_protocol::Event::Projects
+            | vendetta_protocol::Event::ProjectFiles
             | vendetta_protocol::Event::Alerts
             | vendetta_protocol::Event::Live
             | vendetta_protocol::Event::Notifications
             | vendetta_protocol::Event::Notes
+            | vendetta_protocol::Event::Prompts
             | vendetta_protocol::Event::Transcript { .. }
             | vendetta_protocol::Event::ProxyTargets
     )

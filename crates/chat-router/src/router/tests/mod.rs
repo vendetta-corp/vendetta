@@ -11,9 +11,9 @@ use super::harness::{
     final_reference, fixture, historical_update, hub_snapshot, image_bytes, local_request,
     make_master, master_fixture, master_launch_count, mutations, native_answers, open,
     pending_question, platform_fixture, prepare_dead_resume, project_agent, queue_voice,
-    reference_to, remote_document, reopen, replies, resume_calls, retry_button, rich_update,
-    sent_text, sent_texts, session_fixture, settle_voice, status_click, tagged_wav, tick_voice,
-    todo_plan, update, voice_fixture, wizard_click,
+    reference_to, remote_document, reopen, replies, resume_calls, resume_elsewhere, retry_button,
+    rich_update, sent_text, sent_texts, session_fixture, settle_voice, status_click, tagged_wav,
+    tick_voice, todo_plan, update, voice_fixture, wizard_click,
 };
 
 /// The state a next process would read from `path`: the state file with the
@@ -36,12 +36,16 @@ mod guards;
 mod health;
 mod held_approvals;
 mod held_commands;
+mod held_passing;
 mod held_terminals;
 mod hostless;
 mod idle;
 mod late_exit;
+mod left_chats;
 mod loading;
+mod main_chat;
 mod master_start;
+mod missed;
 mod muted_chats;
 mod new_session;
 mod opened_chats;
@@ -58,9 +62,12 @@ mod reply_files;
 mod resuming;
 mod retirement;
 mod sandbox_agents;
+mod saved;
+mod silent;
 mod slash;
 mod tick_events;
 mod topic_names;
+mod unlisted;
 mod voice_notes;
 mod waiting;
 mod wizard;

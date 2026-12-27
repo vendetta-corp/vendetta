@@ -327,6 +327,7 @@ pub(crate) fn chat_line(
         unread: unread.try_into().unwrap_or(u32::MAX),
         starting: topic.start.is_some(),
         failed: topic.declared.as_ref().and_then(|d| d.failed.clone()),
+        deletion: topic.deletion_note(),
         busy: model.busy(&topic.id),
         ..chat_row::RowFacts::default()
     });
@@ -348,6 +349,12 @@ pub(crate) fn chat_line(
         flexible = Some(spans.len());
         spans.push(Span::styled(
             format!("  {label}…"),
+            Style::default().fg(MUTED),
+        ));
+    } else if let Some(chat_row::Mark::Deletes { label }) = &look.mark {
+        flexible = Some(spans.len());
+        spans.push(Span::styled(
+            format!("  {label}"),
             Style::default().fg(MUTED),
         ));
     } else if let Some(doing) = doing(topic, unreachable, now_ms) {
@@ -383,15 +390,15 @@ pub(crate) fn chat_line(
     (Line::from(spans), flexible)
 }
 
-/// A chat's worker at a glance, as the apps draw its icon: the built-in
-/// icon's glyph, the owner's emoji, or, where fonts lack the glyph, the
+/// A chat's worker at a glance, as the apps draw its icon: a run's mark, the
+/// built-in icon's glyph, the owner's emoji, or, where fonts lack the glyph, the
 /// worker's name cut short. None off a coordinator.
 pub(crate) fn worker_tag(model: &Model, topic: &Topic, icons: &IconSet) -> Option<String> {
-    let icon = model.worker_icon(topic)?;
-    Some(match icons.worker(&icon) {
-        Some(glyph) => glyph.to_owned(),
+    let place = model.place(topic);
+    let name = place.host.as_deref()?;
+    Some(match model.mark(&place, icons) {
+        Some(glyph) => glyph,
         None => {
-            let name = topic.worker.as_ref().map_or("", |w| w.name.as_str());
             let short: String = name.chars().take(WORKER_TAG).collect();
             if short.chars().count() < name.chars().count() {
                 format!("{short}…")
@@ -464,7 +471,7 @@ fn clip(text: &str, width: usize) -> String {
 }
 
 /// A chat's row: its line, then its age at the right edge, and its last words, beneath it in `two` lines, else after it where there is room.
-fn chat_item(
+pub(crate) fn chat_item(
     mut line: Line<'static>,
     flexible: Option<usize>,
     words: Option<String>,

@@ -171,7 +171,7 @@ export const main: [string, string, [string, string, string?][]][] = [
   ["Pages, apps, and plugins", "Pages agents make for you, apps from a marketplace, and plugins that add their own pages.", [
     ["Interactive pages in a chat", "web"], ["Browse the marketplace", "web"], ["Give an app to an agent", "web"], ["Your own plugins", "web"],
   ]],
-  ["Secrets, people, machines", "Approve each use of a password, share projects, run agents in sandboxes.", [
+  ["Secrets, people, machines", "Approve each use of a password, work in projects shared with you, and pick the host or sandbox an agent runs in.", [
     ["Approve a secret request", "web", "Proton Pass, or another password manager through a plugin"],
     ["Work in a project shared with you", "web"],
     ["Pick where it runs", "web", "Your computer, another host, or a sandbox in Docker, Podman, or a VM"],

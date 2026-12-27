@@ -399,6 +399,19 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(code.waitForNonExistence(timeout: 5))
     }
 
+    /// No published change holds the file: Changes shows the chat's own lines of it.
+    func testATappedEditedFileNoChangeHoldsShowsItsLines() {
+        let app = launch("paired", ["-UITestLiveDiffs"])
+        openChat(app, "topic-t-running")
+        let file = app.buttons["live-edit-card-attempt.rs"]
+        XCTAssertTrue(file.waitForExistence(timeout: 10))
+        file.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "changes-edit").firstMatch.waitForExistence(timeout: 15))
+        let code = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'let result = attempt'")).firstMatch
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        screenshot(app, "edited-file-in-changes")
+    }
+
     func testARangeOfADiffIsMarkedWithItsNoteInSight() {
         let app = launch()
         app.open(URL(string: "vendetta://page/diff/change-c7f3a")!)
@@ -1050,6 +1063,141 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["home-grouping"].exists)
     }
 
+    /// Settings adds what More lists to the bar, takes places off it and drags them; Reset brings the bar back.
+    func testTheBottomBarIsArrangedInSettings() {
+        let app = launch("paired", ["-homeGrouping", "state"])
+        let bar = app.tabBars.firstMatch
+        XCTAssertTrue(app.tabBars.buttons["Tasks"].waitForExistence(timeout: 5))
+        func openBar() {
+            goTo(app, "Settings")
+            let link = app.buttons["bottom-bar"]
+            XCTAssertTrue(link.waitForExistence(timeout: 5))
+            link.tap()
+            XCTAssertTrue(app.navigationBars["Bottom bar"].waitForExistence(timeout: 5))
+        }
+        func press(_ id: String) {
+            let button = app.buttons[id]
+            // The list draws only the rows near the screen: looked for from its top.
+            if !button.waitForExistence(timeout: 2) || !button.isHittable { app.swipeDown() }
+            for _ in 0..<4 where !button.exists || !button.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(button.isHittable, id)
+            button.tap()
+        }
+        openBar()
+        press("bar-add-overview")
+        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["bar-add-schedules"].isEnabled, "five at most")
+        screenshot(app, "bar-settings-full")
+        for place in ["Tasks", "Inbox"] {
+            press("bar-remove-\(place.lowercased())")
+            XCTAssertTrue(app.tabBars.buttons[place].waitForNonExistence(timeout: 5), place)
+        }
+        press("bar-add-schedules")
+        press("bar-add-history")
+        XCTAssertTrue(app.tabBars.buttons["History"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Bottom bar"].exists, "the screen stays as the bar changes under it")
+        // History's handle, dragged under More's row.
+        app.swipeDown()
+        let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'"))
+        XCTAssertTrue(handles.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(handles.count, 5, "only what is on the bar is dragged")
+        // Dropped on the lower half of More's row: past the last row the list puts it back.
+        let below = handles.element(boundBy: 4).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        handles.element(boundBy: 3).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.5, thenDragTo: below, withVelocity: .slow, thenHoldForDuration: 0.5)
+        let history = app.tabBars.buttons["History"], more = app.tabBars.buttons["More"]
+        expectation(for: NSPredicate { _, _ in history.frame.minX > more.frame.minX }, evaluatedWith: bar)
+        waitForExpectations(timeout: 5)
+        screenshot(app, "bar-settings")
+
+        // Each stands on its own tab, and stays there as it opens a screen.
+        app.tabBars.buttons["Overview"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plugin-page-dashboard-overview"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Overview"].isSelected)
+        screenshot(app, "bar-overview")
+        app.tabBars.buttons["Schedules"].tap()
+        XCTAssertTrue(app.navigationBars["Schedules"].waitForExistence(timeout: 5))
+        screenshot(app, "bar-schedules")
+        history.tap()
+        XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5))
+
+        more.tap()
+        app.navigationBars["Bottom bar"].buttons.firstMatch.tap()
+        app.navigationBars["Settings"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["more-tasks"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["more-overview"].exists, "on the bar, so not in More")
+        screenshot(app, "bar-more")
+        app.buttons["more-tasks"].tap()
+        XCTAssertTrue(app.navigationBars["Tasks"].waitForExistence(timeout: 5))
+        app.navigationBars["Tasks"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["more-inbox"].waitForExistence(timeout: 5))
+        app.buttons["more-inbox"].tap()
+        XCTAssertTrue(app.buttons["home-grouping"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Inbox"].isSelected, "marked while it shows")
+        XCTAssertEqual(app.tabBars.buttons.count, 5, "in the last one's place, with no More of the system's")
+        XCTAssertFalse(history.exists)
+        screenshot(app, "bar-inbox-from-more")
+        app.tabBars.buttons["More"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Inbox"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        openBar()
+        press("bar-reset")
+        XCTAssertTrue(app.tabBars.buttons["Tasks"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Inbox"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Overview"].exists)
+        XCTAssertTrue(app.navigationBars["Bottom bar"].exists, "the screen stays")
+        // A chat opens over Inbox, off a full bar, and going back leaves every screen in place.
+        press("bar-remove-inbox")
+        press("bar-add-overview")
+        press("bar-add-schedules")
+        app.tabBars.buttons["Overview"].tap()
+        let open = app.buttons["Open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        let back = app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(app.buttons["home-grouping"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Inbox"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Overview"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plugin-page-dashboard-overview"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Schedules"].waitForExistence(timeout: 5))
+        screenshot(app, "bar-after-a-chat")
+    }
+
+    /// Calendar and Settings as tabs of their own, and Pins as an action that opens over Inbox.
+    func testCalendarSettingsAndPinsWorkFromTheBar() {
+        let app = launch("paired", ["-homeGrouping", "state", "-bottomBar", "calendar,pins,command,settings,more"])
+        let calendar = app.tabBars.buttons["Calendar"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.tabBars.buttons.count, 5)
+        calendar.tap()
+        XCTAssertTrue(app.staticTexts["Calendar"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["tasks-view"].exists, "always the calendar")
+        screenshot(app, "bar-calendar")
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.buttons["bottom-bar"].waitForExistence(timeout: 5))
+        app.buttons["bottom-bar"].tap()
+        XCTAssertTrue(app.navigationBars["Bottom bar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Settings"].isSelected)
+        // Off the bar while it shows, with another in its room, it stays until left.
+        app.buttons["bar-remove-settings"].tap()
+        XCTAssertTrue(app.buttons["bar-add-inbox"].waitForExistence(timeout: 5))
+        app.buttons["bar-add-inbox"].tap()
+        XCTAssertTrue(app.buttons["bar-remove-inbox"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Bottom bar"].exists, "the screen stays as its tab leaves the bar")
+        XCTAssertTrue(app.tabBars.buttons["Settings"].isSelected)
+        XCTAssertEqual(app.tabBars.buttons.count, 5)
+        calendar.tap()
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Calendar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["task-new"].isHittable, "the calendar is drawn, not a blank screen")
+        XCTAssertTrue(app.tabBars.buttons["Inbox"].exists)
+        app.tabBars.buttons["Pins"].tap()
+        XCTAssertTrue(app.navigationBars["Pinned projects"].waitForExistence(timeout: 5))
+        screenshot(app, "bar-pins")
+    }
+
     /// The title's menu groups the list by state or by project.
     func testTheGroupingSwitchChangesTheList() {
         // No `-homeGrouping`: an argument outranks what the menu stores. Whichever it starts on, it goes there and back.
@@ -1421,9 +1569,9 @@ final class VendettaUITests: XCTestCase {
 
     /// The paired mock with a long chat of tall replies, `t-long` (`MUX_LONG_CHAT`), its newest "Status 59",
     /// and the chat's frame probe (`MUX_FRAME_PROBE`).
-    func launchLongChat(shape: String = "") -> XCUIApplication {
+    func launchLongChat(shape: String = "", _ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestScenario", "paired"]
+        app.launchArguments = ["-UITestScenario", "paired"] + extra
         // By state leaves out a muted agent, whose chat one of the tests opens too.
         app.launchEnvironment["MUX_GROUPING"] = "projects"
         app.launchEnvironment["MUX_LONG_CHAT"] = "60"
@@ -1547,6 +1695,50 @@ final class VendettaUITests: XCTestCase {
         element(app, "jump-to-latest").tap()
         Thread.sleep(forTimeInterval: 4)
         XCTAssertFalse(element(app, "jump-to-latest").exists, "at the end, the chat follows what arrives")
+    }
+
+    /// Holding a link in a message shows the link's own menu, wherever the link sits; holding
+    /// other words shows the message's. The screenshots show what lifts, in light and dark mode.
+    func testHoldingALinkInAMessage() {
+        for mode in ["light", "dark"] {
+            // The app's own setting: set through `XCUIDevice.appearance`, the hosted simulator stayed light.
+            let app = launchLongChat(shape: "links", ["-appearance", mode])
+            openChat(app, "topic-t-long")
+            /// Holds the text starting with `words`, `dx` and `dy` into it, and closes the menu again.
+            func hold(_ words: String, dx: CGFloat = 24, dy: CGFloat = 10, link: Bool, _ shot: String) {
+                let text = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
+                XCTAssertTrue(text.waitForExistence(timeout: 10), words)
+                text.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: dx, dy: dy)).press(forDuration: 1)
+                let own = app.buttons[link ? "Open" : "Reply"]
+                XCTAssertTrue(own.waitForExistence(timeout: 5), "\(words): its menu")
+                XCTAssertFalse(app.buttons[link ? "Reply" : "Open"].exists, "\(words): only its menu")
+                screenshot(app, "held-\(shot)-\(mode)")
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+                XCTAssertTrue(own.waitForNonExistence(timeout: 5), "\(words): its menu closes")
+            }
+            XCTAssertTrue(app.staticTexts["Checklist for the release day"].waitForExistence(timeout: 10))
+            XCTAssertEqual(isDark(app.screenshot()), mode == "dark", "the chat is \(mode)")
+            hold("Release notes", link: true, "link")
+            // On its second line.
+            hold("Before the build", dy: 32, link: true, "wrapped-link")
+            hold("Checklist", link: true, "list-link")
+            hold("Run 12", link: true, "table-link")
+            hold("Nothing else", link: false, "message")
+        }
+    }
+
+    /// Whether a screen is dark on average.
+    func isDark(_ screen: XCUIScreenshot) -> Bool {
+        guard let image = screen.image.cgImage, let context = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else {
+            XCTFail("the screenshot is not drawn")
+            return false
+        }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return context.data.map { $0.load(as: UInt8.self) < 128 } ?? false
     }
 
     /// Where `element` comes to rest once a scroll's deceleration ends.

@@ -10,7 +10,9 @@ pub(crate) const VALUE: &str = "fixture-value-0123";
 pub(crate) struct Calls {
     describe: Vec<String>,
     search: Vec<Option<Vec<String>>>,
-    reveal: usize,
+    pub(crate) reveal: usize,
+    /// What each reveal told its provider of the call.
+    pub(crate) told: Vec<Context>,
     /// Each save's vault id and title.
     pub(crate) saved: Vec<(String, String)>,
 }
@@ -160,14 +162,19 @@ impl Providers for Fixture {
         &self,
         _: &str,
         _: &RevealArgs,
-        _: &super::Asker,
+        asker: &super::Asker,
         _: &AtomicBool,
     ) -> Result<SecretValue> {
         if self.slow.load(Ordering::Acquire) {
             // sleep-ok: the stand-in provider is slow by design, so two reads overlap.
             std::thread::sleep(Duration::from_millis(100));
         }
-        self.calls.lock().unwrap().reveal += 1;
+        if *self.state.lock().unwrap() == ProviderState::Locked {
+            return Err(error(ErrorCode::Locked, ""));
+        }
+        let mut calls = self.calls.lock().unwrap();
+        calls.reveal += 1;
+        calls.told.push(asker.context.clone());
         Ok(SecretValue::new(VALUE.into()))
     }
     fn urls(
@@ -230,7 +237,7 @@ pub(crate) struct Setup {
     /// The schemes the admin's provider serves.
     pub(crate) admin: Arc<Mutex<Vec<String>>>,
     pub(crate) config: Arc<Mutex<String>>,
-    alerts: Arc<Mutex<Vec<String>>>,
+    pub(crate) alerts: Arc<Mutex<Vec<String>>>,
     pub(crate) notices: Arc<Mutex<Vec<(String, String)>>>,
     pub(crate) dir: tempfile::TempDir,
 }
@@ -316,6 +323,7 @@ pub(crate) fn agent(key: &str) -> AgentRef {
         project: Some("vendetta".into()),
         sandbox: None,
         person: None,
+        worker: None,
     }
 }
 
@@ -358,6 +366,7 @@ pub(crate) fn decide(
                 minutes: None,
                 vault: None,
                 value: None,
+                also: Vec::new(),
             },
         )
         .unwrap()
@@ -506,12 +515,7 @@ fn a_request_waits_for_the_owner_and_a_session_grant_covers_the_next() {
         )
         .unwrap();
     assert_eq!(values[0].value.expose(), VALUE);
-    assert_eq!(
-        granted,
-        GrantedBy::Grant {
-            grant: grant.clone()
-        }
-    );
+    assert_eq!(granted, GrantedBy::grant(&grant));
     let grants = setup.secrets.grants(&Who::Owner).unwrap();
     let end = grants[0].expires_ms.unwrap();
     assert!(end > now_ms() && end <= now_ms() + SESSION_MS);
@@ -935,7 +939,7 @@ fn a_grant_that_runs_out_is_audited() {
     assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
     let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
     assert_eq!(entries[0].action, AuditAction::Expire);
-    assert_eq!(entries[0].granted, Some(GrantedBy::Grant { grant }));
+    assert_eq!(entries[0].granted, Some(GrantedBy::grant(grant)));
     assert_eq!(entries[0].items[0].title, "GitHub PAT");
 }
 
@@ -1091,6 +1095,7 @@ fn a_save_waits_for_the_owner_who_picks_the_vault() {
                 minutes: None,
                 vault: Some("v-b".into()),
                 value: None,
+                also: Vec::new(),
             },
         )
         .unwrap();
@@ -1337,6 +1342,7 @@ fn two_surfaces_deciding_one_card_leave_one_outcome() {
                             minutes: None,
                             vault: None,
                             value: None,
+                            also: Vec::new(),
                         },
                     )
                 })
@@ -1467,9 +1473,7 @@ fn deciding_an_expired_request_writes_nothing() {
         .unwrap()
         .request
         .unwrap();
-    let mut open = setup.secrets.requests.get(&id).unwrap();
-    open.request.expires_ms = 1;
-    setup.secrets.requests.add(open);
+    setup.secrets.requests.ends(&id, 1);
     assert!(
         setup
             .secrets
@@ -1482,6 +1486,7 @@ fn deciding_an_expired_request_writes_nothing() {
                     minutes: None,
                     vault: None,
                     value: None,
+                    also: Vec::new(),
                 },
             )
             .is_err()
@@ -1642,6 +1647,7 @@ fn answer(setup: &Setup, who: &Who, request: &str, value: Option<&str>) -> Resul
             minutes: None,
             vault: None,
             value: value.map(|value| SecretValue::new(value.into())),
+            also: Vec::new(),
         },
     )
 }
@@ -1687,6 +1693,7 @@ fn an_ask_waits_for_the_value_the_owner_types_and_gives_it_once() {
         minutes: None,
         vault: None,
         value: None,
+        also: Vec::new(),
     };
     assert!(setup.secrets.decide(&APP(), &no_value).is_err());
     no_value.value = Some(SecretValue::new(String::new()));
@@ -1867,6 +1874,7 @@ fn an_agent_asks_the_owner_to_confirm_config_on_its_card() {
                 minutes: None,
                 vault: None,
                 value: None,
+                also: Vec::new(),
             },
         )
         .unwrap();
@@ -1962,28 +1970,180 @@ fn a_confirmation_ends_when_config_changes_or_is_confirmed_elsewhere() {
 struct FakeOwnerAgents {
     configured: Mutex<Vec<String>>,
     confirmed: Mutex<Vec<String>>,
+    denied: Mutex<Option<String>>,
+    in_an_app: std::sync::atomic::AtomicBool,
 }
 
 impl OwnerAgents for FakeOwnerAgents {
-    fn waiting(&self) -> Result<Option<Waiting>> {
+    fn waiting(&self) -> Result<Vec<ConfigChange>> {
         let configured = self.configured.lock().unwrap().clone();
         let confirmed = self.confirmed.lock().unwrap().clone();
         if configured.iter().all(|name| confirmed.contains(name)) {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let lines = configured
-            .iter()
-            .map(|name| (name.clone(), format!("agents can {name}")))
-            .collect();
-        Ok(Some((configured.join(","), lines)))
+        let line = |name: &String| ConfigChange {
+            title: name.clone(),
+            detail: format!("agents can {name}"),
+        };
+        Ok(configured.iter().map(line).collect())
     }
 
     fn confirm(&self, hash: &str) -> Result<()> {
-        let configured = self.configured.lock().unwrap().clone();
-        ensure!(hash == configured.join(","), "changed since it was shown");
-        *self.confirmed.lock().unwrap() = configured;
+        let now = vendetta_protocol::secrets::changes_hash(&self.waiting()?);
+        ensure!(hash == now, "changed since it was shown");
+        *self.confirmed.lock().unwrap() = self.configured.lock().unwrap().clone();
         Ok(())
     }
+
+    fn denied(&self) -> Option<String> {
+        self.denied.lock().unwrap().clone()
+    }
+
+    fn deny(&self, hash: Option<&str>) {
+        *self.denied.lock().unwrap() = hash.map(str::to_owned);
+    }
+
+    fn in_an_app(&self) -> bool {
+        self.in_an_app.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn worker(&self) -> String {
+        "mac".into()
+    }
+}
+
+/// The worker's own card, with no agent asking: one, of what waits now, until
+/// the owner decides or it is taken back; a yes counts for what it showed.
+#[test]
+fn the_worker_raises_its_own_card_until_it_is_decided_or_taken_back() {
+    let setup = setup();
+    let fake = Arc::new(FakeOwnerAgents::default());
+    setup.secrets.install_owner_agents(fake.clone());
+    let set = |names: &[&str]| {
+        *fake.configured.lock().unwrap() = names.iter().map(|name| (*name).into()).collect();
+        setup.secrets.check_pending();
+    };
+    let cards = || setup.secrets.requests(&Who::Owner);
+    let decide = |id: &str, allow: bool| {
+        let args = serde_json::from_value(serde_json::json!({"request": id, "allow": allow}));
+        setup.secrets.decide(&APP(), &args.unwrap())
+    };
+    set(&[]);
+    assert!(cards().is_empty());
+
+    set(&["trust_project"]);
+    let first = cards().remove(0);
+    assert!(matches!(first.requester, Actor::Worker { .. }), "{first:?}");
+    let much_later = now_ms() + 30 * 24 * 60 * 60 * 1000;
+    setup.secrets.upkeep(much_later);
+    setup.secrets.check_pending();
+    assert_eq!(
+        cards(),
+        std::slice::from_ref(&first),
+        "it stays, and stays one"
+    );
+    assert!(setup.secrets.requests(&TELEGRAM()).is_empty());
+
+    // Changed again: one card, of the newest, and the older yes counts for nothing.
+    *fake.configured.lock().unwrap() = vec!["workflow_set".into()];
+    assert!(decide(&first.id, true).is_err());
+    assert!(fake.confirmed.lock().unwrap().is_empty());
+    set(&["workflow_set"]);
+    let second = cards();
+    assert_eq!(second.len(), 1);
+    assert_ne!(second[0].id, first.id);
+    assert!(decide(&first.id, true).is_err());
+    assert!(fake.confirmed.lock().unwrap().is_empty());
+
+    // Taken back: no card. Made again: its card again.
+    set(&[]);
+    assert!(cards().is_empty());
+    set(&["workflow_set"]);
+    assert_eq!(cards()[0].id, second[0].id);
+
+    // Denied: not put before the owner again until it changes.
+    decide(&second[0].id, false).unwrap();
+    set(&["workflow_set"]);
+    assert!(cards().is_empty());
+    set(&["workflow_set", "trust_project"]);
+    let third = cards().remove(0);
+    decide(&third.id, true).unwrap();
+    assert_eq!(fake.confirmed.lock().unwrap().len(), 2);
+    setup.secrets.check_pending();
+    assert!(cards().is_empty());
+}
+
+/// Where no app shows the card, the owner is told of it once, by the worker's name.
+#[test]
+fn the_owner_is_told_of_the_workers_card_where_no_app_shows_it() {
+    let setup = setup();
+    let fake = Arc::new(FakeOwnerAgents::default());
+    setup.secrets.install_owner_agents(fake.clone());
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hears = told.clone();
+    *setup.secrets.tell.lock().unwrap() = Some(Box::new(move |text: &str| {
+        hears.lock().unwrap().push(text.to_owned());
+    }));
+    let set = |name: &str| {
+        *fake.configured.lock().unwrap() = vec![name.into()];
+        setup.secrets.check_pending();
+        setup.secrets.check_pending();
+    };
+    set("trust_project");
+    {
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("mac asks you to confirm"), "{told:?}");
+        assert!(told[0].contains("`vendetta secret requests`"), "{told:?}");
+    }
+    fake.in_an_app
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    set("workflow_set");
+    assert_eq!(told.lock().unwrap().len(), 1);
+}
+
+/// An agent asking for the same waits on the worker's card and changes nothing
+/// of it; agents' cards never keep the worker's from the owner.
+#[test]
+fn agents_neither_word_nor_crowd_out_the_workers_card() {
+    let setup = setup();
+    let fake = Arc::new(FakeOwnerAgents::default());
+    setup.secrets.install_owner_agents(fake.clone());
+    for number in 0..OPEN_TOTAL {
+        let label = crate::asks::AskValue {
+            label: format!("Label {number}"),
+            wait_ms: Some(0),
+            ..Default::default()
+        };
+        let who = agent(&format!("c{}", number / 16));
+        let _ = setup.secrets.ask_value(&who, &label, &stop());
+    }
+    assert_eq!(setup.secrets.requests(&Who::Owner).len(), OPEN_TOTAL);
+    *fake.configured.lock().unwrap() = vec!["trust_project".into()];
+    setup.secrets.check_pending();
+    let raised = || {
+        let mut open = setup.secrets.requests(&Who::Owner);
+        open.retain(|open| open.confirm.is_some());
+        open
+    };
+    let card = raised();
+    assert_eq!(card.len(), 1);
+    let ask = |request: Option<&str>| {
+        let subject = ConfirmSubject::OwnerAgents;
+        let who = agent("c1");
+        let asked = setup
+            .secrets
+            .confirm_request(&who, subject, Some(0), request, &stop());
+        asked.unwrap()
+    };
+    assert_eq!(ask(None).request.as_ref(), Some(&card[0].id));
+    assert_eq!(raised(), card);
+    let args = serde_json::json!({"request": card[0].id, "allow": true});
+    let args = serde_json::from_value(args).unwrap();
+    let who = Who::Agent(agent("c1"));
+    assert!(setup.secrets.decide(&who, &args).is_err());
+    setup.secrets.decide(&Who::Owner, &args).unwrap();
+    assert_eq!(ask(Some(&card[0].id)).state, RequestState::Granted);
 }
 
 #[test]
@@ -2009,7 +2169,7 @@ fn an_agent_asks_the_owner_to_confirm_agents_may_on_its_card() {
     let card = setup.secrets.requests(&Who::Owner)[0].clone();
     let confirm = card.confirm.unwrap();
     assert_eq!(confirm.subject, ConfirmSubject::OwnerAgents);
-    assert_eq!(confirm.title, "what agents may do in your place");
+    assert_eq!(confirm.title, "what agents may do");
     assert_eq!(confirm.changes[0].detail, "agents can trust_project");
     // Neither a chat that only relays nor a denial confirms it.
     assert!(answer(&setup, &TELEGRAM(), &id, None).is_err());
@@ -2020,6 +2180,7 @@ fn an_agent_asks_the_owner_to_confirm_agents_may_on_its_card() {
         minutes: None,
         vault: None,
         value: None,
+        also: Vec::new(),
     };
     setup.secrets.decide(&APP(), &decide(true)).unwrap();
     assert_eq!(
@@ -2033,6 +2194,7 @@ fn an_agent_asks_the_owner_to_confirm_agents_may_on_its_card() {
     *fake.configured.lock().unwrap() = vec!["workflow_install".into()];
     setup.secrets.check_pending();
     assert_eq!(ask(Some(&second)).state, RequestState::Expired);
+    assert_eq!(setup.secrets.requests(&Who::Owner).len(), 1);
     assert_eq!(
         *fake.confirmed.lock().unwrap(),
         vec!["trust_project".to_owned()]
@@ -2109,6 +2271,7 @@ fn a_coordinators_references_wait_for_confirmation_on_the_card_and_then_read() {
                 minutes: None,
                 vault: None,
                 value: None,
+                also: Vec::new(),
             },
         )
         .unwrap();
@@ -2220,6 +2383,7 @@ fn a_command_card_is_one_agents_and_one_commands_and_ends_unanswered() {
                 minutes: None,
                 vault: None,
                 value: None,
+                also: Vec::new(),
             },
         )
         .unwrap();

@@ -54,6 +54,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<HostReply>(),
         typed::<HostTake>(),
         typed::<AgentKnown>(),
+        typed::<TranscriptPart>(),
         typed::<RemoteServiceCall>(),
     ]
 }
@@ -410,7 +411,40 @@ pub struct ClaudeStatus {
     /// This worker's own proxy's login, else the coordinator's.
     pub source: Option<ClaudeSource>,
     pub sources: ClaudeSources,
+    /// This worker's own login as the coordinator's stand-in; none unless
+    /// joined to a coordinator that runs the proxy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve: Option<ClaudeReserve>,
     pub targets: Vec<ClaudeTargetLogin>,
+}
+
+/// The login that takes over while the coordinator does not answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClaudeReserve {
+    pub state: ReserveState,
+    /// The state in a word or two, as an app shows it.
+    pub label: String,
+    /// What it means, and what to do when it is `missing` or `expired`.
+    pub text: String,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReserveState {
+    /// The proxy is turned off here.
+    #[default]
+    Off,
+    /// The proxy is starting, or renewing the login.
+    Starting,
+    /// This computer has no Claude login of its own.
+    Missing,
+    /// It has one that expired and could not be renewed.
+    Expired,
+    Ready,
+    /// The coordinator does not answer: agents run on it now.
+    InUse,
 }
 
 /// `[claude] login`, and the source it gives now.
@@ -618,6 +652,10 @@ pub struct ProxyTarget {
     /// Whether it gets the admin's Antigravity login beside it (#299, #341).
     #[serde(default)]
     pub agy: bool,
+    /// Its login is the coordinator's, and this folder that of the worker's own
+    /// proxy, which serves it while the coordinator does not answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reserve: bool,
     pub login: LoginSource,
     /// The skills, MCP servers, and tools shared with it.
     pub shared: SharedNames,
@@ -1029,7 +1067,7 @@ pub struct ExposeTargetList {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ExposeTarget {
-    /// `admin`, `instance:NAME`, `coordinator`, `coordinator-app`, or
+    /// `admin`, `instance:NAME`, `coordinator`, `coordinator-app`, `web`, or
     /// `public:PLUGIN:NAME`.
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1193,11 +1231,14 @@ pub struct PublicUrl {
     pub state: String,
 }
 
-/// What [`AppAddress`] answers: each null without an endpoint.
+/// What [`AppAddress`] answers: `url` and `port` null without an endpoint.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Address {
     pub url: Option<String>,
     pub port: Option<u16>,
+    /// The web app's address, where links to this endpoint open; absent when it has none of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_address: Option<String>,
 }
 
 // Leases and a sandbox's host calls.
@@ -1210,7 +1251,7 @@ pub struct LeaseFence {}
 
 request!(LeaseFence = "lease_fence" => Done);
 
-/// In a sandbox: the plugin commands no host took. Its host's link only.
+/// In a sandbox: the calls it holds for its host. Its host's link only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostCalls {}
@@ -1219,7 +1260,14 @@ request!(HostCalls = "host_calls" => HostCallList);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HostCallList {
+    /// The ones no host took.
     pub calls: Vec<u64>,
+    /// The ones taken and not answered: the host ends its work for any other.
+    #[serde(default)]
+    pub taken: Vec<u64>,
+    /// The last ones answered: a host whose link ended as it answered finds its call here.
+    #[serde(default)]
+    pub answered: Vec<u64>,
 }
 
 /// In a sandbox: reads a call held for the host, once. Its host's link only.
@@ -1242,6 +1290,37 @@ pub struct AgentKnown {
 }
 
 request!(AgentKnown = "agent_known" => KnownAgent);
+
+/// In a sandbox: the next part of a conversation's transcript, for the message log its host keeps.
+/// Its host's link only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptPart {
+    /// The sandbox's own key.
+    pub conversation_key: String,
+    /// How much of it the host has.
+    #[serde(default)]
+    pub from: u64,
+}
+
+request!(TranscriptPart = "transcript_part" => TranscriptBytes);
+
+/// A part of a transcript, its bytes in base64; empty when the conversation has none yet.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct TranscriptBytes {
+    /// How long it is.
+    pub size: u64,
+    /// When it was made, where that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_ms: Option<i64>,
+    /// Its first bytes, 1 KiB at most, and as many before `from`: the host sees by them whether it
+    /// was written anew.
+    pub head: String,
+    pub before: String,
+    /// From `from` on, 256 KiB at most.
+    pub data: String,
+}
 
 /// The `list_agents` entry of the agent asked about; none when no running
 /// agent of this worker has that key.

@@ -39,11 +39,15 @@ export function withoutReferenceLink(href: string): string {
   return url.pathname + url.search + url.hash;
 }
 
-/** This web client's address for a reference, from the page at `href`: what opening it in a new tab loads. */
-export function webLink(reference: Reference, href: string): string {
+/**
+ * This web client's address for a reference, from the page at `href`: what opening it in a new tab loads.
+ * With `server`, a page of several servers names the one it is about (./serverLink.ts).
+ */
+export function webLink(reference: Reference, href: string, server?: string): string {
   const url = new URL(href);
   url.search = "";
-  url.hash = "";
+  url.hash = server ? `#/at/${server}/conversation/${reference.hash}${reference.anchor ? `/reply/${reference.anchor}` : ""}` : "";
+  if (server) return url.toString();
   url.searchParams.set("conversation", reference.hash);
   if (reference.anchor) url.searchParams.set("reply", reference.anchor);
   return url.toString();

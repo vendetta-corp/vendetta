@@ -21,7 +21,7 @@ let last: unknown;
 export type Opened = Awaited<ReturnType<typeof openApp>>;
 
 export interface OpenOptions {
-  /** localStorage's `vendetta.NAME` values. */
+  /** localStorage's `vendetta.NAME` values; one kept for the server alone is `mock.NAME`. */
   prefs?: Record<string, string>;
   /** The mock's replies to these requests ("<type>.<action>" or "launch") wait this many ms. */
   delays?: Record<string, number>;
@@ -34,14 +34,22 @@ export interface OpenOptions {
   answersHold?: number;
 }
 
+/** The open page goes, link and all, and saves nothing more: a save it had put off would replace what the next page kept. */
+function closePage() {
+  cleanup();
+  const page = last as { session?: { stop(): void }; over: boolean } | undefined;
+  if (!page) return;
+  page.session?.stop();
+  page.over = true;
+}
+
 /**
  * Opens the app at `route` on fresh fixtures, as `options` say, and waits for the link and the
  * open chat's first page.
  */
 export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1600, height = 1000, before, answersHold = 0 }: OpenOptions = {}) {
   // The last test's page goes, link and all, and with it what the browser kept.
-  cleanup();
-  (last as { session?: { stop(): void } } | undefined)?.session?.stop();
+  closePage();
   globalThis.indexedDB = new IDBFactory();
   await mock("/reset");
   clearSent();
@@ -49,7 +57,8 @@ export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1
   await before?.();
   (globalThis as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height });
   localStorage.clear();
-  localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `${MOCK.replace(/^http/, "ws")}/v1`, token: "mock-token" }));
+  sessionStorage.clear();
+  localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `${MOCK.replace(/^http/, "ws")}/v1`, token: "mock-token" }]));
   // The tests of the project tree start there; By state, the default, is a pref away (`listBy`).
   localStorage.setItem("vendetta.listBy", JSON.stringify("project"));
   // Tests open with the manual project folding; the follow-the-screen option is set where it is tested.
@@ -58,11 +67,10 @@ export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1
   return load(answersHold);
 }
 
-/** Loads the page again, as a reload does: a new store, with what the browser kept (localStorage, IndexedDB). */
-export async function reloadApp() {
-  cleanup();
-  (last as { session?: { stop(): void } } | undefined)?.session?.stop();
-  return load();
+/** Loads the page again, as a reload does: a new store, with what the browser kept (localStorage, IndexedDB). Without `link`, on a server that does not answer. */
+export async function reloadApp({ link = true } = {}) {
+  closePage();
+  return load(0, link);
 }
 
 /** The listeners the open page's modules put on the window and document as they loaded. */
@@ -84,9 +92,10 @@ async function recordingListeners<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-async function load(answersHold = 0) {
+async function load(answersHold = 0, link = true) {
   // A fresh document root, as a page load has: what the last page set on <html> goes.
   for (const attribute of [...document.documentElement.attributes]) document.documentElement.removeAttribute(attribute.name);
+  document.body.inert = false;
   document.title = "";
   // A fresh store, as a page load makes: the store is the module's. The last page's store goes
   // with its page: its listeners on the window and document (a route change, visibility) too.
@@ -100,7 +109,7 @@ async function load(answersHold = 0) {
   const user = userEvent.setup({ delay: null });
   last = model.store;
   const view = render(<App />);
-  await online();
+  if (link) await online();
   await waitFor(() => expectNone(".chat__scroll[data-growing]"));
   return { ...view, user, store: model.store };
 }

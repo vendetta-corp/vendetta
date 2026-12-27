@@ -25,6 +25,19 @@ pub struct Message {
     /// Its harness's own words for why the turn ended without a reply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub error: bool,
+    /// The record it was read from, as the history names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Record>,
+}
+
+/// A transcript's record: the `ts_ms` and `key` its history entry has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Record {
+    pub ts_ms: i64,
+    pub key: u64,
+    /// What the message log calls the row of the reply it holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// One user prompt or assistant reply from a transcript. Who sent a prompt
@@ -58,14 +71,18 @@ pub struct HistoryEntry {
     /// A final reply's record, as its `final_reference` names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
+    /// What the message log calls the row of a prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// A prompt given while the agent was not done with what it was given before: a reply may answer both.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub joined: bool,
 }
 
 pub use vendetta_app_wire::{
-    DETAIL_INPUT_BYTES, DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, EDIT_MARK, EditFile, EditStatus,
-    LiveEdit, Subagent, SubagentStatus, ToolCall, ToolDetail, ToolStatus,
+    DETAIL_INPUT_BYTES, DETAIL_INPUT_FIELDS, DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, EDIT_MARK,
+    EditFile, EditStatus, FieldStyle, LiveEdit, Subagent, SubagentStatus, ToolCall, ToolDetail,
+    ToolField, ToolStatus,
 };
 
 /// What became of a prompt after its settlement, as the helper saw it.
@@ -88,6 +105,10 @@ pub struct Approval {
     /// that can't tell.
     #[serde(default)]
     pub whole: bool,
+    /// The plan it asks to go on with, whole, in Markdown, which `input` and
+    /// `full` leave out: allowed, the agent goes on with exactly this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
     pub reason: Option<String>,
     /// The subagent whose call asks, by its task; absent for the main loop's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +116,9 @@ pub struct Approval {
     /// Only the agent's terminal can answer it: `answer_agent_approval` refuses.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal: bool,
+    /// The key of the call that asks, as its tool line has it: a subagent's too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
 
 /// Open approvals an agent's bridge tells of at most, its subagents' included.
@@ -103,6 +127,10 @@ pub const MAX_APPROVALS: usize = 16;
 pub const MAX_APPROVAL_ARGUMENTS: usize = 32;
 /// Bytes their names and texts take together at most.
 pub const MAX_APPROVAL_BYTES: usize = DETAIL_INPUT_BYTES;
+/// Bytes a [plan](Approval::plan) takes at most.
+pub const MAX_PLAN_BYTES: usize = 48 * 1024;
+/// Characters of the owner's words for why they reject one, at most.
+pub const MAX_PLAN_WORDS: usize = 4000;
 
 impl Approval {
     pub fn validate(&self) -> Result<()> {
@@ -147,6 +175,16 @@ impl Approval {
             "Invalid approval text"
         );
         ensure!(
+            self.plan.as_deref().is_none_or(|plan| {
+                !plan.trim().is_empty()
+                    && plan.len() <= MAX_PLAN_BYTES
+                    && !plan
+                        .chars()
+                        .any(|c| c.is_control() && c != '\n' && c != '\t')
+            }),
+            "Invalid plan"
+        );
+        ensure!(
             self.reason
                 .as_deref()
                 .is_none_or(|reason| line(reason, 300)),
@@ -158,6 +196,12 @@ impl Approval {
                 .is_none_or(|agent| !agent.is_empty() && line(agent, 300)),
             "Invalid approval agent"
         );
+        ensure!(
+            self.call
+                .as_deref()
+                .is_none_or(|call| !call.is_empty() && line(call, 64)),
+            "Invalid approval call"
+        );
         Ok(())
     }
 
@@ -165,6 +209,18 @@ impl Approval {
     /// on, what it is for, its file with an edit's text and replacement, and
     /// each argument left by its name.
     pub fn card(&self) -> vendetta_app_wire::Approval {
+        if let Some(plan) = &self.plan {
+            return vendetta_app_wire::Approval {
+                tool: self.tool.clone(),
+                title: Some("Plan".into()),
+                code: Some(plan.clone()),
+                plan: true,
+                agent: self.agent.clone(),
+                terminal: self.terminal,
+                answerable: (!self.terminal).then_some(vendetta_app_wire::Answerable::NOW),
+                ..vendetta_app_wire::Approval::default()
+            };
+        }
         let mut left: BTreeMap<&str, &str> = self
             .input
             .iter()
@@ -211,6 +267,7 @@ impl Approval {
             new,
             args: (!args.is_empty()).then(|| args.join("\n")),
             partial: !self.whole,
+            plan: false,
             reason: self.reason.clone().filter(|reason| !reason.is_empty()),
             decision: None,
             agent: self.agent.clone(),

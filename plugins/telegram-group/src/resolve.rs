@@ -442,6 +442,10 @@ mod tests {
         idle_stopped: bool,
     ) -> HistoryListing {
         HistoryListing {
+            early_keys: Vec::new(),
+            closed: false,
+            log_chat: None,
+            process_key_spent: false,
             entry: history::Entry {
                 boot: "b".into(),
                 server: String::new(),
@@ -474,6 +478,7 @@ mod tests {
             }),
             branch: None,
             exited,
+            observed: true,
             starting: false,
             resumed: false,
             named: true,
@@ -488,10 +493,12 @@ mod tests {
             team_updates: None,
             ephemeral: false,
             deletes_ms: None,
+            deletion: None,
             created_ms: None,
             declared: if idle_stopped {
                 Some(Declared {
                     folder: "/work/vendetta".into(),
+                    worker: None,
                     id: format!("decl-{id}"),
                     paused: false,
                     idle_stopped: true,

@@ -63,6 +63,7 @@ const HANDLES: &[&str] = &[
 /// coordinator's or a sandbox's link, an agent, or a coordinator), so running
 /// them as the owner on an ask never succeeds.
 const NOT_AS_OWNER: &[&str] = &[
+    "coordinator_compare",
     "coordinator_invite",
     "coordinator_remove",
     "delete_bound_chats",
@@ -443,6 +444,7 @@ mod tests {
             "caller_identity",
             "check_links",
             "check_project_file",
+            "conversation_unsaved",
             "coordinator_status",
             "create_agent",
             "create_schedule",
@@ -452,6 +454,7 @@ mod tests {
             "delete_selection",
             "deliver_first",
             "disable_schedule",
+            "edit_prompt",
             "enable_schedule",
             "ephemeral_agents",
             "fleet_resources",
@@ -503,6 +506,9 @@ mod tests {
             "project_set",
             "read_agent_tool",
             "read_final",
+            "read_page",
+            "page_state",
+            "save_page_state",
             "quiet_schedule",
             "record_prompt",
             "release_agents",
@@ -537,10 +543,12 @@ mod tests {
             "start_master",
             "start_scheduler",
             "stop_scheduler",
+            "take_back_deletion",
             "team",
             "teams",
             "trust_project",
             "update_schedule",
+            "waiting_deletions",
             "window_viewports",
             "worker_memory",
             "worker_set_icon",
@@ -591,6 +599,7 @@ mod tests {
             assert!(!askable(never), "{never}");
         }
         for not_owner in [
+            "coordinator_compare",
             "coordinator_invite",
             "coordinator_remove",
             "delete_bound_chats",

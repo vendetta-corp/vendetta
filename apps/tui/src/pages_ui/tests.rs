@@ -839,7 +839,7 @@ fn with_secrets() -> (Screen, mpsc::SyncSender<Read>, Log) {
     let (mut screen, sender, log) = screen();
     sender
         .send(Read {
-            secrets: Some(crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap()),
+            secrets: Some(crate::secrets_ui::parse(crate::secrets_ui::tests::listed()).unwrap()),
             ..Read::default()
         })
         .unwrap();
@@ -858,14 +858,22 @@ fn settled(screen: &mut Screen) {
 
 /// `secrets_ui`'s first request, asked by `conversation`.
 fn request_from(conversation: &str) -> vendetta_protocol::secrets::SecretRequest {
-    let mut request = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed())
+    let mut request = crate::secrets_ui::parse(crate::secrets_ui::tests::listed())
         .unwrap()
+        .requests
         .remove(0);
     let vendetta_protocol::secrets::Actor::Agent(agent) = &mut request.requester else {
         panic!("an agent asks");
     };
     agent.conversation_key = conversation.into();
     request
+}
+
+fn asked(requests: Vec<SecretRequest>) -> RequestsAnswer {
+    RequestsAnswer {
+        requests,
+        ..RequestsAnswer::default()
+    }
 }
 
 fn called(log: &Log, method: &str) -> bool {
@@ -954,7 +962,7 @@ fn an_ask_is_typed_masked_on_its_card_and_sent_with_enter() {
     });
     sender
         .send(Read {
-            secrets: Some(vec![ask]),
+            secrets: Some(asked(vec![ask])),
             ..Read::default()
         })
         .unwrap();
@@ -1079,6 +1087,61 @@ fn a_settings_route_says_where_the_choosers_settings_are() {
     assert!(draw(&screen, 120, 30).contains("settings are in config.toml"));
 }
 
+/// What agents may do is confirmed once all of it was read, none of it cut.
+#[test]
+fn what_agents_may_do_is_read_whole_before_it_is_confirmed() {
+    let (mut screen, sender, log) = with_secrets();
+    let mut request = request_from("c:one");
+    request.access = vendetta_protocol::secrets::Access::Confirm;
+    request.items.clear();
+    request.scopes = vec![Scope::Once];
+    let changes = (0..40).map(|n| vendetta_protocol::secrets::ConfigChange {
+        title: format!("claude env once confirmed {n}"),
+        detail: format!("\"V{n}={} end{n}\"", "x".repeat(140)),
+    });
+    request.confirm = Some(vendetta_protocol::secrets::ConfirmTarget {
+        subject: vendetta_protocol::secrets::ConfirmSubject::OwnerAgents,
+        title: "what agents may do".into(),
+        hash: ";1f".into(),
+        changes: changes.collect(),
+    });
+    sender
+        .send(Read {
+            secrets: Some(asked(vec![request])),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    settled(&mut screen);
+    screen.view.as_mut().unwrap().focus = Some("agent:one".into());
+    let shown = draw(&screen, 140, 30);
+    assert!(shown.contains("1 Read and confirm"), "{shown}");
+    press(&mut screen, KeyCode::Char('1'));
+    let mut seen = String::new();
+    for _ in 0..40 {
+        let shown = draw(&screen, 140, 30);
+        assert!(shown.contains("Confirm what agents may do?"), "{shown}");
+        seen.push_str(&shown);
+        if seen.contains("end39") {
+            break;
+        }
+        // Not read to its end: a yes does nothing.
+        press(&mut screen, KeyCode::Enter);
+        assert!(screen.confirming.is_some());
+        press(&mut screen, KeyCode::PageDown);
+    }
+    assert!(
+        (0..40).all(|n| seen.contains(&format!("end{n}\""))),
+        "{seen}"
+    );
+    assert!(!called(&log, "secret_decide"));
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r1", "allow": true, "scope": "once"})
+    );
+}
+
 #[test]
 fn always_asks_first_and_deny_is_two_as_on_an_approval() {
     let (mut screen, _sender, log) = with_secrets();
@@ -1135,7 +1198,7 @@ fn a_request_on_a_card_with_an_approval_takes_its_keys_and_gives_them_back() {
                 },
                 Ok(Some(page)),
             )),
-            secrets: Some(vec![request_from("c:ask")]),
+            secrets: Some(asked(vec![request_from("c:ask")])),
             ..Read::default()
         })
         .unwrap();
@@ -1161,7 +1224,7 @@ fn a_request_on_a_card_with_an_approval_takes_its_keys_and_gives_them_back() {
     // Gone, the request gives the card back to the approval, after a moment.
     sender
         .send(Read {
-            secrets: Some(Vec::new()),
+            secrets: Some(asked(Vec::new())),
             ..Read::default()
         })
         .unwrap();
@@ -1438,7 +1501,7 @@ fn a_request_arriving_just_before_a_key_takes_none() {
     // The owner reads the question and presses 1 as a request comes.
     sender
         .send(Read {
-            secrets: Some(vec![request_from("c:ask")]),
+            secrets: Some(asked(vec![request_from("c:ask")])),
             ..Read::default()
         })
         .unwrap();
@@ -1505,8 +1568,8 @@ fn an_ask_closes_when_its_node_changes() {
 #[test]
 fn a_tenth_vault_is_picked_with_the_arrows() {
     let (mut screen, sender, log) = screen();
-    let mut requests = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap();
-    let save = requests[1].save.as_mut().unwrap();
+    let mut requests = crate::secrets_ui::parse(crate::secrets_ui::tests::listed()).unwrap();
+    let save = requests.requests[1].save.as_mut().unwrap();
     save.vaults = (1..=10)
         .map(|n| vendetta_protocol::secrets::VaultName {
             id: format!("v{n}"),
@@ -1544,8 +1607,8 @@ fn every_request_is_listed_behind_a_notice_even_without_a_card() {
     if let vendetta_protocol::secrets::Actor::Agent(agent) = &mut hidden.requester {
         agent.title = Some("Sandbox builder".into());
     }
-    let mut requests = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap();
-    requests.push(hidden);
+    let mut requests = crate::secrets_ui::parse(crate::secrets_ui::tests::listed()).unwrap();
+    requests.requests.push(hidden);
     sender
         .send(Read {
             secrets: Some(requests),
@@ -1587,6 +1650,89 @@ fn every_request_is_listed_behind_a_notice_even_without_a_card() {
     // The notice counts what is left.
     until(&mut screen, |screen| !screen.decided.is_empty());
     assert!(draw(&screen, 140, 40).contains("3 secret requests"));
+}
+
+#[test]
+fn what_waits_in_the_workers_settings_is_listed_read_whole_and_confirmed() {
+    let (mut screen, sender, log) = screen();
+    let others = json!([{"request": "00112233aabbccdd.r-own", "name": "box"}]);
+    sender
+        .send(Read {
+            secrets: Some(asked(vec![crate::secrets_ui::tests::raised(others)])),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    settled(&mut screen);
+    assert!(draw(&screen, 140, 40).contains("1 secret request"));
+    screen.show(LOCAL, "requests");
+    draw(&screen, 140, 40);
+    screen.view.as_mut().unwrap().focus = Some("request:worker:r-own".into());
+    let shown = draw(&screen, 140, 40);
+    for words in [
+        "mac and box",
+        "Ask you to confirm what agents may do",
+        "waits until you decide",
+        "1 Read and confirm…",
+        "2 Deny",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    press(&mut screen, KeyCode::Char('1'));
+    let shown = draw(&screen, 140, 40);
+    assert!(
+        shown.contains("Confirm what agents may do?")
+            && shown.contains("mac and box")
+            && shown.contains("--one"),
+        "{shown}"
+    );
+    // One that comes while it is read is not in the yes.
+    let others = json!([{"request": "00112233aabbccdd.r-own", "name": "box"},
+        {"request": "44112233aabbccdd.r-own", "name": "vm"}]);
+    sender
+        .send(Read {
+            secrets: Some(asked(vec![crate::secrets_ui::tests::raised(others)])),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r-own", "allow": true, "scope": "once",
+            "also": ["00112233aabbccdd.r-own"]})
+    );
+}
+
+#[test]
+fn a_silent_workers_card_stays_and_the_list_names_the_worker() {
+    const STUDIO: &str = "00112233aabbccdd";
+    let (mut screen, sender, _log) = screen();
+    let mut read = |answer: Value| {
+        let secrets = Some(crate::secrets_ui::parse(answer).unwrap());
+        let read = Read {
+            secrets,
+            ..Read::default()
+        };
+        sender.send(read).unwrap();
+        screen.poll();
+        settled(&mut screen);
+        let count = draw(&screen, 140, 40);
+        screen.show(LOCAL, "requests");
+        (count, draw(&screen, 140, 40))
+    };
+    let mut asked = request_from("c:one");
+    asked.id = vendetta_protocol::worker_prompt(STUDIO, &asked.id);
+    asked.expires_ms = vendetta_protocol::now_ms() + 60_000;
+    read(json!({"requests": [asked]}));
+    let silent = json!([{"id": STUDIO, "name": "studio", "why": "Did not answer: too slow"}]);
+    let (count, list) = read(json!({"requests": [], "unanswered": silent}));
+    assert!(count.contains("1 secret request"), "{count}");
+    assert!(list.contains("First worker"), "{list}");
+    assert!(list.contains("studio did not answer"), "{list}");
+    let (count, list) = read(json!({"requests": []}));
+    assert!(!count.contains("secret request"), "{count}");
+    assert!(!list.contains("studio"), "{list}");
 }
 
 #[test]

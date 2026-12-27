@@ -340,8 +340,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(shown(made, project: "shop").name, "shop")
         XCTAssertEqual(shown(made).detail, "Sandbox on mac · Linux")
         XCTAssertEqual(ProjectPlace.symbol(shown(made)), "shippingbox")
-        XCTAssertEqual(ProjectPlace.groups([fresh, host, made]).hosts, [host])
-        XCTAssertEqual(ProjectPlace.groups([fresh, host, made]).sandboxes, [fresh, made])
+        XCTAssertEqual(ProjectSession(name: "shop", cwd: "", places: [fresh, host, made]).placeViews.map(\.place), ["host", "shop", "mac/shop"])
     }
 
     /// A record reads with its places, the default first, and its checkout

@@ -2,6 +2,8 @@
 
 use super::super::*;
 use std::cell::Cell;
+use vendetta_agents::agents::message_log::Sending;
+use vendetta_agents::agents::prompts::NotWithdrawn;
 use vendetta_harness::wire::Took;
 use vendetta_protocol::rpc::control::{
     AgentPlace, Caller, CallerIdentity, Flagged, NotifyReply, WorkTree,
@@ -13,40 +15,167 @@ use vendetta_protocol::rpc::conversation::{
 
 /// `send_message`: from the owner (their terminal, the app, Telegram,
 /// Discord), a read-only panel holding a Mod-bridged agent's terminal is
-/// closed with Esc and the message sent then, its receipt naming the panel.
+/// closed with Esc and the message sent then, its receipt naming the panel;
+/// and to an agent stopped with Escape there, it is entered at its prompt,
+/// which only the owner's input goes on from.
+/// It is saved first where its agent's are.
 pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    let mut typing_lock = None;
-    let sent = send_once(control, name, arguments.clone(), &mut typing_lock)?;
-    let held = sent["reason"] == serde_json::json!(InputBlockReason::TerminalPrompt);
-    if !held || !control.is_owner()? || control.require_owner_decision(name).is_err() {
-        return Ok(sent);
+    let args: SendMessage = serde_json::from_value(arguments.clone())?;
+    if let Some(sent) = super::inbox::take(control, name, &args)? {
+        return Ok(serde_json::to_value(sent)?);
     }
-    let Some(id) = arguments["id"].as_str() else {
-        return Ok(sent);
+    // However often it is given here, or tried again under its sender's id, it is one message.
+    let mut message = Sending::of(args.request);
+    let mut sent = deliver(control, name, arguments, &mut message)?;
+    if let Some(row) = message.row() {
+        sent["row"] = serde_json::to_value(row)?;
+    }
+    let reason = serde_json::from_value::<Option<InputBlockReason>>(sent["reason"].clone());
+    if sent["rejected"] == true && matches!(reason, Ok(Some(reason)) if reason.may_pass()) {
+        message.waits();
+    }
+    Ok(sent)
+}
+
+/// Gives a message to its agent, now or not at all.
+pub(super) fn deliver(
+    control: &mut Control,
+    name: &str,
+    arguments: Value,
+    message: &mut Sending,
+) -> Result<Value> {
+    let mut typing_lock = None;
+    let mut sent = send_once(control, name, arguments.clone(), &mut typing_lock, message)?;
+    let refused =
+        |sent: &Value, reason: InputBlockReason| sent["reason"] == serde_json::json!(reason);
+    if refused(&sent, InputBlockReason::TerminalPrompt)
+        && match control.saved_owners {
+            Some(owners) => owners,
+            None => control.is_owner()? && control.require_owner_decision(name).is_ok(),
+        }
+        && let Some((pane, agent, start)) = typed_target(control, &arguments)
+        && let Some(panel) = vendetta_agents::agents::dialogs::close_panel(
+            &agent,
+            &start,
+            pane.as_ref(),
+            &*control.terminals,
+            Some(&mut typing_lock),
+        )?
+    {
+        // The panel of the command itself: it ran, and does not run again.
+        if message.opened_dialog() {
+            let id = arguments["id"].as_str().unwrap_or_default();
+            return Ok(serde_json::to_value(Sent::submitted(id))?);
+        }
+        sent = send_once(control, name, arguments.clone(), &mut typing_lock, message)?;
+        sent["closed_panel"] = serde_json::json!(panel);
+    }
+    if refused(&sent, InputBlockReason::Stopped) {
+        let args = serde_json::from_value(arguments)?;
+        if let Some(entered) = enter_stopped(control, name, args, &mut typing_lock, message)? {
+            return Ok(entered);
+        }
+    }
+    Ok(sent)
+}
+
+/// Closes the panel that only shows, if one holds the terminal of the agent `id`.
+pub(super) fn close_shown(control: &mut Control, id: &str) {
+    let Some((pane, agent, start)) = typed_target(control, &serde_json::json!({"id": id})) else {
+        return;
     };
-    let Ok((pane, agent)) = control.controllable(id) else {
-        return Ok(sent);
-    };
-    let Some(start) = control
-        .agents
-        .get(id)
-        .map(|identity| identity.start.clone())
-    else {
-        return Ok(sent);
-    };
-    let Some(panel) = vendetta_agents::agents::dialogs::close_panel(
+    let closed = vendetta_agents::agents::dialogs::close_panel(
         &agent,
         &start,
         pane.as_ref(),
         &*control.terminals,
-        Some(&mut typing_lock),
-    )?
+        Some(&mut None),
+    );
+    if let Err(error) = closed {
+        eprintln!("Waiting messages: a panel in the terminal was not closed: {error}");
+    }
+}
+
+/// The agent a call names, its pane and process start, when it can be typed to.
+fn typed_target(control: &mut Control, arguments: &Value) -> Option<(Option<Pane>, Agent, String)> {
+    let id = arguments["id"].as_str()?;
+    let (pane, agent) = control.controllable(id).ok()?;
+    let start = control.agents.get(id)?.start.clone();
+    Some((pane, agent, start))
+}
+
+/// Whether the owner wrote this message themselves: never an agent, a
+/// schedule, a person a chat is shared with, a plugin or this worker. One
+/// another worker or a sandbox's host relays says whose it is.
+pub(in crate::control::methods) fn owners_own(
+    control: &mut Control,
+    name: &str,
+    claimed: Option<&vendetta_agents::agents::prompts::Origin>,
+) -> Result<bool> {
+    if let Some(owners) = control.saved_owners {
+        return Ok(owners);
+    }
+    Ok(!control.worker_caller()
+        && (claimed.is_some() || !control.relays_decided_origins())
+        && (!control.is_coordinator_link() || control.is_linked_owner())
+        && control.is_owner()?
+        && control.require_owner_decision(name).is_ok()
+        && control.prompt_origin(claimed.cloned())?.kind
+            == vendetta_agents::agents::prompts::OriginKind::Owner)
+}
+
+/// The owner's message to an agent stopped with Escape, entered at its prompt
+/// in the terminal; `None` for anyone else's, or when it could not be typed.
+fn enter_stopped(
+    control: &mut Control,
+    name: &str,
+    mut args: SendMessage,
+    typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
+    message: &mut Sending,
+) -> Result<Option<Value>> {
+    use vendetta_agents::agents::prompts::{Delivery, Watch};
+    if !owners_own(control, name, args.origin.as_ref())? {
+        return Ok(None);
+    }
+    let origin = control.prompt_origin(args.origin.clone())?;
+    if !control.already_written() {
+        args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
+    }
+    message.from(&origin);
+    let Some((pane, agent, start)) = typed_target(control, &serde_json::json!({"id": args.id}))
     else {
-        return Ok(sent);
+        return Ok(None);
     };
-    let mut sent = send_once(control, name, arguments, &mut typing_lock)?;
-    sent["closed_panel"] = serde_json::json!(panel);
-    Ok(sent)
+    let entered = vendetta_agents::agents::after_escape::enter(
+        &agent,
+        &start,
+        pane.as_ref(),
+        &*control.terminals,
+        typing_lock,
+        &args.text,
+        message,
+    );
+    let (command, delivery) = match entered {
+        Ok(entered) => entered,
+        // Another types there now: the message waits as for any other.
+        Err(InputBlockReason::Busy) => {
+            return Ok(Some(serde_json::to_value(Sent {
+                reason: Some(SendRefusal::Blocked(InputBlockReason::Busy)),
+                ..Sent::refused(&args.id)
+            })?));
+        }
+        Err(_) => return Ok(None),
+    };
+    control.prompted(&args.id, None);
+    let mut receipt = Sent::submitted(&args.id);
+    if !args.text.trim_start().starts_with('/') || delivery == Delivery::Waiting {
+        let tracked = control
+            .prompt_target(&args.id)
+            .map(|target| (target, origin));
+        let watch = Some(Watch::Bridge { command });
+        control.track_prompt(&mut receipt, tracked, &args.text, delivery, watch);
+    }
+    Ok(Some(serde_json::to_value(receipt)?))
 }
 
 fn send_once(
@@ -54,6 +183,7 @@ fn send_once(
     _name: &str,
     arguments: Value,
     typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
+    message: &mut Sending,
 ) -> Result<Value> {
     let mut args: SendMessage = serde_json::from_value(arguments)?;
     if let Some(origin) = &args.origin
@@ -65,22 +195,7 @@ fn send_once(
     if !control.already_written() {
         args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
-    // An agent quitting a declared agent would only have it resumed,
-    // and five quits read as a crash loop: only the owner stops one.
-    // From every source but the owner's own clients, schedules included.
-    if quits(&args.text)
-        && !control.is_owner()?
-        && let Ok((conversation, process)) = control.identity_keys(&args.id)
-        && vendetta_agents::agents::bindings::is_declared(&conversation, &process)
-    {
-        return Ok(serde_json::to_value(Sent {
-            reason: Some(SendRefusal::Other(
-                "declared: its project's vendetta.toml keeps it running; only the owner stops it"
-                    .into(),
-            )),
-            ..Sent::refused(&args.id)
-        })?);
-    }
+    message.from(&origin);
     let valid_text = vendetta_protocol::text_ok(&args.text, 64 * 1024);
     let ready = if valid_text {
         control.typing_preflight(
@@ -131,6 +246,7 @@ fn send_once(
             &args.text,
             args.require_idle,
             named.as_ref().map(|named| &named.naming),
+            message,
         ) {
             Ok(submitted) => {
                 control.prompted(&args.id, control.schedule_sent(&args).as_deref());
@@ -168,13 +284,8 @@ fn send_once(
                 Ok(serde_json::to_value(receipt)?)
             }
             Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
-                // Escape in its terminal: the harness itself dropped the prompt.
-                let stopped = vendetta_agents::agents::interactive::inspect(&agent, start)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|inspection| inspection.stopped);
                 Ok(serde_json::to_value(Sent {
-                    reason: stopped.then_some(SendRefusal::Blocked(InputBlockReason::Stopped)),
+                    reason: Some(SendRefusal::Blocked(InputBlockReason::NativeInspection)),
                     ..Sent::refused(&args.id)
                 })?)
             }
@@ -186,16 +297,18 @@ fn send_once(
                     ..Sent::refused(&args.id)
                 })?)
             }
-            // A slash command whose dialog waits in the terminal.
-            Err(error) if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) => {
-                let reason = InputBlockReason::TerminalPrompt;
-                Ok(serde_json::to_value(Sent {
-                    reason: Some(SendRefusal::Blocked(reason)),
-                    message: Some(reason.message().into()),
-                    ..Sent::refused(&args.id)
-                })?)
-            }
-            Err(error) => Err(error),
+            // A slash command whose dialog waits in the terminal, or Escape
+            // pressed there.
+            Err(error) => match error.downcast_ref::<InputBlockReason>() {
+                Some(reason @ (InputBlockReason::TerminalPrompt | InputBlockReason::Stopped)) => {
+                    Ok(serde_json::to_value(Sent {
+                        reason: Some(SendRefusal::Blocked(*reason)),
+                        message: Some(reason.message().into()),
+                        ..Sent::refused(&args.id)
+                    })?)
+                }
+                _ => Err(error),
+            },
         };
     };
     let Some(runs) = still_shown(&agent, &*control.terminals) else {
@@ -575,9 +688,10 @@ pub(super) fn set_agent_choice(
     let args: SetAgentChoice = serde_json::from_value(arguments)?;
     let id = match (args.id, args.conversation_key) {
         (Some(id), None) => id,
-        (None, Some(key)) => control
-            .live_handle(&key)
-            .context(InputBlockReason::NotRunning)?,
+        (None, Some(key)) => match control.live_agent(&key)? {
+            Some((id, _)) => id,
+            None => bail!("The agent isn't running."),
+        },
         _ => bail!("Give either id or conversation_key"),
     };
     let choice = vendetta_agents::agents::harnesses::Choice {
@@ -588,7 +702,7 @@ pub(super) fn set_agent_choice(
     let commands = vendetta_agents::agents::harnesses::live_commands(&agent.provider, &choice)?;
     let reject = |reason: InputBlockReason| {
         Ok(serde_json::to_value(ChoiceSet {
-            id: id.clone(),
+            id: Some(id.clone()),
             changed: false,
             switching: false,
             refused: Some(Refused {
@@ -689,7 +803,12 @@ pub(super) fn set_agent_choice(
             }
             None => {
                 match vendetta_agents::agents::interactive::send_text(
-                    &current, &start, command, false, None,
+                    &current,
+                    &start,
+                    command,
+                    false,
+                    None,
+                    &mut Sending::default(),
                 ) {
                     // Accepted while Claude still runs it, or holds it behind
                     // another command: it may ask, which only the screen
@@ -725,16 +844,10 @@ pub(super) fn set_agent_choice(
                         }
                     }
                     Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
-                        let stopped =
-                            vendetta_agents::agents::interactive::inspect(&current, &start)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|inspection| inspection.stopped);
-                        return reject(if stopped {
-                            InputBlockReason::Stopped
-                        } else {
-                            InputBlockReason::Unavailable
-                        });
+                        return reject(InputBlockReason::Unavailable);
+                    }
+                    Err(error) if error.downcast_ref() == Some(&InputBlockReason::Stopped) => {
+                        return reject(InputBlockReason::Stopped);
                     }
                     // Claude asks in its terminal to confirm the change, which
                     // waits for that answer.
@@ -772,7 +885,7 @@ pub(super) fn set_agent_choice(
         }
         control.prompted(&id, None);
         return Ok(serde_json::to_value(ChoiceSet {
-            id,
+            id: Some(id),
             changed: false,
             switching: true,
             refused: None,
@@ -854,7 +967,7 @@ fn chosen(
     // the agent's new model all the same, and says so.
     let saved = save_choice(control, &id, &choice)?;
     Ok(serde_json::to_value(ChoiceSet {
-        id,
+        id: Some(id),
         changed: true,
         switching: false,
         refused: None,
@@ -866,6 +979,22 @@ fn chosen(
             save_error: saved.err().map(|error| format!("{error:#}")),
         }),
     })?)
+}
+
+/// What an interrupt is for: Send now of a prompt (`held`) that its bridge has as `command`. One that
+/// `waits` in the inbox its bridge never had, and would tell as one the agent took: the turn just
+/// ends, and the message goes after it.
+fn send_now(
+    held: bool,
+    waits: bool,
+    command: Option<&str>,
+) -> vendetta_agents::agents::interactive::SendNow<'_> {
+    use vendetta_agents::agents::interactive::SendNow;
+    match command {
+        _ if !held || waits => SendNow::No,
+        Some(command) => SendNow::Prompt(command),
+        None => SendNow::Held,
+    }
 }
 
 pub(super) fn interrupt_agent(
@@ -910,11 +1039,12 @@ pub(super) fn interrupt_agent(
             .get(&args.id)
             .context("Agent identity unavailable")?
             .start;
-        use vendetta_agents::agents::interactive::{self, SendNow};
+        use vendetta_agents::agents::{interactive, message_log::inbox};
         // Send now names its prompt to a Mod, which tells one still held
         // from one the turn took.
         let mut command = None;
-        if let Some(prompt) = &args.held {
+        let waits = args.held.as_deref().is_some_and(inbox::waits);
+        if let Some(prompt) = args.held.as_ref().filter(|_| !waits) {
             match control
                 .prompts
                 .as_ref()
@@ -935,11 +1065,7 @@ pub(super) fn interrupt_agent(
                 _ => {}
             }
         }
-        let send_now = match (&args.held, &command) {
-            (None, _) => SendNow::No,
-            (Some(_), None) => SendNow::Held,
-            (Some(_), Some(command)) => SendNow::Prompt(command),
-        };
+        let send_now = send_now(args.held.is_some(), waits, command.as_deref());
         match interactive::interrupt(&agent, start, send_now) {
             Ok(()) => {}
             Err(error) if error.is::<interactive::Taken>() => {
@@ -1117,8 +1243,15 @@ pub(super) fn cancel_prompt(control: &mut Control, name: &str, arguments: Value)
         })?)
     };
     let withdrawable = prompts.lock().unwrap().withdrawable(&args.prompt);
+    if (withdrawable == Err(NotWithdrawn::Unknown) || prompts.lock().unwrap().is_kept(&args.prompt))
+        && let Some(cancelled) = super::inbox::cancel(control, &args.prompt)?
+    {
+        return Ok(serde_json::to_value(cancelled)?);
+    }
     let (target, command) = match withdrawable {
         Ok(held) => held,
+        // The inbox has none either, and takes none of that request from now on.
+        Err(NotWithdrawn::Unknown) => return refused("never"),
         Err(why) => return refused(why.reason()),
     };
     // Only the exact process it went to can still hold it.
@@ -1278,4 +1411,23 @@ pub(super) fn notify_reply(control: &mut Control, _name: &str, arguments: Value)
         }
     };
     Ok(serde_json::to_value(flagged)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::send_now;
+    use vendetta_agents::agents::interactive::SendNow;
+
+    #[test]
+    fn send_now_of_a_message_that_still_waits_here_just_ends_the_turn() {
+        assert!(matches!(send_now(true, true, None), SendNow::No));
+        // Given before, and waiting again.
+        assert!(matches!(send_now(true, true, Some("a")), SendNow::No));
+        assert!(matches!(
+            send_now(true, false, Some("a")),
+            SendNow::Prompt("a")
+        ));
+        assert!(matches!(send_now(true, false, None), SendNow::Held));
+        assert!(matches!(send_now(false, false, None), SendNow::No));
+    }
 }

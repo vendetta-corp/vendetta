@@ -94,6 +94,11 @@ final class ProjectSummaryTests: XCTestCase {
             facts.unread = f["unread"].int ?? 0
             facts.starting = f["starting"].bool ?? false
             facts.failed = f["failed"].string
+            let deletion = f["deletion"]
+            if let state = deletion["state"].string {
+                facts.deletion = KitDeletionNote(
+                    state: state, text: deletion["text"].string ?? "", button: deletion["button"].string, instead: deletion["instead"].bool ?? false)
+            }
             facts.deleting = busy["deleting"].bool ?? false
             facts.stopping = busy["stopping"].bool ?? false
             facts.forceStopping = busy["force_stopping"].bool ?? false
@@ -119,6 +124,7 @@ final class ProjectSummaryTests: XCTestCase {
                 case "start": .start
                 case "failed": .failed(want["mark"]["label"].string ?? "")
                 case "busy": .busy(want["mark"]["label"].string ?? "")
+                case "deletes": .deletes(want["mark"]["label"].string ?? "")
                 default: nil
                 }
             XCTAssertEqual(look.mark, mark, name)
@@ -191,7 +197,7 @@ final class ProjectSummaryTests: XCTestCase {
         XCTAssertEqual(section.matching("vendetta").rows, [])
         // One the project's file declares is found by its id there too.
         var api = Topic(id: "a", title: "Invoice API", state: .idle, group: "g1")
-        api.declared = WireDeclared(folder: "~/billing", id: "backend", paused: false, idle_stopped: false, failed: nil)
+        api.declared = WireDeclared(folder: "~/billing", worker: nil, id: "backend", paused: false, idle_stopped: false, failed: nil)
         let declared = TreeSection(id: "g1", title: "billing", rows: [TreeRow(topic: api), TreeRow(topic: solo)])
         XCTAssertEqual(declared.matching("backend").rows.map(\.id), ["a"])
         XCTAssertEqual(declared.matching("invoice").rows.map(\.id), ["a"])

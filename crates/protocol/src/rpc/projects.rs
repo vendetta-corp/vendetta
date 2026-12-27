@@ -139,7 +139,8 @@ pub struct PlaceChoice {
     pub place: String,
     #[serde(default)]
     pub kind: PlaceKind,
-    /// A sandbox's worker by name; empty for this worker's own.
+    /// The worker a sandbox is on, or that makes a run, by name; empty for
+    /// this worker's own.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub on: String,
     /// `linux` or `macos`.
@@ -242,6 +243,9 @@ impl ListedProject {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Projects {
     pub projects: Vec<ListedProject>,
+    /// The kinds of run the `run` places among them are of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<vendetta_app_wire::RunKind>,
 }
 
 /// Every project, the Chats project among them, with where each can start.
@@ -266,66 +270,84 @@ pub struct ProjectSet {
 
 request!(ProjectSet = "project_set" => ProjectRecord);
 
-/// The longest a launch waits for the clone it asked for: the longest a
-/// worker's clone job may run (a new sandbox project's image, clone, and
+/// The longest a launch waits for the place it asked for: the longest a
+/// worker's job making one may run (a new sandbox project's image, clone, and
 /// container: 30 minutes), and a little more.
-pub const CLONE_WAIT: std::time::Duration = std::time::Duration::from_secs(1830);
+pub const PLACE_WAIT: std::time::Duration = std::time::Duration::from_secs(1830);
 
-/// `create_agent` with `arguments`, through `call`: a launch on a place with no
-/// checkout answers the job cloning one there (`job`, `clone`); once that job
-/// is done, the same launch is asked again and starts in the clone. A failed
-/// clone is the launch's error. Each step polls every `poll`, for at most
-/// [`CLONE_WAIT`].
-pub fn create_after_clone(
+/// `create_agent` with `arguments`, through `call`: a launch on a place not
+/// made yet answers the job making it, a clone of the project (`clone`) or a
+/// run; once that job is done, the same launch is asked again and starts
+/// there, a run's on the `place` answered. A failed job is the launch's error.
+/// Each step polls every `poll`, for at most [`PLACE_WAIT`], and tells `step`
+/// the job as listed.
+pub fn create_after_job(
     mut call: impl FnMut(&str, serde_json::Value) -> anyhow::Result<serde_json::Value>,
-    arguments: serde_json::Value,
+    mut arguments: serde_json::Value,
     poll: std::time::Duration,
+    mut step: impl FnMut(&serde_json::Value),
 ) -> anyhow::Result<serde_json::Value> {
     use anyhow::Context as _;
     let answer = call("create_agent", arguments.clone())?;
-    let Some(id) = answer["clone"]
-        .is_object()
-        .then(|| answer["job"]["id"].as_str())
-        .flatten()
-        .map(str::to_owned)
-    else {
+    let Some(id) = answer["job"]["id"].as_str().map(str::to_owned) else {
         return Ok(answer);
     };
-    // Where it clones, as the worker placed it: the project's default place
+    // Where it is made, as the worker placed it: the project's default place
     // when the launch named none.
     let place = answer["place"]
         .as_str()
         .or_else(|| arguments["place"].as_str())
         .unwrap_or(HOST)
         .to_owned();
+    let run = !answer["clone"].is_object();
     // This worker's job, else, for another worker's place (`WORKER` or
-    // `WORKER/SANDBOX`), that worker's.
-    let elsewhere = place.split('/').next().filter(|worker| *worker != HOST);
-    let deadline = std::time::Instant::now() + CLONE_WAIT;
+    // `WORKER/PLACE`), that worker's. A run is a worker itself: its maker is
+    // the one the launch named.
+    let maker = if run {
+        let asked = arguments["place"].as_str().unwrap_or_default();
+        asked.split_once('/').map(|(worker, _)| worker.to_owned())
+    } else {
+        let worker = place.split('/').next().filter(|worker| *worker != HOST);
+        worker.map(str::to_owned)
+    };
+    let (making, made) = if run {
+        ("Starting", "start")
+    } else {
+        ("Cloning it on", "clone")
+    };
+    let deadline = std::time::Instant::now() + PLACE_WAIT;
     loop {
         let job = match job_of(&mut call, &id, None)? {
             Some(job) => Some(job),
-            None => match elsewhere {
+            None => match maker.as_deref() {
                 Some(at) => job_of(&mut call, &id, Some(at))
-                    .with_context(|| format!("Following its clone on {place}"))?,
+                    .with_context(|| format!("Following the {made} of {place}"))?,
                 None => None,
             },
         };
+        if let Some(job) = &job {
+            step(job);
+        }
         match job.as_ref().and_then(|job| job["state"].as_str()) {
-            Some("done") => return call("create_agent", arguments),
+            Some("done") => {
+                if run {
+                    arguments["place"] = serde_json::json!(place);
+                }
+                return call("create_agent", arguments);
+            }
             Some("failed") => anyhow::bail!(
-                "Cloning it on {place} failed: {}",
+                "{making} {place} failed: {}",
                 job.as_ref()
                     .and_then(|job| job["error"].as_str())
                     .unwrap_or("no reason given")
             ),
             Some(_) => {}
-            None => anyhow::bail!("Cloning it on {place}: its job {id} is gone"),
+            None => anyhow::bail!("{making} {place}: its job {id} is gone"),
         }
         anyhow::ensure!(
             std::time::Instant::now() < deadline,
-            "Cloning it on {place} took longer than {} s",
-            CLONE_WAIT.as_secs()
+            "{making} {place} took longer than {} s",
+            PLACE_WAIT.as_secs()
         );
         std::thread::sleep(poll);
     }
@@ -375,7 +397,7 @@ mod tests {
         );
     }
 
-    /// `create_after_clone` against a worker whose clone job, on `place`,
+    /// `create_after_job` against a worker whose clone job, on `place`,
     /// reads `states` in turn, then is gone; the launch names `asked`, and
     /// another worker's jobs are refused when `refused`. The calls it made,
     /// in order.
@@ -388,7 +410,7 @@ mod tests {
         let mut calls = Vec::new();
         let mut states = states.iter();
         let mut cloned = false;
-        let result = create_after_clone(
+        let result = create_after_job(
             |method, args| {
                 calls.push(format!("{method} {}", args["at"].as_str().unwrap_or("")));
                 Ok(match method {
@@ -413,6 +435,7 @@ mod tests {
             },
             json!({"project_id": "git:x", "place": asked}),
             std::time::Duration::ZERO,
+            |_| {},
         );
         (result, calls)
     }
@@ -439,5 +462,34 @@ mod tests {
         // Another worker's refusal is said, never taken for a job gone.
         let refused = launched(&["done"], "mac", Some("mac"), true).0.unwrap_err();
         assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    }
+
+    /// A run is asked for by its kind once: the launch after names the run
+    /// made, and its job is its maker's.
+    #[test]
+    fn a_launch_that_makes_a_run_starts_on_that_run() {
+        for (asked, maker) in [("svc", None), ("mac/svc", Some("mac"))] {
+            let (mut created, mut steps) = (Vec::new(), Vec::new());
+            let started = create_after_job(
+                |method, args| {
+                    if method == "create_agent" {
+                        created.push(args["place"].as_str().unwrap().to_owned());
+                        return Ok(match created.len() {
+                            1 => json!({"job": {"id": "j1"}, "place": "svc-shop"}),
+                            _ => json!({"target": "$1:@2.%3"}),
+                        });
+                    }
+                    let jobs = json!([{"id": "j1", "state": "done", "step": "linked"}]);
+                    let here = args["at"].as_str() == maker;
+                    Ok(json!({"jobs": if here { jobs } else { json!([]) }}))
+                },
+                json!({"project_id": "git:x", "place": asked}),
+                std::time::Duration::ZERO,
+                |job| steps.push(job["step"].as_str().unwrap().to_owned()),
+            );
+            assert_eq!(started.unwrap()["target"], "$1:@2.%3");
+            assert_eq!(created, [asked, "svc-shop"]);
+            assert_eq!(steps, ["linked"]);
+        }
     }
 }

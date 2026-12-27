@@ -97,23 +97,26 @@ def at_end(command):
 
 
 def _marked(name, token):
-    """The command name of each process marked so, by PID, less the shared ones."""
+    """The command name of each process marked so, by PID, less the shared ones, and whether another may be:
+    one in the middle of an exec shows no mark."""
     if not procs.PROCFS:
         word = f'{name}={token}'
         return {pid: comm for pid, words in procs.listed(environ=True)
-                if word in words[1:] and (comm := procs.comm(words)) not in SHARED}
+                if word in words[1:] and (comm := procs.comm(words)) not in SHARED}, False
     marker = f'{name}={token}'.encode()
     me = os.getpid()
     uid = os.getuid()
-    found = {}
+    found, unsure = {}, False
     for entry in os.scandir('/proc'):
         if not entry.name.isdigit() or int(entry.name) == me:
             continue
         try:
             if entry.stat().st_uid != uid:
                 continue
-            with open(f'/proc/{entry.name}/environ', 'rb') as file:
-                environ = file.read()
+            environ = procs.environ(entry.name)
+            if environ is None:
+                unsure = True
+                continue
             if marker not in environ.split(b'\0'):
                 continue
             comm = Path(f'/proc/{entry.name}/comm').read_text(errors='replace').strip()
@@ -123,7 +126,7 @@ def _marked(name, token):
         # Podman's pasta runs as `passt.avx2`, called `pasta`; a passt called so is a test VM's own.
         if not {comm, called} & SHARED:
             found[int(entry.name)] = comm
-    return found
+    return found, unsure
 
 
 def kill_marked(name, token, grace=GRACE):
@@ -134,7 +137,7 @@ def kill_marked(name, token, grace=GRACE):
     something without the mark keeps starting, and leaves them."""
     signalled, asked, killed, began = {}, {}, {}, None
     while True:
-        found = _marked(name, token)
+        found, unsure = _marked(name, token)
         # Each has its own time: `ps` can take seconds on a loaded Mac, and miss one at first.
         now = time.monotonic()
         if began is None:
@@ -142,7 +145,7 @@ def kill_marked(name, token, grace=GRACE):
             began, ending = now, procs.ending()
         # One that is ending shows no mark, and still has its ports.
         left = {pid: comm for pid, comm in signalled.items() if pid not in found and procs.alive(pid)} | found
-        if not left and not (now - began <= grace and any(map(procs.alive, ending))):
+        if not left and not (now - began <= grace and (unsure or any(map(procs.alive, ending)))):
             break
         if now - began > 20 * grace:
             print(f'gave up on processes that do not end or keep coming: {", ".join(sorted(set(left.values())))}', file=sys.stderr)
@@ -178,10 +181,14 @@ def _tmux_socket(argv):
     return None
 
 
-def _ssh_master_socket(title):
-    """The control socket an SSH master's title (`ssh: PATH [mux]`) names, or None."""
+def _ssh_master_socket(words):
+    """The control socket an SSH master's title (`ssh: PATH [mux]`) names, or, for one started
+    on its own (`ssh -N -o ControlMaster=auto …`), its ControlPath, `%C` in it; else None."""
+    title = ' '.join(words).rstrip()
     if title.startswith('ssh: ') and title.endswith(' [mux]'):
         return title[len('ssh: '):-len(' [mux]')]
+    if '-N' in words and 'ControlMaster=auto' in words:
+        return next((word.split('=', 1)[1] for word in words if word.startswith('ControlPath=')), None)
     return None
 
 
@@ -207,7 +214,7 @@ def _sockets():
             continue
         if comm == 'ssh':
             # The title is one string, padded with NULs over what was the environment.
-            socket = _ssh_master_socket(argv[0])
+            socket = _ssh_master_socket([word for word in argv if word])
         else:
             socket = _tmux_socket(argv[:-1])
         if socket and socket.startswith('/'):
@@ -218,7 +225,7 @@ def _ps_sockets():
     """`_sockets` from ps: a tmux server is any tmux of ours naming a socket (its client
     there too, as orphaned as it); an SSH master's title is its arguments."""
     for pid, words in procs.listed():
-        socket, comm = _ssh_master_socket(' '.join(words)), 'ssh'
+        socket, comm = _ssh_master_socket(words), 'ssh'
         if socket is None and procs.comm(words) == 'tmux':
             socket, comm = _tmux_socket(words), 'tmux: server'
         if socket and socket.startswith('/'):
@@ -250,7 +257,10 @@ def end_ssh_masters(folder, grace=5.0):
     `ssh -O exit` on each socket, then a signal to any still running after `grace` seconds.
     Returns (ended, stopped): the masters found, and those that needed the signal."""
     found = ssh_masters(folder)
-    for _, socket in found:
+    sockets = {path for _, socket in found
+               for path in (Path(socket).parent.glob('*') if socket.endswith('/%C') else [Path(socket)])
+               if path.is_socket()}
+    for socket in sockets:
         subprocess.run(['ssh', '-F', '/dev/null', '-o', f'ControlPath={socket}', '-O', 'exit', 'fixture'],
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
     deadline = time.monotonic() + grace

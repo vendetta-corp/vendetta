@@ -3,21 +3,70 @@
     "key": "kr1",
     "name": "Read",
     "status": "ok",
-    "input": "{\n  \"file_path\": \"src/a.rs\",\n  \"offset\": 1,\n  \"limit\": 40\n}",
+    "input": [
+      {
+        "label": "file_path",
+        "text": "src/a.rs",
+        "style": "code",
+        "short": true,
+        "depth": 0
+      },
+      {
+        "label": "limit",
+        "text": "40",
+        "style": "prose",
+        "short": true,
+        "depth": 0
+      },
+      {
+        "label": "offset",
+        "text": "1",
+        "style": "prose",
+        "short": true,
+        "depth": 0
+      }
+    ],
     "output": "1\tfn main() {\n2\t    let n = 1;\n3\t    println!(\"{n}\");\n4\t}"
   },
   "ka1": {
     "key": "ka1",
     "name": "Edit",
     "status": "ok",
-    "input": "{\n  \"file_path\": \"src/a.rs\",\n  \"old_string\": \"let n = 1;\",\n  \"new_string\": \"let n = 2;\"\n}",
+    "input": [
+      {
+        "label": "file_path",
+        "text": "src/a.rs",
+        "style": "code",
+        "short": true,
+        "depth": 0
+      },
+      {
+        "label": "old_string",
+        "text": "let n = 1;",
+        "style": "code",
+        "depth": 0
+      },
+      {
+        "label": "new_string",
+        "text": "let n = 2;",
+        "style": "code",
+        "depth": 0
+      }
+    ],
     "output": "Updated src/a.rs"
   },
   "kb2": {
     "key": "kb2",
     "name": "Bash",
     "status": "ok",
-    "input": "cargo test -p vendetta-kit",
+    "input": [
+      {
+        "label": "command",
+        "text": "cargo test -p vendetta-kit",
+        "style": "code",
+        "depth": 0
+      }
+    ],
     "output": "running 24 tests\ntest live_edits::parts_keep_order ... ok\ntest result: ok. 24 passed; 0 failed; 0 ignored",
     "output_truncated": true
   },
@@ -25,22 +74,85 @@
     "key": "krun1",
     "name": "Bash",
     "status": "running",
-    "input": "cargo test --workspace --no-fail-fast"
+    "input": [
+      {
+        "label": "command",
+        "text": "cargo test --workspace --no-fail-fast",
+        "style": "code",
+        "depth": 0
+      }
+    ]
   },
   "kfail1": {
     "key": "kfail1",
     "name": "Bash",
     "status": "failed",
-    "input": "cargo clippy --all-targets -- -D warnings",
+    "input": [
+      {
+        "label": "command",
+        "text": "cargo clippy --all-targets -- -D warnings",
+        "style": "code",
+        "depth": 0
+      }
+    ],
     "output": "error[E0308]: mismatched types\n  --> src/a.rs:2:13\n   |\n2  |     let n: &str = 2;\n   |                   ^ expected `&str`, found integer"
   },
   "ktrunc1": {
     "key": "ktrunc1",
     "name": "Grep",
     "status": "ok",
-    "input": "{\n  \"pattern\": \"tool_detail\",\n  \"path\": \"crates/\",\n  \"glob\": \"*.rs\"\n}",
+    "input": [
+      {
+        "label": "glob",
+        "text": "*.rs",
+        "style": "code",
+        "short": true,
+        "depth": 0
+      },
+      {
+        "label": "path",
+        "text": "crates/",
+        "style": "code",
+        "short": true,
+        "depth": 0
+      },
+      {
+        "label": "pattern",
+        "text": "tool_detail",
+        "style": "code",
+        "short": true,
+        "depth": 0
+      }
+    ],
     "input_truncated": true,
     "output": "crates/app-wire/src/lib.rs:412: pub struct ToolDetail\ncrates/kit/src/live_edits.rs:97: pub fn parts(",
     "output_truncated": true
+  },
+  "kagent1": {
+    "key": "kagent1",
+    "name": "Agent",
+    "status": "ok",
+    "input": [
+      {
+        "label": "description",
+        "text": "Fix the retry test",
+        "style": "prose",
+        "short": true,
+        "depth": 0
+      },
+      {
+        "label": "effort",
+        "text": "medium",
+        "style": "prose",
+        "short": true,
+        "depth": 0
+      },
+      {
+        "label": "prompt",
+        "text": "You are fixing a test (\"retry overlap\").\n\nSetup:\n\n- read the test\n- run it",
+        "style": "prose",
+        "depth": 0
+      }
+    ]
   }
 }

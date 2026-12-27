@@ -53,6 +53,12 @@ pub fn update<T>(change: impl FnMut(&mut Mutes) -> Result<T>) -> Result<T> {
     crate::agents::shared::update(&MUTES, crate::agents::shared::MUTES, change)
 }
 
+/// [`update`] for one made again later when it is not taken now: it never waits.
+pub fn update_now<T>(change: impl FnMut(&mut Mutes) -> Result<T>) -> Result<T> {
+    let none = std::time::Duration::ZERO;
+    crate::agents::shared::update_within(&MUTES, crate::agents::shared::MUTES, none, change)
+}
+
 /// The saved mutes, as the coordinator's copy arrives.
 pub fn store() -> &'static Store<Mutes> {
     &MUTES

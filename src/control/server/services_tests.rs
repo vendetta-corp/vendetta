@@ -52,7 +52,7 @@ fn echo_plugin() {
                     {"name": "plugins_only", "callers": ["plugin"]},
                     {"name": "worker_only"},
                     {"name": "audio", "callers": ["any"], "max_args": 23 * 1024 * 1024, "deadline_ms": 60000},
-                    {"name": "silent", "callers": ["any"], "deadline_ms": 400},
+                    {"name": "silent", "callers": ["any"], "deadline_ms": 2000},
                     {"name": "raise", "callers": ["any"]},
                     {"name": "schedules", "callers": ["any"]},
                 ]},
@@ -228,7 +228,7 @@ fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
         .collect();
     assert_eq!(methods["worker_only"]["callers"], json!([]));
     assert_eq!(methods["echo"]["callers"], json!(["plugin", "any"]));
-    assert_eq!(methods["silent"]["deadline_ms"], 400);
+    assert_eq!(methods["silent"]["deadline_ms"], 2000);
 
     let call = |client: &Client, method: &str, args: Value| {
         client.call_timeout(
@@ -283,7 +283,7 @@ fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
     let started = Instant::now();
     let late = call(&owner, "silent", json!({})).unwrap_err();
     assert!(late.to_string().contains("service_timeout"), "{late}");
-    assert!(started.elapsed() >= Duration::from_millis(390), "{late}");
+    assert!(started.elapsed() >= Duration::from_millis(1990), "{late}");
     heard_until(&heard, "silent taken");
     let cancelled = heard_until(&heard, "cancelled");
     assert!(cancelled.contains("service_call_unknown"), "{cancelled}");
@@ -296,7 +296,7 @@ fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
         )
         .unwrap_err();
     assert!(shorter.to_string().contains("service_timeout"), "{shorter}");
-    assert!(started.elapsed() < Duration::from_millis(390));
+    assert!(started.elapsed() < Duration::from_millis(1990));
     heard_until(&heard, "cancelled");
 
     // A caller that goes cancels its call.
@@ -312,7 +312,10 @@ fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
     };
     heard_until(&heard, "silent taken");
     leaving.close();
+    let closed = Instant::now();
     heard_until(&heard, "cancelled");
+    // Well before the method's own deadline, which would cancel it too.
+    assert!(closed.elapsed() < Duration::from_secs(1));
     assert!(pending.join().unwrap().is_err());
 
     // raise_event reaches subscribers, only from the plugin that declared it.
@@ -415,5 +418,45 @@ fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
     while !own(&owner).is_empty() {
         assert!(Instant::now() < deadline, "services outlived their plugin");
         thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Every method a chat plugin serves for the owner alone: another plugin is refused it, one that
+/// speaks for the owner is taken for them.
+#[test]
+fn a_services_owner_methods_take_only_a_plugin_that_speaks_for_the_owner() {
+    use vendetta_protocol::services::OF_THE_OWNER;
+    let directory = tempfile::tempdir().unwrap();
+    let supervision = vendetta_plugins::Supervision::default();
+    let server = Server::bind(
+        directory.path().join("control/test.sock"),
+        directory.path().join("no-tmux"),
+        supervision.clone(),
+    )
+    .unwrap();
+    let pid = std::process::id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let caller = |approves_secrets| {
+        let manifest = vendetta_plugins::Manifest {
+            approves_secrets,
+            ..Default::default()
+        };
+        supervision.trust("caller", manifest, pid, start.clone());
+        Client::connect(server.path(), "caller").unwrap()
+    };
+    let service = caller(false);
+    let methods: Vec<_> = OF_THE_OWNER
+        .iter()
+        .map(|name| json!({"name": name, "callers": ["owner"], "deadline_ms": 50}))
+        .collect();
+    let declared = json!({"services": [{"name": "app", "methods": methods}]});
+    service.call("set_services", declared).unwrap();
+    for (speaks, said) in [(false, "owner_only"), (true, "service_timeout")] {
+        let plugin = caller(speaks);
+        for method in OF_THE_OWNER {
+            let call = json!({"service": "app", "method": method, "args": {}});
+            let refused = plugin.call("service_call", call).unwrap_err().to_string();
+            assert!(refused.contains(said), "{method}: {refused}");
+        }
     }
 }

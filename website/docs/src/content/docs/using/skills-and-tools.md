@@ -1,7 +1,7 @@
 ---
 title: "Skills and MCP servers"
 description: "You install a skill or an MCP server with Vendetta once, and every agent of yours has it: Claude, omp, Codex, OpenCode and Antigravity, on every host joined to your coordinator, whether Vendetta…"
-lastUpdated: 2026-12-21
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -117,7 +117,7 @@ vendetta mcp add NAME URL --header X-Api-Key=local://MCP/NAME/key
 vendetta mcp add NAME URL --oauth --client-id ID [--client-secret local://MCP/NAME/secret]
 vendetta mcp add NAME URL --caller                 # send it the calling agent's token (X-Vendetta-Caller)
 vendetta mcp login NAME                            # sign in, when the server asks for it
-vendetta mcp list [--json]
+vendetta mcp list [--json]                         # URL, state, who gets it
 vendetta mcp remove NAME
 ```
 
@@ -128,14 +128,30 @@ vendetta mcp remove NAME
   (pending with `vendetta secret confirm`, already confirmed, or not a secret) and, when any
   reference is pending at a terminal, asks you to confirm it (`vendetta secret confirm`); until you do, the server is
   listed as waiting for you and nothing is sent to it.
+- `mcp list` says how each server was when an agent's session last used it:
+
+  | State | What to do |
+  |---|---|
+  | `ok` | Nothing. |
+  | `needs sign-in` | `vendetta mcp login NAME`. |
+  | `token refused` | Sign in again, or check the secret its header names or the key in its URL. |
+  | `waits for you` | `vendetta secret confirm`. |
+  | `couldn't start` | The tools plugin's log says why. |
+  | `state unknown` | No agent has used it since the tools plugin started, or that plugin isn't running. |
+
+  A failed server is tried again every half minute while an agent's session is open. The URL shows `…` for
+  the query's values and for long path segments shaped like a key. A short key in the path, or one in the host
+  name, is shown: give a key as a header's secret reference where the server takes one.
 - The coordinator is the one gateway. Every agent sees one MCP server, `vendetta`, listing the
   tools of your servers under their own names (a clash is prefixed `SERVER__TOOL`) and
   calling each on its server. A worker relays its agents' sessions to the gateway, so a
   server's URL, headers and token stay on the coordinator.
 - `mcp login` opens the server's own sign-in page in your browser and keeps the token in the
   vault named by `[plugins.tools] tokens` (default `local://MCP`, which the coordinator keeps;
-  only `local://` can hold it for now). It is renewed when due; if it cannot be, `mcp list`
-  says `vendetta mcp login NAME` is needed. A server that takes no client registration needs
+  only `local://` can hold it for now). It is renewed when due. If the server
+  refuses that, or there is nothing to renew it with, `mcp list` says `vendetta mcp login NAME` is needed; if the
+  vault or the sign-in server doesn't answer, or the sign-in server has trouble of its own (a 5xx, too many
+  requests), it says `couldn't start`, and the renewal is tried again within ten minutes. A server that takes no client registration needs
   `--oauth --client-id ID` at `mcp add`, with `--client-secret REFERENCE` if the client has a secret
   (a reference, confirmed like a header's). The sign-in record stores `reach`, the ceiling class of
   address its endpoints may resolve to. It refuses a sign-in endpoint it discovered that is

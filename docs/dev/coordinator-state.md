@@ -1,11 +1,10 @@
 # Coordinator: projects, schedules, teams, mutes, and shared settings
 
-What the coordinator holds for every worker and how a joined worker keeps its copy. Read
-`coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agents.md`.
+Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agents.md`.
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked.
+The owner's rules: change only when asked.
 
 - Projects: the coordinator holds records, trust, and bindings; a worker's `projects.json`
   caches them, and what it finds while the coordinator is down merges on relink. Only a first
@@ -19,7 +18,7 @@ These rules are the owner's: change them only when asked.
   worker's, changes refused while it is down, reads from the worker's copy. A worker's own
   housekeeping (renames, ended processes) touches only its own keys.
 - The teams copy also holds the global Manager updates setting (`Teams.team_updates`, not a key: a link's first merge ORs it) and each team's override (`Team.team_updates`).
-- `shared_set` is refused when it drops a team managed on another worker or that team's members there.
+- `shared_set` is refused when it drops a team managed on another worker of the owner's or that team's members there; a contained worker's, when it changes more than its own agents' (`hosts.md`).
 - A joined worker's team and mute changes are made on the copy last heard, held in memory with its
   version (never the file, which a failed write leaves behind).
 - Places: `projects::places` is the one reading of a place across workers (`WORKER[/SANDBOX]`;

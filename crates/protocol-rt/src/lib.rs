@@ -9,8 +9,13 @@ pub mod deadline;
 pub mod deletion;
 pub mod dirs;
 pub mod idle;
+mod kept;
+mod kept_log;
+#[cfg(target_os = "macos")]
+pub mod keychain;
 mod lasting;
 mod open_files;
+pub mod page_state;
 pub mod poller;
 pub mod process;
 pub mod programs;
@@ -25,8 +30,12 @@ mod watchdog;
 pub use chats::{
     chats_directory, data_directory, in_chats, is_master_directory, master_directory, project,
 };
-pub use client::{Answered, Client, Uncertain, WORKER_STOPPED, nobody_listens, uncertain, worker};
+pub use client::{
+    Answered, Client, Uncertain, WORKER_STOPPED, nobody_listens, unanswered, uncertain, worker,
+};
 pub use dirs::config_path;
+pub use kept::{COORDINATOR_PLUGIN_ENV, Kept, on_coordinator};
+pub use kept_log::keep_log;
 pub use open_files::raise_open_files;
 pub use retried::{RETRIED, ask_once, valid_request_id, with_request_id};
 pub use said::{agent_told_by, person_reads, print_error, table};
@@ -37,7 +46,8 @@ pub use state::{
     state_directory, state_directory_of, write_atomic, write_private, write_state,
 };
 pub use supervised::{
-    HANDOVER_ACK_ENV, control_socket, handover_ack, idle, reset_termination, run_main, supervise,
+    HANDOVER_ACK_ENV, LAST_ERROR_ENV, control_socket, error_line, handover_ack, idle,
+    last_error_file, leave_error, reset_termination, run_main, supervise, take_last_error,
     terminating, terminating_flag, terminating_standby, watch_termination,
 };
 pub use terminal_tmux::{TERMINAL_TMUX, TerminalTmux, default_tmux_socket};

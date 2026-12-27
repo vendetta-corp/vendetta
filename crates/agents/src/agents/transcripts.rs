@@ -7,7 +7,9 @@ use crate::agents::harness_link;
 use anyhow::Result;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use vendetta_harness::wire::{self, Cursor, HistoryRead, MessagesRead, ProgressRead, SessionRef};
+use vendetta_harness::wire::{
+    self, Cursor, HistoryRead, MessagesRead, ProgressRead, SessionRef, TurnOverRead,
+};
 use vendetta_protocol::{FinalReference, ProgressContent};
 
 pub use vendetta_harness::wire::{HistoryContent, Message, ToolCall};
@@ -39,6 +41,8 @@ pub struct ProgressResult {
     /// The sub-agents its harness lists from its own records.
     pub subagents: Vec<vendetta_harness::native::Subagent>,
     pub edits: Vec<vendetta_protocol::relayed::LiveEdit>,
+    /// Which records the text's responses are from, asked for with the edits.
+    pub pieces: Vec<vendetta_protocol::Piece>,
     pub supported: bool,
     pub turn_id: Option<String>,
     pub schedule_run: Option<String>,
@@ -81,6 +85,9 @@ pub struct HistoryEntry {
     /// A final reply's record.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) record: Option<String>,
+    /// What the message log calls the row of a prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) source: Option<String>,
     /// A prompt given while the agent was not done with what it was given before.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) joined: bool,
@@ -102,6 +109,7 @@ impl HistoryEntry {
             interrupted: self.interrupted,
             error: self.error,
             record: self.record,
+            source: self.source,
             joined: self.joined,
         }
     }
@@ -125,6 +133,7 @@ impl From<wire::HistoryEntry> for HistoryEntry {
             interrupted: entry.interrupted,
             error: entry.error,
             record: entry.record,
+            source: entry.source,
             joined: entry.joined,
         }
     }
@@ -161,10 +170,12 @@ pub fn history(
             hidden: false,
         },
         None,
+        None,
     )
 }
 
-/// [`history`] with the chosen content, of an agent whose process started at `started_ms`.
+/// [`history`] with the chosen content, of an agent whose process started at `started_ms`,
+/// up to `before_ms`.
 pub fn history_of(
     provider: &str,
     session_id: &str,
@@ -172,6 +183,7 @@ pub fn history_of(
     limit: usize,
     content: HistoryContent,
     started_ms: Option<i64>,
+    before_ms: Option<i64>,
 ) -> Result<Option<Vec<HistoryEntry>>> {
     if !keeps_transcripts(provider) {
         return Ok(None);
@@ -181,8 +193,33 @@ pub fn history_of(
         limit,
         content,
         started_ms,
+        before_ms,
     })?;
     Ok(entries.map(|entries| entries.into_iter().map(HistoryEntry::from).collect()))
+}
+
+/// When an exact transcript was last written, if its newest turn is over by it:
+/// a call still running, a question, an approval, and what the agent was given
+/// to go on with since all keep it open, and so does background work whose end
+/// it does not show before: `work`, and what it shows the process started at
+/// `started_ms` has started. `None` when that is not certain.
+pub fn turn_over(
+    provider: &str,
+    session_id: &str,
+    hint: Option<&Path>,
+    work: Vec<String>,
+    started_ms: Option<i64>,
+) -> Result<Option<i64>> {
+    if !keeps_transcripts(provider) {
+        return Ok(None);
+    }
+    harness_link::link(provider)?
+        .get()
+        .turn_over(&TurnOverRead {
+            session: session(session_id, hint),
+            work,
+            started_ms,
+        })
 }
 
 /// A conversation's newest prompts, replies, and in-between text, as of its
@@ -337,6 +374,7 @@ pub fn read_progress(
             tools: Vec::new(),
             subagents: Vec::new(),
             edits: Vec::new(),
+            pieces: Vec::new(),
             supported: false,
             turn_id: None,
             schedule_run: None,
@@ -363,6 +401,7 @@ pub fn read_progress(
         tools: progress.tools,
         subagents: progress.subagents,
         edits: progress.edits,
+        pieces: progress.pieces,
         supported: true,
         turn_id: progress.turn_id,
         schedule_run: progress.schedule_run,

@@ -25,9 +25,9 @@ while :; do
   above=$(dirname "$above")
 done
 # --gate: the gate's run, less the tests .config/nextest.toml's `gate` profile leaves to nightly
-# (those of 2 s or more, scripts/build-speed/gate_slow_tests.py); then its budget: a test it ran
-# for 2 s or more that twice takes 3 s or more of its own time, load left out, fails it with exit
-# code 3 (tests/fixtures/gate_budget.py).
+# (those of 2 s or more, scripts/build-speed/gate_slow_tests.py); then it names those that took too
+# long, as any run of run.py's does. With VENDETTA_LIMITS=fail (nightly) one not marked slow that twice takes 3 s or more of its own
+# time, load left out, fails the run with exit code 3 (tests/fixtures/gate_budget.py).
 # Without, the `whole` profile, whose JUnit report Deploy's trend reads (tests/fixtures/trend.py).
 budget=$(dirname "$0")/fixtures/gate_budget.py
 gate= profile=${NEXTEST_PROFILE:-whole}
@@ -51,15 +51,14 @@ if cargo nextest --version >/dev/null 2>&1; then
   filter=()
   if [ -n "$failed" ] && names=$(python3 "$budget" --failed "$profile"); then
     filter=(-E "$names")
-    # The gate's under the profile of its budget's reruns, which has a report, for their times.
-    NEXTEST_PROFILE=default
-    [ -z "$gate" ] || NEXTEST_PROFILE=budget profile=budget
+    # Under the profile of the budget's reruns, which has a report, for their times.
+    NEXTEST_PROFILE=budget profile=budget
   fi
   # A run that ends before its report (a build error), or is stopped with part of its tests, leaves none:
   # neither an earlier run's nor its own is the list of what failed.
   stopped=
   trap 'stopped=1' TERM INT HUP
-  [ "$NEXTEST_PROFILE" = default ] || python3 "$budget" --forget "$profile"
+  python3 "$budget" --forget "$profile"
   since=$(date +%s)
   code=0
   cargo nextest run $scope --locked --no-fail-fast ${filter[@]+"${filter[@]}"} "$@" || code=$?
@@ -67,7 +66,7 @@ if cargo nextest --version >/dev/null 2>&1; then
     python3 "$budget" --forget "$profile"
     exit 143
   fi
-  if [ -n "$gate" ]; then
+  if [ -n "$gate" ] || [ -n "${VENDETTA_LIMITS:-}" ]; then
     python3 "$budget" --profile "$profile" --since "$since" --code "$code" "$@" || code=$?
   fi
   exit $code

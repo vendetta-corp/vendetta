@@ -96,6 +96,7 @@ function ViewedPage({ page, topic, chat, preview, onDrafted }: { page: OpenedPag
         <div className="page-view__titles">
           <h1>{title}</h1>
           {preview && <p className="page-view__note">Preview: what you do here is not sent or saved</p>}
+          {page.note && <p className="page-view__note">{page.note}</p>}
         </div>
         <div className="page-view__actions">
           {pin.canPin && (

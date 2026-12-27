@@ -56,6 +56,9 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<ReadAgentFile>(),
         typed::<StageAgentFile>(),
         typed::<ReadAgentPage>(),
+        typed::<ReadPage>(),
+        typed::<ReadPageState>(),
+        typed::<SavePageState>(),
         typed::<CredentialApprove>(),
         typed::<CredentialForget>(),
         typed::<CredentialList>(),
@@ -71,7 +74,8 @@ pub(crate) fn schemas() -> Vec<Typed> {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Jobs {
-    /// Another worker of the fleet, by name: its jobs, the owner's only.
+    /// Another worker of the fleet, by name: its jobs, of which an agent
+    /// reads those a launch starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
 }
@@ -247,6 +251,10 @@ pub struct SandboxProjects {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose they are: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 request!(SandboxProjects = "sandbox_projects" => SandboxProjectList);
@@ -307,6 +315,10 @@ pub struct SandboxProjectCreate {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it becomes: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub from: ProjectSource,
     /// The person's confirmation that an existing folder that is no git
     /// repository gets `git init` and one commit.
@@ -361,6 +373,10 @@ pub struct SandboxProjectFinish {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it is: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub name: String,
 }
 
@@ -375,6 +391,10 @@ pub struct SandboxProjectRemovePlan {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it is: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub name: String,
     /// A folder the person brought goes too.
     #[serde(default, skip_serializing_if = "super::off")]
@@ -407,6 +427,10 @@ pub struct SandboxProjectRemove {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it is: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// The plan `sandbox_project_remove_plan` gave.
     pub plan: String,
 }
@@ -424,6 +448,10 @@ macro_rules! sandbox_actions {
             /// Another person's, for the admin.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub person: Option<String>,
+            /// Another worker of the fleet, by name, whose it is: the owner's
+            /// only, through the coordinator.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub at: Option<String>,
             pub name: String,
             /// `sandbox_update`'s ref to update its clone to.
             #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
@@ -460,6 +488,10 @@ pub struct SandboxRecreate {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// Another worker of the fleet, by name, whose it is: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub name: String,
     /// Stops a running sandbox first, which ends its agents; refused
     /// (`sandbox_busy`) while it runs without it.
@@ -473,7 +505,12 @@ request!(SandboxRecreate = "sandbox_recreate" => JobStarted);
 /// (`sandboxes_update`), or gives the one already running.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxesUpdateAll {}
+pub struct SandboxesUpdateAll {
+    /// Another worker of the fleet, by name, whose they are: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
 
 request!(SandboxesUpdateAll = "sandboxes_update_all" => JobStarted);
 
@@ -1074,6 +1111,86 @@ pub struct ReadAgentPage {
 
 request!(ReadAgentPage = "read_agent_page" => AgentPage);
 
+/// A page of a worker's pages folder by its file name without `.html`;
+/// `SANDBOX--PAGE` is the page of that project sandbox, whether or not it was
+/// copied to the worker's folder. The owner and supervised plugins only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadPage {
+    pub page: String,
+    /// The worker that has it, by name; this one by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+request!(ReadPage = "read_page" => PageFile);
+
+/// The JSON a page saved (`vendetta.state`), from `<page>.state.json` beside
+/// it: named and answered where [`ReadPage`] is. The owner and supervised
+/// plugins only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadPageState {
+    pub page: String,
+    /// The worker that has it, by name; this one by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// An earlier answer's: `unchanged` while the state still is that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+}
+
+request!(ReadPageState = "page_state" => PageState);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct PageState {
+    pub page: String,
+    /// The saved value, `null` before the first save or when `unchanged`.
+    pub state: serde_json::Value,
+    pub etag: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unchanged: bool,
+    /// The project sandbox that has the page; none for the worker's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
+}
+
+/// Replaces the JSON a page saved, at most 256 KiB, where [`ReadPageState`]
+/// reads it. Refused while the page's worker or sandbox cannot be reached.
+/// The owner and supervised plugins only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SavePageState {
+    pub page: String,
+    pub state: serde_json::Value,
+    /// The worker that has it, by name; this one by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+request!(SavePageState = "save_page_state" => SavedPageState);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct SavedPageState {
+    pub page: String,
+    /// The project sandbox that has the page; none for the worker's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct PageFile {
+    pub page: String,
+    /// Its HTML, base64.
+    pub data: String,
+    /// What was kept here earlier: its sandbox could not be asked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub copy: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct AgentPage {
@@ -1088,6 +1205,10 @@ pub struct AgentPage {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxStats {
+    /// Another worker of the fleet, by name, whose they are: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// Each one's writable layer too, which the runtime is slow to size.
     #[serde(default, skip_serializing_if = "super::off")]
     pub disk: bool,

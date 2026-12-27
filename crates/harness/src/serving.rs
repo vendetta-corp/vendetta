@@ -7,7 +7,9 @@
 //! command and what that starts directly (`python3 -m http.server`, `npm run
 //! dev` → sh → node, `cargo run` → its binary). A listener deeper down, under
 //! another program (a test run's worker, a build's helper), and a Unix or UDP
-//! socket (an ssh control master, an agent) leave it work. [`Judge`] decides
+//! socket (an ssh control master, an agent) leave it work. A harness that runs
+//! commands with no shell of their own names the commands instead, which stand
+//! one level below the shell there would be ([`commands_listeners`]). [`Judge`] decides
 //! only once a reading held [`SETTLE`], so a job whose listeners come and go
 //! does not flap. Read bounded, from `/proc` on Linux and `libproc` on macOS;
 //! elsewhere nothing serves, so every shell counts as work.
@@ -28,7 +30,13 @@ pub const SETTLE: Duration = Duration::from_secs(5);
 /// The listening TCP sockets, by inode (macOS: the kernel's socket handle), held by the shell `pid` or a process
 /// at most [`MAX_DEPTH`] levels below it.
 pub fn listeners(pid: u32) -> HashSet<u64> {
-    imp::listeners(pid)
+    imp::listeners(&tree(&[pid], MAX_DEPTH, children))
+}
+
+/// [`listeners`] of a background shell its harness runs itself, from the
+/// `commands` it runs: the shell's own children, had it a process.
+pub fn commands_listeners(commands: &[u32]) -> HashSet<u64> {
+    imp::listeners(&tree(commands, MAX_DEPTH - 1, children))
 }
 
 /// The TCP ports each of `pids` itself listens on.
@@ -54,6 +62,14 @@ pub struct Judge {
 }
 
 impl Judge {
+    /// One of a shell judged a server before, as by an earlier worker.
+    pub fn server() -> Self {
+        Self {
+            serving: true,
+            ..Self::default()
+        }
+    }
+
     /// Takes a reading; whether the shell serves.
     pub fn read(&mut self, listeners: &HashSet<u64>, now: Instant) -> bool {
         self.held.retain(|inode, _| listeners.contains(inode));
@@ -119,13 +135,13 @@ fn listening_ports(tcp: &[&str]) -> HashMap<u64, u16> {
     ports
 }
 
-/// `pid` and its descendants at most [`MAX_DEPTH`] levels below it, at most
+/// `roots` and their descendants at most `levels` below them, at most
 /// [`MAX_PROCESSES`], each process's children read by `children`.
-fn tree(pid: u32, children: impl Fn(u32) -> Vec<u32>) -> Vec<u32> {
-    let mut seen = vec![pid];
-    let mut queue = VecDeque::from([(pid, 0)]);
+fn tree(roots: &[u32], levels: usize, children: impl Fn(u32) -> Vec<u32>) -> Vec<u32> {
+    let mut seen = roots[..roots.len().min(MAX_PROCESSES)].to_vec();
+    let mut queue: VecDeque<_> = seen.iter().map(|pid| (*pid, 0)).collect();
     while let Some((next, depth)) = queue.pop_front() {
-        if depth >= MAX_DEPTH {
+        if depth >= levels {
             continue;
         }
         for child in children(next) {
@@ -159,7 +175,7 @@ fn listening_tcp(family: i32, protocol: i32, options: i16, handle: u64) -> Optio
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::{MAX_DESCRIPTORS, tree};
+    use super::MAX_DESCRIPTORS;
     use std::collections::{HashMap, HashSet};
     use std::fs;
     use std::path::PathBuf;
@@ -219,12 +235,18 @@ mod imp {
         super::listening_ports(&[&tcp, &tcp6])
     }
 
-    pub fn listeners(pid: u32) -> HashSet<u64> {
-        let mut held = sockets(&tree(pid, children));
+    pub fn listeners(pids: &[u32]) -> HashSet<u64> {
+        let mut held = sockets(pids);
         if held.is_empty() {
             return held;
         }
-        let listening = listening(pid);
+        // One shell's processes share a namespace; the first may have ended.
+        let alive = |pid: &&u32| fs::exists(format!("/proc/{pid}/net/tcp")).unwrap_or_default();
+        let listening = pids
+            .iter()
+            .find(alive)
+            .map(|pid| listening(*pid))
+            .unwrap_or_default();
         held.retain(|inode| listening.contains_key(inode));
         held
     }
@@ -252,7 +274,7 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::{MAX_DESCRIPTORS, MAX_PROCESSES, listening_tcp, tree};
+    use super::{MAX_DESCRIPTORS, MAX_PROCESSES, listening_tcp};
     use std::collections::{HashMap, HashSet};
     use std::ffi::c_int;
     use std::{mem, ptr};
@@ -376,10 +398,10 @@ mod imp {
         .map(|handle| (handle, u16::from_be(socket.local_port as u16)))
     }
 
-    pub fn listeners(pid: u32) -> HashSet<u64> {
+    pub fn listeners(pids: &[u32]) -> HashSet<u64> {
         let mut held = HashSet::new();
         let mut room = MAX_DESCRIPTORS;
-        for pid in tree(pid, children) {
+        for &pid in pids {
             if room == 0 {
                 break;
             }
@@ -411,7 +433,7 @@ mod imp {
     pub fn children(_pid: u32) -> Vec<u32> {
         Vec::new()
     }
-    pub fn listeners(_pid: u32) -> HashSet<u64> {
+    pub fn listeners(_pids: &[u32]) -> HashSet<u64> {
         HashSet::new()
     }
     pub fn ports(_pids: &[u32]) -> HashMap<u32, HashSet<u16>> {
@@ -459,7 +481,9 @@ mod tests {
     fn the_tree_stops_at_its_depth_and_size() {
         // 1 → 2 → 3 → 4 → 5: the shell and three levels below it.
         let chain = |pid: u32| if pid < 5 { vec![pid + 1] } else { Vec::new() };
-        assert_eq!(tree(1, chain), [1, 2, 3, 4]);
+        assert_eq!(tree(&[1], MAX_DEPTH, chain), [1, 2, 3, 4]);
+        // The same processes, told by the shell's command.
+        assert_eq!(tree(&[2], MAX_DEPTH - 1, chain), [2, 3, 4]);
         // A process with more children than MAX_PROCESSES.
         let wide = |pid: u32| {
             if pid == 1 {
@@ -468,7 +492,9 @@ mod tests {
                 Vec::new()
             }
         };
-        assert_eq!(tree(1, wide).len(), MAX_PROCESSES);
+        assert_eq!(tree(&[1], MAX_DEPTH, wide).len(), MAX_PROCESSES);
+        let many: Vec<u32> = (1..1000).collect();
+        assert_eq!(tree(&many, MAX_DEPTH, |_| Vec::new()).len(), MAX_PROCESSES);
     }
 
     #[test]
@@ -493,6 +519,12 @@ mod tests {
         for (second, inode) in (0..30).map(|s| (s, 100 + s / 3)) {
             assert!(!churn.read(&set(&[inode]), at(second)), "{second}");
         }
+        // One judged a server before is one at once, and work once none is held for SETTLE.
+        let mut known = Judge::server();
+        assert!(known.read(&set(&[3]), at(0)));
+        let mut gone = Judge::server();
+        assert!(gone.read(&set(&[]), at(0)));
+        assert!(!gone.read(&set(&[]), at(5)));
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -578,7 +610,16 @@ time.sleep(30)
             let unix = shell(&run(1, "unix"));
             let read =
                 [&top, &dev, &deep, &plain, &unix].map(|shell| !listeners(shell.id()).is_empty());
-            for child in [top, dev, deep, plain, unix] {
+            // Told by the shell's commands, as a harness with no shell process names them: the
+            // same verdicts, one listening four levels below the shell included.
+            let near = shell(&run(3, "tcp"));
+            let far = shell(&run(4, "tcp"));
+            let told = [&top, &dev, &deep, &plain, &unix, &near, &far].map(|shell| {
+                let commands = commands_listeners(&children(shell.id()));
+                assert_eq!(commands, listeners(shell.id()));
+                !commands.is_empty()
+            });
+            for child in [top, dev, deep, plain, unix, near, far] {
                 stop(child);
             }
             assert_eq!(
@@ -586,6 +627,7 @@ time.sleep(30)
                 [true, true, false, false, false],
                 "top, sh → node, deep, plain, unix"
             );
+            assert_eq!(told, [true, true, false, false, false, true, false]);
         }
     }
 }

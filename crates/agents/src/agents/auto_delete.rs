@@ -6,6 +6,7 @@
 //! files stay. Kept conversations, other live ones, those a schedule
 //! remembers, the Master, and a manager with members never go; nor does
 //! anything while any of that cannot be read.
+use crate::agents::deletion::Deleting;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
@@ -226,6 +227,16 @@ fn live_activity(entry: &Value, prompts: &HashMap<String, (i64, bool)>) -> (Acti
     (if idle { Activity::Idle } else { Activity::Busy }, since)
 }
 
+/// The conversations with a deletion request, but for those that ran again
+/// after their deletion: they are like any other.
+pub(super) fn requested() -> anyhow::Result<HashSet<String>> {
+    let requests = crate::agents::lifecycle::list(&crate::agents::lifecycle::directory())?;
+    let standing = requests.iter().filter(|request| !request.ran_again);
+    Ok(standing
+        .map(|request| request.conversation_key.clone())
+        .collect())
+}
+
 /// Everything a verdict needs, read once for a listing or a pass.
 pub(super) struct Judge {
     pub(super) policy: Arc<Policy>,
@@ -285,14 +296,7 @@ impl Judge {
                 .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::agents::teams::checked().map_err(|error| format!("Teams: {error}")),
             schedules,
-            requested: crate::agents::lifecycle::list(&crate::agents::lifecycle::directory())
-                .map(|requests| {
-                    requests
-                        .iter()
-                        .map(|request| request.conversation_key.clone())
-                        .collect()
-                })
-                .map_err(|error| format!("Deletion requests: {error:#}")),
+            requested: requested().map_err(|error| format!("Deletion requests: {error:#}")),
             master: master.map(str::to_owned),
             live,
         }
@@ -642,8 +646,11 @@ pub(super) fn pass(
             break;
         };
         let conversation = crate::agents::lifecycle::conversation(&entry);
-        let result = crate::agents::deletion::exited(&server, entry).and_then(|plan| {
-            crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id())
+        // Another Delete of it going on, or done since the history was read, is enough.
+        let result = Deleting::now(&conversation).and_then(|_turn| {
+            anyhow::ensure!(!crate::agents::deletion::gone(&conversation)?, "It is gone");
+            let plan = crate::agents::deletion::exited(&server, entry)?;
+            crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id(), true)
         });
         match result {
             Ok(_) => {

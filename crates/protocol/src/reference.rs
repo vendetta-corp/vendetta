@@ -11,8 +11,8 @@ use sha2::{Digest, Sha256};
 pub const PREFIX: &str = "vendetta://conversation/";
 
 pub use vendetta_app_wire::conversation::{
-    ANCHOR_LEN, HASH_LEN, conversation_hash, key_hash, link_hashes, names, opened, place_hash,
-    reply_anchor,
+    ANCHOR_LEN, HASH_LEN, conversation_hash, key_hash, link_hashes, link_keys, names, opened,
+    place_hash, reply_anchor,
 };
 
 /// Each hash a link may name `key`'s conversation by on worker `own`: every
@@ -25,6 +25,19 @@ pub fn hashes_here(key: &str, own: Option<&str>) -> impl Iterator<Item = String>
 /// Whether a link's `hash` names the conversation `key` of worker `own`.
 pub fn names_here(key: &str, own: Option<&str>, hash: &str) -> bool {
     !key.is_empty() && hashes_here(key, own).any(|name| name.eq_ignore_ascii_case(hash))
+}
+
+/// Whether a link's `hash` names the conversation of `entry`, one of
+/// `list_agents` or `list_history` as worker `own` has it: by its
+/// `conversation_key`, or one of its `early_keys` ([`link_keys`]).
+pub fn names_entry(entry: &serde_json::Value, own: Option<&str>, hash: &str) -> bool {
+    let early = entry["early_keys"].as_array().into_iter().flatten();
+    link_keys(
+        entry["conversation_key"].as_str().unwrap_or_default(),
+        early.filter_map(serde_json::Value::as_str),
+        entry["process_key_spent"] == true,
+    )
+    .any(|key| names_here(key, own, hash))
 }
 
 /// A parsed reference: a conversation, and maybe one final reply in it.
@@ -71,17 +84,6 @@ pub fn parse(url: &str) -> Option<Reference> {
             Some(anchor) => Some(hex_of(anchor, ANCHOR_LEN)?),
             None => None,
         },
-    })
-}
-
-/// The web client's deep link for a reference: `<web base>/?conversation=HASH`
-/// with `&reply=ANCHOR` for a reply, `<web base>` from the app's `public_url`
-/// as for pages.
-pub fn web_link(public_url: &str, reference: &Reference) -> Option<String> {
-    let base = crate::web_base(public_url)?;
-    Some(match &reference.anchor {
-        Some(anchor) => format!("{base}?conversation={}&reply={anchor}", reference.hash),
-        None => format!("{base}?conversation={}", reference.hash),
     })
 }
 
@@ -150,6 +152,26 @@ mod tests {
         }
     }
 
+    /// A link made before the session, in a sandbox or by its host, names the
+    /// entry that lists that key, in either place, and no other's.
+    #[test]
+    fn an_entry_is_named_by_its_early_keys() {
+        let process = crate::process_key("boot", "claude", 7, "11");
+        let own = crate::serialized_key("conversation", &["claude", "s"]);
+        let wrap = |key: &str| crate::sandbox_key("shop", key).unwrap();
+        let hash = conversation_hash(&process);
+        for (key, early) in [(own.clone(), process.clone()), (wrap(&own), wrap(&process))] {
+            let entry = serde_json::json!({"conversation_key": key, "early_keys": [early]});
+            assert!(names_entry(&entry, None, &hash));
+            assert!(names_entry(&entry, None, &conversation_hash(&own)));
+            assert!(!names_entry(&entry, None, &conversation_hash("other")));
+            let after = serde_json::json!({"conversation_key": key, "process_key": early});
+            assert!(!names_entry(&after, None, &hash));
+            let spent = serde_json::json!({"conversation_key": early, "process_key_spent": true});
+            assert!(!names_entry(&spent, None, &hash));
+        }
+    }
+
     #[test]
     fn links_round_trip() {
         let hash = conversation_hash("conversation-a");
@@ -209,27 +231,5 @@ mod tests {
         ] {
             assert_eq!(parse(&bad), None, "{bad}");
         }
-    }
-
-    #[test]
-    fn web_links_use_the_pages_base() {
-        let url = "wss://host.ts.net:8743/v1";
-        let chat = parse(&link("0123456789abcdef0123456789abcdef", None)).unwrap();
-        assert_eq!(
-            web_link(url, &chat).as_deref(),
-            Some("https://host.ts.net:8743/?conversation=0123456789abcdef0123456789abcdef")
-        );
-        let reply = Reference {
-            anchor: Some("fedcba9876543210".into()),
-            ..chat
-        };
-        assert_eq!(
-            web_link(url, &reply).as_deref(),
-            Some(
-                "https://host.ts.net:8743/?conversation=0123456789abcdef0123456789abcdef\
-                 &reply=fedcba9876543210"
-            )
-        );
-        assert_eq!(web_link("not a url", &reply), None);
     }
 }

@@ -52,6 +52,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
             background_since_ms: None,
             policy_wait: false,
             permission_mode: None,
+            choice_ms: None,
             turn: None,
             unseen: None,
             model_moved: None,
@@ -59,6 +60,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
         },
         known,
         replaced: false,
+        first_session: String::new(),
     };
     fs::write(
         dir.join(format!("bridged-native-1-1-{helper}-1.json")),
@@ -97,6 +99,36 @@ fn a_stale_mod_is_read_by_the_state_it_last_knew() {
     fs::create_dir(&never).unwrap();
     record(&never, 4_000_002, State::Unknown, None, 1);
     assert!(stale_in(&never, "bridged", 1, "1").is_none());
+}
+
+#[test]
+fn a_stale_mod_whose_work_may_still_run_is_never_read_idle() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let idle = Known {
+        state: State::Idle,
+        question: false,
+    };
+    record(dir.path(), 4_000_000, State::Unknown, Some(idle), 1);
+    let path = dir.path().join("bridged-native-1-1-4000000-1.json");
+    let mut kept: NativeRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    kept.hook.background = serde_json::from_value(serde_json::json!([
+        {"id": "sub", "kind": "subagent"}
+    ]))
+    .unwrap();
+    fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    assert_eq!(
+        stale_in(dir.path(), "bridged", 1, "1").unwrap().state,
+        State::Running
+    );
+    let named = || super::work_in(dir.path(), "bridged", 1, "1");
+    assert_eq!(named(), Some(vec!["sub".to_owned()]));
+    kept.hook.background[0].kind = vendetta_harness::status::BackgroundKind::Shell;
+    fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    assert_eq!(named(), None);
+    kept.hook.background[0].serving = true;
+    fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    assert_eq!(named(), Some(Vec::new()));
 }
 
 #[test]

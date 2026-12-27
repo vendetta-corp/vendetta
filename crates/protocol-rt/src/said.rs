@@ -105,6 +105,7 @@ const CODES: &[&str] = &[
     "update_failed",
     "vm_disk_budget",
     "worker_stopping",
+    "worker_uncertain",
     "worker_unreachable",
     "worker_unsupported",
 ];

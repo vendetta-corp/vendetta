@@ -43,6 +43,7 @@ fn endpoints_follow_the_fixture() {
                     "{what}"
                 ),
                 "back" => endpoints.coordinator_answered(),
+                "alive" => endpoints.alive(at),
                 "resumed" => endpoints.resumed(at),
                 "workers" => {
                     endpoints.workers(serde_json::from_value(step["workers"].clone()).unwrap())

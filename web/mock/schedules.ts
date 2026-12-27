@@ -3,6 +3,7 @@
 import { type J, newId, now } from "./base";
 import { later, out } from "./engine";
 import { custom } from "./custom";
+import { silentWorker } from "./fleet";
 import { keyOf, schedulerRunning, schedules, setSchedulerRunning, setSchedules, tasks } from "./world";
 
 /** The scheduler's next run and cron in words, as its status reports them. */
@@ -63,6 +64,8 @@ export function handleSchedule(ws: any, frame: J) {
     }
     case "history":
       if (custom.scheduleHistory?.(args.id)) return ok({ history: custom.scheduleHistory(args.id) });
+      // Every run but those made here since is the silent worker's.
+      if (silentWorker()) return ok({ history: find()?.ran ?? [], missing: [`${silentWorker()} did not answer; the runs it keeps are missing. It did not answer in time.`] });
       return ok({
         history: [
           // A reusing schedule's runs: one a webhook ran, and one that found its agent deleted and started another.

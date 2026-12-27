@@ -252,7 +252,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         workers.callback(people.stop)
         envs['ana'] = people.add('ana', 'Ana')
         ports['ana'] = people.app_port('ana')
-        owner = Owner(relay_socket)
+        owner, sharer = Owner(relay_socket), owned_worker.Control(envs['georgi'])
         ana_control = owned_worker.Control(envs['ana'])
         wait(lambda: any(p['name'] == ADMIN and p['state'] == 'linked'
                          for p in ana_control.call('people')['people']), 'ana linked to the admin', timeout=60)
@@ -293,7 +293,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
                                           if (t.get('sandbox') or {}).get('name') == name), None),
                             'georgi\'s sandbox chat', timeout=120)
         # A whole sandbox project, shared by the worker: the app shows it.
-        share_id = owner.call('share', {'project': name, 'person': 'ana'})['share']['id']
+        share_id = sharer.call('share', {'project': name, 'person': 'ana'})['share']['id']
         georgi.until(lambda: [s['name'] for s in georgi.topics[mine['id']].get('shares', [])] == ['Ana'],
                      'georgi\'s chat lists Ana', timeout=60)
         assert georgi.topics[mine['id']]['shares'] == [{'id': share_id, 'name': 'Ana'}], georgi.topics[mine['id']]
@@ -413,13 +413,13 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         assert '\ue000' not in notice['title'] and 'Vendetta: from' not in notice['title'], notice
         print(f'PASS a shared chat\'s finished turn pushes ana\'s browser: {notice["title"]!r}')
 
-        owner.call('unshare', {'id': share_id})
+        sharer.call('unshare', {'id': share_id})
         ana.until(lambda: any(f['type'] == 'topic_deleted' and f['topic'] == topic for f in ana.frames),
                   'ana\'s chat to go', timeout=90)
         print('PASS a share ended by the sharer takes the receiver\'s chat away')
 
         # Shared again: a new chat, which ana leaves.
-        again = owner.call('share', {'project': name, 'person': 'ana'})['share']
+        again = sharer.call('share', {'project': name, 'person': 'ana'})['share']
         back = ana.until(lambda: next((t for t in ana.topics.values() if t.get('shared') and t['id'] != topic
                                        and t['id'] not in {f['topic'] for f in ana.frames
                                                            if f['type'] == 'topic_deleted'}), None),

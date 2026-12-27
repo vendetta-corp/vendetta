@@ -133,6 +133,10 @@ pub struct Agent {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// When the model or effort its next prompt runs with last changed, as its
+    /// harness says: `agent_info` names them, read again when this moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_ms: Option<i64>,
 }
 
 /// A turn that ended on the provider refusing the login, as its harness
@@ -239,6 +243,14 @@ pub struct AgentInfo {
     /// Its conversation, by which teams name it.
     #[serde(default)]
     pub conversation_key: String,
+    /// The process keys its conversation was listed by before it had a
+    /// session, oldest first: links made then name it by one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first, or may name either
+    /// of two: links by it don't open this one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub process_key_spent: bool,
     /// It manages a team.
     #[serde(default)]
     pub manager: bool,
@@ -325,9 +337,20 @@ pub struct AgentInfo {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// Its worker saves a message sent with a `request` before it gives it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saves_messages: bool,
+    /// When the model or effort its next prompt runs with last changed, as its
+    /// harness says: `agent_info` names them, read again when this moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_ms: Option<i64>,
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,
+    /// The id of the chat it was started for (`create_agent`'s `chat`), carried
+    /// by its process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
     /// The terminal that shows it.
     #[serde(default)]
     pub server_key: Option<String>,
@@ -342,9 +365,15 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub annotations:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Its worker's message log's name of its chat; absent while the log has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_chat: Option<String>,
     /// When auto-delete will remove its stopped conversation.
     #[serde(default)]
     pub deletes_ms: Option<i64>,
+    /// The owner deleted it while its worker was off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion: Option<crate::rpc::deletions::DeletionAsked>,
     /// The picture the `draws_pictures` plugin drew for its conversation, a
     /// `gen-` ID; none while no enabled plugin draws them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -357,6 +386,10 @@ pub struct AgentInfo {
     /// reply is no routine one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet_schedule: bool,
+    /// The agent flagged that turn for the owner (`notify_reply`): its final
+    /// reply rings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flagged: bool,
     /// A team member idle with nothing to do past `[teams] idle_after`: when
     /// that idle stretch began, in Unix milliseconds. Its managers are told
     /// once; the Overview marks it.
@@ -380,6 +413,13 @@ fn unknown_is_managed() -> bool {
 pub struct Declared {
     /// The project folder.
     pub folder: String,
+    /// The worker that runs the file, as `project_files` names it.
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub worker: Option<String>,
     /// Its id in the file.
     pub id: String,
     #[serde(default, deserialize_with = "crate::rpc::lenient")]
@@ -387,7 +427,7 @@ pub struct Declared {
     /// Stopped while idle: a prompt, schedule, or team update starts it.
     #[serde(default, deserialize_with = "crate::rpc::lenient")]
     pub idle_stopped: bool,
-    /// Why it failed: `crash_loop` or `start_uncertain`.
+    /// Why it failed: `crash_loop`, `start_uncertain` or `conversation_gone`.
     #[serde(
         default,
         deserialize_with = "crate::rpc::lenient",
@@ -495,6 +535,16 @@ impl AgentInfo {
         self.annotations
             .values()
             .any(|keys| keys.get(RELOAD_PENDING) == Some(&serde_json::Value::Bool(true)))
+    }
+
+    /// Its pane where it runs, `session:window.pane`, as a launch or resume
+    /// receipt's `target` names it: another worker's agent has its own there.
+    pub fn target(&self) -> String {
+        let (session, window, pane) = match &self.worker {
+            Some(worker) => (&worker.session, &worker.window, &worker.pane),
+            None => (&self.tmux_session_id, &self.window, &self.pane),
+        };
+        format!("{session}:{window}.{pane}")
     }
 
     /// The placements to rank: each linked session, or the entry's own.

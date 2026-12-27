@@ -73,6 +73,18 @@ fn local_secrets_runs_with_no_table_only_where_it_is_the_coordinators_or_alone()
     assert!(!names(&none, true).contains(&"local-secrets".to_owned()));
     assert!(names(&none, true).contains(&"tools".to_owned()));
     assert!(names(&own, true).contains(&"local-secrets".to_owned()));
+    // The reserve for the coordinator's Claude login: only joined, unless its
+    // table says otherwise, and never by itself on the coordinator.
+    let reserve = "claude-proxy".to_owned();
+    assert!(names(&none, true).contains(&reserve) && !names(&none, false).contains(&reserve));
+    let mut off = Plugins::new();
+    let mut table = implicit();
+    table.enabled = false;
+    off.insert(reserve.clone(), table);
+    assert!(!names(&off, true).contains(&reserve));
+    let mut coordinator = Plugins::new();
+    with_defaults(&mut coordinator);
+    assert!(coordinator.contains_key("tools") && !coordinator.contains_key(&reserve));
 }
 
 fn load(source: &str) -> Result<Plugins> {
@@ -476,6 +488,48 @@ fn lease_jobs_come_from_the_manifest_or_a_plugins_own_table() {
 }
 
 #[test]
+fn a_plugin_that_is_down_says_what_it_ended_on_until_it_starts_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("control.sock");
+    let again = directory.path().join("again");
+    // A program a plugin runs may write its file too: only the plugin's own word counts.
+    let config = load(&format!(
+        "[plugins.terminal-tmux]\nsocket = '{}'\n\
+         [plugins.says]\ncommand = ['/bin/sh', '-c', 'printf \"$$\\\\nno such key\" > $VENDETTA_LAST_ERROR; exit 1']\n\
+         [plugins.quiet]\ncommand = ['/bin/sh', '-c', 'exit 3']\n\
+         [plugins.child]\ncommand = ['/bin/sh', '-c', 'printf \"1\\\\nnot mine\" > $VENDETTA_LAST_ERROR; exit 4']\n\
+         [plugins.hangs]\ncommand = ['/bin/sh', '-c', 'test -e {again} && exec sleep 600; exit 5']\n",
+        directory.path().join("tmux.sock").display(),
+        again = again.display(),
+    ))
+    .unwrap();
+    let supervisor = Supervisor::start(
+        &config,
+        &toml::Table::new(),
+        &control,
+        None,
+        &Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let why = |name: &str| supervisor.reasons().remove(name);
+    for (name, reason) in [
+        ("says", "no such key"),
+        ("quiet", "it ended with exit status: 3"),
+        ("child", "it ended with exit status: 4"),
+        ("hangs", "it ended with exit status: 5"),
+    ] {
+        wait_for(name, || why(name).as_deref() == Some(reason));
+    }
+    // Up but not ready, it is down for another reason, which nobody knows.
+    fs::write(&again, "").unwrap();
+    supervisor.restart(&["hangs".to_owned()]);
+    wait_for("it still says why it ended before", || {
+        supervisor.states()["hangs"] == "starting" && why("hangs").is_none()
+    });
+}
+
+#[test]
 fn an_on_demand_plugin_runs_from_an_ask_until_it_goes_unasked() {
     // SAFETY: nextest runs each test in its own process.
     unsafe { std::env::set_var("VENDETTA_TEST_PLUGIN_IDLE_MS", "400") };
@@ -515,6 +569,89 @@ fn an_on_demand_plugin_runs_from_an_ask_until_it_goes_unasked() {
     wait_for("it kept running unasked", || state() == "standby");
     demand("harness-agy");
     wait_for("a later ask did not start it again", || count() == 2);
+}
+
+#[test]
+fn a_held_plugin_starts_again_until_released() {
+    // SAFETY: nextest runs each test in its own process.
+    unsafe { std::env::set_var("VENDETTA_TEST_PLUGIN_IDLE_MS", "100") };
+    let directory = tempfile::tempdir().unwrap();
+    let runs = directory.path().join("runs");
+    // Its first run ends at once, as one the worker refused.
+    let config = load(&format!(
+        "[plugins.terminal-tmux]\nsocket = '{}'\n[plugins.harness-agy]\n\
+             command = ['/bin/sh', '-c', 'echo run >> {runs}; \
+             [ $(wc -l < {runs}) -gt 1 ] && exec sleep 600']\n",
+        directory.path().join("tmux.sock").display(),
+        runs = runs.display()
+    ))
+    .unwrap();
+    hold(["harness-agy".to_owned()].into());
+    let supervisor = Supervisor::start(
+        &config,
+        &toml::Table::new(),
+        &directory.path().join("control.sock"),
+        None,
+        &Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let count = || fs::read_to_string(&runs).map_or(0, |text| text.lines().count());
+    let state = || supervisor.states()["harness-agy"].clone();
+    wait_for("it was not started again", || count() == 2);
+    // sleep-ok: well past the idle time, a held one must still run.
+    thread::sleep(Duration::from_millis(400));
+    assert_ne!(state(), "standby");
+    // Restarted by name, at once.
+    supervisor.restart(&["harness-agy".to_owned()]);
+    wait_for("it was not restarted", || count() == 3);
+    release("harness-agy");
+    wait_for("it kept running once released", || state() == "standby");
+}
+
+#[test]
+fn vendettas_own_held_plugin_gets_longer_to_declare_each_time_and_anothers_is_left_be() {
+    // SAFETY: nextest runs each test in its own process.
+    unsafe { std::env::set_var("VENDETTA_TEST_DECLARES_MS", "100") };
+    unsafe { std::env::set_var("VENDETTA_TEST_PLUGIN_IDLE_MS", "200") };
+    let directory = tempfile::tempdir().unwrap();
+    let at = |name: &str| directory.path().join(name);
+    // agy's takes longer to declare than the first limits, as on a slow machine.
+    let config = load(&format!(
+        "[plugins.terminal-tmux]\nsocket = '{}'\n[plugins.harness-agy]\n\
+             command = ['/bin/sh', '-c', 'echo run >> {}; sleep 0.3; echo > {}; exec sleep 600']\n\
+             [plugins.harness-mine]\nharness = true\n\
+             command = ['/bin/sh', '-c', 'echo run >> {}; exec sleep 600']\n",
+        at("tmux.sock").display(),
+        at("agy").display(),
+        at("declared").display(),
+        at("mine").display()
+    ))
+    .unwrap();
+    hold(["harness-agy".to_owned(), "harness-mine".to_owned()].into());
+    let _supervisor = Supervisor::start(
+        &config,
+        &toml::Table::new(),
+        &at("control.sock"),
+        None,
+        &Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let count = |name: &str| fs::read_to_string(at(name)).map_or(0, |text| text.lines().count());
+    wait_for("it never got long enough", || at("declared").exists());
+    assert!(count("agy") > 1, "it was not started again");
+    assert_eq!(count("mine"), 1);
+}
+
+#[test]
+fn a_harness_whose_program_the_config_names_runs_without_a_table() {
+    let mut plugins = load("[plugins.harness-agy]\nenabled = false\n").unwrap();
+    with_harnesses(&mut plugins, ["codex", "agy", "nobody"].into_iter());
+    assert!(plugins["harness-codex"].enabled);
+    // Turned off, it stays off; an id no shipped harness has adds nothing.
+    assert_eq!(harness_plugins_off(&plugins), ["harness-agy"]);
+    assert_eq!(plugins.len(), 2);
 }
 
 #[test]

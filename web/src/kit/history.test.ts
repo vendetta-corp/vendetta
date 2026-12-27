@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { type HistoryEntry, historyMoved, historySections, shownEntry, unmutedFirst } from "./support";
 import type * as Wire from "./wire";
+import { apply, emptyState, knownKeys } from "./chatState";
 import { engineTopic } from "../test/topic";
 
 const topic = (id: string, state: Wire.TopicState, fields: Partial<Wire.Topic> = {}) => engineTopic({ id, title: id, state, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
@@ -41,4 +42,14 @@ describe("History's sections", () => {
     expect(muted.muted).toBe(true);
     expect(shownEntry({ ...listed, muted: true }, new Map(), { t1: topic("t1", "idle") }).muted).toBe(false);
   });
+});
+
+/** The server would else take a repeat of its words for the entry a live message stands for. */
+test("what is held names the transcript entry a live message shows", () => {
+  let state = emptyState();
+  for (const id of [1, 2, 3]) {
+    const message = { id: `${id}`, topic: "t", from: "agent", ts: id, kind: "text", format: "plain", text: "Done.", same: ["done"], history: id < 3 };
+    [state] = apply(state, { type: "message", seq: id, message });
+  }
+  expect(knownKeys(state)).toEqual(["t/#2+", "t/#1"]);
 });

@@ -16,6 +16,9 @@ const EPHEMERAL: Color = YELLOW;
 impl App {
     pub(super) fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        if let Some(chats) = self.chats.as_mut() {
+            chats.off_screen();
+        }
         frame.render_widget(Block::default().style(Style::default().bg(BG).fg(FG)), area);
         if let Some(screen) = self.full_screen() {
             screen.draw(frame, &self.context());
@@ -139,6 +142,14 @@ impl App {
                 .count();
             header.push(provider_span(&provider, &self.icons, &self.large_icons));
             header.push(Span::styled(format!("{count}  "), MUTED));
+        }
+        // These agents are this computer's, whatever Chats shows.
+        if let Some(place) = self
+            .chats
+            .as_ref()
+            .and_then(crate::chat::ChatView::elsewhere)
+        {
+            header.push(Span::styled(format!(" Chats on {place}"), BLUE));
         }
         frame.render_widget(Paragraph::new(Line::from(header)), layout[0]);
         let problem = self

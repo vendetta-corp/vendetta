@@ -16,7 +16,9 @@ export {
   useShown,
 } from "./common/quiet";
 export {
+  ChatMarks,
   ChatPicture,
+  DeclaredMark,
   DeletesIn,
   EphemeralMark,
   KeptMark,
@@ -25,6 +27,7 @@ export {
   TeamTags,
   UnreadBadge,
   WorkerGlyph,
+  failedStart, marksSay,
 } from "./common/status";
 export {
   ProviderIcon,

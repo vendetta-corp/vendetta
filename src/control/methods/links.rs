@@ -221,11 +221,7 @@ fn named<'a>(entries: &'a [Value], parsed: &reference::Reference) -> Vec<&'a Val
     let own = vendetta_base::enrollment::worker_id();
     entries
         .iter()
-        .filter(|entry| {
-            entry["conversation_key"]
-                .as_str()
-                .is_some_and(|key| reference::names_here(key, own.as_deref(), &parsed.hash))
-        })
+        .filter(|entry| reference::names_entry(entry, own.as_deref(), &parsed.hash))
         .collect()
 }
 

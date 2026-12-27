@@ -13,7 +13,12 @@ use vendetta_kit::chat::{Chat, Effect, KNOWN_KEYS, RequestResult};
 use vendetta_kit::chat_row::Busy;
 use vendetta_kit::connect::{Endpoints, Worker};
 use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
+use vendetta_kit::start::{KitStartPlace, start_place, start_view};
+use vendetta_ui_common::icons::IconSet;
 
+pub(crate) mod live;
+pub(crate) mod log;
+pub(crate) use log::Name;
 mod outgoing;
 pub(crate) use outgoing::Arrived;
 
@@ -42,17 +47,23 @@ pub(crate) struct Changed {
     pub open: bool,
     /// The link's state or endpoint.
     pub link: bool,
+    /// All chats: its list.
+    pub log: bool,
+    /// What the chat open there shows.
+    pub log_open: bool,
 }
 
 impl Changed {
     pub(crate) fn any(self) -> bool {
-        self.list || self.open || self.link
+        self.list || self.open || self.link || self.log || self.log_open
     }
 
     fn merge(&mut self, other: Changed) {
         self.list |= other.list;
         self.open |= other.open;
         self.link |= other.link;
+        self.log |= other.log;
+        self.log_open |= other.log_open;
     }
 }
 
@@ -89,6 +100,8 @@ pub(crate) struct Info {
     pub error: Option<String>,
     /// When the last read went.
     pub asked_ms: i64,
+    /// Its topic's `choice_ms` as the last read went.
+    pub choice_ms: Option<i64>,
 }
 
 struct Request {
@@ -97,6 +110,8 @@ struct Request {
     /// unanswered (docs/app-protocol.md, Requests): its frame, and whether
     /// it went again.
     again: Option<(Value, bool)>,
+    /// The worker that served directly when it went; none for the paired server.
+    server: Option<String>,
 }
 
 /// A `tool_detail` request in flight: a read, so one refused as busy goes
@@ -110,10 +125,19 @@ struct ToolAsk {
     due: Option<std::time::Instant>,
 }
 
+/// A message's first way to a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Attempt {
+    pub device: String,
+    pub at_ms: i64,
+}
+
 /// A send the last connection wrote and heard nothing of.
 struct Unanswered {
     frame: Value,
     again: bool,
+    /// The worker that served directly then; none for the paired server.
+    server: Option<String>,
 }
 
 pub(crate) struct Model {
@@ -127,6 +151,8 @@ pub(crate) struct Model {
     /// The chat shown, by topic.
     pub open: Option<String>,
     pub chats: HashMap<String, ChatUi>,
+    /// All chats.
+    pub log: log::Log,
     /// The open tasks the @ menu offers: ID, title, project.
     pub tasks: Vec<(String, String, String)>,
     /// The plugins' contributions, as the last `ui` frame listed them.
@@ -153,11 +179,20 @@ pub(crate) struct Model {
     pub toast: Option<(String, bool)>,
     /// An agent whose chat to open once the app lists it: a new one.
     pub wanted: Option<(super::KeyNames, std::time::Instant)>,
+    /// The open chat was opened and not seen since.
+    pub opened: bool,
+    /// Chats deleted while connected, for the chooser's rows to drop.
+    pub deleted: Vec<super::ChatName>,
     /// This worker's id in its coordinator's fleet, which wraps its
     /// conversations' keys there.
     pub own_worker: Option<String>,
     resume: Option<Arc<Mutex<Resume>>>,
     unanswered: HashMap<String, Unanswered>,
+    /// This device, as the server knows it.
+    pub device: String,
+    /// When and as which device each message first went, by client ID, until
+    /// Vendetta answers it or the owner discards it: what a server may hold.
+    pub(super) attempts: HashMap<String, Attempt>,
     requests: HashMap<String, Request>,
     /// Lost sends already sent again, or that could not be.
     resent: HashSet<String>,
@@ -187,6 +222,12 @@ pub(crate) struct Model {
 
 use vendetta_protocol::now_ms_i64 as now_ms;
 
+/// How long a server surely knows a send's ID: it keeps them for a day.
+const IDS_KEPT_MS: i64 = 23 * 60 * 60 * 1000;
+/// A first attempt further ahead than this was timed by a clock since set right: how long ago it
+/// was is not known.
+const AHEAD_MS: i64 = 60 * 1000;
+
 /// The text a `result` failed with.
 fn failure(frame: &Value) -> String {
     frame["message"]
@@ -204,6 +245,7 @@ impl Model {
             workers: Vec::new(),
             open: None,
             chats: HashMap::new(),
+            log: log::Log::default(),
             commands: HashMap::new(),
             people: HashMap::new(),
             notes_sent: Vec::new(),
@@ -216,9 +258,13 @@ impl Model {
             outbox: Vec::new(),
             toast: None,
             wanted: None,
+            opened: false,
+            deleted: Vec::new(),
             own_worker: None,
             resume,
             unanswered: HashMap::new(),
+            device: String::new(),
+            attempts: HashMap::new(),
             requests: HashMap::new(),
             sending: HashMap::new(),
             leftover: HashMap::new(),
@@ -272,16 +318,51 @@ impl Model {
             .then(|| endpoints.unreachable_note(&worker.name))
     }
 
+    /// The note in the composer's place: its deletion that waits, else why it is out of reach.
+    pub(crate) fn read_only(&self, topic: &Topic) -> Option<String> {
+        let deletion = topic.deletion_note().filter(|note| note.instead);
+        deletion
+            .map(|note| note.text)
+            .or_else(|| self.unreachable(topic))
+    }
+
     /// The worker serving directly while the coordinator is silent.
     pub(crate) fn direct(&self) -> Option<Worker> {
         self.endpoints.as_ref().and_then(Endpoints::direct)
     }
 
-    /// The icon of a chat's worker, as the kit picks it from the worker's OS
-    /// and the owner's choice; none off a coordinator.
-    pub(crate) fn worker_icon(&self, topic: &Topic) -> Option<String> {
-        let worker = topic.worker.as_ref()?;
-        let known = self.workers.iter().find(|known| known.id == worker.id);
+    /// Where a chat's agent runs, or its start will (`start_place`).
+    pub(crate) fn place(&self, topic: &Topic) -> KitStartPlace {
+        let to = topic.start.as_ref().map(|s| start_place(s, &self.workers));
+        if let Some(to) = to.filter(|to| to.host.is_some()) {
+            return to;
+        }
+        let worker = topic.worker.as_ref();
+        let known = worker.and_then(|w| self.workers.iter().find(|known| known.id == w.id));
+        KitStartPlace {
+            host: known
+                .map(|known| &known.name)
+                .or_else(|| worker.map(|worker| &worker.name))
+                .cloned(),
+            sandbox: None,
+            run: known.and_then(|known| known.run.clone()),
+        }
+    }
+
+    /// What stands for the computer `place` names: a run's mark, else its
+    /// worker's icon; none where fonts lack it.
+    pub(crate) fn mark(&self, place: &KitStartPlace, icons: &IconSet) -> Option<String> {
+        if let Some(run) = &place.run {
+            return icons.glyph(&run.glyph).map(str::to_owned);
+        }
+        icons.worker(&self.worker_icon(place)?).map(str::to_owned)
+    }
+
+    /// The icon of the worker `place` names, as the kit picks it from the
+    /// worker's OS and the owner's choice; none off a coordinator.
+    pub(crate) fn worker_icon(&self, place: &KitStartPlace) -> Option<String> {
+        let host = place.host.as_ref()?;
+        let known = self.workers.iter().find(|known| known.name == *host);
         Some(vendetta_kit::names::worker_icon(
             known.map_or("", |known| known.os.as_str()),
             known.and_then(|known| known.icon.clone()),
@@ -301,9 +382,11 @@ impl Model {
                     list: true,
                     open: true,
                     link: true,
+                    ..Changed::default()
                 }
             }
-            Incoming::Paired { error } => {
+            Incoming::Paired { device, error } => {
+                self.device = device;
                 if let Some(error) = error {
                     self.toast = Some((
                         format!("Paired, but the device could not be kept: {error}"),
@@ -323,6 +406,10 @@ impl Model {
             link: true,
             ..Changed::default()
         };
+        if (link == Link::Online) != self.online() {
+            changed.log = self.log_link(link == Link::Online);
+            changed.merge(self.live_link());
+        }
         if link != Link::Online && self.link == Link::Online {
             // Sends the old connection carried hear nothing more: each goes
             // again once on the next; one that already did waits as failed.
@@ -338,13 +425,7 @@ impl Model {
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in dropped {
-                self.settle(
-                    &id,
-                    Err((
-                        "The connection dropped before Vendetta replied.".into(),
-                        true,
-                    )),
-                );
+                self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
             }
             for (_, ToolAsk { topic, key, .. }) in self.tool_detail_requests.drain() {
                 if let Some(ui) = self.chats.get_mut(&topic)
@@ -366,7 +447,7 @@ impl Model {
         }
         if link == Link::Online && self.link != Link::Online {
             self.link = link;
-            self.send_unanswered();
+            changed.open |= self.send_unanswered();
             self.resume_uploads();
             // Agents may have changed while away: each chat asks again.
             self.commands.clear();
@@ -384,9 +465,53 @@ impl Model {
         changed
     }
 
+    /// The owner leaves this server for another. Its messages stay, for when
+    /// they are back; a stop would come too late then, so it is not asked again.
+    pub(crate) fn leave(&mut self) {
+        self.link_changed(Link::Connecting);
+        let asked: Vec<String> = self.requests.keys().cloned().collect();
+        for id in asked {
+            self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
+        }
+        self.outbox.clear();
+    }
+
+    /// The owner is back, over a new link: what the server left unanswered
+    /// goes again under its ID, unless it may not know it ([`Self::known_again`]).
+    pub(crate) fn back_on(&mut self, resume: Arc<Mutex<Resume>>) {
+        self.resume = Some(resume);
+    }
+
+    /// Whether a server would know the message for the one it may have: the
+    /// same device's, within the day it keeps its ID from when it first went.
+    pub(super) fn known_again(&self, client_id: &str) -> bool {
+        self.attempts.get(client_id).is_none_or(|first| {
+            first.device == self.device
+                && (-AHEAD_MS..IDS_KEPT_MS).contains(&(now_ms() - first.at_ms))
+        })
+    }
+
     /// Sends, stops, and interrupts the last connection wrote and heard
-    /// nothing of go again once, under the same IDs.
-    fn send_unanswered(&mut self) {
+    /// nothing of go again once, under the same IDs. Another server never had
+    /// them, and would run what the last one ran already, as this one would a
+    /// message after a day or a new pairing: there they are not confirmed.
+    /// Whether one was a message.
+    fn send_unanswered(&mut self) -> bool {
+        let server = self.server();
+        let mut unanswered = std::mem::take(&mut self.unanswered);
+        unanswered.retain(|id, held| held.server == server && self.known_again(id));
+        self.unanswered = unanswered;
+        let keep = self.held();
+        let failed = !self.chat.fail_unconfirmed_except(&keep).is_empty();
+        let elsewhere: Vec<String> = self
+            .requests
+            .iter()
+            .filter(|(_, request)| request.again.is_some() && request.server != server)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in elsewhere {
+            self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
+        }
         let ids: Vec<String> = self.unanswered.keys().cloned().collect();
         for client_id in ids {
             let sending = self
@@ -412,6 +537,12 @@ impl Model {
                 self.outbox.push(frame.clone());
             }
         }
+        failed
+    }
+
+    /// The worker serving directly, by its ID; none for the paired server.
+    fn server(&self) -> Option<String> {
+        self.direct().map(|worker| worker.id)
     }
 
     /// Where the next `hello` resumes; known keys only when asked, as they cost a pass.
@@ -435,8 +566,6 @@ impl Model {
         if matches!(frame["type"].as_str(), Some("ui" | "ui_action_result")) {
             return self.plugin_frame(frame);
         }
-        let effects = vendetta_kit::passed::expand(self.chat.apply(frame), frame);
-        let mut changed = self.changes();
         let events: Vec<&Value> = if frame["type"] == "events" {
             frame["events"]
                 .as_array()
@@ -445,6 +574,15 @@ impl Model {
         } else {
             vec![frame]
         };
+        // Named before the engine drops it.
+        for event in events.iter().filter(|e| e["type"] == "topic_deleted") {
+            let topic = event["topic"]
+                .as_str()
+                .and_then(|id| self.chat.state.topics.get(id));
+            self.deleted.extend(topic.map(super::ChatName::of));
+        }
+        let effects = vendetta_kit::passed::expand(self.chat.apply(frame), frame);
+        let mut changed = self.changes();
         for effect in effects {
             changed.merge(self.effect(effect, frame, &events));
         }
@@ -457,10 +595,15 @@ impl Model {
             ) && let Some(workers) = event["workers"].as_array().filter(|w| !w.is_empty())
             {
                 // An empty list keeps the one known, as the kit's endpoints do.
-                self.workers = workers
+                let workers: Vec<_> = workers
                     .iter()
                     .filter_map(|worker| serde_json::from_value(worker.clone()).ok())
                     .collect();
+                if workers != self.workers {
+                    self.log.book.refresh();
+                    changed.log = true;
+                }
+                self.workers = workers;
                 changed.list = true;
                 changed.open = true;
             }
@@ -472,6 +615,9 @@ impl Model {
             if event["type"] == "lost" {
                 self.send_lost(event);
                 changed.open = true;
+            }
+            if event["type"] == "log" {
+                self.log.book.told(event["worker"].as_str());
             }
             if event["type"] == "upload_status" {
                 changed.merge(self.upload_status(event));
@@ -508,7 +654,7 @@ impl Model {
             // Titles, states, unread counts, and activity all show in the list.
             list: !changes.topics.is_empty() || changes.groups || !changes.messages.is_empty(),
             open: open_changed,
-            link: false,
+            ..Changed::default()
         }
     }
 
@@ -520,6 +666,7 @@ impl Model {
         match effect {
             Effect::Sent { client_id, .. } => {
                 self.unanswered.remove(&client_id);
+                self.attempts.remove(&client_id);
                 self.settled(&client_id);
             }
             Effect::SendFailed {
@@ -528,6 +675,7 @@ impl Model {
                 reason,
             } => {
                 self.unanswered.remove(&client_id);
+                self.attempts.remove(&client_id);
                 self.settled(&client_id);
                 // A new agent still starting takes it in its queue, as the apps do.
                 if reason.as_deref() == Some("starting")
@@ -552,7 +700,7 @@ impl Model {
                 return Changed {
                     list: true,
                     open: true,
-                    link: false,
+                    ..Changed::default()
                 };
             }
             Effect::Toast { text, warning } => self.toast = Some((text, warning)),
@@ -591,6 +739,11 @@ impl Model {
             ..
         } = result;
         let message = message.unwrap_or_else(|| "Vendetta refused it".to_owned());
+        if let Some(changed) =
+            self.log_answered(&request, if ok { Ok(&value) } else { Err(&message) })
+        {
+            return changed;
+        }
         if self.tool_detail_requests.contains_key(&request) {
             return self.tool_detail_settled(&request, ok.then_some(&value), busy);
         }
@@ -711,6 +864,18 @@ impl Model {
             }
             // A read: no commands, no toast; the next open asks again.
             (Pending::Commands(_), Err(_)) => {}
+            // Its computer is off: the chat stays, and says so itself.
+            (Pending::Delete(topic), Ok(value)) if value["waits"] == true => {
+                let chat = self.topic(topic);
+                let waits = vendetta_kit::launch::WaitingChat {
+                    title: chat.map(|chat| chat.title.clone()).unwrap_or_default(),
+                    computer: value["computer"].as_str().map(str::to_owned),
+                    kept: chat.is_some_and(|chat| chat.kept),
+                };
+                let said = vendetta_kit::launch::deletion_outcome(&[], &[waits], &[]);
+                self.toast = Some((said.text, false));
+                changed.list = true;
+            }
             (Pending::Delete(topic), Ok(value)) => {
                 // Why what it was doing goes on without it.
                 self.toast = Some(match value["continues"].as_str() {
@@ -811,6 +976,9 @@ impl Model {
             ) else {
                 continue;
             };
+            if let Some(sending) = self.sending.get_mut(client_id) {
+                sending.lost = true;
+            }
             if self.unanswered.contains_key(client_id) || !self.resent.insert(client_id.into()) {
                 continue;
             }
@@ -845,6 +1013,7 @@ impl Model {
             Request {
                 kind,
                 again: again.then_some((frame, false)),
+                server: self.server(),
             },
         );
     }
@@ -938,7 +1107,7 @@ impl Model {
     pub(crate) fn delete(&mut self, topic: &str) {
         self.request(
             Pending::Delete(topic.to_owned()),
-            json!({"type": "agents", "action": "delete", "args": {"topic": topic}}),
+            json!({"type": "agents", "action": "delete", "args": {"topic": topic, "waits": true}}),
             false,
         );
     }
@@ -959,7 +1128,10 @@ impl Model {
         if self.requests.values().any(|r| r.kind == asking) {
             return;
         }
-        self.infos.entry(topic.to_owned()).or_default().asked_ms = super::now_ms();
+        let choice_ms = self.topic(topic).and_then(|t| t.choice_ms);
+        let info = self.infos.entry(topic.to_owned()).or_default();
+        info.asked_ms = super::now_ms();
+        info.choice_ms = choice_ms;
         self.request(
             asking,
             json!({"type": "agents", "action": "info", "args": {"topic": topic}}),
@@ -1085,6 +1257,7 @@ impl Model {
                 Pending::Agent(t, action, _) if t == topic => match action.as_str() {
                     "start_declared" => "start",
                     "set_team_updates" => "teamUpdates",
+                    "take_back_deletion" => "takeBack",
                     action => action,
                 },
                 _ => continue,
@@ -1144,6 +1317,7 @@ impl Model {
             Request {
                 kind: Pending::People(topic.to_owned()),
                 again: None,
+                server: None,
             },
         );
     }
@@ -1188,20 +1362,22 @@ impl Model {
             Request {
                 kind: Pending::Commands(topic.to_owned()),
                 again: None,
+                server: None,
             },
         );
     }
 
     // MARK: Reading
 
-    /// Opens a chat: marks it read and asks for its commands.
+    /// Opens a chat, read once the owner sees it (`ChatView::look`), and asks
+    /// for its commands.
     pub(crate) fn open_chat(&mut self, topic: &str) {
         if let Some(previous) = self.open.clone().filter(|prev| prev != topic) {
             self.clear_tool_details(&previous);
         }
         self.open = Some(topic.to_owned());
+        self.opened = true;
         self.ui(topic);
-        self.mark_read(topic);
         self.ask_commands(topic);
         // Who shares it may have changed since: asked again once named.
         self.people.remove(topic);
@@ -1335,11 +1511,13 @@ impl Model {
     /// Marks the chat read up to its newest agent message, as the apps do
     /// on opening it and scrolling to its end.
     pub(crate) fn mark_read(&mut self, topic: &str) {
-        if let Some(upto) = self.chat.mark_all_read(Some(topic))
+        // One not open, as from the agents' list, is read to its end.
+        let all = self.open.as_deref() != Some(topic);
+        if let Some(mut mark) = self.read_mark(topic, all)
             && self.online()
         {
-            self.outbox
-                .push(json!({"type": "read", "topic": topic, "upto": upto.to_string()}));
+            mark["type"] = json!("read");
+            self.outbox.push(mark);
         }
     }
 
@@ -1355,9 +1533,7 @@ impl Model {
     pub(crate) fn mark_read_covering(&mut self, topic: &str) {
         let mut reads = Vec::new();
         for topic in self.markable(topic) {
-            if let Some(upto) = self.chat.mark_all_read(Some(&topic)) {
-                reads.push(json!({"topic": topic, "upto": upto.to_string()}));
-            }
+            reads.extend(self.read_mark(&topic, true));
         }
         if !reads.is_empty() && self.online() {
             self.outbox.push(json!({"type": "read", "reads": reads}));
@@ -1369,9 +1545,7 @@ impl Model {
         let topics: Vec<String> = self.chat.state.topics.keys().cloned().collect();
         let mut reads = Vec::new();
         for topic in topics {
-            if let Some(upto) = self.chat.mark_all_read(Some(&topic)) {
-                reads.push(json!({"topic": topic, "upto": upto.to_string()}));
-            }
+            reads.extend(self.read_mark(&topic, true));
         }
         for chunk in reads.chunks(2000) {
             self.outbox.push(json!({"type": "read", "reads": chunk}));
@@ -1383,6 +1557,9 @@ impl Model {
     pub(crate) fn load_older(&mut self, topic: &str) -> bool {
         if !self.online() {
             return false;
+        }
+        if self.chat.log_of(Some(topic)).is_some() {
+            return self.older_live(topic);
         }
         let Some(before) = self.chat.load_older(Some(topic)) else {
             return false;
@@ -1396,10 +1573,28 @@ impl Model {
     /// for at once, not first when the owner scrolls.
     fn ask_newest(&mut self) {
         if let Some(topic) = self.open.clone()
+            && self.chat.log_of(Some(&topic)).is_none()
             && self.chat.list(&topic).is_empty()
         {
             self.load_older(&topic);
         }
+    }
+
+    /// Starts a failed start's agent again, in its chat; false when it offers none.
+    pub(crate) fn retry_start(&mut self, topic: &str) -> bool {
+        let start = self.topic(topic).and_then(|t| t.start.as_ref());
+        if !start.is_some_and(|start| start_view(start, now_ms()).retry) {
+            return false;
+        }
+        if !self.pending_actions(topic).iter().any(|a| a == "retry") {
+            self.agent_action(
+                topic,
+                "retry",
+                json!({"topic": topic}),
+                ToastSubject::default(),
+            );
+        }
+        true
     }
 
     /// Retry on a chat whose history read failed: the server reads it again,

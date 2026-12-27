@@ -1,7 +1,7 @@
 ---
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -123,6 +123,7 @@ Discord layout and behavior:
 | `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |
 | `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn; with the agent idle, drop what waits on its terminal or is being transcribed. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
+| `/undelete` | Take back a deletion that waits for the agent's computer |
 | `/photo <path>` | Send an image file from the agent's host or sandbox; a relative path starts at its directory |
 | `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. While its last answer is still on its way, nothing is reset and the chat asks to send it again. For Claude, use `/clear` locally. |
 | `/mute`, `/unmute` | Mute the topic's agent, or unmute it (see below) |
@@ -135,6 +136,8 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
 
 - **Text** goes to the topic's agent while it is idle, ready, or running, as a
   normal prompt and never an interrupt. In the root chat it goes to the Master.
+  While the agent waits for an approval, or Vendetta can't tell what it is doing, the
+  message waits and then goes by itself.
   Telegram reacts 👍 when the agent accepts a message and 👎 when it rejects one.
   A message the agent accepted but will never read, as when Claude drops it after
   Escape in its terminal or Codex's turn is stopped before it, turns 👎 with a "Not delivered" notice (Discord gives
@@ -166,9 +169,10 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   Telegram opens a reply, and Discord posts a prompt to reply to. A message sent
   while a question is open waits, shown Queued in the app and said so in Telegram
   and Discord, and goes once the question is answered or cancelled. A receipt confirms
-  what was accepted. Answering locally removes the buttons.
+  what was accepted. Answering locally removes the buttons. While the agent's worker
+  can't be reached, its card stays open and a press says why nothing was sent.
 - **Approvals** are never offered in Telegram or Discord: answer a permission dialog in
-  the terminal, or a Claude Code or omp one in the [apps](/using/apps/#questions-and-approvals).
+  the terminal, or a Claude Code or omp one, plans too, in the [apps](/using/apps/#questions-and-approvals).
   A message sent meanwhile waits until the call it asks about is done; `/stop` drops it.
   Antigravity's permission prompt, read off its terminal, comes to every chat as a
   card with its own options, as below.
@@ -256,7 +260,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
 - **Links to other agents**: an agent can link another agent's chat, or one of its
   replies, as `vendetta://conversation/…` (the `vendetta` skill tells it how). The
   app opens them in place. Discord links to that channel or reply message; otherwise
-  the link goes to the web client when `[plugins.app] public_url` is set,
+  the link goes to the web app ([Links](/using/apps/#links)) when `[plugins.app] public_url` is set,
   and is shown as its label alone without it.
 
 **Muted agents** keep their topics current, but Telegram delivers their messages
@@ -291,6 +295,13 @@ for it, up to 30 seconds.
 max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 ```
 
+## When the agents can't be reached
+
+A message sent while Vendetta can't reach its agents, as when a computer's connection just
+dropped, waits and says so. It goes by itself, once and in the order you sent it, also after
+the messaging service restarts. `/stop`, or Stop in the apps, takes it back before it goes.
+A message to a deleted chat is refused.
+
 ## Stopping and deleting
 
 - `/stop`, crashes, and the [idle timeout](/using/agents/#idle-timeout) keep the conversation
@@ -303,13 +314,14 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 - `/stop`, and Stop in the apps, drop what still waits for the agent, a voice note being
   transcribed included, and the chat says how many messages that was. A restart keeps
   them for the restarted agent, or restores the conversation with them if the agent
-  did not come back. If the agent exits by itself, the chat says what did not go.
+  did not come back. If the agent exits by itself, what waits restores the conversation,
+  once: if the agent exits again, the chat says what did not go.
 - An agent that waits on an approval or a question is not ended by `/stop` or `/delete` in
   Telegram and the app: the chat says so, and you answer it first.
 - `/delete` (after **Yes, delete** on Telegram) SIGTERMs the exact agent once; its topic
   is deleted after it has exited. On Telegram and in the app, a `/delete` whose agent has
   not exited after 15 minutes is given up, and the chat says so. If the conversation was
-  resumed meanwhile, nothing is deleted. Auto-delete and ephemeral chats delete topics the same
+  resumed or kept meanwhile, nothing is deleted. Auto-delete and ephemeral chats delete topics the same
   way ([Keeping and deleting](/using/agents/#keeping-and-deleting)).
 - Deleting a topic in Telegram itself does not stop the agent: the Bot API reports no
   such event.
@@ -325,10 +337,12 @@ it**:
 - For anything else the affected conversation pauses. On Telegram and in the app,
   after 15 minutes the operation is retired with a notice asking you to check the
   agent terminal. An uncertain reply is dropped without one.
+  In the app, a reply cut off as the app plugin itself ended holds nothing: the chat's
+  history shows it once the plugin is back.
 - An uncertain deletion counts as done.
 - An unconfirmed tool image is skipped at once, so the final answer still arrives.
 - A send the platform refuses is not uncertain: a rate-limited reply waits and is
-  sent later; any other refused part is skipped. The journal names the reason.
+  sent later; any other refused part is skipped. The worker's log names the reason.
 
 To retire a Telegram one sooner, stop the worker, then:
 
@@ -341,7 +355,7 @@ vendetta telegram recovery retire --checkpoint BASENAME --revision REVISION \
 Checkpoints in `~/.local/state/vendetta/notifications/` hold IDs, cursors, and
 receipts, never credentials, prompts, or replies. Don't delete them to force a
 retry. A chat whose checkpoint is out of step is dropped as it loads, with a
-journal line. If a platform's checkpoint can't be read at all, its chats stop
+log line. If a platform's checkpoint can't be read at all, its chats stop
 updating and you get an alert naming the platform.
 
 `worker.log` records each message's handling as `messaging_delivery` lines with IDs

@@ -62,7 +62,12 @@ impl App {
                     _ => format!("Delete {} agents?", agents.len()),
                 },
                 agents.clone(),
-                "It runs on another worker, which stops it if idle and deletes its conversation, chats, and topics there and here. Its files stay.".to_owned(),
+                match agents.as_slice() {
+                    [agent] if agent.exited => "It ran on another worker, which deletes its conversation, chats, and topics there and here. Its files stay.",
+                    [_] => "It runs on another worker, which stops it if idle and deletes its conversation, chats, and topics there and here. Its files stay.",
+                    _ => "They run on other workers, which stop each one if idle and delete its conversation, chats, and topics there and here. Their files stay.",
+                }
+                .to_owned(),
                 crate::dialog::RED,
                 "delete",
             ),
@@ -146,12 +151,12 @@ impl App {
     /// A project file's info: what it declares and where it stands, with
     /// what the trust key decides about it.
     pub(in crate::ui) fn draw_file_info(&mut self, frame: &mut Frame) {
-        let Mode::FileInfo(folder) = &self.mode else {
+        let Mode::FileInfo(place) = &self.mode else {
             return;
         };
         let keys = &self.config.keys;
         let trust = keys.label(Action::Trust);
-        let file = self.teams.files.iter().find(|file| &file.folder == folder);
+        let file = self.file_at(place);
         let actions = file.and_then(file_actions);
         let (title, lines) = match file {
             Some(file) => (
@@ -162,7 +167,7 @@ impl App {
                 "vendetta.toml".to_owned(),
                 vec![Line::raw(format!(
                     "The worker no longer lists {}/vendetta.toml.",
-                    folder.trim_end_matches('/')
+                    place.trim_end_matches('/')
                 ))],
             ),
         };
@@ -330,7 +335,14 @@ impl App {
         );
     }
 
-    pub(in crate::ui) fn draw_deletion(&mut self, frame: &mut Frame, deletion: &Deletion) {
+    /// The confirmation of `deletion`, and that `elsewhere` agents of other
+    /// workers are asked about next.
+    pub(in crate::ui) fn draw_deletion(
+        &mut self,
+        frame: &mut Frame,
+        deletion: &Deletion,
+        elsewhere: usize,
+    ) {
         let width = self.overlay_width(frame.area(), 84);
         let mut lines = deletion_lines(
             deletion,
@@ -355,6 +367,16 @@ impl App {
                     if declared == 1 { "it" } else { "them" },
                 ),
                 Style::default().fg(YELLOW),
+            ));
+        }
+        if elsewhere > 0 {
+            lines.push(Line::raw(""));
+            lines.push(Line::styled(
+                match elsewhere {
+                    1 => "Then asks about the agent on another worker.".to_owned(),
+                    n => format!("Then asks about the {n} agents on other workers."),
+                },
+                Style::default().fg(MUTED),
             ));
         }
         let confirm = if deletion.entries.is_empty() {

@@ -1,7 +1,10 @@
 //! Off-thread `send_message` dispatch, per-chat hold queue, and receipt settlement.
 
 use super::super::*;
-use super::InFlightSend;
+use super::{InFlightSend, Sent};
+use crate::app_wire::Receipt;
+use crate::backend::Prompt;
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 pub(super) struct SendTarget<'a> {
     pub(super) update: &'a Incoming,
@@ -26,6 +29,16 @@ impl Router {
         self.sending
             .iter()
             .any(|send| send.update.sequence == sequence)
+    }
+
+    /// Whether the update `sequence` is being sent or transcribed off the
+    /// router's thread, or waits behind one that is.
+    pub(in super::super) fn in_flight(&self, sequence: i64) -> bool {
+        let sending = self.sending.iter().map(|send| (&send.update, &send.held));
+        let spoken = self.spoken.iter().map(|send| (&send.update, &send.held));
+        sending.chain(spoken).any(|(update, held)| {
+            update.sequence == sequence || held.iter().any(|held| held.sequence == sequence)
+        })
     }
 
     pub(in super::super) fn is_stop_command(&self, update: &Incoming) -> bool {
@@ -77,12 +90,23 @@ impl Router {
         'sends: while index < self.sending.len() {
             let outcome = match self.sending[index].receiver.as_mut() {
                 Some(rx) => match rx.try_recv() {
-                    Ok(reply) => Some(Self::map_control_result(reply)),
+                    // Whatever came of it, a cancelled one is not sent again.
+                    Ok(sent) if self.sending[index].cancel => self.after_cancel(index, sent)?,
+                    Ok(sent) => {
+                        self.sending[index].why = sent.standing.why();
+                        let request = self.sending[index].update.request.as_deref();
+                        let standing = request.and_then(|request| sent.standing.of(request));
+                        self.answer_of(index, Self::map_control_result(sent.result), standing)?
+                    }
                     Err(std::sync::mpsc::TryRecvError::Empty) => None,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        Some(Self::map_control_result(Err(anyhow::anyhow!(
+                        let ended = Self::map_control_result(Err(anyhow::anyhow!(
                             "Background send_message thread ended without a reply"
-                        ))))
+                        )));
+                        match self.sending[index].cancel {
+                            true => Some(ended),
+                            false => self.answer_of(index, ended, None)?,
+                        }
                     }
                 },
                 None => None,
@@ -151,6 +175,203 @@ impl Router {
         result
     }
 
+    /// What came of the send at `index`, tried in vain: of one its worker saves, how it stands
+    /// there, or none while it is sent again under the same request.
+    fn answer_of(
+        &mut self,
+        index: usize,
+        outcome: Result<Value>,
+        standing: Option<Option<Value>>,
+    ) -> Result<Option<Result<Value>>> {
+        let send = &self.sending[index];
+        let (Err(error), Some(prompt), Some(request)) =
+            (&outcome, send.again.clone(), send.update.request.clone())
+        else {
+            return Ok(Some(outcome));
+        };
+        let (key, agent) = (send.key.clone(), send.agent.clone());
+        let over = send.dropped || sandboxes::refused(error).is_some() || self.gone_for_good(&key);
+        match standing {
+            Some(Some(listed)) => {
+                return Ok(Some(Ok(json!({
+                    "id": agent.id, "submitted": true, "prompt": listed["prompt"],
+                    "delivery": listed["delivery"], "reason": listed["why"],
+                    "row": GivenRow { source: request, ts_ms: 0 },
+                }))));
+            }
+            // Its worker answers, and did not take it at two tries.
+            Some(None) if self.sending[index].missed > 0 => return Ok(Some(outcome)),
+            Some(None) => self.sending[index].missed += 1,
+            None => {}
+        }
+        if over || self.stopped(&agent.process_key) {
+            return Ok(Some(outcome));
+        }
+        let rx = self.spawn_send(&agent, prompt, true)?;
+        let send = &mut self.sending[index];
+        send.receiver = Some(rx);
+        let why = send.why;
+        // Those behind it wait for the same.
+        let waits: Vec<_> = std::iter::once(&send.update)
+            .chain(&send.held)
+            .filter_map(|update| Some((update.destination.clone(), update.message_id.clone()?)))
+            .collect();
+        for (destination, message) in waits {
+            self.show_away(&destination, &message, why)?;
+        }
+        Ok(None)
+    }
+
+    /// Sends `prompt` to the worker of `agent` off this thread, `tried` if it went
+    /// before, and asks how it stands there if nothing came of it.
+    fn spawn_send(
+        &mut self,
+        agent: &Agent,
+        prompt: Prompt,
+        tried: bool,
+    ) -> Result<std::sync::mpsc::Receiver<Sent>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let control = self.control.clone();
+        let inbox = self.observed.inbox().cloned();
+        let agent = agent.clone();
+        let send_timeout = self.send_timeout;
+        vendetta_instance::Builder::new()
+            .name("send-message".into())
+            .spawn(move || {
+                let result = control.send_message(
+                    &agent.id,
+                    &agent.conversation_key,
+                    &agent.process_key,
+                    &prompt,
+                    (send_timeout, tried),
+                );
+                let standing = match (&result, &prompt.request) {
+                    (Err(_), Some(request)) => {
+                        control.standing(&agent.conversation_key, std::slice::from_ref(request))
+                    }
+                    _ => Default::default(),
+                };
+                let _ = tx.send(Sent {
+                    result,
+                    standing,
+                    back: None,
+                });
+                if let Some(inbox) = inbox {
+                    inbox.notify();
+                }
+            })?;
+        Ok(rx)
+    }
+
+    /// Takes the message on its way off this thread back, if it is one its worker saves; false for
+    /// any other.
+    pub(in super::super) fn cancel_sending(
+        &mut self,
+        destination: &Destination,
+        message: &str,
+    ) -> Result<bool> {
+        let send = self.sending.iter_mut().find(|send| {
+            send.receiver.is_some()
+                && send.again.is_some()
+                && send.update.destination == *destination
+                && send.update.message_id.as_deref() == Some(message)
+        });
+        let Some(send) = send else {
+            return Ok(false);
+        };
+        send.cancel = true;
+        let sequence = send.update.sequence;
+        self.owe_cancel(sequence, true)?;
+        Ok(true)
+    }
+
+    /// What came of the cancelled send at `index`: none while its worker is still asked, or once it
+    /// is settled as cancelled.
+    fn after_cancel(&mut self, index: usize, sent: Sent) -> Result<Option<Result<Value>>> {
+        let send = &self.sending[index];
+        let (update, key, agent) = (send.update.clone(), send.key.clone(), send.agent.clone());
+        match sent.back {
+            Some(Ok(())) => {}
+            // An older worker, which may have given it: sent again it could run.
+            Some(Err(why)) if why == "unknown" => {
+                return Ok(Some(Self::map_control_result(sent.result)));
+            }
+            Some(Err(why)) => {
+                // Asked for again, it is told as it stands.
+                self.sending[index].cancel = false;
+                self.sending[index].missed = 0;
+                self.owe_cancel(update.sequence, false)?;
+                self.notice(&update.destination, receipts::not_withdrawn(&why))?;
+                let prompt = self.sending[index].again.clone().unwrap_or_default();
+                let rx = self.spawn_send(&agent, prompt, true)?;
+                self.sending[index].receiver = Some(rx);
+                return Ok(None);
+            }
+            // Its worker answers, and twice could not take it back: nobody can say.
+            None if send.dropped
+                || self.gone_for_good(&key)
+                || sent.standing.is_answered() && send.missed > 1 =>
+            {
+                return Ok(Some(Self::map_control_result(sent.result)));
+            }
+            None => {
+                let send = &mut self.sending[index];
+                send.missed = match sent.standing.is_answered() {
+                    true => send.missed + 1,
+                    false => 0,
+                };
+                let why = sent.standing.why();
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (control, limit) = (self.control.clone(), self.send_timeout);
+                let inbox = self.observed.inbox().cloned();
+                let request = update.request.clone().unwrap_or_default();
+                vendetta_instance::Builder::new()
+                    .name("take-back".into())
+                    .spawn(move || {
+                        let end = Instant::now() + limit;
+                        let mut back = control.take_back(&key, &request);
+                        while back.is_none() && Instant::now() < end {
+                            std::thread::sleep(Duration::from_millis(500).min(limit));
+                            back = control.take_back(&key, &request);
+                        }
+                        let standing = match &back {
+                            None => control.standing(&key, std::slice::from_ref(&request)),
+                            Some(_) => Default::default(),
+                        };
+                        let _ = tx.send(Sent {
+                            result: Err(anyhow::anyhow!("Its worker did not answer")),
+                            standing,
+                            back,
+                        });
+                        if let Some(inbox) = inbox {
+                            inbox.notify();
+                        }
+                    })?;
+                self.sending[index].receiver = Some(rx);
+                if let Some(message) = &update.message_id {
+                    self.show_away(&update.destination, message, why)?;
+                }
+                return Ok(None);
+            }
+        }
+        self.sending[index].receiver = None;
+        self.clear_pending_input(&key, update.sequence);
+        self.disown(update.sequence);
+        self.save()?;
+        if let Some(message) = &update.message_id {
+            self.end_held(&update.destination, message, Some(Receipt::Cancelled));
+        }
+        Ok(None)
+    }
+
+    /// Whether nothing will answer for the conversation `key` any more: its computer was removed, or
+    /// its chat deleted.
+    fn gone_for_good(&self, key: &str) -> bool {
+        let mut topics = self.state.topics.iter();
+        self.chats.deleted.contains(key)
+            || topics.any(|topic| topic.conversation_key == key && topic.deleted)
+    }
+
     fn send_wait(&mut self, agent: &Agent) -> Duration {
         #[cfg(not(any(test, feature = "testing")))]
         if self.has(agent.provider.as_str(), Capability::ScreenPrompts) {
@@ -169,17 +390,49 @@ impl Router {
         )
     }
 
+    /// The id `update` is saved under where the worker of `agent` does that;
+    /// none for one that is sent as any other.
+    pub(super) fn request_of<'a>(update: &'a Incoming, agent: &Agent) -> Option<&'a str> {
+        let request = update.request.as_deref()?;
+        (agent.saves_messages && agent.sandbox.is_none()).then_some(request)
+    }
+
+    /// Whether `update` goes to the worker of `agent` whatever that agent does,
+    /// and waits there, saved: a message of words, photos and files that nothing
+    /// sent before it waits here ahead of. An album is one, by its first member.
+    pub(in super::super) fn goes_saved(&self, update: &Incoming, agent: &Agent) -> bool {
+        let key = &agent.conversation_key;
+        Self::request_of(update, agent).is_some()
+            && update.callback.is_none()
+            && update.reply_to.is_none()
+            && !std::iter::once(update)
+                .chain(&update.album)
+                .any(|member| member.voice.is_some() || member.reply_voice.is_some())
+            && update
+                .marks
+                .as_ref()
+                .is_none_or(|marks| marks.clips.is_empty())
+            && !waiting::stopping(agent)
+            && !self.held_prompts.contains_key(key)
+            && !self.held_stops.contains_key(key)
+    }
+
+    /// `own` when its worker saves it under its id.
     pub(super) fn dispatch_send_message(
         &mut self,
-        update: &Incoming,
+        (update, own): (&Incoming, bool),
         key: &str,
         current: &Agent,
-        prompt: &str,
+        (text, files): (String, Vec<String>),
         voice_transcript: Option<String>,
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
-        if !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
-            let receipt = self.call("send_message", json!({"id": current.id, "text": prompt}));
+        let own = own.then(|| update.request.clone()).flatten();
+        if own.is_none() && !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
+            let receipt = self.call(
+                "send_message",
+                json!({"id": current.id, "text": text, "request": update.request}),
+            );
             return self.finish_send_message(
                 SendTarget {
                     update,
@@ -196,31 +449,25 @@ impl Router {
         }
         self.active()?;
         self.commit_durable()?;
-        let (tx, rx) = std::sync::mpsc::channel();
-        let control = self.control.clone();
-        let inbox = self.observed.inbox().cloned();
-        let expected_id = current.id.clone();
-        let conversation_key = current.conversation_key.clone();
-        let process_key = current.process_key.clone();
-        let prompt_text = prompt.to_owned();
-        let send_timeout = self.send_timeout;
-        vendetta_instance::Builder::new()
-            .name("send-message".into())
-            .spawn(move || {
-                let result = control.send_message(
-                    &expected_id,
-                    &conversation_key,
-                    &process_key,
-                    &prompt_text,
-                    send_timeout,
-                );
-                let _ = tx.send(result);
-                if let Some(inbox) = inbox {
-                    inbox.notify();
-                }
-            })?;
+        let prompt = Prompt {
+            text,
+            request: own,
+            files,
+        };
+        let rx = self.spawn_send(current, prompt.clone(), false)?;
         let wait = self.send_wait(current);
-        match rx.recv_timeout(wait) {
+        let again = prompt.request.is_some().then_some(prompt);
+        let answered = match rx.recv_timeout(wait) {
+            // Its worker says how it stands (`answer_of`).
+            Ok(sent) if sent.result.is_err() && again.is_some() => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(sent);
+                Err((std::sync::mpsc::RecvTimeoutError::Timeout, rx))
+            }
+            Ok(sent) => Ok(sent.result),
+            Err(error) => Err((error, rx)),
+        };
+        match answered {
             Ok(result) => self.finish_send_message(
                 SendTarget {
                     update,
@@ -234,7 +481,7 @@ impl Router {
                 },
                 Self::map_control_result(result),
             ),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            Err((std::sync::mpsc::RecvTimeoutError::Timeout, rx)) => {
                 self.sending.push(InFlightSend {
                     update: update.clone(),
                     key: key.to_owned(),
@@ -244,10 +491,15 @@ impl Router {
                     cut,
                     receiver: Some(rx),
                     held: std::collections::VecDeque::new(),
+                    again,
+                    missed: 0,
+                    why: receipts::AWAY,
+                    cancel: false,
+                    dropped: false,
                 });
                 Ok(())
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => self.finish_send_message(
+            Err((std::sync::mpsc::RecvTimeoutError::Disconnected, _)) => self.finish_send_message(
                 SendTarget {
                     update,
                     key,
@@ -262,6 +514,43 @@ impl Router {
                     "Background send_message thread ended without a reply"
                 ))),
             ),
+        }
+    }
+
+    /// Says which row of the message log the owner's message becomes, before its agent gets it. Only
+    /// a Mod tells the log of it then; a command is no message there, unless it is `saved`.
+    pub(super) fn name_row(&mut self, update: &Incoming, agent: &Agent, prompt: &str, saved: bool) {
+        if let Some(request) = &update.request
+            && self.has(agent.provider.as_str(), Capability::ModBridge)
+            && (saved || !prompt.trim_start().starts_with('/'))
+        {
+            let source = if saved {
+                request.clone()
+            } else {
+                vendetta_protocol::given_source(request)
+            };
+            self.show_row(update, Some(&GivenRow { source, ts_ms: 0 }));
+        }
+    }
+
+    /// The row the send's answer names, or none where the log took no message it got.
+    fn row_named(&mut self, update: &Incoming, receipt: &Value) {
+        let row: Option<GivenRow> =
+            serde_json::from_value(receipt["row"].clone()).unwrap_or_default();
+        if row.is_some() || receipt["submitted"] == true {
+            self.show_row(update, row.as_ref());
+        }
+    }
+
+    fn show_row(&mut self, update: &Incoming, row: Option<&GivenRow>) {
+        if !self.commit_or_skip() {
+            return;
+        }
+        for member in std::iter::once(update).chain(&update.album) {
+            if let Some(message) = &member.message_id {
+                let transport = self.transport.unrecorded();
+                let _ = transport.input_row(&update.destination, message, row);
+            }
         }
     }
 
@@ -299,6 +588,9 @@ impl Router {
             .iter()
             .position(|topic| topic.conversation_key == key);
         let deleted = index.is_some_and(|i| self.state.topics[i].deleted);
+        if let Ok(receipt) = &receipt {
+            self.row_named(update, receipt);
+        }
         // A sandbox refusal reached nothing: the prompt is rejected, never
         // uncertain, and the topic stays open for the next one.
         let receipt = match receipt {
@@ -330,10 +622,11 @@ impl Router {
             && receipt["rejected"] == true
         {
             self.clear_pending_input(key, update.sequence);
-            let reason = serde_json::from_value::<vendetta_protocol::InputBlockReason>(
+            let given = serde_json::from_value::<Option<vendetta_protocol::InputBlockReason>>(
                 receipt["reason"].clone(),
             )
-            .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
+            .unwrap_or(Some(vendetta_protocol::InputBlockReason::Unavailable));
+            let reason = given.unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
             // Something holds its terminal: its card, the message behind it. An
             // approval its state does not tell of is seen there alone too.
             let unsaid = reason == vendetta_protocol::InputBlockReason::Approval
@@ -361,6 +654,16 @@ impl Router {
                     }))
             {
                 return self.hold_behind_approval(update, current);
+            }
+            // It passes by itself: held as data, nothing waits for it. One sent
+            // off this thread may have had a /stop since, which it must not outlive.
+            if !deleted
+                && waiting::passing(given)
+                && !self.has(current.provider.as_str(), Capability::ScreenPrompts)
+                && let Some(index) = index
+                && self.hold_passing(index, update, current, waiting::Block::Reason(given))?
+            {
+                return Ok(());
             }
             self.refuse_input(update, Refusal::Worker(reason))?;
             if deleted {
@@ -423,9 +726,15 @@ impl Router {
         {
             self.notice(&update.destination, output)?;
         }
-        // A photo's batch has no read to follow.
-        if images_empty && let Some(message) = update.message_id.as_deref() {
-            self.follow_prompt(&update.destination, message, &receipt);
+        if let Some(message) = update.message_id.as_deref() {
+            if images_empty {
+                self.follow_prompt(&update.destination, message, &receipt);
+                let why = serde_json::from_value(receipt["reason"].clone()).ok();
+                self.saved_waits(key, current, update, why)?;
+            } else {
+                // A photo's batch has no read to follow.
+                self.end_held(&update.destination, message, None);
+            }
         }
         if let Some(pending) = update
             .marks

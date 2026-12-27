@@ -53,10 +53,6 @@ impl vendetta_agents::agents::above::Above for Areas {
         crate::workflows::resolve::scoped_projects()
     }
 
-    fn app_address(&self) -> (Option<String>, Option<u16>) {
-        vendetta_people::people::tailnet::ask_app_address()
-    }
-
     fn launch_environment(
         &self,
         provider: &str,

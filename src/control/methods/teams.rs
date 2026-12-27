@@ -3,6 +3,7 @@
 use super::*;
 use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::control::{TeamUpdate, Told};
+use vendetta_protocol::rpc::deletions::{ListWaitingDeletions, TakeBackDeletion, WaitingDeletions};
 use vendetta_protocol::rpc::teams::{
     AgentOrder, AssignAgents, Choices, DeleteAgent, EphemeralAgents, GetAgentOrder, GetPins,
     KeepAgents, MuteAgents, QuietSchedule, ReleaseAgents, SetAgentOrder, SetManagers, SetPin,
@@ -25,6 +26,8 @@ pub(super) const METHODS: &[Method] = &[
     ("quiet_schedule", quiet_schedule),
     ("list_order", list_order),
     ("delete_agent", delete_agent),
+    ("waiting_deletions", waiting_deletions),
+    ("take_back_deletion", take_back_deletion),
     ("keep_agents", keep_agents),
     ("ephemeral_agents", ephemeral_agents),
     ("team_update", team_update),
@@ -44,6 +47,13 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         vendetta_protocol::text_ok(&told.text, 64 * 1024),
         "A team update is 1 to 64 KiB of text"
     );
+    // A made host's words are not this worker's: a team update alone, quoted.
+    if !control.is_linked_owner() {
+        let host = told.host.context("team_update names the host it is from")?;
+        let text = vendetta_agents::agents::relay::from_host(&host, &told.manager, &told.text);
+        let refused = control.tell_team_update(&told.manager, &text);
+        return answered(refused, true);
+    }
     let own = Own::named(&told.name)
         .with_context(|| format!("Not a prompt of the worker's: {}", told.name))?;
     let refused = control.tell(
@@ -53,6 +63,19 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         own,
         told.request.as_deref(),
         &[],
+    );
+    answered(refused, told.update)
+}
+
+/// What a manager's telling came to. One not running on a worker just started
+/// may still come up, so the asker of an update keeps it and asks again.
+fn answered(refused: Option<String>, update: bool) -> Result<Value> {
+    ensure!(
+        !update
+            || refused.as_deref() != Some(super::handoff::MANAGER_NOT_RUNNING)
+            || !crate::control::server::agents_may_start(),
+        "{}: the manager is not running yet",
+        vendetta_protocol::WORKER_STARTING
     );
     Ok(serde_json::to_value(Told { refused })?)
 }
@@ -392,7 +415,20 @@ pub(crate) fn list_order_of(
 
 fn delete_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: DeleteAgent = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(control.delete_agent(&args.agent)?)?)
+    Ok(serde_json::to_value(control.delete_agent(&args)?)?)
+}
+
+fn waiting_deletions(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let _: ListWaitingDeletions = serde_json::from_value(arguments)?;
+    let deletions = vendetta_agents::agents::waiting_deletions::current();
+    Ok(serde_json::to_value(WaitingDeletions {
+        deletions: (*deletions).clone(),
+    })?)
+}
+
+fn take_back_deletion(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: TakeBackDeletion = serde_json::from_value(arguments)?;
+    control.take_back_deletion(&args.agent)
 }
 
 fn keep_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

@@ -81,8 +81,15 @@ def main():
             def dialog(**extra):
                 return call('read_agent_dialog', {'id': agent()['id'], **extra})['dialog']
 
+            def log():
+                """The end of OpenCode's own log, which goes with the folder."""
+                lines = [line for file in sorted((directory / 'data/opencode/log').glob('*.log'))
+                         for line in file.read_text(errors='replace').splitlines()]
+                return '\n'.join(lines[-60:]) or 'OpenCode logged nothing'
+
             # Its plugin package is in place: it draws once started.
-            wait_for(lambda: 'Ask anything' in screen(), lambda: f'OpenCode did not draw:\n{screen()}', 60)
+            wait_for(lambda: 'Ask anything' in screen(),
+                     lambda: f'OpenCode did not draw:\n{screen().strip()}\n{log()}', 60)
             # Keys reach it once its first key is in, an Esc, which does nothing else in its
             # editor; a key that follows it within the escape time reads as Alt+x, so x is
             # typed again until it shows. (End there aborts OpenCode 1.17.)

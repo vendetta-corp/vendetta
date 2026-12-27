@@ -20,6 +20,7 @@ pub(crate) mod coordinator;
 mod create_photos;
 mod ephemeral;
 mod held_restart;
+mod late_session;
 mod owner_agents;
 mod owner_run;
 mod peer_team_updates;
@@ -33,16 +34,20 @@ mod prompt_lines;
 mod remote_services_people;
 pub(crate) mod sandbox;
 mod sandbox_agents;
+mod sandbox_chats;
 mod sandbox_declared_recreate;
 mod sandbox_host_agents;
+mod sandbox_host_calls;
 mod sandbox_link;
 mod sandbox_project_file;
+mod sandbox_reach;
 mod sandbox_recreate;
 mod sandbox_schedules;
 mod sandbox_stopped;
 mod sandbox_team_updates;
 mod secrets;
 mod secrets_people;
+mod shared_launch;
 mod sharing_store;
 mod team_create;
 mod team_relay;
@@ -64,15 +69,64 @@ pub(crate) fn own_program() -> PathBuf {
     PathBuf::from(format!("/proc/{}/exe", std::process::id()))
 }
 
-/// Puts this test binary at `program`, whose name its process then has. macOS
-/// names a process after what a symlink points to, and gives a hard link's path as
-/// any of its names, so there it is a copy.
-pub(crate) fn place_own_program(program: &Path) {
-    if cfg!(target_os = "macos") {
-        std::fs::copy(own_program(), program).unwrap();
-    } else {
-        std::os::unix::fs::symlink(own_program(), program).unwrap();
+/// This test binary as a program whose process is named `name`: a link in
+/// `dir`. macOS names a process after what a symlink points to, and gives a
+/// hard link's path as any of its names, so there it is a copy, beside the
+/// binary: one for every test of a build, as macOS reads a new program whole
+/// before it first starts, seconds for one this large, many on a busy machine.
+/// Whoever makes it starts it once, so no test's wait for an agent has that in it.
+pub(crate) fn own_program_named(dir: &Path, name: &str) -> PathBuf {
+    if !cfg!(target_os = "macos") {
+        let program = dir.join(name);
+        let _ = std::fs::remove_file(&program);
+        std::os::unix::fs::symlink(own_program(), &program).unwrap();
+        return program;
     }
+    use std::os::unix::fs::MetadataExt;
+    /// Of the folder of one build's copies, before its inode and time.
+    const COPIES: &str = "world-programs-";
+    let own = own_program();
+    let built = own.metadata().unwrap();
+    let beside = own.parent().unwrap();
+    let copies = beside.join(format!(
+        "{COPIES}{}-{}-{}",
+        built.ino(),
+        built.mtime(),
+        built.mtime_nsec()
+    ));
+    let program = copies.join(name);
+    let started = copies.join(format!("{name}.started"));
+    if started.exists() {
+        return program;
+    }
+    // Those of builds no test runs from any more.
+    let old = |entry: &std::fs::DirEntry| {
+        let hour = std::time::Duration::from_secs(60 * 60);
+        let made = entry.metadata().and_then(|folder| folder.modified());
+        entry.file_name().to_string_lossy().starts_with(COPIES)
+            && entry.path() != copies
+            && made.is_ok_and(|made| made.elapsed().is_ok_and(|age| age > hour))
+    };
+    for entry in std::fs::read_dir(beside).unwrap().flatten().filter(old) {
+        let _ = std::fs::remove_dir_all(entry.path());
+    }
+    std::fs::create_dir_all(&copies).unwrap();
+    // One test makes it, whole once it has its name.
+    let making = std::fs::File::create(copies.join("making")).unwrap();
+    making.lock().unwrap();
+    if !started.exists() {
+        let part = copies.join(format!("{name}.part"));
+        std::fs::copy(own, &part).unwrap();
+        std::fs::rename(&part, &program).unwrap();
+        // Under its last name: a renamed program is read again. It runs no test.
+        let ran = std::process::Command::new(&program)
+            .args(["--exact", "none"])
+            .stdout(std::process::Stdio::null())
+            .status();
+        assert!(ran.unwrap().success(), "{program:?} does not start");
+        std::fs::File::create(&started).unwrap();
+    }
+    program
 }
 
 /// Writes `dir/launch-fixture`, the fixture harness's program for the calling
@@ -82,9 +136,7 @@ pub(crate) fn fixture_launcher(dir: &Path) -> PathBuf {
     // and runs this binary as the agent, named as the harness detects it.
     let agent = dir.join("agent");
     std::fs::create_dir_all(&agent).unwrap();
-    let program = agent.join(vendetta_layers_testing::fixture::ID);
-    let _ = std::fs::remove_file(&program);
-    place_own_program(&program);
+    let program = own_program_named(&agent, vendetta_layers_testing::fixture::ID);
     let launcher = dir.join("launch-fixture");
     let state = PathBuf::from(vendetta_protocol_rt::dirs::var_os("XDG_STATE_HOME").unwrap());
     let quote = |path: &Path| format!("'{}'", path.display());
@@ -728,7 +780,8 @@ fn started(
         .collect();
     let mut environment: Vec<CString> = std::env::vars_os()
         .filter(|(name, _)| {
-            !matches!(name.to_str(), Some("TMUX" | "TMUX_PANE"))
+            // Of whoever runs this test, whose terminal is none of the World's.
+            !matches!(name.to_str(), Some("TMUX" | "TMUX_PANE" | "SSH_CONNECTION"))
                 && !set.iter().any(|(set, _)| name == *set)
         })
         .map(|(name, value)| {
@@ -1048,7 +1101,16 @@ pub(crate) fn agent_main() {
             "text_supported": true,
         });
         match request["op"].as_str() {
-            Some("inspect") => {}
+            Some("inspect") => {
+                // The dialogs the test opened in it.
+                if let Ok(open) = std::fs::read_to_string(dir.join(format!("approvals-{pid}"))) {
+                    response["approvals"] = serde_json::from_str(&open).unwrap();
+                }
+            }
+            Some("approve") => {
+                std::fs::remove_file(dir.join(format!("approvals-{pid}"))).unwrap();
+                response["submitted"] = json!(true);
+            }
             Some(op @ ("text" | "image")) => {
                 let mut file = std::fs::OpenOptions::new()
                     .create(true)
@@ -1092,79 +1154,89 @@ pub(crate) fn agent_main() {
 
 /// Answers each `call-PID` file the test writes in `dir`: `{method, params}`
 /// called on the worker's control socket from this process `pid`, as its
-/// own CLI would; the answer in `called-PID`, `{result}` or `{error}`.
+/// own CLI would; the answer in `called-PID`, `{result}` or `{error}`. One in
+/// `call-PID-beside` is called at once too, whatever still waits.
 fn answer_calls(dir: &Path, pid: u32) {
-    let (request, answer) = (
-        dir.join(format!("call-{pid}")),
-        dir.join(format!("called-{pid}")),
-    );
+    let files = [pid.to_string(), format!("{pid}-beside")].map(|caller| {
+        (
+            dir.join(format!("call-{caller}")),
+            dir.join(format!("called-{caller}")),
+        )
+    });
     vendetta_instance::spawn(move || {
         loop {
-            if let Ok(text) = std::fs::read_to_string(&request) {
-                let _ = std::fs::remove_file(&request);
-                let asked: Value = serde_json::from_str(&text).unwrap();
-                let called = vendetta_instance::var_os(AGENT_CONTROL)
-                    .map(PathBuf::from)
-                    .map_or_else(vendetta_protocol_rt::socket_path, Ok)
-                    .and_then(|socket| vendetta_protocol_rt::Client::connect(&socket, "fixture"))
-                    .and_then(|client| {
-                        // A connection knows the ids it listed: an `id` given as a
-                        // conversation key is resolved by its listing, as the CLI does.
-                        // A history method's: its entry, as listed here, even while
-                        // a closing agent of the conversation is still listed live.
-                        let history = asked["method"]
-                            .as_str()
-                            .is_some_and(|method| method.contains("history"));
-                        // Only a call naming a handle needs the listing.
-                        let named = asked["params"].get("id").is_some()
-                            || asked["params"].get("ids").is_some();
-                        let listed = if history || !named {
-                            json!({})
-                        } else {
-                            client.call("list_agents", json!({}))?
-                        };
-                        let mut params = asked["params"].clone();
-                        if let Some(key) = params["id"]
-                            .as_str()
-                            .filter(|id| id.starts_with("vendetta:"))
-                            .map(str::to_owned)
-                            && let Some(found) = listed["agents"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|agent| agent["conversation_key"] == key.as_str())
-                        {
-                            params["id"] = found["id"].clone();
-                        } else if let Some(key) = params["id"]
-                            .as_str()
-                            .filter(|id| id.starts_with("vendetta:"))
-                            .map(str::to_owned)
-                            && history
-                        {
-                            let history = client.call("list_history", json!({}))?;
-                            if let Some(found) = history["entries"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|entry| entry["conversation_key"] == key.as_str())
-                            {
-                                params["id"] = found["id"].clone();
-                            }
-                        }
-                        client.call(asked["method"].as_str().unwrap(), params)
-                    });
-                let written = match called {
-                    Ok(result) => json!({"result": result}),
-                    Err(error) => json!({"error": format!("{error:#}")}),
-                };
-                let partial = answer.with_extension("tmp");
-                std::fs::write(&partial, written.to_string()).unwrap();
-                std::fs::rename(partial, &answer).unwrap();
+            for (request, answer) in &files {
+                if let Ok(text) = std::fs::read_to_string(request) {
+                    let _ = std::fs::remove_file(request);
+                    let answer = answer.clone();
+                    vendetta_instance::spawn(move || answer_call(&text, &answer));
+                }
             }
             // sleep-ok: a stand-in's serving loop, which looks for a request each step.
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     });
+}
+
+/// Makes the call `text` asks for and writes what came of it to `answer`.
+fn answer_call(text: &str, answer: &Path) {
+    let asked: Value = serde_json::from_str(text).unwrap();
+    let called = vendetta_instance::var_os(AGENT_CONTROL)
+        .map(PathBuf::from)
+        .map_or_else(vendetta_protocol_rt::socket_path, Ok)
+        .and_then(|socket| vendetta_protocol_rt::Client::connect(&socket, "fixture"))
+        .and_then(|client| {
+            // A connection knows the ids it listed: an `id` given as a
+            // conversation key is resolved by its listing, as the CLI does.
+            // A history method's: its entry, as listed here, even while
+            // a closing agent of the conversation is still listed live.
+            let history = asked["method"]
+                .as_str()
+                .is_some_and(|method| method.contains("history") || method == "resume_agent");
+            // Only a call naming a handle needs the listing.
+            let named = asked["params"].get("id").is_some() || asked["params"].get("ids").is_some();
+            let listed = if history || !named {
+                json!({})
+            } else {
+                client.call("list_agents", json!({}))?
+            };
+            let mut params = asked["params"].clone();
+            if let Some(key) = params["id"]
+                .as_str()
+                .filter(|id| id.starts_with("vendetta:"))
+                .map(str::to_owned)
+                && let Some(found) = listed["agents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|agent| agent["conversation_key"] == key.as_str())
+            {
+                params["id"] = found["id"].clone();
+            } else if let Some(key) = params["id"]
+                .as_str()
+                .filter(|id| id.starts_with("vendetta:"))
+                .map(str::to_owned)
+                && history
+            {
+                let history = client.call("list_history", json!({"conversation_key": key}))?;
+                if let Some(found) = history["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|entry| entry["conversation_key"] == key.as_str())
+                {
+                    params["id"] = found["id"].clone();
+                }
+            }
+            client.call(asked["method"].as_str().unwrap(), params)
+        });
+    let written = match called {
+        Ok(result) => json!({"result": result}),
+        Err(error) => json!({"error": format!("{error:#}")}),
+    };
+    let partial = answer.with_extension("tmp");
+    std::fs::write(&partial, written.to_string()).unwrap();
+    std::fs::rename(partial, answer).unwrap();
 }
 
 /// A scripted plugin `name`: connected to its worker's control socket, it

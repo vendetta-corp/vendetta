@@ -46,6 +46,24 @@ pub fn conversation_identity(key: &str) -> Option<(&str, &str)> {
     (!provider.is_empty() && !session.is_empty()).then_some((provider, session))
 }
 
+/// How the message log files the conversation `key` names: its harness, and the harness's own id
+/// of it. One in a sandbox goes by its whole key: that id is the sandbox's word, and may be one of
+/// this computer's or of another sandbox's.
+pub fn logged_identity(key: &str) -> Option<(&str, &str)> {
+    match sandbox_identity(key) {
+        Some((_, inner)) => Some((conversation_identity(inner)?.0, key)),
+        None => conversation_identity(key),
+    }
+}
+
+/// The key of a conversation the message log files so ([`logged_identity`]).
+pub fn logged_key(harness: &str, conversation: &str) -> String {
+    match sandbox_identity(conversation) {
+        Some(_) => conversation.to_owned(),
+        None => conversation_key("", harness, 0, "", conversation),
+    }
+}
+
 /// A typed project name folded to a sandbox name, as clients preview it;
 /// the shared kit holds the rules (`fixtures/sandbox-names.json`).
 pub use vendetta_app_wire::names::{sandbox_name, valid_person_name, valid_sandbox_name};
@@ -70,8 +88,15 @@ pub fn sandbox_identity(key: &str) -> Option<(&str, &str)> {
     (valid_sandbox_name(name) && inner_key(inner)).then_some((name, inner))
 }
 
+/// The longest key taken from another worker, sandbox, or person.
+const INNER_KEY: usize = 1024;
+
+/// A process or conversation key another worker, sandbox, or person may name:
+/// on one line, since keys are written into prompts as they are.
 fn inner_key(key: &str) -> bool {
-    process_identity(key).is_some() || serialized_parts::<2>(key, "conversation").is_some()
+    key.len() <= INNER_KEY
+        && !key.contains(|c: char| c.is_control() || crate::prompt_lines::LINE_BREAKS.contains(&c))
+        && (process_identity(key).is_some() || serialized_parts::<2>(key, "conversation").is_some())
 }
 
 /// A key naming one of another person's keys, which a worker wraps around
@@ -99,12 +124,53 @@ pub fn worker_key(id: &str, inner: &str) -> Option<String> {
     .then(|| serialized_key("worker", &[id, inner]))
 }
 
-/// The worker and its own key, for a [`worker_key`].
+/// [`worker_key`], and one for a key of a person who shares with that worker,
+/// which it passes on to the coordinator's plugins alone ([`crate::computers`]).
+pub fn relayed_key(id: &str, inner: &str) -> Option<String> {
+    worker_key(id, inner).or_else(|| {
+        (crate::rpc::coordinator::valid_worker_id(id) && peer_identity(inner).is_some())
+            .then(|| serialized_key("worker", &[id, inner]))
+    })
+}
+
+/// The worker and its own key, for a [`worker_key`] or a [`relayed_key`].
 pub fn worker_identity(key: &str) -> Option<(&str, &str)> {
     let [id, inner] = serialized_parts::<2>(key, "worker")?;
     (crate::rpc::coordinator::valid_worker_id(id)
-        && (inner_key(inner) || sandbox_identity(inner).is_some()))
+        && (inner_key(inner)
+            || sandbox_identity(inner).is_some()
+            || peer_identity(inner).is_some()))
     .then_some((id, inner))
+}
+
+/// `key` as its own worker has it: without the worker it names, if any.
+pub fn on_its_worker(key: &str) -> &str {
+    worker_identity(key).map_or(key, |(_, own)| own)
+}
+
+/// The id of prompt or secret request `id` of the worker enrolled as `worker`,
+/// as the others of its fleet name it: `WORKER/id`.
+pub fn worker_prompt(worker: &str, id: &str) -> String {
+    format!("{worker}/{id}")
+}
+
+/// The worker and its own id, for a [`worker_prompt`].
+pub fn prompt_worker(prompt: &str) -> Option<(&str, &str)> {
+    prompt
+        .split_once('/')
+        .filter(|(worker, _)| crate::rpc::coordinator::valid_worker_id(worker))
+}
+
+/// The id of prompt `id` of sandbox `name`, as its host names it: `NAME:id`.
+pub fn sandbox_prompt(name: &str, id: &str) -> String {
+    format!("{name}:{id}")
+}
+
+/// The sandbox and its own id, for a [`sandbox_prompt`].
+pub fn prompt_sandbox(prompt: &str) -> Option<(&str, &str)> {
+    prompt
+        .split_once(':')
+        .filter(|(name, _)| valid_sandbox_name(name))
 }
 
 /// The provider a process, conversation, sandbox, peer, or worker key names.
@@ -155,6 +221,36 @@ mod tests {
             None
         );
         assert_eq!(worker_identity(&sandbox), None);
+        // A person's comes so to the coordinator's plugins alone.
+        let peer = peer_key("ana", &sandbox).unwrap();
+        let relayed = relayed_key(id, &peer).unwrap();
+        assert_eq!(worker_identity(&relayed), Some((id, peer.as_str())));
+        assert_eq!(on_its_worker(&relayed), peer);
+        assert_eq!(on_its_worker(&peer), peer);
+        assert_eq!(relayed_key(id, &direct), None);
+    }
+
+    #[test]
+    fn a_key_with_a_line_break_or_too_long_is_never_wrapped_nor_read() {
+        let id = "00112233aabbccdd";
+        let breaks = crate::prompt_lines::LINE_BREAKS.map(String::from);
+        for part in breaks
+            .into_iter()
+            .chain(["\u{1b}".into(), "x".repeat(1024)])
+        {
+            for inner in [
+                serialized_key("conversation", &["claude", &part]),
+                process_key(&part, "claude", 7, "11"),
+            ] {
+                assert_eq!(worker_key(id, &inner), None, "{part:?}");
+                assert_eq!(sandbox_key("shop", &inner), None, "{part:?}");
+                assert_eq!(peer_key("ana", &inner), None, "{part:?}");
+                let wrapped = serialized_key("worker", &[id, &inner]);
+                assert_eq!(worker_identity(&wrapped), None, "{part:?}");
+                let nested = serialized_key("machine", &["shop", &inner]);
+                assert_eq!(worker_key(id, &nested), None, "{part:?}");
+            }
+        }
     }
 
     #[test]
@@ -201,6 +297,20 @@ mod tests {
             conversation_key("b", "omp", 7, "9", "abc"),
             serialized_key("conversation", &["omp", "abc"])
         );
+    }
+
+    #[test]
+    fn the_log_files_a_sandboxes_conversation_apart_from_one_here_of_the_same_id() {
+        let here = conversation_key("", "claude", 0, "", "s-1");
+        let inside = sandbox_key("groceries", &here).unwrap();
+        assert_eq!(logged_identity(&here), Some(("claude", "s-1")));
+        assert_eq!(logged_identity(&inside), Some(("claude", inside.as_str())));
+        for key in [&here, &inside] {
+            let (harness, conversation) = logged_identity(key).unwrap();
+            assert_eq!(logged_key(harness, conversation), *key);
+        }
+        let process = sandbox_key("groceries", &process_key("b", "claude", 1, "2")).unwrap();
+        assert_eq!(logged_identity(&process), None);
     }
 
     #[test]

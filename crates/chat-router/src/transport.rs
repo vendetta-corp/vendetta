@@ -191,17 +191,25 @@ impl StyledText {
 
 /// The newest `limit` UTF-16 units of live text. A cut starts at a nearby line,
 /// else word, boundary behind an ellipsis line, and keeps a quote's marker and
-/// a thinking response's.
+/// the marks of the response it cuts.
 pub fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
-    use vendetta_protocol::THINKING;
     const MARK: &str = "…\n";
     const QUOTE: &str = "> ";
     if text.encode_utf16().count() <= limit {
         return text.into();
     }
     // Reserve room for every marker so the result never exceeds `limit`.
-    let thinking_units = if text.contains(THINKING) { 2 } else { 0 };
-    let budget = limit.saturating_sub(MARK.encode_utf16().count() + QUOTE.len() + thinking_units);
+    let marks = |response: &str| {
+        let (.., words) = vendetta_protocol::response_of(response);
+        response[..response.len() - words.len()]
+            .encode_utf16()
+            .count()
+    };
+    // And the U+2029 before a response's own.
+    let marked = (text.split('\u{2029}').map(marks).max())
+        .filter(|marks| *marks > 0)
+        .map_or(0, |marks| marks + 1);
+    let budget = limit.saturating_sub(MARK.encode_utf16().count() + QUOTE.len() + marked);
     let mut units = 0;
     let mut cut = text.len();
     for (offset, ch) in text.char_indices().rev() {
@@ -225,17 +233,27 @@ pub fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
         0
     };
     let mut start = cut + skip;
+    // Between a thinking response's two marks: it keeps both.
+    if text[..start].ends_with(vendetta_protocol::THINKING) {
+        start -= vendetta_protocol::THINKING.len_utf8();
+    }
     let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
     let quoted = start > line_start && text[line_start..].starts_with(QUOTE);
-    // A cut at or inside a thinking response keeps it marked, ahead of the ellipsis.
-    let thinking =
-        text[start..].starts_with(THINKING) || vendetta_protocol::inside_thinking(text, start);
-    if text[start..].starts_with(THINKING) {
-        start += THINKING.len_utf8();
-    }
+    // A cut at or inside a response keeps its marks, ahead of the ellipsis.
+    let words = vendetta_protocol::response_of(&text[start..]).2;
+    let held = match text.len() - words.len() {
+        next if next > start => {
+            let held = start..next;
+            start = next;
+            Some(held)
+        }
+        _ => vendetta_protocol::response_marks(text, start).inspect(|held| {
+            start = start.max(held.end);
+        }),
+    };
+    let marks = held.map_or_else(String::new, |held| format!("\u{2029}{}", &text[held]));
     format!(
-        "{}{MARK}{}{}",
-        if thinking { "\u{2029}\u{FDD0}" } else { "" },
+        "{marks}{MARK}{}{}",
         if quoted { QUOTE } else { "" },
         &text[start..]
     )
@@ -352,6 +370,10 @@ pub struct HistoryCursor {
 #[derive(Clone)]
 pub struct Incoming {
     pub sequence: i64,
+    /// The message's own id, the same with every try: where the agent's worker
+    /// saves messages, it is saved under it. The device's own from the app;
+    /// from another platform the router's, made at the first try.
+    pub request: Option<String>,
     /// Exact authorized user-authored input; never an update sequence or callback prompt.
     pub message_id: Option<String>,
     pub destination: Destination,
@@ -413,8 +435,9 @@ pub struct Incoming {
     pub expected_agent: Option<(String, String, String)>,
     #[cfg(not(feature = "testing"))]
     pub expected_agent: Option<(String, String, String)>,
-    /// What the owner typed for a secret ask, with its choice's press: goes
-    /// to `secret_decide` alone. Set by the app only.
+    /// What the owner typed for a secret ask, with its choice's press, which
+    /// goes to `secret_decide` alone, or for a plan they reject, which its
+    /// agent reads. Set by the app only.
     pub secret_value: Option<vendetta_protocol::secrets::SecretValue>,
 }
 
@@ -424,6 +447,7 @@ impl Incoming {
     pub fn new(destination: Destination) -> Self {
         Self {
             sequence: 0,
+            request: None,
             message_id: None,
             destination,
             history: None,
@@ -481,10 +505,15 @@ pub struct ReplyDocument {
 /// The press an app sends for Send now on the owner's waiting message:
 /// the agent's turn stops, and what waits for it goes next.
 pub const SEND_NOW: &str = "n:now";
+/// Deletes the chat it is pressed for, which is over and whose computer is not known.
+pub const DELETE_OVER: &str = "x:over";
 
 /// The press an app sends to cancel the owner's message while it waits:
 /// never sent to the agent.
 pub const CANCEL_WAITING: &str = "n:cancel";
+/// What an app queues when the owner stops a chat's agent there: what came before it in the
+/// chat and was not sent yet is not sent.
+pub const STOP_WAITING: &str = "n:stop";
 
 /// Quoted prompt context only, held in memory: never persisted or a command.
 #[derive(Clone)]
@@ -618,6 +647,9 @@ pub struct HistoryEntry {
     /// shortened it.
     #[serde(default)]
     pub anchor: Option<String>,
+    /// What the message log calls the row of a prompt.
+    #[serde(default)]
+    pub source: Option<String>,
     /// Who sent a prompt the owner did not: as its text names it in the
     /// worker's history, else as the worker's prompts list it.
     #[serde(default, deserialize_with = "crate::router::receipts::history_origin")]
@@ -626,6 +658,15 @@ pub struct HistoryEntry {
     /// agent's working directory, in order.
     #[serde(skip)]
     pub files: Vec<std::path::PathBuf>,
+}
+
+/// Earlier messages of a chat than an app holds, asked for by page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryPage {
+    pub id: u64,
+    pub destination: Destination,
+    /// Those up to this time.
+    pub before_ms: i64,
 }
 
 /// Who sent a prompt in the owner's place.
@@ -694,6 +735,12 @@ pub fn project_title(agent: &crate::router::Agent) -> &str {
 pub struct Chat {
     pub destination: Destination,
     pub conversation_key: String,
+    /// The process keys the conversation was listed by before it had a
+    /// session: links made then open it.
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this one.
+    pub process_key_spent: bool,
     /// The worker's muted flag for its agent: messages into the chat notify
     /// no one, but for the agent's alerts.
     pub muted: bool,
@@ -741,6 +788,8 @@ pub struct Chat {
     /// Its agent runs an older build of its harness than a launch starts
     /// now: Restart moves it.
     pub stale_build: Option<vendetta_protocol::StaleBuild>,
+    /// The owner deleted it while its computer was off.
+    pub deletion: Option<crate::app_wire::TopicDeletion>,
     /// It is the Master's chat, by the worker's `master` flag.
     pub master: bool,
     /// Its managers' conversations, oldest first, as the worker lists them.
@@ -858,6 +907,9 @@ pub struct Capabilities {
     /// Whether a final reply's linked documents (PDFs, archives, text)
     /// attach here as files; elsewhere they stay links.
     pub takes_files: bool,
+    /// Whether a final reply's linked pages attach here, from the pages
+    /// folder; elsewhere they stay links.
+    pub shows_pages: bool,
     /// Whether progress after an owner prompt starts a new message below it,
     /// rather than editing the one above.
     pub progress_follows_input: bool,
@@ -896,6 +948,7 @@ impl Default for Capabilities {
             native_references: false,
             takes_media: false,
             takes_files: false,
+            shows_pages: false,
             progress_follows_input: false,
             wants_history: false,
             shows_from_memory: false,
@@ -942,7 +995,8 @@ pub trait Transport: Send {
         anyhow::bail!("Rejection reasons are not supported by this transport")
     }
     /// Shows an accepted prompt's delivery on the owner's message, or clears
-    /// it with `None`; false when the transport shows none. Best effort, never replayed.
+    /// it with `None`; false when the transport shows none, and for `None` on
+    /// a message it shows as settled. Best effort, never replayed.
     fn input_delivery(
         &mut self,
         _destination: &Destination,
@@ -957,8 +1011,42 @@ pub trait Transport: Send {
     fn input_cancellable(&mut self, _destination: &Destination, _message_id: &str) -> Result<bool> {
         Ok(false)
     }
+    /// The owner's message `request` never reached its agent, and only its device still has the
+    /// words: whether that is told to send it again, under the same id.
+    fn input_lost(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _request: &str,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+    /// Which row of the message log the owner's message is, none for one it never had.
+    fn input_row(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _row: Option<&vendetta_protocol::rpc::conversation::GivenRow>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    /// Shows on the owner's waiting message what it waits for, in words, until
+    /// its delivery is next told. True when shown.
+    fn input_waits(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _why: &str,
+    ) -> Result<bool> {
+        Ok(false)
+    }
     /// Initial history boundary for a newly created topic, saved with its binding.
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor>;
+    /// A web link that opens `page` of the pages folder in this transport's own
+    /// client, which reads one kept elsewhere again there.
+    fn page_link(&self, _page: &str) -> Option<String> {
+        None
+    }
     /// What a deletion's question calls a chat.
     fn topic_word(&self) -> &'static str {
         "topic"
@@ -996,9 +1084,8 @@ pub trait Transport: Send {
         Ok(())
     }
     /// A chat the platform opened for this agent before it started, as the
-    /// app opens a new agent's chat on Create: matched exactly by the
-    /// launch (its server, pane, provider, and process or conversation key),
-    /// never by name or folder.
+    /// app opens a new agent's chat on Create: matched by the chat's id, which
+    /// the agent carries.
     fn opened_for(&mut self, _agent: &crate::router::Agent) -> Opened {
         Opened::None
     }
@@ -1108,6 +1195,9 @@ pub trait Transport: Send {
     /// team update: routine, which clients fold with it. A quiet schedule's
     /// is not.
     fn set_routine(&mut self, _routine: bool) {}
+    /// While set, what is sent is a reply its agent flagged for the owner: it
+    /// rings where other replies arrive silently.
+    fn set_flagged(&mut self, _flagged: bool) {}
     /// While set, what is sent sounds even in a muted chat: the router sets it
     /// around an approval's notice and card, which only the owner answers.
     fn set_alerting(&mut self, _alerting: bool) {}
@@ -1357,12 +1447,87 @@ pub trait Transport: Send {
     ) -> Result<()> {
         Ok(())
     }
-    /// A chat's history could not be read (`failed`), or was read: the app
+    /// The newest prompts of a chat whose history shows, as its agent takes them, others before
+    /// them if it `goes_on`. Whether the chat showed the oldest of them before: none between is
+    /// missing.
+    fn show_prompts(
+        &mut self,
+        destination: &Destination,
+        entries: &[HistoryEntry],
+        _goes_on: bool,
+    ) -> Result<bool> {
+        self.show_history(destination, entries)?;
+        Ok(true)
+    }
+    /// The transcript record the reply sent next was read from, or none.
+    fn set_record(&mut self, _record: Option<vendetta_protocol::relayed::Record>) {}
+    /// A chat's history could not be read (`failed`), or it has none to read: the app
     /// says so in the chat and offers Retry.
     fn history_failed(&mut self, _destination: &Destination, _failed: bool) {}
+    /// A chat's history was read and shows.
+    fn history_read(&mut self, _destination: &Destination) {}
+    /// Whether a chat's transcript goes back further than the history shown next.
+    fn history_goes_on(&mut self, _destination: &Destination, _goes_on: bool) {}
     /// The chats whose owner asked to read their history again now.
     fn take_history_retries(&mut self) -> Vec<Destination> {
         Vec::new()
+    }
+    /// A chat's history is being read.
+    fn history_reading(&mut self, _destination: &Destination) {}
+    /// Something may have been missed in a chat: its history is to be read again.
+    fn history_lacking(&mut self, _destination: &Destination) {}
+    /// Until when a chat shows everything, by its conversation's history entry (`updated_ms`),
+    /// as an earlier router left it; none for one whose history was not read.
+    fn holds_history(&self, _destination: &Destination) -> Option<i64> {
+        None
+    }
+    /// A chat shows everything until `ms`.
+    fn history_whole(&mut self, _destination: &Destination, _ms: i64) {}
+    /// What was recorded before then, a chat showed: no more is read back than from there.
+    fn history_since(&self, _destination: &Destination) -> Option<i64> {
+        None
+    }
+    /// The chats whose history is still to be read, once as a router starts: no other has any.
+    fn histories_waiting(&mut self, _waiting: &std::collections::HashSet<Destination>) {}
+    /// A chat's conversation is in no worker's history any more.
+    fn history_missing(&mut self, _destination: &Destination) {}
+    /// Chats that named no computer have their names now, and those `joined` went into others:
+    /// `bound` is what every chat is of.
+    fn chats_named(
+        &mut self,
+        _bound: &[crate::router::names::Bound],
+        _joined: Vec<crate::router::names::Joined>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    /// The agents just listed, once a tick, after each got its chat.
+    fn agents_listed(&mut self, _agents: &[crate::router::Agent]) {}
+    /// The chats still without their history that an app opened, the latest first.
+    fn opened_histories(&mut self) -> Vec<Destination> {
+        Vec::new()
+    }
+    /// Whether the chat has a reply the owner has not read, or a message of
+    /// theirs that waits to be sent, where that is known.
+    fn owner_not_done(&self, _destination: &Destination) -> bool {
+        false
+    }
+    /// The chats without their history, the last active first, and how many of them are to be
+    /// read soon: those with something the owner may have missed.
+    fn unread_histories(&self) -> (Vec<Destination>, usize) {
+        (Vec::new(), 0)
+    }
+    /// The pages of earlier messages an app waits for, each until `show_page` took it.
+    fn wanted_pages(&mut self) -> Vec<HistoryPage> {
+        Vec::new()
+    }
+    /// A wanted page's entries; none left when `goes_on` is false.
+    fn show_page(
+        &mut self,
+        _page: &HistoryPage,
+        _entries: &[HistoryEntry],
+        _goes_on: bool,
+    ) -> Result<()> {
+        Ok(())
     }
     /// Live display of a running agent's tool calls in flight, oldest first.
     fn show_tools(&mut self, _destination: &Destination, _tools: &[app_wire::ToolCall]) {}
@@ -1427,10 +1592,14 @@ mod tests;
 pub enum Opened {
     /// No chat was opened for it: the router makes one.
     None,
-    /// A launch that may be this agent's has no receipt yet: not now.
-    Hold,
     /// Its chat: the router binds the agent there.
     Bind(Destination),
+    /// The chat another process was started for, which this agent, begun by that process,
+    /// carries the id of too: the router binds it there only once `started` is gone.
+    BindAfter {
+        destination: Destination,
+        started: String,
+    },
     /// The chat the platform still holds for this conversation from before the
     /// router's state named it (that state was reset): the router binds the
     /// agent there rather than making a second, its replies from now on.

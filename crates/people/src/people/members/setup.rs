@@ -26,6 +26,8 @@ pub struct Person<'a> {
     /// The plugin serving the apps (`serves_apps`): its table's `listen` and
     /// `public_url` are their endpoint.
     pub apps: &'a str,
+    /// The admin's own `web_address` there, whose page their endpoint takes too.
+    pub web_address: Option<&'a str>,
     /// They have a Master; without, their config has no `[master.start]`.
     pub master: bool,
 }
@@ -97,6 +99,13 @@ impl Person<'_> {
             .get_mut("plugins")
             .and_then(toml::Value::as_table_mut)
             .context("plugins")?;
+        if let Some(web_address) = self.web_address
+            && let Some(app) = plugins
+                .get_mut(self.apps)
+                .and_then(|app| app.as_table_mut())
+        {
+            app.insert("web_address".into(), web_address.into());
+        }
         for (plugin, inherited) in self.inherited {
             let Some(inherited) = inherited.as_table() else {
                 continue;
@@ -116,7 +125,7 @@ impl Person<'_> {
 }
 
 /// `current` with Vendetta's tables set: each one it owns replaced whole,
-/// the apps' plugin's `listen` and `public_url` set and the rest of its table kept,
+/// the apps' plugin's `listen`, `public_url` and `web_address` set and the rest of its table kept,
 /// every other table kept.
 pub(crate) fn config_with(current: Option<&str>, person: &Person) -> Result<String> {
     let mut config: toml::Table = match current {
@@ -138,6 +147,9 @@ pub(crate) fn config_with(current: Option<&str>, person: &Person) -> Result<Stri
             .or_insert_with(|| toml::Table::new().into())
             .as_table_mut()
             .with_context(|| format!("plugins.{name} is not a table"))?;
+        if name == person.apps && person.web_address.is_none() {
+            theirs.remove("web_address");
+        }
         for (key, value) in table.as_table().context("a plugin table")? {
             theirs.insert(key.clone(), value.clone());
         }
@@ -174,6 +186,22 @@ pub(crate) fn write_person(person: &Person) -> Result<bool> {
     }
     write_replacing(&path, &text, 0o600)?;
     Ok(true)
+}
+
+/// Sets the admin's `web_address` in their config at `path` and keeps the rest: what their worker
+/// reads as it starts, before a `people update` writes the whole.
+pub(super) fn write_web_address(path: &Path, apps: &str, web_address: &str) -> Result<()> {
+    let mut config: toml::Table = toml::from_str(&fs::read_to_string(path)?)?;
+    let app = config
+        .get_mut("plugins")
+        .and_then(|plugins| plugins.get_mut(apps))
+        .and_then(toml::Value::as_table_mut)
+        .context("Their config has no table for the apps' plugin")?;
+    if app.get("web_address").and_then(toml::Value::as_str) == Some(web_address) {
+        return Ok(());
+    }
+    app.insert("web_address".into(), web_address.into());
+    write_replacing(path, &toml::to_string(&config)?, 0o600)
 }
 
 /// Whether their config is what `write_person` would write.
@@ -215,6 +243,7 @@ mod tests {
             limits,
             inherited,
             apps: "chats",
+            web_address: None,
             master: true,
         }
     }
@@ -293,6 +322,28 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         let config: vendetta_base::config::Config = toml::from_str(&text).unwrap();
         assert!(!config.master.on());
+        // The admin's web address comes, and goes with it.
+        let address = |web_address| {
+            let given = Person {
+                web_address,
+                ..person(&root, &sandboxes, &limits, &inherited)
+            };
+            write_person(&given).unwrap();
+            let config: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            let chats = &config["plugins"]["chats"];
+            assert_eq!(chats["listen"].as_str(), Some("127.0.0.1:8744"));
+            chats.get("web_address").cloned()
+        };
+        let web = "https://web.example";
+        assert_eq!(address(Some(web)), Some(web.into()));
+        assert_eq!(address(None), None);
+        // Their worker takes it as it starts, and what an update then writes is the same.
+        write_web_address(&path, "chats", web).unwrap();
+        let given = Person {
+            web_address: Some(web),
+            ..person(&root, &sandboxes, &limits, &inherited)
+        };
+        assert!(!write_person(&given).unwrap());
         // Nothing is inherited that no plugin declares.
         let none = toml::Table::new();
         let without = person(&root, &sandboxes, &limits, &none);

@@ -61,12 +61,23 @@ impl Heartbeat {
         }
         self.0.last.store(now(), Ordering::Release);
     }
+
+    /// How long since it was last beaten.
+    pub fn quiet(&self) -> Duration {
+        self.0.quiet(now())
+    }
+}
+
+impl Watch {
+    fn quiet(&self, now: u64) -> Duration {
+        Duration::from_millis(now.saturating_sub(self.last.load(Ordering::Acquire)))
+    }
 }
 
 /// The first watch quiet past its limit at `now`, with how long it was quiet.
 fn hung(watches: &[Arc<Watch>], now: u64) -> Option<(&str, Duration)> {
     watches.iter().find_map(|watch| {
-        let quiet = Duration::from_millis(now.saturating_sub(watch.last.load(Ordering::Acquire)));
+        let quiet = watch.quiet(now);
         (quiet > watch.limit).then_some((watch.name.as_str(), quiet))
     })
 }

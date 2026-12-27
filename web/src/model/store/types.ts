@@ -2,6 +2,7 @@
 import * as kit from "../../kit/rust";
 import { type AlertSound } from "../../kit/alerts";
 import { type Message } from "../../kit/models";
+import { readable } from "../../kit/serverLink";
 import { pageLink } from "../../kit/ui";
 import type * as Wire from "../../kit/wire";
 import { type NetworkPath } from "../session";
@@ -10,7 +11,11 @@ import { uploads as uploaded } from "../upload";
 
 export const FETCH_PREFIX = "fetch:";
 /** What a request without a reply says, and how long a fetch waits (the kit's `requests`). */
-export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; fetchTimeoutMs: number };
+export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; againOnce: string; againTwice: string; fetchTimeoutMs: number };
+
+/** How long, in seconds, what stops or starts an agent is waited for: past what the server gives
+ *  it, as a sandbox that starts for one takes minutes. */
+export const RUN_WAIT = 200;
 
 /** Hears a page's new saved value. */
 export type PageStateListener = (value: unknown) => void;
@@ -26,6 +31,8 @@ export type Route =
   | { kind: "schedule"; id: string; project?: string }
   | { kind: "plugin"; plugin: string; page: string }
   | { kind: "history" }
+  /** A chat read from the message log: its computer's worker, empty for one with no coordinator, and its ID there. */
+  | { kind: "log"; worker: string; chat: string }
   | { kind: "settings"; section?: "shortcuts" }
   /** A pages-folder page by name in the viewer with its chat; `preview`: sending and saving off, no chat. */
   | { kind: "page_view"; page: string; preview?: boolean; topic?: string }
@@ -59,6 +66,8 @@ export function routePath(route: Route): string {
       return route.section ?? "settings";
     case "plugin":
       return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
+    case "log":
+      return `log/${encodeURIComponent(route.worker)}/${encodeURIComponent(route.chat)}`;
     case "page_view":
       // `view/PAGE`, with its chat when messaging named one: `view/PAGE/TOPIC`.
       return `${route.preview ? "preview" : "view"}/${encodeURIComponent(route.page)}${route.topic ? `/${encodeURIComponent(route.topic)}` : ""}`;
@@ -67,8 +76,8 @@ export function routePath(route: Route): string {
   }
 }
 
-/** Routes an app link names: `vendetta://<route>` as iOS takes them, the voice links, and items. */
-const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "overview", "voice", "shortcuts"]);
+/** Routes an app link names: `vendetta://<route>` as iOS takes them, and items; the kit allows no message a link that does more than open one. */
+const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "overview", "shortcuts"]);
 
 /** This client's own address for a `vendetta://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
@@ -81,6 +90,7 @@ export function appLink(href: string): string | undefined {
 }
 
 export function parseRoute(hash: string): Route {
+  if (!readable(hash)) return { kind: "home" };
   const [head, ...rest] = hash.replace(/^#\/?/, "").split("/");
   const tail = decodeURIComponent(rest.join("/"));
   switch (head) {
@@ -112,6 +122,8 @@ export function parseRoute(hash: string): Route {
       return { kind: "overview" };
     case "history":
       return { kind: "history" };
+    case "log":
+      return rest[1] ? { kind: "log", worker: decodeURIComponent(rest[0]), chat: decodeURIComponent(rest[1]) } : { kind: "home" };
     case "command":
       return { kind: "command" };
     case "settings":
@@ -231,11 +243,16 @@ export function currentPath(): NetworkPath {
 
 /** A send whose connection dropped before Vendetta confirmed it: shown failed, to send again by hand. */
 export const UNCONFIRMED = "Not confirmed";
+/** Why a send whose chat the server just started without did not go. */
+export const CHAT_AWAY = "Its chat was away. Not sent.";
 /** A send Vendetta lost in a restart, as `lost` names it. */
 export type LostSend = { client_id: string; id: string; topic?: string | null };
 
 /** A send's uploads' IDs, from its client ID, so sending it again finds what Vendetta holds (1 to 64 characters). */
 export const uploadId = (clientId: string, index: number) => `${clientId}-${index}`;
+
+/** What a page hears of its send when nothing confirmed it. */
+export const PAGE_SEND_DROPPED = "The connection dropped before Vendetta replied; check the chat before sending again.";
 
 /** Why a failed send of a page's marks does not go again from its chat. */
 export const PAGE_MARKS_AGAIN = "Send the marks again from their page.";

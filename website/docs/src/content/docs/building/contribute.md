@@ -23,7 +23,7 @@ tests/slot cargo check -p vendetta
 tests/slot cargo build --profile itest --locked   # what the integration tests run
 ```
 
-`tests/slot` waits for a free build slot (`VENDETTA_SLOTS`, 2) and runs the command in `vendetta_tests.slice`: at idle CPU priority, the lowest IO weight and at most a quarter of the cores, so a host full of tests stays usable. A free slot goes to whoever has waited longest. The repository's hooks refuse a bare `cargo build`, `test`, or `clippy` in an agent's session.
+`tests/slot` waits for a free build slot (`VENDETTA_SLOTS`, 2) and runs the command in `vendetta_tests.slice`: at idle CPU priority, the lowest IO weight and at most a quarter of the cores, so a host full of tests stays usable. On macOS builds run at nice 10 and share three quarters of the cores, fewer with little memory. A free slot goes to whoever has waited longest. The repository's hooks refuse a bare `cargo build`, `test`, or `clippy` in an agent's session.
 
 `bash install.sh` builds and installs everything into `~/.local/bin`, which replaces the Vendetta you are running. While you work on a change, run the tests instead: they start their own workers on their own state.
 
@@ -74,7 +74,7 @@ The root `AGENTS.md` lists behaviour no change may break. In short:
 - tmux is optional. Agents are found in the process list and identified by boot, PID, and process start time. A pane is only where an agent shows.
 - A status record matches both PID and start time. Quiet output alone never makes a running agent idle.
 - Status hooks only observe. Only the owner makes approval decisions.
-- Vendetta's state never holds prompts, answers, messages, or tool arguments.
+- Vendetta's state never holds prompts, answers, messages, or tool arguments, but for the message log.
 - Installing an integration preserves the provider's other hooks, extensions, and config.
 - The worker, the scheduler, and every plugin exit on any panic and when a main loop stops beating, so a supervisor restarts them. Every blocking call in a watched loop has a bound below that limit.
 
@@ -108,7 +108,7 @@ Each check has a tier. A change runs the gate, about a minute: rustfmt on the ch
 `--run` runs the `before` commands, then each check through `tests/slot`, and goes on past failures. It reruns each failure once, alone, and exits nonzero if one fails again; one that passes is reported as a flake.
 
 - **While you work**, test only what you touch: `tests/slot cargo check -p CRATE`, `tests/slot cargo nextest run -p CRATE NAME`, and the integration test you change, `tests/slot --integration python3 tests/X.py`.
-- **Before you merge**, the pull request's `gate` and Mac jobs are green. A flake it reports is to report, no reason to rerun everything.
+- **Before you merge**, the pull request's `gate` is green. The Mac jobs and the change's nightly checks run after the merge. A flake it reports is to report, no reason to rerun everything.
 - **Never** run `--tier deploy`, `--tier nightly`, or the whole suite for one change.
 
 Some checks name what the host must have, such as a provider's CLI, Chrome, or Podman. A check with no paths in the map is run by hand.

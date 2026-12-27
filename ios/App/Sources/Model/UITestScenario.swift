@@ -29,17 +29,21 @@ struct UITestScenario {
     }
 
     @MainActor
-    func makeModel() -> AppModel {
+    func makeComputers() -> Computers {
         // `-UITestKeepData NAME` keeps the chats and kept files across launches.
         let name = Self.argument("-UITestKeepData").map { "uitest-\($0)" } ?? "uitest-\(UUID().uuidString)"
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let credentials = paired
             ? StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "mock-device")
             : nil
-        let model = AppModel(
-            factory: MockServer(), keychain: MemoryCredentialStore(credentials),
-            persistence: StatePersistence(url: base.appendingPathComponent("state.json")),
-            blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
+        // Each launch starts with the default bar.
+        if Self.argument("-UITestKeepData") == nil {
+            UserDefaults.standard.removeObject(forKey: BarLayout.storageKey)
+            UserDefaults.standard.removeObject(forKey: NavPage.storageKey)
+            Computers.keys.forEach(UserDefaults.standard.removeObject)
+        }
+        let computers = Computers(factory: MockServer(), keychain: MemoryCredentialStore(credentials)) { .at(base, $0) }
+        let model = computers.model
         // Each launch starts with no page marks drafted, as kept drafts outlive the mock's data.
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("ui-marks:") {
             UserDefaults.standard.removeObject(forKey: key)
@@ -75,7 +79,7 @@ struct UITestScenario {
             }
         }
         if let draft = environment["MUX_DRAFT"] { model.setDraft(draft, for: environment["MUX_DRAFT_CHAT"] ?? "t-running") }
-        return model
+        return computers
     }
 }
 
@@ -91,7 +95,7 @@ struct UITestScenario {
 ///   vendetta://mock-fleet/vm-down  it no longer hears worker vm: a `workers` event says so
 ///   vendetta://mock-fleet/vm-up    it hears vm again
 ///   MUX_FLEET_WORKER=1      the paired server is worker desk itself (`self_worker`): its list has
-///                           no endpoints, and vm's chats are read-only there
+///                           no endpoints
 enum MockFleet {
     static let worker: JSON = ["id": "00112233aabbccdd", "name": "desk", "os": "linux", "url": "wss://desk.mock.invalid/v1", "state": "linked"]
 
@@ -101,6 +105,8 @@ enum MockFleet {
     /// The owner's icons, by worker id.
     nonisolated(unsafe) static var icons: [String: String] = [:]
     nonisolated(unsafe) static var down = false
+    /// desk takes this device's token no more.
+    nonisolated(unsafe) static var refuses = false
     /// The coordinator's sockets, to close when it goes down. Sockets connect off the main
     /// thread while tests take the coordinator down on it: the list is only touched under `lock`
     /// (a concurrent change crashed the test host, #245).
@@ -112,6 +118,12 @@ enum MockFleet {
 
     private struct Weak { weak var socket: MockSocket? }
 
+    /// The app's own times again, after a test that moves to a worker sooner: tests share one process.
+    static func resetTimers() {
+        unsetenv("VENDETTA_TEST_FALLBACK_MS")
+        unsetenv("VENDETTA_TEST_RETRY_MS")
+    }
+
     static func isWorker(_ url: URL) -> Bool { url.host?.hasPrefix("desk.") == true }
 
     /// A socket to `url`, or nil while the coordinator is down.
@@ -122,7 +134,8 @@ enum MockFleet {
         }
         return lock.withLock {
             if down { return false }
-            coordinator = coordinator.filter { $0.socket != nil } + [Weak(socket: socket)]
+            // Not an earlier test's: dropped with these, it would come back during the next one.
+            if on { coordinator = coordinator.filter { $0.socket != nil } + [Weak(socket: socket)] }
             return true
         }
     }
@@ -132,14 +145,15 @@ enum MockFleet {
     /// Whether the coordinator hears vm (`MUX_VM_DOWN=1` starts without it).
     nonisolated(unsafe) static var vmLinked = ProcessInfo.processInfo.environment["MUX_VM_DOWN"] == nil
 
-    /// Every worker, as the coordinator lists them.
-    static var workers: JSON {
+    /// Every worker, as the coordinator lists them, or as desk's app (`own`) does.
+    static func workers(own: Bool = pairedWorker) -> JSON {
         .array([worker, other].compactMap { worker in
             guard case .object(var object) = worker, let id = object["id"]?.string else { return nil }
             if id == other["id"].string { object["state"] = .string(vmLinked ? "linked" : "unreachable") }
             if let icon = icons[id] { object["icon"] = .string(icon) }
-            // A worker's list names no endpoints.
-            if pairedWorker { object["url"] = nil }
+            // A worker's list names no endpoints, and none linked while the coordinator is down.
+            if own { object["url"] = nil }
+            if own, down { object["state"] = "unreachable" }
             return .object(object)
         })
     }
@@ -151,7 +165,7 @@ enum MockFleet {
     }
 
     /// The workers list again, on every open socket, as a `workers` event.
-    static func toldWorkers() { pushWorkers(workers) }
+    static func toldWorkers() { pushWorkers(workers()) }
 
     /// `list` as a `workers` event on every open socket.
     static func pushWorkers(_ list: JSON) {
@@ -166,15 +180,15 @@ enum MockFleet {
     }
 
     /// `frame` as `socket` gets it: the coordinator's welcome and snapshot name its workers,
-    /// and its chats the worker each runs on; desk's, served directly, names no worker, and
+    /// and its chats the worker each runs on; desk's, served directly, names them unlinked, and
     /// only its own chats theirs, as a worker's own app, which knows no other worker's name, lists them.
     static func fields(_ frame: JSON, _ socket: MockSocket) -> JSON {
         guard on, case .object(var fields) = frame else { return frame }
         let direct = socket.worker
         switch frame["type"].string {
         case "welcome", "snapshot":
-            if !direct && ProcessInfo.processInfo.environment["MUX_FLEET_UNLISTED"] != "1" { fields["workers"] = workers }
-            if pairedWorker { fields["self_worker"] = worker["id"] }
+            if ProcessInfo.processInfo.environment["MUX_FLEET_UNLISTED"] != "1" { fields["workers"] = workers(own: direct || pairedWorker) }
+            if direct || pairedWorker { fields["self_worker"] = worker["id"] }
             if let topics = fields["topics"]?.array { fields["topics"] = .array(topics.map { named($0, direct: direct) }) }
         case "topic":
             if let topic = fields["topic"] { fields["topic"] = named(topic, direct: direct) }
@@ -238,11 +252,22 @@ final class MockServer: SocketFactory, @unchecked Sendable {
     func asked(_ blob: String) -> Int? { asksLock.withLock { asks[blob] } }
     func ask(_ blob: String) { asksLock.withLock { asks[blob, default: 0] += 1 } }
 
+    /// This server's newest connection while it serves, so its own model's. `MockSocket.live` is the
+    /// newest of any model: an earlier test's opens one whenever its link comes back. The one that
+    /// tries the coordinator serves too until it closes, which is before `direct` is nil.
+    private let liveLock = NSLock()
+    private weak var newest: MockSocket?
+    var live: MockSocket? {
+        guard let socket = liveLock.withLock({ newest }), socket.serves else { return nil }
+        return socket
+    }
+
     func connect(_ url: URL) async throws -> SocketConnection {
         let socket = MockSocket()
         socket.server = self
         guard MockFleet.admit(url, socket) else { throw SessionError(message: "Unavailable") }
         MockSocket.live = socket
+        liveLock.withLock { newest = socket }
         Task { @MainActor in
             MockArrivals.start()
             MockPerf.start()

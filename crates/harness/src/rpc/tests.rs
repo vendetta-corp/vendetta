@@ -41,6 +41,7 @@ fn entry(text: &str) -> HistoryEntry {
         interrupted: false,
         error: true,
         record: Some("r".into()),
+        source: Some("s/0".into()),
         joined: true,
     }
 }
@@ -74,6 +75,7 @@ impl Harness for Echo {
                 final_reference: None,
                 schedule_run: Some("run".into()),
                 error: true,
+                record: None,
             }],
             has_more: true,
             reset: false,
@@ -86,6 +88,7 @@ impl Harness for Echo {
     }
     fn progress(&self, read: &ProgressRead) -> Result<Progress> {
         Ok(Progress {
+            pieces: Vec::new(),
             cursor: cursor(&read.read),
             text: format!("tools: {}", read.content.tool_calls),
             tools: vec![ToolCall {
@@ -106,6 +109,67 @@ impl Harness for Echo {
             return Ok(Some(vec![entry(&"x".repeat(2 * MIB))]));
         }
         Ok(Some(vec![entry(&read.limit.to_string()); read.limit]))
+    }
+    fn session_files(&self, session: &SessionRef) -> Result<Option<SessionFiles>> {
+        Ok(Some(SessionFiles {
+            files: vec![SessionFile {
+                name: session.session_id.clone(),
+                path: "/session".into(),
+                size: 1,
+                modified: -2,
+            }],
+            left_out: 3,
+        }))
+    }
+    fn turn_over(&self, read: &TurnOverRead) -> Result<Option<i64>> {
+        Ok(read.work.is_empty().then_some(8))
+    }
+    fn said_since(&self, since: &SaidSince) -> Result<bool> {
+        Ok(since.at_ms == 7)
+    }
+    fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
+        let record = |said| LogRecord {
+            source: read.session.session_id.clone(),
+            part: 1,
+            ts_ms: 2,
+            said,
+        };
+        Ok(Some(LogPart {
+            path: read.session.hint.clone().unwrap_or_default(),
+            from: read.offset,
+            to: read.offset + 1,
+            mark: read.mark,
+            more: true,
+            records: vec![
+                record(LogSaid::Prompt {
+                    text: "do it".into(),
+                    images: Vec::new(),
+                    command: false,
+                    unshown: true,
+                    given: false,
+                }),
+                record(LogSaid::Call {
+                    asked: Some("Which?".into()),
+                    name: "Ask".into(),
+                    asks: Some(Asks::Question),
+                    input: serde_json::json!({"a": 1}),
+                    line: "⏺ Ask".into(),
+                }),
+                record(LogSaid::Result {
+                    decided: Some(Decided {
+                        allowed: false,
+                        by: DecidedBy::Rule,
+                    }),
+                    call: "c".into(),
+                    failed: true,
+                    answer: Some("yes".into()),
+                }),
+                record(LogSaid::Notice {
+                    what: Noted::Told,
+                    text: "told".into(),
+                }),
+            ],
+        }))
     }
     fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
         Ok(Some(Peek {
@@ -422,6 +486,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
         },
     };
     let history = HistoryRead {
+        before_ms: None,
         session: session("s1"),
         limit: 3,
         content: HistoryContent {
@@ -500,6 +565,34 @@ fn every_call_answers_over_the_socket_as_in_process() {
         assert_eq!(
             harness.history(&history).unwrap(),
             local.history(&history).unwrap()
+        );
+        for (work, over) in [(vec![], Some(8)), (vec!["w".to_owned()], None)] {
+            let session = session("s1");
+            let read = TurnOverRead {
+                session,
+                work,
+                started_ms: Some(7),
+            };
+            assert_eq!(harness.turn_over(&read).unwrap(), over);
+        }
+        let log = LogRead {
+            session: session("s1"),
+            offset: 7,
+            mark: u64::MAX,
+        };
+        // It says nothing of what differs: these have words in them.
+        assert!(harness.log_part(&log).unwrap() == local.log_part(&log).unwrap());
+        for at_ms in [7, 8] {
+            let since = SaidSince {
+                session_id: "s1".into(),
+                path: "/t".into(),
+                at_ms,
+            };
+            assert_eq!(harness.said_since(&since).unwrap(), at_ms == 7);
+        }
+        assert_eq!(
+            harness.session_files(&session("s1")).unwrap(),
+            local.session_files(&session("s1")).unwrap()
         );
         assert_eq!(
             harness.peek(&session("s1")).unwrap(),
@@ -755,6 +848,7 @@ fn the_longest_view_a_chat_shows_fits_its_answer() {
 fn answers_past_their_caps_are_refused_on_both_sides() {
     let (_directory, _path, remote) = served(echo());
     let read = HistoryRead {
+        before_ms: None,
         session: session("huge"),
         limit: 1,
         content: HistoryContent::default(),

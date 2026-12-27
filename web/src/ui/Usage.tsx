@@ -25,6 +25,7 @@ import { loginsLine } from "../kit/launch";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, ProviderIcon, Spinner } from "./common";
 import { ModelPicks } from "./ModelPicks";
+import { StartStatus } from "./Start";
 import { noteFacts } from "./agentFacts";
 
 /** A horizontal bar of how much is used, colored by how full it is. */
@@ -161,6 +162,8 @@ const SHOWN_MS = 400;
  */
 export function useAgentInfo(topic: string) {
   const online = useApp((s) => s.link.kind === "online");
+  /** Until it runs it has no records: the server refuses. */
+  const starting = useApp((s) => !!s.state.topics[topic]?.start);
   const [info, setInfo] = useState<AgentInfo>();
   const [error, setError] = useState<string>();
   /** When the figures shown arrived. */
@@ -169,6 +172,7 @@ export function useAgentInfo(topic: string) {
   const [asked, setAsked] = useState(false);
   const [now, setNow] = useState(Date.now);
   const alive = useRef(true);
+  const choice = useApp((s) => s.state.topics[topic]?.choiceMs);
   /** The read that is out, which another joins rather than doubles. */
   const reading = useRef<Promise<void>>(undefined);
 
@@ -189,6 +193,14 @@ export function useAgentInfo(topic: string) {
     })();
     return reading.current;
   }, [topic]);
+
+  // Its model or effort changed: a read already out may be from before that.
+  const seen = useRef(choice);
+  useEffect(() => {
+    if (seen.current === choice) return;
+    seen.current = choice;
+    void Promise.resolve(reading.current).then(read);
+  }, [choice, read]);
 
   const refresh = useCallback(async () => {
     const started = Date.now();
@@ -217,6 +229,7 @@ export function useAgentInfo(topic: string) {
   }, []);
 
   useEffect(() => {
+    if (starting) return;
     const again = () => {
       if (document.visibilityState === "visible") void read();
     };
@@ -227,9 +240,9 @@ export function useAgentInfo(topic: string) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [online, read]);
+  }, [online, starting, read]);
 
-  return { info, error, readAt, asked, now, refresh };
+  return { info, error, readAt, asked, now, starting, refresh };
 }
 
 /** When the figures shown were read, and from what. */
@@ -263,6 +276,13 @@ function Source({ info, error, readAt, asked, now }: { info?: AgentInfo; error?:
 
 /** The figures, or what keeps them away: a reading, or why it failed. */
 function Body({ topic, info, error, asked, now, refresh }: { topic: string; info?: AgentInfo; error?: string; asked: boolean; now: number; refresh: () => void }) {
+  const start = useApp((s) => s.state.topics[topic]?.start);
+  if (start)
+    return (
+      <div className="inspection-state" role="status">
+        <StartStatus start={start} />
+      </div>
+    );
   return (
     <div className="usage" aria-busy={asked || (!info && !error) || undefined}>
       {error && (
@@ -296,7 +316,7 @@ export function UsagePanel({ topic }: { topic: string }) {
       <Body topic={topic} {...usage} refresh={() => void usage.refresh()} />
       <footer className="usage__foot">
         <Source {...usage} />
-        <Button variant="ghost" size="sm" label="Refresh usage" icon={<RotateCw size={14} />} onClick={() => void usage.refresh()} busy={usage.asked} />
+        <Button variant="ghost" size="sm" label="Refresh usage" icon={<RotateCw size={14} />} onClick={() => void usage.refresh()} busy={usage.asked} disabled={usage.starting} />
       </footer>
     </section>
   );
@@ -321,7 +341,7 @@ export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => 
       footer={
         <>
           <Source {...usage} />
-          <Button size="sm" icon={<RotateCw size={14} />} onClick={() => void usage.refresh()} busy={usage.asked}>
+          <Button size="sm" icon={<RotateCw size={14} />} onClick={() => void usage.refresh()} busy={usage.asked} disabled={usage.starting}>
             Refresh
           </Button>
         </>

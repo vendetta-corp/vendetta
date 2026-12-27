@@ -1790,30 +1790,30 @@
   "ana": {
    "url": "https://vendetta-ana.example.ts.net/",
    "code": "K7Q-2MX",
-   "qr": "https://vendetta-ana.example.ts.net/#pair=K7Q-2MX",
+   "qr": "vendetta://pair?url=wss://vendetta-ana.example.ts.net/v1&code=K7Q-2MX",
    "expires_ms": 1795000600000,
-   "invite": "Open https://vendetta-ana.example.ts.net/ and enter K7Q-2MX."
+   "invite": "In the Vendetta app on your iPhone, enter vendetta-ana.example.ts.net and K7Q-2MX."
   },
   "cleo": {
    "url": "https://vendetta-cleo.example.ts.net/",
    "code": "9QX-31A",
-   "qr": "https://vendetta-cleo.example.ts.net/#pair=9QX-31A",
+   "qr": "vendetta://pair?url=wss://vendetta-cleo.example.ts.net/v1&code=9QX-31A",
    "expires_ms": 1795000600000,
-   "invite": "Open https://vendetta-cleo.example.ts.net/ and enter 9QX-31A."
+   "invite": "In the Vendetta app on your iPhone, enter vendetta-cleo.example.ts.net and 9QX-31A."
   },
   "dana": {
    "url": "https://vendetta-dana.example.ts.net/",
    "code": "4F7-K2Q",
-   "qr": "https://vendetta-dana.example.ts.net/#pair=4F7-K2Q",
+   "qr": "vendetta://pair?url=wss://vendetta-dana.example.ts.net/v1&code=4F7-K2Q",
    "expires_ms": 1795000600000,
-   "invite": "Open https://vendetta-dana.example.ts.net/ and enter 4F7-K2Q."
+   "invite": "In the Vendetta app on your iPhone, enter vendetta-dana.example.ts.net and 4F7-K2Q."
   },
   "boris": {
    "url": "https://vendetta-boris.example.ts.net/",
    "code": "2MX-K7Q",
-   "qr": "https://vendetta-boris.example.ts.net/#pair=2MX-K7Q",
+   "qr": "vendetta://pair?url=wss://vendetta-boris.example.ts.net/v1&code=2MX-K7Q",
    "expires_ms": 1795000600000,
-   "invite": "Open https://vendetta-boris.example.ts.net/ and enter 2MX-K7Q.",
+   "invite": "In the Vendetta app on your iPhone, enter vendetta-boris.example.ts.net and 2MX-K7Q.",
    "fallback_url": "https://host.example.ts.net:8745/"
   }
  },

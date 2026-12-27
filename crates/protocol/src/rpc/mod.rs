@@ -6,6 +6,7 @@
 pub mod activity;
 pub mod agents;
 pub mod alerts;
+pub mod chat_log;
 pub mod control;
 pub mod conversation;
 pub mod coordinator;

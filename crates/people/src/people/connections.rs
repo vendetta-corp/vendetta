@@ -531,109 +531,6 @@ pub(super) fn checked_summary(value: &Value) -> Option<Value> {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_users_own_worker_adds_to_their_global_git_config() {
-        let home = Some(std::ffi::OsStr::new("/home/me"));
-        let own = Path::new("/home/me/.local/state/vendetta");
-        let test = Path::new("/tmp/vt-x/state/vendetta");
-        assert_eq!(not_own_global_config(own, home, None), None);
-        assert_eq!(
-            not_own_global_config(test, home, None).as_deref(),
-            Some(
-                "the state folder /tmp/vt-x/state/vendetta is not \
-                 /home/me/.local/state/vendetta, and GIT_CONFIG_GLOBAL is unset"
-            )
-        );
-        assert!(not_own_global_config(test, home, Some(std::ffi::OsStr::new(""))).is_some());
-        let named = Some(std::ffi::OsStr::new("/tmp/vt-x/global.gitconfig"));
-        assert_eq!(not_own_global_config(test, home, named), None);
-        assert!(not_own_global_config(own, None, None).is_some());
-    }
-
-    #[test]
-    fn the_include_counts_in_any_global_file_alone() {
-        let include = "/home/me/.local/state/vendetta/providers/gitconfig";
-        let listed = format!("command\t{include}\nlocal\t{include}\nglobal\t/other/gitconfig\n");
-        assert!(!included_globally(&listed, include));
-        assert!(included_globally(
-            &format!("{listed}global\t{include}\n"),
-            include
-        ));
-    }
-
-    #[test]
-    fn a_sandboxes_commits_are_the_owners_quoted_for_git() {
-        assert_eq!(user_section(None), "");
-        let owner = ("Ann \"A\" Lee".to_owned(), "ann@example.com".to_owned());
-        assert_eq!(
-            user_section(Some(&owner)),
-            "[user]\n\tname = \"Ann \\\"A\\\" Lee\"\n\temail = \"ann@example.com\"\n"
-        );
-    }
-
-    #[test]
-    fn declarations_keep_git_hosts_and_settings_only() {
-        let declared = json!({"id": "github", "name": "GitHub", "secret": "never kept",
-            "offers": [{"kind": "git_host", "hosts": ["github.com"], "extra": 1}],
-            "inherit": {"host": "github.com"}});
-        assert_eq!(
-            validate(&declared).unwrap(),
-            json!({"id": "github", "offers": [{"kind": "git_host", "hosts": ["github.com"]}]})
-        );
-        for bad in [
-            json!({"id": "GitHub"}),
-            json!({"id": "github", "offers": [{"kind": "project_source"}]}),
-            json!({"id": "github", "offers": [{"kind": "git_host", "hosts": ["Not A Host"]}]}),
-        ] {
-            assert!(validate(&bad).is_err(), "{bad}");
-        }
-        let (owner, other) = (9001, 9002);
-        set(owner, "github", &json!([declared])).unwrap();
-        let taken = set(other, "other", &json!([{"id": "github"}])).unwrap_err();
-        assert!(taken.to_string().contains("provider_taken"), "{taken}");
-        assert!(git_hosts().iter().any(|(id, _)| id == "github"));
-        assert_eq!(inherits().plugins["github"]["host"], json!("github.com"));
-        assert!(forget(owner));
-        assert!(git_hosts().iter().all(|(id, _)| id != "github"));
-    }
-
-    #[test]
-    fn includes_name_each_git_host_provider_where_git_sees_it() {
-        let text = includes(&["github".into(), "gitlab".into()], Path::new(MOUNT));
-        assert!(
-            text.contains("[include]\n\tpath = \"/run/vendetta-providers/github/gitconfig\"\n")
-        );
-        assert!(text.contains("/run/vendetta-providers/gitlab/gitconfig"));
-    }
-
-    #[test]
-    fn summaries_keep_name_icon_and_state_only() {
-        let summary = checked_summary(&json!({"id": "github", "name": "GitHub",
-            "icon": {"symbol": "rocket"},
-            "state": {"status": "connecting", "account": "octo",
-                "flow": {"kind": "device_code", "code": "ABCD"}, "detail": "x"},
-            "actions": [{"id": "cancel"}]}))
-        .unwrap();
-        assert_eq!(
-            summary,
-            json!({"id": "github", "name": "GitHub", "icon": {"symbol": "box"}, "origin": "own",
-                "state": {"status": "connecting", "account": "octo"}, "actions": []})
-        );
-        for bad in [
-            json!({"id": "GitHub", "name": "x", "state": {"status": "ok"}}),
-            json!({"id": "x", "name": "x", "state": {"status": "Connected!"}}),
-            json!({"id": "x", "name": "x", "icon": {"image": "data:text/html;base64,AA"},
-                "state": {"status": "ok"}}),
-        ] {
-            assert!(checked_summary(&bad).is_none(), "{bad}");
-        }
-    }
-}
-
 /// `vendetta providers`: what this person can connect or is given, and
 /// connecting, from a terminal or an agent alike, through the plugins' UI.
 #[derive(clap::Subcommand)]
@@ -949,3 +846,106 @@ fn connect(client: &vendetta_protocol_rt::Client, id: &str, no_wait: bool) -> Re
 }
 
 use vendetta_protocol::now_ms;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_users_own_worker_adds_to_their_global_git_config() {
+        let home = Some(std::ffi::OsStr::new("/home/me"));
+        let own = Path::new("/home/me/.local/state/vendetta");
+        let test = Path::new("/tmp/vt-x/state/vendetta");
+        assert_eq!(not_own_global_config(own, home, None), None);
+        assert_eq!(
+            not_own_global_config(test, home, None).as_deref(),
+            Some(
+                "the state folder /tmp/vt-x/state/vendetta is not \
+                 /home/me/.local/state/vendetta, and GIT_CONFIG_GLOBAL is unset"
+            )
+        );
+        assert!(not_own_global_config(test, home, Some(std::ffi::OsStr::new(""))).is_some());
+        let named = Some(std::ffi::OsStr::new("/tmp/vt-x/global.gitconfig"));
+        assert_eq!(not_own_global_config(test, home, named), None);
+        assert!(not_own_global_config(own, None, None).is_some());
+    }
+
+    #[test]
+    fn the_include_counts_in_any_global_file_alone() {
+        let include = "/home/me/.local/state/vendetta/providers/gitconfig";
+        let listed = format!("command\t{include}\nlocal\t{include}\nglobal\t/other/gitconfig\n");
+        assert!(!included_globally(&listed, include));
+        assert!(included_globally(
+            &format!("{listed}global\t{include}\n"),
+            include
+        ));
+    }
+
+    #[test]
+    fn a_sandboxes_commits_are_the_owners_quoted_for_git() {
+        assert_eq!(user_section(None), "");
+        let owner = ("Ann \"A\" Lee".to_owned(), "ann@example.com".to_owned());
+        assert_eq!(
+            user_section(Some(&owner)),
+            "[user]\n\tname = \"Ann \\\"A\\\" Lee\"\n\temail = \"ann@example.com\"\n"
+        );
+    }
+
+    #[test]
+    fn declarations_keep_git_hosts_and_settings_only() {
+        let declared = json!({"id": "github", "name": "GitHub", "secret": "never kept",
+            "offers": [{"kind": "git_host", "hosts": ["github.com"], "extra": 1}],
+            "inherit": {"host": "github.com"}});
+        assert_eq!(
+            validate(&declared).unwrap(),
+            json!({"id": "github", "offers": [{"kind": "git_host", "hosts": ["github.com"]}]})
+        );
+        for bad in [
+            json!({"id": "GitHub"}),
+            json!({"id": "github", "offers": [{"kind": "project_source"}]}),
+            json!({"id": "github", "offers": [{"kind": "git_host", "hosts": ["Not A Host"]}]}),
+        ] {
+            assert!(validate(&bad).is_err(), "{bad}");
+        }
+        let (owner, other) = (9001, 9002);
+        set(owner, "github", &json!([declared])).unwrap();
+        let taken = set(other, "other", &json!([{"id": "github"}])).unwrap_err();
+        assert!(taken.to_string().contains("provider_taken"), "{taken}");
+        assert!(git_hosts().iter().any(|(id, _)| id == "github"));
+        assert_eq!(inherits().plugins["github"]["host"], json!("github.com"));
+        assert!(forget(owner));
+        assert!(git_hosts().iter().all(|(id, _)| id != "github"));
+    }
+
+    #[test]
+    fn includes_name_each_git_host_provider_where_git_sees_it() {
+        let text = includes(&["github".into(), "gitlab".into()], Path::new(MOUNT));
+        assert!(
+            text.contains("[include]\n\tpath = \"/run/vendetta-providers/github/gitconfig\"\n")
+        );
+        assert!(text.contains("/run/vendetta-providers/gitlab/gitconfig"));
+    }
+
+    #[test]
+    fn summaries_keep_name_icon_and_state_only() {
+        let summary = checked_summary(&json!({"id": "github", "name": "GitHub",
+            "icon": {"symbol": "rocket"},
+            "state": {"status": "connecting", "account": "octo",
+                "flow": {"kind": "device_code", "code": "ABCD"}, "detail": "x"},
+            "actions": [{"id": "cancel"}]}))
+        .unwrap();
+        assert_eq!(
+            summary,
+            json!({"id": "github", "name": "GitHub", "icon": {"symbol": "box"}, "origin": "own",
+                "state": {"status": "connecting", "account": "octo"}, "actions": []})
+        );
+        for bad in [
+            json!({"id": "GitHub", "name": "x", "state": {"status": "ok"}}),
+            json!({"id": "x", "name": "x", "state": {"status": "Connected!"}}),
+            json!({"id": "x", "name": "x", "icon": {"image": "data:text/html;base64,AA"},
+                "state": {"status": "ok"}}),
+        ] {
+            assert!(checked_summary(&bad).is_none(), "{bad}");
+        }
+    }
+}

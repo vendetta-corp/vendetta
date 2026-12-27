@@ -16,7 +16,10 @@ use std::path::Path;
 use vendetta_media::Image;
 use vendetta_protocol::{CallerKind, MethodDeclaration, ServiceCall, ServiceDeclaration};
 use vendetta_protocol_rt::Heartbeat;
-use vendetta_telegram_bot::{api::BotClient, render::render_markdown_default};
+use vendetta_telegram_bot::{
+    api::{self, BotClient},
+    render::render_markdown_default,
+};
 
 pub(super) fn service_declaration() -> Vec<ServiceDeclaration> {
     vec![ServiceDeclaration {
@@ -253,10 +256,20 @@ fn execute_post_service(
 
     let payloads = build_post_payloads(&args)?;
     let total = payloads.len();
-    for payload in &payloads {
+    for (sent, payload) in payloads.iter().enumerate() {
         heartbeat.beat();
-        send_outbound_payload(bot, tracker, args.chat, args.topic, None, payload)
-            .with_context(|| format!("send post to chat {}", args.chat))?;
+        if let Err(err) = send_outbound_payload(bot, tracker, args.chat, args.topic, None, payload)
+        {
+            let what = format!("send post to chat {}", args.chat);
+            let refused = err.is::<api::Refused>();
+            return Err(err.context(match (sent, refused) {
+                (0, _) => what,
+                (_, true) => format!("{what}: only {sent} of its {total} messages were sent"),
+                _ => format!(
+                    "{what}: {sent} of its {total} messages were sent, and the next may have been"
+                ),
+            }));
+        }
     }
     Ok(json!({
         "ok": true,

@@ -116,11 +116,27 @@ vendetta_instance::instance_local! {
     /// terminals and harnesses first. `None` once the watcher's scan had them all.
     static LISTING: Mutex<Option<Instant>> = Mutex::new(None);
 }
+vendetta_instance::instance_local! {
+    /// When the worker started.
+    static STARTED: Mutex<Option<Instant>> = Mutex::new(None);
+}
+
+/// How long after a worker's start a manager of its may still come up, started
+/// by its project's file: `VENDETTA_TEST_MANAGERS_START_MS` in a test.
+const MANAGERS_START: Duration = Duration::from_secs(3 * 60);
+
+/// Whether an agent that is not running may only not run yet.
+pub(crate) fn agents_may_start() -> bool {
+    let within = vendetta_protocol::deadline("MANAGERS_START", MANAGERS_START);
+    let started = *STARTED.lock().unwrap();
+    started.is_some_and(|started| started.elapsed() < within)
+}
 
 /// The worker starts: its agents are listed soon, or a terminal or harness is not coming.
 pub(crate) fn begin_listing() {
     let by = Instant::now() + vendetta_protocol::starting_limit();
     *LISTING.lock().unwrap() = Some(by);
+    *STARTED.lock().unwrap() = Some(Instant::now());
     vendetta_agents::agents::harness_plugins::await_declared(by);
 }
 
@@ -129,12 +145,19 @@ pub(super) fn listed() {
     *LISTING.lock().unwrap() = None;
 }
 
+/// Whether a listing begun now may lack agents that run.
+pub(crate) fn listing_partial() -> bool {
+    LISTING
+        .lock()
+        .unwrap()
+        .is_some_and(|until| Instant::now() < until)
+}
+
 /// Fails with `worker_starting` until then: a caller the worker does not know may be an
 /// agent's, to call again. Asked before the caller is looked for, so none falls between.
 pub(crate) fn ensure_listed() -> Result<()> {
-    let until = *LISTING.lock().unwrap();
     ensure!(
-        until.is_none_or(|until| Instant::now() >= until),
+        !listing_partial(),
         "{WORKER_STARTING}: {}",
         Refusal::Starting
     );
@@ -291,6 +314,10 @@ impl Server {
         vendetta_people::secrets::worker().install(server.publisher(), stopping);
         vendetta_agents::agents::harness_plugins::install(&server.path, server.publisher());
         vendetta_projects::projects::registry::install(server.publisher());
+        vendetta_agents::agents::bindings::install(
+            vendetta_projects::projects::registry::name,
+            vendetta_projects::projects::registry::bindings_elsewhere,
+        );
         vendetta_people::people::sandboxes::host_calls::install(server.publisher());
         #[cfg(test)]
         {
@@ -474,26 +501,37 @@ impl Server {
     /// Tells the owner something from the worker itself: an alert, as
     /// `vendetta alert` sounds, and a HUD notification.
     pub(crate) fn owner_alert(&self) -> vendetta_projects::projects::reconcile::Alerter {
+        let told = self.owner_told(false);
+        Arc::new(told)
+    }
+
+    /// [`Self::owner_alert`], posted in every chat platform's root chat too.
+    pub(crate) fn owner_notice(&self) -> vendetta_secrets::Tell {
+        let told = self.owner_told(true);
+        Box::new(move |text: &str| told("Vendetta", text))
+    }
+
+    fn owner_told(&self, posted: bool) -> impl Fn(&str, &str) + Send + Sync + use<> {
         let hub = self.hub.clone();
-        Arc::new(move |title: &str, text: &str| {
+        move |title: &str, text: &str| {
             let now = chrono::Utc::now().timestamp_millis();
             if let Ok(text) = crate::worker::alerts::text(text) {
                 let mut locked = hub.lock().unwrap();
-                if locked
-                    .alerts
-                    .add(
-                        text.clone(),
-                        vendetta_protocol::rpc::alerts::Sound::default(),
-                        now,
-                        vendetta_protocol::rpc::alerts::Origin {
-                            kind: vendetta_protocol::rpc::alerts::OriginKind::Process,
-                            name: "vendetta".into(),
-                            conversation_key: None,
-                        },
-                        now,
-                    )
-                    .is_ok()
-                {
+                let added = locked.alerts.add(
+                    text.clone(),
+                    vendetta_protocol::rpc::alerts::Sound::default(),
+                    now,
+                    vendetta_protocol::rpc::alerts::Origin {
+                        kind: vendetta_protocol::rpc::alerts::OriginKind::Process,
+                        name: "vendetta".into(),
+                        conversation_key: None,
+                    },
+                    now,
+                );
+                if let Ok(alert) = added {
+                    if posted {
+                        locked.alerts.post(alert.id);
+                    }
                     locked.alerts.fire(now);
                     locked.publish(&Event::Alerts);
                 }
@@ -504,7 +542,7 @@ impl Server {
                     ..rpc_plugins::Notification::default()
                 });
             }
-        })
+        }
     }
 
     /// Starts `watch_agents` on demand: the reconciler watches only while

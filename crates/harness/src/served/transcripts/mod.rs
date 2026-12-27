@@ -212,18 +212,22 @@ pub(crate) fn read_final(provider: &Kit, reference: &FinalReference) -> Result<S
 /// How far back recent history looks, from the transcript's last complete line:
 /// the first window usually suffices; long tool-heavy turns need the second.
 mod history;
+mod log;
 mod progress;
 mod scan;
+mod session_files;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use history::{history_of, peek};
+pub(crate) use history::{history_of, peek, turn_over};
+pub(crate) use log::{log_part, said_since};
 pub(crate) use progress::read_progress;
 #[cfg(test)]
 use progress::{append_progress_reasoning, append_progress_suffix};
 #[cfg(test)]
 use scan::{attach_images, reads_owner_upload};
 use scan::{baseline, scan};
+pub(crate) use session_files::session_files;
 
 pub(crate) fn prepare_input(
     provider: &Kit,

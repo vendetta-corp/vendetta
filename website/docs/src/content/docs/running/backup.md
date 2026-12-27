@@ -20,7 +20,7 @@ vendetta schedule start
 If systemd or launchd runs them, stop and start them there instead ([Run at login](/running/run-at-login/)).
 
 :::caution
-The state folder holds this worker's identity key, a GitHub token if you connected GitHub, people's folders with their conversations, and the clones of your sandboxes. Keep the archive as private as the folder itself.
+The state folder holds this worker's identity key, a GitHub token if you connected GitHub, your Claude conversations, people's folders with theirs, and the clones of your sandboxes. Keep the archive as private as the folder itself.
 :::
 
 ## Where things are
@@ -30,7 +30,6 @@ The state folder holds this worker's identity key, a GitHub token if you connect
 | Config | `~/.config/vendetta` | `XDG_CONFIG_HOME`, or `--config PATH` for the file |
 | State | `~/.local/state/vendetta` | `XDG_STATE_HOME` |
 | A coordinator's config and state | `~/.config/vendetta/coordinator.toml`, `~/.local/state/vendetta-coordinator` | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` |
-| Web client | `~/.local/share/vendetta/web` | `[plugins.app] web` |
 | Binaries | `~/.local/bin` | |
 
 ## The config folder
@@ -50,6 +49,7 @@ Worth backing up:
 | --- | --- |
 | `schedules/` | Your schedules and their state (`state.json`) |
 | `history/` | Seven days of activity journals: states and metadata, never prompts, messages, or tool arguments. Delete the folder to clear history. |
+| `log/` | The message log: Claude's conversations, with their pictures, until each is deleted, and copies of the transcripts in your sandboxes. 200 MB of it is room set aside for deleting on a full disk. |
 | `names.json`, `teams.json`, `mutes.json`, `ephemeral.json` | Names you gave conversations, teams and their managers, muted agents, ephemeral chats |
 | `project-trust.json`, `project-agents.json` | Which project files you trusted and what they declared |
 | `notifications/` | Messaging: paired devices as digests of their tokens (`app-devices.json`), the Web Push key (`web-push.json`), Telegram and Discord checkpoints of IDs, cursors, and receipts, and the kept copies of photos, videos, and audio agents sent (`media/`) |
@@ -71,7 +71,7 @@ Not worth backing up:
 | Path | Why |
 | --- | --- |
 | Per-agent status records | They count only while their process lives |
-| `notifications/worker.log` | Emptied at each `vendetta notify start` |
+| `notifications/worker.log`, `schedules/scheduler.log`, and each `.old` | Logs |
 | `tmux/vendetta.conf`, `kitty/vendetta.conf` | Written again from your `keys` tables |
 | `tailscale/owned.json` | What the Tailscale plugin serves on this host |
 | `requests.json` | Results of recent commands, kept a day so a command asked again is not run twice |

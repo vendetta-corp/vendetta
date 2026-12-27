@@ -8,4 +8,4 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = Path(os.environ.get('VENDETTA_TEST_BIN') or ROOT / 'target/itest').resolve()
-BUILD = 'cargo build --profile itest --locked --features vendetta/test-hooks,vendetta-provision-ssh/test-hooks && cargo build --profile itest --locked -p vendetta-provision-fake'
+BUILD = 'tests/slot python3 tests/fixtures/itest_build.py'

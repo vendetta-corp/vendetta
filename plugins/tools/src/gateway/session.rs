@@ -137,7 +137,7 @@ impl Session {
             &server,
             &gateway.vault,
             &gateway.tokens,
-            gateway.started_for(&server),
+            gateway.called_for(&server),
             notify,
         );
         match started {
@@ -296,7 +296,10 @@ fn call(session: &Session, gate: &Gate, gateway: &Gateway, id: &Value, params: &
     }
     let caller = session.caller.lock().unwrap().clone();
     match upstream.ask_for("tools/call", forwarded, CALL, caller.as_deref()) {
-        Ok(Ok(result)) => answer(id, result),
+        Ok(Ok(result)) => {
+            gateway.answered(&upstream.name, &upstream.hash);
+            answer(id, result)
+        }
         Ok(Err(error)) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
         Err(error) => answer(id, failure(&format!("{name}: {error:#}"))),
     }

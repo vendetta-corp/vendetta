@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 use vendetta_protocol::reference::{self, Reference};
@@ -25,6 +25,8 @@ const MAX_REPLY_RECEIPTS: usize = 64;
 /// before it is read again: a transcript removed meanwhile is rare, and a
 /// send finds it at once.
 const ENDED_RECHECK: Duration = Duration::from_secs(10 * 60);
+/// The same for one a worker that did not answer may still hold.
+const UNHEARD_RECHECK: Duration = Duration::from_secs(60);
 /// The most conversations one read asks about.
 const MAX_ENDED_READ: usize = 256;
 
@@ -37,9 +39,17 @@ pub(super) struct Chats {
     /// Keeps made here, by conversation, until listings agree.
     kept: HashMap<String, (bool, Instant)>,
     /// Exited conversations no listing names: why each can't continue
-    /// (`None`: it can), and when that was read.
+    /// (`None`: it can, or that is not known), and when to read it again.
     pub(super) ended: HashMap<String, (Option<&'static str>, Instant)>,
+    /// Those a pass had no room to read yet ([`MAX_ENDED_READ`]).
+    pub(super) unread: HashSet<String>,
+    /// Those of [`Self::ended`] that the last answer said were deleted on another
+    /// worker, or whose worker the owner removed ([`Router::drop_deleted`]).
+    pub(super) deleted: HashSet<String>,
 }
+
+/// Why a conversation that its whole history lacks can't continue.
+const SAVED_GONE: &str = "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat";
 
 /// What a listing says of a conversation's chat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -201,17 +211,9 @@ fn standing(
 
 impl Router {
     /// Tells the transport its bound chats after any change: live agents'
-    /// flags from `agents`, exited ones' from history. A failed history read,
-    /// or a relay that does not say which worker it is, changes nothing this time.
+    /// flags from `agents`, exited ones' from history. A failed history read
+    /// changes nothing this time.
     pub(super) fn sync_chats(&mut self, agents: &[Agent]) {
-        if self.fleet_id.is_none()
-            && (0..self.state.topics.len()).any(|index| {
-                let topic = &self.state.topics[index];
-                bound(topic) && listing(agents, topic).is_none() && self.elsewhere(index)
-            })
-        {
-            return;
-        }
         let exited = if self
             .state
             .topics
@@ -225,7 +227,9 @@ impl Router {
         } else {
             HashMap::new()
         };
+        self.follow_early_keys(agents, !exited.is_empty());
         let ended = self.ended_chats(agents, &exited);
+        let deletions = self.waiting_deletions();
         let now = Instant::now();
         let (mut settled_mutes, mut settled_keeps) = (Vec::new(), Vec::new());
         let mut chats = Vec::new();
@@ -283,6 +287,8 @@ impl Router {
             chats.push(Chat {
                 destination: topic.destination.clone().expect("bound"),
                 conversation_key: key.clone(),
+                early_keys: topic.early_keys.clone(),
+                process_key_spent: topic.process_key_spent,
                 muted,
                 kept,
                 // Keeping ends being ephemeral.
@@ -305,6 +311,7 @@ impl Router {
                 permission_mode: listed.permission_mode,
                 stopping_ms: listed.stopping_ms,
                 stale_build: listed.stale_build,
+                deletion: deletions.get(key).cloned(),
                 master: listed.master,
                 managers: listed.managers,
                 ended: ended.get(key).map(|why| (*why).to_owned()),
@@ -337,64 +344,210 @@ impl Router {
         }
     }
 
-    /// Why each bound exited chat this worker's listings leave out can't
-    /// continue, by conversation: those its history no longer resumes, read
-    /// together, each again after [`ENDED_RECHECK`]. Another worker's,
-    /// person's, or sandbox's is theirs to say; a failed read changes nothing.
+    /// Each chat's early keys as the worker lists them, from the history too
+    /// with `exited`. One it lists none for, as once it dropped its oldest,
+    /// keeps what it had, but for a key that is spent since.
+    fn follow_early_keys(&mut self, agents: &[Agent], exited: bool) {
+        let (early, left) = if exited {
+            self.history_early()
+        } else {
+            Default::default()
+        };
+        let live: HashMap<&str, &Agent> = agents
+            .iter()
+            .map(|agent| (agent.conversation_key.as_str(), agent))
+            .collect();
+        let spent: HashSet<&str> = agents
+            .iter()
+            .filter(|agent| agent.process_key_spent)
+            .map(|agent| agent.process_key.as_str())
+            .collect();
+        let mut changed = false;
+        for topic in &mut self.state.topics {
+            let agent = live.get(topic.conversation_key.as_str());
+            let listed = agent
+                .map(|agent| &agent.early_keys)
+                .or_else(|| early.get(&topic.conversation_key));
+            let mut keys = listed
+                .filter(|keys| !keys.is_empty())
+                .unwrap_or(&topic.early_keys)
+                .clone();
+            keys.retain(|key| !spent.contains(key.as_str()) && !left.contains(key));
+            let own = agent.map_or(topic.process_key_spent, |agent| agent.process_key_spent);
+            if topic.early_keys != keys || topic.process_key_spent != own {
+                topic.early_keys = keys;
+                topic.process_key_spent = own;
+                changed = true;
+            }
+        }
+        // Unsaved, the next listing gives them again.
+        if changed && let Err(error) = self.save() {
+            eprintln!("Early agent keys: {error:#}");
+        }
+    }
+
+    /// Why each bound exited chat the listings leave out can't continue, by
+    /// conversation: those its worker's history no longer resumes, each worker's
+    /// read together, each again after [`ENDED_RECHECK`], or [`UNHEARD_RECHECK`].
+    /// A person's or sandbox's is theirs to say; a worker that did not answer
+    /// changes nothing.
     fn ended_chats(
         &mut self,
         agents: &[Agent],
         listed: &HashMap<String, Flags>,
     ) -> HashMap<String, &'static str> {
-        let unlisted: HashMap<String, String> = self
+        use vendetta_protocol::{on_its_worker, worker_identity};
+        let unlisted: HashSet<String> = self
             .state
             .topics
             .iter()
-            .enumerate()
-            .filter(|(index, topic)| {
-                bound(topic) && listing(agents, topic).is_none() && !self.elsewhere(*index)
+            .filter(|topic| {
+                let key = &topic.conversation_key;
+                let own = on_its_worker(key);
+                bound(topic)
+                    && !listed.contains_key(key)
+                    && listing(agents, topic).is_none()
+                    && vendetta_protocol::sandbox_identity(own).is_none()
+                    && vendetta_protocol::peer_identity(own).is_none()
             })
-            .map(|(_, topic)| (topic.conversation_key.clone(), topic.process_key.clone()))
-            .filter(|(key, _)| {
-                !listed.contains_key(key)
-                    && vendetta_protocol::worker_identity(key).is_none()
-                    && vendetta_protocol::sandbox_identity(key).is_none()
-                    && vendetta_protocol::peer_identity(key).is_none()
-            })
+            .map(|topic| topic.conversation_key.clone())
             .collect();
-        self.chats.ended.retain(|key, _| unlisted.contains_key(key));
+        self.chats.ended.retain(|key, _| unlisted.contains(key));
+        self.chats.deleted.retain(|key| unlisted.contains(key));
         let now = Instant::now();
-        let due: Vec<&String> = unlisted
-            .keys()
-            .filter(|key| {
-                self.chats
-                    .ended
-                    .get(*key)
-                    .is_none_or(|(_, at)| now.duration_since(*at) >= ENDED_RECHECK)
-            })
-            .take(MAX_ENDED_READ)
-            .collect();
-        if !due.is_empty()
-            && let Ok(history) = self.call(
-                "list_history",
-                json!({"conversation_keys": due, "limit": 2000}),
-            )
-            && let Some(entries) = history["entries"].as_array()
-        {
-            let resumes: std::collections::HashSet<&str> = entries
-                .iter()
-                .filter_map(|entry| entry["conversation_key"].as_str())
-                .collect();
-            for key in due {
-                let why =
-                    (!resumes.contains(key.as_str())).then(|| self.ended_sentence(&unlisted[key]));
-                self.chats.ended.insert(key.clone(), (why, now));
-            }
+        let due = unlisted.iter().filter(|key| {
+            self.chats
+                .ended
+                .get(*key)
+                .is_none_or(|(_, again)| now >= *again)
+        });
+        let mut by_worker: HashMap<Option<&str>, Vec<&String>> = HashMap::new();
+        for key in due.take(MAX_ENDED_READ) {
+            let worker = worker_identity(key).map(|(worker, _)| worker);
+            by_worker.entry(worker).or_default().push(key);
         }
+        let by_worker: Vec<(Option<String>, Vec<String>)> = by_worker
+            .into_iter()
+            .map(|(worker, keys)| {
+                let keys = keys.into_iter().cloned().collect();
+                (worker.map(str::to_owned), keys)
+            })
+            .collect();
+        for (worker, keys) in by_worker {
+            self.read_ended(worker.as_deref(), &keys);
+        }
+        let ended = &self.chats.ended;
+        let unread = unlisted
+            .into_iter()
+            .filter(|key| !ended.contains_key(key))
+            .collect();
+        self.chats.unread = unread;
         self.chats
             .ended
             .iter()
             .filter_map(|(key, (why, _))| Some((key.clone(), (*why)?)))
+            .collect()
+    }
+
+    /// Asks `worker`'s history of its conversations `keys`, whose chats no
+    /// listing has. This answer alone says which were deleted: an earlier one
+    /// is forgotten, also when none comes.
+    fn read_ended(&mut self, worker: Option<&str>, keys: &[String]) {
+        let history = (worker.is_none() || self.worker_away(&keys[0]).is_none())
+            .then(|| {
+                self.call(
+                    "list_history",
+                    json!({"conversation_keys": keys, "limit": 2000}),
+                )
+                .ok()
+            })
+            .flatten();
+        let entries = history
+            .as_ref()
+            .and_then(|history| history["entries"].as_array());
+        let resumes: HashSet<&str> = entries
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["conversation_key"].as_str())
+            // Every worker is asked for one that names none.
+            .map(|key| worker.map_or_else(|| vendetta_protocol::on_its_worker(key), |_| key))
+            .collect();
+        let deleted: HashSet<&str> = history
+            .iter()
+            .filter_map(|history| history["deleted"].as_array())
+            .flatten()
+            .filter_map(|deleted| deleted["conversation_key"].as_str())
+            .collect();
+        let whole = entries.is_some()
+            && history
+                .as_ref()
+                .is_some_and(|history| history["incomplete"] != true);
+        let now = Instant::now();
+        for key in keys {
+            self.chats.deleted.remove(key);
+            let (why, after) = if resumes.contains(key.as_str()) {
+                (None, ENDED_RECHECK)
+            } else if whole {
+                if worker.is_some() && deleted.contains(key.as_str()) {
+                    self.chats.deleted.insert(key.clone());
+                }
+                (Some(SAVED_GONE), ENDED_RECHECK)
+            } else {
+                let before = self.chats.ended.get(key).and_then(|(why, _)| *why);
+                (before, UNHEARD_RECHECK)
+            };
+            self.chats.ended.insert(key.clone(), (why, now + after));
+        }
+    }
+
+    /// The sentence `ended_chats` last found for conversation `key`.
+    pub(super) fn ended_already(&self, key: &str) -> Option<&'static str> {
+        self.chats.ended.get(key).and_then(|(why, _)| *why)
+    }
+
+    /// Deletes the chats of conversations deleted on their own worker, or whose
+    /// worker was removed: nobody else tells this one, or it was off then. One
+    /// with something uncertain or waiting stays until that is settled, and one
+    /// with a reply the owner has not read, or a message of theirs not sent yet,
+    /// until that is read or gone. As that can take days, and it may have run
+    /// again since, its worker is asked once more right before.
+    pub(super) fn drop_deleted(&mut self) -> Result<()> {
+        // An interrupted update is told first.
+        if self.chats.deleted.is_empty() || self.state.update.is_some() {
+            return Ok(());
+        }
+        let mut by_worker: HashMap<String, Vec<String>> = HashMap::new();
+        for index in self.droppable().into_iter().take(MAX_ENDED_READ) {
+            let key = &self.state.topics[index].conversation_key;
+            if let Some((worker, _)) = vendetta_protocol::worker_identity(key) {
+                let keys = by_worker.entry(worker.to_owned()).or_default();
+                if !keys.contains(key) {
+                    keys.push(key.clone());
+                }
+            }
+        }
+        for (worker, keys) in by_worker {
+            self.read_ended(Some(&worker), &keys);
+            for index in self.droppable() {
+                if keys.contains(&self.state.topics[index].conversation_key) {
+                    self.delete_bound_topic(index, 0)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The topics of [`Chats::deleted`] whose chats nothing holds back.
+    fn droppable(&self) -> Vec<usize> {
+        (0..self.state.topics.len())
+            .filter(|&index| {
+                let topic = &self.state.topics[index];
+                bound(topic)
+                    && self.chats.deleted.contains(&topic.conversation_key)
+                    && !self.busy(index)
+                    && !(topic.destination.as_ref())
+                        .is_some_and(|destination| self.transport.owner_not_done(destination))
+            })
             .collect()
     }
 
@@ -406,9 +559,7 @@ impl Router {
             (true, true) => {
                 "This conversation's project was removed; delete it or start a new chat"
             }
-            _ => {
-                "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"
-            }
+            _ => SAVED_GONE,
         }
     }
 
@@ -510,8 +661,14 @@ impl Router {
                 .rev()
                 .filter(|topic| {
                     let own = self.fleet_id.as_deref();
+                    let early = topic.early_keys.iter().map(String::as_str);
                     bound(topic)
-                        && reference::names_here(&topic.conversation_key, own, &wanted.hash)
+                        && reference::link_keys(
+                            &topic.conversation_key,
+                            early,
+                            topic.process_key_spent,
+                        )
+                        .any(|key| reference::names_here(key, own, &wanted.hash))
                 })
                 .map(|topic| {
                     let live = self
@@ -539,12 +696,8 @@ impl Router {
                 return here;
             }
         }
-        if let Some(link) = self
-            .web_url
-            .as_deref()
-            .and_then(|url| reference::web_link(url, wanted))
-        {
-            return Some(link);
+        if let Some(web) = &self.web {
+            return Some(web.conversation(wanted));
         }
         destination.and_then(|destination| self.transport.status_link(destination, None))
     }

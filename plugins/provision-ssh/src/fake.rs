@@ -10,8 +10,7 @@ use vendetta_provision::{
     ssh::{self, Ssh},
 };
 
-pub fn call(settings: &ssh::Settings, call: Call) -> Result<Value> {
-    let ssh = Ssh::new(settings)?;
+pub fn call(settings: &ssh::Settings, ssh: Ssh, call: Call) -> Result<Value> {
     let program = settings
         .runtime_path
         .clone()

@@ -15,13 +15,13 @@ use serde_json::{Value, json};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    fs::{self, OpenOptions},
+    fs,
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -96,7 +96,11 @@ pub(crate) struct TopicMeta {
     /// A new agent's start, until it is ready.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<StartRecord>,
-    /// The launch the router binds a new agent here by, until it is bound.
+    /// Its permanent id, made at Create: its agent carries it, and the router
+    /// binds the agent here by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// What Create started here, until the router bound it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<LaunchRecord>,
     /// The conversation it was last bound to, as every endpoint of the fleet
@@ -107,6 +111,10 @@ pub(crate) struct TopicMeta {
     /// lack, or a restart while the coordinator is down, still names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<wire::TopicWorker>,
+    /// The place in a team last shown, kept for while the listings lack the
+    /// chat or a manager of it, as while that host is offline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Placement>,
     /// The picture last drawn for its conversation, a `gen-` blob, kept so
     /// a chat whose worker the listings lack, such as one unreachable, still shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,6 +227,8 @@ pub(crate) struct Live {
     pub(crate) turn_started_ms: Option<i64>,
     /// Its harness's permission mode, where it reports one.
     pub(crate) permission_mode: Option<String>,
+    /// When its model or effort last changed, where its harness says.
+    pub(crate) choice_ms: Option<i64>,
 }
 
 pub(crate) struct State {
@@ -283,18 +293,28 @@ pub(crate) struct State {
     page_cache: RefCell<HashMap<String, PageInfo>>,
     /// Connections that sent a still-running command again, by device and ID.
     command_waiters: HashMap<(String, String), Vec<u64>>,
+    /// The chats drawn from the message log. Never persisted.
+    logs: live_log::LiveLogs,
     /// Whether the router's first poll since the plugin started settled the
     /// sends it left waiting.
     sends_settled: bool,
     /// Counts the times sends were found lost in a restart, for connections
     /// to tell their device again.
     pub(crate) lost_sends: u64,
+    /// The ID a send lost in a restart had, and the one it has since it went again: a device may
+    /// still name the first in a reply.
+    went_again: HashMap<String, String>,
+    /// Owner messages that wait for their agent and are not in `messages`: from
+    /// before a restart, or past what a chat keeps. The router follows them.
+    followed: Vec<wire::MessageReceipt>,
     /// The pins each chat's last `topic` event showed.
     shown_pins: HashMap<String, Vec<wire::Pin>>,
     pins_checked: Option<Instant>,
     /// Each chat's place in a team, as the core's teams last read: whether
     /// it manages one, and its manager's chat. Never persisted.
     teams: HashMap<String, Placement>,
+    /// Whether the teams were read since this endpoint started.
+    teams_read: bool,
     /// Each bound chat's managers' conversations as the worker lists its
     /// agent: its place until `teams` has it. Never persisted.
     listed_managers: HashMap<String, Vec<String>>,
@@ -328,6 +348,8 @@ pub(crate) struct State {
     stopping: HashMap<String, i64>,
     /// Each chat's agent on an older build of its harness.
     stale_builds: HashMap<String, vendetta_protocol::StaleBuild>,
+    /// The chats the owner deleted while their computers were off.
+    waiting_deletions: HashMap<String, wire::TopicDeletion>,
     /// Each chat's harness provider ID (`claude`, `codex`, `omp`, …).
     providers: HashMap<String, String>,
     /// The owner's manual agent order, as canonical conversation keys.
@@ -353,10 +375,9 @@ pub(crate) struct State {
     pictures: HashMap<String, String>,
     /// Why each chat whose exited conversation can't continue can't.
     ended: HashMap<String, String>,
-    /// The chats whose history could not be read, or is read again at Retry.
-    history: HashMap<String, wire::TopicHistory>,
-    /// The chats whose Retry the router has not taken yet.
-    history_retries: Vec<String>,
+    histories: histories::Histories,
+    /// The transcript entries each live message stands for, by its ID.
+    copies: HashMap<String, vendetta_app_wire::copies::Copies>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -364,23 +385,33 @@ pub(crate) struct State {
     sandboxes: HashMap<String, wire::AgentSandbox>,
     /// Each chat's worker, when another worker of the coordinator runs it.
     topic_workers: HashMap<String, wire::TopicWorker>,
-    /// The worker id each chat's conversation key names, when it is another
-    /// worker's: a chat keeps it after its agent leaves the listings.
+    /// The worker id each chat's conversation key names: a chat keeps it after
+    /// its agent leaves the listings.
     key_workers: HashMap<String, String>,
     /// On the coordinator's own app, the worker it is relayed through, whose
-    /// own entries name no worker.
+    /// own projects and sandboxes name no worker.
     own_worker: Option<wire::TopicWorker>,
     /// On a worker's own app with a coordinator, this worker: its own chats name it.
     self_worker: Option<wire::TopicWorker>,
-    /// The bound chats the relaying worker lists as its own: only they take its name.
+    /// The bound chats listed with no worker's name: this endpoint's worker's own.
     locals: HashSet<String>,
+    /// Which chats have their agent (`connected.rs`).
+    connections: connected::Connections,
     /// Each bound chat's conversation key, as the router last reported it.
     /// Never persisted.
     conversation_keys: HashMap<String, String>,
+    /// The keys links name each bound chat's conversation by
+    /// (`vendetta_protocol::reference::link_keys`).
+    link_keys: HashMap<String, Vec<String>>,
     /// Each bound chat's state and turn start as the worker last listed its
     /// agent, shown before the router's saved name catches up
     /// (`watch_states`). Never persisted.
     live_states: HashMap<String, Live>,
+    /// Each listed conversation's process, as last read.
+    processes: HashMap<String, String>,
+    /// Chats whose agent a Stop here ended, with that process: exited until
+    /// another runs their conversation.
+    stopped: HashMap<String, String>,
     /// On a worker's own app, its id in its coordinator's fleet, while it has one.
     pub(crate) worker_id: Option<String>,
     /// Whether `worker_id` was read since this app started: `None` then says
@@ -437,6 +468,12 @@ pub(crate) struct State {
 pub(crate) struct BoundChat {
     pub topic: String,
     pub conversation_key: String,
+    /// The process keys the conversation was listed by before it had a
+    /// session: links made then open it.
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this one.
+    pub process_key_spent: bool,
     pub muted: bool,
     pub kept: bool,
     pub ephemeral: bool,
@@ -461,6 +498,8 @@ pub(crate) struct BoundChat {
     pub turn_started_ms: Option<i64>,
     pub stopping_ms: Option<i64>,
     pub stale_build: Option<vendetta_protocol::StaleBuild>,
+    /// The owner deleted it while its computer was off.
+    pub deletion: Option<wire::TopicDeletion>,
     /// The worker marks its agent the Master.
     pub master: bool,
     /// Its managers' conversations, oldest first, as the worker lists them.
@@ -472,7 +511,8 @@ pub(crate) struct BoundChat {
 }
 
 /// A chat's place in a team.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub(crate) struct Placement {
     pub manager: bool,
     /// Its managers' chats, oldest first.
@@ -537,6 +577,7 @@ impl Hub {
             .filter(|topic| topic.muted && !topic.deleted)
             .map(|topic| topic.id.clone())
             .collect();
+        let histories = histories::Histories::restarted(&persisted.topics);
         Ok(Self {
             taken: Mutex::new(None),
             state: Mutex::new(State {
@@ -561,6 +602,7 @@ impl Hub {
                 life_swept: None,
                 put_away_changes: 0,
                 settle_after_ms: None,
+                logs: live_log::LiveLogs::default(),
                 clean: HashMap::new(),
                 clean_pending: HashSet::new(),
                 read_pending: HashSet::new(),
@@ -580,10 +622,13 @@ impl Hub {
                 page_cache: RefCell::default(),
                 command_waiters: HashMap::new(),
                 sends_settled: false,
+                followed: Vec::new(),
                 lost_sends: 0,
+                went_again: HashMap::new(),
                 shown_pins: HashMap::new(),
                 pins_checked: None,
                 teams: HashMap::new(),
+                teams_read: false,
                 listed_managers: HashMap::new(),
                 chats: HashMap::new(),
                 links: HashMap::new(),
@@ -599,6 +644,7 @@ impl Hub {
                 turns: HashMap::new(),
                 stopping: HashMap::new(),
                 stale_builds: HashMap::new(),
+                waiting_deletions: HashMap::new(),
                 providers: HashMap::new(),
                 order_keys: Vec::new(),
                 shown_order: Vec::new(),
@@ -611,8 +657,8 @@ impl Hub {
                 known_projects: Default::default(),
                 pictures: HashMap::new(),
                 ended: HashMap::new(),
-                history: HashMap::new(),
-                history_retries: Vec::new(),
+                histories,
+                copies: HashMap::new(),
                 deletes: HashMap::new(),
                 sandboxes: HashMap::new(),
                 topic_workers: HashMap::new(),
@@ -620,8 +666,12 @@ impl Hub {
                 own_worker: None,
                 self_worker: None,
                 locals: HashSet::new(),
+                connections: Default::default(),
                 conversation_keys: HashMap::new(),
+                link_keys: HashMap::new(),
                 live_states: HashMap::new(),
+                processes: HashMap::new(),
+                stopped: HashMap::new(),
                 worker_id: None,
                 worker_read: false,
                 checkouts: HashMap::new(),
@@ -777,16 +827,20 @@ pub(crate) struct App {
     inbox: Option<Arc<Inbox>>,
     /// Where pages a reply links must live to travel with it.
     pages: PathBuf,
-    /// The endpoint's `public_url`, whose web links to pages attach them too.
-    public_url: Option<String>,
+    /// Where the endpoint's web links open; those to pages attach them too.
+    web: Option<vendetta_protocol::WebClient>,
     /// What is delivered now belongs to a quiet turn: no push.
     quiet: bool,
     /// What is delivered now answers a team update: its final reply is routine.
     routine: bool,
+    /// What is sent is a reply its agent flagged: its push rings.
+    flagged: bool,
     /// What is delivered now is an approval: it pushes even in a muted chat.
     alerting: bool,
     /// What is delivered now is a worker's note: a quiet message, never unread.
     note: bool,
+    /// The transcript record of the reply delivered next.
+    record: Option<vendetta_protocol::relayed::Record>,
     /// What history backfills copied into the store this router tick.
     backfilled: Backfilled,
     /// Each reply video decided in this process, by chat, reply, and file.
@@ -855,16 +909,24 @@ impl State {
 }
 
 mod command;
+mod connected;
 mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
+pub(crate) mod histories;
+mod known;
+pub(crate) use known::Known;
 mod live_diffs;
+pub(crate) mod live_log;
+mod log;
 pub(crate) use live_diffs::without_edits;
+pub(crate) use log::{log_anchor, sent_as};
 pub(crate) mod ledger;
 pub(crate) mod lifecycle;
 pub(crate) mod list;
 pub(crate) mod live;
 mod media;
+mod names;
 mod pins_pages;
 mod queue;
 mod reads;

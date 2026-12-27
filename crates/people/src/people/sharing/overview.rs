@@ -792,32 +792,80 @@ pub fn connect(name: &str) -> Result<wire::Connect> {
             target,
             true,
         );
-        let code = &answer.code;
-        answer.qr = format!("{}#pair={code}", address.url);
-        answer.invite = format!("Open {} and enter {code}.", address.url);
         answer.url = address.url;
         answer.fallback_url = address.fallback;
+        (answer.qr, answer.invite) = in_the_app(&answer.url, &answer.code);
     }
-    Ok(answer)
+    Ok(in_web_app(answer, paired["web_address"].as_str()))
+}
+
+/// Without a web app an invite is for the iPhone app: the QR's text and the words.
+fn in_the_app(url: &str, code: &str) -> (String, String) {
+    let host = url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    let socket = url.replacen("http", "ws", 1);
+    (
+        format!("vendetta://pair?url={socket}v1&code={code}"),
+        format!("In the Vendetta app on your iPhone, enter {host} and {code}."),
+    )
 }
 
 /// Their worker's pairing code as the apps hand it over.
 pub(crate) fn connect_answer(paired: &Value) -> wire::Connect {
     let url = paired["web_url"].as_str().unwrap_or_default();
     let code = paired["code"].as_str().unwrap_or_default();
+    let (qr, invite) = in_the_app(url, code);
     wire::Connect {
         url: url.to_owned(),
         code: code.to_owned(),
-        qr: paired["qr"].as_str().unwrap_or_default().to_owned(),
+        qr,
         expires_ms: paired["expires_ms"].as_i64().unwrap_or_default(),
-        invite: format!("Open {url} and enter {code}."),
+        invite,
         fallback_url: None,
     }
+}
+
+/// With a web app at an address of its own, one link there holds their address and the code.
+fn in_web_app(mut answer: wire::Connect, web_address: Option<&str>) -> wire::Connect {
+    let link = |url: &str| vendetta_protocol::WebClient::new(url, web_address)?.pair(&answer.code);
+    if let Some(pair) = link(&answer.url) {
+        answer.fallback_url = answer.fallback_url.as_deref().and_then(link);
+        answer.invite = format!("Open {pair} and press Pair.");
+        answer.qr = pair;
+    }
+    answer
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_invite_is_one_link_in_the_web_app_and_else_an_address_and_a_code_for_the_iphones() {
+        let paired = json!({"code": "CODE", "web_url": "https://ana.ts.net/", "expires_ms": 7});
+        let mut answer = connect_answer(&paired);
+        answer.fallback_url = Some("https://host.ts.net:8744/".into());
+        assert_eq!(
+            answer.invite,
+            "In the Vendetta app on your iPhone, enter ana.ts.net and CODE."
+        );
+        assert_eq!(
+            answer.qr,
+            "vendetta://pair?url=wss://ana.ts.net/v1&code=CODE"
+        );
+        assert_eq!(in_web_app(answer.clone(), None), answer);
+        let web = in_web_app(answer, Some("https://web.ts.net"));
+        let link = "https://web.ts.net/#/at/ana.ts.net/pair/CODE";
+        assert_eq!(web.qr, link);
+        assert_eq!(web.invite, format!("Open {link} and press Pair."));
+        assert_eq!(web.url, "https://ana.ts.net/");
+        assert_eq!(
+            web.fallback_url.as_deref(),
+            Some("https://web.ts.net/#/at/host.ts.net:8744/pair/CODE")
+        );
+    }
 
     fn titled(titles: &[&str]) -> Vec<wire::SharingItem> {
         titles

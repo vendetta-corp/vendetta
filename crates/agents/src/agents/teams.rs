@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 use vendetta_protocol::prompt_lines::TEAM_CHANGE;
 
 /// The most agents, managers and members together, the store keeps.
-const LIMIT: usize = 4096;
+pub(super) const LIMIT: usize = 4096;
 
 /// Every manager by its key, with its members in the order they joined.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -435,6 +435,12 @@ pub fn update<T>(change: impl FnMut(&mut Teams) -> Result<T>) -> Result<T> {
     crate::agents::shared::update(&TEAMS, crate::agents::shared::TEAMS, change)
 }
 
+/// [`update`] for one made again later when it is not taken now: it never waits.
+pub fn update_now<T>(change: impl FnMut(&mut Teams) -> Result<T>) -> Result<T> {
+    let none = std::time::Duration::ZERO;
+    crate::agents::shared::update_within(&TEAMS, crate::agents::shared::TEAMS, none, change)
+}
+
 /// The saved teams, as the coordinator's copy arrives.
 pub fn store() -> &'static Store<Teams> {
     &TEAMS
@@ -453,6 +459,8 @@ pub struct Listed {
 
 /// The most of an agent's title a brief or notice has.
 const TITLE_CHARS: usize = 80;
+/// And of its provider and its state.
+const WORD_CHARS: usize = 20;
 
 /// An agent's title as the worker's own prompts name it: one line.
 fn title(listed: &Listed) -> Option<String> {
@@ -471,8 +479,8 @@ fn listing(members: &[Listed]) -> String {
             format!(
                 "- {} ({}, {} in {}{}): {}",
                 title(member).unwrap_or_else(|| "Untitled".into()),
-                member.provider,
-                member.state,
+                super::relay::line(&member.provider, WORD_CHARS),
+                super::relay::line(&member.state, WORD_CHARS),
                 project_name(&member.project),
                 if member.muted { ", muted" } else { "" },
                 member.key

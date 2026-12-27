@@ -110,6 +110,7 @@ struct AgentInfoSheet: View {
         .task { await model.refreshLaunchOptions() }
         // Its host's menu offers a new agent only where its project starts one.
         .task { if !model.projectsLoaded { await model.refreshProjects() } }
+        .onChange(of: feed.topic?.choiceMs) { Task { await reader.changed(model) } }
         // At once, then every 10 seconds while the sheet shows and the app is
         // active; again on coming back to the app or back online.
         .task(id: scenePhase == .active && model.link == .online) {
@@ -207,11 +208,27 @@ struct AgentInfoSheet: View {
         let folder = info.checkout.map { $0.cwd ?? $0.path }
         if host != nil || sandbox != nil || info.group != nil || info.checkout != nil {
             InfoGroup {
-                if let host { FactRow(label: "Host", control: true) { self.host(host, info) } }
+                if let host {
+                    if model.names(host, info) {
+                        FactRow(label: "Host", control: true) { self.host(host, info) }
+                    } else {
+                        // Nothing to do there yet.
+                        FactRow(label: "Host") {
+                            if let run = host.run {
+                                RunMark(run: run, size: 13).accessibilityHidden(true)
+                            } else if let icon = model.workers.first(where: { $0.name == host.text }).flatMap({ model.listedWorkerIcon($0.id) }) {
+                                WorkerGlyph(icon: icon, size: 13).accessibilityHidden(true)
+                            }
+                            Text(host.text).lineLimit(1)
+                        }
+                    }
+                }
                 if let sandbox {
                     FactRow(label: "Sandbox") {
                         Text(info.sandbox?.name ?? sandbox.text).lineLimit(1)
-                        Text(info.sandbox?.stateLabel ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
+                        if let state = model.sandboxState(info) {
+                            Text(state).foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
+                        }
                     }
                 }
                 if info.group != nil {
@@ -243,7 +260,7 @@ struct AgentInfoSheet: View {
     /// The host as a menu: another agent of its project there, and the agents it runs.
     @ViewBuilder private func host(_ host: PlacePart, _ info: Topic) -> some View {
         InfoPick {
-            if let icon = model.hostIcon(info) { WorkerGlyph(icon: icon, size: 13).accessibilityHidden(true) }
+            if let icon = model.hostIcon(info) { WorkerGlyph(icon: icon, run: host.run, size: 13).accessibilityHidden(true) }
             Text(host.text)
         }
         .accessibilityHidden(true)
@@ -543,7 +560,10 @@ struct AgentInfoSheet: View {
             }
             .accessibilityIdentifier("agent-info-restart")
             let control = stopControl(info, now: stopNow)
-            SheetButton(title: control.phase == "stop" ? StopDialogs.button(info) : control.label, destructive: control.phase != "stop") {
+            SheetButton(
+                title: control.phase == "stop" ? StopDialogs.button(info) : control.label,
+                busy: model.stopping.contains(topic) || model.forceStopping.contains(topic), destructive: control.phase != "stop"
+            ) {
                 if control.phase == "stop" { confirmStop = true } else { confirmForceStop = true }
             }
             .disabled(control.phase != "stop" && control.action == nil)
@@ -708,6 +728,16 @@ struct StopDialogs: ViewModifier {
     }
 }
 
+/// Reads the tapped file as the cover draws: its content closure can hold the value from before the tap.
+private struct ChangesCover: View {
+    let topic: String
+    @Binding var target: ChangesTarget?
+
+    var body: some View {
+        ChangesScreen(topic: topic, file: target?.path, edit: target?.edit)
+    }
+}
+
 struct ChatDialogs: ViewModifier {
     @Environment(AppModel.self) private var model
     let topic: String?
@@ -716,7 +746,7 @@ struct ChatDialogs: ViewModifier {
     @Binding var picturing: Bool
     @Binding var inspecting: AgentInfoPage?
     @Binding var viewingChanges: Bool
-    @Binding var changedFile: String?
+    @Binding var changedFile: ChangesTarget?
     let facts: ChatFacts
     let running: Bool
     @Binding var choosingTeam: Bool
@@ -728,9 +758,9 @@ struct ChatDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .modifier(FactsReader(facts: facts, topic: topic, running: running))
+            .modifier(FactsReader(facts: facts, topic: topic, info: info, running: running))
             .fullScreenCover(isPresented: $viewingChanges, onDismiss: { changedFile = nil }) {
-                if let topic { ChangesScreen(topic: topic, file: changedFile).environment(model) }
+                if let topic { ChangesCover(topic: topic, target: $changedFile).environment(model) }
             }
             .sheet(isPresented: $picturing) {
                 if let topic { ChatPictureSheet(topic: topic).environment(model) }
@@ -764,17 +794,22 @@ struct ChatDialogs: ViewModifier {
 }
 
 
-/// Reads the agent's model and context as a chat opens and as its turns end.
-private struct FactsReader: ViewModifier {
+/// Reads the agent's model and context at each of the chat's `ChatFacts.Moment`s, and on its
+/// `Progress` while they are not known.
+struct FactsReader: ViewModifier {
     @Environment(AppModel.self) private var model
     let facts: ChatFacts
     let topic: String?
+    let info: Topic?
     let running: Bool
 
     func body(content: Content) -> some View {
+        let progress = ChatFacts.Progress(topic.map { model.feed($0) })
         content
-            .task(id: topic) { facts.read(model, topic: topic) }
-            .onChange(of: running) { _, running in if !running { facts.read(model, topic: topic) } }
+            .task(id: ChatFacts.Moment(topic: topic, info: info, running: running, online: model.isOnline)) {
+                if model.isOnline { facts.read(model, topic: topic) }
+            }
+            .onChange(of: progress) { facts.progressed(model, topic: topic) }
     }
 }
 

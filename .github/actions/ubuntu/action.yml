@@ -2,23 +2,43 @@ name: Tools on Ubuntu
 description: >-
   What the integration tests and the light checks need on ubuntu-24.04: the system packages, tmux and
   bubblewrap at the versions the tests expect, the user's systemd manager and session bus, and gitleaks.
+inputs:
+  group:
+    description: The group of checks (run.py's GROUPS), which picks the packages
+    default: other
 runs:
   using: composite
   steps:
-    - name: System packages
+    - id: packages
+      shell: bash
+      env:
+        GROUP: ${{ inputs.group }}
+      run: |
+        # From libevent-dev on: to build tmux and bubblewrap, below.
+        packages=(tmux strace bubblewrap clang pkg-config libasound2-dev libpipewire-0.3-dev openssh-server jq xvfb
+          dbus-user-session passt uidmap libevent-dev libncurses-dev bison meson libcap-dev)
+        # Each some 50 to 100 MB: only where a check runs them.
+        case $GROUP in
+          # libarchive: mke2fs.sh.
+          vm) name=vm packages+=(qemu-system-x86 qemu-utils xorriso libvirt-daemon libvirt-clients libarchive-dev) ;;
+          containers) name=containers ;;
+          # The last line: Kitty's X11 libraries, which its bundle leaves to the system.
+          *) name=desktop packages+=(imagemagick ffmpeg libgl1-mesa-dri pipewire pipewire-bin wireplumber
+            libxcb-xkb1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libxinerama1) ;;
+        esac
+        printf '%s\n' "name=$name" "packages=${packages[*]}" >> "$GITHUB_OUTPUT"
+    - uses: ./.github/actions/packages
+      with:
+        name: ${{ steps.packages.outputs.name }}
+        packages: ${{ steps.packages.outputs.packages }}
+    - name: tmux, bubblewrap and the session
       shell: bash
       run: |
         retry=.github/scripts/retry
-        $retry sudo apt-get update -q
-        sudo apt-get install -yq tmux strace bubblewrap clang pkg-config libasound2-dev libpipewire-0.3-dev \
-          imagemagick openssh-server jq xvfb libgl1-mesa-dri dbus-user-session ffmpeg \
-          qemu-system-x86 qemu-utils xorriso libvirt-daemon libvirt-clients passt uidmap \
-          pipewire pipewire-bin wireplumber
         # ImageMagick 7's command, as the tests call it; Ubuntu 24.04 has 6, whose convert takes the same words.
-        sudo ln -sf /usr/bin/convert /usr/local/bin/magick
+        [ ! -e /usr/bin/convert ] || sudo ln -sf /usr/bin/convert /usr/local/bin/magick
         # tmux 3.8a, as the owner's host runs; Ubuntu 24.04 has 3.4.
         # Into /usr: in a stand-in sandbox /usr/local/bin is the image's.
-        sudo apt-get install -yq libevent-dev libncurses-dev bison
         $retry curl -fsSL -o /tmp/tmux.tar.gz https://github.com/tmux/tmux/releases/download/3.8a/tmux-3.8a.tar.gz
         echo 'fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9  /tmp/tmux.tar.gz' | sha256sum -c
         tar xzf /tmp/tmux.tar.gz -C /tmp
@@ -26,7 +46,6 @@ runs:
         sudo make -s -C /tmp/tmux-3.8a install >/dev/null
         hash -r; tmux -V
         # bwrap 0.11 for --overlay-src (the stand-in provisioner's layers); Ubuntu 24.04 has 0.9.
-        sudo apt-get install -yq meson libcap-dev
         $retry git clone -q --depth 1 -b v0.11.0 https://github.com/containers/bubblewrap /tmp/bubblewrap
         meson setup /tmp/bubblewrap/build /tmp/bubblewrap --prefix=/usr/local -Dman=disabled -Dtests=false >/dev/null
         ninja -C /tmp/bubblewrap/build >/dev/null && sudo ninja -C /tmp/bubblewrap/build install >/dev/null

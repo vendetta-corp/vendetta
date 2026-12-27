@@ -118,6 +118,22 @@ impl Router {
             .chain(behind.map(|input| &mut input.update.album_target))
     }
 
+    /// Every member of the albums being collected, and what waits behind them.
+    pub(super) fn collected(&self) -> impl Iterator<Item = &Incoming> {
+        let behind = self.deferred_inputs.iter().map(|input| &input.update);
+        let members = self.albums.iter().flat_map(|album| &album.members);
+        members.chain(behind)
+    }
+
+    /// Whether `update` belongs to an album whose first members were taken: it stays whole.
+    pub(super) fn collects(&self, update: &Incoming) -> bool {
+        self.albums.iter().any(|album| {
+            let receipt = &self.state.albums[album.receipt];
+            receipt.destination == update.destination
+                && Some(&receipt.group) == update.media_group_id.as_ref()
+        })
+    }
+
     fn album_binding(&mut self, destination: &Destination) -> Result<Option<(String, String)>> {
         if let Some(topic) = self
             .state
@@ -198,18 +214,29 @@ impl Router {
                         .map(|input| input.receipt)
                 })
             {
-                if self.deferred_inputs.len() >= MAX_PENDING || update.callback.is_some() {
+                let stops = (update.callback.as_ref())
+                    .is_some_and(|callback| callback.data == crate::STOP_WAITING);
+                if self.deferred_inputs.len() >= MAX_PENDING
+                    || (update.callback.is_some() && !stops)
+                {
                     self.rejected_input(update, Refusal::AlbumPending, "Album input is pending and this later control or overflow input could not be retained. Nothing from this update was submitted.")?;
                     return Ok(true);
                 }
                 if self.deferred_inputs.iter().any(|input| {
-                    input.update.destination == update.destination
+                    !stops
+                        && input.update.destination == update.destination
                         && input.update.message_id == update.message_id
                 }) {
                     return Ok(true);
                 }
+                let target = match self.album_binding(&update.destination) {
+                    Err(error) if self.unlisted(&error) => {
+                        return self.input_preflight(update, Err(error));
+                    }
+                    target => target?,
+                };
                 let mut update = update.clone();
-                update.album_target = self.album_binding(&update.destination)?;
+                update.album_target = target;
                 self.state.albums[receipt].deferred_count += 1;
                 self.save()?;
                 self.deferred_inputs.push(Deferred { receipt, update });
@@ -268,6 +295,12 @@ impl Router {
             // Receipts are never evicted: refusing new albums preserves restart safety.
             self.rejected_input(update, Refusal::AlbumReceipts, "Album receipt capacity reached. Nothing was submitted; album input remains blocked until its durable receipts are administratively resolved.")?;
             return Ok(true);
+        }
+        // Collected, it is only in memory: not before its agent can be looked for.
+        if let Err(error) = self.discover()
+            && self.unlisted(&error)
+        {
+            return self.input_preflight(update, Err(error));
         }
         let target = self.album_binding(&update.destination);
         let rejection = if update.album_invalid {
@@ -449,7 +482,11 @@ impl Router {
         self.save()?;
         let followed = self.over_restart(update);
         let update = followed.as_ref().unwrap_or(update);
-        if let Err(error) = self.handle(update) {
+        let mut handled = self.handle(update);
+        if handled.as_ref().is_err_and(unlisted::untaken) {
+            handled = self.hold_unlisted(update);
+        }
+        if let Err(error) = handled {
             delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
             self.active()?;
             if self.release_known(update, &error)? {

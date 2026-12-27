@@ -22,10 +22,13 @@ export {
   withLists,
 } from "./chatState/engine";
 export { type Effect, type RequestResult, apply } from "./chatState/frames";
+export { drawLogged, drawnAt, drawnMedia, drawnSizes, drawnSpan, drawsMessages } from "./chatState/logged";
 export {
   addOutgoing,
+  asideSending,
   discard,
   displayName,
+  failLocal,
   failUnconfirmed,
   find,
   findLocal,
@@ -33,9 +36,13 @@ export {
   knownKeys,
   referenceReply,
   referenceTopic,
+  mayRunTwice,
   removeWhere,
+  replyEntry,
+  wentTo,
 } from "./chatState/messages";
 export {
+  type ReadMark,
   hasOlder,
   loadOlder,
   loadingOlder,
@@ -82,6 +89,7 @@ export {
   rows,
   spokenText,
   turnStart,
+  waitingCards,
 } from "./chatState/rows";
 export {
   type Band,

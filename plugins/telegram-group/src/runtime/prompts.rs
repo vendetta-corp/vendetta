@@ -82,6 +82,17 @@ pub(super) struct OwnerNotes {
     retry_at: Option<Instant>,
 }
 
+impl OwnerNote {
+    fn unposted(agent: Option<&str>, chat_id: i64) -> Self {
+        Self {
+            agent: agent.map(str::to_owned),
+            text: format!(
+                "Telegram group {chat_id}: an answer to a member's message may not have been posted."
+            ),
+        }
+    }
+}
+
 impl OwnerNotes {
     pub(super) fn new(waiting: Vec<OwnerNote>) -> Self {
         Self {
@@ -98,10 +109,18 @@ impl OwnerNotes {
 
     /// An answer the group did not get, or may not have: `agent`'s, or one Telegram did not take.
     pub(super) fn unposted(&mut self, agent: Option<&str>, chat_id: i64) {
+        self.add(OwnerNote::unposted(agent, chat_id));
+    }
+
+    /// An answer a stop left unsent, whole or in part. Takes the place of a note of the same chat
+    /// that it may be.
+    pub(super) fn not_posted(&mut self, chat_id: i64) {
+        let unsure = OwnerNote::unposted(None, chat_id);
+        self.waiting.retain(|note| *note != unsure);
         self.add(OwnerNote {
-            agent: agent.map(str::to_owned),
+            agent: None,
             text: format!(
-                "Telegram group {chat_id}: an answer to a member's message may not have been posted."
+                "Telegram group {chat_id}: an answer to a member's message was not posted, or only in part."
             ),
         });
     }

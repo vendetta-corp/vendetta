@@ -71,7 +71,7 @@ struct AppPageScreen: View {
         let ref = PageRef(blob: page.blob, title: page.title, page: view.page)
         if let chat, model.wide {
             HStack(spacing: 0) {
-                frame(ref)
+                frame(ref, note: page.note)
                 Rectangle().fill(Quiet.rule).frame(width: 1)
                 NavigationStack { ChatView(topic: chat).id(chat) }
                     .frame(width: 400)
@@ -79,7 +79,7 @@ struct AppPageScreen: View {
             }
         } else {
             VStack(spacing: 0) {
-                frame(ref)
+                frame(ref, note: page.note)
                 if let chat {
                     ChatPeek(topic: chat) {
                         detent = .large
@@ -90,17 +90,10 @@ struct AppPageScreen: View {
         }
     }
 
-    private func frame(_ ref: PageRef) -> some View {
+    private func frame(_ ref: PageRef, note: String?) -> some View {
         VStack(spacing: 0) {
-            if view.preview {
-                Text("Preview: what you do here is not sent or saved")
-                    .font(Quiet.Fonts.meta)
-                    .foregroundStyle(Quiet.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .accessibilityIdentifier("page-view-preview")
-            }
+            if view.preview { said("Preview: what you do here is not sent or saved", "page-view-preview") }
+            if let note { said(note, "page-view-note") }
             BlobLoader(blob: ref.loadable) { url, finished in
                 ZStack {
                     Quiet.paper
@@ -115,6 +108,17 @@ struct AppPageScreen: View {
             }
             .frame(maxHeight: .infinity)
         }
+    }
+
+    /// A line above the page about how it shows.
+    private func said(_ text: String, _ id: String) -> some View {
+        Text(text)
+            .font(Quiet.Fonts.meta)
+            .foregroundStyle(Quiet.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .accessibilityIdentifier(id)
     }
 
     @ToolbarContentBuilder

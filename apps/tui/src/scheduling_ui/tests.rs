@@ -500,3 +500,103 @@ fn run_now_asks_first_and_says_what_the_run_did() {
         manager.message
     );
 }
+
+/// The detail pane as it reads, once `manager`'s read of the runs is in.
+fn detail(manager: &mut Manager, records: &[Record], own: &[vendetta_schedule::Run]) -> String {
+    for _ in 0..500 {
+        manager.poll();
+        if manager.runs.settled() {
+            break;
+        }
+        // sleep-ok: polled as the loop does, until the answer is in.
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    crate::test_support::screen(160, 40, |frame| {
+        manager.draw(frame, &Keys::default(), true, records, own)
+    })
+}
+
+#[test]
+fn a_schedules_runs_are_every_workers_and_one_that_did_not_answer_is_named() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let socket = dir.path().join("tmux.sock");
+    let worker = crate::server::fake::Worker::serve(&socket);
+    let run = |ms: i64, status: &str| {
+        json!({"id": "a", "occurrence": format!("minute:{ms}"), "scheduled_minute": null,
+               "started_ms": ms, "finished_ms": null, "provider": "omp", "session_id": null,
+               "status": status, "receipt": null, "error": null})
+    };
+    let mut selected = record("a");
+    let mut manager = Manager::new(selected.schedule.clone(), true, &socket);
+    let drawn = crate::test_support::screen(160, 40, |frame| {
+        manager.draw(
+            frame,
+            &Keys::default(),
+            true,
+            std::slice::from_ref(&selected),
+            &[],
+        )
+    });
+    assert!(drawn.contains("Reading its runs…"), "{drawn}");
+    assert!(!drawn.contains("No runs yet"), "{drawn}");
+
+    // Another worker did not answer: whether it ran there is not known.
+    worker.reply(
+        "schedule_history",
+        json!({"history": [], "unanswered": [{"id": "w2", "name": "mini", "why": "It hung."}]}),
+    );
+    let drawn = detail(&mut manager, std::slice::from_ref(&selected), &[]);
+    assert!(drawn.contains("mini did not answer; the runs"), "{drawn}");
+    assert!(!drawn.contains("No runs yet"), "{drawn}");
+    // Read once, not again for the same record.
+    let later = |manager: &Manager| manager.refresh_after + std::time::Duration::from_nanos(1);
+    manager.refresh(std::slice::from_ref(&selected), later(&manager));
+    detail(&mut manager, std::slice::from_ref(&selected), &[]);
+    assert_eq!(
+        worker.calls_of("schedule_history"),
+        vec![json!({"id": "a"})]
+    );
+
+    // It ran there since: read again, beside this worker's own newer listing.
+    worker.reply(
+        "schedule_history",
+        json!({"history": [run(1_000, "uncertain"), run(2_000, "failed")]}),
+    );
+    selected.last_outcome = Some(
+        serde_json::from_value(json!({"at_ms": 2_000, "occurrence": "minute:2000",
+                                      "status": "failed"}))
+        .unwrap(),
+    );
+    manager.refresh(std::slice::from_ref(&selected), later(&manager));
+    let own = [vendetta_schedule::Run {
+        id: "a".into(),
+        started_ms: 1_000,
+        status: "submitted".into(),
+        error: None,
+    }];
+    let drawn = detail(&mut manager, std::slice::from_ref(&selected), &own);
+    let labels: Vec<usize> = ["failed", "submitted"]
+        .iter()
+        .map(|status| drawn.find(&run_label(status).0).expect(status))
+        .collect();
+    assert!(labels.is_sorted(), "newest first: {drawn}");
+    assert!(!drawn.contains(&run_label("uncertain").0), "{drawn}");
+    assert_eq!(worker.calls_of("schedule_history").len(), 2);
+
+    // Nothing ran anywhere, every worker says.
+    worker.reply("schedule_history", json!({"history": []}));
+    let other = record("b");
+    manager.select(&other);
+    let drawn = detail(&mut manager, &[selected, other], &[]);
+    assert!(drawn.contains("No runs yet"), "{drawn}");
+    // A read that failed says so.
+    worker.answer("schedule_history", |_| Err("the worker is busy".into()));
+    let third = record("c");
+    manager.select(&third);
+    let drawn = detail(&mut manager, &[third], &[]);
+    assert!(
+        drawn.contains("runs are missing: the worker is busy"),
+        "{drawn}"
+    );
+    assert!(!drawn.contains("No runs yet"), "{drawn}");
+}

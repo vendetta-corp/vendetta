@@ -27,7 +27,7 @@ pub struct ToastSubject {
     #[serde(default)]
     pub count: u32,
     /// Muted, kept, made ephemeral; for release, that a manager was named; for
-    /// set-choice, that the agent is still switching.
+    /// set-choice, that the agent is still switching; for a deletion taken back, that it was refused.
     #[serde(default)]
     pub on: bool,
     /// More words: why a stopped or restarted agent's work goes on, an ephemeral chat's idle time, a team's summary, a
@@ -95,6 +95,37 @@ pub fn refusal_words(message: &str) -> String {
     refused(message).unwrap_or(message).to_owned()
 }
 
+/// What an answer starts with when its worker's link ended before it came.
+const CUT: &str = "worker_uncertain: ";
+
+/// The codes of a link that ended, which such an answer may wrap.
+const LINK_CODES: [&str; 5] = [
+    "worker_uncertain",
+    "worker_unreachable",
+    "coordinator_unreachable",
+    "peer_unreachable",
+    "sandbox_unreachable",
+];
+
+/// A message without the code that a cut link's says, at its start or after ": ", and those it
+/// wraps: that it may have happened is in its words, and in the reply's `uncertain`.
+pub fn without_cut_code(message: &str) -> String {
+    let mut found = message.match_indices(CUT).map(|(at, _)| at);
+    let Some(at) = found.find(|&at| at == 0 || message[..at].ends_with(": ")) else {
+        return message.to_owned();
+    };
+    let (before, mut rest) = (&message[..at], &message[at + CUT.len()..]);
+    while let Some((_, inner)) =
+        (rest.split_once(": ")).filter(|(code, _)| LINK_CODES.contains(code))
+    {
+        rest = inner;
+    }
+    if rest.trim().is_empty() {
+        return message.to_owned();
+    }
+    format!("{before}{rest}")
+}
+
 /// How long an ephemeral chat may stay idle, in words: "30 min", "2 h", "1 d".
 pub fn idle_words(ms: i64) -> String {
     let minutes = ((ms + 30_000) / 60_000).max(1);
@@ -118,6 +149,7 @@ fn uncertain_note(action: &str, subject: &ToastSubject) -> Option<String> {
         "keep" => format!("It may have changed; {} shows which.", subject.detail),
         "resume" => "It may have resumed; check before trying again.".into(),
         "delete" => "It may have been deleted; check before trying again.".into(),
+        "take_back_deletion" => "It may have been taken back; the chat shows which.".into(),
         _ => return None,
     })
 }
@@ -141,6 +173,9 @@ fn done(action: &str, s: &ToastSubject) -> Option<AgentToast> {
         "keep" => toast(format!("No longer keeping {name}"), "done"),
         "ephemeral" if s.on => toast(format!("{name} deletes after {} idle", s.detail), "done"),
         "ephemeral" => toast(format!("{name} is no longer ephemeral"), "done"),
+        // Put away after it was refused, there is nothing left to say.
+        "take_back_deletion" if s.on => None,
+        "take_back_deletion" => toast(format!("{name} stays"), "done"),
         "resume" => toast(format!("Resuming {name}"), "done"),
         "set_choice" if s.on => toast(
             "The agent is still switching; its details show the new model once it has.",
@@ -199,14 +234,21 @@ pub fn agent_toast(
             },
             "error",
         ),
-        // A start's and a restart's refusal codes are the server's, not the owner's.
-        Outcome::Failed if matches!(action, "create" | "restart") => {
+        // These refusals' codes are the server's, not the owner's.
+        Outcome::Failed if matches!(action, "create" | "restart" | "set_choice") => {
             toast(refusal_words(message), "error")
         }
         Outcome::Uncertain if action == "restart" => toast(refusal_words(message), "error"),
         Outcome::Failed => toast(message, "error"),
         Outcome::Uncertain => match uncertain_note(action, subject) {
-            Some(note) => toast(format!("{message} {note}"), "error"),
+            Some(note) => {
+                let end = if message.ends_with(['.', '!', '?']) {
+                    ""
+                } else {
+                    "."
+                };
+                toast(format!("{message}{end} {note}"), "error")
+            }
             None => toast(message, "error"),
         },
     }
@@ -231,6 +273,7 @@ mod tests {
     struct Fixture {
         toasts: Vec<Case>,
         refusals: Vec<[String; 2]>,
+        cut: Vec<[String; 2]>,
         idle: Vec<(i64, String)>,
     }
 
@@ -254,6 +297,13 @@ mod tests {
     fn refusal_codes_are_stripped() {
         for [message, words] in fixture().refusals {
             assert_eq!(refusal_words(&message), words);
+        }
+    }
+
+    #[test]
+    fn a_cut_links_code_is_not_shown() {
+        for [message, words] in fixture().cut {
+            assert_eq!(without_cut_code(&message), words);
         }
     }
 

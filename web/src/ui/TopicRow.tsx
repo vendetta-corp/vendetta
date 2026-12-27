@@ -1,13 +1,14 @@
 // An agent's row in the chat lists, with its team's fold button, and a starting agent's row.
-import { Check, ChevronDown, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, Trash2, TriangleAlert } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, unreachableWorker } from "../kit/models";
 import { reach, rowLook } from "../kit/rowLook";
 import type { TeamFold } from "../kit/teams";
 import { store, useApp } from "../model/store";
-import { ChatPicture, type Confirmation, MutedMark, PlaceLine, Spinner, UnreadBadge, cx, usePlace, TopicGlyph } from "./common";
+import { ChatMarks, ChatPicture, type Confirmation, PlaceLine, Spinner, UnreadBadge, cx, usePlace, TopicGlyph } from "./common";
 import { rowRight } from "../kit/lists";
+import { usePhone } from "./viewport";
 import { useMinute } from "./minute";
 import { useRowWords } from "./rowWords";
 import { groupTitle } from "../kit/sharing";
@@ -136,6 +137,7 @@ export const TopicRow = memo(function TopicRow({
     unread: unreadCount,
     starting: !!topic.start,
     ...(topic.declared?.failed ? { failed: topic.declared.failed } : {}),
+    ...(topic.deletion ? { deletion: topic.deletion } : {}),
     busy: { deleting, stopping, force_stopping, restarting, interrupting, renaming, muting, keeping, team_updating },
   });
   const selecting = useApp((s) => !!s.selection) && !!onPick && !topic.master;
@@ -160,6 +162,9 @@ export const TopicRow = memo(function TopicRow({
   const over = !!words.rests && !query.trim();
   // Put away or over, its title is enough, but where a search found it, or it folds its team on its second line.
   const brief = over && team === undefined;
+  const second = !brief && !topic.master;
+  // On a phone what stays true of it goes under the name, where the row has that line.
+  const below = usePhone() && second;
   const body = (
     <>
       {selecting && (
@@ -171,14 +176,18 @@ export const TopicRow = memo(function TopicRow({
       <span className="row__body">
         <span className="row__top">
           <ChatPicture avatar={topic.avatar} />
-          <span className="row__title" title={title}>
+          <span className="row__title" dir="auto" title={title}>
             {highlight(title, query)}
           </span>
-          {topic.muted && <MutedMark />}
+          <ChatMarks topic={topic} only={below ? "muted" : undefined} />
           {look.mark?.kind === "start" && topic.start ? (
             <StartIcon start={topic.start} className="row__busy" />
           ) : look.mark?.kind === "failed" ? (
             <TriangleAlert size={14} className="row__busy tone-alarm-text" aria-label={look.mark.label} />
+          ) : look.mark?.kind === "deletes" ? (
+            <span className="row__busy tone-quiet-text" role="img" aria-label={look.mark.label} title={look.mark.label}>
+              <Trash2 size={13} aria-hidden />
+            </span>
           ) : (
             look.mark?.kind === "busy" && <Spinner size={13} label={look.mark.label} className="row__busy" />
           )}
@@ -188,9 +197,12 @@ export const TopicRow = memo(function TopicRow({
           </span>
         </span>
         {says && !brief && <span className={cx("row__says", words.ask && "is-ask")}>{says}</span>}
-        {!brief && !topic.master && (
+        {second && (
           <span className="row__bottom">
-            <PlaceLine parts={place} provider={provider} className="row__place" />
+            <span className="place-marks">
+              <PlaceLine parts={place} provider={provider} className="row__place" />
+              {below && <ChatMarks topic={topic} only="stays" />}
+            </span>
             <span className="row__facts">
               {words.team ? (
                 <span className={cx("row__team", `tone-${words.team.tone}`)}>{words.team.text}</span>

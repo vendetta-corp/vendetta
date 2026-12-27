@@ -449,3 +449,39 @@ fn looking_at_a_copy_names_that_copy_to_the_master() {
     let plain = format!("({}).]", link(&conversation_hash(&own()), None));
     assert!(said.ends_with(&plain), "{said}");
 }
+
+/// A link made before the agent had a session opens the chat whose
+/// conversation it became, in its sandbox and elsewhere, and never the chat
+/// its process goes on in after `/clear`.
+#[test]
+fn a_link_from_before_the_session_opens_the_chat_it_became() {
+    let process = vendetta_protocol::process_key("boot", "claude", 7, "11");
+    let next = vendetta_protocol::serialized_key("conversation", &["claude", "next"]);
+    let early = conversation_hash(&process);
+    let (_directory, hub, mut app) = hub();
+    let group = app.create_group("shop", "shop").unwrap();
+    let mut chat = |name: &str| app.create(name, Some(&group)).unwrap().thread.unwrap();
+    let chats = [chat("\u{25b6} shop / CTO"), chat("\u{25b6} shop / CEO")];
+    let mut state = hub.lock();
+    let sandboxed = |key: &str| vendetta_protocol::sandbox_key("shop", key).unwrap();
+    let as_is = |key: &str| key.to_owned();
+    let places: [&dyn Fn(&str) -> String; 2] = [&as_is, &sandboxed];
+    for place in places {
+        state.set_chats(vec![
+            BoundChat {
+                early_keys: vec![place(&process)],
+                ..bound(&chats[0], &place(&own()))
+            },
+            bound(&chats[1], &place(&next)),
+        ]);
+        assert_eq!(state.linked_chat(&early, None), Some(&chats[0]));
+        let named = conversation_hash(&next);
+        assert_eq!(state.linked_chat(&named, None), Some(&chats[1]));
+        // Without a session again, its key names neither.
+        state.set_chats(vec![BoundChat {
+            process_key_spent: true,
+            ..bound(&chats[1], &place(&process))
+        }]);
+        assert_eq!(state.linked_chat(&early, None), None);
+    }
+}

@@ -153,6 +153,50 @@ pub fn server_url(url: &str) -> Result<ServerUrl> {
     Ok(parsed)
 }
 
+/// `url` as a listing shows it: `…` for each part that may hold a secret (a
+/// login, the query's values, a path segment shaped like a key), no fragment.
+pub fn shown_url(url: &str) -> String {
+    let url = url.split('#').next().unwrap_or_default();
+    let (address, query) = match url.split_once('?') {
+        Some((address, query)) => (address, Some(query)),
+        None => (url, None),
+    };
+    let (scheme, rest) = address.split_once("://").unwrap_or(("", address));
+    let mut segments = rest.split('/');
+    let authority = segments.next().unwrap_or_default();
+    let mut shown = match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{scheme}://…@{host}"),
+        None => format!("{scheme}://{authority}"),
+    };
+    for segment in segments {
+        shown.push('/');
+        shown.push_str(if key_shaped(segment) { "…" } else { segment });
+    }
+    if let Some(query) = query {
+        let pairs = query.split('&').map(|pair| match pair.split_once('=') {
+            Some((name, _)) if !key_shaped(name) => format!("{name}=…"),
+            _ => "…".to_owned(),
+        });
+        shown.push('?');
+        shown.push_str(&pairs.collect::<Vec<_>>().join("&"));
+    }
+    shown
+}
+
+/// Whether `url` carries what may be a secret: a part [`shown_url`] hides.
+pub fn url_keyed(url: &str) -> bool {
+    shown_url(url).contains('…')
+}
+
+/// Whether a URL's part is long, and mixed as names are not. One that is a
+/// name after all is only hidden from a listing.
+fn key_shaped(part: &str) -> bool {
+    let mixed = part.bytes().any(|byte| byte.is_ascii_digit())
+        || (part.bytes().any(|byte| byte.is_ascii_uppercase())
+            && part.bytes().any(|byte| byte.is_ascii_lowercase()));
+    part.len() >= 32 || (part.len() >= 16 && mixed)
+}
+
 /// Whether `value` may go in an HTTP header as it is: no CR, LF or other
 /// control character but a tab.
 pub fn header_safe(value: &str) -> bool {
@@ -294,6 +338,41 @@ mod tests {
                 Piece::Reference("local://MCP/a/token")
             ]
         );
+    }
+
+    #[test]
+    fn a_shown_url_holds_no_secret_part() {
+        for (url, shown) in [
+            ("https://mcp.example.com/mcp", "https://mcp.example.com/mcp"),
+            ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
+            (
+                "https://mcp.example.com/v1/streamable-http/",
+                "https://mcp.example.com/v1/streamable-http/",
+            ),
+            (
+                "https://mcp.example.com/mcp?api_key=hunter2&team=a#frag",
+                "https://mcp.example.com/mcp?api_key=…&team=…",
+            ),
+            (
+                "https://mcp.example.com?hunter2",
+                "https://mcp.example.com?…",
+            ),
+            (
+                "https://mcp.example.com/s/NjY2Zjk0OWEtYjQ3/mcp",
+                "https://mcp.example.com/s/…/mcp",
+            ),
+            (
+                "https://mcp.example.com/0b5e1c9a-93c2-4a53-9a51-2f1f6e5a7b11/sse",
+                "https://mcp.example.com/…/sse",
+            ),
+            (
+                "https://me:pw@mcp.example.com/",
+                "https://…@mcp.example.com/",
+            ),
+        ] {
+            assert_eq!(shown_url(url), shown);
+            assert_eq!(url_keyed(url), shown.contains('…'), "{url}");
+        }
     }
 
     #[test]

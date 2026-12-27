@@ -9,7 +9,7 @@
 #
 # Waits for a free slot, first come, first served in each pool (tests/fixtures/slot_queue.py), but a check
 # inside one of another kind may go before those in line: the outer one keeps its own slot meanwhile. Every
-# checkout of this repo shares them. VENDETTA_SLOTS sets the build slots (2).
+# checkout of this repo shares them. VENDETTA_SLOTS sets the build slots (2; macOS: by its cores and memory).
 #
 # Integration tests run up to VENDETTA_INTEGRATION_SLOTS (6) at once, across all checkouts: each
 # owns its state directory, tmux socket, worker, and loopback ports, so they do not meet. A test
@@ -32,11 +32,16 @@
 # E2E_WEB_PORT and E2E_WEBKIT_PORT unless they are set.
 #
 # This becomes the command, so it ends as that does. The slot is held a moment longer, until what a
-# check or a build left running is ended and named, but daemons other checkouts share and
-# containers: those are for who started them to remove.
+# check or a build left running is ended, but daemons other checkouts share and containers: those
+# are for who started them to remove. What was ended is named once the slot is free.
 # Any other command, such as a script that starts a server, may leave what it likes; nothing left
 # keeps the slot. In a check, `env -u VENDETTA_TEST_RUN` starts what is to stay.
 set -u
+# A stream the caller closed is /dev/null from here on, for the command too: the next file opened,
+# such as a slot's lock, would take its number and be replaced or written to as that stream.
+: 3>&2 || exec 2>/dev/null
+{ : 3<&0; } 2>/dev/null || exec 0</dev/null
+{ : 3>&1; } 2>/dev/null || exec 1>/dev/null
 # Every check runs in the user's vendetta_tests.slice at idle CPU priority (it gets only CPU
 # nothing else wants), the lowest IO weight, and never more than a quarter of the cores in all,
 # so a host full of tests never loads the owner's desktop or games, and a runaway test meets the
@@ -95,8 +100,30 @@ case ":$PATH:" in *":$shim:"*) ;; *) export PATH=$shim:$PATH ;; esac
 # A build takes an eighth of the cores and a Rust test run a quarter, so two builds fit the
 # slice's quarter of the host without a queue of runnable threads.
 eighth=$(( VENDETTA_CORES / 8 > 0 ? VENDETTA_CORES / 8 : 1 ))
-export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$eighth}
-export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$(( eighth * 2 ))}
+jobs=$eighth threads=$(( eighth * 2 )) slots=2
+# macOS has no slice: all builds together take three quarters of the cores, and a job for each
+# 2 GB of memory at most, four jobs to a slot. nice keeps the owner's own use first; background
+# QoS (taskpolicy -b) would hold the builds to the efficiency cores.
+if [ "$portable" = 1 ]; then
+  memory=${VENDETTA_MEMORY_GB:-}
+  case $memory in *[!0-9]*|0*) echo "tests/slot: VENDETTA_MEMORY_GB=$memory is no number of GB" >&2; exit 64 ;; esac
+  if [ -z "$memory" ]; then
+    # By its whole path: PATH may lack /usr/sbin. A host that does not say counts as 8 GB.
+    bytes=$(/usr/sbin/sysctl -n hw.memsize 2>/dev/null)
+    if [ -z "$bytes" ]; then
+      pages=$(getconf _PHYS_PAGES 2>/dev/null) page=$(getconf PAGE_SIZE 2>/dev/null)
+      case "$pages:$page" in *[!0-9:]*|:*|*:) ;; *) bytes=$(( pages * page )) ;; esac
+    fi
+    case $bytes in ''|*[!0-9]*) memory=8 ;; *) memory=$(( bytes / 1073741824 )) ;; esac
+  fi
+  all=$(( VENDETTA_CORES * 3 / 4 ))
+  [ "$all" -le $(( memory / 2 )) ] || all=$(( memory / 2 ))
+  slots=$(( all / 4 > 0 ? all / 4 : 1 )) jobs=$(( all / slots > 0 ? all / slots : 1 ))
+  threads=$jobs
+  [ "$(ps -o ni= -p $$)" -ge 10 ] || renice 10 $$ >/dev/null
+fi
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$jobs}
+export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$threads}
 # Our own crates compile incrementally (the dev and itest profiles): an edit rebuilds 4-10x
 # faster for 3-5x the disk writes. sccache keeps the dependencies, and refuses to run at all
 # with CARGO_INCREMENTAL=1; CARGO_INCREMENTAL=0 turns it off.
@@ -291,13 +318,16 @@ if [ "${1:-}" = "--integration" ]; then
   run "$@"
 fi
 pool=slot
-count VENDETTA_SLOTS 2
+count VENDETTA_SLOTS "$slots"
 # The gate's cargo checks (tests/run.py) have slots of their own, so a member's gate never queues
 # behind another's long build or test run; the slice still caps what all of them use.
 if [ "${1:-}" = "--gate" ]; then
   shift
-  pool=gate
-  count VENDETTA_GATE_SLOTS 4
+  # On macOS they share the build slots, so all stay within the cores and memory above.
+  if [ "$portable" != 1 ] || [ -n "${VENDETTA_GATE_SLOTS:-}" ]; then
+    pool=gate
+    count VENDETTA_GATE_SLOTS 4
+  fi
   check
 fi
 given "$@"

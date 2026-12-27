@@ -360,15 +360,12 @@ def update_fails_after_the_worker_relinked(r: Remote) -> None:
     assert r.read("installs").split() == [r.second] * 2
 
 
-def update_leaves_a_job_or_the_web_client_out(r: Remote) -> None:
+def update_leaves_a_job_out(r: Remote) -> None:
     r.write("launchctl.rc", "113")
     # Over SSH a tool's input is the rest of the script, which would then end early with status 0.
     r.write("reads-stdin")
     expect(r.update(r.second, "t1"), "agent-done 1", "dev.vendetta.notify is not loaded", "exit 15")
     assert not r.read("install.stdin")
-    r.clear("launchctl.rc")
-    r.write("install.out", "The web client was not built. Install, then rerun install.sh:\n  - Bun\n")
-    expect(r.update(r.second, "t2"), "agent-done 1", "web client was not built", "- Bun")
 
 
 def update_loses_the_connection(r: Remote) -> None:
@@ -909,7 +906,7 @@ def testflight_without_ssh_uses_an_agent(r: Remote) -> None:
 REMOTE_TESTS = [
     update_succeeds,
     update_fails_after_the_worker_relinked,
-    update_leaves_a_job_or_the_web_client_out,
+    update_leaves_a_job_out,
     update_loses_the_connection,
     two_updates_at_once,
     the_lock_outlives_the_outer_shell,
@@ -982,9 +979,6 @@ def main() -> int:
 
         cfg_path = base / "config.toml"
         cfg_path.write_text(f"""
-[plugins.app]
-port = 9999
-
 [deploy]
 repo = "{repo}"
 busy_max_active = 2
@@ -993,7 +987,6 @@ busy_max_active = 2
 role = "local"
 build = true
 install = true
-web = true
 
 [deploy.hosts.remote_coord]
 role = "ssh"
@@ -1001,7 +994,6 @@ ssh = "user@coord.example"
 target = "aarch64-unknown-linux-gnu"
 glibc = "2.41"
 packages = ["vendetta", "vendetta-app"]
-web = true
 
 [deploy.hosts.remote_builder]
 role = "agent"
@@ -1024,7 +1016,7 @@ build_place = "build-mac"
 ios_after_checks = true
 """)
 
-        # 1. Config check & dump-json (verifies derived worktree, bin_dir, web_url)
+        # 1. Config check & dump-json (verifies derived worktree, bin_dir)
         res = run([sys.executable, str(SCRIPTS / "config.py"), "--config", str(cfg_path), "check"], env=env)
         assert res.returncode == 0, res.stderr
         res = run([sys.executable, str(SCRIPTS / "config.py"), "--config", str(cfg_path), "dump-json"], env=env)
@@ -1032,7 +1024,6 @@ ios_after_checks = true
         parsed = json.loads(res.stdout)
         assert set(parsed["hosts"].keys()) == {"primary", "remote_coord", "remote_builder"}
         assert parsed["worktree"] == str(wt)
-        assert parsed["web_url"] == "http://127.0.0.1:9999/"
 
         # 2. Invalid config rejected
         bad_cfg = base / "bad.toml"
@@ -1056,7 +1047,6 @@ ios_after_checks = true
             "[dry-run] gate_then.sh 300 2 1800 ",
             "remote_active.sh",
             "[dry-run] tests/slot ./install.sh",
-            "[dry-run] tests/slot scripts/deploy-web.sh --url http://127.0.0.1:9999/",
             f"[dry-run] git -C {wt} push origin {commit}:refs/heads/main",
             "round-done r1",
         ):

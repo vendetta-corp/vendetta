@@ -8,12 +8,13 @@ mod fates;
 mod sessions;
 mod titles;
 mod tool_detail;
+mod tool_input;
 pub(crate) mod transcripts;
 mod usage;
 mod watch;
 
 pub use fates::{input_digest, input_lines};
-pub use sessions::find_session;
+pub use sessions::{find_session, no_session};
 pub use titles::TitleIndex;
 
 use crate::{CONTRACT, Harness, wire::*};
@@ -38,6 +39,8 @@ pub(crate) struct Kit {
     pub(crate) capabilities: Capabilities,
     /// Whether registrations and removals are refused unless this worker owns the home.
     pub(crate) guarded: bool,
+    /// Where transcripts gone from the path the worker knows were found, by their ids.
+    pub(crate) moved: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
 
 impl Deref for Kit {
@@ -131,6 +134,7 @@ impl Served {
                 id: declaration.id.to_string(),
                 capabilities: Capabilities::declared(&declaration.capabilities),
                 guarded: true,
+                moved: Arc::default(),
             },
             indexes: Mutex::default(),
             located: Mutex::default(),
@@ -145,6 +149,11 @@ impl Served {
             self.kit.id
         );
         Ok(&self.kit)
+    }
+
+    /// What the log would keep of a transcript, of a harness that keeps none too.
+    pub(crate) fn log_of(&self, read: &LogRead) -> Result<Option<LogPart>> {
+        transcripts::log_part(self.transcripts()?, read)
     }
 }
 
@@ -164,6 +173,10 @@ impl Harness for Served {
             session.hint.as_deref(),
         )?
         .map(|(path, cwd)| Located { path, cwd }))
+    }
+
+    fn unsaved(&self, session: &SessionProcess) -> Result<bool> {
+        sessions::unsaved_by(self.transcripts()?, &session.session_id, session.pid)
     }
 
     fn messages(&self, read: &MessagesRead) -> Result<Messages> {
@@ -242,6 +255,7 @@ impl Harness for Served {
             tools: result.tools,
             subagents,
             edits: result.edits,
+            pieces: result.pieces,
             turn_id: result.turn_id,
             schedule_run: result.schedule_run,
             reset: result.reset,
@@ -269,7 +283,40 @@ impl Harness for Served {
             read.limit,
             read.content,
             read.started_ms,
+            read.before_ms,
         )
+    }
+
+    fn turn_over(&self, read: &TurnOverRead) -> Result<Option<i64>> {
+        transcripts::turn_over(
+            self.transcripts()?,
+            &read.session.session_id,
+            read.session.hint.as_deref(),
+            &read.work,
+            read.started_ms,
+        )
+    }
+
+    fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
+        ensure!(
+            self.kit.keeps_log(),
+            "unsupported: {} has no message log yet",
+            self.kit.id
+        );
+        self.log_of(read)
+    }
+
+    fn session_files(&self, session: &SessionRef) -> Result<Option<SessionFiles>> {
+        ensure!(
+            self.kit.keeps_log(),
+            "unsupported: {} has no message log yet",
+            self.kit.id
+        );
+        transcripts::session_files(self.transcripts()?, session)
+    }
+
+    fn said_since(&self, since: &SaidSince) -> Result<bool> {
+        transcripts::said_since(self.transcripts()?, since)
     }
 
     fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {

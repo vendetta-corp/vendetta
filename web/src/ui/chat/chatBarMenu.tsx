@@ -1,9 +1,9 @@
 // Chat header overflow menu: icons, pending flags, actions, and phone view choices.
-import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserPlus, Users, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserPlus, Users, UsersRound } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { type ChatAction, type ChatMenuItem, chatMenu } from "../../kit/chatMenu";
 import { type ChatState } from "../../kit/chatState";
-import { type Topic } from "../../kit/models";
+import { type Topic, unreachableWorker } from "../../kit/models";
 import { belowButton } from "../../kit/press";
 import { type ChatMode, store, useApp } from "../../model/store";
 import { type Confirmation, type MenuItem, separator, useMenu } from "../common";
@@ -44,6 +44,7 @@ const barIcons: Partial<Record<ChatAction, ReactNode>> = {
   pause: <StopCircle size={15} />,
   stop: <StopCircle size={15} />,
   delete: <Trash2 size={15} />,
+  takeBack: <Undo2 size={15} />,
 };
 
 export function useChatBarMenu({
@@ -109,6 +110,8 @@ export function useChatBarMenu({
   const stopControl = useStopControl(info?.stoppingMs);
   const restarting = useApp((s) => !!topic && s.restarting.has(topic));
   const deletingThis = useApp((s) => !!topic && s.deleting.has(topic));
+  const takingBack = useApp((s) => !!topic && s.takingBack.has(topic));
+  const hostAway = useApp((s) => !!unreachableWorker(info, s.endpoints));
   const updateLabel = useUpdateLabel(info);
   const pluginItems = useChatMenuItems(topic, info ? info.state !== "exited" : true);
   const agentPinned = useApp((s) => !!topic && s.state.pinned.agents.includes(topic));
@@ -169,7 +172,7 @@ export function useChatBarMenu({
       case "picture":
         return onPicture();
       case "start":
-        return info?.declared && void store.startDeclared(info.declared.folder, info.declared.id, name);
+        return info?.declared && void store.startDeclared(info.declared, info.declared.id, name);
       case "restart":
         return void restartAgent(topic, onConfirm);
       case "pause":
@@ -184,6 +187,8 @@ export function useChatBarMenu({
         });
       case "delete":
         return onConfirm(deleteConfirmation([chatTarget(topic)]));
+      case "takeBack":
+        return void store.takeBackDeletion(topic);
     }
   };
 
@@ -197,14 +202,15 @@ export function useChatBarMenu({
     ...(restarting ? (["restart"] as const) : []),
     ...(stopRequested ? (["stop"] as const) : []),
     ...(deletingThis ? (["delete"] as const) : []),
+    ...(takingBack ? (["takeBack"] as const) : []),
   ];
   // A manager's team counts too: asked again only as the chats change.
   const barUnread = useMemo(() => unreadCount > 0 || (!!topic && !!info?.manager && store.hasUnread({ chats: [topic] })), [unreadCount, topic, info?.manager, state]);
   const barPendingKey = barPending.join(" ");
   // Worked out again only when what it reads changes, not on each frame that redraws the chat.
   const barSections = useMemo(
-    () => chatMenu(info, { voiceMode: voiceOn, unread: barUnread, unreachable: away, pinned: agentPinned, root: !topic, pending: barPendingKey ? (barPendingKey.split(" ") as ChatAction[]) : [] }, {}, "bar"),
-    [info, voiceOn, barUnread, away, agentPinned, topic, barPendingKey],
+    () => chatMenu(info, { voiceMode: voiceOn, unread: barUnread, unreachable: away, hostAway, pinned: agentPinned, root: !topic, pending: barPendingKey ? (barPendingKey.split(" ") as ChatAction[]) : [] }, {}, "bar"),
+    [info, voiceOn, barUnread, away, hostAway, agentPinned, topic, barPendingKey],
   );
   // A waiting update, which leads the menu, is counted on its button.
   const barBadge = barSections.some((section) => section.some((item) => item.badge));

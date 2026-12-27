@@ -745,6 +745,520 @@
      "topic": "t7"
     }
    }
+  },
+  {
+   "description": "Its place is a new run, made first: each step, then the agent as anywhere.",
+   "expect": {
+    "first": {
+     "delivery": "accepted",
+     "receipt": "read"
+    },
+    "start": null,
+    "state": "running"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    },
+    {
+     "seq": 13,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "create",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ],
+       "place": "acme-vendetta",
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 14,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "enroll",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ],
+       "place": "acme-vendetta",
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 15,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "linked",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ],
+       "place": "acme-vendetta",
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 16,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000002000,
+       "place": "acme-vendetta",
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 17,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000015000,
+       "place": "acme-vendetta",
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "id": "701",
+     "outcome": "accepted",
+     "seq": 18,
+     "topic": "t7",
+     "type": "outcome"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "read",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 19,
+     "type": "message"
+    },
+    {
+     "seq": 20,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "state": "running",
+      "title": "Fix the failing test"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "run",
+   "now_ms": 1700000020000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
+  },
+  {
+   "description": "The run ends before its worker links: failed with Retry.",
+   "expect": {
+    "first": {
+     "receipt": "waiting"
+    },
+    "start": {
+     "phase": "failed",
+     "reason": "Starting acme-vendetta failed: The workflow vendetta.yml ended before its worker linked",
+     "retry": true,
+     "since_ms": 1700000004000,
+     "place": "acme-vendetta",
+     "run": {
+      "kind": "acme",
+      "name": "Acme run",
+      "glyph": "A",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+      "png": ""
+     }
+    },
+    "state": "exited"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    },
+    {
+     "seq": 13,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "create",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ],
+       "place": "acme-vendetta",
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 14,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000,
+       "step": "enroll",
+       "steps": [
+        "create",
+        "enroll",
+        "linked"
+       ],
+       "place": "acme-vendetta",
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 15,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "failed",
+       "reason": "Starting acme-vendetta failed: The workflow vendetta.yml ended before its worker linked",
+       "retry": true,
+       "since_ms": 1700000004000,
+       "place": "acme-vendetta",
+       "run": {
+        "kind": "acme",
+        "name": "Acme run",
+        "glyph": "A",
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+        "png": ""
+       }
+      },
+      "state": "exited",
+      "title": "Claude"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "run_failed",
+   "now_ms": 1700000005000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
   }
  ],
  "views": [
@@ -864,6 +1378,600 @@
     "spinner": true,
     "title": "Starting the manager…",
     "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "create",
+    "steps": [
+     "create",
+     "enroll",
+     "linked"
+    ],
+    "place": "acme-login",
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
+   },
+   "view": {
+    "detail": "Step 1 of 3",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting acme-login…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "enroll",
+    "steps": [
+     "create",
+     "enroll",
+     "linked"
+    ],
+    "place": "acme-login",
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
+   },
+   "view": {
+    "detail": "Step 2 of 3",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Waiting for acme-login…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "linked",
+    "steps": [
+     "create",
+     "enroll",
+     "linked"
+    ],
+    "place": "acme-login",
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
+   },
+   "view": {
+    "detail": "Step 3 of 3",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Preparing the project on acme-login…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "clone",
+    "steps": [
+     "clone"
+    ]
+   },
+   "view": {
+    "detail": null,
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Cloning the project…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "clone",
+    "steps": [
+     "clone"
+    ]
+   },
+   "view": {
+    "detail": "This is taking longer than usual.",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Cloning the project…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "step": "create",
+    "steps": [
+     "config",
+     "image",
+     "clone",
+     "claude",
+     "create",
+     "restart",
+     "ready"
+    ]
+   },
+   "view": {
+    "detail": "Step 5 of 7",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Making the sandbox…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    },
+    "step": "create",
+    "steps": [
+     "create",
+     "enroll",
+     "linked"
+    ]
+   },
+   "view": {
+    "detail": "Step 1 of 3",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the Acme run…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
+   },
+   "view": {
+    "detail": null,
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the agent…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    },
+    "place": "acme-login"
+   },
+   "view": {
+    "detail": null,
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the agent on acme-login…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "place": "vm"
+   },
+   "view": {
+    "detail": null,
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the agent on vm…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "place": "vm/shop"
+   },
+   "view": {
+    "detail": null,
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the agent in shop on vm…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "place": "vm",
+    "step": "clone",
+    "steps": [
+     "clone"
+    ]
+   },
+   "view": {
+    "detail": null,
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Cloning the project on vm…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "place": "vm/shop",
+    "step": "create",
+    "steps": [
+     "config",
+     "image",
+     "clone",
+     "claude",
+     "create",
+     "restart",
+     "ready"
+    ]
+   },
+   "view": {
+    "detail": "Step 5 of 7",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Making the sandbox shop on vm…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "place": "vm/shop",
+    "step": "clone",
+    "steps": [
+     "config",
+     "image",
+     "clone",
+     "claude",
+     "create",
+     "restart",
+     "ready"
+    ]
+   },
+   "view": {
+    "detail": "Step 3 of 7",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Cloning the project in shop on vm…",
+    "tone": "quiet"
+   }
+  }
+ ],
+ "places": [
+  {
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000
+   },
+   "workers": [
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
+   ],
+   "at": {
+    "host": null,
+    "sandbox": null,
+    "run": null
+   }
+  },
+  {
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
+   },
+   "workers": [
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
+   ],
+   "at": {
+    "host": "Acme run",
+    "sandbox": null,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
+   }
+  },
+  {
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    },
+    "place": "acme-login"
+   },
+   "workers": [
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
+   ],
+   "at": {
+    "host": "acme-login",
+    "sandbox": null,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
+   }
+  },
+  {
+   "start": {
+    "phase": "failed",
+    "since_ms": 1700000000000,
+    "place": "vm"
+   },
+   "workers": [
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
+   ],
+   "at": {
+    "host": "vm",
+    "sandbox": null,
+    "run": null
+   }
+  },
+  {
+   "start": {
+    "phase": "waiting",
+    "since_ms": 1700000000000,
+    "place": "vm/shop"
+   },
+   "workers": [
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    }
+   ],
+   "at": {
+    "host": "vm",
+    "sandbox": "shop",
+    "run": null
+   }
+  },
+  {
+   "start": {
+    "phase": "waiting",
+    "since_ms": 1700000000000,
+    "place": "shop"
+   },
+   "workers": [],
+   "at": {
+    "host": null,
+    "sandbox": "shop",
+    "run": null
+   }
+  },
+  {
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "place": "acme-login"
+   },
+   "workers": [
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "acme-login",
+     "name": "acme-login",
+     "os": "linux",
+     "run": {
+      "kind": "acme",
+      "name": "Acme run",
+      "glyph": "A",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+      "png": ""
+     },
+     "state": "linked"
+    }
+   ],
+   "at": {
+    "host": "acme-login",
+    "sandbox": null,
+    "run": {
+     "kind": "acme",
+     "name": "Acme run",
+     "glyph": "A",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+     "png": ""
+    }
+   }
+  },
+  {
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000,
+    "place": "vm"
+   },
+   "workers": [
+    {
+     "id": "desk",
+     "name": "desk",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "vm",
+     "name": "vm",
+     "os": "linux",
+     "state": "linked"
+    },
+    {
+     "id": "acme-login",
+     "name": "acme-login",
+     "os": "linux",
+     "run": {
+      "kind": "acme",
+      "name": "Acme run",
+      "glyph": "A",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9v9H0z\"/></svg>",
+      "png": ""
+     },
+     "state": "linked"
+    }
+   ],
+   "at": {
+    "host": "vm",
+    "sandbox": null,
+    "run": null
    }
   }
  ]

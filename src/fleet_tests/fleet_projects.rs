@@ -239,9 +239,25 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
         !files(&b).contains_key(&path(&b_checkout)),
         "B reads a project file A runs"
     );
-    a.owner(
+    // B lists it as A's, in its overview too, and the owner trusts it from there.
+    let from_b = wait(
+        || format!("B lists A's project file: {:?}", files(&b)),
+        || files(&b).remove(&folder),
+    );
+    assert_eq!(from_b["worker"], "a", "{from_b}");
+    assert_eq!(from_b["hash"], found["hash"]);
+    let shown = b.call("overview", json!({}))["project_files"].clone();
+    assert!(
+        shown.as_array().unwrap().iter().any(|file| {
+            file["folder"] == folder.as_str()
+                && file["worker"] == "a"
+                && file["state"] == "untrusted"
+        }),
+        "{shown}"
+    );
+    b.owner(
         "trust_project",
-        json!({"folder": folder, "trusted": true, "hash": found["hash"]}),
+        json!({"folder": folder, "at": "a", "trusted": true, "hash": found["hash"]}),
     );
     wait(
         || format!("the declared agent runs: {}", remote(&a, &folder)),
@@ -250,6 +266,28 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
     assert_eq!(remote(&a, &folder)["place"], "b");
     let on_b = agents(&b).len();
     assert_eq!(on_b, before + 2, "{:?}", agents(&b));
+    // B lists it as its own agent, by its own key, and asks A to start it by
+    // the folder alone.
+    let listed = wait(
+        || format!("B lists its agent: {}", remote(&b, &folder)),
+        || Some(remote(&b, &folder)).filter(|agent| agent["state"] == "running"),
+    );
+    assert_eq!(listed["place"], "host", "{listed}");
+    assert!(
+        agents(&b)
+            .iter()
+            .any(|agent| agent["conversation_key"] == listed["conversation_key"]),
+        "{listed}"
+    );
+    let started = b.owner("start_declared", json!({"folder": folder, "id": "remote"}));
+    assert_eq!(started["started"], true, "{started}");
+    let refused = b
+        .try_owner("start_declared", json!({"folder": folder, "id": "nobody"}))
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("declares no agent nobody"),
+        "{refused:#}"
+    );
 
     // The file's workflow, applied by A, reaches B's own agent in its checkout.
     let mine = agents(&b)
@@ -426,7 +464,8 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
     while Instant::now() < settled {
         assert_eq!(remote(&b, &b_folder)["state"], "running");
         assert_eq!(remote(&b, &b_folder)["place"], "host");
-        assert_eq!(agents(&b).len(), on_b, "{:?}", agents(&b));
+        let listed = agents(&b);
+        assert_eq!(listed.len(), on_b, "{listed:?}");
     }
 
     // As the apps start one, checked first: B's local project by its default
@@ -491,5 +530,47 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
         agents(&a)
             .iter()
             .all(|agent| agent["cwd"] != path(&solo).as_str())
+    );
+}
+
+/// A worker too old for a chat's id refuses the create's check, and the caller reads which one
+/// is to be updated.
+#[test]
+fn an_older_worker_is_named_as_it_refuses_a_chats_id() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "icons = \"text\"\n");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let _link = b.link(
+        &coordinator,
+        Arc::new(|method, params| {
+            anyhow::ensure!(method == "create_agent", "b serves no {method}");
+            anyhow::ensure!(
+                params["chat"].is_null(),
+                "unknown field `chat`, expected one of `provider`, `cwd`"
+            );
+            Ok(json!({"checked": true}))
+        }),
+    );
+    let mut check = json!({"provider": "fixture", "project_id": "chats", "place": "b",
+        "check_only": true});
+    wait(
+        || {
+            format!(
+                "b takes a create: {:?}",
+                a.try_owner("create_agent", check.clone())
+            )
+        },
+        || {
+            let checked = a.try_owner("create_agent", check.clone()).ok()?;
+            (checked["checked"] == true && checked["place"].is_null()).then_some(())
+        },
+    );
+    check["chat"] = json!("0b4f6a1e-3c1d-4d53-9a58-0d5f2c7e9b11");
+    let refused = a.try_owner("create_agent", check).unwrap_err();
+    assert_eq!(
+        format!("{refused:#}"),
+        "The computer b runs an older Vendetta. Update it, then try again."
     );
 }

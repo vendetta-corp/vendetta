@@ -28,6 +28,17 @@ impl App {
         }
     }
 
+    /// Takes what an event says of the owner, before it acts: a key that
+    /// leaves the chat on screen, or closes the chooser, says it was seen.
+    pub(super) fn note_presence(&mut self, event: &Event, now: Instant) {
+        self.presence.note(event, now);
+        let here = self.presence.here(now);
+        if let Some(chats) = self.chats.as_mut() {
+            chats.set_here(here);
+            chats.look(false);
+        }
+    }
+
     /// Flips between the agents and the chats.
     pub(super) fn toggle_chats(&mut self) {
         if self.chats_shown {
@@ -57,6 +68,9 @@ impl App {
             return Some(live_key(&entry.provider, entry.pid, &entry.session_id));
         }
         let row = self.rows.get(self.selected)?;
+        if let Some(key) = row.key.strip_prefix(ENDED_ROW) {
+            return Some(key.to_owned());
+        }
         row.agents
             .first()
             .and_then(|index| self.unplaced.get(*index))
@@ -96,7 +110,7 @@ impl App {
     /// The conversation key of a live agent: a sandbox's, a shared one's or
     /// another worker's as wrapped here, since its session alone may also be
     /// this host's.
-    fn agent_key(&self, agent: &vendetta_protocol::agent::Agent) -> String {
+    pub(super) fn agent_key(&self, agent: &vendetta_protocol::agent::Agent) -> String {
         match self.sandbox(agent.pid) {
             Some(sandbox) => sandbox.conversation_key.clone(),
             None => {
@@ -342,6 +356,38 @@ impl App {
         }
     }
 
+    /// Drops the ended rows of chats deleted in Chats or on another device,
+    /// before `ended_chats` is read again.
+    pub(super) fn forget_deleted_chats(&mut self) {
+        let Some(gone) = self.chats.as_mut().map(ChatView::take_deleted) else {
+            return;
+        };
+        if gone.is_empty() {
+            return;
+        }
+        let own = self.chats_own_worker();
+        let keys: Vec<String> = self
+            .teams
+            .ended
+            .iter()
+            .filter(|chat| {
+                let names = KeyNames::of(&chat.conversation_key, own);
+                gone.iter().any(|gone| names.is(gone))
+                    // Another chat of it may stay, as the app made two one.
+                    && self
+                        .chats
+                        .as_ref()
+                        .is_none_or(|chats| chats.conversation_topic(&chat.conversation_key).is_none())
+            })
+            .map(|chat| chat.conversation_key.clone())
+            .collect();
+        if !keys.is_empty() {
+            self.deleted_chats.extend(keys);
+            self.rows_stale = true;
+            self.settle_rows();
+        }
+    }
+
     fn chats_own_worker(&self) -> Option<&str> {
         self.chats.as_ref().and_then(ChatView::own_worker)
     }
@@ -381,6 +427,7 @@ impl App {
                 // Back to the switcher at the open chat's agent.
                 Some(Action::Chats) => {
                     let chat = chats.open_name();
+                    chats.close_picker();
                     self.chats_shown = false;
                     self.select_chat_agent(chat.as_ref());
                     return Ok(None);
@@ -402,8 +449,30 @@ impl App {
         terminals: &Terminals,
         launch_terminal: &Option<String>,
     ) -> Result<Option<Flow>> {
+        self.say_local(&outcome);
         match outcome {
             Outcome::Stay => {}
+            Outcome::Connect(host) => {
+                self.config.host = (!host.here).then(|| host.id.clone());
+                self.notice.clear();
+                // The last one holds what it could not send for when it is chosen again.
+                if let Some(mut last) = self.chats.take()
+                    && let Some(id) = last.leave()
+                {
+                    self.notice = last.waiting_words().unwrap_or_default();
+                    self.chats_left.insert(id, last);
+                }
+                if let Some(mut back) = self.chats_left.remove(&self.config.host) {
+                    back.come_back(self.config.host.clone());
+                    back.set_graphics(self.graphics);
+                    self.chats = Some(back);
+                }
+                self.show_chats();
+                self.name_chats_worker();
+                if let Some(chats) = self.chats.as_mut() {
+                    chats.heading_to(host);
+                }
+            }
             Outcome::ToChats(key) => {
                 self.show_chats();
                 return self.chat_event(Event::Key(key), terminals, launch_terminal);
@@ -467,6 +536,21 @@ impl App {
             Outcome::Schedules => self.open_schedules(terminals.socket()),
         }
         Ok(None)
+    }
+
+    /// Says that what a key opens is this computer's while Chats shows another.
+    fn say_local(&mut self, outcome: &Outcome) {
+        let what = match outcome {
+            Outcome::NewAgent { .. } | Outcome::NewSharedAgent { .. } => "New agent starts",
+            Outcome::Overview | Outcome::Page { .. } => "This page is",
+            Outcome::Tasks | Outcome::Calendar => "These tasks are",
+            Outcome::Schedules => "These schedules are",
+            Outcome::TeamChoices { .. } => "These choices are",
+            _ => return,
+        };
+        if let Some(place) = self.chats.as_ref().and_then(ChatView::elsewhere) {
+            self.notice = format!("{what} from this computer; Chats is on {place}.");
+        }
     }
 
     /// A launch from the Chats view reached its pane: its chat opens once

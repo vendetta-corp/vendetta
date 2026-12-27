@@ -199,7 +199,7 @@ fn grants_and_audit_round_trip() {
         {"seq": 119, "at_ms": 5, "action": "reveal", "actor": agent(),
             "items": [{"scheme": "pass", "vault": "Agents", "title": "GitHub PAT",
                 "field": "password"}],
-            "granted": {"by": "grant", "grant": "g1"}, "program": "gh",
+            "granted": {"by": "grant", "grant": "g1"}, "also": ["g2"], "program": "gh",
             "reason": "publish the release", "outcome": "ok"},
         {"seq": 118, "at_ms": 4, "action": "allow", "actor": {"kind": "owner"},
             "items": [{"scheme": "pass", "vault": "Agents", "title": "GitHub PAT"}],

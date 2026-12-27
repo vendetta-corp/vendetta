@@ -269,9 +269,14 @@ def main():
 
             # The worker says Vendetta sent the brief and the notice, not the owner,
             # by their text's hash alone.
-            prompts = [p for p in rpc.call('prompts')['prompts'] if p['conversation_key'] == key['manager']]
-            sent = {p['origin'].get('name') for p in prompts if p['origin']['kind'] == 'worker'}
-            assert {'Manager brief', 'Team update'} <= sent, prompts
+            # It lists a prompt once it is submitted, a moment after its text shows.
+            def to_manager():
+                return [p for p in rpc.call('prompts')['prompts'] if p['conversation_key'] == key['manager']]
+
+            wait_for(lambda: {'Manager brief', 'Team update'} <=
+                     {p['origin'].get('name') for p in to_manager() if p['origin']['kind'] == 'worker'},
+                     'The brief and the team update are not both listed as the worker\'s')
+            prompts = to_manager()
             assert all(len(p['text_hash']) == 64 and 'origin' in p for p in prompts), prompts
             assert 'RELAY_REPLY_ONE' not in json.dumps(prompts), prompts
             print('PASS the brief and the team update are listed as sent by Vendetta, not the owner')
@@ -577,6 +582,9 @@ def main():
                 assert reloaded.returncode == 0, reloaded.stderr
                 assert 'teams' in reloaded.stdout or 'unchanged' in reloaded.stdout.lower(), reloaded.stdout
 
+            # What the manager was told of so far would be due at once.
+            old = [key[name] for name in ('finisher', 'asker', 'approver', 'sub')]
+            assert run_as_manager('ack', *old)['agents'] == old
             teams_config('remind_after = "3s"', f'hold_background = "{HOLD}s"')
             for name in ('manager', 'co'):
                 set_state(name, state='idle', question_pending=False, detail='Done')
@@ -602,7 +610,9 @@ def main():
             update = wait_for(lambda: reminded in typed(manager_pane)[len(before):]
                               and typed(manager_pane)[len(before):],
                               'The manager was not reminded of what it did not act on', timeout=30)
-            assert f'[reply]({link(key["finisher"], "RELAY_REMIND_ME")})' in update.split(reminded, 1)[1], update
+            told, later = update.split(reminded, 1)
+            assert told.count(NOTICE) == 2, f'A reminder before its own notice:\n{update}'
+            assert f'[reply]({link(key["finisher"], "RELAY_REMIND_ME")})' in later, update
             reminded_from = before
 
             # The approver's turn, in the same notice, is the one not acted on: its reminder, due

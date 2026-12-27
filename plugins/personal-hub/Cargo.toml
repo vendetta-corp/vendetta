@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-personal-hub"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "The Personal Hub's tasks, captures, and reminders for Vendetta"
 license = "AGPL-3.0-only"

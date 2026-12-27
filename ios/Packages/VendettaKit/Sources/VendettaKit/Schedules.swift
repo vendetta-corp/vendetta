@@ -281,6 +281,9 @@ public struct ScheduleRun: Equatable, Sendable, Identifiable {
     public static func list(_ json: JSON) -> [ScheduleRun] {
         ((try? JSON.parse(scheduleRunsRead(json: json.serialized())))?.array ?? []).compactMap(ScheduleRun.init(kit:))
     }
+
+    /// Why a `history` lacks runs, a sentence for each worker that did not answer.
+    public static func missing(_ json: JSON) -> [String] { (json["missing"].array ?? []).compactMap(\.string) }
 }
 
 /// A draft's timing as the scheduler reads it: its next run and cron in words.

@@ -236,21 +236,23 @@ struct ToolDetailCard: View {
         .padding(.vertical, 6)
         .accessibilityIdentifier("tool-detail-status-\(detail.status.rawValue)")
         Rectangle().fill(Quiet.rule).frame(height: Quiet.Metrics.hairline)
-        block("Input", detail.input, cut: detail.input_truncated == true ? "The rest of the input is not shown" : nil)
+        let given = !detail.input.isEmpty || detail.input_truncated == true
+        if given { ToolInputBlock(fields: detail.input, cut: detail.input_truncated == true) }
         if let output = detail.output, !output.isEmpty {
-            Rectangle().fill(Quiet.rule).frame(height: Quiet.Metrics.hairline)
-            block("Output", output, cut: detail.output_truncated == true ? "Earlier output is not shown" : nil)
+            if given { Rectangle().fill(Quiet.rule).frame(height: Quiet.Metrics.hairline) }
+            self.output(output, cut: detail.output_truncated == true)
         } else if detail.status == .running {
-            Rectangle().fill(Quiet.rule).frame(height: Quiet.Metrics.hairline)
+            if given { Rectangle().fill(Quiet.rule).frame(height: Quiet.Metrics.hairline) }
             Text("No output yet").font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint).padding(8)
         }
     }
 
-    @ViewBuilder private func block(_ title: String, _ text: String, cut: String?) -> some View {
+    private func output(_ text: String, cut: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint)
-            if title == "Output", let cut {
-                Text(cut).font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint).accessibilityIdentifier("tool-detail-truncated-output")
+            Text("Output").font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint)
+            if cut {
+                Text("Earlier output is not shown")
+                    .font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint).accessibilityIdentifier("tool-detail-truncated-output")
             }
             let body = Text(text)
                 .font(scale.font)
@@ -262,12 +264,79 @@ struct ToolDetailCard: View {
             } else {
                 body
             }
-            if title == "Input", let cut {
-                Text(cut).font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint).accessibilityIdentifier("tool-detail-truncated-input")
-            }
         }
         .padding(8)
-        .accessibilityIdentifier("tool-detail-\(title.lowercased())")
+        .accessibilityIdentifier("tool-detail-output")
+    }
+}
+
+/// A call's input as labelled fields, in the order the server gives them: short values beside their
+/// labels, long prose as Markdown, code and paths monospaced, objects and arrays indented.
+struct ToolInputBlock: View {
+    let fields: [WireToolField]
+    let cut: Bool
+    private let scale = CodeScale()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Input").font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint)
+            ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
+                row(field).padding(.leading, CGFloat(field.depth ?? 0) * 12)
+            }
+            if cut {
+                Text("The rest of the input is not shown")
+                    .font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint).accessibilityIdentifier("tool-detail-truncated-input")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("tool-detail-input")
+    }
+
+    @ViewBuilder private func row(_ field: WireToolField) -> some View {
+        if field.short == true {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if !field.label.isEmpty { label(field.label) }
+                Text(field.text)
+                    .font(field.style == .code ? scale.font : .footnote)
+                    .foregroundStyle(Quiet.ink)
+                    .textSelection(.enabled)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                if !field.label.isEmpty { label(field.label) }
+                // An object or array: its parts follow.
+                if !field.text.isEmpty { long(field) }
+            }
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint)
+    }
+
+    /// A long value scrolls in a box of its own.
+    @ViewBuilder private func long(_ field: WireToolField) -> some View {
+        let tall = field.text.count > 900 || field.text.split(separator: "\n", omittingEmptySubsequences: false).count > 14
+        let value = Group {
+            if field.style == .prose {
+                MarkdownView(text: field.text)
+                    .textSelection(.enabled)
+                    .environment(\.selectableText, true)
+            } else {
+                Text(field.text)
+                    .font(scale.font)
+                    .foregroundStyle(Quiet.ink)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if tall {
+            ScrollView { value }.frame(height: field.style == .prose ? 320 : 200)
+        } else {
+            value
+        }
     }
 }
 

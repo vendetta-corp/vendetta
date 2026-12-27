@@ -456,6 +456,188 @@ fn a_library_change_is_the_owners_decision() {
     }
 }
 
+/// The methods whose own handler asks for the owner, as [`reach::OF_THE_OWNER`]'s are asked for
+/// before they are routed: a plugin that does not speak for them is refused.
+const ASK_THEMSELVES: &str = "
+    chat_log chat_log_changes chat_log_chats chat_log_file chat_log_page chat_log_row
+    mcp_add mcp_login_begin mcp_login_finish mcp_remove owner_agents_confirm skill_install
+    skill_remove skill_update skip_set workflow_install workflow_remove workflow_set
+    workflow_update";
+
+/// The owner's at their terminal alone: no plugin's, whatever it relays.
+const AT_THE_TERMINAL: &str = "mcp_import skill_import tools_harness_import";
+
+/// What a supervised plugin may call though it does not speak for the owner, as far as each
+/// method's own rules (its role, whose agent it is, secrets' policy) let it.
+const ANY_PLUGIN: &str = "
+    acknowledge_members actions activity add_person_note agent_commands agent_in_window
+    agent_info agent_instructions agent_key agent_known agent_location agent_note
+    agent_notes agent_order agent_place agent_plan alert alerts annotate_agents
+    answer_agent_question app_address assign_agents auto_delete_plan bind_session_profile
+    caller_identity cancel_alert cancel_prompt canvas_color chat_people check_links
+    check_project_file chooser_focus_master chooser_shown claude_login claude_push
+    claude_sync close_agent close_idle_agent command_feed_take command_mode config_reload
+    confirm_master_start conversation_unsaved coordinator_compare coordinator_status
+    create_agent create_schedule credential_list delete_bound_chats delete_schedule
+    deletions_list deletions_recover_prepared deletions_transition deliver_first
+    deliver_notifications dictation_state disable_schedule edit_prompt enable_schedule
+    expose_public expose_report expose_sync expose_targets fleet_resources focus_agent
+    focus_sandbox_agent focus_window git_login git_report git_targets harness_call
+    harness_logo harnesses hello hold_alerts host_calls host_list host_options host_reply
+    host_take idle_agent_status interrupt_agent jobs kill_agent launch_options lease_fence
+    leave_share list_agents list_history list_order list_projects list_releases
+    list_sandboxes list_schedules list_tmux_sessions list_workers live live_end live_set
+    master_feed master_location mcp_list mute_agents notification_delivered notifications
+    notify_reply open_project overview owner_agents page_state people people_overview
+    people_remove_plan person_notes picture_read picture_report picture_targets pins
+    plan_history_deletion plan_selection plugin_call plugin_install_confirm
+    plugin_install_retry plugin_installs plugin_prompt plugin_secret_read
+    plugin_secret_references plugin_secret_save plugin_secret_update prepare_agent_messages
+    preview_schedule previous_agent process_gone process_replaced project_colors
+    project_files prompts provider_inherits provider_targets proxy_report proxy_sync
+    proxy_target proxy_targets public_address quiet_schedule raise_event read_agent
+    read_agent_approval read_agent_dialog read_agent_file read_agent_file_image
+    read_agent_history read_agent_messages read_agent_page read_agent_progress
+    read_agent_question read_agent_todos read_agent_tool read_final read_page record_prompt
+    release_agents remote_service_call rename_agent report_dictation report_health
+    report_shown resources_snapshot restart_agent resume_agent rollout_status run_schedule
+    sandbox_fetch sandbox_project_create sandbox_project_finish sandbox_project_remove_plan
+    sandbox_projects sandbox_runtimes sandbox_start sandbox_stats sandbox_stop
+    sandbox_update sandboxes_update_all save_page_state schedule_history schedule_remove
+    schedule_snapshot schedule_sync schedule_upsert scheduler_status screen secret_ask
+    secret_audit secret_caller secret_config secret_confirm secret_confirmed secret_decide
+    secret_fill secret_grants secret_policy secret_policy_confirm secret_policy_set
+    secret_request secret_requests secret_reveal secret_revoke secret_run secret_save
+    secret_save_check secret_search secret_status send_image send_message service_call
+    service_reply service_take services set_actions set_agent_choice set_agent_order
+    set_agent_plan set_command_mode set_declared set_harness set_managers set_pin
+    set_providers set_services set_team_choice set_team_updates share_items_report shares
+    sharing_sources skill_list skill_review stage_agent_file start_master start_scheduler
+    stop_scheduler subscribe tailnet team team_update teams test_notification tools_caller
+    tools_report tools_status tools_targets transcript_part trigger_schedule ui_call
+    ui_contributions ui_page ui_page_keys ui_remove_page ui_reply ui_set_contributions
+    ui_set_page ui_take update_schedule wait_for_agent waiting_deletions window_viewports worker_memory
+    worker_status workflow_effective workflow_review workflows";
+
+/// Every method of the socket is on one list of who may call it, and the lists hold.
+#[test]
+fn a_plugin_that_does_not_speak_for_the_owner_is_refused_what_is_the_owners() {
+    use vendetta_protocol::reach::OF_THE_OWNER;
+    vendetta_layers_testing::serve();
+    let words = |list: &'static str| list.split_whitespace();
+    let mut listed = std::collections::BTreeSet::new();
+    let lists = [ASK_THEMSELVES, AT_THE_TERMINAL, ANY_PLUGIN];
+    for method in (OF_THE_OWNER.iter().copied()).chain(lists.into_iter().flat_map(words)) {
+        assert!(listed.insert(method), "{method} is on two lists");
+    }
+    let methods: std::collections::BTreeSet<_> =
+        vendetta_protocol::schema::methods().into_iter().collect();
+    let missing: Vec<_> = methods.difference(&listed).collect();
+    assert!(
+        missing.is_empty(),
+        "say who may call these: the owner's go in reach::OF_THE_OWNER: {missing:?}"
+    );
+    let stale: Vec<_> = listed.difference(&methods).collect();
+    assert!(stale.is_empty(), "no method of the socket: {stale:?}");
+
+    let (_dir, mut plugin) = plugin_control(true);
+    let (_dir, control) = plugin_control(true);
+    let mut app = control.relays_owner(|| true);
+    let (_dir, control) = plugin_control(false);
+    let mut owner = control.owner(vendetta_agents::agents::owner::Owner::Always);
+    let owners = OF_THE_OWNER.iter().copied().chain(words(ASK_THEMSELVES));
+    for method in owners.chain(words(AT_THE_TERMINAL)) {
+        // No method takes a text for its arguments: whoever may call it is told so, and nothing
+        // is done. Another worker's is refused here too, before it goes there.
+        let elsewhere =
+            json!({"at": "elsewhere", "agent": "worker:w:claude:x", "id": "worker:w:x"});
+        for arguments in [json!("none"), elsewhere] {
+            let refused = plugin.call(method, arguments).unwrap_err().to_string();
+            assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
+        }
+        let may = |control: &mut Control| {
+            let error = format!("{:#}", control.call(method, json!("none")).unwrap_err());
+            !error.starts_with("owner_only:")
+        };
+        assert!(may(&mut owner), "{method} by the owner");
+        let terminal = words(AT_THE_TERMINAL).any(|alone| alone == method);
+        assert_eq!(may(&mut app), !terminal, "{method} by the app");
+    }
+}
+
+/// A permission dialog, a plan among them, is the owner's to answer: no agent's
+/// (a manager is one), no schedule's, and no ask of theirs puts it on a card.
+#[test]
+fn nobody_but_the_owner_answers_an_approval() {
+    use vendetta_agents::agents::owner::{Gate, Owner};
+    vendetta_layers_testing::serve();
+    let approve = json!({"id": "none", "approval_id": "a".repeat(32), "allow": true});
+    let reject =
+        json!({"id": "none", "approval_id": "a".repeat(32), "allow": false, "words": "No"});
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let control = || plugin_control(false).1;
+    let gate = |gate: Gate| control().peer(pid).owner(Owner::Gate(gate.into()));
+    let mut manager = gate(Gate::new(pid));
+    manager.speak_for(Some(vendetta_agents::agents::prompts::Origin::of(
+        vendetta_agents::agents::prompts::OriginKind::Agent,
+        Some("Lead".into()),
+    )));
+    for (who, mut caller) in [
+        ("an agent", control().peer(pid)),
+        ("a process of an agent's", gate(Gate::new(pid))),
+        ("a manager", manager),
+        ("a schedule's turn", control()),
+    ] {
+        for answer in [&approve, &reject] {
+            let refused = caller.call("answer_agent_approval", answer.clone());
+            let refused = refused.unwrap_err().to_string();
+            assert!(refused.starts_with("owner_only:"), "{who}: {refused}");
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(crate::control::delegated::never_asked(
+        "answer_agent_approval"
+    ));
+    // The owner gets past the check; words go only with a plan's rejection.
+    let mut owner = control().owner(Owner::Always);
+    let gone = owner.call("answer_agent_approval", reject).unwrap();
+    assert_eq!(gone["rejected"], true, "{gone}");
+    let mut both = approve;
+    both["words"] = json!("Yes, but");
+    assert!(owner.call("answer_agent_approval", both).is_err());
+}
+
+/// A harness whose plugin is not installed waits for an install, not a declaration.
+#[test]
+fn an_undeclared_harness_is_one_whose_plugin_is_installed() {
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[harnesses.codex]\ncommand = ['/bin/sh']\n[harnesses.agy]\ncommand = ['/bin/sh']\n\
+         [harnesses.omp]\ncommand = ['/no/omp']\n[plugins.harness-agy]\ncommand = ['stand-in']\n",
+    )
+    .unwrap();
+    vendetta_base::config::set_running(Some(path));
+    let config = vendetta_base::config::load_current().unwrap();
+    vendetta_agents::agents::harnesses::configure(&config.harnesses);
+    let (_dir, mut control) = plugin_control(true);
+    let listed = control.call("harnesses", json!({})).unwrap();
+    // Codex's binary is not beside this test's; agy's table names its own.
+    assert_eq!(listed["undeclared"], json!(["agy"]), "{listed}");
+    let unfound = listed["unfound"].as_array().unwrap();
+    assert!(
+        unfound.contains(&json!({"id": "omp", "program": "/no/omp"})),
+        "{listed}"
+    );
+}
+
 /// What the harnesses hold, and taking it into the library, are the owner's
 /// at their terminal alone: no supervised plugin, one that relays the owner's
 /// decisions neither, lists or removes, and the owner gets past the check.
@@ -530,7 +712,14 @@ fn a_prompt_to_a_sandbox_carries_the_origin_the_host_decided() {
         .origin_for_sandbox(Some(json!({"kind": "schedule", "name": "daily"})))
         .unwrap();
     assert_eq!(schedule["kind"], "schedule");
-    assert_eq!(control.origin_for_sandbox(None).unwrap()["kind"], "owner");
+    assert_eq!(
+        control.origin_for_sandbox(None).unwrap()["kind"],
+        "unconfirmed"
+    );
+    let mut owner = control
+        .peer(std::process::id())
+        .owner(vendetta_agents::agents::owner::Owner::Always);
+    assert_eq!(owner.origin_for_sandbox(None).unwrap()["kind"], "owner");
 }
 
 #[test]
@@ -542,8 +731,13 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let host =
         vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
-    let mut control = Control::new(host).coordinator_link(true);
-    for claim in [json!({"kind": "owner"}), json!({"kind": "worker"})] {
+    let owner = |host| {
+        Control::new(host)
+            .peer(std::process::id())
+            .owner(vendetta_agents::agents::owner::Owner::Always)
+    };
+    let mut control = owner(host).coordinator_link(true).linked_owner(true);
+    for claim in ["owner", "worker", "unconfirmed"].map(|kind| json!({"kind": kind})) {
         assert_eq!(
             control.origin_for_sandbox(Some(claim.clone())).unwrap(),
             claim
@@ -551,7 +745,7 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
     }
     let host =
         vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
-    let mut control = Control::new(host).sandbox_link(true);
+    let mut control = owner(host).sandbox_link(true);
     assert_eq!(
         control
             .origin_for_sandbox(Some(json!({"kind": "owner"})))
@@ -578,6 +772,7 @@ fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
         OriginKind::Agent,
         OriginKind::Worker,
         OriginKind::Plugin,
+        OriginKind::Unconfirmed,
     ] {
         assert!(claimed_origin(&Origin::of(kind, None)).is_err(), "{kind:?}");
     }
@@ -682,7 +877,8 @@ fn history_deletion_is_for_owners_and_one_exited_conversation() {
         let error = stranger.call(name, arguments).unwrap_err().to_string();
         assert!(error.contains("owner_only"), "{name}: {error}");
     }
-    let (_dir, mut control) = plugin_control(true);
+    let (_dir, control) = plugin_control(true);
+    let mut control = control.relays_owner(|| true);
     let error = control
         .call("plan_history_deletion", json!({"id":"history-1"}))
         .unwrap_err()
@@ -736,6 +932,12 @@ fn deletion_transitions_validate_before_touching_the_journal() {
 }
 
 #[test]
+#[ignore = "a child that lives until its stdin closes"]
+fn waits_for_stdin() {
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+#[test]
 fn final_reads_and_replacement_checks_validate_their_arguments() {
     vendetta_layers_testing::serve();
     let (dir, mut control) = plugin_control(false);
@@ -774,6 +976,59 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
     assert!(
         control
             .call("process_replaced", json!({"previous":"only"}))
+            .is_err()
+    );
+    // Never saved: no file named for it where the harness, or the live process
+    // that left it, keeps sessions.
+    let own = vendetta_protocol_rt::dirs::of_test_process("home").join(".fixture/sessions");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(dir.path().join("agent/sessions")).unwrap();
+    let mut agent = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "control::methods::tests::waits_for_stdin",
+            "--ignored",
+        ])
+        .env("FIXTURE_AGENT_DIR", dir.path().join("agent"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = agent.id();
+    // Just after spawn returns, its environment can still read as empty.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while vendetta_protocol_rt::process::environment(pid).is_none_or(|read| read.is_empty()) {
+        assert!(std::time::Instant::now() < deadline, "the child never ran");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let strict = vendetta_layers_testing::STRICT;
+    let id = "0f6c2a9e-5b1d-4c7e-9a43-2d8e6b1f7c05";
+    let conversation = vendetta_protocol::conversation_key("", strict, 0, "", id);
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let boot = vendetta_ui_common::process::boot_id();
+    let running = vendetta_protocol::process_key(boot, strict, pid, &start);
+    let replaced = vendetta_protocol::process_key(boot, strict, pid, "1");
+    for (key, process, unsaved) in [
+        (conversation.as_str(), running.as_str(), true),
+        (conversation.as_str(), replaced.as_str(), false),
+        (conversation.as_str(), "not a key", false),
+        ("not a key", running.as_str(), false),
+    ] {
+        let arguments = json!({"conversation_key": key, "process_key": process});
+        assert_eq!(
+            control.call("conversation_unsaved", arguments).unwrap(),
+            json!({"unsaved": unsaved}),
+            "{key} {process}"
+        );
+    }
+    drop(agent.stdin.take());
+    let _ = agent.wait();
+    assert!(
+        control
+            .call(
+                "conversation_unsaved",
+                json!({"conversation_key": conversation})
+            )
             .is_err()
     );
     // Proven gone: a process of another boot, or a sandbox's whose project
@@ -900,6 +1155,7 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     };
     let pane = |session: &str| Pane {
         pid,
@@ -924,13 +1180,16 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
     let identity = Control::identity(Some(&before), &before.agents[0]);
     let id = control.handle(identity.clone());
     shown(&mut control, "before");
-    assert_eq!(control.live_agent(&key(&identity)), Some((id, pid)));
+    assert_eq!(
+        control.live_agent(&key(&identity)).unwrap(),
+        Some((id, pid))
+    );
     // /clear: the same process, its pane, and its executable, another session.
     shown(&mut control, "after");
-    assert_eq!(control.live_agent(&key(&identity)), None);
+    assert_eq!(control.live_agent(&key(&identity)).unwrap(), None);
     let after = pane("after");
     let now = Control::identity(Some(&after), &after.agents[0]);
-    let found = control.live_agent(&key(&now)).unwrap();
+    let found = control.live_agent(&key(&now)).unwrap().unwrap();
     assert!(
         control.agents[&found.0] == now,
         "the fresh handle is the new session's"
@@ -987,6 +1246,71 @@ fn agent_info_reads_an_exact_listed_conversation() {
             control.call("agent_info", arguments.clone()).is_err(),
             "{arguments}"
         );
+    }
+}
+
+/// As the chats read one: by its history entry, page before page, each up to the oldest message of
+/// the last, to the first message, before which there is none.
+#[test]
+fn a_history_entry_is_read_page_by_page_to_its_first_message() {
+    const MESSAGES: i64 = 150;
+    vendetta_layers_testing::serve();
+    let (dir, mut control) = plugin_control(false);
+    let id = "01a10c46-bcad-7172-95c1-f8d8e2f28d71";
+    let folder = dir.path().join("sessions/-project");
+    fs::create_dir_all(&folder).unwrap();
+    let transcript = folder.join(format!("2026-10-30T01-00-00-000Z_{id}.jsonl"));
+    let mut records = vec![json!({"type":"session","version":3,"id":id,"cwd":dir.path()})];
+    let start = chrono::DateTime::parse_from_rfc3339("2026-10-30T01:00:00Z").unwrap();
+    for at in 0..MESSAGES {
+        let role = ["user", "assistant"][(at % 2) as usize];
+        records.push(json!({"type":"message","id":at.to_string(),
+            "timestamp":(start + chrono::Duration::seconds(at)).to_rfc3339(),
+            "message":{"role":role,"stopReason":"stop",
+                "content":[{"type":"text","text":format!("Note {at}")}]}}));
+    }
+    let lines = records.iter().map(|record| format!("{record}\n"));
+    fs::write(&transcript, lines.collect::<String>()).unwrap();
+    let mut entry = crate::test_support::exited_entry(dir.path());
+    entry.provider = "fixture".into();
+    entry.session_id = id.into();
+    entry.session_file = transcript.to_string_lossy().into_owned();
+    // Of an agent that runs now, as of one that exited.
+    let mut running = entry.clone();
+    running.boot = vendetta_ui_common::process::boot_id().into();
+    running.process_start = vendetta_agents::agents::discovery::process_start(std::process::id());
+    control.archives.insert("exited".into(), Arc::new(entry));
+    control.archives.insert("running".into(), Arc::new(running));
+    for id in ["exited", "running"] {
+        let mut page = |before: Option<i64>| -> Vec<(i64, String)> {
+            let mut arguments = json!({"id":id,"responses":true,"reasoning":true});
+            if let Some(before) = before {
+                arguments["before_ms"] = json!(before);
+            }
+            let read = control.call("read_agent_history", arguments).unwrap();
+            let messages = read["messages"].as_array().unwrap().iter();
+            messages
+                .map(|message| {
+                    let text = message["text"].as_str().unwrap().to_owned();
+                    (message["ts_ms"].as_i64().unwrap(), text)
+                })
+                .collect()
+        };
+        let mut all = page(None);
+        assert_eq!(all.len(), 60, "{id}: a page");
+        loop {
+            let mut earlier = page(Some(all[0].0));
+            let whole = earlier.len() < 60;
+            assert_eq!(earlier.pop().as_ref(), Some(&all[0]), "{id}");
+            all.splice(0..0, earlier);
+            if whole {
+                break;
+            }
+        }
+        let texts: Vec<&str> = all.iter().map(|(_, text)| text.as_str()).collect();
+        let said: Vec<String> = (0..MESSAGES).map(|at| format!("Note {at}")).collect();
+        assert_eq!(texts, said, "{id}");
+        assert!(page(Some(all[0].0 - 1)).is_empty(), "{id}: none before");
     }
 }
 
@@ -1103,6 +1427,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     };
     let mut recorded = crate::test_support::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
@@ -1167,13 +1492,14 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 170);
+    assert_eq!(seen.len(), 184);
 }
 
 #[test]
 fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods() {
     vendetta_layers_testing::serve();
-    let (_dir, mut control) = plugin_control(true);
+    let (_dir, control) = plugin_control(true);
+    let mut control = control.relays_owner(|| true);
     // Off, holding nothing; which worker runs the Master is the enrollment's,
     // which a host that joined a coordinator keeps whatever its link says.
     let status = control.call("coordinator_status", json!({})).unwrap();
@@ -1204,6 +1530,7 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
         .to_string();
     assert!(error.starts_with("invalid icon:"), "{error}");
     for (method, arguments) in [
+        ("coordinator_compare", json!({})),
         ("coordinator_invite", json!({"name": "arch"})),
         ("coordinator_remove", json!({"id": "00112233aabbccdd"})),
         ("list_releases", json!({})),
@@ -1293,6 +1620,28 @@ fn deliver_first_checks_its_bounds_and_says_when_the_agent_is_gone() {
         .call("deliver_first", json!({"agent": own, "wait_ms": 10}))
         .unwrap();
     assert_eq!(waiting["outcome"], "waiting", "{waiting}");
+}
+
+#[test]
+fn a_first_message_goes_to_the_launched_agent_of_a_pane_with_several() {
+    let key = vendetta_protocol::process_key("boot", "claude", 2, "1");
+    let agent = |provider: &str, process: &str| {
+        json!({"provider": provider, "process_key": process,
+            "conversation_key": "", "server_key": "s", "pane": "%1"})
+    };
+    let found = |agents: &[Value]| {
+        super::handoff::launched(agents, &[&key], Some(("s", "%1")))
+            .map(|agent| agent["process_key"].clone())
+    };
+    let (omp, other) = (agent("omp", "omp"), agent("claude", "other"));
+    // By its key, wherever it is listed among the pane's agents.
+    let own = agent("claude", &key);
+    assert_eq!(found(&[omp.clone(), other.clone(), own]), Some(json!(key)));
+    // Listed as another process: the only agent of its harness there.
+    assert_eq!(found(&[omp.clone(), other.clone()]), Some(json!("other")));
+    // Never another harness's, nor a guess between two.
+    assert_eq!(found(std::slice::from_ref(&omp)), None);
+    assert_eq!(found(&[other.clone(), agent("claude", "third")]), None);
 }
 
 #[test]
@@ -1558,6 +1907,7 @@ fn nobody_but_the_scheduler_and_the_owner_keeps_a_turn_quiet() {
         text: "t".into(),
         require_idle: false,
         origin: Some(Origin::of(OriginKind::Schedule, Some("nightly".into()))),
+        ..Default::default()
     };
     assert_eq!(
         background.schedule_sent(&sent),
@@ -1854,6 +2204,39 @@ fn who_calls_is_answered_the_same_way_by_every_method_that_asks() {
     assert!(!control.take_starting());
 }
 
+/// Another worker asks for a manager as the owner, whom nothing declared stops.
+#[test]
+fn a_declared_agent_is_refused_to_its_manager_on_another_worker() {
+    use vendetta_agents::agents::{bindings, teams};
+    vendetta_layers_testing::serve();
+    let (dir, instance) = crate::world::worker::folders("declared");
+    let _entered = instance.enter();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut link = Control::new(host)
+        .owner(vendetta_agents::agents::owner::Owner::Always)
+        .coordinator_link(true)
+        .linked_owner(true);
+    let key = vendetta_protocol::conversation_key("boot", "fixture", 7, "11", "declared");
+    let declared = json!([{"folder": "/shop", "id": "writer", "provider": "fixture",
+        "cwd": "/shop", "conversation_key": key, "spec": {}}]);
+    let declared = serde_json::from_value(declared).unwrap();
+    bindings::update(|store| {
+        store.agents = declared;
+        Ok(())
+    })
+    .unwrap();
+    teams::update(|teams| teams.assign("lead", std::slice::from_ref(&key))).unwrap();
+    let answer = link
+        .call("delete_agent", json!({"agent": key, "for_manager": true}))
+        .unwrap();
+    assert_eq!(answer["rejected"], true, "{answer}");
+    assert!(
+        answer["reason"].as_str().unwrap().contains("declares it"),
+        "{answer}"
+    );
+}
+
 #[test]
 fn read_agent_file_requires_owner_even_over_coordinator_link() {
     vendetta_layers_testing::serve();
@@ -1905,6 +2288,49 @@ fn read_agent_file_requires_owner_even_over_coordinator_link() {
         .unwrap_err()
         .to_string();
     assert!(sandboxed.starts_with("sandbox_unsupported:"), "{sandboxed}");
+}
+
+/// A handle of a sandbox's agent reaches its sandbox for the owner alone; the
+/// sandbox here does not run, which is all the owner hears.
+#[test]
+fn a_sandbox_agents_image_and_page_are_the_owners_to_read() {
+    vendetta_layers_testing::serve();
+    let state = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("sandbox files");
+    instance.set_var("XDG_STATE_HOME", state.path());
+    instance.run(|| {
+        let folder = vendetta_protocol_rt::state_directory();
+        std::fs::create_dir_all(&folder).unwrap();
+        vendetta_people::people::sandboxes::projects::update(&folder, |projects| {
+            *projects = serde_json::from_value(json!({
+                "demo": {"repo": folder.join("demo"), "origin": "existing", "created_ms": 0}
+            }))?;
+            Ok(())
+        })
+        .unwrap();
+        vendetta_people::people::sandboxes::link::start(None, Box::new(|_| {}));
+        for (method, file) in [
+            ("read_agent_file_image", json!({"path": "/tmp/shot.png"})),
+            ("read_agent_page", json!({"page": "plan"})),
+        ] {
+            let read = |owner| {
+                let (_dir, mut control) = plugin_control(owner);
+                let mut args = file.clone();
+                args["id"] = json!(control.sandbox_handle(
+                    vendetta_people::people::sandboxes::route::Target {
+                        sandbox: "demo".into(),
+                        key: vendetta_protocol::process_key("inside", "claude", 7, "11"),
+                        history: false,
+                    }
+                ));
+                control.call(method, args).unwrap_err().to_string()
+            };
+            let refused = read(false);
+            assert!(refused.starts_with("owner_only: "), "{method}: {refused}");
+            let unreached = read(true);
+            assert!(unreached.starts_with("sandbox_un"), "{method}: {unreached}");
+        }
+    });
 }
 
 #[test]
@@ -2270,8 +2696,17 @@ impl vendetta_agents::terminals::terminal::Input for Asking {
 
 /// What typing a command waits out, in a test's time.
 fn typing_quickly() -> vendetta_instance::Entered {
+    typing_within("200", "300")
+}
+
+/// The same where all that is waited for comes: ceilings a busy machine does not reach.
+fn typing_unhurried() -> vendetta_instance::Entered {
+    typing_within("60000", "60000")
+}
+
+fn typing_within(taken: &str, entered: &str) -> vendetta_instance::Entered {
     let instance = vendetta_instance::Instance::new("typing");
-    for (timer, ms) in [("TAKEN", "200"), ("ENTERED", "300"), ("SWITCHING", "20")] {
+    for (timer, ms) in [("TAKEN", taken), ("ENTERED", entered), ("SWITCHING", "20")] {
         instance.set_var(&format!("VENDETTA_TEST_{timer}_MS"), ms);
     }
     instance.enter()
@@ -2378,11 +2813,11 @@ fn typing_that_fails_never_passes_for_nothing_typed() {
 /// command, nor one that took it.
 #[test]
 fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
-    let _entered = typing_quickly();
     let types = |looks| {
         let (said, did) = Asking::new(99, "").unread(looks).takes("/status", || true);
         (said, did.len())
     };
+    let hurried = typing_quickly();
     let unread = format!("{:?}", InputBlockReason::ScreenUnread);
     assert_eq!(types(1..99), (unread, 0));
     // Looked at before the paste, until it stands there, once more, then
@@ -2392,6 +2827,9 @@ fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
         assert!(said.starts_with("Not sent"), "{from}: {said}");
         assert_eq!(typed, 1, "{from}: no Enter");
     }
+    drop(hurried);
+    // The paste is seen at once; only what comes after Enter is waited out.
+    let hurried = typing_within("200", "60000");
     for from in 4..6 {
         let (said, typed) = types(from..999);
         assert!(
@@ -2400,10 +2838,48 @@ fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
         );
         assert_eq!(typed, 2, "{from}");
     }
+    drop(hurried);
     // One missed look is looked again.
+    let _unhurried = typing_unhurried();
     for missed in [1, 2, 4, 5] {
         assert_eq!(types(missed..missed + 1), ("sent".into(), 2), "{missed}");
     }
+}
+
+/// The routers delete the chats it names, and the Changes page closes their changes.
+#[test]
+fn deletions_list_leaves_out_a_conversation_that_ran_again() {
+    vendetta_layers_testing::serve();
+    let (_dir, mut control) = plugin_control(true);
+    let entry = serde_json::from_value(json!({"boot": "earlier", "server": "", "pane": "",
+        "tmux_session": "", "provider": "fixture", "pid": 42, "process_start": "99",
+        "session_id": "used", "state": "idle", "detail": "", "updated_ms": 1, "title": "",
+        "project": "", "tab": "", "cwd": "", "session_file": ""}))
+    .unwrap();
+    let folder = vendetta_agents::agents::lifecycle::directory();
+    let made = vendetta_agents::agents::lifecycle::prepare(&folder, &[(entry, vec![])]).unwrap();
+    let mut listed = |id: &str| {
+        let requests = control.call_local("deletions_list", json!({})).unwrap()["requests"].clone();
+        requests
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["id"] == id)
+    };
+    let id = &made[0].id;
+    assert!(listed(id));
+    let path = folder.join(format!("lifecycle/{id}.json"));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["ran_again"] = json!(true);
+    let changed = path.with_extension("tmp");
+    std::fs::write(&changed, request.to_string()).unwrap();
+    std::fs::set_permissions(
+        &changed,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+    std::fs::rename(changed, path).unwrap();
+    assert!(!listed(id));
 }
 
 #[test]
@@ -2581,4 +3057,104 @@ fn previous_agent_moves_a_client_so_it_scans_afresh() {
         vendetta_protocol_rt::process::opens() - before > 0,
         "previous_agent chose from a scan from before it, which may name a pane since closed"
     );
+}
+
+/// After Escape only the owner's own words go on from there: never an agent's,
+/// a schedule's, another person's, a script's, a plugin's, or what the worker
+/// sends itself; and the same here as on the worker or sandbox it is relayed to.
+#[test]
+fn only_the_owners_own_message_is_entered_after_escape() {
+    use super::conversation::prompts::owners_own;
+    use vendetta_agents::agents::owner::Owner;
+    use vendetta_agents::agents::prompts::{Origin, OriginKind};
+    let control = || plugin_control(false).1;
+    let owner = || control().peer(std::process::id()).owner(Owner::Always);
+    let link = |linked| owner().coordinator_link(true).linked_owner(linked);
+    let plugin = |relays: bool| {
+        let (_dir, control) = plugin_control(true);
+        control
+            .peer(std::process::id())
+            .relays_owner(move || relays)
+    };
+    let person = || {
+        let mut control = owner();
+        control.speak_for(Some(Origin::of(OriginKind::Person, Some("Ana".into()))));
+        control
+    };
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let script = || {
+        let gate = vendetta_agents::agents::owner::Gate::new(pid);
+        control().peer(pid).owner(Owner::Gate(gate.into()))
+    };
+    let of = |kind| Some(Origin::of(kind, Some("name".into())));
+    let own = Some(Origin::owner());
+    for (what, mut control, origin, is) in [
+        ("the owner's terminal", owner(), None, true),
+        ("their app", plugin(true), None, true),
+        (
+            "their app, from another worker",
+            link(true),
+            own.clone(),
+            true,
+        ),
+        ("a plugin", plugin(false), None, false),
+        ("a schedule", owner(), of(OriginKind::Schedule), false),
+        (
+            "an agent of another worker",
+            link(true),
+            of(OriginKind::Agent),
+            false,
+        ),
+        ("a link that does not say", link(true), None, false),
+        ("someone else's worker", link(false), own.clone(), false),
+        (
+            "a sandbox's host for an agent",
+            owner().sandbox_link(true),
+            of(OriginKind::Agent),
+            false,
+        ),
+        (
+            "a sandbox's host for the owner",
+            owner().sandbox_link(true),
+            own,
+            true,
+        ),
+        ("a person it is shared with", person(), None, false),
+        (
+            "a script without a terminal, an agent's detached one too",
+            script(),
+            None,
+            false,
+        ),
+        (
+            "the worker itself",
+            control().owner(Owner::Always),
+            None,
+            false,
+        ),
+    ] {
+        let got = owners_own(&mut control, "send_message", origin.as_ref());
+        assert_eq!(got.unwrap_or(false), is, "{what}");
+        let claim = origin.map(|origin| json!(origin));
+        let Ok(sent) = control.origin_for_sandbox(claim) else {
+            assert!(!is, "{what}");
+            continue;
+        };
+        assert_eq!(sent["kind"] == "owner", is, "{what}: {sent}");
+        let sent: Origin = serde_json::from_value(sent).unwrap();
+        for (route, mut there) in [
+            ("another worker", link(true)),
+            ("a sandbox", owner().sandbox_link(true)),
+        ] {
+            let got = owners_own(&mut there, "send_message", Some(&sent));
+            assert_eq!(got.unwrap(), is, "{what}, relayed to {route}");
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }

@@ -7,6 +7,8 @@ import * as kit from "./rust";
 import type * as Wire from "./wire";
 
 export interface SecretCardWords {
+  /** What `agent` is, before it: "Agent", or nothing for a computer's own card. */
+  lead: string;
   agent: string;
   verb: string;
   what: string;
@@ -33,6 +35,7 @@ export function secretWords(card: Wire.SecretCard): SecretCardWords {
   if (words !== undefined) return JSON.parse(words) as SecretCardWords;
   // A card the kit cannot read still draws, naming its agent under the same text rule.
   return {
+    lead: "Agent",
     agent: kit.secretQuoted(card.requester?.name ?? ""),
     verb: "",
     what: "a secret",
@@ -57,5 +60,5 @@ export function secretWords(card: Wire.SecretCard): SecretCardWords {
 /** Text set in its own direction, without format characters. */
 export const isolated = (text: string) => kit.secretIsolated(text);
 
-/** How long an open card waits for the owner. */
-export const timeLeft = (expiresMs: number, now = Date.now()) => kit.secretTimeLeft(expiresMs, now);
+/** How long an open card waits for the owner; nothing for one that waits until it is decided. */
+export const timeLeft = (expiresMs: number | undefined, now = Date.now()) => kit.secretTimeLeft(expiresMs, now);

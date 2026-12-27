@@ -16,6 +16,7 @@ import time
 
 import plain_terminal_control
 import owned_worker
+from fixtures import chooser_rows  # noqa: E402
 from fixtures import pane_input  # noqa: E402
 from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
@@ -148,11 +149,11 @@ with tempfile.TemporaryDirectory(prefix="vt-mf-") as temporary:
         def screen():
             return tmux("capture-pane", "-p", "-t", chooser).replace("\u00a0", " ")
         def selected(name):
-            return any(line.startswith("│›") and name in line for line in screen().splitlines())
+            return name in chooser_rows.selected(screen())
         def master_selected():
             # The Master agent's own tab row, not the project header or its selected shell.
-            return any(line.startswith("│›") and "Codex" in line and " 1: " in line
-                       for line in screen().splitlines())
+            row = chooser_rows.selected(screen())
+            return "Codex" in row and " 1: " in row
         wait_for(lambda: "VENDETTA" in screen() and selected("alpha"), "startup selection did not remain on alpha")
         for prefix in [b"", b"g", b"/does-not-exist", b"f", b"x"]:
             send(first_fd, prefix)

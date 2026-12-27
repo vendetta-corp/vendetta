@@ -5,10 +5,16 @@ pub mod dispatch;
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use vendetta_harness::Capabilities;
 use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, LEASE_STALE};
 use vendetta_scheduler::{Change, Claimed, Committed, Record, Schedule};
+
+/// How long the worker may take to run a schedule on another.
+const ASK_TIME: Duration = Duration::from_secs(190);
 
 /// The scheduler's view of this Vendetta's agents and harnesses.
 pub struct Worker;
@@ -90,6 +96,17 @@ impl vendetta_scheduler::Agents for Worker {
 
     fn coordinated(&self) -> Option<String> {
         vendetta_base::enrollment::enrolled_id()
+    }
+
+    fn ask_worker(&self, method: &str, params: Value) -> Result<Option<Value>> {
+        if self.coordinated().is_none() {
+            return Ok(None);
+        }
+        let socket = vendetta_protocol_rt::socket_path()?;
+        let Ok(client) = vendetta_protocol_rt::Client::connect(&socket, "schedule") else {
+            return Ok(None);
+        };
+        client.call_timeout(method, params, ASK_TIME).map(Some)
     }
 
     /// The agent running this command, as the worker finds it among the

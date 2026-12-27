@@ -1,6 +1,6 @@
 # Chat router
 
-Routing agents to one chat platform, its checkpoints, and the `Transport` trait. Telegram, Discord, and the app plugin each run it; these rules hold on every platform.
+Routing agents to one chat platform, its checkpoints, and the `Transport` trait. Telegram, Discord, and the app plugin each run it.
 
 ## Files
 
@@ -27,16 +27,19 @@ The owner's rules: change only when asked; add new ones here.
 
 ### Prompts and receipts
 
-- Text, voice, and photo prompts use normal submission while idle, ready, or running, never an automatic interrupt. Keep question, approval, identity, and ambiguity guards through final submission. One sent while an approval is open waits in memory behind it, as behind a question; `/stop` drops what waits.
+- Text, voice, and photo prompts use normal submission while idle, ready, or running, never an automatic interrupt. Keep question, approval, identity, and ambiguity guards through final submission. One sent while an approval is open, or refused for what passes by itself (`waiting::passing`), waits in memory, saying why; never a thread. `/stop` drops what waits.
+- A message with a `request` for an agent that `saves_messages` (`goes_saved`) goes to the worker whatever the agent does and waits there. A try without an answer is made again; after one, only the worker may say it was not taken. After a restart (`src/owed.rs`) its device sends what the worker never got.
+- Input that comes while the agents can't be listed is not taken (`src/unlisted.rs`): the offset stays before it, so it goes once, in order, by whichever router comes next. Never refuse for a passing fault, or send the owner to a terminal for one.
 - An unconfirmed prompt or answer is never resent: its message says it may not have arrived; the next goes to the live agent. A dropped receipt is told, never resent; only the owner's Resend sends again.
-- A refusal for an open question shows its card; state changes sync at once. A refusal before sending is settled and never stops the router.
+- A refusal for an open question shows its card; state changes sync at once. Any other refusal before sending is settled and never stops the router.
 - `/usage` (`/cost`, `/stats`, `/context`) is answered from `agent_info`, never sent to the agent. A send's `output` shows as the reply; a `terminal_only` refusal shows the bridge's line.
 - Never replay uncertain mutations. Approve a provider dialog only on the owner's press of its exact app buttons, forgotten before the answer goes out. A command lost with its link is asked once more under its `request_id`; the worker runs it once.
-- Test with owned agents and synthetic Bot API credentials; never send test input to user agents.
+- Test with synthetic Bot API credentials.
 
 ### Deletion and stop
 
-- Deletion is authorized only by: an owner-confirmed /delete in its bound topic; a local Vendetta confirmation listing affected conversations and topics; `delete_agent` (an app's confirmed Delete, or a manager's of its own member, never a kept agent or one working, asking, or awaiting approval: one SIGTERM once idle, confirmed exit, then the same path); enabled `[auto_delete]` for exited conversations' history, chats, topics, and channels (never ends a process, touches a file, or authorizes anything else); removing a sandbox project, whose plan lists its conversations, once the sandbox is gone.
+- Deletion is authorized only by: an owner-confirmed /delete in its bound topic; a local Vendetta confirmation listing affected conversations and topics; `delete_agent` (an app's confirmed Delete, or a manager's of its own member, never a kept agent or one working, asking, or awaiting approval: one SIGTERM once idle, confirmed exit, then the same path); enabled `[auto_delete]` for exited conversations' history, chats, topics, and channels (never ends a process, touches a file, or authorizes anything else); removing a sandbox project, whose plan lists its conversations, once the sandbox is gone; another worker's word that it deleted the conversation, or the coordinator's that the owner removed that worker (`list_history`'s `deleted`).
+- Without asking, the router also deletes a chat of a conversation proven never saved, once its process shows another that has a chat, and the stale one of two chats of one conversation: the listed one stays, else the one written to last. A chat with a reply or waiting input is never dropped as unsaved.
 - Telegram /delete's Yes/No binds to the exact owner, destination, conversation, and process; resolved controls are disabled; a stale one never touches a replacement agent. Pin the process with pidfd and revalidate before its one SIGTERM. Keep unrelated processes, shells, and conversation files (direct-exec panes may end).
 - An agent signaled by /stop or /delete that is slow to exit (`src/late_exit.rs`): messages sent to its chat wait, and only the proven exit of that exact process ends the pause, finishes the deletion, or sends what waited, to that conversation alone. A conversation running again is never deleted.
 - What waits for an agent whose process ends (`src/waiting.rs`): `process_gone`'s `ended` says how. A Stop from any chat, app or the chooser drops it, a voice note still transcribed included, and says so; a restart carries it to the new process, or, when that did not resume the conversation (`unresumed`), restores it; any other exit is said, and sends nothing on by itself. What is sent after a Stop restores the conversation once the process has exited; a process that outlives a Stop by 15 minutes runs on, gets what waited, and a new /stop signals it again.
@@ -59,6 +62,7 @@ The owner's rules: change only when asked; add new ones here.
 - Across OMP transcript rewrites, resume only after an unchanged, unambiguous consumed record within the bounded scan, never a header alone or a partially delivered final.
 - Progress edits the exact running-message receipt with commentary and reasoning (`[messaging.progress]`, both on by default): newest 4,000 UTF-16 units, throttled, a held edit published before the final reply. The app always gets readable reasoning (marked thinking) and continues a turn past 8,000 units in a new message, never dropping a shown response.
 - Eligible reasoning: OMP/Claude thinking text, readable Codex summaries. Never export encrypted/redacted reasoning, signatures, or tool output. Tool calls only with opt-in `tool_calls` (the app always gets them), one shortened `⏺ Tool(summary)` line each; no tool start/finish/failure notices.
+- At a stop, a request that sends nothing is left (`vendetta_http::cut`), and a send not begun answers `Refused` with a `retry_after`; notices, question menus and approval cards still count as uncertain.
 - Telegram/Discord render reasoning in headingless quote blocks, commentary outside. Final answers stay separate. Progress text stays in memory; failed progress retries with backoff, blocking nothing.
 
 ### Questions, bridges, and interrupts

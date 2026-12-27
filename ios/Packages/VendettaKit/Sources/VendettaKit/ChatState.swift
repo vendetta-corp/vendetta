@@ -180,6 +180,21 @@ public struct SearchHit: Equatable, Sendable, Identifiable {
     }
 }
 
+/// How far a chat was read, as `read` says it: its newest live message, and the newest row of one of the message log.
+public struct ReadMark: Equatable, Sendable {
+    public var upto: UInt64?
+    public var n: UInt64?
+    public var logChat: String?
+
+    public var fields: [String: JSON] {
+        var fields: [String: JSON] = [:]
+        if let upto { fields["upto"] = .string(String(upto)) }
+        if let n { fields["n"] = .number(Double(n)) }
+        if let logChat { fields["log_chat"] = .string(logChat) }
+        return fields
+    }
+}
+
 /// The app's synchronized view of the server, merged into local history: a
 /// copy of what the app's one Rust chat engine (`ChatEngine`) holds. Every
 /// change goes through the engine, which says what it changed; only those
@@ -243,28 +258,9 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
-    /// Content keys of the messages held, each as `CONVERSATION/KEY` with its
-    /// chat's `fleet_key`, else its id (empty for the root chat), newest first:
-    /// a snapshot leaves out transcript history the app already has in that
-    /// conversation, never the same text in another chat.
-    public func knownKeys(limit: Int = 8000) -> [String] {
-        // Only each keyed message's time and keys are sorted, not whole messages.
-        var held: [(ts: Int64, same: [String])] = []
-        for list in messages.values {
-            for message in list {
-                guard let same = message.same, !same.isEmpty else { continue }
-                let conversation = message.topic.map { topics[$0]?.fleetKey ?? $0 } ?? ""
-                held.append((message.ts, same.map { "\(conversation)/\($0)" }))
-            }
-        }
-        held.sort { $0.ts > $1.ts }
-        var keys: [String] = []
-        for entry in held {
-            keys += entry.same
-            if keys.count >= limit { break }
-        }
-        return Array(keys.prefix(limit))
-    }
+    /// What is held, as a hello's `known` says it: the server sends only the transcript
+    /// history missing here.
+    public func knownKeys() -> [String] { engine.engine.knownKeys() }
 
     /// Decodes each element on its own, so one the app cannot read leaves the rest.
     static func each<T: Decodable>(_ json: JSON, _ type: T.Type) -> [T] {
@@ -328,6 +324,31 @@ public struct ChatState: Codable, Equatable, Sendable {
         return (failed.clients, take(failed.report))
     }
 
+    /// Notes the server a send is written to, the only one that knows its ID:
+    /// the worker serving directly, or the paired one.
+    @discardableResult
+    public mutating func wentTo(clientId: String, server: String?) -> Changes {
+        take(own().wentTo(clientId: clientId, server: server))
+    }
+
+    /// Fails a send that did not leave this device; one that went before,
+    /// unanswered, stays not confirmed.
+    @discardableResult
+    public mutating func failLocal(clientId: String, why: String) -> Changes {
+        take(own().failLocal(clientId: clientId, why: why))
+    }
+
+    /// Whether Send again may run it twice: `server` serves now, not the one
+    /// it went to, which never confirmed it.
+    public func mayRunTwice(clientId: String, server: String?) -> Bool {
+        engine.engine.mayRunTwice(clientId: clientId, server: server)
+    }
+
+    /// Whether another server than `server` was sent it, and may have it.
+    public func wentElsewhere(clientId: String, server: String?) -> Bool {
+        engine.engine.wentElsewhere(clientId: clientId, server: server)
+    }
+
     /// A local placeholder for a message being sent; `page` is the title of
     /// the page it is sent from.
     @discardableResult
@@ -384,16 +405,13 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// The chat's older messages are on their way.
     public func loadingOlder(_ topic: String?) -> Bool { engine.engine.loadingOlder(topic: topic) }
 
+    /// Marks a chat read, and says how far, if that is further than before. `all`: one of the message log also past
+    /// what is drawn of it here.
     @discardableResult
-    public mutating func markRead(_ topic: String?, upto: UInt64) -> Changes {
-        take(own().markRead(topic: topic, upto: upto))
-    }
-
-    /// Mark everything read and return the server marker to send, if it advanced.
-    public mutating func markAllRead(_ topic: String?) -> UInt64? {
-        let marked = own().markAllRead(topic: topic)
-        take(marked.report)
-        return marked.upto
+    public mutating func markAllRead(_ topic: String?, all: Bool = false) -> (mark: ReadMark?, changes: Changes) {
+        let marked = own().markAllRead(topic: topic, all: all)
+        let mark = ReadMark(upto: marked.upto, n: marked.n, logChat: marked.logChat)
+        return (mark.upto == nil && mark.n == nil ? nil : mark, take(marked.report))
     }
 
     // MARK: Messages
@@ -424,6 +442,12 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     /// The marker that would mark everything read, if it is past the current one.
     public func unreadUpto(_ topic: String?) -> UInt64? { engine.engine.unreadUpto(topic: topic) }
+
+    /// Whether Mark as read would mark the chat.
+    public func isMarkable(_ topic: String?) -> Bool {
+        if let topic, topics[topic]?.log != nil { return !markable(among: [topic]).isEmpty }
+        return unreadUpto(topic) != nil
+    }
 
     /// The agent's live messages past the read marker, as the engine counts them.
     public func unread(_ topic: String?) -> Int { Int(engine.engine.unread(topic: topic)) }

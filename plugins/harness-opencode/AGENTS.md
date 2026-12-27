@@ -1,13 +1,13 @@
 # OpenCode harness
 
-Rules for `plugins/harness-opencode`. `integrations/opencode.ts` is the plugin; it imports
+`integrations/opencode.ts` is the plugin; it imports
 `./.vendetta/interactive.ts`, which `install` writes beside it (shared with omp,
 `plugins/harness-omp/AGENTS.md`). `src/titles.rs` reads titles, read-only, from
 `opencode.db` only, never an agent's `OPENCODE_DB` or `opencode-CHANNEL.db`.
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - Questions need OpenCode's v2 SDK APIs; under `opencode attach` the plugin runs in the
   server, so that pane is process-only. Only the owner makes approval decisions.
@@ -23,5 +23,4 @@ The owner's rules: change them only when asked; add new ones here.
 ## Validation
 
 `bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/opencode.test.ts`;
-`cargo test -p vendetta-harness-opencode`. Integration tests (`tests/opencode_unblock.py`)
-run at Deploy, not in the gate: run them by hand when you change this.
+`cargo test -p vendetta-harness-opencode`.

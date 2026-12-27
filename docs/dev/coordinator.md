@@ -1,6 +1,6 @@
 # Coordinator
 
-Rules for the coordinator and a worker's side of it. Wire types:
+Wire types:
 `crates/protocol/src/rpc/coordinator.rs`; what a worker answers:
 `src/control/methods/coordinator.rs`; the contract: docs/protocol.md, "Coordinator". Read with
 `worker.md`, `agents.md`, `projects.md`, and, for sandboxes and people, `people.md`. The rest:
@@ -12,13 +12,16 @@ Rules for the coordinator and a worker's side of it. Wire types:
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked.
+The owner's rules: change only when asked.
 
 - A worker with no `[coordinator]` table has no link, lease, or merged view.
   `coordinator_status` reads `off`; a coordinator's methods are refused `not_coordinator:`.
 - `vendetta coordinator run` is a mode of the one binary, self-hostable, with its own config
-  and state. A coordinator holds metadata and routes; prompts, answers, and messages are
-  never stored there. Routing never depends on reading a payload (a later E2E round will seal them).
+  and state. A coordinator holds metadata and routes. Routing never depends on reading a payload.
+- Of prompts, answers, and messages it stores the workers' message logs and session files alone
+  (`message_logs.rs`), each written by its worker; the owner's app alone reads the logs (`log_sums` counts
+  and hashes ids for their worker), no call the files. Below 4 GB free it takes no session files, below
+  2 GB only deletions. A chat deleted while its worker is off waits (`deletion.md`).
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key; the coordinator keeps public keys and token digests only. The same identity
   key may redeem its code again for 60 s until it first links, so a lost answer costs no new code.
@@ -41,20 +44,31 @@ These rules are the owner's: change them only when asked.
   no fleet route and no people: a worker answers with its own entries and sandboxes only and
   never passes on what the coordinator gave it. Fleet events reach only subscribers
   (`Hub::deliver_event`), never the tap that sends its own up.
+- A worker's live agents reach the coordinator only as `base::link::agents` lines, and others only
+  from its copies (`coordinator/agents.rs`): nothing asks a worker for them. An event that the list
+  may have changed stays on its worker; only a changed copy sends `agents` on.
+- Where a method runs when what it names is another worker's or a sandbox's is one table,
+  `vendetta_protocol::reach`, which the fleet and sandbox routes read. A new method is placed there: `Here` only for what is this machine's or its caller's own,
+  with the reason a refusal gives. What a contained worker may ask is in `coordinator::policy`
+  (`hosts.md`).
 - A call is routed by its method and the keys and handles it names (`route.rs`
-  `unwrap_keys`, `KEY_ARGS`); listing keys are wrapped by `WRAPPING`.
-- Each worker checks its caller first as for its sandboxes' agents (`OWNER_ONLY`,
-  `origin_for_sandbox` for prompts), since the other runs the call as its owner.
-  `resume_agent` is also allowed from the worker itself (its reconciler resumes declared agents
-  placed elsewhere). An origin relayed over the coordinator's or a sandbox's link is kept
-  (`relays_decided_origins`).
-- Coordinator owner methods take rule 1 of the owner check only; a coordinator has no viewports.
+  `unwrap_keys`, `KEY_ARGS`); listing keys are wrapped by `WRAPPING`. One about another worker's
+  agent is never answered as this worker's: it goes there, or is refused with why
+  (`worker_unreachable`, `worker_unsupported`).
+- A call on another worker is one `fleet_call` (`worker/one_call.rs`): the coordinator reads which
+  worker it is for once (`Router::named`), never per method. What it may ask by a worker's name is
+  `WORKER_CALLS` and `reach`; who speaks goes in `origin`, never decided again on the way.
+- A call that changes something carries a request id, scoped to the asking worker, and is asked
+  again when it is cut off. A read is named in `scan::changes_nothing`, so it takes none.
+  `secret_decide` is sent once: a second decision is the owner's.
+- A change to what workers ask each other raises `LINK_PROTOCOL` and `CALLS_PROTOCOL` together, but for
+  a field older versions refuse (`deny_unknown_fields`).
+- Each worker checks its caller first as for its sandboxes' agents (the table's `Asker`,
+  `origin_for_sandbox` for prompts), since the other runs the call as its owner. One an
+  agent makes in the owner's place (`agents_may`) goes with `for_agent`: nobody is the owner there.
+  An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).
+- Coordinator owner methods take rule 1 of the owner check only (no viewports here), and of plugins only one that `approves_secrets`.
 - Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.
-
-## Stopping
-
-SIGTERM, SIGINT, and SIGHUP stop the coordinator at once (`serve.rs` `stop_on_signals`): its
-loop waits in short steps, so a restart never finds the old one still up.
 
 ## The link's loop
 
@@ -66,7 +80,7 @@ and every call in flight turns uncertain. So:
 
 - Short socket read and write timeouts once the link runs (`serve::prepare`, `worker::coordinator::prepare`).
 - An unread write stays in the socket buffer while the loop reads on; nothing more is queued until it drains.
-- It wakes on the socket and a wake fd every queued line writes, so a line goes out at once.
+- A wake fd every queued line writes wakes it, so a line goes out at once.
 - The coordinator holds no thread per connection: clients (`clients.rs`), links, and the channels
   workers open (`base::link::Calls`) wait in pollers (`base::park`), a link on its socket and its
   wake fd, no poller nested in another. Three pools (`serve::Pools`): links, which also read the
@@ -76,7 +90,6 @@ and every call in flight turns uncertain. So:
 - Links due on the clock are served together on one thread; a turn that runs past `ROUND_TURN`
   brings another thread for the rest.
 - Writes to a channel's local stream time out after `LOCAL_WRITE`, ending that channel, never the link.
-- Queued output is bounded by `QUEUED` lines and `QUEUED_BYTES`; past either, the link closes.
 
 ## Leases on a worker
 

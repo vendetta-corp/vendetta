@@ -8,6 +8,7 @@ pub(super) struct Collected {
     pub masters: Vec<bool>,
     pub hostless_projects: Vec<String>,
     pub archives: HashMap<String, Vec<(u32, usize)>>,
+    pub ended: HashMap<String, Vec<super::ended::Ended>>,
     pub crons: HashMap<String, Vec<usize>>,
     pub hostless: HashMap<String, Vec<usize>>,
     pub sessions: Vec<(String, Vec<usize>, String)>,
@@ -201,6 +202,14 @@ impl App {
         for session in archives.keys() {
             sessions.entry(session.clone()).or_default();
         }
+        let mut ended: HashMap<String, Vec<super::ended::Ended>> = HashMap::new();
+        let mut ended_projects: HashMap<String, String> = HashMap::new();
+        for (project, chat) in self.ended_to_list(&passes) {
+            let session = group_key(&project);
+            sessions.entry(session.clone()).or_default();
+            ended_projects.insert(session.clone(), project);
+            ended.entry(session).or_default().push(chat);
+        }
         if let Some(project) = &self.origin_project
             && (words.is_empty() || matches!(scope, Some(SearchScope::Agents(_))))
             && pane_projects.iter().any(|name| name == project)
@@ -244,13 +253,17 @@ impl App {
             crons.entry(session).or_default().push(index);
         }
         // A project file that needs the owner, or declares agents not running
-        // yet, shows its project.
+        // yet, shows its project, which a search finds by those agents too.
         let mut file_projects: HashMap<String, String> = HashMap::new();
         for file in &self.teams.files {
             let searchable = format!("{} {}", file.project, file.folder).folded();
             if (file.icon().is_none() && self.placeholders(file).next().is_none())
                 || (self.attention_only && file.icon().is_none())
-                || !passes(&file.project, &searchable)
+                || !(passes(&file.project, &searchable)
+                    || self.placeholders(file).any(|agent| {
+                        self.placeholder_listed(agent)
+                            && passes(&file.project, &Self::placeholder_text(agent))
+                    }))
             {
                 continue;
             }
@@ -334,6 +347,7 @@ impl App {
                 })
                 .or_else(|| file_projects.get(session).map(String::as_str))
                 .or_else(|| sandbox_projects.get(session).map(String::as_str))
+                .or_else(|| ended_projects.get(session).map(String::as_str))
                 .unwrap_or_default()
         };
         let mut sessions: Vec<_> = sessions.into_iter().collect();
@@ -410,6 +424,7 @@ impl App {
                 masters,
                 hostless_projects,
                 archives,
+                ended,
                 crons,
                 hostless,
                 sessions,

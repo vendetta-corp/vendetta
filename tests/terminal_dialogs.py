@@ -161,7 +161,7 @@ def report():
     global sequence
     with lock:
         sequence += 1
-        body = dict(seq=sequence, cwd=os.getcwd(), state="idle", can_submit=True, turn=f"turn-{turn}")
+        body = dict(seq=sequence, cwd=os.getcwd(), state="idle", can_submit=True, keeps_ids=True, turn=f"turn-{turn}")
         if asking:
             body.update(unseen={**NAMED, "id": f"{asks:032x}"}, switch={"id": "d" * 32, "running": True})
         post("/state", **body)
@@ -182,9 +182,10 @@ def serve():
             log(prompt=command["text"])
             if command["text"].startswith("/model"):
                 ask(True)
-            # Behind a switch that still runs, the Mod holds what comes next.
-            held = {"delivery": "waiting"} if command["text"].startswith("/effort") else {}
-            post("/settle", id=command["id"], status="accepted", **held)
+            # Behind a switch that still runs, the Mod holds what comes next; a prompt an idle Claude reads.
+            fate = {} if command["text"].startswith("/model") else {
+                "delivery": "waiting" if command["text"].startswith("/effort") else "read"}
+            post("/settle", id=command["id"], status="accepted", **fate)
         time.sleep(.1)
 
 tty.setraw(0)
@@ -493,16 +494,17 @@ def check_unseen(terminal, env, log):
     def dialog():
         return control.call('read_agent_dialog', {'id': agent()['id']})
 
-    def refused(reason):
+    def waits(reason):
         before = logged()
         receipt = control.call('send_message', {'id': agent()['id'], 'text': 'WHILE IT ASKS'})
-        assert receipt.get('rejected') is True and receipt.get('reason') == reason, (receipt, terminal.text())
+        assert receipt.get('delivery') == 'waiting' and receipt.get('reason') == reason, (receipt, terminal.text())
+        assert control.call('cancel_prompt', {'prompt': receipt['prompt']}).get('cancelled') is True, receipt
         assert logged() == before, logged()
 
     def unknown():
         read = dialog()
         assert read['dialog'] is None and read['unread'] is True, read
-        refused('screen_unread')
+        waits('screen_unread')
 
     def pick(label, digit):
         shown = wait(lambda: dialog()['dialog'], lambda: f'No dialog read:\n{terminal.text()}', every=.05)
@@ -517,7 +519,7 @@ def check_unseen(terminal, env, log):
     reads('idle')
     terminal.type('s')
     reads('input')
-    refused('terminal_prompt')
+    waits('terminal_prompt')
     terminal.readable(False)
     try:
         unknown()
@@ -528,7 +530,7 @@ def check_unseen(terminal, env, log):
         assert agent()['state'] == 'input', agent()
         unknown()
         terminal.readable(True)
-        refused('terminal_prompt')
+        waits('terminal_prompt')
         terminal.readable(False)
         unknown()
     finally:

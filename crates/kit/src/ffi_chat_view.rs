@@ -27,6 +27,8 @@ pub struct KitMenuChat {
     pub shared: Option<bool>,
     pub stopping: bool,
     pub update: bool,
+    pub delete_waits: bool,
+    pub delete_sent: bool,
 }
 
 /// [`chat_menu::Context`].
@@ -38,6 +40,7 @@ pub struct KitMenuContext {
     pub voice_mode: bool,
     pub unread: bool,
     pub unreachable: bool,
+    pub host_away: bool,
     pub pinned: bool,
     pub under: Option<String>,
     pub pending: Vec<String>,
@@ -53,6 +56,47 @@ pub enum KitMenuKind {
     Bar,
     /// A row's swipe actions, leading then trailing ([`chat_menu::swipes`]).
     Swipes,
+}
+
+/// [`crate::deletion::Note`]; `state` is `waits`, `sent` or `refused`.
+#[derive(Clone, uniffi::Record)]
+pub struct KitDeletionNote {
+    pub state: String,
+    pub text: String,
+    pub button: Option<String>,
+    pub instead: bool,
+}
+
+impl From<crate::deletion::Note> for KitDeletionNote {
+    fn from(note: crate::deletion::Note) -> Self {
+        let state = serde_json::to_value(note.state).ok();
+        KitDeletionNote {
+            state: (state.as_ref().and_then(|state| state.as_str()))
+                .unwrap_or_default()
+                .into(),
+            text: note.text,
+            button: note.button,
+            instead: note.instead,
+        }
+    }
+}
+
+impl From<KitDeletionNote> for Option<crate::deletion::Note> {
+    fn from(note: KitDeletionNote) -> Self {
+        Some(crate::deletion::Note {
+            state: serde_json::from_value(note.state.into()).ok()?,
+            text: note.text,
+            button: note.button,
+            instead: note.instead,
+        })
+    }
+}
+
+/// The note of `deletion`, a `wire::TopicDeletion` as JSON, for a chat read from its wire JSON.
+#[uniffi::export]
+pub fn deletion_note(deletion: &str, kept: bool) -> Option<KitDeletionNote> {
+    let deletion = serde_json::from_str(deletion).ok()?;
+    Some(crate::deletion::note(&deletion, kept).into())
 }
 
 /// [`chat_menu::Item`].
@@ -94,6 +138,8 @@ pub fn chat_menu(
         shared: chat.shared,
         stopping: chat.stopping,
         update: chat.update,
+        delete_waits: chat.delete_waits,
+        delete_sent: chat.delete_sent,
     };
     let context = chat_menu::Context {
         window: context.window,
@@ -102,6 +148,7 @@ pub fn chat_menu(
         voice_mode: context.voice_mode,
         unread: context.unread,
         unreachable: context.unreachable,
+        host_away: context.host_away,
         pinned: context.pinned,
         under: context.under,
         pending: context.pending,
@@ -349,7 +396,7 @@ impl ChatEngine {
 
     /// The message a reply's anchor names in a chat (`references::reply`).
     pub fn reference_reply(&self, topic: Option<String>, anchor: String) -> Option<String> {
-        self.with(|chat| crate::references::reply(&chat.state, topic.as_deref(), &anchor))
+        self.with(|chat| chat.reference_reply(topic.as_deref(), &anchor))
     }
 
     /// A shown message's one-line preview, as a quote or a notification shows it.

@@ -45,7 +45,7 @@ enum MockToolDetails {
         case "kc1":
             reply["detail"] = [
                 "key": "kc1", "name": "Bash", "status": "ok",
-                "input": "cargo test -p scheduler -- --test-threads 1",
+                "input": [["label": "command", "text": "cargo test -p scheduler -- --test-threads 1", "style": "code"]],
                 "output": "running 12 tests\ntest lease::rearm ... ok\ntest retry::overlap ... ok\ntest retry::slow_attempt ... ok\n\ntest result: ok. 12 passed; 0 failed",
                 "output_truncated": true,
             ]
@@ -53,14 +53,18 @@ enum MockToolDetails {
             let running = requests.filter { $0 == "kr1" }.count == 1
             var detail: [String: JSON] = [
                 "key": "kr1", "name": "Read", "status": running ? "running" : "ok",
-                "input": "{\n  \"file_path\": \"src/scheduler/retry.rs\"\n}",
+                "input": [["label": "file_path", "text": "src/scheduler/retry.rs", "style": "code", "short": true]],
             ]
             if !running { detail["output"] = "fn retry(lease: &Lease) -> Result<()> {\n    lease.rearm();\n    attempt().await\n}" }
             reply["detail"] = .object(detail)
         case "kg1":
             reply["detail"] = [
                 "key": "kg1", "name": "Grep", "status": "failed",
-                "input": "{\n  \"pattern\": \"rearm\",\n  \"path\": \"src/scheduler\",\n  \"glob\": \"*.rs\"\n}",
+                "input": [
+                    ["label": "glob", "text": "*.rs", "style": "code", "short": true],
+                    ["label": "path", "text": "src/scheduler", "style": "code", "short": true],
+                    ["label": "pattern", "text": "rearm", "style": "code", "short": true],
+                ],
                 "input_truncated": true,
                 "output": "grep: src/scheduler: Permission denied",
             ]

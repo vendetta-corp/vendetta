@@ -31,10 +31,11 @@ struct ChatBarMenuItems: View {
             (model.interrupting.contains(topic) ? [.interrupt] : []) + (model.muting.contains(topic) ? [.mute] : [])
                 + (model.teamUpdating.contains(topic) ? [.teamUpdatesOn] : [])
                 + (model.keeping.contains(topic) ? [.keep] : []) + (model.restarting.contains(topic) ? [.restart] : [])
+                + (model.takingBack.contains(topic) ? [.takeBack] : [])
         } ?? []
         let sections = ChatAction.items(
             .bar, for: chat, voiceMode: model.voiceModeOn, unread: topic.map { model.hasUnread(chats: [$0]) } ?? false,
-            unreachable: model.outOfReach(info) != nil, pinned: topic.map { model.pins.pinned(agent: $0) } ?? false,
+            unreachable: model.outOfReach(info) != nil, hostAway: model.unreachableWorker(info) != nil, pinned: topic.map { model.pins.pinned(agent: $0) } ?? false,
             pending: pending)
         Picker("View", selection: $mode) {
             ForEach(ChatViewMode.allCases) { mode in
@@ -140,8 +141,9 @@ struct ChatBarMenuItems: View {
         case .ephemeral, .notEphemeral: Task { await model.setEphemeral(topic: topic, action == .ephemeral) }
         case .start:
             if let declared = model.feed(topic).topic?.declared {
-                Task { await model.startDeclared(folder: declared.folder, id: declared.id) }
+                Task { await model.startDeclared(declared) }
             }
+        case .takeBack: Task { await model.takeBackDeletion(topic: topic) }
         case .restart: requestRestart(topic, asking: $restartAsking, model: model)
         default: break
         }

@@ -19,6 +19,7 @@ impl Router {
         self.transport.unrecorded().new_tick();
         self.transport.unrecorded().set_quiet(false);
         self.transport.unrecorded().set_routine(false);
+        self.settle_earlier_deliveries()?;
         self.apply_events();
         crate::trace::phase("events");
         self.deliver_alerts();
@@ -60,9 +61,6 @@ impl Router {
         let discovery = self.discover_observed();
         crate::trace::phase("discovery");
         if let Ok(agents) = &discovery {
-            if let Err(error) = self.follow_relay(agents) {
-                blocked.push(say("relay", &error));
-            }
             self.settle_interrupts(agents)?;
         }
         if let Err(error) = &discovery {
@@ -77,9 +75,12 @@ impl Router {
             }
             crate::trace::phase("reconcile");
             self.sync_chats(agents);
+            if let Err(error) = self.drop_deleted() {
+                blocked.push(say("chats deleted elsewhere", &error));
+            }
+            self.transport.unrecorded().agents_listed(agents);
             crate::trace::phase("sync_chats");
-            self.retry_history(agents);
-            self.show_exited_history(agents);
+            self.read_histories(agents);
             crate::trace::phase("history");
         }
         // An uncertain operation holds back only its own chat, never the others.
@@ -95,6 +96,7 @@ impl Router {
             self.state.update = None;
             self.save()?;
         }
+        self.settle_owed()?;
         self.recover_spoken()?;
         self.recover_held_inputs()?;
         if let Ok(agents) = &discovery
@@ -131,7 +133,8 @@ impl Router {
         updates.sort_by_key(|update| update.sequence);
         // A bounded batch must not let a still-queued owner prompt lose to expiry.
         let input_backlog = updates.len() >= UPDATES_PER_TICK;
-        for update in updates.into_iter().take(UPDATES_PER_TICK) {
+        let mut taken_back = self.taken_back(&updates);
+        for (place, update) in updates.iter().enumerate().take(UPDATES_PER_TICK) {
             self.refused = None;
             self.active()?;
             if update.sequence < 0
@@ -146,6 +149,7 @@ impl Router {
                 .sequence
                 .checked_add(1)
                 .context("Messaging update sequence exhausted")?;
+            let before = self.before(update);
             if let Some(cursor) = &update.history {
                 ensure!(
                     cursor.destination == update.destination,
@@ -158,47 +162,68 @@ impl Router {
                 }
             }
             self.state.offset = Some(next);
-            let owned_update = update.authorized
-                && self.valid_incoming_destination(&update.destination)
-                && (update.photo.is_some()
-                    || update.media_group_id.is_some()
-                    || update.document.is_some()
-                    || update.voice.is_some()
-                    || update.callback.is_some()
-                    || update.marks.is_some()
-                    || update
-                        .text
-                        .as_ref()
-                        .is_some_and(|text| !text.trim().is_empty()));
+            let owned_update = self.owned(update);
             let display_only = update
                 .callback
                 .as_ref()
                 .is_some_and(|callback| callback.data.starts_with("d:"));
+            if let Some(said) = taken_back.remove(&update.sequence) {
+                if let Err(error) = self.take_back(update, said) {
+                    blocked.push(say("an update", &error));
+                }
+                continue;
+            }
             if owned_update && !display_only {
                 self.touch_idle_destination(&update.destination);
+                self.asked_by_owner(&update.destination);
                 self.state.update = Some(UpdateClaim {
                     sequence: update.sequence,
                     destination: update.destination.clone(),
                 });
             }
             if owned_update {
-                delivery_event(DeliveryEvent::Received, &update, None);
+                if !self.was_left(update) {
+                    delivery_event(DeliveryEvent::Received, update, None);
+                }
+                self.owe(update);
             }
             // Album identity/deferred receipts and the consumed offset must
             // enter the same checkpoint; a crash must not expose partial siblings.
-            if owned_update && self.collect_album(&update)? {
-                self.state.update = None;
-                self.save()?;
-                continue;
+            let collected = if owned_update {
+                self.collect_album(update)
+            } else {
+                Ok(false)
+            };
+            let handled = match collected {
+                Ok(true) => {
+                    self.taken(update);
+                    self.state.update = None;
+                    self.save()?;
+                    continue;
+                }
+                Ok(false) => {
+                    self.save()?;
+                    if !owned_update {
+                        continue;
+                    }
+                    self.handle(update)
+                }
+                Err(error) if unlisted::untaken(&error) => Err(error),
+                Err(error) => return Err(error),
+            };
+            // What came after it waits too: nothing overtakes it.
+            if let Err(error) = &handled
+                && unlisted::untaken(error)
+            {
+                self.leave(update, before, error, &updates[place + 1..])?;
+                blocked.push(say("an update", error));
+                break;
             }
-            self.save()?;
-            if !owned_update {
-                continue;
-            }
-            if let Err(error) = self.handle(&update) {
-                delivery_event(DeliveryEvent::HandlerFailed, &update, Some(&error));
+            self.taken(update);
+            if let Err(error) = handled {
+                delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
                 self.active()?;
-                if self.release_known(&update, &error)? {
+                if self.release_known(update, &error)? {
                     self.state.update = None;
                     self.save()?;
                     continue;
@@ -215,7 +240,7 @@ impl Router {
                     let _ = self.notice(&update.destination, "This update could not be completed and will not be replayed. If input, interrupt, shutdown, topic deletion, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.");
                 }
             } else {
-                delivery_event(DeliveryEvent::Handled, &update, None);
+                delivery_event(DeliveryEvent::Handled, update, None);
             }
             self.active()?;
             self.state.update = None;
@@ -224,6 +249,7 @@ impl Router {
         self.refused = None;
         self.finish_albums()?;
         self.refused = None;
+        self.retry_stops()?;
         self.retry_held_prompts()?;
         self.refused = None;
         // Delivery failures are conversation-local. Only incomplete global input
@@ -349,7 +375,8 @@ impl Router {
         // snapshot and durable authority write. A topic cannot appear in that
         // gap, nor can an exiting agent's topic be archived as an ordinary
         // exit. Routers share the lock; the deletion takes it alone.
-        let _creation_lock = if self.bindings_due(agents) {
+        let missed = self.find_missed();
+        let _creation_lock = if self.bindings_due(agents) || self.opens_missed() {
             let directory = self
                 .store
                 .path
@@ -368,11 +395,16 @@ impl Router {
             self.last_master = Some(master.conversation_key.clone());
         }
         let master = master.map(|agent| agent.id);
+        self.note_left(agents);
         self.unknown_since
             .retain(|key, _| agents.iter().any(|agent| &agent.process_key == key));
         self.answered_approvals
             .retain(|key| agents.iter().any(|agent| &agent.process_key == key));
         let mut failed = false;
+        if let Err(error) = self.settle_unnamed(agents) {
+            eprintln!("Chats without a computer: {error:#}");
+            failed = true;
+        }
         for index in 0..self.state.topics.len() {
             if matches!(
                 self.state.topics[index].pending,
@@ -386,11 +418,15 @@ impl Router {
         for step in 0..agents.len().min(TOPICS_PER_TICK) {
             let agent = &agents[(self.next_agent + step) % agents.len()];
             self.active()?;
-            if !unique(agents, agent) || self.deletion_names(&agent.conversation_key, None) {
+            if !unique(agents, agent)
+                || self.deletion_names(&agent.conversation_key)
+                || self.awaits_name(agent)
+            {
                 continue;
             }
             let key = agent.conversation_key.clone();
-            match self.adopt(agent, master.as_deref() == Some(&agent.id)) {
+            let is_master = master.as_deref() == Some(&agent.id);
+            match self.reading(agent, |router| router.adopt(agent, is_master)) {
                 Ok(_) => self.trouble(&key, None),
                 Err(error) => {
                     self.trouble(&key, Some(&error));
@@ -401,6 +437,7 @@ impl Router {
         if !agents.is_empty() {
             self.next_agent = (self.next_agent + TOPICS_PER_TICK) % agents.len();
         }
+        self.open_missed(missed)?;
         self.regroup_chats(agents)?;
         self.arrange_places(agents)?;
         self.offer_initial_sessions(agents)?;
@@ -434,6 +471,9 @@ impl Router {
             .collect();
         let renamed = self.renamed_topics(agents, &order, &fresh);
         fresh.extend(renamed);
+        // So does one whose agent exited, as after a Stop.
+        let exited = self.exited_topics(&order, &fresh);
+        fresh.extend(exited);
         // So do chats whose agent's state changed: a question, an approval,
         // or a turn's end shows at once, not after a round of every chat.
         let changed = self.changed_topics(agents, &order, &fresh);
@@ -462,8 +502,9 @@ impl Router {
                 .collect();
             let result = if let [agent] = matches.as_slice() {
                 if unique(agents, agent) {
+                    let is_master = master.as_deref() == Some(&agent.id);
                     let synced =
-                        self.sync_topic(index, agent, master.as_deref() == Some(&agent.id));
+                        self.reading(agent, |router| router.sync_topic(index, agent, is_master));
                     if synced.is_ok() {
                         self.synced(&agent.process_key);
                     }

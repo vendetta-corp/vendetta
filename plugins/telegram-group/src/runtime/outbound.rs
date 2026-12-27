@@ -591,6 +591,10 @@ fn drain_outbound_queue_with_retry_bounds_at(
                 if let Some(refused) = err.downcast_ref::<api::Refused>()
                     && let Some(delay) = refused.retry_after
                 {
+                    if delay.is_zero() {
+                        // The plugin stops: what is still queued is told as not posted.
+                        break;
+                    }
                     let min = retry_min.min(retry_max);
                     let clamped = delay.clamp(min, retry_max);
                     front.next_attempt_at = now + clamped;

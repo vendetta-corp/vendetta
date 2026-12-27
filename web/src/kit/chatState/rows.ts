@@ -2,7 +2,10 @@
 import * as kit from "../rust";
 import { type AgentState, type ChatRow, type Message, type Resolution, type Topic, needsAttention } from "../models";
 import type * as Wire from "../wire";
-import { type ChatState, engineReading, key } from "./engine";
+import type { LogLine } from "../log";
+import { type ChatState, engineReading } from "./engine";
+import { drawnSpan } from "./logged";
+import { find } from "./messages";
 
 /** `read`, once per state and chat: every row asks on each change of the store, and the state rarely changes. */
 function once<T>(read: (state: ChatState, topic: string | undefined, agent: AgentState) => T) {
@@ -47,6 +50,8 @@ export interface QueuedCard {
   /** "queue": goes after the turn (`queue` requests); "harness": the agent's harness has it (`press`). */
   waits: "queue" | "harness";
   sending: boolean;
+  /** What it waits for, in place of "Queued", where Vendetta knows it. */
+  reason?: string;
   /** "send_now": `press` n:now; "edit": `queue` edit; "remove": `queue` remove, or `press` n:cancel on a harness card. */
   actions: ("send_now" | "edit" | "remove")[];
 }
@@ -126,6 +131,12 @@ export function priorityCardsJson(state: ChatState, away: string[]): string {
 /** The same for every agent, a team's members too. */
 export function openCardsJson(state: ChatState, away: string[]): string {
   return engineReading(state)?.openCards(away) ?? "[]";
+}
+
+/** The open cards a computer raised itself (docs/app-protocol.md, "Secret requests"): they wait outside every agent's chat, so Needs you holds them. */
+export function waitingCards(state: ChatState): Message[] {
+  const ids = engineReading(state)?.waitingCards() ?? [];
+  return ids.flatMap((id) => find(state, undefined, id) ?? []);
 }
 
 /** What the server's voice reads of a message: a turn's responses without its thinking, else its text. */
@@ -218,6 +229,8 @@ export interface ChatRows {
   days: boolean[];
   /** Routine team update runs, each by the shown message it stands in for. */
   routine: Map<string, RoutineRun>;
+  /** The quiet lines between the rows of a chat of the message log. */
+  lines?: LogLine[];
 }
 
 /** A manager's routine team updates drawn as one collapsed row (`rows::RoutineRun`). */
@@ -265,7 +278,7 @@ function pastIndex(starts: readonly number[], ts: number): number {
 }
 
 /** Where the reader's days start, from the day of `messages`' oldest to the one after their newest, by the local calendar, whatever a day's length. */
-export function dayStarts(messages: readonly Message[]): number[] {
+export function dayStarts(messages: readonly Pick<Message, "ts">[]): number[] {
   if (!messages.length) return [];
   let oldest = Infinity;
   let newest = -Infinity;
@@ -295,17 +308,22 @@ const NO_ROWS: ChatRows = { start: 0, earlier: false, shown: [], rows: [], inter
 export function rows(state: ChatState, topic: string | undefined, options: RowsOptions): ChatRows {
   const engine = engineReading(state);
   if (!engine) return NO_ROWS;
-  const drawn = JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(state.messages[key(topic)] ?? [])))) as {
-    start: number;
-    earlier: boolean;
-    shown: Message[];
-    looks: MessageLook[];
-    rows: { id: string; messages: number[]; day: boolean }[];
-    status: Message | null;
-    threads: KitThread[];
-    interrupted: string[];
-    routine: (Omit<RoutineRun, "looks"> & { looks: MessageLook[] })[];
-  };
+  return chatRows(JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(drawnSpan(state, topic))))));
+}
+
+/** The kit's rows (`wasm_chat::rows_json`) as the views take them. */
+export function chatRows(drawn: {
+  start: number;
+  earlier: boolean;
+  shown: Message[];
+  looks: MessageLook[];
+  rows: { id: string; messages: number[]; day: boolean }[];
+  status: Message | null;
+  threads: KitThread[];
+  interrupted: string[];
+  routine: (Omit<RoutineRun, "looks"> & { looks: MessageLook[] })[];
+  lines?: LogLine[];
+}): ChatRows {
   const shown = threaded(drawn.shown, drawn.threads);
   return {
     start: drawn.start,
@@ -317,6 +335,7 @@ export function rows(state: ChatState, topic: string | undefined, options: RowsO
     looks: new Map(shown.map((m, i) => [m.id, drawn.looks[i]])),
     days: drawn.rows.map((row) => row.day),
     routine: new Map(drawn.routine.map((run) => [run.id, { ...run, looks: new Map(run.messages.map((m, i) => [m.id, run.looks[i]])) }])),
+    lines: drawn.lines,
   };
 }
 
@@ -335,9 +354,12 @@ export function questions(state: ChatState, topic: string | undefined, last: num
 
 /** When each chat was last active, while its messages are the same: every row asks on each change of the store. */
 const active = new WeakMap<Message[], number>();
+/** The same of chats of the message log, whose line changes too. */
+const activeOf = once((state, topic) => (topic === undefined ? undefined : (engineReading(state)?.activity(topic) ?? undefined)));
 
 /** When a chat was last active, as the kit says it: a manager's folded routine updates leave it as it was. */
 export function activity(state: ChatState, topic: Topic): number {
+  if (topic.log) return activeOf(state, topic.id, topic.state) ?? topic.createdMs;
   const list = state.messages[topic.id];
   if (!list?.length) return topic.createdMs;
   let at = active.get(list);

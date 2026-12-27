@@ -205,6 +205,12 @@ export function parseRuns(value: unknown): ScheduleRun[] {
   }));
 }
 
+/** Why a `history` lacks runs, a sentence for each worker that did not answer. */
+export function missingRuns(value: unknown): string[] {
+  const { missing } = obj(value);
+  return Array.isArray(missing) ? missing.filter((said): said is string => typeof said === "string") : [];
+}
+
 /** A draft's timing as the scheduler reads it: its next run and cron in words. */
 export interface TimingPreview {
   next?: Date;

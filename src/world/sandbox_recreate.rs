@@ -3,14 +3,14 @@
 //! closes one, and the fourth has had no turn. Recreating the running
 //! sandbox brings back exactly the two that were running with a
 //! conversation, each on its own conversation, never the closed one or the
-//! fourth (`Restore::of`'s tests name it as not restored). A running
+//! fourth (`Restore::of`'s tests name it as not resumed). A running
 //! sandbox that does not answer is restored from the host's copy of its
 //! history.
 
 use super::sandbox::Host;
 use super::wait;
 use serde_json::{Value, json};
-use vendetta_people::people::sandboxes::cli::Command;
+use vendetta_people::people::sandboxes::cli::{Command, Of};
 
 /// The sandbox's agents the host lists with a conversation, by session.
 fn sessions(host: &Host, states: &[&str]) -> Vec<String> {
@@ -76,7 +76,7 @@ fn recreate_stop_resumes_exactly_the_conversations_that_were_running() {
     host.sandbox(Command::Recreate {
         name: "again".into(),
         stop: true,
-        person: None,
+        of: Of::default(),
     })
     .unwrap();
     wait("the two running conversations resumed", || {
@@ -114,7 +114,7 @@ fn recreate_stop_resumes_a_running_sandbox_that_does_not_answer() {
     host.sandbox(Command::Recreate {
         name: "again".into(),
         stop: true,
-        person: None,
+        of: Of::default(),
     })
     .unwrap();
     wait("its conversation resumed on a new process", || {

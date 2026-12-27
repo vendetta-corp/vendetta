@@ -274,7 +274,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let Some(provider) = vendetta_base::harnesses::id_of(&provider)
         .filter(|p| vendetta_agents::agents::harness::capabilities(p).launchable)
     else {
-        bail!("Unsupported provider");
+        return Err(vendetta_agents::agents::harnesses::unsupported(&provider));
     };
     ensure!(
         args.session_profile
@@ -284,6 +284,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     if let Some(profile) = &args.session_profile {
         vendetta_agents::agents::session_profiles::validate(profile)?;
+    }
+    if let Some(chat) = &args.chat {
+        vendetta_agents::agents::session_profiles::check_chat(chat)?;
     }
     let named = name_arguments(provider, args.name.as_deref())?;
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
@@ -454,6 +457,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
             sandbox: None,
+            place: None,
+            run: None,
         }))?);
     }
     if args.placement == Placement::Terminal {
@@ -463,13 +468,15 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             "Terminal placement takes its project from cwd; omit project"
         );
         let launch_token = vendetta_agents::agents::logins::with(logins, || {
-            vendetta_agents::agents::terminal::launch(
-                provider,
-                &args.cwd,
-                args.session_profile.as_ref(),
-                &choice,
-                &named,
-            )
+            vendetta_agents::agents::session_profiles::for_chat(args.chat.take(), || {
+                vendetta_agents::agents::terminal::launch(
+                    provider,
+                    &args.cwd,
+                    args.session_profile.as_ref(),
+                    &choice,
+                    &named,
+                )
+            })
         })?;
         return Ok(serde_json::to_value(Created::Launched(Box::new(
             Launched::Terminal(InTerminal {
@@ -519,11 +526,14 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let joining = manager
         .as_deref()
         .map(|manager| vendetta_agents::agents::joining::begin(manager, true));
-    let receipt = vendetta_agents::agents::logins::with(logins, || match &args.session_profile {
-        Some(profile) => {
-            terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
-        }
-        None => terminals.launch_agent(provider, &args.cwd, destination, &choice, &named),
+    let chat = args.chat.take();
+    let receipt = vendetta_agents::agents::logins::with(logins, || {
+        vendetta_agents::agents::session_profiles::for_chat(chat, || match &args.session_profile {
+            Some(profile) => {
+                terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
+            }
+            None => terminals.launch_agent(provider, &args.cwd, destination, &choice, &named),
+        })
     })?;
     // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {
@@ -537,7 +547,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // The agent is the pane's process until discovery says otherwise.
     let started = control
         .terminals
-        .master_receipt(&receipt.location())
+        .launched(&receipt)
+        .inspect_err(|error| {
+            eprintln!(
+                "The process of the agent started in {} is unknown: {error:#}",
+                receipt.target
+            );
+        })
         .map(|root| {
             process_key(
                 vendetta_ui_common::process::boot_id(),
@@ -696,6 +712,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         ephemeral,
         next: NEXT.into(),
         login,
+        process_error: started.as_ref().err().map(|error| format!("{error:#}")),
         process_key: started.ok(),
         conversation_key: None,
         prompted: None,
@@ -788,7 +805,6 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         &current.provider,
         &vendetta_agents::agents::launch::resumed_logins(&current),
     )?;
-    // A declared conversation is the owner's to start, as start_declared.
     let conversation = conversation_key(
         &current.boot,
         &current.provider,
@@ -802,24 +818,20 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         current.pid,
         &current.process_start,
     );
-    // One stopped while idle starts again for anyone who prompts it.
-    let declared = if vendetta_agents::agents::bindings::is_declared(&conversation, &process) {
-        match control.owner_check() {
-            Ok(()) => {
-                vendetta_agents::agents::bindings::claim_owner_resume(&[&conversation, &process])?
-            }
-            Err(why @ Refusal::Starting) => bail!("{why}"),
-            Err(why) => {
-                match vendetta_agents::agents::bindings::claim_wake(&[&conversation, &process])? {
-                    Some(claim) => Some(claim),
-                    None => bail!(
-                        "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared): {why}"
-                    ),
-                }
-            }
-        }
-    } else {
+    // Whoever resumes a declared one ends its pause; the worker on its own only
+    // wakes one stopped while idle.
+    let keys = [conversation.as_str(), process.as_str()];
+    let declared = if !vendetta_agents::agents::bindings::declared_here(&conversation, &process) {
         None
+    } else if control.worker_caller() {
+        let claim = vendetta_agents::agents::bindings::claim_wake(&keys)?;
+        ensure!(
+            claim.is_some(),
+            "declared: its project's vendetta.toml runs it, and it is paused, failed, or starting"
+        );
+        claim
+    } else {
+        vendetta_agents::agents::bindings::claim_resume(&keys)?
     };
     // Claim before dispatch, including errors whose launch outcome is unknown.
     control.resumed.insert(args.id);
@@ -828,8 +840,8 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         let failed = receipt
             .as_ref()
             .err()
-            .map(|error| format!("the owner's resume may have started it ({error:#})"));
-        let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
+            .map(|error| format!("the resume may have started it ({error:#})"));
+        let _ = vendetta_agents::agents::bindings::settle_resume(claim, failed);
     }
     let receipt = receipt?;
     Ok(serde_json::to_value(Resumed {
@@ -861,6 +873,12 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
         args.images.len() <= 10,
         "A first message carries at most ten photos"
     );
+    ensure!(
+        args.request
+            .as_deref()
+            .is_none_or(vendetta_protocol::rpc::conversation::SendMessage::is_request),
+        "request is 1 to 64 letters, digits, - or _"
+    );
     let images = args
         .images
         .iter()
@@ -870,8 +888,11 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
     let delivered = control.deliver_first(
         &args.agent,
         pane,
-        args.prompt.as_deref(),
-        &images,
+        &super::handoff::First {
+            text: args.prompt.as_deref().unwrap_or_default(),
+            images: &images,
+            request: args.request.as_deref(),
+        },
         args.brief,
         Duration::from_millis(args.wait_ms),
     );

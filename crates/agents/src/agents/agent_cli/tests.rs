@@ -126,6 +126,22 @@ fn a_resumed_process_is_matched_as_the_app_matches_it() {
         "vendetta:conversation:v1/x",
         &in_sandbox
     ));
+    // Another worker's by the terminal it has there, as its listing names it.
+    let id = "0123456789abcdef";
+    let own = "vendetta:conversation:v1/6:claude/36:4b589e36-0000-4000-8000-000000000000";
+    let elsewhere = &vendetta_protocol::worker_key(id, own).unwrap();
+    let listed = |pane: &str| {
+        json!({"server_key": "S", "tmux_session_id": "", "window": "", "pane": "",
+            "worker": {"id": id, "session": "$1", "window": "@2", "pane": pane}})
+    };
+    assert!(resumed_by(&host, elsewhere, &listed("%3")));
+    assert!(!resumed_by(&host, elsewhere, &listed("%4")));
+    let elsewhere = &vendetta_protocol::worker_key(id, key).unwrap();
+    let mut there = json!({"sandbox": {"name": "test"}, "process_key": "P2",
+        "worker": {"id": id, "session": "", "window": "", "pane": ""}});
+    assert!(resumed_by(&receipt, elsewhere, &there));
+    there["process_key"] = json!("P3");
+    assert!(!resumed_by(&receipt, elsewhere, &there));
 }
 
 /// `fixtures/app/progress-plan.json`'s command sets its snapshot.
@@ -299,4 +315,83 @@ fn a_key_read_elsewhere_names_the_agent_as_its_own_worker_lists_it() {
         let error = inside(&outside).unwrap_err().to_string();
         assert!(error.contains("outside this sandbox"), "{outside}: {error}");
     }
+}
+
+/// A client of a worker with project `shop`, whose agents always start, and
+/// what it was asked to start.
+fn worker() -> (
+    vendetta_protocol_rt::Client,
+    std::sync::mpsc::Receiver<Value>,
+) {
+    use vendetta_protocol::{Frame, read_frame, write_frame};
+    let (near, far) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (asked, creates) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut writer = far.try_clone().unwrap();
+        let mut reader = std::io::BufReader::new(far);
+        while let Ok(Some(Frame::Request { id, method, params })) = read_frame(&mut reader) {
+            let answer = match method.as_str() {
+                "hello" => json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": ""}),
+                "list_projects" => json!({"projects": [{"id": "git:h.dev/o/shop", "name": "shop",
+                    "color": 0, "default_place": "host", "created_ms": 0, "checkouts": [],
+                    "agents": 0, "places": []}]}),
+                "list_agents" => json!({"agents": [{"id": "1", "process_key": "p",
+                    "conversation_key": "claude:live"}]}),
+                "create_agent" => {
+                    let _ = asked.send(params);
+                    json!({"process_key": "p"})
+                }
+                _ => json!({}),
+            };
+            let frame = json!({"type": "response", "id": id, "result": answer});
+            let frame: Frame = serde_json::from_value(frame).unwrap();
+            write_frame(&mut writer, &frame).unwrap();
+        }
+    });
+    let client = vendetta_protocol_rt::Client::over(near, "cli").unwrap();
+    (client, creates)
+}
+
+/// A sandbox's update resumes agents that may have come back by themselves.
+#[test]
+fn resuming_a_live_conversation_says_it_is_already_running() {
+    use super::resolve::{Scope, resolve_id};
+    let (client, _creates) = worker();
+    let refused = |key| {
+        resolve_id(&client, key, Scope::Exited)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(refused("claude:live"), "Conversation is already running");
+    assert!(refused("claude:gone").contains("No exited conversation has that key"));
+}
+
+/// Another place knows a project by its id, never by this machine's folder.
+#[test]
+fn a_projects_agent_elsewhere_is_asked_for_by_its_id() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: Command,
+    }
+    let (client, creates) = worker();
+    let create = |more: &[&str]| -> Value {
+        let given = ["agent", "create", "--provider", "omp", "--project", "shop"];
+        let cli = Cli::parse_from(given.iter().chain(more));
+        super::dispatch::run(&client, cli.command).unwrap();
+        creates.recv().unwrap()
+    };
+    let there = create(&["--place", "svc-x"]);
+    assert_eq!(there["project_id"], "git:h.dev/o/shop", "{there}");
+    assert_eq!(there["place"], "svc-x");
+    assert!(
+        there["cwd"].is_null() && there["project"].is_null(),
+        "{there}"
+    );
+    // Here it is this folder, under the project's name.
+    let here = create(&[]);
+    assert!(here["project_id"].is_null(), "{here}");
+    assert_eq!(here["project"], "shop");
+    assert_eq!(here["cwd"], json!(std::env::current_dir().unwrap()));
 }

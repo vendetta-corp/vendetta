@@ -212,7 +212,8 @@ pub(crate) fn start(
         process.process_group(0);
         process
     };
-    // No worker logs: dispatch diagnostics could contain private prompts.
+    // No log from here: dispatch diagnostics could contain private prompts. On macOS the
+    // scheduler keeps its own, private to the user, as its launchd job does.
     let mut child = process
         .args(&arguments)
         .stdin(Stdio::null())

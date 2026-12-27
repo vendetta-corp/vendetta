@@ -13,16 +13,20 @@ mod drafts;
 pub(crate) mod editor;
 pub(crate) mod find;
 pub(crate) mod help;
+pub(crate) mod hosts;
 pub(crate) mod images;
 pub(crate) mod keymap;
 pub(crate) mod list;
+mod live;
 pub(crate) mod markdown;
 pub(crate) mod model;
 pub(crate) mod naming;
 pub(crate) mod nav;
+pub(crate) mod presence;
 mod queue;
 pub(crate) mod reader;
 mod reading;
+mod saved;
 pub(crate) mod session;
 mod snooze;
 pub(crate) mod transcript;
@@ -83,6 +87,8 @@ enum Dialog {
     Managers(chat_actions::Managers),
     /// Snooze's choices, and a typed time.
     Snooze(snooze::Snooze),
+    /// What to connect to.
+    Hosts(hosts::Picker),
     /// A card's button that asks first: what is read, then what pressing it sends.
     Press {
         topic: Option<String>,
@@ -153,6 +159,8 @@ pub(crate) enum Outcome {
         /// The chat's name, the dialog's title.
         name: String,
     },
+    /// Connect Chats to this one, as the owner picked.
+    Connect(hosts::Host),
     /// A plugin's page, on the Overview.
     Page {
         plugin: String,
@@ -211,9 +219,15 @@ fn plain(why: &str) -> String {
 }
 
 /// Reads where to connect off the UI thread; `wake` when it is known.
-fn planning(wake: Option<mpsc::SyncSender<()>>) -> mpsc::Receiver<Plan> {
+fn planning(wake: Option<mpsc::SyncSender<()>>, wanted: Option<String>) -> mpsc::Receiver<Plan> {
+    // Tests never ask the worker of whoever runs them.
+    if cfg!(test) {
+        let (sender, receiver) = mpsc::channel();
+        std::mem::forget(sender);
+        return receiver;
+    }
     crate::background(move || {
-        let plan = session::plan();
+        let plan = session::plan(wanted.as_deref());
         if let Some(wake) = wake {
             let _ = wake.try_send(());
         }
@@ -235,6 +249,19 @@ struct Drawn {
 
 pub(crate) struct ChatView {
     start: Start,
+    /// What the owner named to connect to; none, this computer.
+    chosen: Option<String>,
+    /// What `chosen` is, once found: the coordinator or another computer.
+    host: Option<hosts::Host>,
+    /// It has answered since it was chosen.
+    reached: bool,
+    /// Why it can't be reached, to say with the others; once each choice.
+    offer: Option<String>,
+    offered: bool,
+    /// The owner left it for another computer, and it has not linked again.
+    left: bool,
+    /// The picker's computers, read off the loop.
+    hosts_read: Option<mpsc::Receiver<Result<Vec<hosts::Host>, String>>>,
     pub model: Model,
     keys: ChatKeys,
     /// Alt+Shift+E asked for the owner's editor; the loop runs it.
@@ -293,9 +320,14 @@ pub(crate) struct ChatView {
     answer_guard: std::time::Duration,
     /// The transcript's height when last drawn.
     height: usize,
+    /// Lines above the transcript that take its own, as drawn last.
+    notes: usize,
     /// Where the transcript and the list were last drawn, for the wheel.
     transcript_area: Rect,
     list_area: Rect,
+    /// The owner is at the chooser, and saw the open chat when last asked.
+    here: bool,
+    looked: bool,
     /// The preview's keys: in the message box's place while it is idle,
     /// and on its top rule while it is written in.
     panel_hint: Option<(String, String)>,
@@ -353,12 +385,15 @@ impl ChatView {
     /// Starts reading where to connect; the link follows on its own thread.
     pub(crate) fn new(config: &crate::config::Config, wake: Option<mpsc::SyncSender<()>>) -> Self {
         let mut view = Self::with(
-            Start::Planning(planning(wake.clone())),
+            Start::Planning(planning(wake.clone(), config.host.clone())),
             Model::new(None),
             config,
             wake,
         );
-        view.drafts = drafts::Drafts::of_state();
+        // Another computer's are read once it is known which it is.
+        if view.chosen.is_none() {
+            view.drafts = drafts::Drafts::of_state(None);
+        }
         view
     }
 
@@ -370,6 +405,13 @@ impl ChatView {
     ) -> Self {
         Self {
             start,
+            chosen: config.host.clone(),
+            host: None,
+            reached: false,
+            offer: None,
+            offered: false,
+            left: false,
+            hosts_read: None,
             model,
             keys: config.keys.chat.clone(),
             edit_wanted: false,
@@ -406,13 +448,21 @@ impl ChatView {
             moved: false,
             answer_guard: answer_guard(),
             height: 0,
+            notes: 0,
             transcript_area: Rect::default(),
             list_area: Rect::default(),
+            here: false,
+            looked: false,
             panel_hint: None,
             images: images::Images::new(wake.clone()),
             wake,
             clipboard: None,
         }
+    }
+
+    /// The chats deleted since last asked.
+    pub(crate) fn take_deleted(&mut self) -> Vec<ChatName> {
+        std::mem::take(&mut self.model.deleted)
     }
 
     /// Takes what the link reported and writes what the model asked to send;
@@ -429,7 +479,7 @@ impl ChatView {
             },
             Start::Off(off) => {
                 if off.again.is_none() && off.since.elapsed() >= RETRY {
-                    off.again = Some(planning(self.wake.clone()));
+                    off.again = Some(planning(self.wake.clone(), self.chosen.clone()));
                 }
                 match off.again.as_ref().map(mpsc::Receiver::try_recv) {
                     Some(Ok(plan)) => Some(plan),
@@ -446,10 +496,25 @@ impl ChatView {
         match plan {
             Some(Plan::Ready(mut settings)) => {
                 settings.live_diffs = self.show_live_diffs;
+                self.host = settings.host.clone();
+                let left = std::mem::take(&mut self.left);
+                if self.chosen.is_some() && settings.keep && !left {
+                    let id = self.host.as_ref().map(|host| host.id.as_str());
+                    self.drafts = drafts::Drafts::of_state(id);
+                }
                 let own_worker = settings.own_worker.clone().or(self.model.own_worker.take());
-                let session = Session::start(settings, self.wake.clone());
-                self.model = Model::new(Some(session.resume.clone()));
+                let device = settings.device.clone();
+                let session = Session::start(*settings, self.wake.clone());
+                if left {
+                    self.model.back_on(session.resume.clone());
+                } else {
+                    // A chat asked for while the link was being planned.
+                    let wanted = self.model.wanted.take();
+                    self.model = Model::new(Some(session.resume.clone()));
+                    self.model.wanted = wanted;
+                }
                 self.model.own_worker = own_worker;
+                self.model.device = device;
                 self.start = Start::Live(session);
                 changed.link = true;
             }
@@ -466,37 +531,53 @@ impl ChatView {
                 self.absorb(incoming, &mut changed);
             }
         }
-        // Usage & context stays current while it shows.
+        changed.link |= self.poll_hosts();
+        // Usage & context stays current while it shows, a model or effort that changed at once.
         if let Some(Dialog::Usage(view)) = &self.dialog {
             let topic = view.topic.clone();
+            let choice_ms = self.model.topic(&topic).and_then(|t| t.choice_ms);
             if self.model.online()
-                && self
-                    .model
-                    .infos
-                    .get(&topic)
-                    .is_none_or(|i| now_ms() - i.asked_ms >= usage::REREAD_MS)
+                && self.model.infos.get(&topic).is_none_or(|i| {
+                    i.choice_ms != choice_ms || now_ms() - i.asked_ms >= usage::REREAD_MS
+                })
             {
                 self.model.read_info(&topic);
             }
         }
         self.model.ask_busy_tool_details_again();
+        self.model.log_again();
+        if self.model.live_due() {
+            self.generation += 1;
+            changed.open = true;
+        }
         let delivered = self.deliver();
         self.settle(changed) || delivered
     }
 
     fn absorb(&mut self, incoming: session::Incoming, changed: &mut Changed) {
         let applied = self.model.apply(incoming);
-        if applied.open {
+        // Only what the chat on screen shows is built again.
+        if if self.model.log.shown {
+            applied.log_open
+        } else {
+            applied.open
+        } {
             self.generation += 1;
         }
         changed.list |= applied.list;
         changed.open |= applied.open;
         changed.link |= applied.link;
+        changed.log |= applied.log;
+        changed.log_open |= applied.log_open;
     }
 
     /// Sends what the model asked to and keeps the list and read markers up
     /// with what changed; true when something changed to draw.
     fn settle(&mut self, mut changed: Changed) -> bool {
+        if changed.open {
+            self.model.draw_live();
+        }
+        self.model.log_ask();
         self.flush();
         if changed.any() {
             self.refresh_menu();
@@ -536,12 +617,7 @@ impl ChatView {
             self.rebuild();
             changed.list = true;
         }
-        // What arrives in the open chat is read while it is at its end,
-        // whether or not the owner is typing in it, as the apps do.
-        if changed.open && self.at_bottom() {
-            self.mark_read();
-        }
-        changed.any()
+        self.look(changed.open) || changed.any()
     }
 
     fn flush(&mut self) {
@@ -565,7 +641,12 @@ impl ChatView {
         };
         Outcome::Terminal {
             chat: ChatName::of(topic),
-            worker: topic.worker.as_ref().map(|w| w.name.clone()),
+            worker: match &topic.worker {
+                Some(worker) if self.own_worker() == Some(worker.id.as_str()) => None,
+                Some(worker) => Some(worker.name.clone()),
+                // Of the computer Chats is on.
+                None => self.elsewhere(),
+            },
         }
     }
 

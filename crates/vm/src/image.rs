@@ -8,6 +8,7 @@ use crate::{
     budget::{self, Budget},
     layout::Layout,
     util::{QUICK, WHOLE_IMAGE, allocated, run, write_file},
+    volume::hash,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -68,16 +69,14 @@ impl Images {
     /// `reference`'s id, labels, and size unpacked (0 when the runtime does
     /// not say); `None` when there is no such image.
     fn inspect(&self, reference: &str) -> Result<Option<(String, serde_json::Value, u64)>> {
-        let output = vendetta_instance::command(&self.program)
-            .args(["image", "inspect", reference])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .with_context(|| format!("Running {}", self.program.display()))?;
-        if !output.status.success() {
+        let mut command = vendetta_instance::command(&self.program);
+        command.args(["image", "inspect", reference]);
+        let ran = vendetta_provision::bounded_whole(command, QUICK).context("image inspect")?;
+        if !ran.success() {
             return Ok(None);
         }
         let found: serde_json::Value =
-            serde_json::from_slice(&output.stdout).context("A malformed image inspect")?;
+            serde_json::from_str(&ran.stdout).context("A malformed image inspect")?;
         let image = &found[0];
         let Some(id) = image["Id"].as_str() else {
             return Ok(None);
@@ -119,7 +118,7 @@ pub fn base_for(layout: &Layout, budget: &Budget, images: &Images, image_id: &st
     let made = (|| -> Result<()> {
         let label = |name: &str| labels[name].as_str().unwrap_or_default().to_owned();
         let tar = partial.join("rootfs.tar");
-        export(images, &id, &tar)?;
+        export(images, &id, &container(&dir), &tar)?;
         let content = std::fs::metadata(&tar)?.len();
         let size = (content / 2 * 3).max(MIN_ROOTFS).next_multiple_of(1 << 20);
         budget.check(&lock, layout, content)?;
@@ -213,16 +212,24 @@ pub fn prune(layout: &Layout) -> Result<u64> {
     Ok(freed)
 }
 
-/// The flat filesystem of `image`, whiteouts applied, as a tar at `tar`.
-fn export(images: &Images, image: &str, tar: &Path) -> Result<()> {
-    let created = run(&images.program, ["create", image], QUICK)?;
-    let container = created
-        .lines()
-        .last()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .context("No container id from create")?
-        .to_owned();
+/// The container the base in `dir` is exported from: the base's own, as another VM
+/// folder may make one of the same image, so that the next call finds one that a cut
+/// call left.
+fn container(dir: &Path) -> String {
+    format!("vendetta-base-{:08x}", hash(&dir.to_string_lossy()))
+}
+
+/// The flat filesystem of `image`, whiteouts applied, as a tar at `tar`, through
+/// `container`.
+fn export(images: &Images, image: &str, container: &str, tar: &Path) -> Result<()> {
+    // There may be none; one that stays has `create` say so.
+    let remove = || run(&images.program, ["rm", "-f", container], QUICK);
+    let _ = remove();
+    run(
+        &images.program,
+        ["create", "--name", container, image],
+        QUICK,
+    )?;
     let exported = run(
         &images.program,
         [
@@ -233,7 +240,7 @@ fn export(images: &Images, image: &str, tar: &Path) -> Result<()> {
         ],
         WHOLE_IMAGE,
     );
-    let removed = run(&images.program, ["rm", "-f", container.as_str()], QUICK);
+    let removed = remove();
     exported?;
     removed?;
     Ok(())
@@ -317,6 +324,14 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     parts(a).cmp(&parts(b))
 }
 
+/// Where the disk of `path` is while its filesystem is made.
+pub(crate) fn aside(path: &Path) -> PathBuf {
+    path.with_file_name(format!(
+        ".{}.making",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
 /// A sparse ext4 of `size` at `path`, its root owned by `owner`, filled from
 /// `tar` when given (owners and modes as the tar has them). Made aside and
 /// moved in whole: a disk at `path` is one mke2fs finished. One maker at a
@@ -331,10 +346,7 @@ pub(crate) fn make_ext4(
     ensure!(size >= 1 << 20, "A disk under 1 MiB");
     ensure!(!path.exists(), "{} exists", path.display());
     use std::os::unix::fs::OpenOptionsExt;
-    let aside = path.with_file_name(format!(
-        ".{}.making",
-        path.file_name().unwrap_or_default().to_string_lossy()
-    ));
+    let aside = aside(path);
     let _ = std::fs::remove_file(&aside);
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -375,12 +387,10 @@ pub(crate) fn make_ext4(
 
 /// Fails unless this host's mke2fs takes a tarball for `-d`: 1.47.1 or newer.
 fn tar_input() -> Result<()> {
-    let output = std::process::Command::new("mke2fs")
-        .arg("-V")
-        .output()
-        .context("Running mke2fs")?;
-    let text = String::from_utf8_lossy(&output.stderr);
-    let version = text
+    let mut command = vendetta_instance::command("mke2fs");
+    command.arg("-V");
+    let version = vendetta_provision::bounded(command, QUICK)?
+        .stderr
         .split_whitespace()
         .skip_while(|word| *word != "mke2fs")
         .nth(1)

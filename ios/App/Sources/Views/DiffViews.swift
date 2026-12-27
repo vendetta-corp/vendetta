@@ -78,7 +78,7 @@ struct UiDocumentView: View {
                             .padding(.bottom, scope.shown(scope.node(key)).isEmpty ? 0 : 4)
                         case .lead(let key):
                             PhoneHeader(
-                                data: scope.page, header: scope.node(key), plugin: scope.plugin, page: scope.pageID,
+                                scope: scope, header: scope.node(key),
                                 query: barred ? nil : Binding(
                                     get: { scope.filter.query },
                                     set: { query in

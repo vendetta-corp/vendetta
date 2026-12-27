@@ -149,23 +149,22 @@ impl Projects for Coordinated {
         let Ok(saved) = read(&vendetta_protocol_rt::state_directory()) else {
             return false;
         };
-        let master = match vendetta_base::enrollment::master_place() {
-            vendetta_base::enrollment::MasterPlace::Here => Some(saved.me.clone()),
-            vendetta_base::enrollment::MasterPlace::Elsewhere(name) => Some(name),
-            _ => None,
-        };
-        runs_declared_in(&saved, id, master.as_deref())
+        runs_declared_in(&saved, id, master(&saved).as_deref())
     }
 }
 
-/// Of the workers with a present checkout of `id` (this one by `saved.me`),
-/// whether this one runs its declared agents: the Master's worker when it
-/// has one, else the first by name. Read from the cache, so it holds while
-/// the coordinator is down.
-pub(super) fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) -> bool {
-    let Some(record) = saved.projects.iter().find(|record| record.id == id) else {
-        return false;
-    };
+/// The name of the Master's worker, when there is one.
+fn master(saved: &Saved) -> Option<String> {
+    match vendetta_base::enrollment::master_place() {
+        vendetta_base::enrollment::MasterPlace::Here => Some(saved.me.clone()),
+        vendetta_base::enrollment::MasterPlace::Elsewhere(name) => Some(name),
+        _ => None,
+    }
+}
+
+/// The workers that may run `record`'s declared agents, by name: those with a
+/// present checkout of it, none on a host another worker made.
+fn runners<'a>(saved: &'a Saved, record: &'a ProjectRecord) -> Vec<&'a str> {
     let mut workers: Vec<&str> = record
         .checkouts
         .iter()
@@ -177,9 +176,57 @@ pub(super) fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) ->
                 checkout.place.split('/').next().unwrap_or_default()
             }
         })
+        .filter(|worker| !saved.made.iter().any(|made| made == worker))
         .collect();
     workers.sort_unstable();
     workers.dedup();
+    workers
+}
+
+/// Of `workers`, the one that runs a project's declared agents.
+fn runner<'a>(workers: &[&'a str], master: Option<&str>) -> Option<&'a str> {
+    let masters = workers.iter().find(|worker| Some(**worker) == master);
+    masters.or(workers.first()).copied()
+}
+
+/// The bindings of the project files other workers run, as last synced.
+pub fn bindings_elsewhere() -> Vec<vendetta_agents::agents::bindings::Declared> {
+    if !coordinated() {
+        return Vec::new();
+    }
+    read(&vendetta_protocol_rt::state_directory()).map_or_else(
+        |_| Vec::new(),
+        |saved| bound_elsewhere(&saved, master(&saved).as_deref()),
+    )
+}
+
+/// The coordinator keeps the bindings of a project no worker has a checkout
+/// of any more: nobody runs its file, so they bind nothing.
+pub(super) fn bound_elsewhere(
+    saved: &Saved,
+    master: Option<&str>,
+) -> Vec<vendetta_agents::agents::bindings::Declared> {
+    (saved.projects.iter())
+        .filter(|record| {
+            runner(&runners(saved, record), master).is_some_and(|worker| worker != saved.me)
+        })
+        .filter_map(|record| saved.bindings.get(&record.id)?.as_array())
+        .flatten()
+        .filter_map(|agent| serde_json::from_value(agent.clone()).ok())
+        .collect()
+}
+
+/// Of the workers with a present checkout of `id` (this one by `saved.me`),
+/// whether this one runs its declared agents: the Master's worker when it
+/// has one, else the first by name; never one on a host another worker made.
+/// Read from the cache, so it holds while the coordinator is down.
+pub(super) fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) -> bool {
+    let Some(record) = saved.projects.iter().find(|record| record.id == id) else {
+        return false;
+    };
+    if saved.made.contains(&saved.me) {
+        return false;
+    }
     let mine = record
         .checkouts
         .iter()
@@ -188,10 +235,17 @@ pub(super) fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) ->
         // Not yet told its own name: only the Master's worker, told it is.
         return mine && master.is_some_and(|master| master == saved.me && !master.is_empty());
     }
-    match master.filter(|master| workers.contains(master)) {
-        Some(master) => master == saved.me,
-        None => workers.first() == Some(&saved.me.as_str()),
+    runner(&runners(saved, record), master) == Some(saved.me.as_str())
+}
+
+/// The workers that are runs, by name, as last synced.
+pub fn runs() -> Vec<String> {
+    if !coordinated() {
+        return Vec::new();
     }
+    read(&vendetta_protocol_rt::state_directory())
+        .map(|saved| saved.runs)
+        .unwrap_or_default()
 }
 
 /// The other workers' places, as last synced: none while alone.
@@ -248,6 +302,26 @@ pub(crate) fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
 pub fn me() -> String {
     read(&vendetta_protocol_rt::state_directory())
         .map(|saved| saved.me)
+        .unwrap_or_default()
+}
+
+/// This worker's name among a coordinator's, once it was told it.
+pub fn name() -> Option<String> {
+    coordinated().then(me).filter(|me| !me.is_empty())
+}
+
+/// Whether this worker is on a host another one made, as the coordinator last
+/// said: nothing a project file declares runs there.
+pub fn contained() -> bool {
+    coordinated()
+        && read(&vendetta_protocol_rt::state_directory())
+            .is_ok_and(|saved| saved.made.contains(&saved.me))
+}
+
+/// The workers that are [`contained`], by name.
+pub fn made() -> Vec<String> {
+    read(&vendetta_protocol_rt::state_directory())
+        .map(|saved| saved.made)
         .unwrap_or_default()
 }
 
@@ -392,6 +466,8 @@ pub(super) fn adopt_in(dir: &Path, reply: ProjectsSyncReply) -> Result<bool> {
         saved.places = reply.places;
         saved.bindings = reply.bindings;
         saved.workflows = reply.workflows;
+        saved.made = reply.made;
+        saved.runs = reply.runs;
         changed = *saved != before;
         changed
     })?;

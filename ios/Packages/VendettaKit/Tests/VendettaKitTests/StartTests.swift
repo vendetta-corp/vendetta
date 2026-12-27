@@ -74,6 +74,22 @@ final class StartTests: XCTestCase {
         XCTAssertNil(Topic(id: "t", title: "Ready", state: .idle).startView())
     }
 
+    /// Where a start goes: a run made for it by its own kind, one going by its worker's, a sandbox on its host.
+    func testAStartSaysWhereItGoes() {
+        let acme = WireRunKind(kind: "acme", name: "Acme run", glyph: "A", svg: "<svg/>", png: "")
+        let workers = [WireWorkerAddress(id: "w1", name: "acme-login", os: "linux", icon: nil, run: acme, url: nil, state: .linked)]
+        func goes(_ place: String?, run: WireRunKind? = nil) -> [String?] {
+            let start = WireStart(phase: .launching, reason: nil, since_ms: 0, step: nil, steps: nil, place: place, run: run, retry: nil, manager: nil)
+            let to = start.goes(among: workers)
+            return [to.host, to.sandbox, to.run?.kind]
+        }
+        XCTAssertEqual(goes(nil, run: acme), ["Acme run", nil, "acme"])
+        XCTAssertEqual(goes("acme-new", run: acme), ["acme-new", nil, "acme"])
+        XCTAssertEqual(goes("acme-login"), ["acme-login", nil, "acme"])
+        XCTAssertEqual(goes("vm/shop"), ["vm", "shop", nil])
+        XCTAssertEqual(goes(nil), [nil, nil, nil])
+    }
+
     func testAStartingChatIsNeitherStoppedInterruptedNorSentAVoiceNoteButCanBeDeleted() {
         let starting = engineTopic("t", "Claude", "starting", ["start": ["phase": "launching", "since_ms": 0]])
         XCTAssertEqual(

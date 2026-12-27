@@ -115,7 +115,7 @@ def main():
                              for name in ('coordinator', 'a', 'b'))
 
         def runs(worker, id='on-b'):
-            return worker['control'].call('schedule_history', {'id': id})['history']
+            return owned_worker.kept_runs(worker['env'], id)
 
         # On-demand schedules placed on B, made on A: both cache them, targeted at B. A failed
         # run stops its schedule, so each hook has its own.

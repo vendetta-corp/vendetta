@@ -61,49 +61,77 @@ fn remember_master(
 
 const APP_FILE: &str = "app.json";
 
+/// The coordinator's own app and the web app's address, as `coordinator_app` answers.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct ToldApp {
+    app_url: Option<String>,
+    #[serde(default)]
+    web_address: Option<String>,
+}
+
 /// What the coordinator last said of its own app, kept in `directory`.
-fn told_app(directory: &Path) -> Option<String> {
-    std::fs::read(directory.join(APP_FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Option<String>>(&bytes).ok())
-        .flatten()
+fn told_app(directory: &Path) -> ToldApp {
+    let kept = std::fs::read(directory.join(APP_FILE)).ok();
+    kept.and_then(|kept| serde_json::from_slice(&kept).ok())
+        .unwrap_or_default()
+}
+
+/// Whether devices reach an app that shows what waits for the owner: the
+/// coordinator's, as it last said, or this worker's own.
+pub(crate) fn in_an_app() -> bool {
+    let config = vendetta_base::config::running()
+        .map(Path::to_owned)
+        .unwrap_or_else(vendetta_base::config::default_path);
+    told_app(&directory()).app_url.is_some() || app_url(&config).is_some()
+}
+
+/// This worker's name, as the coordinator lists it.
+pub(crate) fn own_name() -> Option<String> {
+    let me = vendetta_base::enrollment::worker_id()?;
+    let listed = workers().workers.into_iter();
+    listed
+        .filter(|worker| worker.id == me)
+        .map(|worker| super::cards::plain(&worker.name))
+        .next()
 }
 
 /// Keeps what the coordinator said of its own app in `directory`: whether it changed.
-fn remember_app(directory: &Path, app_url: Option<&str>) -> Result<bool> {
-    if told_app(directory).as_deref() == app_url {
+fn remember_app(directory: &Path, app: &ToldApp) -> Result<bool> {
+    if told_app(directory) == *app {
         return Ok(false);
     }
-    write_private(&directory.join(APP_FILE), &serde_json::to_vec(&app_url)?)?;
+    write_private(&directory.join(APP_FILE), &serde_json::to_vec(app)?)?;
     Ok(true)
 }
 
+/// Keeps the coordinator's answer of its own app in `directory`: whether it
+/// changed. No answer, as from one that is stopping, changes nothing: its app's
+/// page needs this worker then.
+fn answered_app(directory: &Path, answer: Result<serde_json::Value>) -> Result<bool> {
+    remember_app(directory, &serde_json::from_value(answer?)?)
+}
+
 /// Asks the coordinator for its own app's address, on a thread and channel
-/// of its own, once per link. A coordinator that does not know the call
-/// answers an error, and then there is none.
+/// of its own: once per link, and again in a while when that fails.
 fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
     let (link, hooks) = (link.clone(), hooks.clone());
     let _ = vendetta_instance::Builder::new()
         .name("coordinator app".into())
         .spawn(move || {
-            let told = link
-                .lease()
-                .and_then(|mut lease| {
-                    lease.call(
-                        "coordinator_app",
-                        serde_json::json!({}),
-                        Duration::from_secs(20),
-                    )
-                })
-                .map(|answer| answer["app_url"].as_str().map(str::to_owned))
-                .unwrap_or_else(|error| {
-                    eprintln!("Coordinator link: its app's address: {error:#}");
-                    None
-                });
-            match remember_app(&directory(), told.as_deref()) {
+            let told = link.lease().and_then(|mut lease| {
+                lease.call(
+                    "coordinator_app",
+                    serde_json::json!({}),
+                    Duration::from_secs(20),
+                )
+            });
+            match answered_app(&directory(), told) {
                 Ok(true) => (hooks.deliver)(&Event::Coordinator),
                 Ok(false) => {}
-                Err(error) => eprintln!("Coordinator link: keeping its app's address: {error:#}"),
+                Err(error) => {
+                    eprintln!("Coordinator link: its app's address: {error:#}");
+                    ask_again(&WANT_APP);
+                }
             }
         });
 }
@@ -111,8 +139,14 @@ fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fle
 const WORKERS_FILE: &str = "workers.json";
 
 vendetta_instance::instance_local! {
-    /// The coordinator said its workers changed: asked again in the next pass.
-    static WANT_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// When the coordinator's workers are asked again: at once as it says they
+    /// changed, or a while after it did not answer.
+    static WANT_WORKERS: std::sync::Mutex<Option<Instant>> = const { std::sync::Mutex::new(None) };
+}
+
+vendetta_instance::instance_local! {
+    /// When the coordinator is asked for its app's address again, after it did not answer.
+    static WANT_APP: std::sync::Mutex<Option<Instant>> = const { std::sync::Mutex::new(None) };
 }
 
 vendetta_instance::instance_local! {
@@ -135,9 +169,50 @@ impl Drop for OneAtATime {
     }
 }
 
+/// Settles the runs this worker made, each minute, on a thread of its own:
+/// one whose worker is gone is removed.
+fn tidy_runs() {
+    vendetta_instance::instance_local! {
+        static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    }
+    vendetta_instance::instance_local! {
+        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    }
+    let every = vendetta_protocol::timer("RUN_TIDY", Duration::from_secs(60));
+    let mut last = LAST.lock().unwrap();
+    if last.is_some_and(|at| at.elapsed() < every) {
+        return;
+    }
+    let Some(running) = OneAtATime::start(RUNNING.instance_value()) else {
+        return;
+    };
+    *last = Some(Instant::now());
+    let _ = vendetta_instance::Builder::new()
+        .name("runs".into())
+        .spawn(move || {
+            let _running = running;
+            if let Err(error) = vendetta_people::hosts::runs::tidy() {
+                eprintln!("Hosts: looking after the runs made here: {error:#}");
+            }
+        });
+}
+
 /// The coordinator's `workers` event: its list is asked again.
 pub(crate) fn want_workers() {
-    WANT_WORKERS.store(true, std::sync::atomic::Ordering::Release);
+    *WANT_WORKERS.lock().unwrap() = Some(Instant::now());
+}
+
+/// How soon a coordinator that did not answer is asked for its workers, or its
+/// app's address, again, while this link is up: a relink asks at once.
+const WORKERS_AGAIN: Duration = Duration::from_secs(15);
+
+/// The coordinator did not answer: `want` is asked again in a while, or as
+/// soon as something else wants it.
+fn ask_again(want: &Mutex<Option<Instant>>) {
+    let again = vendetta_protocol::timer("WORKERS_AGAIN", WORKERS_AGAIN);
+    want.lock()
+        .unwrap()
+        .get_or_insert_with(|| Instant::now() + again);
 }
 
 /// How soon another worker that did not answer is asked for its notes again.
@@ -155,6 +230,21 @@ pub(crate) fn want_notes() {
         .lock()
         .unwrap()
         .get_or_insert_with(|| Instant::now() + again);
+}
+
+/// Whether a failed ask of the coordinator's workers waits to go again.
+#[cfg(test)]
+pub(crate) fn workers_asked_again() -> bool {
+    WANT_WORKERS
+        .lock()
+        .unwrap()
+        .is_some_and(|at| at > Instant::now())
+}
+
+/// Whether a failed ask for the coordinator's app's address waits to go again.
+#[cfg(test)]
+pub(crate) fn app_asked_again() -> bool {
+    WANT_APP.lock().unwrap().is_some()
 }
 
 /// What the coordinator last said of its workers, kept in `directory`.
@@ -196,10 +286,19 @@ fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker:
                     )
                 })
                 .and_then(|answer| Ok(serde_json::from_value::<ListWorkersReply>(answer)?));
+            let known = workers().workers;
             match told.and_then(|workers| remember_workers(&directory(), &workers)) {
-                Ok(true) => (hooks.deliver)(&Event::Workers),
+                Ok(true) => {
+                    (hooks.deliver)(&Event::Workers);
+                    if known.iter().any(|worker| !enrolled_with(&worker.id)) {
+                        crate::worker::fleet::left(&hooks);
+                    }
+                }
                 Ok(false) => {}
-                Err(error) => eprintln!("Coordinator link: its workers: {error:#}"),
+                Err(error) => {
+                    eprintln!("Coordinator link: its workers: {error:#}");
+                    ask_again(&WANT_WORKERS);
+                }
             }
         });
 }
@@ -225,6 +324,11 @@ pub fn workers() -> ListWorkersReply {
         }
     }
     told
+}
+
+/// Whether worker `id` is one of the coordinator's, as it last said.
+pub(crate) fn enrolled_with(id: &str) -> bool {
+    workers().workers.iter().any(|worker| worker.id == id)
 }
 
 /// `worker_set_icon` on a worker: passed to the coordinator, which keeps it.
@@ -354,7 +458,10 @@ pub fn status() -> CoordinatorStatusReply {
     status.leases = super::leases::held();
     status.master = enrollment().and_then(|_| told_master());
     status.proxies = vendetta_base::proxies::told().filter(|proxies| proxies.any());
-    status.app_url = enrollment().and_then(|_| told_app(&directory()));
+    let app = enrollment()
+        .map(|_| told_app(&directory()))
+        .unwrap_or_default();
+    (status.app_url, status.web_address) = (app.app_url, app.web_address);
     status.worker_name = enrollment()
         .map(|_| vendetta_projects::projects::registry::me())
         .filter(|name| !name.is_empty());
@@ -382,6 +489,7 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
                 master: None,
                 proxies: None,
                 app_url: None,
+                web_address: None,
             });
             true
         }
@@ -482,7 +590,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             );
         }
         let mut was_linked = false;
-        let mut downgrade_to_6 = false;
+        let mut again = None;
         let result = linked(
             LinkContext {
                 path,
@@ -493,7 +601,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
                 publish,
                 hooks: &hooks,
             },
-            &mut downgrade_to_6,
+            &mut again,
             || {
                 was_linked = true;
                 backoff.reset();
@@ -506,15 +614,14 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
-        if downgrade_to_6 && hello_protocol > LINK_PROTOCOL_MIN {
-            hello_protocol = LINK_PROTOCOL_MIN;
+        if let Some(protocol) = again {
+            hello_protocol = protocol;
             fast_retry = true;
             continue;
         }
-        if was_linked {
-            // Try the newest protocol again on the next reconnect in case the coordinator upgraded.
-            hello_protocol = LINK_PROTOCOL;
-        }
+        // The newest again at the next: said older than it is, to a coordinator
+        // that was updated meanwhile, this worker would seem to need the update.
+        hello_protocol = LINK_PROTOCOL;
         if let Err(error) = &result {
             eprintln!("Coordinator link ({url}): {error:#}");
         }
@@ -541,6 +648,20 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
     }
 }
 
+/// The link protocol to try after a coordinator refused `spoken` with `error`:
+/// one number down, as its newest is the one to speak. Calls between workers
+/// need more than its oldest.
+fn older_protocol(spoken: u32, error: &str) -> Option<u32> {
+    (spoken > LINK_PROTOCOL_MIN && error.contains("speaks link protocol")).then(|| spoken - 1)
+}
+
+/// The link protocol to try instead of `spoken`, welcomed by a coordinator whose
+/// newest is `newest`: it took over from an older one, which had refused more.
+fn newer_protocol(spoken: u32, newest: u32) -> Option<u32> {
+    let both = newest.min(LINK_PROTOCOL);
+    (both > spoken).then_some(both)
+}
+
 /// How often the link's loop runs its pass while nothing comes: lease
 /// calls, events, and devices are taken there.
 pub(crate) const IDLE: Duration = Duration::from_millis(50);
@@ -558,7 +679,8 @@ struct LinkContext<'a> {
 /// One link: hello, then the link both ways until it ends, goes silent, or
 /// this worker leaves or changes coordinator. `up` runs once it is welcome.
 /// While it is up, this worker's listings hold the fleet's (`fleet.rs`).
-fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) -> Result<()> {
+/// `again` is the link protocol to dial with at once instead.
+fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> Result<()> {
     let LinkContext {
         path,
         url,
@@ -596,17 +718,20 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
             build: _,
             protocol: welcome_protocol,
         } if worker_id == enrolled.worker_id => {
+            let newest = welcome_protocol.unwrap_or(LINK_PROTOCOL_MIN);
+            // Before anything goes over this link: nothing is cut off.
+            *again = newer_protocol(hello_protocol, newest);
+            if again.is_some() {
+                let _ = socket.close(None);
+                let _ = socket.flush();
+                bail!("The coordinator speaks link protocol {newest}, newer than {hello_protocol}");
+            }
             // Its proxies serve this worker's agents and sandboxes from now on.
             super::proxies::remember(&proxies);
-            let negotiated = welcome_protocol
-                .unwrap_or(LINK_PROTOCOL_MIN)
-                .min(hello_protocol);
-            (master, negotiated)
+            (master, newest.min(hello_protocol))
         }
         Own::Refused { error } => {
-            if hello_protocol > LINK_PROTOCOL_MIN && error.contains("link protocol 6") {
-                *downgrade_to_6 = true;
-            }
+            *again = older_protocol(hello_protocol, &error);
             bail!("The coordinator refused this worker: {error}");
         }
         other => bail!("Unexpected answer: {other:?}"),
@@ -622,8 +747,8 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     };
     let (link, lines) =
         vendetta_base::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
-    let resumable = negotiated >= 7;
-    link.set_resumable_pipes(resumable);
+    link.agreed(negotiated);
+    let telling = super::fleet_agents::Telling::start(&link, hooks, negotiated)?;
     *CURRENT_LINK.lock().unwrap() = Some(link.clone());
     // What happened while unlinked is the fleet's to reread, not to pass on.
     while hooks.events.lock().unwrap().try_recv().is_ok() {}
@@ -641,12 +766,14 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     crate::worker::fleet::changed(hooks);
     // Deletions made while unlinked, or that it did not answer.
     crate::worker::fleet::retell_deleted();
+    vendetta_agents::agents::message_log::linked();
     vendetta_projects::projects::registry::want_sync();
+    *WANT_APP.lock().unwrap() = None;
     ask_app(&link, hooks);
-    WANT_WORKERS.store(false, std::sync::atomic::Ordering::Release);
+    *WANT_WORKERS.lock().unwrap() = None;
     ask_workers(&link, hooks);
     up();
-    if resumable {
+    if link.resumable_pipes() {
         let now = Instant::now();
         let to_resume: Vec<_> = SUSPENDED_OPENED
             .lock()
@@ -709,6 +836,10 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                         publish(&Event::Order);
                     } else if store == vendetta_agents::agents::shared::PINS {
                         publish(&Event::Pins);
+                    } else if store == vendetta_agents::agents::shared::DELETIONS {
+                        for event in [Event::Deletions, Event::Agents, Event::History] {
+                            publish(&event);
+                        }
                     } else {
                         // Teams and mutes show in every listing.
                         for event in [Event::Teams, Event::Agents] {
@@ -725,6 +856,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 } => super::shared_settings::told(&name, &entries, &placement),
                 Own::Installs(installs) => crate::plugins::install::auto::told(installs),
                 Own::ProxyFolders { folders } => super::proxies::folders(folders),
+                Own::AgentsAgain {} => telling.again(),
                 // The coordinator's pipe from another gateway to this one's.
                 Own::Connect {
                     s,
@@ -749,6 +881,9 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 return Ok(false);
             }
             heartbeat.beat();
+            if link.answered() {
+                super::proxies::wake_awaiting();
+            }
             // Lease calls, each on a channel of its own; the answer is the
             // leases module's to take.
             let (calls, changed) = super::leases::calls();
@@ -760,8 +895,21 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
             }
             projects_sync(&link);
             super::shared_settings::retry();
-            if WANT_WORKERS.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            let workers_due = WANT_WORKERS
+                .lock()
+                .unwrap()
+                .take_if(|at| *at <= Instant::now())
+                .is_some();
+            if workers_due {
                 ask_workers(&link, hooks);
+            }
+            let app_due = WANT_APP
+                .lock()
+                .unwrap()
+                .take_if(|at| *at <= Instant::now())
+                .is_some();
+            if app_due {
+                ask_app(&link, hooks);
             }
             let notes_due = WANT_NOTES
                 .lock()
@@ -782,7 +930,10 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 }
             }
             for event in &events {
-                link.event(event);
+                match event {
+                    Event::Agents if telling.tells() => telling.changed(),
+                    event => link.event(event),
+                }
             }
             // This worker's own devices, whenever they change: the
             // coordinator adopts them.
@@ -819,6 +970,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 sync_claims();
                 super::proxies::sync();
                 crate::tools::pipe::sync();
+                tidy_runs();
                 if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
                     return Ok(false);
                 }
@@ -1251,7 +1403,7 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
     match told {
         Ok(()) => println!("Left the coordinator; this worker works alone."),
         Err(error) => println!(
-            "This worker works alone now, but the coordinator was not told ({error:#}): run `vendetta coordinator remove` there."
+            "This worker works alone now, but the coordinator was not told ({error:#}). Unless it joins again, run `vendetta coordinator remove` there: its chats then go from every app."
         ),
     }
     Ok(())
@@ -1337,6 +1489,42 @@ mod tests {
     use vendetta_base::settings::coordinator::{Settings, validate};
 
     #[test]
+    fn an_older_coordinator_is_spoken_to_by_its_newest_protocol() {
+        // As its `Registry::link` refuses, each speaking up to `newest`.
+        let agreed = |newest: u32| {
+            let mut spoken = LINK_PROTOCOL;
+            while spoken > newest {
+                let error =
+                    format!("This coordinator speaks link protocol 6..={newest}, not {spoken}");
+                spoken = older_protocol(spoken, &error).unwrap();
+            }
+            spoken
+        };
+        for newest in LINK_PROTOCOL_MIN..=LINK_PROTOCOL {
+            assert_eq!(agreed(newest), newest);
+        }
+        assert_eq!(
+            older_protocol(LINK_PROTOCOL_MIN, "speaks link protocol 9..=9"),
+            None
+        );
+        let other = "Unknown worker or revoked token: join again";
+        assert_eq!(older_protocol(LINK_PROTOCOL, other), None);
+    }
+
+    #[test]
+    fn a_link_below_the_newest_both_speak_is_made_again_and_no_other() {
+        for spoken in LINK_PROTOCOL_MIN..=LINK_PROTOCOL {
+            // Older: its newest is what this worker came down to.
+            assert_eq!(newer_protocol(spoken, spoken), None);
+            assert_eq!(newer_protocol(spoken, LINK_PROTOCOL_MIN), None);
+            // Updated meanwhile, to this worker's version or past it.
+            let again = (spoken < LINK_PROTOCOL).then_some(LINK_PROTOCOL);
+            assert_eq!(newer_protocol(spoken, LINK_PROTOCOL), again);
+            assert_eq!(newer_protocol(spoken, LINK_PROTOCOL + 1), again);
+        }
+    }
+
+    #[test]
     fn join_adds_the_table_and_leave_takes_only_it() {
         let raw = "# mine\n[master]\nenabled = false\n";
         let joined = with_table(raw, "https://c.example");
@@ -1383,15 +1571,22 @@ mod tests {
     fn the_coordinators_app_is_kept_until_it_changes() {
         let directory = tempfile::tempdir().unwrap();
         let directory = directory.path();
-        assert_eq!(told_app(directory), None);
-        assert!(remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
-        assert!(!remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
-        assert_eq!(
-            told_app(directory).as_deref(),
-            Some("wss://fleet-app.example/v1")
+        assert_eq!(told_app(directory), ToldApp::default());
+        let answer = |web: Option<&str>| serde_json::json!({"app_url": "wss://fleet-app.example/v1", "web_address": web});
+        assert!(answered_app(directory, Ok(answer(None))).unwrap());
+        assert!(!answered_app(directory, Ok(answer(None))).unwrap());
+        let web = Some("https://web.example");
+        assert!(
+            answered_app(directory, Ok(answer(web))).unwrap(),
+            "its web app moved"
         );
-        assert!(remember_app(directory, None).unwrap());
-        assert_eq!(told_app(directory), None);
+        let told = told_app(directory);
+        assert_eq!(told.app_url.as_deref(), Some("wss://fleet-app.example/v1"));
+        assert_eq!(told.web_address.as_deref(), web);
+        assert!(answered_app(directory, Err(anyhow::anyhow!("the link ended"))).is_err());
+        assert_eq!(told_app(directory), told);
+        assert!(answered_app(directory, Ok(serde_json::json!({ "app_url": null }))).unwrap());
+        assert_eq!(told_app(directory), ToldApp::default());
     }
 
     #[test]
@@ -1407,13 +1602,17 @@ mod tests {
     fn leaving_forgets_what_the_coordinator_told() {
         let directory = tempfile::tempdir().unwrap();
         let directory = directory.path();
-        assert!(remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
+        let app = ToldApp {
+            app_url: Some("wss://fleet-app.example/v1".into()),
+            web_address: None,
+        };
+        assert!(remember_app(directory, &app).unwrap());
         assert!(remember_workers(directory, &ListWorkersReply::default()).unwrap());
         std::fs::write(directory.join(MASTER_FILE), "{}").unwrap();
         std::fs::write(directory.join("proxies.json"), "{}").unwrap();
         std::fs::write(directory.join("enrollment.json"), "{}").unwrap();
         forget_coordinator(directory);
-        assert_eq!(told_app(directory), None);
+        assert_eq!(told_app(directory), ToldApp::default());
         assert_eq!(told_workers(directory), None);
         assert!(!directory.join(MASTER_FILE).exists());
         assert!(!directory.join("proxies.json").exists());

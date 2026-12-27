@@ -273,8 +273,8 @@ extension AppModel {
 
     static let markSendsKey = "markSends"
 
-    static func loadMarkSends() -> [String: MarkSend] {
-        guard let data = UserDefaults.standard.object(forKey: markSendsKey) as? Data,
+    static func loadMarkSends(_ defaults: UserDefaults = .standard) -> [String: MarkSend] {
+        guard let data = defaults.object(forKey: markSendsKey) as? Data,
             let sends = try? JSONDecoder().decode([String: MarkSend].self, from: data)
         else { return [:] }
         return sends
@@ -282,9 +282,9 @@ extension AppModel {
 
     private func saveMarkSends() {
         if markSends.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.markSendsKey)
+            defaults.removeObject(forKey: Self.markSendsKey)
         } else if let data = try? JSONEncoder().encode(markSends) {
-            UserDefaults.standard.set(data, forKey: Self.markSendsKey)
+            defaults.set(data, forKey: Self.markSendsKey)
         }
     }
 
@@ -310,11 +310,25 @@ extension AppModel {
 
     func failLocal(clientId: String, message: String) {
         unanswered[clientId] = nil
-        change { $0.applying(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)])).changes }
+        change { $0.failLocal(clientId: clientId, why: message) }
         Haptics.error()
         letSleep(clientId)
-        settleSend(clientId, .failed(message))
+        // A page hears that one nothing confirmed may have gone.
+        settleSend(clientId, message == ChatState.unconfirmed ? .uncertain(Self.sendDropped) : .failed(message))
         scheduleSave()
+    }
+
+    static let sendDropped = "The connection dropped before Vendetta confirmed it. Check the chat before sending again."
+
+    /// Whether Send again may run a message twice: another server serves than
+    /// the one it went to, which never confirmed it, or would not know it again.
+    func mayRunTwice(_ message: Message) -> Bool {
+        message.clientId.map { !knownAgain($0) || state.mayRunTwice(clientId: $0, server: directId) } ?? false
+    }
+
+    /// What Send again says first of a send nothing confirmed.
+    func sendAgainNote(_ message: Message) -> String {
+        mayRunTwice(message) ? Self.words.againTwice : Self.words.againOnce
     }
 
     /// Keeps the app running in the background until a send is answered, as
@@ -353,7 +367,12 @@ extension AppModel {
         switch message.delivery {
         case .failed:
             guard let client = message.clientId else { return }
-            if let why = sendAgain(message, client: client) { toast = Toast(text: why, isError: true) }
+            if let why = sendAgain(message, client: client) {
+                toast = Toast(text: why, isError: true)
+            } else if uploadSends[client]?.cancelled == true {
+                uploadSends[client]?.cancelled = nil
+                saveUploadSends()
+            }
         case .rejected where message.marks != nil:
             // The rejected message stays as the server keeps it; the send goes again whole.
             _ = resendMarks(message)
@@ -363,7 +382,7 @@ extension AppModel {
                 return
             }
             send(
-                text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments,
+                text: message.text, topic: message.topic, replyTo: replied(message), attachments: attachments,
                 mentions: Self.photoMentions(message.text, attachments))
         default:
             return
@@ -375,7 +394,7 @@ extension AppModel {
     /// kept them, with its uploads under the same IDs. Its old copy goes once
     /// the new one is ready. Nil once it is on its way, else why not.
     private func sendAgain(_ message: Message, client: String) -> String? {
-        let topic = message.topic
+        let (topic, replyTo) = (message.topic, replied(message))
         if message.pageMarks != nil { return "Send the marks again from their page." }
         if message.marks != nil {
             guard let send = markSends[client],
@@ -392,7 +411,7 @@ extension AppModel {
             guard !refusedUnreachable(topic) else { return toast?.text }
             forget(client)
             post(
-                text: message.text, topic: topic, replyTo: message.replyTo, progressItem: Self.progressReply(message),
+                text: message.text, topic: topic, replyTo: replyTo, progressItem: Self.progressReply(message),
                 mentions: Self.photoMentions(message.text, []), clientId: client)
             return nil
         }
@@ -403,9 +422,14 @@ extension AppModel {
         guard !refusedUnreachable(topic) else { return toast?.text }
         forget(client)
         post(
-            text: message.text, topic: topic, replyTo: message.replyTo, progressItem: Self.progressReply(message),
+            text: message.text, topic: topic, replyTo: replyTo, progressItem: Self.progressReply(message),
             attachments: attachments, mentions: Self.photoMentions(message.text, attachments), clientId: client)
         return nil
+    }
+
+    /// What a message replied to, as it was sent: drawn from the message log, it names what is on screen.
+    private func replied(_ message: Message) -> String? {
+        state.find(message.topic, id: message.id)?.replyTo ?? message.replyTo
     }
 
     /// The Progress item a message replied to, to reply to again.
@@ -415,7 +439,7 @@ extension AppModel {
 
     /// Takes a message out of its chat before it goes again under its client
     /// ID: a failed one is discarded, a sent one first failed here.
-    private func forget(_ client: String) {
+    func forget(_ client: String) {
         change { state in
             var changes = Changes()
             if let message = state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first,
@@ -430,13 +454,28 @@ extension AppModel {
 
     /// The sends a restart lost (`lost`), each sent again once under its own
     /// client ID with its attachments; one this device can no longer send
-    /// shows as not sent, with why. One already on its way here is left to go.
+    /// shows as not sent, with why. One already on its way here is left to go,
+    /// its files first (`lostUploading`); one whose upload the owner cancelled stays so.
     func takeLost(_ events: [JSON]) {
         var seen: Set<String> = []
         for event in events where event["type"] == "lost" {
             for lost in event["sends"].array ?? [] {
-                guard let client = lost["client_id"].string, seen.insert(client).inserted,
-                    unanswered[client] == nil, uploadTasks[client] == nil, !lostUnsendable.contains(client),
+                guard let client = lost["client_id"].string, seen.insert(client).inserted else { continue }
+                if uploadTasks[client] != nil {
+                    lostUploading.insert(client)
+                    continue
+                }
+                if let send = uploadSends[client], send.cancelled == true {
+                    // The chat may show the lost copy again: it stays cancelled, or gone.
+                    change { state in
+                        var changes = state.failLocal(clientId: client, why: Self.uploadCancelled)
+                        if send.uploads.isEmpty { changes.formUnion(state.discard(clientId: client)) }
+                        return changes
+                    }
+                    scheduleSave()
+                    continue
+                }
+                guard unanswered[client] == nil, !lostUnsendable.contains(client),
                     let message = state.sent(clientId: client, in: lost["topic"].string)
                         ?? state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first
                 else { continue }
@@ -554,10 +593,13 @@ extension AppModel {
         stopUploading(client)
         if let send = uploadSends.removeValue(forKey: client) {
             cancelUploads(send.uploads)
+            if send.cancelled == true { uploadSends[client] = UploadSend(topic: send.topic, uploads: [], at: send.at, cancelled: true) }
             saveUploadSends()
         }
         change { $0.discard(clientId: client) }
         unanswered[client] = nil
+        lostUploading.remove(client)
+        forgetAttempt(client)
         localUploads[client] = nil
         release(message)
         releaseHeld(client)
@@ -637,7 +679,7 @@ extension AppModel {
         var replace = false
         if session == nil {
             guard let credentials = keychain.load() else { return false }
-            connect(url: credentials.server, credentials: .token(credentials.token))
+            connect(url: address(credentials), credentials: .token(credentials.token))
         } else if !foreground, isOnline {
             replace = true
         }

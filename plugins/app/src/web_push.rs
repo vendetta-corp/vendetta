@@ -230,6 +230,7 @@ pub(crate) fn payload(preview: bool, notice: &crate::apns::Notice) -> String {
         "message": notice.message,
         "question": notice.question,
         "alert": notice.sound,
+        "rings": notice.rings(),
         "badge": notice.badge,
     })
     .to_string()
@@ -367,7 +368,7 @@ fn worker(
             continue;
         }
         let payload = payload(settings.preview, &notice);
-        let urgent = notice.question || notice.sound.is_some();
+        let urgent = notice.question || notice.flagged || notice.sound.is_some();
         for (device, subscription) in targets {
             match deliver(&agent, &vapid, &subject, &subscription, &payload, urgent) {
                 Ok(Delivery::Sent) => {}

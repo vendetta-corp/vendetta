@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { launchProjects } from "./launch";
 import placement from "../../../fixtures/kit/placement.json";
-import { offersPlaces, placeDetail, placeGroups, placeName, placeOf, placeOfChat, placeTitle, picksPlace, placesOf, startsThere, statusThere } from "./places";
+import { offersPlaces, placeOf, placeOfChat, placeTitle, placeViews, picksPlace, placesOf } from "./places";
 import { parseProjects } from "./support";
 import type * as Wire from "./wire";
 
@@ -53,24 +53,24 @@ describe("project records", () => {
     expect(placeOf(shop, "mac")?.place).toBe("mac");
     expect(placeOf(shop, "nowhere")?.place).toBe("gpu");
     expect(placeTitle("host")).toBe("This computer");
-    expect(placeDetail(shop.places![0])).toBe("Linux · gpu, big");
-    expect(placeDetail(notes.places![0])).toBe("");
-    expect(shop.places!.map((p) => statusThere(p, false))).toEqual(["Clones it there first", "In ~/work/shop", "forge.test does not answer from mac"]);
-    expect(statusThere(notes.places![1], false)).toBe("No checkout there, and it cannot be cloned");
+    expect(placeViews(shop)[0].detail).toBe("Linux · gpu, big");
+    expect(placeViews(notes)[0].detail).toBe("");
+    expect(placeViews(shop).map((p) => p.status)).toEqual(["Clones it there first", "In ~/work/shop", "forge.test does not answer from mac"]);
+    expect(placeViews(notes)[1].status).toBe("No checkout there, and it cannot be cloned");
     const unlinked: Wire.ProjectPlace = { place: "edge", os: "linux", tags: [], clonable: false, refused: "worker_unreachable" };
-    expect(statusThere(unlinked, false)).toBe("Not reachable now");
-    expect(startsThere(unlinked, false)).toBe(false);
-    expect(placeDetail({ place: "mac", os: "macos", tags: [], clonable: true })).toBe("macOS");
+    const mac: Wire.ProjectPlace = { place: "mac", os: "macos", tags: [], clonable: true };
     const fresh: Wire.ProjectPlace = { place: "shop", kind: "sandbox", os: "linux", tags: [], clonable: true };
     const made: Wire.ProjectPlace = { place: "mac/shop", kind: "sandbox", on: "mac", os: "linux", tags: [], checkout: "/src/shop", clonable: false };
-    expect([placeName(fresh, "shop"), placeDetail(fresh), statusThere(fresh, false)]).toEqual([
-      "New sandbox for shop",
-      "On this computer · Linux",
-      "Made first, with its own clone",
+    const fleet: Wire.ProjectPlace[] = [fresh, unlinked, { place: "acme", kind: "run", os: "", tags: [], clonable: true }, made, mac];
+    // Hosts, a new run after them, then sandboxes: only a new run is no default.
+    expect(placeViews({ ...shop, places: fleet, runs: [{ kind: "acme", name: "Acme run", glyph: "", svg: "", png: "" }] }).map((p) => [p.name, p.detail, p.status, p.starts, p.can_be_default])).toEqual([
+      ["edge", "Linux", "Not reachable now", false, true],
+      ["mac", "macOS", "Clones it there first", true, true],
+      ["New Acme run", "", "Starts one for this agent", true, false],
+      ["New sandbox for shop", "On this computer · Linux", "Made first, with its own clone", true, true],
+      ["shop", "Sandbox on mac · Linux", "In /src/shop", true, true],
     ]);
-    expect([placeName(made, "shop"), placeDetail(made)]).toEqual(["shop", "Sandbox on mac · Linux"]);
-    expect(placeGroups([fresh, unlinked, made]).hosts).toEqual([unlinked]);
-    expect(shop.places!.map((p) => startsThere(p, false))).toEqual([true, true, false]);
+    expect(placeViews(shop).map((p) => p.starts)).toEqual([true, true, false]);
     // Only one's own record with more than one place asks where.
     expect([chats, shop, notes].map(offersPlaces)).toEqual([false, true, true]);
     expect(offersPlaces({ name: "soup", cwd: "/p/soup" })).toBe(false);
@@ -94,9 +94,7 @@ describe("project records", () => {
     expect(offersPlaces(chats)).toBe(false);
     expect(picksPlace(chats)).toBe(true);
     expect(placeOf(chats)?.place).toBe("host");
-    expect(startsThere(placesOf(chats)[1], true)).toBe(true);
-    expect(startsThere(placesOf(chats)[1], false)).toBe(false);
-    expect(statusThere(placesOf(chats)[1], true)).toBe("In a folder of its own there");
+    expect(placeViews(chats)[1]).toMatchObject({ starts: true, status: "In a folder of its own there" });
   });
 });
 

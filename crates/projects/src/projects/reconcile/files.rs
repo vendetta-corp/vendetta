@@ -3,6 +3,7 @@
 
 use super::{
     MAX_ROOTS, Reconciler,
+    agents::listed_run,
     state::{approved_only, bind, denied_everywhere, places_for},
 };
 use crate::projects::file::{self, Checked, FileStatus, agent_status, schedule_status};
@@ -268,8 +269,12 @@ impl Reconciler {
         roots.retain(|root| kept.contains(root) || file::project_key(root).is_none());
         // With a coordinator, one worker of those with a checkout runs a
         // project's declared agents: the others leave its file alone.
+        // On a host another worker made none runs, so none is offered.
         let projects = crate::projects::registry::store();
-        roots.retain(|root| file::project_key(root).is_none_or(|key| projects.runs_declared(&key)));
+        let contained = crate::projects::registry::contained();
+        roots.retain(|root| {
+            !contained && file::project_key(root).is_none_or(|key| projects.runs_declared(&key))
+        });
         self.known_as = roots
             .iter()
             .filter_map(|root| {
@@ -666,15 +671,10 @@ impl Reconciler {
                     .iter()
                     .find(|agent| agent.folder == *folder && agent.id == *id && !agent.superseded);
                 let run = self.runs.get(&(folder.clone(), id.clone()));
-                let running = binding.is_some_and(|binding| {
-                    live.iter().any(|agent| {
-                        ["conversation_key", "process_key"].iter().any(|field| {
-                            agent[*field]
-                                .as_str()
-                                .is_some_and(|value| binding.names(value))
-                        })
-                    })
+                let (listed, ending) = binding.map_or((None, false), |binding| {
+                    listed_run(binding, bindings::over(binding).as_deref(), &live)
                 });
+                let running = listed.is_some();
                 let approved = trust.approves(folder, "agent", id);
                 let (state, reason) = match binding {
                     _ if !trusted => ("untrusted", None),
@@ -693,6 +693,7 @@ impl Reconciler {
                         Some("stopped while idle; a prompt, schedule, or team update starts it".into()),
                     ),
                     Some(_) if running => ("running", run.and_then(|run| run.note.clone())),
+                    Some(_) if ending => ("waiting", Some("its last run is still ending".into())),
                     Some(binding)
                         if binding.place.is_none()
                             && let Some(why) =
@@ -755,6 +756,7 @@ impl Reconciler {
                 .unwrap_or_default();
             files.push(FileStatus {
                 folder: folder.clone(),
+                worker: None,
                 id: file::project_key(folder).unwrap_or_default(),
                 branch,
                 project: file::project_key(folder)

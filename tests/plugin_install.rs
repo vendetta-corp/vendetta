@@ -240,8 +240,6 @@ fn vendettas_own_groups_install_with_install_sh_and_remove_with_what_they_need()
     ] {
         std::fs::write(bin.join(name), "").unwrap();
     }
-    let web = owned.root.join("data/vendetta/web");
-    std::fs::create_dir_all(&web).unwrap();
     let remove = |name: &str| owned.run(&vendetta, &["plugin", "remove", name, "--yes"]);
     // What it needs stays.
     ok(remove("dictation"));
@@ -253,11 +251,10 @@ fn vendettas_own_groups_install_with_install_sh_and_remove_with_what_they_need()
         !refused.status.success() && stderr(&refused).contains("voice-calls needs app"),
         "{refused:?}"
     );
-    assert!(bin.join("vendetta-app").exists() && web.exists());
+    assert!(bin.join("vendetta-app").exists());
     ok(remove("voice-calls"));
-    // Its data folder goes with it.
     ok(remove("app"));
-    assert!(!bin.join("vendetta-app").exists() && !web.exists());
+    assert!(!bin.join("vendetta-app").exists());
     let refused = remove("core");
     assert!(
         !refused.status.success() && stderr(&refused).contains("The core stays"),

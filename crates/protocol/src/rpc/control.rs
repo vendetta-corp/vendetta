@@ -70,6 +70,9 @@ pub struct CheckedProjectFile {
 pub struct AdoptDeclared {
     /// The project's root as `project_files` names it.
     pub folder: String,
+    /// The file's `worker`; without it, the one that lists a file of this folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// The agent's id in the file.
     pub id: String,
     /// The running agent: its handle, conversation key, or process key.
@@ -270,6 +273,10 @@ pub struct TeamUpdate {
     /// The owner's request in a new manager's brief, which names its conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// The made host it is from, set by the coordinator: the manager gets the
+    /// text quoted, as that host's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 request!(TeamUpdate = "team_update" => Told);

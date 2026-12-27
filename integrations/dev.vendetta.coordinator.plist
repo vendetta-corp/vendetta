@@ -12,6 +12,8 @@
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>AbandonProcessGroup</key><true/>
+    <!-- Its plugins have 20 s to end. -->
+    <key>ExitTimeOut</key><integer>35</integer>
     <key>ThrottleInterval</key><integer>5</integer>
 </dict>
 </plist>

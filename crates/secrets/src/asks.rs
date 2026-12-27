@@ -6,9 +6,11 @@
 //! their chat history.
 
 use super::*;
+use crate::handing::SENT;
+use crate::requests::Answer;
 use vendetta_protocol::secrets::{
-    AskTarget, ConfigChange, ConfirmSubject, ConfirmTarget, MAX_LABEL, MAX_VALUE,
-    SecretRequestAnswer,
+    AskTarget, ConfirmSubject, ConfirmTarget, MAX_LABEL, MAX_VALUE, SecretRequestAnswer,
+    UNTIL_DECIDED_MS, changes_hash, raised_request_id,
 };
 use vendetta_protocol::secrets::{PendingConfig, VaultSelector};
 
@@ -56,7 +58,8 @@ impl Secrets {
         Instant::now() + Duration::from_millis(wait_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS))
     }
 
-    /// Opens an ask or a confirmation for `agent`, audited and alerted.
+    /// Opens an ask or a confirmation for `agent`, audited and alerted, or answers
+    /// the open one it can wait on.
     fn open_typed(
         &self,
         agent: &AgentRef,
@@ -70,6 +73,7 @@ impl Secrets {
         let reason = reason
             .map(|reason| cut(reason, MAX_REASON))
             .filter(|reason| !reason.is_empty());
+        let whole = command_hash(command);
         let command = (!command.is_empty()).then(|| cut(&command.join(" "), MAX_COMMAND));
         let label = ask.as_ref().map(|ask| ask.label.clone());
         let confirming = confirm.as_ref().map(|confirm| confirm.title.clone());
@@ -87,28 +91,18 @@ impl Secrets {
             command,
             scopes: vec![Scope::Once],
         };
-        self.with_store(|store| {
-            let mut entry = Self::entry(AuditAction::Request, request.requester.clone(), "pending");
-            entry.access = Some(access);
-            entry.label = label.clone();
-            entry.reason = reason;
-            self.audit(store, entry);
-            Ok(())
-        })?;
+        let mut entry = Self::entry(AuditAction::Request, request.requester.clone(), "pending");
+        entry.access = Some(access);
+        entry.label = label.clone();
+        entry.reason = reason;
         let open = Open {
-            request,
-            items: Vec::new(),
-            decision: None,
-            settled_ms: None,
-            held: None,
-            vault: None,
-            answer: None,
-            waiting: 0,
-            used: false,
-            from: None,
+            command: whole,
+            ..Open::of(request)
         };
-        self.requests.add(open.clone());
-        self.changed(&[Changed::Requests, Changed::Audit]);
+        let (open, new) = self.add_request(open, entry)?;
+        if !new {
+            return Ok(open);
+        }
         let what = match (&label, &confirming) {
             (Some(label), _) => format!("asks you for “{}”: answer in its chat", cut(label, 80)),
             (None, Some(title)) => format!("asks you to confirm {title}: answer in its chat"),
@@ -126,6 +120,19 @@ impl Secrets {
         ask: &AskValue,
         stop: &AtomicBool,
     ) -> Result<SecretValue> {
+        let mut asking = self.asking(agent, ask, stop)?;
+        let value = asking.value()?;
+        asking.used("ok");
+        Ok(value)
+    }
+
+    /// [`Self::ask_value`] up to the owner's answer, which is still on the card.
+    pub(crate) fn asking(
+        &self,
+        agent: &AgentRef,
+        ask: &AskValue,
+        stop: &AtomicBool,
+    ) -> Result<Asking<'_>> {
         let until = Self::until(ask.wait_ms);
         let open = match &ask.request {
             Some(id) => {
@@ -165,29 +172,22 @@ impl Secrets {
             RequestState::Denied => return Err(error(ErrorCode::Denied, "")),
             RequestState::Expired => return Err(error(ErrorCode::Expired, "")),
         }
-        let value = self.requests.take_answer(&id);
         let program = ask.command.first().and_then(|program| {
             std::path::Path::new(program)
                 .file_name()
                 .map(|name| cut(&name.to_string_lossy(), 64))
         });
-        self.with_store(|store| {
-            let outcome = if value.is_some() {
-                "ok"
-            } else {
-                ErrorCode::Expired.as_str()
-            };
-            let mut entry = Self::entry(AuditAction::Reveal, Actor::Agent(agent.clone()), outcome);
-            entry.access = Some(Access::Ask);
-            entry.label = label;
-            entry.granted = Some(GrantedBy::Owner);
-            entry.program = program;
-            entry.origin = ask.origin.clone();
-            self.audit(store, entry);
-            Ok(())
-        })?;
-        self.changed(&[Changed::Audit]);
-        value.ok_or_else(|| error(ErrorCode::Expired, "its value was used already"))
+        Ok(Asking {
+            secrets: self,
+            agent: agent.clone(),
+            id,
+            label,
+            program,
+            origin: ask.origin.clone(),
+            out: false,
+            tried: false,
+            sent: false,
+        })
     }
 
     /// What waits for `subject`'s confirmation now: its hash and lines.
@@ -209,10 +209,10 @@ impl Secrets {
                     (pending.hash, changes)
                 })
             }
-            ConfirmSubject::OwnerAgents => self
-                .owner_agents()?
-                .waiting()?
-                .map(|(hash, changes)| (hash, lines(changes))),
+            ConfirmSubject::OwnerAgents => {
+                let changes = self.owner_agents()?.waiting()?;
+                (!changes.is_empty()).then(|| (changes_hash(&changes), changes))
+            }
             // A command's card is one agent's own and waits on nothing.
             ConfirmSubject::Command => None,
         })
@@ -235,7 +235,10 @@ impl Secrets {
         let until = Self::until(wait_ms);
         let open = match request {
             Some(id) => {
-                let open = self.own_request(id, |requester| requester_is(requester, agent))?;
+                // The worker's own card is any agent's to wait on, none's to decide.
+                let open = self.own_request(id, |requester| {
+                    matches!(requester, Actor::Worker { .. }) || requester_is(requester, agent)
+                })?;
                 if open.request.access != Access::Confirm
                     || open
                         .request
@@ -255,29 +258,19 @@ impl Secrets {
                         granted: None,
                     });
                 };
-                // One card per waiting config and agent: asking again waits on it.
-                let mine = self.requests.undecided().into_iter().find(|open| {
-                    requester_is(&open.request.requester, agent)
-                        && open.request.confirm.as_ref().is_some_and(|confirm| {
-                            confirm.subject == subject && confirm.hash == hash
-                        })
-                });
-                match mine {
-                    Some(open) => open,
-                    None => self.open_typed(
-                        agent,
-                        Access::Confirm,
-                        None,
-                        Some(ConfirmTarget {
-                            subject,
-                            title: subject.title().to_owned(),
-                            hash,
-                            changes,
-                        }),
-                        None,
-                        &[],
-                    )?,
-                }
+                self.open_typed(
+                    agent,
+                    Access::Confirm,
+                    None,
+                    Some(ConfirmTarget {
+                        subject,
+                        title: subject.title().to_owned(),
+                        hash,
+                        changes,
+                    }),
+                    None,
+                    &[],
+                )?
             }
         };
         let asked = self.await_decision(open, until, stop);
@@ -316,37 +309,26 @@ impl Secrets {
                 }
                 open
             }
-            None => {
-                // One card per agent and command: asking again waits on it.
-                let mine = self
-                    .requests
-                    .undecided()
-                    .into_iter()
-                    .find(|open| requester_is(&open.request.requester, agent) && shows(open));
-                match mine {
-                    Some(open) => open,
-                    None => self.open_typed(
-                        agent,
-                        Access::Confirm,
-                        None,
-                        Some(ConfirmTarget {
-                            subject: ConfirmSubject::Command,
-                            title: command.title.clone(),
-                            hash: command.hash.clone(),
-                            changes: command
-                                .changes
-                                .iter()
-                                .map(|(title, detail)| ConfigChange {
-                                    title: title.clone(),
-                                    detail: detail.clone(),
-                                })
-                                .collect(),
-                        }),
-                        None,
-                        &[],
-                    )?,
-                }
-            }
+            None => self.open_typed(
+                agent,
+                Access::Confirm,
+                None,
+                Some(ConfirmTarget {
+                    subject: ConfirmSubject::Command,
+                    title: command.title.clone(),
+                    hash: command.hash.clone(),
+                    changes: command
+                        .changes
+                        .iter()
+                        .map(|(title, detail)| ConfigChange {
+                            title: title.clone(),
+                            detail: detail.clone(),
+                        })
+                        .collect(),
+                }),
+                None,
+                &[],
+            )?,
         };
         let asked = self.await_decision(open, until, stop);
         Ok(SecretRequestAnswer {
@@ -413,6 +395,11 @@ impl Secrets {
                 .ok_or_else(|| error(ErrorCode::Expired, ""))?;
             audit(AuditAction::Deny, "ok");
             self.notice(&settled, false);
+            if let Some(confirm) = &settled.request.confirm
+                && confirm.subject == ConfirmSubject::OwnerAgents
+            {
+                self.owner_agents()?.deny(Some(&confirm.hash));
+            }
             return Ok(None);
         }
         let settled = match access {
@@ -490,7 +477,14 @@ impl Secrets {
             }
             // Confirmed elsewhere, or nothing waits any more: what the agent
             // asked for holds. Else the config changed since the card.
+            let raised = matches!(open.request.requester, Actor::Worker { .. });
             let (decision, action, outcome) = match waiting {
+                // The worker's own: confirmed elsewhere, or taken back.
+                None if raised => (
+                    Decision::Allowed(GrantedBy::Owner),
+                    AuditAction::Expire,
+                    ErrorCode::Expired.as_str(),
+                ),
                 None => (
                     Decision::Allowed(GrantedBy::Owner),
                     AuditAction::Allow,
@@ -531,21 +525,75 @@ pub(crate) fn visible(who: &Who, requests: Vec<SecretRequest>) -> Vec<SecretRequ
 }
 
 impl Secrets {
-    /// Ends `[owner] agents_may` cards that no longer show what waits; reads
-    /// the config only while one is open.
-    pub(crate) fn check_owner_agents(&self) {
-        let open = self.requests.undecided().into_iter().any(|open| {
-            open.request
-                .confirm
-                .as_ref()
-                .is_some_and(|confirm| confirm.subject == ConfirmSubject::OwnerAgents)
-        });
-        if !open {
+    /// Keeps the worker's own card of `[owner] agents_may` and the shared
+    /// launch settings: up while something waits that the owner did not deny,
+    /// of what waits now, and ended once they decided or it was taken back.
+    /// Only this raises it, from what the worker holds.
+    pub fn check_owner_agents(&self) {
+        // A decision under way is looked at the next time.
+        let Ok(_deciding) = self.deciding.try_lock() else {
+            return;
+        };
+        let Ok(agents) = self.owner_agents() else {
+            return;
+        };
+        let Ok(waiting) = self.confirm_waiting(ConfirmSubject::OwnerAgents) else {
+            return;
+        };
+        let hash = waiting.as_ref().map(|(hash, _)| hash.as_str());
+        self.end_stale_confirmations(ConfirmSubject::OwnerAgents, hash);
+        let denied = agents.denied();
+        if denied.is_some() && denied.as_deref() != hash {
+            agents.deny(None);
+        } else if denied.is_some() {
             return;
         }
-        if let Ok(waiting) = self.confirm_waiting(ConfirmSubject::OwnerAgents) {
-            let hash = waiting.map(|(hash, _)| hash);
-            self.end_stale_confirmations(ConfirmSubject::OwnerAgents, hash.as_deref());
+        let Some((hash, changes)) = waiting else {
+            return;
+        };
+        let now = now_ms();
+        let subject = ConfirmSubject::OwnerAgents;
+        let requester = Actor::Worker {
+            name: None,
+            also: Vec::new(),
+        };
+        let raised = self.requests.raise(Open::of(SecretRequest {
+            id: raised_request_id(&hash),
+            access: Access::Confirm,
+            at_ms: now,
+            expires_ms: UNTIL_DECIDED_MS,
+            requester: requester.clone(),
+            items: Vec::new(),
+            save: None,
+            ask: None,
+            confirm: Some(ConfirmTarget {
+                subject,
+                title: subject.title().to_owned(),
+                hash,
+                changes,
+            }),
+            reason: None,
+            command: None,
+            scopes: vec![Scope::Once],
+        }));
+        if !raised {
+            return;
+        }
+        let _ = self.with_store(|store| {
+            let mut entry = Self::entry(AuditAction::Request, requester, "pending");
+            entry.access = Some(Access::Confirm);
+            self.audit(store, entry);
+            Ok(())
+        });
+        self.changed(&[Changed::Requests, Changed::Audit]);
+        // An app's card pushes itself; where none shows it, each worker says so.
+        if !agents.in_an_app()
+            && let Some(tell) = self.tell.lock().unwrap().as_ref()
+        {
+            tell(&format!(
+                "{} asks you to confirm what agents may do: see it with `vendetta secret requests` in a terminal, or in the Vendetta app",
+                agents.worker()
+            ));
         }
     }
 }
@@ -700,4 +748,104 @@ fn cut(text: &str, max: usize) -> String {
     let mut cut: String = text.chars().take(max - 1).collect();
     cut.push('…');
     cut
+}
+
+/// An ask the owner answered, its value on the card until a call has it.
+pub(crate) struct Asking<'a> {
+    secrets: &'a Secrets,
+    agent: AgentRef,
+    id: String,
+    label: Option<String>,
+    program: Option<String>,
+    origin: Option<String>,
+    /// The value is on its way: no other call gets it.
+    out: bool,
+    tried: bool,
+    /// Audited as sent, its outcome not yet.
+    sent: bool,
+}
+
+impl Asking<'_> {
+    pub(crate) fn answer(&mut self) -> Result<serde_json::Value> {
+        let value = self.value()?;
+        Ok(serde_json::to_value(
+            vendetta_protocol::secrets::SecretAskAnswer { value },
+        )?)
+    }
+
+    fn value(&mut self) -> Result<SecretValue> {
+        let answer = self.secrets.requests.hand_answer(&self.id, self.out);
+        let first = !std::mem::replace(&mut self.tried, true);
+        let (code, why) = match answer {
+            Answer::Value(value) => {
+                self.out = true;
+                return Ok(value);
+            }
+            Answer::Handing => (ErrorCode::Pending, format!("request {}", self.id)),
+            Answer::Used => (ErrorCode::Expired, "its value was used already".to_owned()),
+            Answer::Gone => (
+                ErrorCode::Expired,
+                "its value was not picked up in time and is gone; ask again".to_owned(),
+            ),
+        };
+        if self.sent || (first && code == ErrorCode::Expired) {
+            // An earlier try may have arrived.
+            let said = if self.out { ErrorCode::Failed } else { code };
+            self.audit(said.as_str());
+        }
+        Err(error(code, &why))
+    }
+
+    /// Audited before the value leaves for a caller that may miss it, once.
+    pub(crate) fn sending(&mut self) {
+        if !self.sent {
+            self.audit(SENT);
+            self.sent = true;
+        }
+    }
+
+    pub(crate) fn back(&mut self) {
+        if std::mem::take(&mut self.out) {
+            self.secrets.requests.handed(&self.id, false);
+        }
+    }
+
+    /// The value is gone from the card, handed over as `outcome` says.
+    pub(crate) fn used(&mut self, outcome: &str) {
+        if std::mem::take(&mut self.out) {
+            self.secrets.requests.handed(&self.id, true);
+            self.audit(outcome);
+        }
+    }
+
+    pub(crate) fn missed(&mut self) {
+        if self.sent {
+            self.audit(ErrorCode::Failed.as_str());
+        }
+        if self.secrets.requests.answered(&self.id) {
+            self.secrets.unheard(&self.id);
+        }
+    }
+
+    fn audit(&mut self, outcome: &str) {
+        self.sent = false;
+        let _ = self.secrets.with_store(|store| {
+            let actor = Actor::Agent(self.agent.clone());
+            let mut entry = Secrets::entry(AuditAction::Reveal, actor, outcome);
+            entry.access = Some(Access::Ask);
+            entry.label.clone_from(&self.label);
+            entry.granted = Some(GrantedBy::Owner);
+            entry.program.clone_from(&self.program);
+            entry.origin.clone_from(&self.origin);
+            self.secrets.audit(store, entry);
+            Ok(())
+        });
+        self.secrets.changed(&[Changed::Audit]);
+    }
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.back();
+    }
 }

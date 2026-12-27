@@ -150,6 +150,136 @@ fn a_renamed_exited_conversation_s_chat_is_retitled_at_the_next_tick() {
     );
 }
 
+#[test]
+fn an_exited_agent_s_chat_reads_exited_at_the_next_tick_however_many_chats_there_are() {
+    let (_directory, harness, mut router, inbox, far) = many_chats();
+    let key = router.state.topics[far].conversation_key.clone();
+    {
+        let mut harness = harness.lock();
+        let gone = harness
+            .agents
+            .iter()
+            .position(|agent| agent["conversation_key"] == key.as_str())
+            .unwrap();
+        let mut entry = harness.agents.remove(gone);
+        entry["exited"] = json!(true);
+        harness.history = vec![entry];
+        // As the app's chats: an exited one is renamed so.
+        harness.silent_renames = true;
+    }
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert!(
+        router.state.topics[far].name.starts_with("■ "),
+        "{}",
+        router.state.topics[far].name
+    );
+    assert!(router.state.topics[far].closed);
+}
+
+#[test]
+fn a_chat_whose_agent_is_only_unlisted_waits_for_its_turn() {
+    // As while its worker is out of reach: no history says it exited.
+    let (_directory, harness, mut router, inbox, far) = many_chats();
+    let key = router.state.topics[far].conversation_key.clone();
+    harness
+        .lock()
+        .agents
+        .retain(|agent| agent["conversation_key"] != key.as_str());
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert!(!router.state.topics[far].closed);
+}
+
+/// The `far` chat's agent is unlisted, and its history entry, which says it
+/// exited, is returned for the caller to add.
+fn unlist(harness: &Arc<Mutex<Harness>>, router: &Router, far: usize) -> serde_json::Value {
+    let key = router.state.topics[far].conversation_key.clone();
+    let mut harness = harness.lock();
+    let gone = harness
+        .agents
+        .iter()
+        .position(|agent| agent["conversation_key"] == key.as_str())
+        .unwrap();
+    let mut entry = harness.agents.remove(gone);
+    entry["exited"] = json!(true);
+    // As the app's chats: an exited one is renamed so.
+    harness.silent_renames = true;
+    entry
+}
+
+#[test]
+fn an_exit_the_history_records_late_still_shows_before_the_rotation() {
+    let (_directory, harness, mut router, inbox, far) = many_chats();
+    router.left_retry = std::time::Duration::ZERO;
+    let entry = unlist(&harness, &router, far);
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert!(!router.state.topics[far].closed);
+    harness.lock().history = vec![entry];
+    router.tick().unwrap();
+    assert!(router.state.topics[far].closed);
+}
+
+#[test]
+fn a_restart_does_not_end_its_chat_while_the_new_agent_is_unlisted() {
+    let (_directory, harness, mut router, inbox, far) = many_chats();
+    router.left_retry = std::time::Duration::ZERO;
+    let entry = unlist(&harness, &router, far);
+    let process = router.state.topics[far].process_key.clone();
+    {
+        let mut harness = harness.lock();
+        harness.history = vec![entry];
+        harness.ended.insert(process, "restarted");
+    }
+    inbox.push(vendetta_protocol::Event::Agents);
+    // Past a whole round of the rotation too.
+    for _ in 0..8 {
+        router.tick().unwrap();
+    }
+    let topic = &router.state.topics[far];
+    assert!(
+        !topic.closed && !topic.name.starts_with("■ "),
+        "{}",
+        topic.name
+    );
+}
+
+#[test]
+fn a_restarted_idle_agent_stopped_at_once_reads_exited() {
+    let (_directory, harness, mut router, inbox, far) = many_chats();
+    let key = router.state.topics[far].conversation_key.clone();
+    let old = router.state.topics[far].process_key.clone();
+    // Restarted, in the same state.
+    {
+        let mut harness = harness.lock();
+        let agent = harness
+            .agents
+            .iter_mut()
+            .find(|agent| agent["conversation_key"] == key.as_str())
+            .unwrap();
+        agent["process_key"] = json!("restarted-process");
+        agent["id"] = json!("restarted");
+        harness.ended.insert(old, "restarted");
+    }
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    // Then stopped.
+    let entry = unlist(&harness, &router, far);
+    {
+        let mut harness = harness.lock();
+        harness.history = vec![entry];
+        harness.ended.insert("restarted-process".into(), "stopped");
+    }
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert!(
+        router.state.topics[far].closed,
+        "{}",
+        router.state.topics[far].name
+    );
+}
+
 /// An exited chat renamed to `name` is put first once, then never again
 /// until the next rename, whatever its platform makes of the name.
 fn exited_rename_settles(name: &str, discord: bool) {
@@ -437,4 +567,80 @@ fn failed_or_unchanged_reads_without_events_keep_today_s_per_tick_behavior() {
     let names = call_names(&harness);
     assert!(names.contains(&"list_agents".to_owned()));
     assert!(names.contains(&"read_agent_messages".to_owned()));
+}
+
+/// A platform that sounds no alerts posts the worker's own word in its root chat, once,
+/// and none of the others.
+#[test]
+fn the_workers_own_word_is_posted_where_alerts_do_not_sound() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let root = Destination {
+        channel: "root".into(),
+        thread: None,
+        group: None,
+    };
+    harness.lock().root = Some(root.clone());
+    router.tick().unwrap();
+    let alert = |id: u64, text: &str, posted: bool| {
+        json!({"id": id, "text": text, "sound": "ping", "conversation_key": null,
+            "origin": {"kind": "process", "name": "vendetta"}, "set_ms": 1, "at_ms": 1,
+            "state": "fired", "posted": posted})
+    };
+    harness.lock().alerts = vec![
+        alert(2, "mac asks you", true),
+        alert(1, "only sounds", false),
+    ];
+    for _ in 0..2 {
+        inbox.push(vendetta_protocol::Event::Alerts);
+        router.tick().unwrap();
+    }
+    let harness = harness.lock();
+    let posted = |text: &str| {
+        let sent = harness.sent.iter().zip(&harness.sent_chats);
+        let told = sent.filter(|(sent, _)| sent.to_string().contains(text));
+        told.map(|(_, chat)| chat.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(posted("mac asks you"), [root]);
+    assert!(posted("only sounds").is_empty());
+}
+
+/// What another worker's alert told is not told again when that worker was away.
+#[test]
+fn an_alert_of_a_worker_that_was_away_is_told_once() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    harness.lock().root = Some(Destination {
+        channel: "root".into(),
+        thread: None,
+        group: None,
+    });
+    let mut read = |alerts: Vec<Value>, fleet: &[&str]| {
+        let workers: Vec<_> = fleet.iter().map(|id| json!({"id": id})).collect();
+        harness.lock().alerts = alerts;
+        harness.lock().workers = Some(json!({"workers": workers}));
+        inbox.push(vendetta_protocol::Event::Alerts);
+        router.tick().unwrap();
+        let harness = harness.lock();
+        let sent = harness.sent.iter().map(|sent| sent.to_string());
+        sent.filter(|sent| sent.contains("mac asks you")).count()
+    };
+    let alert = |id: u64| {
+        json!({"id": id, "text": "mac asks you", "sound": "ping", "conversation_key": null,
+            "origin": {"kind": "process", "name": "vendetta"}, "set_ms": 1, "at_ms": 1,
+            "state": "fired", "posted": true, "worker": "mac"})
+    };
+    assert_eq!(read(vec![], &["mac"]), 0);
+    assert_eq!(read(vec![alert(1)], &["mac"]), 1);
+    for _ in 0..2 {
+        assert_eq!(read(vec![], &["mac"]), 1);
+        assert_eq!(read(vec![alert(1)], &["mac"]), 1);
+    }
+    // Another of its alerts is told as ever.
+    assert_eq!(read(vec![alert(2), alert(1)], &["mac"]), 2);
+    // Nothing is kept of a worker that left.
+    assert_eq!(read(vec![], &[]), 2);
+    assert_eq!(read(vec![alert(2)], &["mac"]), 3);
 }

@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -59,11 +59,11 @@ run first and leaves the plugin off. The table names each plugin's `config.toml`
 | `tailscale` | Your app endpoint and each person's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 | `proton-pass` | Your Proton Pass vaults for [secrets](/building/protocol/#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
 | `local-secrets` | Tokens and passwords sealed in files on this host, as [secrets](/building/protocol/#secrets) (`local://VAULT/ITEM`); on a coordinator it holds what the coordinator's plugins keep | On with no table, on a coordinator and on a worker with none; a worker that joined one runs it only with `[plugins.local-secrets]` | [Local secrets](#local-secrets) |
-| `harness-omp` | omp's agents: launched, resumed, and changed to another model live, their transcripts read, their questions, images, and reports answered through the extension `vendetta install omp` puts in `~/.omp/agent/extensions` | On when installed and `omp` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-omp]` table, whatever `PATH` holds; `[plugins.harness-omp] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
-| `harness-opencode` | OpenCode's agents: launched and resumed, their questions and images answered through the plugin `vendetta install opencode` puts in its config folder | On when installed and `opencode` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-opencode]` table, whatever `PATH` holds; `[plugins.harness-opencode] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
-| `harness-agy` | Antigravity CLI's agents and their state, from the hooks of the plugin `vendetta install agy` puts in `~/.gemini/config/plugins/vendetta/` | On when installed and `agy` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-agy]` table, whatever `PATH` holds; `[plugins.harness-agy] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
-| `harness-claude` | Claude Code's agents: their transcripts, usage and limits, launches, and the Mod `vendetta install claude` puts in Claude's folder, whose helper is this plugin's binary; it registers the folder of skills and tools Vendetta shares and reloads idle sessions when its skills or gateway change (`tools_reload`), in a sandbox too | On when installed and `claude` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-claude]` table, whatever `PATH` holds; `[plugins.harness-claude] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
-| `harness-codex` | Codex's agents, their state from their rollouts and the hooks `vendetta install codex` adds, their conversations, usage, and launches | On when installed and `codex` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-codex]` table, whatever `PATH` holds; `[plugins.harness-codex] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-omp` | omp's agents: launched, resumed, and changed to another model live, their transcripts read, their questions, images, and reports answered through the extension `vendetta install omp` puts in `~/.omp/agent/extensions` | On when installed and `omp` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-omp]` table or a `[harnesses.omp] command`, whatever `PATH` holds; `[plugins.harness-omp] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-opencode` | OpenCode's agents: launched and resumed, their questions and images answered through the plugin `vendetta install opencode` puts in its config folder | On when installed and `opencode` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-opencode]` table or a `[harnesses.opencode] command`, whatever `PATH` holds; `[plugins.harness-opencode] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-agy` | Antigravity CLI's agents and their state, from the hooks of the plugin `vendetta install agy` puts in `~/.gemini/config/plugins/vendetta/` | On when installed and `agy` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-agy]` table or a `[harnesses.agy] command`, whatever `PATH` holds; `[plugins.harness-agy] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-claude` | Claude Code's agents: their transcripts, usage and limits, launches, and the Mod `vendetta install claude` puts in Claude's folder, whose helper is this plugin's binary; it registers the folder of skills and tools Vendetta shares and reloads idle sessions when its skills or gateway change (`tools_reload`), in a sandbox too | On when installed and `claude` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-claude]` table or a `[harnesses.claude] command`, whatever `PATH` holds; `[plugins.harness-claude] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-codex` | Codex's agents, their state from their rollouts and the hooks `vendetta install codex` adds, their conversations, usage, and launches | On when installed and `codex` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-codex]` table or a `[harnesses.codex] command`, whatever `PATH` holds; `[plugins.harness-codex] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
 
 `install.sh` builds the core (the harnesses, `desktop-alerts`, `scopes`, `diff`, `apps`,
 `resources`, and `usage`) and the groups you pick ([Install](/start/install/#choose-plugins)), and puts
@@ -84,8 +84,8 @@ Two more programs in `plugins/` belong to dictation, and the worker does not sup
 them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each
 session, and the macOS app (`plugins/dictation-macos/README.md`), which you start
 yourself. Nor does it supervise the provisioners `vendetta-provision-docker`,
-`-podman`, `-ssh`, `-vm`, and `-microvm`, which make [sandboxes](/running/sandboxes/) for `[sandboxes]
-runtime` and [hosts](/running/hosts/), and which Vendetta runs once per call ([Writing a provisioner](/building/plugin-reference/#writing-a-provisioner)).
+`-podman`, `-ssh`, `-vm`, `-microvm`, and `-github`, which make [sandboxes](/running/sandboxes/) for
+`[sandboxes] runtime` and [hosts](/running/hosts/), and which Vendetta runs once per call ([Writing a provisioner](/building/plugin-reference/#writing-a-provisioner)).
 
 Provider integrations, such as hooks, the omp extension, and Claude's Mod, are a
 different thing: they run inside an agent to report its status. See
@@ -145,14 +145,16 @@ Refreshes on live events without reading or storing credentials or prompts. See 
 
 ```toml
 [plugins.claude-proxy]
-# credentials = "~/.claude/.credentials.json"  # read by the plugin alone, never written
+# credentials = "~/.claude/.credentials.json"  # read by the plugin alone, never written; on a Mac the keychain too
 # claude = "~/.local/bin/claude"               # runs one short `claude -p` near expiry; default: on PATH, else this
 # upstream = "https://api.anthropic.com"       # the API it forwards to; http:// only to loopback
 ```
 
 Each sandbox project with Claude on its [Sharing list](/running/people/#sharing) (your own
 always) gets `claude.sock` in a folder of its own ([sandboxes](/running/sandboxes/#your-claude-login)).
-`vendetta claude-proxy status` shows the login and each target.
+`vendetta claude-proxy status` shows the login and each target. On a worker joined to a
+coordinator that serves your Claude login it runs without a table, as the
+[reserve](/running/coordinator/#when-the-coordinator-does-not-answer); `enabled = false` turns that off.
 
 ### Git proxy
 
@@ -208,10 +210,15 @@ agent of yours. What it takes, and how: [Skills and MCP servers](/using/skills-a
 # admin = "vendetta-workstation"       # your name; default vendetta-HOST; "" serves you by port only
 # prefix = "vendetta-workstation-"     # each person's: svc:vendetta-workstation-ana; "" serves them by port only
 # coordinator = "vendetta-coordinator"  # serve this host's coordinator too; "" by port only
-# tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
+# web = "vendetta-web"          # serve this host's vendetta-web too; "" by port only
+# tailscale = ["tailscale"]     # the command it runs
 # curl = "curl"                 # checks a name answers
 # public = ["voice-elevenlabs"] # plugins whose paths it publishes on the internet
 ```
+
+On Linux, make your user Tailscale's operator once:
+`sudo tailscale set --operator=$USER`. On a Mac an administrator's account needs nothing.
+[For every worker of a coordinator](/running/coordinator/#pair-the-apps-with-it), turn it on there.
 
 The plugin serves your app endpoint (the port of whichever plugin serves
 [`endpoint`](/building/protocol/#methods-the-worker-asks-for): the app plugin's
@@ -220,10 +227,12 @@ The plugin serves your app endpoint (the port of whichever plugin serves
 machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
 its own name, port 443 (`tailscale serve --service=svc:NAME`). With `coordinator` set and a
 `coordinator.toml` on this host, it serves the [coordinator](/running/coordinator/#set-up-a-coordinator)'s
-`listen` port the same way, and its app's port as NAME`-app` (`vendetta-coordinator-app`). Every 30 seconds it checks
+`listen` port the same way, and its app's port as NAME`-app` (`vendetta-coordinator-app`). With `web` set, it serves
+[`vendetta-web`](/using/apps/#web-app)'s port 8742 too. Every 30 seconds it checks
 that each name answers with an HTTPS request from this host. A Service name belongs to
 the whole tailnet, so the default names carry this host's tailnet name (HOST in
 `HOST.tailnet.ts.net`): `vendetta-workstation` and `vendetta-workstation-ana` on `workstation`.
+One name serves one thing: `web` set to a name this machine already uses is refused, in the plugin's log.
 
 A new name answers only once a tailnet admin has defined its Service and approved this
 machine as its host. Until then the address in use stays the port's, and
@@ -506,12 +515,13 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 | `shares_tools` | `tools` | `tools_targets`, `tools_report`, `share_items_report`; it subscribes to `proxy` ([protocol](/building/protocol/#shared-skills-and-mcp-tools)) |
 | `proxies_git` | `git-proxy` | `git_targets`, `git_report`; it subscribes to `proxy` ([protocol](/building/protocol/#git-proxy)) |
 | `draws_pictures` | `pictures` | `picture_targets`, `picture_report`; it subscribes to `agents` and `history` ([protocol](/building/protocol/#pictures)). While no enabled plugin holds it, rows show their status dot alone |
-| `serves_apps` | `app` | Nothing new. A [person](/running/people/)'s Vendetta sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
+| `serves_apps` | `app` | Nothing new. A [person](/running/people/)'s Vendetta sets its table's `listen`, `public_url`, and your `web_address`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 `approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may
 call the owner's secrets methods (`secret_requests`, `secret_decide`, and the others
-[Secrets](/building/protocol/#secrets) lists) for a paired device, and delete a conversation the
-owner keeps. No table grants it.
+[Secrets](/building/protocol/#secrets) lists) for a paired device, and make the calls that are
+[the owner's to decide](/building/protocol/#who-may-call), such as a permission dialog's answer or
+a deletion. No table grants it.
 
 ### Leases
 
@@ -555,11 +565,14 @@ vendetta notify status
 `harness-codex`, `harness-omp`, `harness-opencode`, and `harness-agy` run on demand: one
 starts when the worker first calls its harness (a launch, a transcript, a session list) or
 finds one of its agents running, and stops after 10 minutes with neither. The first call
-waits while it starts; once the worker is stopping, a call fails at once instead.
+waits while it starts; once the worker is stopping, a call fails at once instead. One that
+has no declaration runs until it declares its harness, and starts again when it exits. One
+of Vendetta's own also starts again when it has not declared within a minute, and gets twice as
+long each time, up to 16 minutes.
 
 A plugin's stderr goes to the worker's log,
 `~/.local/state/vendetta/notifications/worker.log`, which each `notify start` empties,
-or to the journal under a service manager.
+or to the journal under systemd.
 
 Plugins run on your host as you, unsandboxed, with your permissions. Enable only programs you
 trust. To install one someone published, see [Installing one](#installing-one).

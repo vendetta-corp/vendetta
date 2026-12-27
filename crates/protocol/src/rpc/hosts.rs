@@ -1,7 +1,7 @@
 //! Hosts a worker makes as VMs, and the VM sandbox runtimes (Forgejo #59-#62,
-//! docs/hosts.md). `coordinator_invite_for`, `coordinator_provisioned`, and
-//! `coordinator_remove_provisioned` are a worker's calls on its coordinator
-//! link, never control methods.
+//! docs/hosts.md). `coordinator_invite_for`, `coordinator_cancel_invite`,
+//! `coordinator_provisioned`, and `coordinator_remove_provisioned` are a
+//! worker's calls on its coordinator link, never control methods.
 
 use super::{people::JobStarted, request};
 use crate::schema::{Typed, typed};
@@ -23,7 +23,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
 
 /// A host made while agents of its worker run.
 pub const HOST_BUSY: &str = "host_busy";
-/// A provisioned host's worker asked for a synced credential or a lease.
+/// A provisioned host's worker asked for what is only the owner's workers'.
 pub const PROVISIONED_HOST: &str = "provisioned_host";
 /// Making a host on a worker joined to no coordinator.
 pub const HOST_NEEDS_COORDINATOR: &str = "host_needs_coordinator";
@@ -59,6 +59,8 @@ pub struct VmBudget {
     pub free: u64,
 }
 
+pub use vendetta_app_wire::RunKind;
+
 /// One kind this worker can make, or why not.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct VmKind {
@@ -77,7 +79,12 @@ pub struct VmKind {
 /// Project's choice.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxRuntimes {}
+pub struct SandboxRuntimes {
+    /// Another worker of the fleet, by name, whose they are: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
 
 request!(SandboxRuntimes = "sandbox_runtimes" => SandboxRuntimeList);
 
@@ -148,7 +155,7 @@ pub struct Hosts {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HostEntry {
     pub name: String,
-    /// `vm` or `microvm`.
+    /// `vm`, `microvm`, or a run's kind, whose sizes are 0.
     pub kind: String,
     /// `running`, `stopped`, `busy`, `creating`, `updating`, or `missing`
     /// (recorded, but its provisioner has no such VM).
@@ -189,7 +196,8 @@ request!(HostCreate = "host_create" => JobStarted);
 
 /// A made host, by name: `host_start`, `host_stop`, `host_update` (a new OS
 /// disk on this install's image, the home disk kept), and `host_destroy`
-/// (refused `host_busy`, naming the agents, while any of its worker runs).
+/// (refused `host_busy`, naming the agents, while any of its worker runs,
+/// unless it is a run that is over at its service).
 macro_rules! host_job {
     ($name:ident = $method:literal) => {
         #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -219,9 +227,23 @@ pub struct CoordinatorInviteFor {
     pub name: String,
     /// The asking worker's id.
     pub provisioned_by: String,
+    /// Set when the host is a run: its kind, which the coordinator shows
+    /// with its worker. It gets no git proxy, no rollout, and no project's file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunKind>,
 }
 
 request!(CoordinatorInviteFor = "coordinator_invite_for" => super::coordinator::Invitation);
+
+/// Ends the asking worker's invite for its host `name`: no machine joins with
+/// it any more. None pending is no error.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorCancelInvite {
+    pub name: String,
+}
+
+request!(CoordinatorCancelInvite = "coordinator_cancel_invite" => super::control::Done);
 
 /// The workers this one made, as the coordinator knows them: asked over the
 /// link, answered for the asking worker's own only.
@@ -241,6 +263,10 @@ pub struct ProvisionedWorker {
     pub id: String,
     pub name: String,
     pub linked: bool,
+    /// How long it has not been linked, as far as this coordinator has seen;
+    /// 0 while it is.
+    #[serde(default)]
+    pub unlinked_ms: u64,
 }
 
 /// Removes a worker the asking worker made, as `coordinator remove` does:

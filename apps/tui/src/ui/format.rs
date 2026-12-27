@@ -1,5 +1,5 @@
 //! Formatting, badges, state colors, summary lines, and status labels for tree and history rows.
-use super::{App, MANAGER, MASTER_GROUP, MEMBER, Row, Teams, deletes_in};
+use super::{App, ENDED_ROW, MANAGER, MASTER_GROUP, MEMBER, Row, Teams, deletes_in};
 use crate::dialog::{BLUE, GREEN, MUTED, PEACH, RED, YELLOW};
 use crate::graphics::LargeIcon;
 use crate::keys::Action;
@@ -462,6 +462,9 @@ impl App {
     pub(super) fn row_in(&self, row: &Row, set: &HashSet<String>) -> bool {
         if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
             return self.entry_in(entry, set);
+        }
+        if let Some(key) = row.key.strip_prefix(ENDED_ROW) {
+            return set.contains(key);
         }
         row.kind != Kind::Session
             && row_agents(row, &self.panes, &self.unplaced)

@@ -3,14 +3,14 @@
 //! every read happens on every tick, as before.
 
 use super::{Agent, Router, chats::Flags};
-use crate::inbox::Inbox;
+use crate::{app_wire::TopicDeletion, inbox::Inbox};
 use anyhow::Result;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_protocol::Event;
+use vendetta_protocol::{Event, rpc::deletions::WaitingDeletions};
 
 #[derive(Default)]
 pub(super) struct Observed {
@@ -34,6 +34,9 @@ pub(super) struct Observed {
     /// Deletion requests were read under the creation lock since the last
     /// agents event.
     bindings_checked: bool,
+    /// The deletions that wait for their computers, by conversation, as last
+    /// listed; valid until a deletions event.
+    waiting: Option<HashMap<String, TopicDeletion>>,
     /// What `list_history` last listed; valid until a history event.
     history: Option<History>,
     /// Process keys whose transcripts grew since their chats last synced:
@@ -55,6 +58,9 @@ pub(super) struct Idle {
 /// stays the same. Every change while any agent runs is an agents event; a
 /// stop is guarded by the worker's own fresh inspection either way.
 const IDLE_RECHECK: Duration = Duration::from_secs(60);
+
+/// The early keys of each conversation that has some.
+pub(super) type EarlyKeys = HashMap<String, Vec<String>>;
 
 /// What the router reads from `list_history`.
 pub(super) struct History {
@@ -85,6 +91,14 @@ pub(super) struct History {
     masters: HashSet<String>,
     /// Every conversation it lists.
     listed: HashSet<String>,
+    /// When each conversation last did something.
+    pub(super) updated: Arc<HashMap<String, i64>>,
+    /// The newest entry of each that ended lately (`missed.rs`).
+    ended: Arc<HashMap<String, serde_json::Value>>,
+    /// The early keys of each conversation that has some.
+    early: Arc<EarlyKeys>,
+    /// The process keys that name no conversation, or not their entry's.
+    spent: Arc<HashSet<String>>,
 }
 
 impl Observed {
@@ -113,6 +127,7 @@ impl Router {
                     let written = std::mem::take(&mut self.observed.written);
                     let current = std::mem::take(&mut self.observed.current);
                     let history = self.observed.history.take();
+                    let waiting = self.observed.waiting.take();
                     let mut idle = std::mem::take(&mut self.observed.idle);
                     let previous = self
                         .observed
@@ -130,6 +145,7 @@ impl Router {
                         self.observed.current = current;
                         self.observed.previous = previous;
                         self.observed.history = history;
+                        self.observed.waiting = waiting;
                         for entry in idle.values_mut() {
                             entry.carried = true;
                         }
@@ -163,6 +179,7 @@ impl Router {
                 // A link came up or went: a note written meanwhile has no event here.
                 Event::People => self.person_notes.reread_all(),
                 Event::Transcript { process_key } => {
+                    self.silent.alive(&process_key);
                     self.observed.current.remove(&process_key);
                     self.observed.written.insert(process_key.clone());
                     self.observed
@@ -172,6 +189,7 @@ impl Router {
                 Event::History | Event::Deletions => {
                     self.observed.deletions_settled = false;
                     self.observed.history = None;
+                    self.observed.waiting = None;
                 }
                 Event::Tasks
                 | Event::Schedules
@@ -180,6 +198,7 @@ impl Router {
                 | Event::Activity { .. }
                 | Event::Coordinator
                 | Event::Workers
+                | Event::ChatLog { .. }
                 | Event::Canvas
                 | Event::Projects
                 | Event::Teams
@@ -200,6 +219,7 @@ impl Router {
                 | Event::UiCall { .. }
                 | Event::UiWanted { .. }
                 | Event::HostCall { .. }
+                | Event::HostCallEnded { .. }
                 | Event::FocusMaster { .. }
                 | Event::AgentStarted(_)
                 | Event::AgentExited(_)
@@ -221,6 +241,18 @@ impl Router {
             return Ok(agents);
         }
         self.discover()
+    }
+
+    /// When each conversation last did something, while events keep the history current.
+    pub(super) fn history_updated(&mut self) -> Option<Arc<HashMap<String, i64>>> {
+        self.observed.inbox.as_ref()?;
+        Some(self.history()?.updated.clone())
+    }
+
+    /// The entries of those that ended lately, beside [`Self::history_updated`].
+    pub(super) fn history_ended(&mut self) -> Option<Arc<HashMap<String, serde_json::Value>>> {
+        self.observed.inbox.as_ref()?;
+        Some(self.history()?.ended.clone())
     }
 
     /// The name the owner gave a conversation, if any.
@@ -288,6 +320,14 @@ impl Router {
             })
             .collect(),
         )
+    }
+
+    /// The early keys the history gives, by conversation, and the process
+    /// keys it says are spent; none while it cannot be read.
+    pub(super) fn history_early(&mut self) -> (Arc<EarlyKeys>, Arc<HashSet<String>>) {
+        self.history()
+            .map(|history| (history.early.clone(), history.spent.clone()))
+            .unwrap_or_default()
     }
 
     /// History read once per history change (on every call without events).
@@ -371,6 +411,38 @@ impl Router {
                     .filter_map(key)
                     .collect(),
                 listed: entries.iter().filter_map(key).collect(),
+                updated: Arc::new(entries.iter().fold(HashMap::new(), |mut updated, entry| {
+                    if let Some((key, at)) = key(entry).zip(entry["updated_ms"].as_i64()) {
+                        let last = updated.entry(key).or_insert(at);
+                        *last = at.max(*last);
+                    }
+                    updated
+                })),
+                ended: Arc::new(
+                    // The newest come first.
+                    entries
+                        .iter()
+                        .rev()
+                        .filter(|entry| super::missed::ended_lately(entry))
+                        .filter_map(|entry| Some((key(entry)?, entry.clone())))
+                        .collect(),
+                ),
+                early: Arc::new(
+                    entries
+                        .iter()
+                        .filter_map(|entry| {
+                            let early = serde_json::from_value(entry.get("early_keys")?.clone());
+                            Some((key(entry)?, early.ok()?))
+                        })
+                        .collect(),
+                ),
+                spent: Arc::new(
+                    entries
+                        .iter()
+                        .filter(|entry| entry["process_key_spent"] == true)
+                        .filter_map(|entry| Some(entry["process_key"].as_str()?.to_owned()))
+                        .collect(),
+                ),
             });
         }
         self.observed.history.as_ref()
@@ -402,6 +474,9 @@ impl Router {
             .take()
             .or_else(|| self.observed.agents.clone());
         if let Some(previous) = previous {
+            for agent in agents.iter().filter(|agent| !previous.contains(agent)) {
+                self.silent.alive(&agent.process_key);
+            }
             self.observed.current.retain(|process_key| {
                 let now = agents
                     .iter()
@@ -486,6 +561,35 @@ impl Router {
                 },
             );
         }
+    }
+
+    /// The owner's deletions that wait for their computers, by conversation;
+    /// none while they can't be read.
+    pub(super) fn waiting_deletions(&mut self) -> HashMap<String, TopicDeletion> {
+        if let (Some(_), Some(waiting)) = (&self.observed.inbox, &self.observed.waiting) {
+            return waiting.clone();
+        }
+        let listed = self
+            .call("waiting_deletions", serde_json::json!({}))
+            .and_then(|listed| Ok(serde_json::from_value::<WaitingDeletions>(listed)?));
+        let Ok(listed) = listed else {
+            return HashMap::new();
+        };
+        let waiting: HashMap<_, _> = listed
+            .deletions
+            .into_iter()
+            .map(|one| {
+                let told = crate::app_wire::deletion_from_info(one.deletion);
+                (one.conversation_key, told)
+            })
+            .collect();
+        self.observed.waiting = Some(waiting.clone());
+        waiting
+    }
+
+    /// They changed by a call made here.
+    pub(super) fn reread_waiting_deletions(&mut self) {
+        self.observed.waiting = None;
     }
 
     pub(super) fn deletions_due(&mut self) -> bool {

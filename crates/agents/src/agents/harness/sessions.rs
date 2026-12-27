@@ -2,7 +2,19 @@
 use super::registry;
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
-use vendetta_harness::wire::{Located, SessionRef};
+use vendetta_harness::wire::{Located, SessionProcess, SessionRef};
+
+/// Puts a live agent's `entry`, whose transcript is known, in the directory its
+/// conversation resumes in: its transcript's, where it was launched, wherever
+/// its process has gone since, as into a worktree.
+pub fn at_home(entry: &mut crate::agents::history::Entry) -> Result<()> {
+    let now = std::mem::take(&mut entry.cwd);
+    let found = recover_metadata(entry);
+    if entry.cwd.is_empty() {
+        entry.cwd = now;
+    }
+    found
+}
 
 /// A history entry's working directory and transcript, from the transcript
 /// its harness finds for it. A harness whose transcript header holds the
@@ -58,6 +70,17 @@ pub fn locate(provider: &str, id: &str, hint: Option<&Path>) -> Result<Option<Lo
         .locate(&SessionRef {
             session_id: id.to_owned(),
             hint: hint.map(Path::to_path_buf),
+        })
+}
+
+/// Whether nothing of `provider`'s conversation `id` is saved, in its
+/// session folders or those of `pid`, a live process that ran it.
+pub fn unsaved(provider: &str, id: &str, pid: u32) -> Result<bool> {
+    crate::agents::harness_link::link(provider)?
+        .get()
+        .unsaved(&SessionProcess {
+            session_id: id.to_owned(),
+            pid,
         })
 }
 

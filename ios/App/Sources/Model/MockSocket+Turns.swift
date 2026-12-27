@@ -434,6 +434,18 @@ extension MockSocket {
               "value": ["choices": choices]])
     }
 
+    /// Moves a chat's agent as its own `/model` and `/effort` do: no turn, only the topic says so.
+    func switchChoice(_ topic: String, model: String?, effort: String?) {
+        var choice = Self.agentChoices[topic] ?? (name: "Opus 5.5", effort: "xhigh")
+        if let model { choice.name = model }
+        if let effort { choice.effort = effort }
+        Self.agentChoices[topic] = choice
+        Self.choiceMs[topic] = max(now().number ?? 0, (Self.choiceMs[topic] ?? 0) + 1)
+        if let changed = snapshot()["topics"].array?.first(where: { $0["id"].string == topic }) {
+            event(["type": "topic", "topic": changed])
+        }
+    }
+
     /// A running agent's new model or effort, as the worker answers: a model
     /// typed as "unknown-model" stands in for one Claude refuses, and a chat
     /// that is not running has no agent to change.
@@ -462,10 +474,7 @@ extension MockSocket {
                 if let id = offered["id"].string, let name = offered["name"].string { names[id] = name }
             }
         }
-        var choice = Self.agentChoices[topic] ?? (name: "Opus 5.5", effort: "xhigh")
-        if let model = args["model"].string { choice.name = names[model] ?? model }
-        if let effort = args["effort"].string { choice.effort = effort }
-        Self.agentChoices[topic] = choice
+        switchChoice(topic, model: args["model"].string.map { names[$0] ?? $0 }, effort: args["effort"].string)
         var value: [String: JSON] = ["queued": .bool(state == "running"), "saved": true]
         if let model = args["model"].string { value["model"] = .string(model) }
         if let effort = args["effort"].string { value["effort"] = .string(effort) }

@@ -20,6 +20,7 @@ import time
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import chooser_rows  # noqa: E402
 
 
 def main():
@@ -163,9 +164,9 @@ def main():
             capture = rendered('New session', 'Name', 'Folder')
             # The empty, focused name shows only its cursor inside the dialog.
             name_line = next(line for line in capture.splitlines() if re.search(r'▌\s*Name', line))
-            assert re.search(r'▌\s*Name\s+▏\s+│', name_line), name_line
+            assert re.search(r'▌\s*Name\s+▏\s*$', name_line), name_line
             folder_line = next(line for line in capture.splitlines() if 'Folder' in line)
-            assert re.search(re.escape(str(project)) + r'\s*▏?\s*│', folder_line), \
+            assert re.search(re.escape(str(project)) + r'\s*▏?\s*$', folder_line), \
                 ('cwd not seeded from selected project', capture)
 
         def cancel():
@@ -313,9 +314,7 @@ def main():
             rendered(str(literal_cwd))
             # Exercise full edits before shrinking; long literal cwd need not fit.
             for width, height in ((40, 12), (30, 8)):
-                tmux('resize-window', '-t', chooser, '-x', str(width), '-y', str(height))
-                wait(lambda: any(len(line) == width for line in screen().splitlines()),
-                     f'form did not redraw at {width}x{height}')
+                chooser_rows.resize(tmux, wait, chooser, width, height)
                 rendered('New session', '▌Folder', 'cancel')
                 unchanged(baseline)
             review('F7')

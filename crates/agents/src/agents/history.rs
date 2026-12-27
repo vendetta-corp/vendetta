@@ -1,7 +1,10 @@
 //! Bounded lifecycle journals, deduplication, server identity, and observed fallback.
 
 use crate::{
-    agents::discovery::{Discovered, ranked_agents},
+    agents::{
+        discovery::{Discovered, ranked_agents},
+        lifecycle,
+    },
     terminals::terminal::Pane,
 };
 use anyhow::{Context, Result, ensure};
@@ -495,20 +498,145 @@ struct Deleted {
 }
 
 /// Whether the owner deleted this conversation from the history in the last
-/// week, as a reusing schedule must know before resuming it.
+/// week, as a reusing schedule must know before resuming it. One with a later
+/// record ran again since.
 pub fn conversation_deleted(provider: &str, session_id: &str) -> Result<bool> {
     conversation_deleted_in(&directory(), provider, session_id)
 }
 
-/// Whether the conversation this exact process ran was deleted in the last week.
-pub fn process_deleted(boot: &str, provider: &str, pid: u32, start: &str) -> Result<bool> {
-    let agent = (boot.to_owned(), provider.to_owned(), pid, start.to_owned());
-    process_deleted_in(&directory(), &agent)
+/// Those of `keys`, this computer's own, that were deleted for good: a
+/// deletion's receipt names exactly this conversation, and no process ran it
+/// again, by the receipt's mark or by a later record. One of a sandbox or
+/// another worker is never among them, as nothing here marks its receipt. A
+/// journal that can't be read is an error.
+pub fn deleted_for_good(keys: &[&str]) -> Result<Vec<String>> {
+    let requests = lifecycle::list(&lifecycle::directory())?;
+    let mut deleted = std::collections::BTreeMap::new();
+    for key in keys.iter().copied().filter(|key| {
+        vendetta_protocol::conversation_identity(key).is_some()
+            || vendetta_protocol::process_identity(key).is_some()
+    }) {
+        let receipts = lifecycle::carried_out(&requests, key);
+        let standing: Vec<_> = receipts.filter(|request| !request.ran_again).collect();
+        if !standing.is_empty() {
+            deleted.insert(key, standing);
+        }
+    }
+    if deleted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (before, now) = (unread(), chrono::Utc::now().timestamp_millis());
+    load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
+        // One receipt of it that this run did not follow is enough.
+        deleted.retain(|key, standing| {
+            !entry.is_conversation(key) || !standing.iter().all(|request| request.is_before(entry))
+        });
+        false
+    });
+    ensure!(unread() == before, "The history can't be read whole");
+    Ok(deleted.into_keys().map(str::to_owned).collect())
+}
+
+/// Voids the receipts of the conversations that ran again without that being
+/// marked, as before there was a mark: their records say so.
+pub(super) fn void_earlier_receipts() -> Result<()> {
+    let requests = lifecycle::list(&lifecycle::directory())?;
+    let standing = requests.iter().filter(|request| !request.ran_again);
+    let standing: std::collections::HashSet<_> = standing
+        .map(|request| request.conversation_key.as_str())
+        .collect();
+    let (dir, now) = (directory(), chrono::Utc::now().timestamp_millis());
+    let ran = load_newest_where(&dir, now, usize::MAX, Window::Any, |entry| {
+        standing.contains(entry.conversation().as_str())
+    });
+    ran.iter().for_each(|entry| void_receipts(&dir, entry));
+    Ok(())
+}
+
+/// Voids the receipts of a deletion of the conversation `entry` that another
+/// process ran again since ([`lifecycle::ran_again`]).
+fn void_receipts(dir: &Path, entry: &Entry) {
+    let Some(state) = dir.parent().filter(|_| !entry.session_id.is_empty()) else {
+        return;
+    };
+    if let Err(error) = lifecycle::ran_again(&state.join("notifications"), entry) {
+        eprintln!("A deleted conversation runs again, and its receipt can't say so: {error:#}");
+    }
 }
 
 /// The transcript the history last recorded for this conversation, if any.
 pub fn session_file_of(provider: &str, session_id: &str) -> Option<String> {
     session_file_in(&directory(), provider, session_id)
+}
+
+/// Every transcript a journal names of a conversation; an error when a journal can't be read.
+pub fn session_files_of(provider: &str, session_id: &str) -> Result<Vec<String>> {
+    let before = unread();
+    let now = chrono::Utc::now().timestamp_millis();
+    let entries = load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
+        entry.provider == provider && entry.session_id == session_id
+    });
+    ensure!(unread() == before, "The history can't be read whole");
+    let files = entries.into_iter().map(|entry| entry.session_file);
+    Ok(files.filter(|file| !file.is_empty()).collect())
+}
+
+/// When a process of `boot` started: none on Linux for another boot, whose clock is gone.
+pub fn started_ms(boot: &str, start: &str) -> Option<i64> {
+    let known = cfg!(target_os = "macos") || boot == boot_id();
+    known
+        .then(|| vendetta_protocol_rt::process::started_ms(start))
+        .flatten()
+}
+
+/// Whether a process began this conversation, or took it up again, at `at_ms` or later, whether it
+/// runs or ended: it started then, or its first record of it is that late. An error when a journal
+/// can't be read.
+pub fn started_since(conversation: &str, at_ms: i64) -> Result<bool> {
+    started_since_in(&directory(), conversation, at_ms)
+}
+
+fn started_since_in(dir: &Path, conversation: &str, at_ms: i64) -> Result<bool> {
+    let before = unread();
+    let mut runs = std::collections::HashMap::new();
+    for entry in recorded_in(dir, conversation, chrono::Utc::now().timestamp_millis()) {
+        if started_ms(&entry.boot, &entry.process_start).is_some_and(|start| start >= at_ms) {
+            return Ok(true);
+        }
+        let first = runs
+            .entry((entry.boot, entry.pid, entry.process_start))
+            .or_insert(entry.updated_ms);
+        *first = entry.updated_ms.min(*first);
+    }
+    ensure!(unread() == before, "The history can't be read whole");
+    Ok(runs.into_values().any(|first| first >= at_ms))
+}
+
+/// Whether nothing was ever saved of this conversation, so nothing resumes it:
+/// no record of it names a transcript, and its harness, whose transcript holds
+/// the folder a conversation resumes in (`transcript_cwd`), has no file named
+/// for it in its session folders or those of `pid`, the live process that ran
+/// it. Any doubt is `false`.
+pub fn never_saved(provider: &str, session_id: &str, pid: u32) -> bool {
+    never_saved_in(&directory(), provider, session_id, pid)
+}
+
+fn never_saved_in(dir: &Path, provider: &str, session_id: &str, pid: u32) -> bool {
+    let Some(provider) = vendetta_base::harnesses::id_of(provider)
+        .filter(|provider| crate::agents::harness::capabilities(provider).transcript_cwd)
+    else {
+        return false;
+    };
+    if !crate::agents::harness::safe_session_id(session_id) {
+        return false;
+    }
+    let before = unread();
+    session_file_in(dir, provider, session_id).is_none()
+        && unread() == before
+        && matches!(
+            crate::agents::harness::sessions::unsaved(provider, session_id, pid),
+            Ok(true)
+        )
 }
 
 fn session_file_in(dir: &Path, provider: &str, session_id: &str) -> Option<String> {
@@ -544,23 +672,28 @@ fn newest_of(
 }
 
 fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Result<bool> {
-    Ok(!session_id.is_empty()
-        && deleted_lately(dir, |removed| {
-            removed.agent.1 == provider && removed.session_id == session_id
-        })?)
-}
-
-fn process_deleted_in(dir: &Path, agent: &(String, String, u32, String)) -> Result<bool> {
-    deleted_lately(dir, |removed| removed.agent == *agent)
-}
-
-/// Whether a deletion of the last week matches; older ones may still be on disk.
-fn deleted_lately(dir: &Path, matches: impl Fn(&Deleted) -> bool) -> Result<bool> {
-    let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
-    let deleted = deleted(dir)?;
-    Ok(deleted
-        .iter()
-        .any(|removed| removed.deleted_ms >= cutoff && matches(removed)))
+    let now = chrono::Utc::now().timestamp_millis();
+    let deleted = deleted(dir)?.into_iter().filter(|removed| {
+        removed.agent.1 == provider
+            && removed.session_id == session_id
+            && removed.deleted_ms >= now - MAX_AGE_MS
+    });
+    let last = deleted.map(|removed| removed.deleted_ms).max();
+    let Some(last) = last.filter(|_| !session_id.is_empty()) else {
+        return Ok(false);
+    };
+    if let Some(state) = dir.parent() {
+        let requests = lifecycle::list(&state.join("notifications"))?;
+        let key = vendetta_protocol::conversation_key("", provider, 0, "", session_id);
+        let mut receipts = lifecycle::carried_out(&requests, &key).peekable();
+        if receipts.peek().is_some() && receipts.all(|request| request.ran_again) {
+            return Ok(false);
+        }
+    }
+    let later = load_newest_where(dir, now, usize::MAX, Window::Any, |entry| {
+        entry.provider == provider && entry.session_id == session_id && entry.updated_ms > last
+    });
+    Ok(later.is_empty())
 }
 
 fn deleted(dir: &Path) -> Result<Vec<Deleted>> {
@@ -605,6 +738,8 @@ pub fn delete(entry: &Entry) -> Result<()> {
     delete_from(&directory(), entry)
 }
 
+/// Its process goes from the history whole. One that `/clear` or `/resume` left there before is not
+/// deleted by that: it stays in the message log, a chat of its own.
 pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
     ensure!(
         entry.exited && entry.process_exited(),
@@ -630,6 +765,7 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
         });
     }
     let mut journals = Vec::new();
+    let mut left_by = Vec::new();
     for file in fs::read_dir(dir)?.flatten() {
         let path = file.path();
         if path.extension().is_none_or(|extension| extension != "json")
@@ -641,7 +777,17 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
             continue;
         };
         let before = entries.len();
+        let last = entries.last().cloned();
         entries.retain(|saved| {
+            // A running process left it by `/clear` or `/resume`: that record goes
+            // too, or it would pass for a later run. The process stays recorded.
+            let left = last
+                .as_ref()
+                .is_some_and(|last| last.same_process(saved) && !last.same_conversation(entry));
+            if left && saved.same_conversation(entry) && !saved.process_exited() {
+                left_by.push(saved.clone());
+                return false;
+            }
             if saved.same_process(entry)
                 || (saved.same_conversation(entry) && saved.process_exited())
             {
@@ -669,6 +815,12 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
         };
         // Keep journal lock files: a delayed writer may already hold that inode.
         save(dir, name, &entries)?;
+    }
+    // Its last status there would be journaled anew once the worker starts again.
+    if let Some(state) = dir.parent() {
+        for left in &left_by {
+            crate::agents::hooks::forget(state, left);
+        }
     }
     lock.0.sync_all()?;
     Ok(())
@@ -756,12 +908,61 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
             return Ok(Appended::Written);
         }
     }
+    void_receipts(dir, &entry);
     entries.push(entry);
     if entries.len() > JOURNAL_LIMIT {
         entries.drain(..entries.len() - JOURNAL_LIMIT);
     }
     save(dir, &name, &entries)?;
     Ok(Appended::Written)
+}
+
+/// Whether the worker ever had `entry`'s process among its running agents: only those are observed,
+/// and what an agent runs in a turn of its own is known by its hooks alone.
+pub fn observed(entry: &Entry) -> bool {
+    observed_in(&directory(), entry)
+}
+
+fn observed_in(dir: &Path, entry: &Entry) -> bool {
+    !entry.exited || dir.join(format!("{}.json", observation(entry))).exists()
+}
+
+/// The name of the journal of what was observed of `entry`'s process.
+fn observation(entry: &Entry) -> String {
+    observation_of(&entry.provider, entry.pid, &entry.process_start)
+}
+
+fn observation_of(provider: &str, pid: u32, process_start: &str) -> String {
+    format!("observed-{provider}-{pid}-{process_start}")
+}
+
+/// Records those of a listing's agents, by `process_keys`, that no journal was observed of yet:
+/// one that ends before anybody asks for the history ran among them all the same.
+pub fn sight<'a>(
+    process_keys: impl Iterator<Item = &'a str>,
+    panes: &[Pane],
+    unplaced: &[Discovered],
+) {
+    let dir = directory();
+    let new: std::collections::HashSet<(u32, &str)> = process_keys
+        .filter_map(vendetta_protocol::process_identity)
+        .filter(|(_, provider, pid, start)| {
+            let name = observation_of(provider, *pid, start);
+            !dir.join(format!("{name}.json")).exists()
+        })
+        .map(|(_, _, pid, start)| (pid, start))
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    for mut entry in live_entries(panes, unplaced) {
+        if new.contains(&(entry.pid, entry.process_start.as_str())) {
+            if entry.updated_ms == 0 {
+                entry.updated_ms = chrono::Utc::now().timestamp_millis();
+            }
+            observe(&dir, &entry);
+        }
+    }
 }
 
 /// Records a live agent's observation, as [`append`] does, unless its
@@ -772,10 +973,7 @@ fn observe(dir: &Path, observation: &Entry) {
         static RECORDED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
             std::sync::Mutex::new(None);
     }
-    let name = format!(
-        "observed-{}-{}-{}",
-        observation.provider, observation.pid, observation.process_start
-    );
+    let name = self::observation(observation);
     let fingerprint = serde_json::to_string(observation).unwrap_or_default();
     let key = dir.join(&name).to_string_lossy().into_owned();
     {
@@ -929,6 +1127,10 @@ fn prune_kept(path: &Path) {
             && fs::symlink_metadata(&entry.session_file)
                 .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     }) {
+        // The last that shows its conversations ran.
+        if let Some(dir) = path.parent() {
+            entries.iter().for_each(|entry| void_receipts(dir, entry));
+        }
         let _ = fs::remove_file(path);
     }
 }
@@ -947,13 +1149,31 @@ pub fn recorded(key: &str) -> Vec<Entry> {
     recorded_in(&directory(), key, chrono::Utc::now().timestamp_millis())
 }
 
+/// The newest record of each conversation a journal holds: those the history
+/// lists, or with `all` those of any age. A deleted one has none.
+pub fn conversations(all: bool) -> Vec<Entry> {
+    let (journals, window) = if all {
+        (usize::MAX, Window::Any)
+    } else {
+        (LISTED_JOURNALS, Window::Week)
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut seen = std::collections::HashSet::new();
+    // Journals come newest first, and each one's entries.
+    load_newest_where(&directory(), now, journals, window, |entry| {
+        !entry.session_id.is_empty()
+            && seen.insert((entry.provider.clone(), entry.session_id.clone()))
+    })
+}
+
 /// Those of `keys` that a journal records, at any age, though a listing may
 /// give another conversation of its process, as after `/clear`.
 pub fn recorded_of(keys: &[&str]) -> Vec<String> {
+    let keys: std::collections::HashSet<&str> = keys.iter().copied().collect();
     let now = chrono::Utc::now().timestamp_millis();
     let mut found: Vec<String> =
         load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
-            keys.iter().any(|key| entry.is_conversation(key))
+            keys.contains(entry.conversation().as_str())
         })
         .iter()
         .map(Entry::conversation)
@@ -961,6 +1181,25 @@ pub fn recorded_of(keys: &[&str]) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Whether `key` names a conversation a journal records, at any age. A process has
+/// one of its own key only while it names none: what recorded it before that is no
+/// conversation once it named one.
+pub fn is_recorded(key: &str) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    let process = vendetta_protocol::process_identity(key).is_some();
+    let of = load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
+        entry.is_conversation(key) || process && entry.process() == key
+    });
+    !of.is_empty() && of.iter().all(|entry| entry.is_conversation(key))
+}
+
+/// Whether a process ran the conversation of `request` after that was made.
+pub(super) fn ran_since(dir: &Path, request: &lifecycle::Request) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut records = recorded_in(dir, &request.conversation_key, now).into_iter();
+    records.any(|entry| request.is_before(&entry))
 }
 
 fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
@@ -1174,6 +1413,46 @@ fn own_session_file(
         })
         .max_by_key(|entry| entry.updated_ms)
         .map(|entry| PathBuf::from(entry.session_file))
+}
+
+/// What the journals named for this process record of it.
+fn entries_of(boot: &str, provider: &str, pid: u32, process_start: &str) -> Vec<Entry> {
+    let suffix = format!("-{provider}-{pid}-{process_start}.json");
+    let named = |path: &Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(&suffix))
+    };
+    journal_files(&directory())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(path, _)| named(path))
+        .filter_map(|(path, _)| read_journal(&path))
+        .flatten()
+        .filter(|entry| entry.boot == boot && !entry.session_id.is_empty())
+        .collect()
+}
+
+/// The sessions the journals named for this process record it in.
+pub(crate) fn sessions_of(
+    boot: &str,
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+) -> std::collections::BTreeSet<String> {
+    let entries = entries_of(boot, provider, pid, process_start).into_iter();
+    entries.map(|entry| entry.session_id).collect()
+}
+
+/// The conversation this worker's process `key` ran last, by its journals.
+pub fn last_conversation(key: &str) -> Option<String> {
+    let (boot, provider, pid, start) = vendetta_protocol::process_identity(key)?;
+    let entries = entries_of(boot, provider, pid, start).into_iter();
+    let last = entries.max_by_key(|entry| entry.updated_ms)?;
+    let session = &last.session_id;
+    Some(vendetta_protocol::conversation_key(
+        boot, provider, pid, start, session,
+    ))
 }
 
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
@@ -1409,30 +1688,6 @@ fn refresh_journals(
     // per-entry transcript title recovery (`recover_title`).
     if let Some(keys) = only_conversations {
         live.retain(|entry| keys.iter().any(|key| entry.is_conversation(key)));
-    }
-    // Permanent explicit-deletion receipts outlive bounded observation journals.
-    // Do not hide a newly running replacement from local process discovery.
-    if let Some(parent) = dir.parent()
-        && let Ok(requests) = crate::agents::lifecycle::list(&parent.join("notifications"))
-    {
-        let deleted: std::collections::HashSet<&str> = requests
-            .iter()
-            .filter(|request| {
-                matches!(
-                    request.state,
-                    crate::agents::lifecycle::State::Ready
-                        | crate::agents::lifecycle::State::Uncertain
-                        | crate::agents::lifecycle::State::Deleted
-                )
-            })
-            .map(|request| request.conversation_key.as_str())
-            .collect();
-        if !deleted.is_empty() {
-            live.retain(|entry| {
-                !entry.exited
-                    || !deleted.contains(crate::agents::lifecycle::conversation(entry).as_str())
-            });
-        }
     }
     live.truncate(limit);
     // An exited session that never wrote the transcript it resumes from is no conversation.

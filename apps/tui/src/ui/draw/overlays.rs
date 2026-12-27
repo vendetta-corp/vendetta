@@ -7,9 +7,13 @@ impl App {
     /// the overview: closing, stopping, and naming.
     pub(in crate::ui) fn draw_mode_overlay(&mut self, frame: &mut Frame) {
         match &self.mode {
-            Mode::Kill { deletion, .. } => {
-                let deletion = deletion.clone();
-                self.draw_deletion(frame, &deletion);
+            Mode::Kill {
+                deletion,
+                elsewhere,
+                ..
+            } => {
+                let (deletion, elsewhere) = (deletion.clone(), elsewhere.len());
+                self.draw_deletion(frame, &deletion, elsewhere);
             }
             Mode::Stop(targets) => {
                 let targets = targets.clone();

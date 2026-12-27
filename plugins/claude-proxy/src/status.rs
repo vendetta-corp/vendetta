@@ -89,6 +89,12 @@ pub fn describe(status: &Value, now: u64) -> String {
         Some("no_proxy") => out.push_str("Coordinator: runs no Claude proxy\n"),
         _ => {}
     }
+    if let (Some(label), Some(text)) = (
+        status["reserve"]["label"].as_str(),
+        status["reserve"]["text"].as_str(),
+    ) {
+        out.push_str(&format!("Reserve: {}. {text}\n", label.to_lowercase()));
+    }
     let targets = status["targets"].as_array().cloned().unwrap_or_default();
     if targets.is_empty() {
         out.push_str("No targets: no sandboxes or instances use it yet.\n");
@@ -137,6 +143,7 @@ mod tests {
                                 "codex": {"present": true, "expires_ms": now + 7_200_000,
                                           "plan": "pro", "refresh": null}},
                         "coordinator": null},
+            "reserve": {"state": "in_use", "label": "In use", "text": "On this login."},
             "targets": [{"id": "sandbox:groceries", "login": "own", "state": "active",
                          "last_used_ms": now - 5000, "requests": 3, "input_tokens": 10,
                          "output_tokens": 2, "error": null},
@@ -144,7 +151,7 @@ mod tests {
                          "error": "The coordinator is unreachable"}]});
         let text = describe(&status, now);
         assert!(
-            text.starts_with("Default source: auto (the coordinator)\nThis worker's Claude login: present, expires in 60m; last refresh ok 2m ago\nThis worker's Codex login (pro plan): present, expires in 120m\nCoordinator: unreachable\n"),
+            text.starts_with("Default source: auto (the coordinator)\nThis worker's Claude login: present, expires in 60m; last refresh ok 2m ago\nThis worker's Codex login (pro plan): present, expires in 120m\nCoordinator: unreachable\nReserve: in use. On this login.\n"),
             "{text}"
         );
         assert!(text.contains("sandbox:groceries"), "{text}");

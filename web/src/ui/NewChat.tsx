@@ -10,7 +10,8 @@ import { NEW_AGENT_WORDS, type ProjectRow } from "../kit/newAgent";
 import { withDraft } from "../kit/forward";
 import { duration } from "../kit/media";
 import { Recorder, type VoiceNote } from "../model/recorder";
-import { readLocal, writeLocal } from "../model/storage";
+import { readHere, refusedKept, writeHere } from "../model/storage";
+import { unfinished } from "../model/unfinished";
 import { type Outgoing, store, useApp } from "../model/store";
 import { pageCovered } from "../model/store/types";
 import { Button, Menu, Spinner, Switch, useMenu } from "./common";
@@ -21,7 +22,7 @@ import { PlacePicker } from "./Places";
 import { CHATS } from "../kit/constants";
 import { type NewAgentPicks, useChosenProject, useNewAgent, useProjectRows } from "./newAgentForm";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
-import { HostPick, LoginMenu, MenuButton, ProjectOption, ProjectSquare, ProviderMenu } from "./picks";
+import { HostPick, LoginMenu, MenuButton, ProjectOption, ProjectSquare, ProviderMenu, RunName } from "./picks";
 import { finePointer } from "./viewport";
 
 const DRAFT = "newChatDraft";
@@ -45,10 +46,15 @@ interface Held {
 }
 /** Those, the oldest first: each next form opens with one. */
 let refusedForms: Held[] = [];
+void refusedKept.load<Held>().then((kept) => (refusedForms = [...kept, ...refusedForms]));
+const setRefused = (forms: Held[]) => {
+  refusedForms = forms;
+  refusedKept.save(forms);
+};
 
 /** A form's opening text: a refused one's, then what else was left typed. */
 const leftTyped = (back?: Held) => {
-  const kept = readLocal(DRAFT, "");
+  const kept = readHere(DRAFT, "");
   return !back?.text || back.text === kept ? kept : [back.text, kept].filter((words) => words.trim()).join("\n");
 };
 
@@ -111,7 +117,7 @@ export function NewChat({ project: from, place: startOn, draft, inTeam: joins, o
     // The keyboard comes up with the field, as on iOS.
     field.current?.focus();
     closed.current = false;
-    refusedForms = refusedForms.filter((held) => held !== back);
+    if (back) setRefused(refusedForms.filter((held) => held !== back));
     return () => {
       closed.current = true;
       void recorder.finish(true);
@@ -123,16 +129,19 @@ export function NewChat({ project: from, place: startOn, draft, inTeam: joins, o
     if (online || !store.projects) void store.refreshProjects();
     if (online) void store.refreshLaunchOptions();
   }, [online]);
-  useEffect(() => writeLocal(DRAFT, text), [text]);
+  useEffect(() => writeHere(DRAFT, text), [text]);
 
   const project = useChosenProject(projects, picked, projects && defaultProject(projects, from), from !== undefined);
   const managing = kind === "manager";
   const [startsAt] = useState(() => (startOn ? { project: from ?? CHATS, place: startOn } : undefined));
-  const { form, provider, choices, choice, team, picked: picks, lostPlace, pickPlace, pickProvider, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, place: startsAt, back: resumed?.picks });
+  const { form, provider, choices, choice, team, picked: picks, lostPlace, runs, pickPlace, runName, nameRun, pickProvider, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, place: startsAt, back: resumed?.picks });
   const rowOf = useProjectRows(projects, provider, form.provider, managing);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
   const filled = !!text.trim() || attachments.length > 0;
   const uploading = useApp((s) => s.creatingUpload);
+  // Its files and voice note are in this form alone.
+  const holds = attachments.length > 0 || !!note;
+  useEffect(() => (holds ? unfinished("Start or close the new agent first.") : undefined), [holds]);
 
   /** Why nothing starts there as picked, typed or spoken. */
   const refused = form.refused ?? undefined;
@@ -145,7 +154,7 @@ export function NewChat({ project: from, place: startOn, draft, inTeam: joins, o
   useEffect(() => setError(null), [where, form.refused]);
 
   const finish = () => {
-    writeLocal(DRAFT, "");
+    writeHere(DRAFT, "");
     onClose();
   };
 
@@ -157,16 +166,16 @@ export function NewChat({ project: from, place: startOn, draft, inTeam: joins, o
     setError(null);
     const typed = text.trim();
     // Sent: the draft goes, and comes back only if the start is refused.
-    writeLocal(DRAFT, "");
+    writeHere(DRAFT, "");
     // Closed meanwhile, its chat opens unless something else is open by then.
     const opens = () => !closed.current || !pageCovered();
     const launch = { ...form.create, opens, ...(ephemeral ? { ephemeral: true } : {}), ...(inTeam ? { inTeam } : {}), voice, attachments: attachments.length ? attachments : undefined };
     const outcome = await store.createAgent({ ...launch, ...(managing ? { manager: true, members: [], task: typed } : { prompt: typed || undefined }) });
     setBusy(null);
     if (outcome.kind !== "done") {
-      if (closed.current) refusedForms.push({ text, attachments, note: voice, kind, ephemeral, opened, project, picks, inTeam });
+      if (closed.current) setRefused([...refusedForms, { text, attachments, note: voice, kind, ephemeral, opened, project, picks, inTeam }]);
       // Where a later form holds words of its own, they stay the draft.
-      if (!closed.current || !readLocal(DRAFT, "")) writeLocal(DRAFT, text);
+      if (!closed.current || !readHere(DRAFT, "")) writeHere(DRAFT, text);
       return setError(outcome.kind === "failed" ? outcome.message : (agentToast("create", "uncertain", outcome.message)?.text ?? outcome.message));
     }
     // Closed meanwhile, the draft and the screen are a later form's.
@@ -317,7 +326,8 @@ export function NewChat({ project: from, place: startOn, draft, inTeam: joins, o
         )}
         <div className="new-chat__choices">
           <ProjectPicker projects={projects} chosen={project} rowOf={rowOf} onPick={setPicked} />
-          {project && <HostPick project={project} form={form} onOpen={() => setPickingPlace(true)} />}
+          {project && <HostPick project={project} form={form} runs={runs} onOpen={() => setPickingPlace(true)} />}
+          <RunName form={form} value={runName} onChange={nameRun} onEnter={toMessage} />
           <div className="new-chat__agent" role="group" aria-label="Agent">
             <ProviderMenu form={form} onChange={pickProvider} />
             {form.logins.length > 1 && <LoginMenu form={form} onPick={pickLogin} />}

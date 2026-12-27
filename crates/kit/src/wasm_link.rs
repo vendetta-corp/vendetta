@@ -16,8 +16,8 @@ pub fn secret_card_words(card: &str, harnesses: &str) -> Option<String> {
 }
 
 #[wasm_bindgen(js_name = secretTimeLeft)]
-pub fn secret_time_left(expires_ms: f64, now_ms: f64) -> String {
-    secret_card::time_left(expires_ms as i64, now_ms as i64)
+pub fn secret_time_left(expires_ms: Option<f64>, now_ms: f64) -> String {
+    secret_card::time_left(expires_ms.map(|at| at as i64), now_ms as i64)
 }
 
 /// One text rule for secret cards: text without its format characters, set
@@ -41,11 +41,12 @@ pub fn secret_plain(text: &str) -> String {
 
 use crate::{agent_toasts, launch};
 
-/// A place as a picker and the new chat show it, as JSON, from its wire JSON.
-#[wasm_bindgen(js_name = launchPlaceView)]
-pub fn launch_place_view(place: &str, project: &str, chats: bool) -> Option<String> {
-    let place = serde_json::from_str(place).ok()?;
-    serde_json::to_string(&launch::place_view(&place, project, chats)).ok()
+/// The places of `project` (`launch::LaunchProject` JSON) as a picker lists
+/// them, as JSON (`launch::PlaceView`).
+#[wasm_bindgen(js_name = launchPlaceViews)]
+pub fn launch_place_views(project: &str) -> String {
+    let project: launch::LaunchProject = serde_json::from_str(project).unwrap_or_default();
+    serde_json::to_string(&project.views()).unwrap_or_default()
 }
 
 #[wasm_bindgen(js_name = launchPlaceTitle)]
@@ -129,11 +130,13 @@ pub fn launch_deletion_words(titles: &str) -> String {
 }
 
 /// The toast once deletions are done, as JSON `{text, tone, stays}`; `deleted` is a
-/// JSON list of `{title, continues?}`.
+/// JSON list of `{title, continues?}`, `waiting` of `{title, computer?, kept?}`, `stayed` of `{title, why, uncertain?}`.
 #[wasm_bindgen(js_name = launchDeletionOutcome)]
-pub fn launch_deletion_outcome(deleted: &str, total: u32, error: Option<String>) -> String {
+pub fn launch_deletion_outcome(deleted: &str, waiting: &str, stayed: &str) -> String {
     let deleted: Vec<launch::DeletedChat> = serde_json::from_str(deleted).unwrap_or_default();
-    serde_json::to_string(&launch::deletion_outcome(&deleted, total, error.as_deref()))
+    let waiting: Vec<launch::WaitingChat> = serde_json::from_str(waiting).unwrap_or_default();
+    let stayed: Vec<launch::StayedChat> = serde_json::from_str(stayed).unwrap_or_default();
+    serde_json::to_string(&launch::deletion_outcome(&deleted, &waiting, &stayed))
         .unwrap_or_default()
 }
 
@@ -230,7 +233,8 @@ pub fn request_busy_pause(tries: u32) -> Option<f64> {
 #[wasm_bindgen(js_name = requestWords)]
 pub fn request_words() -> String {
     use crate::requests::*;
-    serde_json::json!({"offline": OFFLINE, "timedOut": TIMED_OUT, "dropped": DROPPED, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
+    serde_json::json!({"offline": OFFLINE, "timedOut": TIMED_OUT, "dropped": DROPPED,
+                       "againOnce": AGAIN_ONCE, "againTwice": AGAIN_TWICE, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
         .to_string()
 }
 
@@ -337,11 +341,6 @@ impl KitLink {
     pub fn nudged(&mut self) {
         self.0.nudged();
     }
-
-    #[wasm_bindgen(js_name = trialHello)]
-    pub fn trial_hello(&self) -> Option<String> {
-        self.0.trial_hello()
-    }
 }
 
 /// The link's timings in ms, as JSON.
@@ -363,12 +362,6 @@ pub fn link_needs_check(last_frame_ms: f64, now_ms: f64, after_ms: f64) -> bool 
 #[wasm_bindgen(js_name = linkSilent)]
 pub fn link_silent(last_frame_ms: f64, now_ms: f64, interval_ms: f64) -> bool {
     crate::link::silent(last_frame_ms as i64, now_ms as i64, interval_ms as i64)
-}
-
-/// 1 the coordinator answered, 0 it refused, none to keep listening.
-#[wasm_bindgen(js_name = linkTrialAnswer)]
-pub fn link_trial_answer(kind: &str) -> Option<u8> {
-    crate::link::trial_answer(kind).map(u8::from)
 }
 
 /// `saved_token`, `pair` or `say`.

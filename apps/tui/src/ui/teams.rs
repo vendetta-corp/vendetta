@@ -1,5 +1,6 @@
 //! Team hierarchies, project records/checkouts, project files, and mark (mute/keep) state.
-use super::{App, Focus, Row, Shown, clean, order, row_agents};
+use super::lifecycle::Folded as _;
+use super::{App, ENDED_ROW, Focus, Row, Shown, View, clean, order, row_agents};
 use crate::dialog::{MUTED, RED, YELLOW};
 use crate::keys::Action;
 use crate::project_file_ui::FileShown as _;
@@ -57,6 +58,9 @@ pub(in crate::ui) struct Teams {
     pub(super) received: Vec<vendetta_protocol::rpc::people::ReceivedShare>,
     /// The worker said which they are.
     pub(super) shares_read: bool,
+    /// The exited chats the apps list, as the app plugin's `ended_chats`
+    /// gives them.
+    pub(super) ended: Vec<vendetta_protocol::services::EndedChat>,
     /// Conversations a project file declares, by conversation.
     pub(super) declared: HashMap<String, crate::project_file_ui::Mark>,
     /// Every project file and its declared agents, as `project_files` lists them.
@@ -65,6 +69,10 @@ pub(in crate::ui) struct Teams {
     pub(super) files_error: Option<String>,
     /// The project records, as `list_projects` lists them.
     pub(super) projects: Vec<ListedProject>,
+    /// The kinds of run their places make.
+    pub(super) runs: Vec<vendetta_app_wire::RunKind>,
+    /// The fleet's workers that are runs, by name, each with its kind.
+    pub(super) run_workers: HashMap<String, vendetta_app_wire::RunKind>,
     /// Each record's index in `projects`, by id.
     pub(super) project_ids: HashMap<String, usize>,
     /// This worker's checkouts, deepest first, with their record's index.
@@ -120,6 +128,13 @@ impl Teams {
             by: share.by.clone(),
             gone: crate::launch_ui::ShareGone::of(share.state),
         })
+    }
+
+    /// The workers that are runs, in one order.
+    pub(super) fn run_worker_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.run_workers.keys().cloned().collect();
+        names.sort();
+        names
     }
 
     /// Takes `list_projects`'s records and indexes them.
@@ -468,6 +483,8 @@ pub(in crate::ui) struct TeamAgent {
     pub(super) manager: bool,
     /// Its managers, oldest first.
     pub(super) managers: Vec<String>,
+    /// It is a conversation of the history whose agent has exited.
+    pub(super) exited: bool,
 }
 
 /// A team change's outcome: what happened and a warning, or why not.
@@ -636,6 +653,7 @@ impl App {
             master: self.teams.masters.contains(&key),
             manager: self.teams.managers.contains(&key),
             managers: self.teams.managers_of(&key).to_vec(),
+            exited: false,
             key,
         })
     }
@@ -683,6 +701,7 @@ impl App {
                         master: false,
                         manager: false,
                         managers: Vec::new(),
+                        exited: false,
                     });
                 named.key.clone_from(&sandbox.conversation_key);
                 Some(named)
@@ -706,6 +725,7 @@ impl App {
             master: self.teams.masters.contains(&key),
             manager: self.teams.managers.contains(&key),
             managers: self.teams.managers_of(&key).to_vec(),
+            exited: entry.exited,
             key,
         }
     }
@@ -789,6 +809,9 @@ impl App {
         if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
             return Some(self.conversation(entry));
         }
+        if let Some(key) = row.key.strip_prefix(ENDED_ROW) {
+            return Some(key.to_owned());
+        }
         if row.kind == Kind::Session {
             return None;
         }
@@ -834,6 +857,30 @@ impl App {
             .filter(|agent| !matches!(agent.state, "running" | "superseded"))
     }
 
+    /// Whether the agents filter and the needs-you filter show a placeholder.
+    pub(super) fn placeholder_listed(&self, agent: &crate::project_file_ui::Agent) -> bool {
+        let shown = if agent.provider.is_empty() {
+            self.agent_filter == View::All
+        } else {
+            self.agent_filter.matches_provider(&agent.provider)
+        };
+        shown && (!self.attention_only || matches!(agent.state, "failed" | "awaiting_approval"))
+    }
+
+    /// What a search finds a placeholder by: the words its row shows and the
+    /// worker's code.
+    pub(super) fn placeholder_text(agent: &crate::project_file_ui::Agent) -> String {
+        let reason = agent.reason.as_deref().unwrap_or_default();
+        format!(
+            "{} {} {} {reason} {}",
+            agent.shown_name(),
+            agent.id,
+            agent.state,
+            vendetta_kit::files::reason_label(reason)
+        )
+        .folded()
+    }
+
     /// A project row's mark for its file, while it needs the owner.
     pub(super) fn file_span(&self, row: &Row) -> Option<Span<'static>> {
         let icon = self.row_file(row)?.icon()?;
@@ -846,23 +893,87 @@ impl App {
         ))
     }
 
-    /// The project file of the project row `row`.
+    /// The project file the project row `row` speaks for: of several workers'
+    /// of its name, the first that needs the owner.
     pub(super) fn row_file(&self, row: &Row) -> Option<&crate::project_file_ui::File> {
         if row.kind != Kind::Session {
             return None;
         }
+        let mut files = self.files_named(&row.label);
+        let first = files.next()?;
+        let Some(second) = files.next() else {
+            return Some(first);
+        };
+        [first, second]
+            .into_iter()
+            .chain(files)
+            .find(|file| file.icon().is_some())
+    }
+
+    /// The files of the project named `name`: one, unless several workers run
+    /// one of that name.
+    pub(super) fn files_named<'a>(
+        &'a self,
+        name: &str,
+    ) -> impl Iterator<Item = &'a crate::project_file_ui::File> {
         self.teams
             .files
             .iter()
-            .find(|file| file.project == row.label)
+            .filter(move |file| file.project == name)
+    }
+
+    /// The project file at `place`.
+    pub(super) fn file_at(&self, place: &str) -> Option<&crate::project_file_ui::File> {
+        self.teams.files.iter().find(|file| file.place() == place)
+    }
+
+    /// The file a schedule comes from: of two in one folder, the one that
+    /// lists it.
+    pub(super) fn file_of_schedule(
+        &self,
+        source: &vendetta_schedule::Source,
+    ) -> Option<&crate::project_file_ui::File> {
+        let mut files = self
+            .teams
+            .files
+            .iter()
+            .filter(|file| file.folder == source.folder);
+        let first = files.clone().next();
+        files
+            .find(|file| {
+                file.schedules
+                    .iter()
+                    .any(|schedule| schedule.id == source.id)
+            })
+            .or(first)
+    }
+
+    /// The project file the trust key decides on at `row`: its own, the one
+    /// it is listed beneath or declared in, else its project's.
+    pub(super) fn decided_file(&self, row: &Row) -> Option<&crate::project_file_ui::File> {
+        let listed =
+            |key: &str| self.file_at(key.strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)?);
+        if row.kind == Kind::Session {
+            return self.row_file(row);
+        }
+        listed(&row.key)
+            .or_else(|| listed(row.parent.as_deref()?))
+            .or_else(|| {
+                let mark = self.row_declared(row)?;
+                self.file_at(&crate::project_file_ui::place(
+                    &mark.folder,
+                    mark.worker.as_deref(),
+                ))
+            })
+            .or_else(|| self.row_file(&self.rows[self.current_project()?]))
     }
 
     /// The project file a project's file row stands for.
     pub(super) fn file_of_row(&self, row: &Row) -> Option<&crate::project_file_ui::File> {
-        let folder = row
-            .key
-            .strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)?;
-        self.teams.files.iter().find(|file| file.folder == folder)
+        self.file_at(
+            row.key
+                .strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)?,
+        )
     }
 
     /// The declared agent a row stands for while it is not running.
@@ -874,8 +985,8 @@ impl App {
         &crate::project_file_ui::Agent,
     )> {
         let rest = row.key.strip_prefix(crate::project_file_ui::ROW_PREFIX)?;
-        let (folder, id) = rest.rsplit_once('\x1f')?;
-        let file = self.teams.files.iter().find(|file| file.folder == folder)?;
+        let (place, id) = rest.rsplit_once('\x1f')?;
+        let file = self.file_at(place)?;
         Some((file, file.agents.iter().find(|agent| agent.id == id)?))
     }
 
@@ -892,6 +1003,7 @@ impl App {
             })?;
             Some(crate::project_file_ui::Mark {
                 folder: file.folder.clone(),
+                worker: file.worker.clone(),
                 id: agent.id.clone(),
                 state: agent.state.to_owned(),
                 reason: agent.reason.clone(),
@@ -934,10 +1046,11 @@ impl App {
             Line::raw(""),
             Line::styled(
                 format!(
-                    "{} {} in {}/vendetta.toml",
+                    "{} {} in {}/vendetta.toml{}",
                     self.icons.get(Icon::Declared),
                     agent.id,
-                    file.folder.trim_end_matches('/')
+                    file.folder.trim_end_matches('/'),
+                    file.on()
                 ),
                 Style::default().fg(MUTED),
             ),
@@ -964,13 +1077,13 @@ impl App {
 
     /// Why the selection cannot be renamed here: its project file names it.
     pub(super) fn named_in_file(&self) -> Option<String> {
-        let (folder, id) = match self
+        let (folder, on, id) = match self
             .rows
             .get(self.selected)
             .and_then(|row| self.placeholder(row))
         {
             Some((file, agent)) if self.focus == Focus::Tree => {
-                (file.folder.clone(), agent.id.clone())
+                (file.folder.clone(), file.on(), agent.id.clone())
             }
             _ => {
                 let key = match self.selected_entry() {
@@ -978,11 +1091,12 @@ impl App {
                     None => self.row_conversation(self.rows.get(self.selected)?)?,
                 };
                 let mark = self.teams.declared.get(&key)?;
-                (mark.folder.clone(), mark.id.clone())
+                let on = crate::project_file_ui::on(mark.worker.as_deref());
+                (mark.folder.clone(), on, mark.id.clone())
             }
         };
         Some(format!(
-            "Its project's vendetta.toml names it; rename it there: name in [agents.{id}] of {}/vendetta.toml.",
+            "Its project's vendetta.toml names it; rename it there: name in [agents.{id}] of {}/vendetta.toml{on}.",
             folder.trim_end_matches('/')
         ))
     }

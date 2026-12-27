@@ -21,6 +21,7 @@ type Writer = Arc<Mutex<UnixStream>>;
 pub(super) struct Worker {
     calls: Mutex<Vec<(String, Value)>>,
     subscribers: Mutex<Vec<(Writer, u64)>>,
+    connections: Mutex<Vec<Writer>>,
 }
 
 impl Worker {
@@ -31,6 +32,7 @@ impl Worker {
         let worker = Arc::new(Self {
             calls: Mutex::new(Vec::new()),
             subscribers: Mutex::new(Vec::new()),
+            connections: Mutex::new(Vec::new()),
         });
         let listener = UnixListener::bind(&path).unwrap();
         let answer = Arc::new(answer);
@@ -48,6 +50,18 @@ impl Worker {
 
     fn connection(&self, stream: UnixStream, answer: &dyn Fn(&str, &Value) -> Reply) {
         let writer: Writer = Arc::new(Mutex::new(stream.try_clone().unwrap()));
+        self.connections.lock().unwrap().push(writer.clone());
+        self.converse(stream, &writer, answer);
+        let mut subscribers = self.subscribers.lock().unwrap();
+        subscribers.retain(|(held, _)| !Arc::ptr_eq(held, &writer));
+    }
+
+    fn converse(
+        &self,
+        stream: UnixStream,
+        writer: &Writer,
+        answer: &dyn Fn(&str, &Value) -> Reply,
+    ) {
         for line in BufReader::new(stream).lines() {
             let Ok(line) = line else { break };
             let frame: Value = serde_json::from_str(&line).unwrap();
@@ -72,10 +86,6 @@ impl Worker {
                 Reply::Err(error) => json!({"type":"response","id":frame["id"],"error":error}),
                 Reply::Cut => {
                     let _ = writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
-                    self.subscribers
-                        .lock()
-                        .unwrap()
-                        .retain(|(held, _)| !Arc::ptr_eq(held, &writer));
                     return;
                 }
             };
@@ -91,11 +101,26 @@ impl Worker {
     }
 
     pub(super) fn event(&self, event: Value) {
+        // One the plugin can't read ends its connection.
+        let _: vendetta_protocol::Event = serde_json::from_value(event.clone()).unwrap();
         for (writer, seq) in self.subscribers.lock().unwrap().iter_mut() {
             *seq += 1;
             let frame = json!({"type":"event","seq":*seq,"event":event});
             let _ = writeln!(writer.lock().unwrap(), "{frame}");
         }
+    }
+
+    /// Every connection ends, and comes back as whoever held it opens another.
+    pub(super) fn cut(&self) {
+        // A plugin just restarted may have some of its last run's still.
+        let subscribed = std::mem::take(&mut *self.subscribers.lock().unwrap()).len();
+        let subscribed = subscribed.min(2);
+        for writer in std::mem::take(&mut *self.connections.lock().unwrap()) {
+            let _ = writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
+        }
+        wait_for("nobody is back", || {
+            (self.subscribers.lock().unwrap().len() >= subscribed).then_some(())
+        });
     }
 
     /// Each call of `method`'s params, in order.
@@ -129,9 +154,18 @@ pub(super) struct Plugin {
     pub(super) fixture: Fixture,
 }
 
+impl Plugin {
+    /// Ends the router; what it left is in the fixture's folder.
+    pub(super) fn end(self) -> Fixture {
+        self.fixture
+    }
+}
+
 /// The plugin's state folder; the worker's socket goes in it as `control.sock`.
 pub(super) fn state() -> (tempfile::TempDir, PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
+    // A Mac's temporary folder is reached through a link, which the router refuses.
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    let directory = tempfile::tempdir_in(root).unwrap();
     fs_private(directory.path());
     let state = directory.path().to_path_buf();
     (directory, state)
@@ -144,7 +178,16 @@ impl Plugin {
         apns: Option<crate::apns::ApnsSettings>,
         voice_calls: Option<crate::voice::Calls>,
     ) -> Self {
-        let state = directory.path().to_path_buf();
+        Self::start_in(directory.path().into(), directory, apns, voice_calls)
+    }
+
+    /// As [`Self::start`], over the folder `state`; `directory` goes with it.
+    pub(super) fn start_in(
+        state: PathBuf,
+        directory: tempfile::TempDir,
+        apns: Option<crate::apns::ApnsSettings>,
+        voice_calls: Option<crate::voice::Calls>,
+    ) -> Self {
         let control = state.join("control.sock");
         let pages = state.join("pages");
         std::fs::create_dir_all(&pages).unwrap();
@@ -152,16 +195,13 @@ impl Plugin {
         let hub = Arc::new(Hub::open(state.clone()).unwrap());
         hub.lock().pages = pages.clone();
         let stop = Arc::new(AtomicBool::new(false));
-        let web = state.join("web");
-        std::fs::create_dir_all(&web).unwrap();
-        std::fs::write(web.join("index.html"), "<title>Vendetta</title>").unwrap();
         let public_url = "wss://example.invalid/v1".to_owned();
         let settings = crate::AppSettings {
             listen: ([127, 0, 0, 1], 0).into(),
             public_url: public_url.clone(),
             apns,
             web_push: Default::default(),
-            web: Some(web),
+            web_address: None,
         };
         let options = Options {
             directory: state.clone(),
@@ -174,6 +214,8 @@ impl Plugin {
             has_master: false,
             idle: IDLE,
             watch_worker: true,
+            chats_from_log: true,
+            coordinator: false,
         };
         let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
         let transport_hub = hub.clone();
@@ -190,7 +232,7 @@ impl Plugin {
                 connect: Box::new(move |stop| {
                     Ok(Box::new(
                         crate::app::App::with_hub(transport_hub.clone(), stop)
-                            .with_public_url(&url)
+                            .with_web(&url, None)
                             .with_pages(pages.clone()),
                     ) as Box<dyn Transport>)
                 }),
@@ -198,7 +240,7 @@ impl Plugin {
             vendetta_protocol::Master::default(),
             Default::default(),
             Default::default(),
-            Some(public_url),
+            vendetta_protocol::WebClient::new(&public_url, None),
         )
         .unwrap();
         Self {
@@ -211,6 +253,16 @@ impl Plugin {
                 stop,
             },
         }
+    }
+}
+
+impl Plugin {
+    /// The plugin stopped and started again on what it saved, its worker running on.
+    pub(super) fn restarted(mut self) -> Self {
+        let directory =
+            std::mem::replace(&mut self.fixture._directory, tempfile::tempdir().unwrap());
+        drop(self);
+        Self::start(directory, None, None)
     }
 }
 

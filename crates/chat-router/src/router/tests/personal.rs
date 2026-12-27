@@ -1,6 +1,7 @@
 //! The Personal Hub's tasks in the Master's chat: projections, pagination, reminders, and their receipts.
 
 use super::*;
+use crate::router::running::UNSENT_REST;
 
 #[test]
 fn personal_projection_is_complete_sorted_and_never_an_empty_error() {
@@ -489,4 +490,264 @@ fn personal_final_uncertainty_preserves_receipts_and_never_replays() {
     harness.lock().fail_send_at = None;
     assert!(router.drain(0, &agent).is_err());
     assert_eq!(harness.lock().send_attempts, attempts);
+}
+
+/// The Master's chat's replies and task lists sent so far, in order.
+fn told(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+    let texts = sent_texts(harness).into_iter();
+    texts
+        .filter_map(|text| {
+            if text.contains("Private task") {
+                Some("tasks".to_owned())
+            } else if text.contains("unavailable") {
+                Some("no tasks".to_owned())
+            } else {
+                ["first", "second", "changed", "NEXT REPLY", UNSENT_REST]
+                    .contains(&text.as_str())
+                    .then_some(text)
+            }
+        })
+        .collect()
+}
+
+/// The Master's chat, about to be sent a reply of two parts and a task list, then another.
+fn master_replies() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    enable_hub(&directory, &harness, &mut router);
+    list_tasks(&directory, 2);
+    let mut h = harness.lock();
+    h.sent.clear();
+    h.batches.insert(
+        Some("baseline".into()),
+        batch(
+            "finished",
+            &[("reply", "first|second"), ("later", "NEXT REPLY")],
+            false,
+        ),
+    );
+    drop(h);
+    (directory, harness, router)
+}
+
+fn list_tasks(directory: &TempDir, count: usize) {
+    let snapshot = hub_snapshot("tasks", count).to_string();
+    fs::write(directory.path().join("snapshot.json"), snapshot).unwrap();
+}
+
+/// The next run, its tasks as `snapshot.json` has them.
+fn next_run(directory: &TempDir, harness: &Arc<Mutex<Harness>>, router: Router) -> Router {
+    drop(router);
+    harness.lock().stop_after_send = None;
+    let mut resumed = reopen(directory, harness);
+    harness.lock().services.clear();
+    enable_hub(directory, harness, &mut resumed);
+    resumed
+}
+
+/// A reply cut after `sent` parts, before a send or `between` two, is finished by the next run.
+fn cut_reply_is_finished(sent: usize, between: bool) {
+    for changed in [false, true] {
+        let (directory, harness, mut router) = master_replies();
+        {
+            let mut h = harness.lock();
+            if between {
+                h.stop_after_send = Some(router.stop.clone());
+            } else {
+                let attempt = h.send_attempts + 1 + sent;
+                h.refuse_send_at = Some((attempt, Some(Duration::ZERO)));
+            }
+        }
+        assert_eq!(router.tick().is_err(), between);
+        assert!(router.state.topics[0].pending.is_none());
+        assert_eq!(told(&harness), ["first", "second"][..sent]);
+        if changed {
+            fs::write(directory.path().join("snapshot.json"), "not up yet").unwrap();
+        }
+        let mut resumed = next_run(&directory, &harness, router);
+        for _ in 0..3 {
+            resumed.tick().unwrap();
+        }
+        let tasks = if changed { "no tasks" } else { "tasks" };
+        assert_eq!(
+            told(&harness),
+            ["first", "second", tasks, "NEXT REPLY", tasks],
+            "{sent} sent, between two: {between}, tasks changed: {changed}"
+        );
+    }
+}
+
+#[test]
+fn a_reply_a_stop_cut_is_finished_though_the_tasks_it_lists_changed() {
+    cut_reply_is_finished(1, false);
+}
+
+#[test]
+fn a_reply_a_stop_cut_before_its_task_list_is_finished_with_the_list_of_now() {
+    cut_reply_is_finished(2, false);
+}
+
+#[test]
+fn a_reply_a_stop_left_unsent_is_sent_though_the_tasks_it_lists_changed() {
+    cut_reply_is_finished(0, false);
+}
+
+#[test]
+fn a_reply_a_stop_cut_between_two_parts_is_finished_though_the_tasks_it_lists_changed() {
+    cut_reply_is_finished(1, true);
+}
+
+/// A reply cut within its task list goes on in the same list, and leaves out the rest of another.
+fn reply_cut_within_its_list(changed: bool) {
+    let (directory, harness, mut router) = master_replies();
+    list_tasks(&directory, 300);
+    harness.lock().paginate_plain = true;
+    let agent: Agent = serde_json::from_value(agent("idle")).unwrap();
+    assert!(!router.drain(0, &agent).unwrap());
+    let before = told(&harness);
+    assert!(before.iter().any(|text| text == "tasks"), "{before:?}");
+    if changed {
+        fs::write(directory.path().join("snapshot.json"), "not up yet").unwrap();
+    }
+    let mut resumed = next_run(&directory, &harness, router);
+    while !resumed.drain(0, &agent).unwrap() {}
+    let texts = sent_texts(&harness);
+    let next = texts.iter().position(|text| text == "NEXT REPLY").unwrap();
+    if changed {
+        assert_eq!(told(&harness)[before.len()..], ["NEXT REPLY", "no tasks"]);
+    } else {
+        let first: String = texts[..next].concat();
+        for index in 0..300 {
+            assert_eq!(first.matches(&format!("Private task {index}:")).count(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_reply_cut_within_its_task_list_goes_on_in_the_same_list() {
+    reply_cut_within_its_list(false);
+}
+
+#[test]
+fn a_reply_cut_within_a_task_list_that_changed_leaves_out_its_rest() {
+    reply_cut_within_its_list(true);
+}
+
+/// A reply cut after `sent` parts, `parts` as the next run finds it: what the chat gets in all.
+fn reply_found_changed(sent: usize, parts: &str) -> Vec<String> {
+    let (directory, harness, mut router) = master_replies();
+    {
+        let mut h = harness.lock();
+        let attempt = h.send_attempts + 1 + sent;
+        h.refuse_send_at = Some((attempt, Some(Duration::ZERO)));
+    }
+    router.tick().unwrap();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch(
+            "finished",
+            &[("reply", parts), ("later", "NEXT REPLY")],
+            false,
+        ),
+    );
+    let mut resumed = next_run(&directory, &harness, router);
+    for _ in 0..3 {
+        resumed.tick().unwrap();
+    }
+    told(&harness)
+}
+
+#[test]
+fn a_cut_reply_goes_on_as_it_is_now_if_what_was_sent_is_unchanged() {
+    let whole = ["first", "changed", "tasks", "NEXT REPLY", "tasks"];
+    assert_eq!(reply_found_changed(0, "first|changed"), whole);
+    assert_eq!(reply_found_changed(1, "first|changed"), whole);
+}
+
+#[test]
+fn a_cut_reply_whose_sent_part_changed_is_given_up_and_the_chat_told() {
+    assert_eq!(
+        reply_found_changed(1, "changed|second"),
+        ["first", UNSENT_REST, "NEXT REPLY", "tasks"]
+    );
+}
+
+#[test]
+fn a_cut_reply_saved_without_what_was_sent_is_given_up_and_the_chat_told() {
+    let (directory, harness, mut router) = master_replies();
+    {
+        let mut h = harness.lock();
+        h.refuse_send_at = Some((h.send_attempts + 2, Some(Duration::ZERO)));
+    }
+    router.tick().unwrap();
+    // A checksum of the whole reply with its linked files' ids, as an earlier version saved.
+    router.state.topics[0].progress[0].fingerprint =
+        format!("{}+{}", "a".repeat(16), "b".repeat(64));
+    router.persist().unwrap();
+    let mut resumed = next_run(&directory, &harness, router);
+    for _ in 0..3 {
+        resumed.tick().unwrap();
+    }
+    assert_eq!(
+        told(&harness),
+        ["first", UNSENT_REST, "NEXT REPLY", "tasks"]
+    );
+}
+
+#[test]
+fn a_stop_before_the_line_that_a_reply_was_given_up_leaves_it_to_the_next_run() {
+    let (directory, harness, mut router) = master_replies();
+    let refuse = |after: usize| {
+        let mut h = harness.lock();
+        h.refuse_send_at = Some((h.send_attempts + 1 + after, Some(Duration::ZERO)));
+    };
+    refuse(1);
+    router.tick().unwrap();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch(
+            "finished",
+            &[("reply", "changed|second"), ("later", "NEXT REPLY")],
+            false,
+        ),
+    );
+    let mut router = next_run(&directory, &harness, router);
+    refuse(0);
+    router.tick().unwrap();
+    assert_eq!(told(&harness), ["first"]);
+    let mut resumed = next_run(&directory, &harness, router);
+    for _ in 0..3 {
+        resumed.tick().unwrap();
+    }
+    assert_eq!(
+        told(&harness),
+        ["first", UNSENT_REST, "NEXT REPLY", "tasks"]
+    );
+}
+
+#[test]
+fn a_stop_after_a_reminder_no_longer_wanted_keeps_the_chat() {
+    let (directory, harness, mut router) = master_replies();
+    {
+        let mut h = harness.lock();
+        h.services.push(json!({"name": "hub-runs", "plugin": "hub",
+            "methods": [{"name": "run_status"}, {"name": "run_receipt"}]}));
+        h.runs
+            .insert("hub-stale".into(), ("submitted".into(), false));
+        let mut finished = batch("finished", &[], false);
+        finished["messages"] = json!([
+            {"id": "stale", "text": "Already done", "schedule_run": "hub-stale"},
+            {"id": "reply", "text": "first|second"},
+        ]);
+        h.batches.insert(Some("baseline".into()), finished);
+        h.stop_after_send = Some(router.stop.clone());
+    }
+    let chat = router.state.topics[0].destination.clone();
+    assert!(router.tick().is_err());
+    assert_eq!(told(&harness), ["first"]);
+    let mut resumed = next_run(&directory, &harness, router);
+    assert_eq!(resumed.state.topics.len(), 1);
+    resumed.tick().unwrap();
+    assert_eq!(resumed.state.topics[0].destination, chat);
+    assert_eq!(told(&harness), ["first", "second", "tasks"]);
 }

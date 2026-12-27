@@ -36,6 +36,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
@@ -56,6 +57,8 @@ TOOL_REPLY = 'SYNTHETIC TOOL TURN DONE'
 GO = Path(tempfile.mkdtemp(prefix='vt-cdg-')) / 'go'
 SLEEP = f'python3 -c "import os, time; [time.sleep(.1) for _ in range(1200) if not os.path.exists(\'{GO}\')]"'
 IDLE = 'SYNTHETIC IDLE TURN'
+# Some agent scans long, so that the worker sees it run and tells its end.
+IDLE_TURN = 1
 AFTER = 'SYNTHETIC PROMPT AFTER THE DEPLOY to'
 release = threading.Event()
 # The reload turns, last, in the idle session.
@@ -120,14 +123,21 @@ def reply(text, request):
     if MODEL in text:
         release.wait(120)
         return MODEL_REPLY
+    if IDLE in text:
+        time.sleep(IDLE_TURN)  # sleep-ok: the model's turn lasts some agent scans, so the worker sees it run
     return 'ok'
 
 
-# A Mod from another release: a field this build does not know, and a usage
-# reading in another shape.
-SKEW = ('usage: this.usage, stopped: this.stopped,',
-        "usage: this.usage && { ...this.usage, limits_at_ms: null, windows: {} }, stopped: this.stopped, "
-        "release: 'another',")
+# A Mod from another release: what it reports holds a field this build does not
+# know, and a usage reading in another shape. Without `snapshot` it reports nothing,
+# and no session reads idle.
+SKEW = """
+const { snapshot } = NativeBridge.prototype;
+NativeBridge.prototype.snapshot = function () {
+  const told = snapshot.call(this);
+  return { ...told, usage: told.usage && { ...told.usage, limits_at_ms: null, windows: {} }, release: 'another' };
+};
+"""
 
 
 def main():
@@ -175,9 +185,7 @@ def main():
             subprocess.run([str(installed), 'install-claude'], check=True, env=env, capture_output=True)
         bridge = config / 'skills/vendetta/hooks/bridge.js'
         if old is None:
-            text = bridge.read_text()
-            assert SKEW[0] in text, 'The Mod no longer sends usage where this test changes it'
-            bridge.write_text(text.replace(SKEW[0], SKEW[1]))
+            bridge.write_text(bridge.read_text() + SKEW)
         tmux_control.BINARY = installed
 
         def tmux(*args):
@@ -269,8 +277,15 @@ def main():
 
         # The worker restarts once it has seen the turns; the model's ends while it is down.
         kept = root / 'state/vendetta/notifications/running.json'
-        wait(lambda: kept.exists() and {keys['model'], keys['tool']} <= set(json.loads(kept.read_text())['processes']),
-             'The worker did not keep the running turns')
+
+        def settled():
+            now = json.loads(kept.read_text()) if kept.exists() else {'processes': (), 'untold': ()}
+            # The idle turn's end is told by now: were it not, telling it would be the next worker's.
+            return {keys['model'], keys['tool']} <= set(now['processes']) \
+                and keys['idle'] not in (*now['processes'], *now['untold']) and now
+
+        now = wait(settled, 'The worker did not keep the running turns')
+        assert old is not None or keys['idle'] in now['told'], f'The idle turn was not told: {now}'
         rpc.close()
         rpc = None
         tmux_control.stop_tmux_terminal(env)
@@ -295,16 +310,21 @@ def main():
         GO.write_text('')
         wait(lambda: TOOL_REPLY in screen('tool'), f'The tool turn did not end:\n{screen("tool")}', timeout=60)
         wait(lambda: told('tool'), f'The tool turn was not told: {rpc.call("notifications")}', timeout=30)
-        assert not told('idle'), rpc.call('notifications')
-        print('PASS turns that end while the worker is down and after it is back are told once each')
+        assert not told('idle'), f'A turn the last worker told is told again: {rpc.call("notifications")}'
+        print('PASS turns that end while the worker is down and after it is back are told, and none told before is again')
 
         # Each session reloads its Mod at its turn's end and takes prompts.
         settled = {'idle': 'idle', 'model': 'idle', 'tool': 'idle'}
         listed = wait(reads(settled), f'The sessions did not read idle: {states()}', timeout=30)
+        def send(agent, text, request=True):
+            # Saved first, so a helper replaced meanwhile only has it wait; the app names it a request.
+            named = {'request': str(uuid.uuid4())} if request else {}
+            return rpc.call('send_message', {'id': agent, 'text': text, **named})
+
         # Agent ids are the worker's own; this one names them anew.
         ids = {name: agent['id'] for name, agent in listed.items()}
         for name in names:
-            receipt = rpc.call('send_message', {'id': ids[name], 'text': f'{AFTER} {name}'})
+            receipt = send(ids[name], f'{AFTER} {name}')
             assert receipt.get('submitted') is True, (name, receipt)
             wait(lambda: f'SYNTHETIC AFTER REPLY {name}' in screen(name),
                  f'The prompt after the deploy did not run:\n{screen(name)}', timeout=60)
@@ -316,7 +336,7 @@ def main():
 
         # A Mod rewritten mid-turn reloads once the turn ends; the session takes input.
         agent = wait(idle, f'Claude was not idle before the reload turn: {states()}', timeout=30)
-        receipt = rpc.call('send_message', {'id': agent['id'], 'text': PROMPT})
+        receipt = send(agent['id'], PROMPT)
         assert receipt.get('submitted') is True, receipt
         wait(lambda: 'turn' in kinds, f'The reload turn never ran:\n{screen("idle")}', timeout=60)
         before = own()
@@ -326,7 +346,7 @@ def main():
         wait(lambda: own() - before, f'The Mod did not reload at the turn\'s end:\n{screen("idle")}', timeout=60)
         agent = wait(idle, f'Claude did not take input after the Mod reloaded mid-turn:\n{screen("idle")}',
                      timeout=30)
-        receipt = rpc.call('send_message', {'id': agent['id'], 'text': SECOND})
+        receipt = send(agent['id'], SECOND, request=False)
         assert receipt.get('submitted') is True, receipt
         wait(lambda: SECOND_REPLY in screen('idle'), f'The second prompt did not run:\n{screen("idle")}', timeout=60)
         print('PASS a Claude session takes Vendetta input again after its Mod reloads mid-turn, untouched')
@@ -363,7 +383,7 @@ def main():
         # keeps the old Mod for the call in flight; the reloaded one reports regardless. Last, as
         # a helper replaced before it, or another view shown, must not keep Claude from it (#407).
         agent = wait(idle, f'Claude was not idle before the background turn:\n{screen("idle")}', timeout=30)
-        receipt = rpc.call('send_message', {'id': agent['id'], 'text': BACKGROUND})
+        receipt = send(agent['id'], BACKGROUND)
         assert receipt.get('submitted') is True, receipt
         wait(lambda: 'task' in kinds, f'The background subagent never ran its command:\n{screen("idle")}\n{kinds}',
              timeout=60)
@@ -413,7 +433,10 @@ def main():
             tmux_control.stop_tmux_terminal(env)
         tmux_end.kill_server(['tmux', '-S', socket])
         server.shutdown()
-        shutil.rmtree(root, ignore_errors=True)
+        # The tools' store is read-only, folders too, which keeps their files.
+        for folder, _, _ in os.walk(root):
+            os.chmod(folder, 0o700)
+        shutil.rmtree(root)
         shutil.rmtree(GO.parent, ignore_errors=True)
 
 

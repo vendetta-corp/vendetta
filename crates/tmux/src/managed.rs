@@ -1,6 +1,6 @@
 //! Native project agent panes. A gate preserves the root PID across exec so
 //! provenance is installed before providers or their hooks can run.
-use crate::{LaunchDestination, LaunchReceipt, Tmux, server_identity, server_parts};
+use crate::{LaunchDestination, LaunchReceipt, PaneProcess, Tmux, server_identity, server_parts};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -745,7 +745,7 @@ pub(crate) fn launch(
         owner: owner.clone(),
         project: project.into(),
         pid,
-        start,
+        start: start.clone(),
     })?;
     // Native panes retain live scrollback across switches and disappear on exit;
     // no dead panes or placeholder shells accumulate. All other terminal options
@@ -827,6 +827,7 @@ pub(crate) fn launch(
         target: target.into(),
         server_key,
         launch_token: None,
+        process: Some(PaneProcess { pid, start }),
     })
 }
 
@@ -871,8 +872,20 @@ mod tests {
             &["sleep", "30"],
         );
         let running = tmux.server_running();
+        let root = launched
+            .as_ref()
+            .ok()
+            .map(|receipt| tmux.root(&receipt.location()));
         let _ = tmux.command().arg("kill-server").status();
-        launched.unwrap();
+        let launched = launched.unwrap();
+        let root = root.unwrap().unwrap();
+        assert_eq!(
+            launched.process,
+            Some(PaneProcess {
+                pid: root.pane_pid,
+                start: root.pane_start
+            })
+        );
         assert!(running.unwrap());
         let mode = std::fs::metadata(dir.path().join("tmux-test"))
             .unwrap()

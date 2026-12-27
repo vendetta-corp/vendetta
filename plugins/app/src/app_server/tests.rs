@@ -50,24 +50,30 @@ fn fixture_with(control: Option<&str>) -> Fixture {
 
 /// A connection closes after `idle` with nothing from its device.
 fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
+    fixture_of(control, idle, false)
+}
+
+/// `coordinator`, the coordinator's own app.
+fn fixture_of(control: Option<&str>, idle: Duration, coordinator: bool) -> Fixture {
+    fixture_in(control, |options| Options {
+        idle,
+        coordinator,
+        ..options
+    })
+}
+
+fn fixture_in(control: Option<&str>, with: impl FnOnce(Options) -> Options) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     fs_private(directory.path());
     let state = directory.path().to_path_buf();
     let hub = Arc::new(Hub::open(state.clone()).unwrap());
     let stop = Arc::new(AtomicBool::new(false));
-    let web = state.join("web");
-    std::fs::create_dir_all(&web).unwrap();
-    std::fs::write(
-        web.join("index.html"),
-        "<!doctype html><title>Vendetta</title>",
-    )
-    .unwrap();
     let settings = crate::AppSettings {
         listen: ([127, 0, 0, 1], 0).into(),
         public_url: "wss://example.invalid/v1".into(),
         apns: None,
         web_push: Default::default(),
-        web: Some(web),
+        web_address: Some("https://web.example.invalid".into()),
     };
     let options = Options {
         directory: state.clone(),
@@ -77,10 +83,13 @@ fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
         voice_calls: None,
         rewrite: None,
         has_master: true,
-        idle,
+        idle: IDLE,
         settle_after_ms: None,
         watch_worker: false,
+        chats_from_log: true,
+        coordinator: false,
     };
+    let options = with(options);
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {
         _directory: directory,
@@ -172,6 +181,19 @@ fn next_of(socket: &mut Client, kind: &str) -> Value {
         assert_ne!(value["type"], "closed", "waiting for {kind}");
     }
     panic!("no {kind}");
+}
+
+/// Sends `frame` and gives the ID it got; one refused fails at once, with why.
+fn sent_as(socket: &mut Client, frame: Value) -> String {
+    write(socket, frame.clone());
+    let answer = std::iter::repeat_with(|| next(socket))
+        .find(|answer| {
+            answer["client_id"] == frame["client_id"]
+                && (answer["type"] == "sent" || answer["type"] == "send_failed")
+        })
+        .unwrap();
+    assert_eq!(answer["type"], "sent", "{answer}");
+    answer["id"].as_str().unwrap().to_owned()
 }
 
 fn pair(fixture: &Fixture) -> (Client, String, Value) {
@@ -277,8 +299,12 @@ fn serve_control(
 }
 
 mod agents;
+mod connections;
 mod handle;
+mod histories;
 mod live_activity;
+mod live_log;
+mod log;
 mod media_link;
 mod page_state;
 mod people;
@@ -293,3 +319,4 @@ mod starting;
 mod transport;
 mod unreadable;
 mod voice_call;
+mod waiting;

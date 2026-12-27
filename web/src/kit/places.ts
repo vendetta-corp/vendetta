@@ -1,5 +1,5 @@
-// Where a project's agent starts (its places), in the kit's words (`launch`): each place's view
-// is asked of the kit once per place and project, then kept.
+// Where a project's agent starts (its places), in the kit's words (`launch`), asked once per
+// project, then kept.
 import * as kit from "./rust";
 import type { ProjectSession } from "./support";
 import type * as Wire from "./wire";
@@ -25,46 +25,21 @@ export interface PlaceView {
   starts: boolean;
   sandbox: boolean;
   new_sandbox: boolean;
+  /** The kind of the new run it makes, or of the run it was: its mark stands for it. */
+  run: string | null;
+  /** It can be its project's default. */
+  can_be_default: boolean;
   glyph: "sandbox" | "laptop" | "desktop";
 }
 
-const views = new WeakMap<Wire.ProjectPlace, Map<string, PlaceView>>();
-
-/** `place` for an agent of `project`, Chats when `chats`. */
-export function placeView(place: Wire.ProjectPlace, project = "", chats = false): PlaceView {
-  let kept = views.get(place);
-  if (!kept) views.set(place, (kept = new Map()));
-  const key = `${chats ? 1 : 0}${project}`;
-  let view = kept.get(key);
-  if (!view) {
-    view = JSON.parse(kit.launchPlaceView(JSON.stringify(place), project, chats) ?? "null") as PlaceView;
-    kept.set(key, view);
-  }
-  return view;
-}
+/** The kinds of run as the kit words them; their marks stay here. */
+export const runWords = (runs: readonly Wire.RunKind[] = []) => runs.map(({ kind, name }) => ({ kind, name }));
 
 /** A place as a picker names it: a worker by its name, its sandbox "shop on vm"; `host` "This computer". */
 export const placeTitle = (place: string): string => kit.launchPlaceTitle(place);
 
-/** A project's sandbox, not a host. */
-export const isSandbox = (place: Wire.ProjectPlace): boolean => place.kind === "sandbox";
-
-export const placeName = (place: Wire.ProjectPlace, project: string): string => placeView(place, project).name;
-export const placeDetail = (place: Wire.ProjectPlace): string => placeView(place).detail;
-
-/** The places as a picker groups them: hosts, then sandboxes, each in the order given. */
-export function placeGroups(places: readonly Wire.ProjectPlace[]): { hosts: Wire.ProjectPlace[]; sandboxes: Wire.ProjectPlace[] } {
-  return { hosts: places.filter((p) => !isSandbox(p)), sandboxes: places.filter(isSandbox) };
-}
-
-/** Whether an agent of a project, Chats when `chats`, can start there. */
-export const startsThere = (place: Wire.ProjectPlace, chats: boolean): boolean => placeView(place, "", chats).starts;
-
 /** The places a project offers: Chats only those that do not refuse, every other project all. */
 export const placesOf = (project: ProjectSession): Wire.ProjectPlace[] => (project.chats ? (project.places ?? []).filter((p) => !p.refused) : (project.places ?? []));
-
-/** What a start there does for a project, Chats when `chats`, or why it cannot. */
-export const statusThere = (place: Wire.ProjectPlace, chats: boolean): string => placeView(place, "", chats).status;
 
 /** The place a launch on `chosen` runs on: that one when listed, else the default; none when the record lists none. */
 export function placeOf(project: ProjectSession, chosen?: string): Wire.ProjectPlace | undefined {
@@ -74,7 +49,16 @@ export function placeOf(project: ProjectSession, chosen?: string): Wire.ProjectP
 
 /** The project as the kit's `launch` takes it. */
 const launchProject = (project: ProjectSession & { group?: string }) =>
-  JSON.stringify({ name: project.name, cwd: project.cwd, record: project.id, group: project.group, default_place: project.defaultPlace ?? "", places: placesOf(project), chats: !!project.chats });
+  JSON.stringify({ name: project.name, cwd: project.cwd, record: project.id, group: project.group, default_place: project.defaultPlace ?? "", places: placesOf(project), runs: runWords(project.runs), chats: !!project.chats });
+
+const views = new WeakMap<ProjectSession, PlaceView[]>();
+
+/** The project's places as a picker lists them, in its order. */
+export function placeViews(project: ProjectSession): PlaceView[] {
+  let kept = views.get(project);
+  if (!kept) views.set(project, (kept = JSON.parse(kit.launchPlaceViews(launchProject(project))) as PlaceView[]));
+  return kept;
+}
 
 /** Whether a new agent of the project picks a place: one's own record, or Chats, with more than one. */
 export const picksPlace = (project: ProjectSession & { group?: string }): boolean => kit.launchPlaceChoice(launchProject(project))[1] === 1;

@@ -116,6 +116,8 @@ final class ChatScroll: NSObject {
     @ObservationIgnored var resumes = false
     /// The chat's own list of pages is open over the messages.
     @ObservationIgnored var covered = false
+    /// The entry above a chat's oldest message here, while there are older ones.
+    static let older = "~older"
     /// A scroll that ends within this of the end follows.
     static let pinned: CGFloat = 16
     /// The chat has rows to show; an empty one shows its placeholder instead.
@@ -123,7 +125,7 @@ final class ChatScroll: NSObject {
     /// Called when a drag that began at the end holds a pull past `distance`.
     @ObservationIgnored var crossed: (() -> Void)?
     /// Opens an edited file, by its path, in the chat's Changes.
-    @ObservationIgnored var openFile: ((String) -> Void)?
+    @ObservationIgnored var openFile: ((EditedFile) -> Void)?
     @ObservationIgnored var distance: CGFloat = 100
     /// Called once the reader comes to rest at the end, following: the chat keeps fewer rows.
     @ObservationIgnored var restedAtEnd: (() -> Void)?
@@ -458,7 +460,7 @@ final class ChatScroll: NSObject {
             return
         }
         view.layoutIfNeeded()
-        let anchor = pinsEnd ? nil : topRow()
+        let anchor = pinsEnd ? [] : topRows()
         items = unique
         entries = Dictionary(unique.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         layout.ids = unique.map(\.id)
@@ -493,7 +495,7 @@ final class ChatScroll: NSObject {
         let reconfigured = kept.filter { !switched.contains($0) }
         if !reconfigured.isEmpty { snapshot.reconfigureItems(reconfigured) }
         UIView.performWithoutAnimation {
-            if let anchor {
+            if !anchor.isEmpty {
                 // Where the reader's row will be, before the list takes the change: it updates
                 // its cells there, never making (and measuring) cells for rows that arrived above
                 // at the offset the reader left.
@@ -508,7 +510,7 @@ final class ChatScroll: NSObject {
             layout.invalidateLayout()
             layout.prepare()
             if view.contentSize != layout.collectionViewContentSize { view.contentSize = layout.collectionViewContentSize }
-            if let anchor { restore(anchor) } else if pinsEnd { pin() }
+            if !anchor.isEmpty { restore(anchor) } else if pinsEnd { pin() }
             view.layoutIfNeeded()
         }
         if let pending, layout.index[pending.id] != nil {

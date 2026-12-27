@@ -50,13 +50,13 @@ for (const [width, height] of sizes) {
   });
   await page.goto(base);
   if (paired) {
-    await page.evaluate((t) => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: t })), paired);
+    await page.evaluate((t) => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: t }])), paired);
     await page.reload();
   } else if (code) {
     await page.getByLabel("Pairing code").fill(code);
     await page.getByRole("button", { name: "Pair", exact: true }).last().click();
   }
-  await page.waitForSelector(".link-dot.link-online", { timeout: 15000 });
+  await page.waitForSelector('[data-link="online"]', { state: "attached", timeout: 15000 });
   for (const route of routes) {
     await page.goto(base + route);
     await page.waitForTimeout(2500);

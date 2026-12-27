@@ -3,31 +3,28 @@ import { Check } from "lucide-react";
 import { useState } from "react";
 import { PROJECT_COLOR_NAMES, projectColor } from "../kit/colors";
 import { store } from "../model/store";
-import { HOST, placeDetail, placeGroups, placesOf, startsThere, statusThere } from "../kit/places";
+import { HOST, type PlaceView, placeViews } from "../kit/places";
 import type { ProjectSession } from "../kit/support";
-import type * as Wire from "../kit/wire";
 import { Button, Dialog, cx, useDark, useProjectColor } from "./common";
-import { usePlaceName } from "./picks";
+import { useOwnName } from "./newAgentForm";
 import { NEW_AGENT_WORDS } from "../kit/newAgent";
 
 /**
  * A place as the pickers list it: its name, Default, then where a sandbox is, its system and tags, and its checkout,
  * a clone, or, quietly, why it cannot be picked.
  */
-export function PlaceRow({ place, project, isDefault, chosen, onPick, chats = false }: { place: Wire.ProjectPlace; project: string; isDefault: boolean; chosen: boolean; onPick: () => void; chats?: boolean }) {
-  const nameOf = usePlaceName();
-  const starts = startsThere(place, chats);
-  const detail = placeDetail(place);
+export function PlaceRow({ place, isDefault, chosen, onPick }: { place: PlaceView; isDefault: boolean; chosen: boolean; onPick: () => void }) {
+  const own = useOwnName();
   return (
-    <button type="button" role="option" aria-selected={chosen} className={cx("item place-row", chosen && "is-chosen")} disabled={!starts && !chosen} onClick={onPick}>
+    <button type="button" role="option" aria-selected={chosen} className={cx("item place-row", chosen && "is-chosen")} disabled={!place.starts && !chosen} onClick={onPick}>
       <span className="item__body">
         <span className="item__line">
-          <span className="item__title">{nameOf(place, project)}</span>
+          <span className="item__title">{place.place === HOST && own ? own : place.name}</span>
           {isDefault && <span className="place-row__default">Default</span>}
         </span>
         <span className="item__sub is-prose">
-          {detail && <>{detail} · </>}
-          <span className="place-row__status">{statusThere(place, chats)}</span>
+          {place.detail && <>{place.detail} · </>}
+          <span className="place-row__status">{place.status}</span>
         </span>
       </span>
       {chosen && <Check size={15} className="item__check" aria-hidden />}
@@ -36,11 +33,12 @@ export function PlaceRow({ place, project, isDefault, chosen, onPick, chats = fa
 }
 
 /** A project's places in their groups: its hosts, then its sandboxes, named only where it has both. */
-function PlaceRows({ project, lost, chosen, onPick, label }: { project: ProjectSession; lost?: Wire.ProjectPlace; chosen: string; onPick: (place: string) => void; label: string }) {
-  const { hosts, sandboxes } = placeGroups([...placesOf(project), ...(lost ? [lost] : [])]);
+function PlaceRows({ places, defaultPlace, chosen, onPick, label }: { places: PlaceView[]; defaultPlace?: string; chosen: string; onPick: (place: string) => void; label: string }) {
+  const hosts = places.filter((p) => !p.sandbox);
+  const sandboxes = places.filter((p) => p.sandbox);
   const both = hosts.length > 0 && sandboxes.length > 0;
-  const group = (title: string, places: Wire.ProjectPlace[]) =>
-    places.length > 0 && (
+  const group = (title: string, listed: PlaceView[]) =>
+    listed.length > 0 && (
       <>
         {both && (
           <div className="place-list__group" role="presentation">
@@ -48,8 +46,8 @@ function PlaceRows({ project, lost, chosen, onPick, label }: { project: ProjectS
           </div>
         )}
         <div className="rows" role="presentation">
-          {places.map((place) => (
-            <PlaceRow key={place.place} place={place} project={project.name} chats={!!project.chats} isDefault={place.place === project.defaultPlace} chosen={place.place === chosen} onPick={() => onPick(place.place)} />
+          {listed.map((place) => (
+            <PlaceRow key={place.place} place={place} isDefault={place.place === defaultPlace} chosen={place.place === chosen} onPick={() => onPick(place.place)} />
           ))}
         </div>
       </>
@@ -63,12 +61,12 @@ function PlaceRows({ project, lost, chosen, onPick, label }: { project: ProjectS
 }
 
 /** The project's places, its default first, for a new agent to start on; `lost`, one picked that is no longer among them. */
-export function PlacePicker({ project, chosen, lost, onPick, onClose }: { project: ProjectSession; chosen: string; lost?: Wire.ProjectPlace; onPick: (place: string) => void; onClose: () => void }) {
+export function PlacePicker({ project, chosen, lost, onPick, onClose }: { project: ProjectSession; chosen: string; lost?: PlaceView; onPick: (place: string) => void; onClose: () => void }) {
   return (
     <Dialog title={`Start ${project.name} on`} onClose={onClose} closeLabel="Cancel" className="place-picker">
       <PlaceRows
-        project={project}
-        lost={lost}
+        places={[...placeViews(project), ...(lost ? [lost] : [])]}
+        defaultPlace={project.defaultPlace}
         chosen={chosen}
         label="Places"
         onPick={(place) => {
@@ -90,6 +88,7 @@ export function ProjectSettings({ project, onClose }: { project: ProjectSession;
   const [place, setPlace] = useState(project.defaultPlace ?? HOST);
   const [saving, setSaving] = useState(false);
   const chats = !!project.chats;
+  const defaults = placeViews(project).filter((p) => p.can_be_default);
   const changed = (!chats && name.trim() !== project.name) || color !== (listColor ?? project.color ?? 0) || place !== project.defaultPlace;
   const save = async () => {
     setSaving(true);
@@ -136,10 +135,10 @@ export function ProjectSettings({ project, onClose }: { project: ProjectSession;
           ))}
         </div>
       </fieldset>
-      {placesOf(project).length > 0 && (
+      {defaults.length > 0 && (
         <fieldset className="field">
           <legend className="field__label">Default place</legend>
-          <PlaceRows project={project} chosen={place} label="Default place" onPick={setPlace} />
+          <PlaceRows places={defaults} defaultPlace={project.defaultPlace} chosen={place} label="Default place" onPick={setPlace} />
           <p className="field__help">New agents start here unless you pick another place.</p>
         </fieldset>
       )}

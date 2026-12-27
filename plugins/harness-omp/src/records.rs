@@ -178,6 +178,7 @@ pub(crate) fn parse_content(
         final_reference: None,
         schedule_run: None,
         error: false,
+        record: None,
     }))
 }
 

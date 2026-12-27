@@ -31,13 +31,14 @@ enum DeliveredNotices {
             upto: clear.upto, clearMessage: clear.message)
     }
 
-    static func remove(_ clears: [Clear]) {
+    /// Only those `sent` says are from the computer whose ids `clears` names, by the worker the notice names.
+    static func remove(_ clears: [Clear], sent: @escaping @Sendable (String?) -> Bool) {
         guard !clears.isEmpty else { return }
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
             let done = delivered.filter { notice in
                 let info = notice.request.content.userInfo
-                return clears.contains { matches(info, $0) }
+                return sent(info["worker"] as? String) && clears.contains { matches(info, $0) }
             }
             if !done.isEmpty { center.removeDeliveredNotifications(withIdentifiers: done.map(\.request.identifier)) }
         }

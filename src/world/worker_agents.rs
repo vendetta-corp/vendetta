@@ -27,6 +27,21 @@ impl Worker {
         launcher(&self.instance, &self.dir, owner)
     }
 
+    /// The process of a fixture agent the owner started outside tmux, in `cwd`,
+    /// which names its conversation `session` once the test takes its `starting`
+    /// file away ([`Self::agent_at`]).
+    pub(crate) fn start_unnamed_agent(&self, cwd: &Path, session: &str) -> u32 {
+        let (master, slave) = pty();
+        // Its terminal stays while the test runs.
+        std::mem::forget(master);
+        detached(
+            &self.launcher(false),
+            cwd,
+            &[(AGENT_SESSION, std::ffi::OsStr::new(session))],
+            slave,
+        )
+    }
+
     /// A fixture agent the owner started outside tmux, in `cwd`, with
     /// conversation `session`, once it reported to this worker.
     pub(crate) fn start_agent(&self, cwd: &Path, session: &str) -> Agent {
@@ -170,9 +185,19 @@ impl Worker {
     /// The owner at a terminal of their own, outside tmux, to call this
     /// worker as [`Self::as_agent`] calls it for an agent.
     pub(crate) fn owner(&self) -> Agent {
+        self.owner_in(&[])
+    }
+
+    /// As [`Self::owner`], in a terminal that came in over ssh from another host.
+    pub(crate) fn owner_over_ssh(&self) -> Agent {
+        let connection = std::ffi::OsStr::new("192.0.2.7 50000 192.0.2.1 22");
+        self.owner_in(&[("SSH_CONNECTION", connection)])
+    }
+
+    fn owner_in(&self, set: &[(&str, &std::ffi::OsStr)]) -> Agent {
         let (master, slave) = pty();
         let cwd = self.agents_dir();
-        let pid = terminal_child(&self.launcher(true), &cwd, &[], slave);
+        let pid = terminal_child(&self.launcher(true), &cwd, set, slave);
         Agent {
             _terminal: Some(master),
             pid,
@@ -215,17 +240,37 @@ impl Worker {
     /// Waits until its notifications saw `agent` running, as the running
     /// turns they keep say: its next state is a change they tell.
     pub(crate) fn seen_running(&self, agent: &Agent) {
-        self.seen_kept(agent, true, "its notifications see the agent run");
+        self.seen_kept(
+            agent,
+            "processes",
+            true,
+            "its notifications see the agent run",
+        );
     }
 
     /// Waits until its notifications saw `agent`'s turn end, as the running
     /// turns they keep, no longer naming it, say.
     pub(crate) fn seen_ended(&self, agent: &Agent) {
-        self.seen_kept(agent, false, "its notifications see the turn end");
+        self.seen_kept(
+            agent,
+            "processes",
+            false,
+            "its notifications see the turn end",
+        );
     }
 
-    /// Waits until the running turns its notifications keep name `agent`, or not.
-    fn seen_kept(&self, agent: &Agent, running: bool, what: &str) {
+    /// Waits until its notifications keep nothing of `agent` still to tell.
+    pub(crate) fn seen_told(&self, agent: &Agent) {
+        self.seen_kept(agent, "untold", false, "its turn's end is told");
+    }
+
+    /// Waits until what its notifications keep says managers wait for `agent`'s event.
+    pub(crate) fn seen_owed(&self, agent: &Agent) {
+        self.seen_kept(agent, "owed", true, "its managers are owed its event");
+    }
+
+    /// Waits until `list` of what its notifications keep names `agent`, or not.
+    fn seen_kept(&self, agent: &Agent, list: &str, running: bool, what: &str) {
         let (dir, process) = self.run(|| {
             (
                 vendetta_base::worker_state::Paths::new().unwrap().dir,
@@ -242,10 +287,10 @@ impl Worker {
             std::fs::read(&path)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .and_then(|kept| {
-                    kept["processes"]
-                        .as_array()
-                        .map(|kept| kept.iter().any(|key| *key == process.as_str()))
+                .and_then(|kept| match &kept[list] {
+                    Value::Array(keys) => Some(keys.iter().any(|key| *key == process.as_str())),
+                    Value::Object(kept) => Some(kept.contains_key(&process)),
+                    _ => None,
                 })
                 .is_some_and(|listed| listed == running)
         });
@@ -294,6 +339,16 @@ impl Worker {
 
     /// Appends a user prompt record to `agent`'s transcript without an assistant reply.
     pub(crate) fn prompt_record(&self, agent: &Agent, text: &str) {
+        self.record(agent, "u", json!({"role": "user"}), text);
+    }
+
+    /// Appends the final reply of a turn whose prompt its transcript has.
+    pub(crate) fn answer_record(&self, agent: &Agent, text: &str) {
+        let answer = json!({"role": "assistant", "stopReason": "stop"});
+        self.record(agent, "a", answer, text);
+    }
+
+    fn record(&self, agent: &Agent, id: &str, mut message: Value, text: &str) {
         let folder = self.agents_dir().join("fixture-home/sessions/fixture");
         let suffix = format!("_{}.jsonl", agent.session);
         let path = std::fs::read_dir(&folder)
@@ -304,9 +359,9 @@ impl Worker {
             .unwrap_or_else(|| folder.join(format!("0{suffix}")));
         let turn = std::fs::read_to_string(&path).map_or(0, |text| text.lines().count());
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let record = json!({"type": "message", "id": format!("u{turn}"), "parentId": null,
-            "timestamp": now, "message": {"role": "user",
-            "content": [{"type": "text", "text": text}]}});
+        message["content"] = json!([{"type": "text", "text": text}]);
+        let record = json!({"type": "message", "id": format!("{id}{turn}"), "parentId": null,
+            "timestamp": now, "message": message});
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -325,9 +380,29 @@ impl Worker {
         method: &str,
         params: Value,
     ) -> anyhow::Result<Value> {
-        let answer = agent.dir.join(format!("called-{}", agent.pid));
+        self.call_as(agent, &agent.pid.to_string(), method, params)
+    }
+
+    /// [`Self::as_agent`] while another call of `agent`'s still waits.
+    pub(crate) fn as_agent_beside(
+        &self,
+        agent: &Agent,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        self.call_as(agent, &format!("{}-beside", agent.pid), method, params)
+    }
+
+    fn call_as(
+        &self,
+        agent: &Agent,
+        caller: &str,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        let answer = agent.dir.join(format!("called-{caller}"));
         let _ = std::fs::remove_file(&answer);
-        let request = agent.dir.join(format!("call-{}", agent.pid));
+        let request = agent.dir.join(format!("call-{caller}"));
         let partial = request.with_extension("tmp");
         std::fs::write(
             &partial,
@@ -406,8 +481,7 @@ pub(crate) fn launcher(
         ("launch-owner", "owner", " VENDETTA_WORLD_OWNER=1"),
         ("launch-plugin", "plugin", " VENDETTA_WORLD_PLUGIN=scripted"),
     ] {
-        let program = dir.join(name);
-        super::place_own_program(&program);
+        let program = super::own_program_named(&dir, name);
         let script = dir.join(script);
         std::fs::write(
                 &script,

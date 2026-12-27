@@ -112,7 +112,7 @@ Every client goes through the worker, so the terminal, the apps, and the bots fo
 
 ## The app transport
 
-The app plugin serves one WebSocket endpoint, `/v1`, on a loopback address (`127.0.0.1:8743` unless `[plugins.app] listen` says otherwise). Plain HTTP requests on the same port serve the built web client, so the page and its socket share an origin.
+The app plugin serves one WebSocket endpoint, `/v1`, on a loopback address (`127.0.0.1:8743` unless `[plugins.app] listen` says otherwise). The web client is a program of its own, `vendetta-web`, on `127.0.0.1:8742`: it serves the page, which connects to this endpoint from its own address. A browser that opens the endpoint itself is led there.
 
 Nothing listens beyond loopback until you publish the port, with the Tailscale plugin or a reverse proxy of your own. Each device pairs once with a single-use code and then signs in with its token.
 

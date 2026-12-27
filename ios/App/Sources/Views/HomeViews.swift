@@ -401,6 +401,7 @@ struct NewAgentSheet: View {
         if form.project != nil {
             Section {
                 HostRow(form: form) { pickingPlace = true }.disabled(starting != nil)
+                RunNameField(form: $form, row: true).disabled(starting != nil)
             } header: {
                 ListLabel("Host")
             }

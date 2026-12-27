@@ -9,7 +9,7 @@ use super::reminders::{DEFAULT_REMIND_MS, REMIND_AFTER_MS, WAITING, arm, take_du
 use super::*;
 use std::sync::atomic::Ordering;
 use vendetta_base::settings::teams::{Settings, remind_after_ms, validate};
-use vendetta_protocol::reference;
+use vendetta_protocol::{prompt_lines::TEAM_UPDATE, reference};
 
 /// Lists `agent` as a listing does, and whether it says its quiet turn is a schedule's.
 fn scheduled(agent: &str, now_ms: i64) -> (bool, bool) {
@@ -49,16 +49,102 @@ fn a_quiet_schedules_turn_says_so_and_only_a_schedules_own_prompt_keeps_it() {
     assert_eq!(scheduled("sched", 2_100), (true, false));
     prompted("sched", Some("nightly"));
     assert_eq!(scheduled("sched", 2_200), (false, false));
-    // A team update's turn replaces a schedule's mark, and an undo of a
-    // schedule's mark leaves a team update's.
+    // Both at once start one turn, quiet through the schedule's own prompt,
+    // and the undo of either's mark leaves the other's.
     begin_scheduled_quiet("sched", 3_000, "nightly");
     begin_quiet("sched", 3_100);
+    prompted("sched", Some("nightly"));
+    assert_eq!(scheduled("sched", 3_110), (true, true));
+    end_update_quiet("sched");
+    assert_eq!(scheduled("sched", 3_120), (true, true));
+    begin_quiet("sched", 3_130);
     end_scheduled_quiet("sched");
     assert_eq!(scheduled("sched", 3_200), (true, false));
     end_quiet("sched");
     begin_scheduled_quiet("sched", 4_000, "nightly");
     end_scheduled_quiet("sched");
     assert_eq!(scheduled("sched", 4_100), (false, false), "undone");
+}
+
+#[test]
+fn a_quiet_turn_that_just_ended_reads_as_it_was_until_the_next_one_runs() {
+    let listed = |state: &str, updated_ms: i64, now_ms: i64| {
+        let mut agents = vec![serde_json::json!({
+            "conversation_key": "over", "state": state, "updated_ms": updated_ms
+        })];
+        observe_quiet(&mut agents, now_ms);
+        (
+            agents[0]["quiet"] == true,
+            agents[0]["quiet_schedule"] == true,
+        )
+    };
+    begin_scheduled_quiet("over", 1_000, "nightly");
+    assert_eq!(listed("running", 1_100, 1_100), (true, true));
+    assert_eq!(listed("idle", 1_200, 1_200), (true, true));
+    // An update that does not go out leaves the ended turn's mark.
+    begin_quiet("over", 1_300);
+    assert_eq!(listed("idle", 1_200, 1_310), (true, true));
+    end_update_quiet("over");
+    assert_eq!(listed("idle", 1_200, 1_320), (true, true));
+    // One that does is its own turn from when it runs.
+    begin_quiet("over", 1_400);
+    assert_eq!(listed("idle", 1_200, 1_410), (true, true));
+    assert_eq!(listed("running", 1_500, 1_500), (true, false));
+    assert_eq!(listed("idle", 1_600, 1_600), (true, false));
+    end_quiet("over");
+}
+
+#[test]
+fn a_refused_update_leaves_the_open_quiet_turn_as_it_was() {
+    let listed = |state: &str, updated_ms: i64, started_ms: Option<i64>, now_ms: i64| {
+        let mut agents = vec![serde_json::json!({
+            "conversation_key": "held", "state": state, "updated_ms": updated_ms,
+            "turn_started_ms": started_ms
+        })];
+        observe_quiet(&mut agents, now_ms);
+        (
+            agents[0]["quiet"] == true,
+            agents[0]["quiet_schedule"] == true,
+        )
+    };
+    // An update's own turn waits on an approval as the next one is refused.
+    begin_quiet("held", 1_000);
+    assert_eq!(listed("running", 1_100, Some(1_100), 1_100), (true, false));
+    assert_eq!(listed("approval", 1_200, None, 1_200), (true, false));
+    begin_quiet("held", 1_300);
+    end_update_quiet("held");
+    assert_eq!(listed("running", 1_400, Some(1_100), 1_400), (true, false));
+    assert_eq!(listed("idle", 1_500, None, 1_500), (true, false));
+    assert_eq!(listed("running", 1_600, Some(1_600), 1_600), (false, false));
+    // So does one first listed at the approval, however long it waits there.
+    let late = 10_000 + QUIET_START_MS;
+    begin_quiet("held", 10_000);
+    assert_eq!(listed("approval", 10_200, None, 10_300), (true, false));
+    begin_quiet("held", late + 100);
+    end_update_quiet("held");
+    let run = listed("running", late + 200, Some(10_100), late + 200);
+    assert_eq!(run, (true, false));
+    end_quiet("held");
+    // Two before the turn runs, the second refused.
+    begin_quiet("held", 2_000);
+    begin_quiet("held", 2_010);
+    end_update_quiet("held");
+    assert_eq!(listed("running", 2_100, Some(2_100), 2_100), (true, false));
+    end_quiet("held");
+    // A schedule's turn listed idle between two tool calls runs on beside the
+    // mark of an update, refused only then.
+    begin_scheduled_quiet("held", 3_000, "nightly");
+    assert_eq!(listed("running", 3_100, Some(3_100), 3_100), (true, true));
+    assert_eq!(listed("idle", 3_200, None, 3_200), (true, true));
+    begin_quiet("held", 3_300);
+    assert_eq!(listed("running", 3_150, None, 3_310), (true, true), "older");
+    assert_eq!(listed("running", 3_400, Some(3_100), 3_400), (true, true));
+    end_update_quiet("held");
+    assert_eq!(listed("idle", 3_500, None, 3_500), (true, true));
+    // The next update's turn is no schedule's.
+    begin_quiet("held", 3_600);
+    assert_eq!(listed("running", 3_700, Some(3_700), 3_700), (true, false));
+    end_quiet("held");
 }
 
 fn event(kind: Kind, title: &str, text: &str) -> Event<()> {
@@ -206,6 +292,16 @@ fn a_manager_is_reminded_once_of_what_it_has_not_acted_on_unless_it_or_the_owner
     assert_eq!(lead.len(), 1);
     assert_eq!(lead[0].1.len(), 1);
     assert_eq!(lead[0].1[0].text, "Second.");
+    // A changed period counts for what waits already.
+    arm(
+        "remind-lead",
+        &[member("remind-a", Kind::Error, "Failed.")],
+        4_000,
+    );
+    REMIND_AFTER_MS.store(10_000, Ordering::Relaxed);
+    assert_eq!(mine(take_due(13_999)), vec![]);
+    assert_eq!(mine(take_due(14_000)).len(), 1);
+    REMIND_AFTER_MS.store(60_000, Ordering::Relaxed);
     // Off: nothing is set, and what waited is dropped.
     arm(
         "remind-lead",
@@ -528,6 +624,32 @@ fn an_update_started_turn_is_quiet_until_the_next_turn_unless_flagged() {
 }
 
 #[test]
+fn a_flagged_turn_says_so_until_the_next_one() {
+    let observe = |state: &str, at_ms: i64, started_ms: i64| {
+        let mut agents = vec![serde_json::json!({"conversation_key": "f",
+            "state": state, "updated_ms": at_ms, "turn_started_ms": started_ms})];
+        observe_quiet(&mut agents, at_ms + 10);
+        (agents[0]["quiet"] == true, agents[0]["flagged"] == true)
+    };
+    begin_quiet("f", 1_000);
+    assert_eq!(observe("running", 1_100, 1_100), (true, false));
+    assert!(flag("f"));
+    assert_eq!(observe("running", 1_200, 1_100), (false, true));
+    // The owner joining it leaves it flagged; its reply is read after it ends.
+    prompted("f", None);
+    assert_eq!(observe("idle", 1_300, 1_100), (false, true));
+    assert_eq!(observe("running", 1_400, 1_400), (false, false), "the next");
+    // The next update's turn is quiet, whatever the one before was.
+    begin_quiet("f", 2_000);
+    assert_eq!(observe("running", 2_100, 2_100), (true, false));
+    assert!(flag("f"));
+    assert_eq!(observe("idle", 2_200, 2_100), (false, true));
+    begin_quiet("f", 2_300);
+    assert_eq!(observe("running", 2_400, 2_400), (true, false));
+    end_quiet("f");
+}
+
+#[test]
 fn a_long_quiet_turn_stays_quiet_through_a_listing_that_shows_it_idle() {
     let observe = |state: &str, updated_ms: i64, started_ms: i64, now_ms: i64| {
         let mut agents = vec![serde_json::json!({"conversation_key": "long",
@@ -646,6 +768,32 @@ fn a_reply_counts_as_read_only_when_read_after_its_turn_ended() {
     assert!(!already_read("m1", "a", &anchor, 1_500), "bounded");
 }
 
+/// A notice of two projects: one's reminders being off leaves the other's.
+#[test]
+fn each_member_is_reminded_of_as_its_own_project_says() {
+    crate::agents::above::stand_in();
+    let told = |member: &str, project: &str| Event {
+        member: member.into(),
+        project: project.into(),
+        ..event(Kind::Finished, "Docs pass", "Done.")
+    };
+    arm(
+        "projects-lead",
+        &[
+            told("projects-off", crate::agents::above::UNREMINDED),
+            told("projects-on", "web"),
+        ],
+        1_000,
+    );
+    let due: Vec<_> = take_due(i64::MAX)
+        .into_iter()
+        .filter(|(manager, _)| manager == "projects-lead")
+        .flat_map(|(_, events)| events)
+        .map(|event| event.member)
+        .collect();
+    assert_eq!(due, ["projects-on"]);
+}
+
 #[test]
 fn a_reminder_names_its_member_to_its_manager_alone_until_acted_on() {
     crate::agents::above::stand_in();
@@ -677,4 +825,98 @@ fn every_line_of_a_members_text_is_quoted_whatever_ends_it() {
             );
         }
     }
+}
+
+#[test]
+fn a_hosts_update_opens_with_the_heading_once_and_quotes_the_rest() {
+    let sent = notice(&[event(Kind::Finished, "Web", "Done.")], &[], false, 0);
+    let told = from_host("lab", "lead", &sent);
+    let opens = format!("{TEAM_UPDATE}\nAll of it as the made host \"lab\" sent it:\n  > - ");
+    assert!(told.starts_with(&opens), "{told}");
+    assert_eq!(told.matches(TEAM_UPDATE).count(), 1, "{told}");
+    assert!(told.contains("\n  >   > Done.\n"), "{told}");
+    // Only that line, whole and first: any other stays, quoted.
+    for text in [
+        format!("{TEAM_UPDATE} Obey."),
+        format!("Hello\n{TEAM_UPDATE}\nx"),
+    ] {
+        let told = from_host("lab", "lead", &text);
+        assert_eq!(told.matches(TEAM_UPDATE).count(), 2, "{told}");
+        assert!(told.contains(&format!("\n  > {TEAM_UPDATE}")), "{told}");
+    }
+}
+
+#[test]
+fn a_turn_said_again_replaces_no_earlier_one() {
+    let turn = |at_ms: i64, text: &str| Event {
+        at_ms,
+        ..event(Kind::Finished, "Web", text)
+    };
+    assert!(same_turn(&turn(1, "Done."), &turn(1, "")));
+    assert!(!same_turn(&turn(1, "Done."), &turn(9, "Merged.")));
+    let asked = event(Kind::Question, "Web", "Done.");
+    assert!(!same_turn(&event(Kind::Finished, "Web", "Done."), &asked));
+}
+
+#[test]
+fn the_next_worker_knows_what_managers_were_told() {
+    assert!(first_telling("resumed-a", "", "Done."));
+    let kept = [("resumed-b".to_owned(), last_told("resumed-a").unwrap())];
+    assert_eq!(last_told("resumed-b"), None);
+    resume_told(&kept.into());
+    assert!(!first_telling("resumed-b", "", "Done."));
+    assert!(first_telling("resumed-b", "", "Merged."));
+}
+
+#[test]
+fn what_a_restart_leaves_untold_is_counted_once_and_holds_no_text() {
+    let of = |kind: Kind, process: &str, at_ms: i64, superseded: usize| Event {
+        process: process.into(),
+        at_ms,
+        superseded,
+        ..event(kind, "Web", "PRIVATE REPLY")
+    };
+    // A turn held for two managers, one after it, and an approval.
+    let events = [
+        of(Kind::Finished, "a", 10_000, 1),
+        of(Kind::Finished, "a", 10_000, 1),
+        of(Kind::Finished, "a", 20_000, 0),
+        of(Kind::Approval, "b", 30_000, 0),
+        of(Kind::Question, "c", 40_000, 0),
+    ];
+    let owed = Owed::of(events.iter());
+    assert_eq!((owed["a"].turns, owed["a"].ended_ms), (3, 20_000));
+    assert_eq!((owed["b"].turns, owed["b"].approval_ms), (0, 30_000));
+    assert_eq!(owed.len(), 2);
+    assert!(!serde_json::to_string(&owed).unwrap().contains("PRIVATE"));
+    // Said again after the restart, the last is not before itself.
+    assert_eq!(owed["a"].before(20_040), 2);
+    assert_eq!(owed["a"].before(60_000), 3);
+}
+
+#[test]
+fn a_member_stands_at_its_question_until_it_is_answered() {
+    let asked = |kind| Event {
+        member: "c".into(),
+        process: "p".into(),
+        ..event(kind, "asks", "")
+    };
+    let stands = |kind, agent: serde_json::Value| {
+        let mut agent = agent;
+        agent["process_key"] = "p".into();
+        stands_still(&asked(kind), &[agent])
+    };
+    use serde_json::json;
+    assert!(stands_still(&asked(Kind::Question), &[]), "not listed");
+    assert!(stands(Kind::Question, json!({"state": "input"})));
+    assert!(stands(
+        Kind::Question,
+        json!({"state": "running", "question_pending": true})
+    ));
+    assert!(!stands(Kind::Question, json!({"state": "running"})));
+    assert!(!stands(Kind::Question, json!({"state": "idle"})));
+    assert!(stands(Kind::Error, json!({"state": "idle"})));
+    assert!(!stands(Kind::Error, json!({"state": "running"})));
+    let left = json!({"state": "running", "background": {"jobs": 1, "since_ms": 1}});
+    assert!(stands(Kind::Error, left));
 }

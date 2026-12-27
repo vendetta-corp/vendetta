@@ -87,10 +87,14 @@ const answer = (port: MessagePort, id: unknown, outcome: RequestOutcome) =>
 export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { html: string; page: PageRef; topic?: string | null; full?: boolean; mode: "light" | "dark"; preview?: boolean; onSent?: (clientId: string) => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const token = useMemo(() => crypto.randomUUID(), []);
-  // Unseen until the page says how tall it is, so it never jumps once shown. Not
-  // `visibility: hidden`: Chrome stops laying out a hidden cross-origin frame, so
-  // the page could not measure itself and every card waited for the fallback.
+  // Covered until the page says how tall it is, so it never jumps once shown, and that it is
+  // drawn. The cover alone hides it: from a frame that is see-through or takes no pointer Chrome
+  // keeps presses away for up to half a second more, and they are lost. And one with
+  // `visibility: hidden` it does not lay out, so the page could not measure itself.
   const [height, setHeight] = useState<number>();
+  const [shown, setShown] = useState(false);
+  const covered = height === undefined || !shown;
+  const coveredRef = useRef(covered);
   const srcDoc = useMemo(() => pageDocument(html, token), [html, token]);
   const title = useMemo(() => pageTitle(html, page.fileName), [html, page.fileName]);
   const portRef = useRef<MessagePort>(undefined);
@@ -105,8 +109,23 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
   const latest = useRef({ page, topic, title, preview, onSent });
   latest.current = { page, topic, title, preview, onSent };
   useEffect(() => {
-    const fallback = setTimeout(() => setHeight((known) => known ?? 360), 1500);
+    const fallback = setTimeout(() => {
+      setHeight((known) => known ?? 360);
+      setShown(true);
+    }, 1500);
     return () => clearTimeout(fallback);
+  }, []);
+  useEffect(() => {
+    coveredRef.current = covered;
+    if (!covered) portRef.current?.postMessage({ method: "seen" });
+  }, [covered]);
+  // Whether the last press the app saw began on the frame. A finger's click goes to what is under it
+  // as it lifts, so one that came down on the cover, or on anything else gone since, clicks here too.
+  const began = useRef(false);
+  useEffect(() => {
+    const down = (event: PointerEvent) => void (began.current = event.target === ref.current);
+    window.addEventListener("pointerdown", down, true);
+    return () => window.removeEventListener("pointerdown", down, true);
   }, []);
   // Before the page loads, so its first message finds someone listening.
   useLayoutEffect(() => {
@@ -119,6 +138,8 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
           if (value > 0) setHeight(Math.max(120, Math.min(value, 20_000)));
           return;
         }
+        case "shown":
+          return setShown(true);
         case "moves":
         case "held":
         case "swiped":
@@ -156,6 +177,7 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
       const opened = event.ports[0];
       port = opened;
       portRef.current = opened;
+      if (!coveredRef.current) opened.postMessage({ method: "seen" });
       opened.onmessage = (message) => void handle(opened, (message.data ?? {}) as Record<string, unknown>);
     };
     window.addEventListener("message", listen);
@@ -165,7 +187,7 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
     };
   }, [token, pageStays]);
   return (
-    <>
+    <div className={cx("page-frame__hold", full && "page-frame__hold--full")}>
       <iframe
         ref={ref}
         className={cx("page-frame", full && "page-frame--full")}
@@ -173,14 +195,19 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
         sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         srcDoc={srcDoc}
-        style={{ height: full ? undefined : Math.min(height ?? 360, 520), ...(height === undefined && { opacity: 0, pointerEvents: "none" }), colorScheme: mode }}
+        // Tab passes by what is not seen yet. Not `inert`: after it Chrome keeps presses away for a while.
+        tabIndex={covered ? -1 : undefined}
+        // A press on the page is the page's alone. One the browser gave the app instead, as Chrome may
+        // while a page is new, is passed on if it began here.
+        onClick={(e) => e.nativeEvent.isTrusted && began.current && portRef.current?.postMessage({ method: "press", x: e.nativeEvent.offsetX, y: e.nativeEvent.offsetY })}
+        style={{ height: full ? undefined : Math.min(height ?? 360, 520), colorScheme: mode }}
       />
-      {height === undefined && (
+      {covered && (
         <div className="page-frame__loading">
           <Spinner label="Opening the page" />
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -287,8 +314,8 @@ export function SaveAsApp({ name, title, topic, onSaved }: { name: string; title
   );
 }
 
-/** A page full size, still interactive, with its pin and what it sends; `topic` is its chat, `null` for none. */
-export function PageViewer({ page, topic, title: known, onClose }: { page: PageRef; topic?: string | null; title?: string; onClose: () => void }) {
+/** A page full size, still interactive, with its pin and what it sends; `topic` is its chat, `null` for none, and `note` what is said above it. */
+export function PageViewer({ page, topic, title: known, note, onClose }: { page: PageRef; topic?: string | null; title?: string; note?: string | null; onClose: () => void }) {
   const { url, html, missing } = usePage(page.id);
   const mode = useMode();
   const pin = usePin(topic, page);
@@ -316,6 +343,7 @@ export function PageViewer({ page, topic, title: known, onClose }: { page: PageR
   );
   return (
     <Dialog title={title} onClose={onClose} wide="full" className="dialog--page" actions={actions}>
+      {note && <p className="page-view__note">{note}</p>}
       <div className="page-viewer__frame">
         {html ? (
           <PageFrame html={html} page={page} topic={topic} full mode={mode} onSent={setSent} />

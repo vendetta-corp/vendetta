@@ -389,9 +389,14 @@ impl Config {
         if config.person.is_some() {
             vendetta_plugins::without_host_plugins(&mut config.plugins);
         }
+        vendetta_plugins::with_harnesses(
+            &mut config.plugins,
+            config.harnesses.commands().keys().map(String::as_str),
+        );
         crate::settings::harnesses::validate(
             &config.harnesses,
             &vendetta_plugins::harness_plugin_names(&config.plugins),
+            &vendetta_plugins::harness_plugins_off(&config.plugins),
         )?;
         crate::settings::launch::validate(&config.launch)?;
         crate::settings::auto_delete::validate(&config.auto_delete)?;
@@ -516,6 +521,21 @@ mod tests {
         .unwrap();
         assert_eq!(config.worker.tags, ["gpu"]);
         assert_eq!(unknown, ["worker.name"]);
+    }
+
+    #[test]
+    fn a_harness_keeps_its_table_while_its_plugin_is_off_but_is_no_default() {
+        let off = "[plugins.harness-codex]\nenabled = false\n";
+        let set = "[harnesses.codex]\ncommand = ['/opt/codex']\n";
+        assert!(!parse(&format!("{set}{off}")).unwrap().plugins["harness-codex"].enabled);
+        assert!(parse(set).unwrap().plugins["harness-codex"].enabled);
+        // Its arguments alone name no program.
+        let arguments = parse("[harnesses.codex]\nargs = ['-x']\n").unwrap();
+        assert!(!arguments.plugins.contains_key("harness-codex"));
+        let refused = |text: &str| format!("{:#}", parse(text).err().unwrap());
+        let default = refused(&format!("[harnesses]\ndefault = 'codex'\n{off}"));
+        assert!(default.contains("harness-codex is off"), "{default}");
+        assert!(refused("[harnesses.nobody]\n").contains("unknown harness nobody"));
     }
 
     #[test]

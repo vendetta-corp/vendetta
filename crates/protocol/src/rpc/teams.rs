@@ -381,9 +381,31 @@ pub struct DeleteAgent {
     /// no agent runs: `VENDETTA_AGENT`. The agent that runs the caller wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<String>,
+    /// The owner's deletion of a conversation that has exited, as
+    /// `delete_history` deletes one: kept or leading a team alike, and refused
+    /// while a process runs it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exited: bool,
+    /// How long ago the owner asked, when its computer was off then: refused if it is not proved unused since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_ms_ago: Option<i64>,
+    /// When that was, by the clock of whoever noted it: refused if it was used or started again
+    /// since. The earlier of the two counts: either clock may be wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unused_since_ms: Option<i64>,
+    /// Refused if the owner keeps it, `exited` too: asked for one who does not speak for them. The
+    /// worker or sandbox that has it decides, by what is kept there now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unless_kept: bool,
+    /// Asked for its manager, on another worker or outside its sandbox: refused what a manager is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_manager: bool,
 }
 
 request!(DeleteAgent = "delete_agent" => AgentDeleted);
+
+/// Why a manager is refused a declared agent.
+pub const DECLARED: &str = "Its project's vendetta.toml declares it; only the owner deletes it";
 
 /// What `delete_agent` did: deleted, or left alone and why.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -401,6 +423,9 @@ pub struct AgentDeleted {
     /// As [`super::agents::Closed::continues`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<String>,
+    /// Its worker is off: the deletion waits for it, and nothing is deleted yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion: Option<super::deletions::DeletionAsked>,
 }
 
 /// Keeps conversations from auto-delete, or stops keeping them.

@@ -63,6 +63,10 @@ pub struct HookRecord {
     /// …), kept across records that omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// When the model or effort its next prompt runs with last changed, once the
+    /// harness's own records tell of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_ms: Option<i64>,
     /// The harness's id of the turn this record belongs to, where it names
     /// one: a new id while running is a new turn, even with no idle between.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,6 +115,10 @@ pub struct Background {
     /// ([`crate::serving`]). Judged by whoever can see its processes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub serving: bool,
+    /// The commands a background shell runs now, of a harness that runs them
+    /// itself, with no shell process: the worker judges by them whether it serves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +258,7 @@ mod tests {
             id: "b".into(),
             kind,
             serving: false,
+            commands: Vec::new(),
         }
     }
 
@@ -332,6 +341,7 @@ mod tests {
             background_since_ms: None,
             policy_wait: false,
             permission_mode: None,
+            choice_ms: None,
             turn: None,
             unseen: None,
             model_moved: None,
@@ -372,6 +382,7 @@ mod tests {
             stale: false,
             background: Vec::new(),
             limit_resets_ms: None,
+            choice_ms: None,
             auth_failed: None,
             policy_wait: false,
             background_since_ms: None,

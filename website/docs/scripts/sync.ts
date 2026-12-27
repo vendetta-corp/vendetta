@@ -94,11 +94,12 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 /**
  * Names that must not be published: this host's and its owner's, read here so none
  * is written in this file, and any in SYNC_PRIVATE_NAMES (comma separated). A name the
- * pages use as a word (`arch`: a CPU's, Arch Linux) stays, so every host writes the same pages.
+ * pages use as a word (`arch`: a CPU's, Arch Linux; `mac`: Apple's) stays, so every host writes
+ * the same pages.
  */
 function privateNames(): { hosts: string[]; owners: string[] } {
   const extra = (process.env.SYNC_PRIVATE_NAMES ?? "").split(",").map((name) => name.trim());
-  const usable = (name: string) => name.length >= 3 && !/^(localhost|root|user|runner|vendetta|arch)$/i.test(name);
+  const usable = (name: string) => name.length >= 3 && !/^(localhost|root|user|runner|vendetta|arch|mac)$/i.test(name);
   return {
     hosts: [hostname().split(".")[0]!, ...extra].filter(usable),
     owners: [owner()].filter(usable),

@@ -45,7 +45,7 @@ pub const TITLED: &str = "titled";
 
 /// The harness the tests of what the worker does for a harness that tells of
 /// itself on its screen (`screen_prompts`, as agy) reach: numbered options are
-/// a dialog, `panel NAME` is a view that only shows, `> text` is a taken prompt, and `working` a turn Esc ends.
+/// a dialog, `panel NAME` is a view that only shows, `❯ ` its message box, `> text` is a taken prompt, and `working` a turn Esc ends.
 pub const SCREENED: &str = "screened";
 
 /// The harness the tests of what the worker does for a harness that reads what
@@ -147,6 +147,12 @@ impl Plugin for Strict {
     }
     fn session_roots(&self, home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
         fixture::Fixture.session_roots(home)
+    }
+    fn process_session_roots(&self, environment: &[String]) -> Option<Vec<std::path::PathBuf>> {
+        environment.iter().find_map(|assignment| {
+            let folder = assignment.strip_prefix("FIXTURE_AGENT_DIR=")?;
+            Some(vec![std::path::Path::new(folder).join("sessions")])
+        })
     }
     fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
         fixture::Fixture.session_layout(id)
@@ -259,6 +265,9 @@ impl Plugin for Screened {
             "detect": {"names": ["screened-agent"]},
         }))
         .unwrap()
+    }
+    fn composer(&self, screen: &str) -> Option<bool> {
+        Some(!screen.strip_prefix("❯ ")?.trim().is_empty())
     }
     fn blocker(&self, screen: &str) -> Option<vendetta_harness::native::Blocker> {
         if let Some(name) = screen.strip_prefix("panel ") {
@@ -474,14 +483,17 @@ impl vendetta_harness::StatusRecords for WatchedRecords {
     }
 }
 
-/// A temporary directory with a short, canonical path. On macOS the usual
-/// one lies behind the `/var` symlink and is long for a socket's path.
+/// A temporary directory with a short, canonical path, removed when dropped or
+/// when this process ends, however it ends. On macOS the usual one lies behind
+/// the `/var` symlink and is long for a socket's path.
 pub fn tempdir() -> std::io::Result<tempfile::TempDir> {
-    if cfg!(target_os = "macos") {
+    let made = if cfg!(target_os = "macos") {
         tempfile::Builder::new()
             .prefix("mx")
             .tempdir_in("/private/tmp")
     } else {
         tempfile::tempdir()
-    }
+    }?;
+    reaper::remove_at_end(made.path())?;
+    Ok(made)
 }

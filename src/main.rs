@@ -78,6 +78,14 @@ enum ApiCommand {
 }
 
 #[derive(Subcommand)]
+enum WebCommand {
+    /// Run `vendetta-web`, the web app at an address of its own, on this host from login on.
+    ///
+    /// For one host: `vendetta plugin install web` brings the program.
+    Setup,
+}
+
+#[derive(Subcommand)]
 enum Action {
     /// This host at a glance, and what to run for each thing wrong.
     ///
@@ -289,6 +297,11 @@ enum Action {
     Coordinator {
         #[command(subcommand)]
         command: vendetta_coordinator::coordinator::Command,
+    },
+    /// The web app at an address of its own.
+    Web {
+        #[command(subcommand)]
+        command: WebCommand,
     },
     /// Inside a sandbox: the host worker's link to this sandbox's worker.
     #[command(hide = true)]
@@ -505,7 +518,7 @@ fn configure(path: Option<PathBuf>) -> Result<vendetta_base::config::Config> {
     vendetta_agents::agents::terminal::configure(&config.launch);
     vendetta_agents::agents::terminal::configure_plugins(&config.plugins);
     vendetta_agents::agents::pictures::configure(&config.plugins);
-    vendetta_people::claude_proxy::configure(&config.claude);
+    vendetta_people::claude_proxy::configure(&config.claude, &config.plugins);
     vendetta_agents::agents::relay::configure(&config.teams);
     vendetta_projects::workflows::configure(&config.workflows);
     Ok(config)
@@ -541,6 +554,12 @@ fn run() -> Result<()> {
     } else if cfg!(target_os = "macos") {
         // macOS starts them with 256, which agents and connections pass.
         vendetta_protocol_rt::raise_open_files();
+        // launchd keeps no log of them.
+        vendetta_protocol_rt::keep_log(&match words[0].as_str() {
+            "notify" => vendetta_protocol_rt::notifications_directory().join("worker.log"),
+            "schedule" => vendetta_protocol_rt::state_directory().join("schedules/scheduler.log"),
+            _ => vendetta_coordinator::coordinator::state_directory().join("coordinator.log"),
+        });
     }
     control::methods::install_handles();
     vendetta_projects::above::install();
@@ -670,6 +689,12 @@ fn run() -> Result<()> {
     }
     if let Some(Action::People { command }) = cli.command {
         return vendetta_people::people::members::command(cli.config, command);
+    }
+    if let Some(Action::Web {
+        command: WebCommand::Setup,
+    }) = cli.command
+    {
+        return vendetta_coordinator::service::web_setup();
     }
     if let Some(Action::Coordinator { command }) = cli.command {
         return match command {

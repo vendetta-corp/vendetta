@@ -364,7 +364,7 @@ pub(super) fn http(stream: &mut UnixStream) -> Result<(String, Vec<u8>)> {
             && fields[2] == "HTTP/1.1"
             && matches!(
                 fields[1],
-                "/state" | "/poll" | "/settle" | "/commands" | "/delivery"
+                "/state" | "/poll" | "/settle" | "/commands" | "/delivery" | "/row" | "/decision"
             ),
         "Invalid HTTP request"
     );
@@ -399,6 +399,21 @@ pub(super) fn http(stream: &mut UnixStream) -> Result<(String, Vec<u8>)> {
     }
     .read_exact(&mut body)?;
     Ok((fields[1].to_owned(), body))
+}
+/// Whether something waits to be read on `stream`: from a peer that has sent all
+/// it had to, that it closed.
+pub(super) fn readable(stream: &UnixStream) -> bool {
+    let mut byte = [0];
+    // SAFETY: the kernel writes at most one byte into `byte`.
+    let read = unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            byte.as_mut_ptr().cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    read >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock
 }
 pub(super) fn respond_http(stream: &mut UnixStream, result: Result<Value>) {
     let (status, value) = match result {

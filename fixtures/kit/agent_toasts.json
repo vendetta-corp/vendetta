@@ -310,6 +310,26 @@
    ]
   },
   {
+   "action": "set_choice",
+   "outcome": "failed",
+   "message": "worker_unreachable: This chat's worker can't be reached from here.",
+   "subject": {},
+   "toast": [
+    "This chat's worker can't be reached from here.",
+    "error"
+   ]
+  },
+  {
+   "action": "set_choice",
+   "outcome": "failed",
+   "message": "claude: no such model",
+   "subject": {},
+   "toast": [
+    "claude: no such model",
+    "error"
+   ]
+  },
+  {
    "action": "set_team_choice",
    "outcome": "done",
    "message": "",
@@ -527,7 +547,45 @@
    "message": "",
    "subject": {},
    "toast": null
-  }
+  },
+  {"action": "take_back_deletion", "outcome": "done", "message": "", "subject": {"name": "Release"}, "toast": ["Release stays", "done"]},
+  {"action": "take_back_deletion", "outcome": "done", "message": "", "subject": {"name": "Release", "on": true}, "toast": null},
+  {"action": "take_back_deletion", "outcome": "failed", "message": "Its computer is deleting it now.", "subject": {"name": "Release"}, "toast": ["Its computer is deleting it now.", "error"]},
+  {"action": "take_back_deletion", "outcome": "uncertain", "message": "Vendetta did not reply in time.", "subject": {"name": "Release"}, "toast": ["Vendetta did not reply in time. It may have been taken back; the chat shows which.", "error"]}
+ ],
+ "cut": [
+  [
+   "worker_uncertain: the link ended; it may have run",
+   "the link ended; it may have run"
+  ],
+  [
+   "worker_uncertain: worker_unreachable: the link ended; it may have run",
+   "the link ended; it may have run"
+  ],
+  [
+   "Stop failed: worker_uncertain: desk did not answer",
+   "Stop failed: desk did not answer"
+  ],
+  [
+   "worker_uncertain: desk: no answer",
+   "desk: no answer"
+  ],
+  [
+   "worker_uncertain: my_mac: no answer",
+   "my_mac: no answer"
+  ],
+  [
+   "It said worker_uncertain: no answer",
+   "It said worker_uncertain: no answer"
+  ],
+  [
+   "worker_unreachable: desk is off",
+   "worker_unreachable: desk is off"
+  ],
+  [
+   "busy: It is in a turn",
+   "busy: It is in a turn"
+  ]
  ],
  "refusals": [
   [

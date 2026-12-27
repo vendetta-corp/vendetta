@@ -2,6 +2,7 @@
 //! delivering, and editing messages, and polling owner input.
 use super::*;
 use vendetta_chat_router::Capabilities;
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 impl App {
     pub(crate) fn connect(
@@ -12,6 +13,9 @@ impl App {
         let service = match SERVICE.get() {
             Some(service) => service.clone(),
             None => {
+                if crate::app_server::coordinator::own_app() {
+                    names::repair(&options.directory, &options.control)?;
+                }
                 let hub = Arc::new(Hub::open(options.directory.clone())?);
                 crate::app_server::start(settings, options, hub.clone(), stop.clone())?;
                 // Conversions a restart cut off go on.
@@ -21,7 +25,7 @@ impl App {
             }
         };
         let mut app = Self::with_hub(service.hub.clone(), stop);
-        app.public_url = Some(settings.public_url.clone());
+        app.web = settings.web_client();
         Ok(app)
     }
 
@@ -31,11 +35,13 @@ impl App {
             stop,
             inbox: None,
             pages: pages_directory(),
-            public_url: None,
+            web: None,
             quiet: false,
             routine: false,
+            flagged: false,
             alerting: false,
             note: false,
+            record: None,
             backfilled: Backfilled::default(),
             videos: HashMap::new(),
             tracks: HashMap::new(),
@@ -43,8 +49,8 @@ impl App {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_public_url(mut self, url: &str) -> Self {
-        self.public_url = Some(url.into());
+    pub(crate) fn with_web(mut self, url: &str, web_address: Option<&str>) -> Self {
+        self.web = vendetta_protocol::WebClient::new(url, web_address);
         self
     }
 
@@ -171,7 +177,13 @@ impl App {
         // approval, which only the owner answers.
         body.quiet = self.note
             || (!self.alerting && topic.as_deref().is_some_and(|id| state.chat_muted(id)));
-        let mut delivered = Vec::new();
+        // Opened later, one kept elsewhere has this chat too.
+        let mut delivered: Vec<String> = message.payload["pages_elsewhere"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|page| Some(page.as_str()?.to_owned()))
+            .collect();
         for path in message.payload["pages"].as_array().into_iter().flatten() {
             let Some(page) = path
                 .as_str()
@@ -214,7 +226,7 @@ impl App {
             let _ = state.save();
         }
         if !self.quiet {
-            notify_alerting(&mut state, &body, self.alerting);
+            notify_as(&mut state, &body, self.alerting, self.flagged);
         } else {
             // Judged before marking: a reply that would have pushed.
             if let Some(line) = quiet_turn_skip(&state, &body) {
@@ -230,10 +242,35 @@ impl App {
                 body.routine = true;
             }
         }
+        let record = self.record.as_ref();
+        body.copy_of =
+            record.map(|record| history::history_id(record.ts_ms, record.key).to_string());
+        if let Some(record) = record
+            && let Some(source) = &record.source
+        {
+            body.sources = vec![source.clone()];
+            body.said = vec![record.ts_ms];
+        }
         state.push_message(body);
         drop(state);
         self.hub.changed.notify_all();
         Ok(id)
+    }
+
+    /// Changes what is held of a chat's history, and tells the apps when that changed what they
+    /// show.
+    fn with_histories(
+        &self,
+        destination: &Destination,
+        change: impl FnOnce(&mut State, &str) -> bool,
+    ) {
+        let mut state = self.hub.lock();
+        if let Ok(Some(topic)) = Self::check(&state, destination)
+            && change(&mut state, &topic)
+        {
+            drop(state);
+            self.hub.changed.notify_all();
+        }
     }
 }
 
@@ -244,6 +281,8 @@ pub(super) struct Content {
     bold: Vec<[u32; 2]>,
     responses: Vec<String>,
     thinking: Vec<u32>,
+    sources: Vec<String>,
+    said: Vec<i64>,
     edits: Vec<wire::LiveEdit>,
     edits_link: Option<String>,
     progress: Option<wire::Progress>,
@@ -253,6 +292,8 @@ pub(super) struct Content {
     answered: Option<wire::Answered>,
     approval: Option<wire::Approval>,
     secret: Option<wire::SecretCard>,
+    /// The tool call a card asks for, by its key.
+    call: Option<String>,
 }
 
 impl Content {
@@ -264,6 +305,14 @@ impl Content {
         message.bold = self.bold;
         message.responses = self.responses;
         message.thinking = self.thinking;
+        // Only a running turn's text names its rows itself; a reply's and a card's stay.
+        if message.format == TextFormat::Progress {
+            message.sources = self.sources;
+            message.said = self.said;
+        }
+        if self.call.is_some() {
+            message.call = self.call;
+        }
         message.edits = self.edits;
         message.edits_link = self.edits_link;
         message.progress = self.progress;
@@ -296,6 +345,7 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
         && text.contains([
             '\u{2029}',
             vendetta_protocol::THINKING,
+            vendetta_protocol::SOURCE_MARK,
             vendetta_chat_router::app_wire::EDIT_MARK,
         ]) {
         wire::responses(&std::mem::take(&mut text))
@@ -338,6 +388,8 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .unwrap_or_default(),
         responses: responses.responses,
         thinking: responses.thinking,
+        sources: responses.sources,
+        said: responses.said,
         edits: parse("edits")?
             .map(serde_json::from_value)
             .transpose()
@@ -369,6 +421,7 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .map(serde_json::from_value)
             .transpose()
             .context("Invalid secret card")?,
+        call: payload["call"].as_str().map(str::to_owned),
     })
 }
 
@@ -511,6 +564,7 @@ impl Transport for App {
             native_references: true,
             takes_media: true,
             takes_files: true,
+            shows_pages: true,
             progress_follows_input: true,
             wants_history: true,
             // Messages live in the hub's memory; the apps read history from transcripts.
@@ -633,8 +687,30 @@ impl Transport for App {
         }
     }
 
+    fn input_lost(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        request: &str,
+    ) -> Result<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        Ok(state.send_lost(request, message_id, &topic))
+    }
+
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {
         self.hub.set_router(inbox.clone());
+        // What a router before this one left untaken: this one says anew what waits.
+        let left: Vec<_> = {
+            let state = self.hub.lock();
+            let incoming = state.incoming.iter();
+            incoming
+                .filter_map(|update| Some((update.destination.clone(), update.message_id.clone()?)))
+                .collect()
+        };
+        for (destination, message) in left {
+            let _ = self.input_delivery(&destination, &message, None);
+        }
         self.inbox = Some(inbox);
     }
 
@@ -763,17 +839,26 @@ impl Transport for App {
             .collect();
         // Pages the reply links travel with its last part; only their paths
         // enter the rendered payload, so delivery receipts stay small.
-        let pages = if markdown {
-            page_links(text, &self.pages, self.public_url.as_deref())
+        let linked = if markdown {
+            page_links(text, &self.pages, self.web.as_ref(), |page| {
+                self.hub.lock().page_elsewhere(page)
+            })
         } else {
-            Vec::new()
+            Linked::default()
         };
-        if let Some(last) = rendered.last_mut()
-            && !pages.is_empty()
-        {
-            last.payload["pages"] = json!(pages);
+        if let Some(last) = rendered.last_mut() {
+            if !linked.files.is_empty() {
+                last.payload["pages"] = json!(linked.files);
+            }
+            if !linked.elsewhere.is_empty() {
+                last.payload["pages_elsewhere"] = json!(linked.elsewhere);
+            }
         }
         Ok(rendered)
+    }
+
+    fn page_link(&self, page: &str) -> Option<String> {
+        Some(self.web.as_ref()?.page(page))
     }
 
     /// The anchor goes on the reply's first part.
@@ -791,6 +876,10 @@ impl Transport for App {
 
     fn set_routine(&mut self, routine: bool) {
         self.routine = routine;
+    }
+
+    fn set_flagged(&mut self, flagged: bool) {
+        self.flagged = flagged;
     }
 
     fn set_alerting(&mut self, alerting: bool) {
@@ -1020,6 +1109,7 @@ impl Transport for App {
         self.backfilled = Backfilled::default();
         self.quiet = false;
         self.routine = false;
+        self.flagged = false;
     }
 
     fn max_file_bytes(&self) -> Option<u64> {
@@ -1151,8 +1241,32 @@ impl Transport for App {
         self.input_delivery(destination, message_id, delivery)
     }
 
+    fn input_row(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        row: Option<&GivenRow>,
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        state.input_row(&topic, message_id, row);
+        self.hub.note_sent(&state, &topic, message_id);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
     fn input_cancellable(&mut self, destination: &Destination, message_id: &str) -> Result<bool> {
         self.input_cancellable(destination, message_id)
+    }
+
+    fn input_waits(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        why: &str,
+    ) -> Result<bool> {
+        self.input_waits(destination, message_id, why)
     }
 
     fn show_history(
@@ -1160,7 +1274,31 @@ impl Transport for App {
         destination: &Destination,
         entries: &[crate::HistoryEntry],
     ) -> Result<()> {
-        self.show_history(destination, entries)
+        self.show_entries(destination, entries, true)
+    }
+
+    fn show_prompts(
+        &mut self,
+        destination: &Destination,
+        entries: &[crate::HistoryEntry],
+        goes_on: bool,
+    ) -> Result<bool> {
+        let oldest = entries.first().map(|entry| {
+            let topic = Self::topic_key(destination)?;
+            let shown = self.hub.lock().shown_ids(&topic);
+            anyhow::Ok(shown.contains(&history::history_id(entry.ts_ms, entry.key).to_string()))
+        });
+        let joined = oldest.unwrap_or(Ok(true))?;
+        if goes_on && !joined {
+            // Said first: an app doesn't take these for all there is up to them.
+            self.history_lacking(destination);
+        }
+        self.show_entries(destination, entries, false)?;
+        Ok(joined)
+    }
+
+    fn set_record(&mut self, record: Option<vendetta_protocol::relayed::Record>) {
+        self.record = record;
     }
 
     fn show_tools(&mut self, destination: &Destination, tools: &[wire::ToolCall]) {
@@ -1168,18 +1306,107 @@ impl Transport for App {
     }
 
     fn history_failed(&mut self, destination: &Destination, failed: bool) {
+        self.with_histories(destination, |state, topic| {
+            state.set_history_failed(topic, failed)
+        });
+    }
+
+    fn history_missing(&mut self, destination: &Destination) {
+        self.with_histories(destination, State::set_history_missing);
+    }
+
+    fn chats_named(
+        &mut self,
+        bound: &[crate::router::names::Bound],
+        joined: Vec<crate::router::names::Joined>,
+    ) -> Result<()> {
+        self.hub.lock().chats_named(bound, joined)?;
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    fn agents_listed(&mut self, agents: &[crate::router::Agent]) {
+        let now = std::time::Instant::now();
         let mut state = self.hub.lock();
-        let Ok(Some(topic)) = Self::check(&state, destination) else {
-            return;
-        };
-        if state.set_history_failed(&topic, failed) {
-            drop(state);
-            self.hub.changed.notify_all();
+        state.agents_listed(agents, now);
+        let differing = state.daily_check(agents, now);
+        drop(state);
+        self.hub.changed.notify_all();
+        if let Some(differing) = differing {
+            eprintln!("app: {differing}");
         }
+    }
+
+    fn history_read(&mut self, destination: &Destination) {
+        self.with_histories(destination, State::set_history_read);
+    }
+
+    fn history_goes_on(&mut self, destination: &Destination, goes_on: bool) {
+        self.with_histories(destination, |state, topic| {
+            state.set_history_goes_on(topic, goes_on);
+            false
+        });
     }
 
     fn take_history_retries(&mut self) -> Vec<Destination> {
         self.hub.lock().take_history_retries()
+    }
+
+    fn history_reading(&mut self, destination: &Destination) {
+        self.with_histories(destination, State::set_history_reading);
+    }
+
+    fn history_lacking(&mut self, destination: &Destination) {
+        self.with_histories(destination, State::set_history_lacking);
+    }
+
+    fn holds_history(&self, destination: &Destination) -> Option<i64> {
+        self.hub.lock().history_held(destination.thread.as_deref()?)
+    }
+
+    fn history_whole(&mut self, destination: &Destination, ms: i64) {
+        self.with_histories(destination, |state, topic| {
+            state.set_history_whole(topic, ms);
+            false
+        });
+    }
+
+    fn history_since(&self, destination: &Destination) -> Option<i64> {
+        self.hub
+            .lock()
+            .history_since(destination.thread.as_deref()?)
+    }
+
+    fn histories_waiting(&mut self, waiting: &HashSet<Destination>) {
+        let waiting = waiting.iter().filter_map(|chat| chat.thread.as_deref());
+        self.hub.lock().set_histories_waiting(&waiting.collect());
+        self.hub.changed.notify_all();
+    }
+
+    fn opened_histories(&mut self) -> Vec<Destination> {
+        self.hub.lock().opened_histories()
+    }
+
+    fn owner_not_done(&self, destination: &Destination) -> bool {
+        self.hub.lock().owner_not_done(destination)
+    }
+
+    fn unread_histories(&self) -> (Vec<Destination>, usize) {
+        let now = crate::app_devices::now_ms();
+        self.hub.lock().unread_histories(now)
+    }
+
+    fn wanted_pages(&mut self) -> Vec<crate::HistoryPage> {
+        self.hub.lock().wanted_pages()
+    }
+
+    fn show_page(
+        &mut self,
+        page: &crate::HistoryPage,
+        entries: &[crate::HistoryEntry],
+        goes_on: bool,
+    ) -> Result<()> {
+        self.show_page(page, entries, goes_on)
     }
 
     fn show_subagents(&mut self, destination: &Destination, subagents: &[wire::Subagent]) {
@@ -1249,3 +1476,4 @@ impl Transport for App {
 mod alerts;
 mod chats;
 mod history;
+pub(super) use history::entry_message;

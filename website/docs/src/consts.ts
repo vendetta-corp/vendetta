@@ -13,4 +13,4 @@ export const MEDIA_DIR = /^https?:\/\//.test(mediaBase) ? undefined : mediaBase;
 export const MEDIA_BASE = MEDIA_DIR === undefined ? mediaBase.replace(/\/$/, "") : "";
 
 /** Shown beside "Docs" in the header. */
-export const DOCS_VERSION = "0.1.0";
+export const DOCS_VERSION = "0.3.0";

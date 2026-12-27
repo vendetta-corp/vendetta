@@ -4,6 +4,7 @@
 use super::*;
 use std::hash::{Hash, Hasher};
 use vendetta_list_order as order;
+use vendetta_protocol::services::{EndedChat, MAX_ENDED_CHATS};
 
 /// Projects home lists though they have no chats, as the worker knows them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -168,6 +169,54 @@ impl State {
             event["type"] = json!("list");
             self.emit(event);
         }
+    }
+
+    /// The exited chats the list holds, each once, in its order: what
+    /// `ended_chats` answers. One never bound to a conversation is left out.
+    pub(crate) fn ended_chats(&mut self) -> Vec<EndedChat> {
+        self.flush_list();
+        let groups: HashMap<String, wire::Group> = self
+            .wire_groups()
+            .into_iter()
+            .map(|group| (group.id.clone(), group))
+            .collect();
+        let mut seen = HashSet::new();
+        self.list
+            .sections
+            .iter()
+            .flat_map(|section| section.rows.iter().map(move |row| (section, row)))
+            .filter(|(_, row)| seen.insert(row.topic.as_str()))
+            .filter_map(|(section, row)| {
+                let meta = self.topic(&row.topic)?;
+                if self.topic_state(meta) != TopicState::Exited {
+                    return None;
+                }
+                let conversation_key = self.conversation_keys.get(&row.topic)?.clone();
+                // The router names a chat `PROJECT / TITLE` by its project's name.
+                let label = meta
+                    .group
+                    .as_deref()
+                    .and_then(|group| self.group_label(group));
+                // Its own project: a team member's row nests under its manager
+                // in the manager's, which may come first.
+                let own = meta.group.as_ref().and_then(|group| groups.get(group));
+                Some(EndedChat {
+                    conversation_key,
+                    title: wire::clean_title(parse_name(&meta.name).1, label.as_deref()),
+                    project: own.map_or_else(|| section.title.clone(), wire::Group::title),
+                    project_id: own
+                        .or_else(|| groups.get(&section.id))
+                        .and_then(|group| group.project_id.clone()),
+                    provider: self.providers.get(&row.topic).cloned().unwrap_or_default(),
+                    worker: self
+                        .elsewhere(&row.topic)
+                        .then(|| self.topic_worker(&row.topic))
+                        .flatten()
+                        .map(|worker| worker.name),
+                })
+            })
+            .take(MAX_ENDED_CHATS)
+            .collect()
     }
 
     /// Projects home lists with no chats, `(id, title)`, in the order they

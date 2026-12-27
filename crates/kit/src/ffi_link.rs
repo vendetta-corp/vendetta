@@ -14,7 +14,7 @@ pub fn secret_card_words(card: &str, harnesses: &str) -> Option<SecretCardWords>
 }
 
 #[uniffi::export]
-pub fn secret_time_left(expires_ms: i64, now_ms: i64) -> String {
+pub fn secret_time_left(expires_ms: Option<i64>, now_ms: i64) -> String {
     secret_card::time_left(expires_ms, now_ms)
 }
 
@@ -38,7 +38,9 @@ pub fn secret_plain(text: &str) -> String {
 }
 
 use crate::agent_toasts::{self, AgentToast, ToastSubject};
-use crate::launch::{self, DeletedChat, DeletionWords, KitLaunchPick, PlaceView};
+use crate::launch::{
+    self, DeletedChat, DeletionWords, KitLaunchPick, PlaceView, StayedChat, WaitingChat,
+};
 
 /// A project as the new chat and its pickers show it: its folder as people
 /// read it, each of its places, and whether starting there asks where,
@@ -59,11 +61,7 @@ pub fn launch_session_view(project: &str) -> KitSessionView {
     let project: launch::LaunchProject = serde_json::from_str(project).unwrap_or_default();
     KitSessionView {
         short_path: launch::short_path(&project.cwd),
-        places: project
-            .places
-            .iter()
-            .map(|place| launch::place_view(place, &project.name, project.chats))
-            .collect(),
+        places: project.views(),
         offers_places: project.offers_places(),
         picks_place: project.picks_place(),
     }
@@ -158,10 +156,10 @@ pub fn launch_deletion_words(titles: Vec<String>) -> DeletionWords {
 #[uniffi::export]
 pub fn launch_deletion_outcome(
     deleted: Vec<DeletedChat>,
-    total: u32,
-    error: Option<String>,
+    waiting: Vec<WaitingChat>,
+    stayed: Vec<StayedChat>,
 ) -> AgentToast {
-    launch::deletion_outcome(&deleted, total, error.as_deref())
+    launch::deletion_outcome(&deleted, &waiting, &stayed)
 }
 
 /// The toast after an `agents` action; `outcome` is `done`, `failed`,
@@ -305,6 +303,8 @@ pub struct KitRequestWords {
     pub offline: String,
     pub timed_out: String,
     pub dropped: String,
+    pub again_once: String,
+    pub again_twice: String,
     pub fetch_timeout_ms: i64,
 }
 
@@ -314,6 +314,8 @@ pub fn request_words() -> KitRequestWords {
         offline: requests::OFFLINE.into(),
         timed_out: requests::TIMED_OUT.into(),
         dropped: requests::DROPPED.into(),
+        again_once: requests::AGAIN_ONCE.into(),
+        again_twice: requests::AGAIN_TWICE.into(),
         fetch_timeout_ms: requests::FETCH_TIMEOUT_MS,
     }
 }

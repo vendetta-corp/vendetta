@@ -8,6 +8,7 @@ use crate::status::HookRecord;
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -62,6 +63,31 @@ pub use vendetta_protocol::{
     Blocker, Dialog, DialogAnswer, DialogChoice, DialogKey, DialogOption, FieldText,
     MAX_DIALOG_PICKS,
 };
+
+/// A prompt a bridge saw its harness store, by the command id it was sent under: as this row of
+/// the session, and which of the row's prompts.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct StoredRow {
+    pub id: String,
+    pub row: String,
+    pub part: u32,
+}
+
+/// A permission dialog as its bridge saw it end by the owner's answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct DialogEnd {
+    /// The call that asked, by the harness's own id.
+    pub call: String,
+    pub tool: String,
+    pub allowed: bool,
+    pub at_ms: i64,
+    /// A subagent's call, which the session's transcript does not have.
+    #[serde(default)]
+    pub subagent: bool,
+    /// Whether it is known that the owner answered, not a rule beside another dialog.
+    #[serde(default)]
+    pub owner: bool,
+}
 
 /// The newest model switch a bridge ran for Vendetta, by the command id it was
 /// sent under.
@@ -195,8 +221,32 @@ impl Usage {
                 .is_none_or(|cost| cost.is_finite() && cost >= 0.0)
     }
 }
+/// The model a session's next prompt runs on, as its harness shows it, and the
+/// effort; none where the harness sends none or does not tell.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Running {
+    pub model: String,
+    pub effort: Option<String>,
+}
+impl Running {
+    /// Completes what the session's records say, which name no effort between a
+    /// switch and the reply after it. A record's own effort stands.
+    pub fn complete(self, model: &mut crate::usage::Model) {
+        if model.effort.is_none() && model.name == self.model {
+            model.effort = self.effort;
+        }
+    }
+}
 /// The most subagents a session's state lists.
 pub const MAX_SUBAGENTS: usize = 16;
+
+/// Text without the sign a Mod puts before a message whose slash is no command, for a harness that
+/// takes no slash from it.
+pub fn unmarked(text: &str) -> &str {
+    text.strip_prefix('\u{2060}')
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(text)
+}
 /// How a prompt names its session: not at all (a manager's brief or team
 /// update), or from this text, the owner's request, rather than the prompt.
 /// Left out, the Mod names a fresh session from its first prompt.
@@ -220,6 +270,11 @@ pub struct NativeRecord {
     /// reports ([`NativeRecord::handing_over`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    /// The first session any helper of this root served: another than the
+    /// record's says the root had more than one conversation, which the one
+    /// record it keeps does not.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub first_session: String,
 }
 
 /// How long a replaced helper's last state stands from its last write: as
@@ -287,6 +342,21 @@ pub fn earlier_records(
             let gone = vendetta_protocol_rt::process::process_start(helper) != helper_start;
             Some((path, gone))
         })
+        .collect()
+}
+
+/// The sessions the native records of harness `id`'s root are of: the first
+/// it had, and each record's.
+pub fn sessions_of(dir: &Path, id: &str, root: u32, start: &str) -> BTreeSet<String> {
+    earlier_records(dir, id, root, start, Path::new(""))
+        .iter()
+        .filter_map(|(path, _)| NativeRecord::read(path))
+        .filter(|record| {
+            let hook = &record.hook;
+            hook.provider == id && hook.pid == root && hook.process_start == start
+        })
+        .flat_map(|record| [record.first_session, record.hook.session_id])
+        .filter(|session| !session.is_empty())
         .collect()
 }
 
@@ -477,6 +547,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_runs_completes_only_the_same_model_without_an_effort() {
+        let shown = |name: &str, effort: Option<&str>| {
+            let mut model = crate::usage::model("claude-sonnet-5-6", None);
+            model.name = name.into();
+            model.effort = effort.map(Into::into);
+            let running = Running {
+                model: "Sonnet 5.6".into(),
+                effort: Some("high".into()),
+            };
+            running.complete(&mut model);
+            model.effort
+        };
+        assert_eq!(shown("Sonnet 5.6", None).as_deref(), Some("high"));
+        assert_eq!(shown("Sonnet 5.6", Some("low")).as_deref(), Some("low"));
+        assert_eq!(shown("Opus 5.6", None), None);
+    }
+
+    #[test]
     fn a_state_folder_too_long_for_the_longest_socket_is_refused_naming_the_limit() {
         // The folder, a slash, and the longest name: exactly the limit fits.
         let fits = MAX_SOCKET_PATH - 1 - LONGEST_SOCKET_NAME;
@@ -539,14 +627,24 @@ mod tests {
             input: [("command".to_owned(), "ls".to_owned())].into(),
             full: [("command".to_owned(), "ls\n-la".to_owned())].into(),
             whole: true,
+            plan: Some("# Plan\n\n- Go".into()),
             reason: None,
             agent: Some("Review the diff".into()),
             terminal: true,
+            call: None,
         };
         assert!(approval().validate().is_ok());
         for agent in ["", "two\nlines"] {
             let mut bad = approval();
             bad.agent = Some(agent.into());
+            assert!(bad.validate().is_err());
+        }
+        for plan in [
+            " \n".to_owned(),
+            "x".repeat(vendetta_protocol::relayed::MAX_PLAN_BYTES + 1),
+        ] {
+            let mut bad = approval();
+            bad.plan = Some(plan);
             assert!(bad.validate().is_err());
         }
         let mut bad = approval();
@@ -615,6 +713,7 @@ mod tests {
             .unwrap(),
             known: None,
             replaced,
+            first_session: String::new(),
         };
         let limit = HANDOVER.as_millis() as i64;
         assert!(record("idle", true, 1_000).handing_over(1_000 + limit));

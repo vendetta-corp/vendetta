@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-tools"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "The admin's skills and MCP gateway for sandboxes, people, and the fleet"
 license = "AGPL-3.0-only"

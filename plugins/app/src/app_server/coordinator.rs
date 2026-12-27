@@ -47,13 +47,17 @@ fn fleet(connected: &vendetta_protocol_rt::Client, coordinator: bool) -> Option<
         .map(|worker| wire::WorkerAddress {
             state: match worker.state {
                 WorkerState::Linked => wire::WorkerState::Linked,
-                WorkerState::Unreachable => wire::WorkerState::Unreachable,
+                // Its chats take no input until it is updated.
+                WorkerState::NeedsUpdate | WorkerState::Unreachable => {
+                    wire::WorkerState::Unreachable
+                }
             },
             url: worker.app_url.filter(|_| coordinator),
             id: worker.id,
             name: worker.name,
             os: worker.os,
             icon: worker.icon,
+            run: worker.run,
         })
         .collect();
     Some(Fleet {

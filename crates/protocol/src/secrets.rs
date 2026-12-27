@@ -162,6 +162,10 @@ pub enum ErrorCode {
     /// A save named a title the vault already holds.
     #[serde(rename = "secrets_exists")]
     Exists,
+    /// What the owner typed cannot be sealed to the worker whose agent asks:
+    /// nothing was sent, and the request is open still.
+    #[serde(rename = "secrets_unsealed")]
+    Unsealed,
     /// Any other provider failure, worded without the provider's own output.
     #[serde(rename = "secrets_failed")]
     Failed,
@@ -183,6 +187,7 @@ impl ErrorCode {
             Self::Pending => "secrets_pending",
             Self::Expired => "secrets_expired",
             Self::Origin => "secrets_origin",
+            Self::Unsealed => "secrets_unsealed",
             Self::Failed => "secrets_failed",
         }
     }
@@ -203,6 +208,7 @@ impl ErrorCode {
             Self::Pending => "the owner has not decided yet",
             Self::Expired => "the request ended: it expired, or was used or revoked",
             Self::Origin => "the page is not on a site the item lists",
+            Self::Unsealed => "what was typed cannot be sealed to the agent's worker",
             Self::Failed => "the password manager failed; `vendetta secret status` shows its state",
         }
     }
@@ -646,6 +652,15 @@ pub enum GrantedBy {
     Config,
 }
 
+impl GrantedBy {
+    /// One grant alone.
+    pub fn grant(grant: impl Into<String>) -> Self {
+        Self::Grant {
+            grant: grant.into(),
+        }
+    }
+}
+
 /// `secret_reveal {references, ...}`: `secret_request`'s arguments; the
 /// values once granted. Only `vendetta secret exec` calls it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -946,7 +961,8 @@ pub enum ConfirmSubject {
     /// Config's `[secrets]`, its `{ secret }` references, and new providers.
     #[default]
     Secrets,
-    /// `[owner] agents_may`: what agents may do in the owner's place.
+    /// `[owner] agents_may`, what agents may do in the owner's place, and the
+    /// coordinator's changed launch settings.
     OwnerAgents,
     /// One owner-only method an agent asked to run (`secret_run`), with the
     /// arguments it asked for.
@@ -962,7 +978,7 @@ impl ConfirmSubject {
     pub fn title(self) -> &'static str {
         match self {
             Self::Secrets => "config's secrets",
-            Self::OwnerAgents => "what agents may do in your place",
+            Self::OwnerAgents => "what agents may do",
             Self::Command => "a command only you may run",
         }
     }
@@ -1000,6 +1016,59 @@ pub enum Actor {
         path: Vec<String>,
     },
     Owner,
+    /// The worker itself, for what waits in its own settings: no call makes
+    /// one. A list of every worker's names it, and the others whose card
+    /// shows the very same.
+    Worker {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<AlsoOn>,
+    },
+}
+
+impl Actor {
+    /// The workers whose own settings a card waits in, by name, each one of
+    /// them: none for one alone that has no name.
+    pub fn computers(&self) -> Vec<String> {
+        let Actor::Worker { name, also } = self else {
+            return Vec::new();
+        };
+        let named = name.clone().filter(|name| !name.trim().is_empty());
+        let own = named.or_else(|| (!also.is_empty()).then(|| "this computer".to_owned()));
+        let others = also.iter().map(|other| other.name.clone());
+        own.into_iter().chain(others).collect()
+    }
+}
+
+/// Another worker one card stands for, and that worker's own request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AlsoOn {
+    pub request: String,
+    pub name: String,
+}
+
+/// When a request that stays until it is decided would end: year 9999.
+pub const UNTIL_DECIDED_MS: u64 = 253_402_300_799_000;
+
+/// What names `changes`, word for word.
+pub fn changes_hash(changes: &[ConfigChange]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for change in changes {
+        for text in [&change.title, &change.detail] {
+            digest.update((text.len() as u64).to_le_bytes());
+            digest.update(text);
+        }
+    }
+    format!("{:x}", digest.finalize())
+}
+
+/// The id of the request a worker raises itself for what `hash` names
+/// ([`changes_hash`]): a yes to it counts for those words alone.
+pub fn raised_request_id(hash: &str) -> String {
+    format!("r-{}", hash.get(..16).unwrap_or(hash))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1018,6 +1087,26 @@ pub struct AgentRef {
     /// The person whose agent it is, on the admin's worker for a shared vault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// The name of the worker it runs on, when that is another than the one asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+}
+
+/// Whether `id` is one a worker gives its own requests: `r-` and 16 hex digits.
+pub fn valid_request_id(id: &str) -> bool {
+    id.strip_prefix("r-").is_some_and(|hex| {
+        hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// `secret_requests {request?}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequestsArgs {
+    /// This one alone, if it is open: for one of this worker's own, no other
+    /// worker is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 /// `secret_decide {request, allow, scope?, minutes?}`.
@@ -1038,13 +1127,61 @@ pub struct DecideArgs {
     // An ask's answer, which allowing one needs; nothing else takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<SecretValue>,
+    // The other workers' requests the card showed itself to stand for
+    // (`requester.also`): each is decided the same, by its own worker.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
+/// What one of the owner's workers adds as `passed` to the `secret_requests` and
+/// `secret_decide` it asks of another over the coordinator's link, and nobody else.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Passed {
+    /// The plugin that asks there: the rules of the worker asked for one of its
+    /// name hold. None: the owner's terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PassedPlugin>,
+    /// An ask's `value`, sealed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<SealedAnswer>,
+}
+
+/// A plugin with `approves_secrets`, as its worker knows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PassedPlugin {
+    pub name: String,
+    /// It is the app plugin.
+    pub apps: bool,
+}
+
+/// An ask's answer on its way to the worker that asks: only it can open it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SealedAnswer {
+    /// The answer under a key made for it, base64.
+    pub data: String,
+    /// That key, sealed to the worker, base64.
+    pub key: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecideAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<String>,
+    // With `also`: the workers that did not take the decision, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<Missed>,
+}
+
+/// A worker a decision for several did not reach.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Missed {
+    pub request: String,
+    pub why: String,
 }
 
 /// An owner's yes that outlives one call, kept in `secrets/grants.json`.
@@ -1098,10 +1235,38 @@ pub struct GrantsAnswer {
 }
 
 /// What `secret_requests {}` answers: the open requests, oldest first.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RequestsAnswer {
     pub requests: Vec<SecretRequest>,
+    /// The other workers that did not answer: a request of theirs may be open
+    /// still.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unanswered: Vec<SilentWorker>,
+    /// Why this caller is given no other worker's requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withheld: Option<String>,
+}
+
+impl RequestsAnswer {
+    /// The worker that did not answer, when `request` is one of its.
+    pub fn silent(&self, request: &str) -> Option<&SilentWorker> {
+        let (worker, _) = crate::prompt_worker(request)?;
+        self.unanswered.iter().find(|silent| silent.id == worker)
+    }
+}
+
+/// Another worker that did not answer, and why, in the owner's words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SilentWorker {
+    pub id: String,
+    pub name: String,
+    pub why: String,
+    /// It, or the coordinator, was asked and did not answer: ask again later.
+    /// One that was not linked is told of by an event once it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
 }
 
 /// What a method that only acts answers: `secret_revoke`,
@@ -1130,6 +1295,10 @@ pub struct AuditEntry {
     pub items: Vec<AuditItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedBy>,
+    /// The other grants a read of several items relied on. Only this worker's audit has
+    /// them: what goes to another side names one grant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<Scope>,
     /// The program `exec` ran (its file name alone, never its arguments).
@@ -1146,11 +1315,12 @@ pub struct AuditEntry {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// `ok`, or the error's code.
     /// The person whose call used a vault the admin shares, on the admin's
     /// audit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// `ok`, or the error's code; `sent` for an answer on its way to a sandbox, whose
+    /// outcome is an entry of its own.
     pub outcome: String,
 }
 

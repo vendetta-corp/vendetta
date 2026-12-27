@@ -34,6 +34,7 @@ function nativeApi($) {
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     // The plugin folders Claude loads, among them the admin's shared one.
     pluginDirs: () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS'),
+    effortLevel: () => $.env.get('CLAUDE_CODE_EFFORT_LEVEL'),
     skipsRemovalPrompts: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
     fs: { read: path => $.fs.read(path), list: path => $.fs.list(path) },
     model: { complete: request => $.model.complete(request) },
@@ -42,6 +43,14 @@ function nativeApi($) {
       get: () => $.state.get({ plugin: 'vendetta', key: 'held' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'held' }, value, { ifVersion: version }),
     },
+    taken: {
+      get: () => $.state.get({ plugin: 'vendetta', key: 'taken' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'taken' }, value, { ifVersion: version }),
+    },
+    rows: {
+      get: () => $.state.get({ plugin: 'vendetta', key: 'rows' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'rows' }, value, { ifVersion: version }),
+    },
     titled: {
       get: () => $.state.get({ plugin: 'vendetta', key: 'titled' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'titled' }, value, { ifVersion: version }),
@@ -49,6 +58,10 @@ function nativeApi($) {
     skills: {
       get: () => $.state.get({ plugin: 'vendetta', key: 'skills' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'skills' }, value, { ifVersion: version }),
+    },
+    stop: {
+      get: () => $.state.get({ plugin: 'vendetta', key: 'stopped' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'stopped' }, value, { ifVersion: version }),
     },
     loop: {
       get: () => $.state.get({ plugin: 'vendetta', key: 'loop' }),
@@ -88,10 +101,11 @@ export const register = on => {
     try { await bridge.refresh(api); bridge.suspended = false; bridge.unbound = false; }
     catch { bridge.state = 'unknown'; bridge.suspended = true; bridge.unbound = true; }
     bridge.start(api);
+    void bridge.poll(api);
   };
 
   // Observed: the dialog is the owner's, in the terminal or from Vendetta
-  // (bridge.approve). A Mod that handles this event
+  // (bridge.approve); a plan's takes their answer here (bridge.planAnswered). A Mod that handles this event
   // turns Claude's own variable off, which runs its dangerous removals with no
   // prompt: set, the session's dialogs are read from its state instead.
   let dialogsHeard = false;
@@ -104,8 +118,11 @@ export const register = on => {
     if (bridge.dialogsByState) return;
     on('classic.PermissionRequest', async ($, e, next) => {
       const result = await next(e);
-      if (bridge.permissionShown(e, result)) bridge.dialogShown(nativeApi($), typeof e.agent_id === 'string' ? [e.agent_id] : []);
-      return result;
+      if (!bridge.permissionShown(e, result)) return result;
+      const api = nativeApi($);
+      bridge.dialogShown(api, typeof e.agent_id === 'string' ? [e.agent_id] : []);
+      const decision = await bridge.planAnswered(api, e);
+      return decision ? { ...result, decision } : result;
     });
   };
 
@@ -149,7 +166,7 @@ export const register = on => {
       if (e.reason !== 'clear') {
         bridge.enabled = false;
         bridge.timer?.cancel();
-        bridge.pollTimer?.cancel();
+        bridge.watchTimer?.cancel();
         void bridge.child?.return().catch(() => {});
       }
     }
@@ -160,6 +177,7 @@ export const register = on => {
     if (!isContinuation(e.origin)) { continuation.reset(); bridge.approved.leftOver(); }
     readiness.activity();
     const generation = readiness.generation;
+    const entered = bridge.takeTyped(e);
     bridge.activePrompts++;
     bridge.state = 'running';
     await bind(api);
@@ -168,6 +186,7 @@ export const register = on => {
     try {
       const result = await next(e);
       bridge.inputEntered(e, result);
+      if (entered) void bridge.typedOver(api, entered, result.drop === undefined ? 'read' : 'dropped');
       if (result.drop !== undefined) {
         if (before.epoch === bridge.epoch && bridge.activePrompts === 1 &&
             readiness.rejected(generation, before.waiting)) bridge.state = before.state;
@@ -177,9 +196,27 @@ export const register = on => {
         void bridge.goalTitle(api, e, before.epoch);
       }
       return result;
-    } catch (error) { bridge.activity++; bridge.state = 'unknown'; void bridge.publish(api); throw error; }
-    // Submittable again once no prompt is entering: told now, not at the next heartbeat.
-    finally { bridge.activePrompts--; void bridge.publish(api); }
+    } catch (error) {
+      bridge.activity++;
+      bridge.state = 'unknown';
+      if (entered) void bridge.typedOver(api, entered, null);
+      void bridge.publish(api);
+      throw error;
+    }
+    // What was sent meanwhile is held: it goes now, unless a turn took it over or
+    // the session is still being named from it. Never awaited: Claude takes no
+    // prompt of the Mod's until this hook is over.
+    finally {
+      bridge.activePrompts--;
+      if (!bridge.naming) void bridge.flushHeld(api);
+      void bridge.publish(api);
+    }
+  });
+  // Observed: the owner types in the box, which a message of ours then leaves alone.
+  on('prompt.edit', async ($, e, next) => {
+    const box = await next(e);
+    void bridge.edited(nativeApi($), e, box.text);
+    return box;
   });
   on('turn.start', async ($, e, next) => {
     // A subagent's run is not the main loop's turn, which its end must close;
@@ -197,6 +234,9 @@ export const register = on => {
     bridge.limit = null;
     bridge.authFailed = false;
     bridge.state = 'running';
+    // Before any wait: the prompt that starts it may be in meanwhile, and what
+    // was held behind that one is this turn's.
+    bridge.currentTurn = e.turnId;
     await bind(api);
     await bridge.readMode(api);
     turn = e.turnId;
@@ -258,6 +298,20 @@ export const register = on => {
     const text = await workflows.current(nativeApi($));
     if (text) sections.push({ id: 'vendetta:workflows', text, scope: 'session' });
     return { sections };
+  });
+
+  // Observed: Escape over a turn or a command, never Vendetta's own interrupt;
+  // noted before Claude drops what it had queued. A command typed since lifts it.
+  on('session.stop', ($, e, next) => {
+    bridge.stopped = true;
+    void bridge.rememberStop(nativeApi($));
+    return next(e);
+  });
+  on('command.run', ($, e, next) => {
+    const entered = bridge.takeTyped(e);
+    bridge.typed(e);
+    if (entered) void bridge.typedOver(nativeApi($), entered, 'read');
+    return next(e);
   });
 
   // Observed: whether Claude waits on the person, and on what.
@@ -336,11 +390,14 @@ export const register = on => {
   // Observed: the row of the prompt a main-loop turn starts with, before it does.
   // Claude's reminder of a rename Vendetta made carries the same origin and
   // starts no turn: it changes nothing.
-  on('session.append', { door: 'prompt' }, ($, e, next) => {
+  // Stored, it may be a message of Vendetta's: the helper is told which.
+  on('session.append', { door: 'prompt' }, async ($, e, next) => {
     const own = isContinuation(e.origin);
     const continuation = own && continues(e.message.content[0]?.text);
     if (e.agentId === undefined && (continuation || !own)) bridge.approved.row(continuation);
-    return next(e);
+    const result = await next(e);
+    bridge.rowStored(nativeApi($), e, result?.uuid);
+    return result;
   });
 
   on('session.append', { door: 'tool-result' }, ($, e, next) => bridge.deliverHeld(nativeApi($), e, next));
@@ -375,10 +432,12 @@ export const register = on => {
       const { entry, ended } = bridge.callStarted(e);
       void bridge.publish(api);
       let failed = true;
+      let result;
       // The owner's answer returns while next is pending, which closes the
       // dialog beneath as Escape does.
-      try { const result = await Promise.race([next(e), ended]); failed = false; return result; }
+      try { result = await Promise.race([next(e), ended]); failed = false; return result; }
       finally {
+        void bridge.askEnds(api, e.tool_use_id, entry, result);
         const changed = bridge.callEnded(e.tool_use_id);
         await bridge.answered(api, entry, failed);
         if (changed) void bridge.publish(api);
@@ -390,7 +449,7 @@ export const register = on => {
     const api = nativeApi($);
     readiness.activity();
     bridge.activity++;
-    bridge.state = 'unknown';
+    if (bridge.currentTurn === null) bridge.state = 'unknown';
     await bind(api);
     const epoch = bridge.epoch;
     const entry = { tool: e.tool };
@@ -423,6 +482,11 @@ export const register = on => {
       return await Promise.race([local, entry.race.remote]);
     } finally { next.signal.removeEventListener('abort', abort); }
   });
+  // Observed: the header names the model and effort the next prompt runs with.
+  on('ui.render', { component: 'Welcome' }, ($, e, next) => {
+    void bridge.header(nativeApi($), e.props);
+    return next(e);
+  });
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const api = nativeApi($);
     const generation = readiness.generation;
@@ -438,6 +502,9 @@ export const register = on => {
         void bridge.publish(api);
       }
     }
+    // The read subscribes the band here too: a mode changed in the terminal
+    // redraws it, and is told at once.
+    if (await bridge.readMode(api)) void bridge.publish(api);
     return drawHeld($, e, api, result);
   });
   on('ui.render', { component: 'AskUserQuestion' }, async ($, e, next) => {
@@ -465,35 +532,17 @@ export const register = on => {
       try { now = Math.floor(await nativeApi($).clock.now()); } catch { return result; /* Unknown time approves nothing. */ }
       return bridge.takeApproval(e, result, now) ? { decision: 'allow', reason: 'The owner approved this call from Vendetta.' } : result;
     };
-    if (e.agentId !== undefined || !bridge.tools.has(e.tool_use_id)) {
-      const result = await decided();
-      if (bridge.checked(e, result)) bridge.dialogShown(nativeApi($), typeof e.agentId === 'string' ? [e.agentId] : []);
-      return result;
-    }
-    const api = nativeApi($);
-    // Remain non-submittable through the permission check and any dialog it
-    // opens; never return a decision other than next's own.
-    const entry = bridge.tools.get(e.tool_use_id);
-    entry.checking = true;
-    void bridge.publish(api);
-    try {
-      const result = await decided();
-      bridge.checked(e, result);
-      // An allowed call takes queued prompts again: told now, not at the next heartbeat.
-      if (result.decision === 'allow') { entry.checking = false; void bridge.publish(api); }
-      // A root question asks through its own dialog, which is remote input, not an approval.
-      // Any other ask or refusal reads unknown until the call runs (`tool.run`) or ends.
-      const question = e.tool === 'AskUserQuestion' && result.decision === 'ask' &&
-        bridge.tools.get(e.tool_use_id)?.wire;
-      if (result.decision !== 'allow' && !question) { bridge.state = 'unknown'; void bridge.publish(api); }
-      return result;
-    }
-    catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+    // The check, and auto mode's review after an ask, are the turn at work: it
+    // takes prompts, which are held. Only a dialog told of (`asking`) or a
+    // question holds the session.
+    const result = await decided();
+    if (bridge.checked(e, result)) bridge.dialogShown(nativeApi($), typeof e.agentId === 'string' ? [e.agentId] : []);
+    return result;
   });
   // A call runs: its check, and the dialog or auto mode's review of an ask,
   // are behind it, and the main loop's turn runs (#225).
   on('tool.run', async ($, e, next) => {
-    const closed = bridge.askRuns(e.tool_use_id);
+    const closed = bridge.askRuns(nativeApi($), e.tool_use_id);
     const runs = e.agentId === undefined && bridge.toolRuns(e.tool_use_id);
     if (closed || runs) void bridge.publish(nativeApi($));
     return next(e);

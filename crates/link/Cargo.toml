@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-link"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "A symmetric link over one byte stream: JSON-line channels with opaque payloads and windowed pipes"
 license = "AGPL-3.0-only"

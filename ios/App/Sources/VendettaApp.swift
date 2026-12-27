@@ -7,7 +7,7 @@ import UserNotifications
 struct VendettaApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
-    @State private var model: AppModel
+    @State private var computers: Computers
     @State private var playback = AudioPlayback()
     @AppStorage(Appearance.key) private var appearance = Appearance.system
     @AppStorage(RowSize.key) private var rowSize = RowSize.regular
@@ -18,28 +18,21 @@ struct VendettaApp: App {
             // A simulator pairs with a worker on the same host over plain ws://.
             PairingLink.loopbackPlainText = true
         #endif
-        let model: AppModel
-        if let testing = Self.testModel() {
-            model = testing
-        } else {
-            model = AppModel(
-                factory: URLSessionSocketFactory(), keychain: KeychainStore(),
-                persistence: .standard(), blobs: .standard())
-        }
-        _model = State(initialValue: model)
-        AppDelegate.model = model
+        let computers = Self.testComputers() ?? Computers(factory: URLSessionSocketFactory(), keychain: KeychainStore())
+        _computers = State(initialValue: computers)
+        AppDelegate.computers = computers
         if !Self.testing, !Self.hostsUnitTests {
             // Before the answer handler can connect: a launch with no active window is away,
             // until the scene's first active phase says otherwise.
-            if UIApplication.shared.applicationState != .active { model.launchedInBackground() }
-            model.installLiveAnswers()
+            if UIApplication.shared.applicationState != .active { computers.model.launchedInBackground() }
+            computers.installLiveAnswers()
         }
     }
 
     /// The in-process mock server's model under `-UITestScenario`; debug builds only.
-    static func testModel() -> AppModel? {
+    static func testComputers() -> Computers? {
         #if DEBUG
-            UITestScenario.current?.makeModel()
+            UITestScenario.current?.makeComputers()
         #else
             nil
         #endif
@@ -66,7 +59,7 @@ struct VendettaApp: App {
                 gallery
             } else {
                 // MUX_TYPE_SIZE=accessibility1 (a DynamicTypeSize case) draws at that text size in isim.
-                RootView().transformEnvironment(\.dynamicTypeSize) { size in
+                RootView(computer: computers.model.chosen).transformEnvironment(\.dynamicTypeSize) { size in
                     let named = ProcessInfo.processInfo.environment["MUX_TYPE_SIZE"]
                     if let match = DynamicTypeSize.allCases.first(where: { "\($0)" == named }) { size = match }
                 }
@@ -74,27 +67,29 @@ struct VendettaApp: App {
                 .frame(maxWidth: ProcessInfo.processInfo.environment["MUX_WIDTH"].flatMap(Double.init).map { CGFloat($0) })
             }
         #else
-            RootView()
+            RootView(computer: computers.model.chosen)
         #endif
     }
 
     var body: some Scene {
         WindowGroup {
             root
-                .environment(model)
+                // Another computer's screens start afresh, with its own chats.
+                .id(ObjectIdentifier(computers.model))
+                .environment(computers.model)
                 .environment(playback)
                 .preferredColorScheme(appearance.scheme)
                 .environment(\.rowSize, rowSize)
-                .onAppear { model.start() }
+                .onAppear { computers.model.start() }
                 .onOpenURL { url in
                     // A pairing link always pairs, as when the server refused this device's token.
                     if let link = PairingLink(url.absoluteString) {
-                        model.pair(link, deviceName: UIDevice.current.name)
+                        computers.model.pair(link, deviceName: UIDevice.current.name)
                     }
                 }
         }
         .onChange(of: phase, initial: true) { _, phase in
-            model.setForeground(Self.isForeground(phase))
+            computers.model.sceneChanged(phase)
             if Self.isForeground(phase), !Self.testing, !Self.hostsUnitTests {
                 Task { await AppDelegate.requestNotificationsOnce() }
             }
@@ -111,7 +106,9 @@ struct VendettaApp: App {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    @MainActor static var model: AppModel?
+    @MainActor static var computers: Computers?
+    /// The computer's the app shows.
+    @MainActor static var model: AppModel? { computers?.model }
 
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -162,7 +159,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) async -> UIBackgroundFetchResult {
         let clears = DeliveredNotices.parse(userInfo["clear"])
         guard !clears.isEmpty else { return .noData }
-        DeliveredNotices.remove(clears)
+        let worker = userInfo["worker"] as? String
+        DeliveredNotices.remove(clears) { $0 == worker }
         return .newData
     }
 
@@ -170,14 +168,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         let content = notification.request.content
-        let topic = content.userInfo["topic"] as? String
-        let fleetKey = content.userInfo["fleet_key"] as? String
+        let target = PushTarget(content.userInfo)
         // An agent's alert plays its own bundled sound, even from a muted chat.
         let alert = ((content.userInfo["aps"] as? [String: Any])?["sound"] as? String)?.hasPrefix("alert-") == true
         let title = content.title
         let body = content.body
         return await MainActor.run {
-            Self.model?.presentPush(topic: topic, fleetKey: fleetKey, title: title, body: body, alert: alert) ?? [.banner, .list, .sound]
+            Self.model?.presentPush(
+                topic: target.topic, fleetKey: target.fleetKey, sender: target.sender, title: title, body: body, alert: alert) ?? [.banner, .list, .sound]
         }
     }
 

@@ -20,15 +20,17 @@ impl Router {
         index: usize,
         master: bool,
     ) -> Result<bool> {
-        if self.holds_behind_approval(index, update)
-            && let Ok(fresh) = self.target(&current.conversation_key, master)
+        if let Ok(fresh) = self.target(&current.conversation_key, master)
             && fresh.id == current.id
             && fresh.process_key == current.process_key
-            && fresh.state == AgentState::Approval
         {
             self.active()?;
-            self.hold_behind_approval(update, &fresh)?;
-            return Ok(false);
+            if self.goes_saved(update, &fresh) {
+                return Ok(true);
+            }
+            if self.hold_behind_state(index, update, &fresh)? {
+                return Ok(false);
+            }
         }
         let validated = self.validate_attachment_target(update, current, master);
         self.input_preflight(update, validated)?;
@@ -95,6 +97,12 @@ impl Router {
         // before the single best-effort reaction; neither operation is replayed.
         self.state.update = None;
         self.save()?;
+        // Refused after it was held: it waits no longer.
+        if outcome == InputOutcome::Rejected
+            && let Some(message) = update.message_id.as_deref()
+        {
+            self.end_held(&update.destination, message, None);
+        }
         let text = update.text.as_deref().unwrap_or_default();
         let input = outcome == InputOutcome::Accepted
             || match commands::parse(text, self.transport.bot_username()) {
@@ -227,7 +235,14 @@ impl Router {
         if !super::preflight_refused(error) {
             return Ok(false);
         }
-        let cause = error.chain().nth(1).map(ToString::to_string);
+        let is_full = |cause: &(dyn std::error::Error + 'static)| {
+            let kind = cause.downcast_ref().map(std::io::Error::kind);
+            kind == Some(std::io::ErrorKind::StorageFull)
+        };
+        let cause = match error.chain().any(is_full) {
+            true => Some("the disk is full".to_owned()),
+            false => error.chain().nth(1).map(ToString::to_string),
+        };
         let _ = self.notice(
             &update.destination,
             &match cause {
@@ -262,7 +277,8 @@ impl Router {
             self.refuse_input(update, Refusal::SandboxRefused)?;
         }
         self.save()?;
-        self.notice(&update.destination, &format!("Nothing was sent. {error}"))
+        let why = sandboxes::refused(error).map_or_else(|| error.to_string(), ToString::to_string);
+        self.notice(&update.destination, &format!("Nothing was sent. {why}"))
     }
 
     #[track_caller]
@@ -303,6 +319,12 @@ impl Router {
         let Err(error) = result else {
             return result;
         };
+        // It says nothing of the input, which waits.
+        if self.unlisted(&error) {
+            return Err(error.context(unlisted::Untaken));
+        }
+        // A stop is no failure of the input: its claim stays, and the next run tells the owner.
+        self.active()?;
         delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
         self.refuse_input(update, Refusal::Preflight)?;
         Err(error.context(PreflightRefused))

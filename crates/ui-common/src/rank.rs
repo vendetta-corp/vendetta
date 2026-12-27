@@ -82,6 +82,9 @@ mod tests {
 
     fn agent(pid: u32, state: State, updated_ms: i64) -> AgentInfo {
         AgentInfo {
+            early_keys: Vec::new(),
+            chat: None,
+            process_key_spent: false,
             provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: String::new(),
             state,
@@ -117,6 +120,7 @@ mod tests {
             session_id: String::new(),
             cwd: Default::default(),
             question_pending: false,
+            saves_messages: false,
             starting: false,
             bridge_stale_ms: None,
             launch_token: None,
@@ -124,10 +128,13 @@ mod tests {
             kept: false,
             ephemeral: false,
             annotations: Default::default(),
+            log_chat: None,
             picture: None,
             deletes_ms: None,
+            deletion: None,
             quiet: false,
             quiet_schedule: false,
+            flagged: false,
             declared: None,
             limit_resets_ms: None,
             auth_failed: None,
@@ -137,6 +144,7 @@ mod tests {
             background: None,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         }
     }
 

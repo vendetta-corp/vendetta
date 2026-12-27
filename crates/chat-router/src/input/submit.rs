@@ -4,6 +4,16 @@ use super::super::*;
 use super::{Command, Target};
 use crate::app_wire::quoted_json;
 
+/// `update` with an id its message keeps if it has to wait, so the worker's log has it once
+/// however often it is tried.
+fn with_request(update: &Incoming) -> Result<Incoming> {
+    let mut update = update.clone();
+    if update.request.is_none() {
+        update.request = Some(vendetta_protocol_rt::process::uuid()?);
+    }
+    Ok(update)
+}
+
 impl Router {
     /// The prompt built from the input and its media, and its guarded submission.
     pub(in super::super) fn submit_input(
@@ -22,6 +32,10 @@ impl Router {
         let mut reply_transcript = None;
         let mut album_reply_transcripts = Vec::new();
         let mut cut = Vec::new();
+        // Its worker keeps it with its files, whatever its agent does now.
+        let goes_saved = initial.is_none() && self.goes_saved(update, &current);
+        // What the text names on the agent's computer.
+        let mut files = Vec::new();
         if let Some(heard) = &update.heard_voice {
             if current.id != heard.agent.0
                 || current.process_key != heard.agent.1
@@ -177,6 +191,7 @@ impl Router {
                 if !self.attachments_go(update, &current, index, root && initial.is_none())? {
                     return Ok(());
                 }
+                files.push(path.to_string_lossy().into_owned());
                 documents.push(vendetta_media::document_entry(
                     if document.video {
                         "Current video"
@@ -239,6 +254,7 @@ impl Router {
             if !self.attachments_go(update, &current, index, root && initial.is_none())? {
                 return Ok(());
             }
+            files.push(path.to_string_lossy().into_owned());
             documents.push(vendetta_media::document_entry(
                 label,
                 document.file_name.as_deref(),
@@ -282,6 +298,7 @@ impl Router {
             let image = match self.transport.unrecorded().download(photo) {
                 Ok(image) => image,
                 Err(error) => {
+                    self.active()?;
                     delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
                     return self.rejected_input(update, Refusal::UnreadablePhoto, "A photo could not be downloaded or validated as a supported image within the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
                 }
@@ -290,9 +307,19 @@ impl Router {
             if image_bytes > 16 * 1024 * 1024 {
                 return self.rejected_input(update, Refusal::TooLarge, "Photos and references exceed the combined 16 MiB image limit. Nothing was submitted; no file fallback was used.");
             }
+            if goes_saved {
+                let path = self.photo_file(&current, &image);
+                let path = self.input_preflight(update, path)?;
+                files.push(path.to_string_lossy().into_owned());
+                prompt = vendetta_protocol::with_photo_file(&prompt, &path);
+                continue;
+            }
             let fresh = self.target(&key, root && initial.is_none());
             let fresh = match fresh {
                 Ok(fresh) => fresh,
+                Err(error) if self.unlisted(&error) => {
+                    return self.input_preflight(update, Err(error));
+                }
                 Err(_) => {
                     return self.rejected_input(
                         update,
@@ -304,10 +331,9 @@ impl Router {
             if fresh.id == current.id
                 && fresh.process_key == current.process_key
                 && fresh.conversation_key == current.conversation_key
-                && fresh.state == AgentState::Approval
-                && self.holds_behind_approval(index, update)
+                && self.hold_behind_state(index, update, &fresh)?
             {
-                return self.hold_behind_approval(update, &fresh);
+                return Ok(());
             }
             if fresh.id != current.id
                 || fresh.process_key != current.process_key
@@ -321,7 +347,10 @@ impl Router {
                 return self.rejected_input(update, Refusal::AgentChanged, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
             let native = self.has(current.provider.as_str(), Capability::NativeImages);
-            if current.sandbox.is_some() || (!native && self.files_unreachable(&current)) {
+            // A message that is saved names a file that lasts as long as it waits.
+            let saves = current.saves_messages && current.sandbox.is_none();
+            let away = !native && !saves && self.files_unreachable(&current);
+            if current.sandbox.is_some() || away {
                 // A sandbox agent's photos, or another machine's agent's, go as
                 // bytes; its worker writes them where it reads them when its
                 // provider takes no native images. Nothing is written here for
@@ -351,8 +380,9 @@ impl Router {
                 }
                 images.push(image);
             } else {
-                let path = self.media.put(&image);
+                let path = self.photo_file(&current, &image);
                 let path = self.input_preflight(update, path)?;
+                files.push(path.to_string_lossy().into_owned());
                 prompt = vendetta_protocol::with_photo_file(&prompt, &path);
             }
         }
@@ -433,13 +463,24 @@ impl Router {
         self.state.topics[index].pending = Some(Pending::Input {
             sequence: update.sequence,
         });
+        if !images.is_empty() || Self::request_of(update, &current).is_none() {
+            self.disown(update.sequence);
+        }
         self.save()?;
         self.active()?;
         delivery_event(DeliveryEvent::Dispatching, update, None);
+        let update = &with_request(update)?;
+        let saved = images.is_empty() && Self::request_of(update, &current).is_some();
+        self.name_row(update, &current, &prompt, saved);
         if !images.is_empty() {
             let receipt = self
                 .control
-                .send_image(&current.id, &images, &prompt)
+                .send_image(
+                    &current.id,
+                    &images,
+                    &prompt,
+                    update.request.as_deref().unwrap_or_default(),
+                )
                 .map_err(
                     |error| match sandboxes::SandboxRefused::from_error(&error) {
                         Some(refused) => refused.into(),
@@ -460,7 +501,14 @@ impl Router {
                 receipt,
             )
         } else {
-            self.dispatch_send_message(update, &key, &current, &prompt, voice_transcript, cut)
+            self.dispatch_send_message(
+                (update, saved),
+                &key,
+                &current,
+                (prompt, files),
+                voice_transcript,
+                cut,
+            )
         }
     }
 }

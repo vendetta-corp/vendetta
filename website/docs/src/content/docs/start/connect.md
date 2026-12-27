@@ -1,9 +1,9 @@
 ---
 title: Connect your phone or browser
-description: Publish the app port on your tailnet, then pair a browser and an iPhone, each with a one-time code.
+description: Publish the app port on your tailnet, pair an iPhone, and put up the web app for your browsers.
 ---
 
-This tutorial puts your agents on a second screen: a browser first, then an iPhone.
+This tutorial puts your agents on a second screen: an iPhone, a browser, or both.
 You publish one port privately and pair each device once.
 
 You need the [worker running](/start/first-agent/) and Tailscale on both the host
@@ -46,7 +46,10 @@ The `[plugins.tailscale]` plugin runs this for you and keeps it in place. See
 [Let the Tailscale plugin serve it](/running/publish/#let-the-tailscale-plugin-serve-it).
 :::
 
-### Pair a browser
+### Pair an iPhone
+
+Install the app from the TestFlight link on
+[vendetta.sh/install](https://vendetta.sh/install).
 
 On the host, ask for a pairing code. It prints a QR code (when `qrencode` is
 installed), the server, and a code:
@@ -58,27 +61,50 @@ Pairing code: ABCDE-FGHJK-LMNPQ-RSTUV
 Scan this in the Vendetta app within 10 minutes. The code works once.
 ```
 
-On the device, open `https://workstation.example.ts.net:8743/`. The page says **Pair
-with Vendetta**. Type the code into **Pairing code or link** and press **Pair**. The
-server is the address you opened, so there is nothing else to fill in.
-
-Your agents appear as chats, the ones that need you first. Open one and send it a
-message; the same prompt shows in the agent's terminal.
-
-### Pair an iPhone
-
-Install the app from the TestFlight link on
-[vendetta.sh/install](https://vendetta.sh/install).
-
-A code works once, so run `vendetta app pair` again. In the app, tap **Scan
-pairing code** and point the phone at the QR code in your terminal.
+In the app, tap **Scan pairing code** and point the phone at the QR code in your terminal.
 
 Without a QR code, use **Or enter it**: type the code into **Pairing code or link**,
 open **Server**, enter `workstation.example.ts.net:8743`, and tap **Pair**.
 
-A phone that isn't an iPhone uses the web client in its browser, paired as above.
 Push notifications on the iPhone take more setup: see
 [The iPhone app](/running/iphone-app/#push-notifications).
+
+Your agents appear as chats, the ones that need you first. Open one and send it a
+message; the same prompt shows in the agent's terminal.
+
+### Pair a browser on the host
+
+The :term[web client] is a program of its own. Install it and start it:
+
+```sh
+vendetta plugin install web
+vendetta web setup
+```
+
+Open `http://127.0.0.1:8742` in a browser on the host. The page says **Pair with
+Vendetta**. A code works once, so run `vendetta app pair` again, paste the
+`vendetta://pair` link it prints into **Pairing code or link**, and press **Pair**.
+
+### Pair a browser on another device
+
+Serve the web app on your tailnet too:
+
+```sh
+tailscale serve --bg --https=443 http://127.0.0.1:8742
+```
+
+Then tell Vendetta its address:
+
+```toml title="~/.config/vendetta/config.toml"
+[plugins.app]
+public_url = "wss://workstation.example.ts.net:8743/v1"
+web_address = "https://workstation.example.ts.net"
+```
+
+`vendetta app pair` now prints a link for browsers as well. Open it on the device, within
+10 minutes, and press **Pair**. A phone that isn't an iPhone uses the web app this way. With
+several hosts, one of them serves the web app for all: see
+[The web app](/using/apps/#web-app).
 
 ### Answer from the device
 

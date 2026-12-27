@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -21,6 +22,8 @@ use ureq::unversioned::transport::NextTimeout;
 const IO_SLICE: Duration = Duration::from_millis(100);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const ACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a drop waits for the listener to end: a few [`IO_SLICE`]s.
+const CLOSE_WAIT: Duration = Duration::from_millis(300);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_MESSAGE: usize = 2 * 1024 * 1024;
@@ -33,6 +36,8 @@ pub(super) struct Gateway {
     queue: Arc<Mutex<Queue>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Closed as the thread ends.
+    ended: mpsc::Receiver<()>,
 }
 
 impl Gateway {
@@ -106,9 +111,11 @@ impl Gateway {
             external,
         };
         let worker_queue = queue.clone();
+        let (running, ended) = mpsc::channel::<()>();
         let thread = thread::Builder::new()
             .name("vendetta-discord-gateway".into())
             .spawn(move || {
+                let _running = running;
                 if let Err(error) = run(&url, &identity, &worker_stop, &worker_queue, &options) {
                     // All errors in this module are local fixed descriptions. Never
                     // attach socket/HTTP errors, payloads, session IDs, or URLs.
@@ -122,6 +129,7 @@ impl Gateway {
             queue,
             stop,
             thread: Some(thread),
+            ended,
         })
     }
 
@@ -158,7 +166,11 @@ impl Drop for Gateway {
         self.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();
-            let _ = thread.join();
+            // An open connection is closed cleanly. One being made is left, as is the
+            // acknowledgement of a press nobody takes any more.
+            if self.ended.recv_timeout(CLOSE_WAIT) != Err(RecvTimeoutError::Timeout) {
+                let _ = thread.join();
+            }
         }
     }
 }

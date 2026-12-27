@@ -4,7 +4,7 @@
 //! one ended or lowered takes effect on the next call.
 //!
 //! A peer's calls run on a control of their own with the owner's rights, so
-//! nothing here may pass a call on that [`BY_ID`] does not list, nor
+//! nothing here may pass a call on that [`SHARED`] does not list, nor
 //! name anything the caller was not shown.
 
 use super::{
@@ -27,6 +27,7 @@ use std::{
     },
     thread::JoinHandle,
 };
+use vendetta_protocol::reach::SHARED;
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 
@@ -113,36 +114,12 @@ const MAX_FRAME: usize = 24 * 1024 * 1024;
 /// The most peer connections served at once.
 const MAX_CONNECTIONS: usize = 64;
 
-/// What a person may call on an agent or conversation of a project shared
-/// with them: everything but stopping, deleting, and the sandbox's own,
-/// which stay with the sharer.
-const BY_ID: [&str; 18] = [
-    "read_agent_messages",
-    "prepare_agent_messages",
-    "read_agent_history",
-    "read_agent_progress",
-    "read_agent_tool",
-    "read_agent_todos",
-    "read_agent_question",
-    "read_agent_page",
-    "agent_info",
-    "screen",
-    "wait_for_agent",
-    "send_message",
-    "send_image",
-    "answer_agent_question",
-    "interrupt_agent",
-    "agent_commands",
-    "read_agent_file_image",
-    "resume_agent",
-];
-
-/// Of [`BY_ID`], those that may name a conversation instead of a handle.
+/// Of [`SHARED`], those that may name a conversation instead of a handle.
 pub(super) const BY_CONVERSATION: [&str; 3] = ["agent_info", "agent_commands", "read_agent_tool"];
 
 /// Whether a person may call `method` on a shared agent.
 pub fn allowed(method: &str) -> bool {
-    BY_ID.contains(&method)
+    SHARED.contains(&method)
 }
 
 /// The slash commands a person may send across a share: ones that change nothing of
@@ -510,6 +487,7 @@ pub(crate) fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Opti
     // That a project file declares it shows; where the sharer keeps it does not.
     if let Some(declared) = map.get_mut("declared").and_then(Value::as_object_mut) {
         declared.insert("folder".into(), json!(""));
+        declared.remove("worker");
     }
     map.insert("share".into(), share_json(share));
     Some(entry)
@@ -1342,9 +1320,27 @@ mod tests {
         }
     }
 
+    /// An app reads a chat by its history entry, running or not: a shared one's too, or it shows
+    /// nothing the sharer writes there.
+    #[test]
+    fn a_shared_chat_is_read_by_its_history_entry() {
+        use crate::people::remote::takes_history;
+        for method in SHARED.iter().filter(|method| method.starts_with("read_")) {
+            // What only a running agent has now.
+            let live = [
+                "read_agent_progress",
+                "read_agent_tool",
+                "read_agent_todos",
+                "read_agent_question",
+            ];
+            assert_eq!(takes_history(method), !live.contains(method), "{method}");
+        }
+        assert!(!takes_history("send_message") && !takes_history("interrupt_agent"));
+    }
+
     #[test]
     fn what_a_share_allows() {
-        for method in BY_ID {
+        for method in SHARED.iter().copied() {
             assert!(allowed(method), "{method}");
         }
         for method in [
@@ -1394,7 +1390,7 @@ mod tests {
         let entry = json!({"id": "x", "conversation_key": a, "process_key": "",
             "managers": [host], "cwd": "/secret", "shares": [{"person": "bob"}],
             "sandbox": {"name": "groceries", "host_pane": "%4"},
-            "declared": {"folder": "/secret/clone", "id": "lead", "paused": true}});
+            "declared": {"folder": "/secret/clone", "worker": "lab", "id": "lead", "paused": true}});
         let seen = shared_entry(&shares, "ana", &entry).unwrap();
         assert_eq!(seen["share"], json!({"id": "s1"}));
         assert_eq!(

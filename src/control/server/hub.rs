@@ -618,6 +618,58 @@ pub(super) fn cancel_alert(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
     answer(vendetta_protocol::rpc::alerts::AlertCancelled { id: alert.id })
 }
 
+/// This worker's prompts and its sandboxes', as `args` ask.
+pub(super) fn prompts(hub: &Mutex<Hub>, args: &rpc_plugins::ListPrompts) -> rpc_plugins::Prompts {
+    use vendetta_agents::agents::message_log::inbox;
+    use vendetta_people::people::sandboxes::route::{prompts_by_id, sandbox_prompts};
+    let own = hub.lock().unwrap().prompts.clone();
+    let conversation = args.conversation_key.as_deref();
+    let mut prompts = match conversation.filter(|_| args.prompts.is_none()) {
+        Some(key) => own.lock().unwrap().list_for(key),
+        None => own.lock().unwrap().list(),
+    };
+    let mut unanswered = Vec::new();
+    if let Some(ids) = &args.prompts {
+        prompts.retain(|prompt| ids.contains(&prompt.prompt));
+        let (theirs, silent) = prompts_by_id(ids);
+        prompts.extend(theirs);
+        unanswered = silent;
+        // One forgotten here is as the log has it.
+        for id in ids {
+            if prompts.iter().any(|prompt| prompt.prompt == *id) || unanswered.contains(id) {
+                continue;
+            }
+            match inbox::peek(id) {
+                Ok(message) => {
+                    prompts.extend(
+                        message
+                            .as_ref()
+                            .and_then(vendetta_agents::agents::prompts::of_row),
+                    );
+                }
+                // It may be there: said once the log opens.
+                Err(inbox::Error::InUse | inbox::Error::DiskFull) if inbox::hidden() => {
+                    unanswered.push(id.clone());
+                }
+                Err(_) => {}
+            }
+        }
+    } else {
+        prompts.extend(sandbox_prompts());
+        // Those of its log are missing.
+        unanswered.extend(args.conversation_key.clone().filter(|_| inbox::hidden()));
+    }
+    // Named by id, one is told of whatever became of its conversation.
+    if args.prompts.is_none() {
+        prompts.retain(|prompt| conversation.is_none_or(|key| prompt.conversation_key == key));
+    }
+    rpc_plugins::Prompts {
+        prompts,
+        disk_full: !unanswered.is_empty() && inbox::is_full(),
+        unanswered,
+    }
+}
+
 pub(super) fn dictation_state(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
     let _: rpc_plugins::ReadDictation = arguments(params)?;
     answer(match &hub.lock().unwrap().dictation {

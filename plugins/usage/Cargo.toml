@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-usage"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "The Vendetta apps' Usage page: one card per login with provider quota windows and reset times"
 license = "AGPL-3.0-only"

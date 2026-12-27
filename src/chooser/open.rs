@@ -12,11 +12,7 @@ pub(crate) fn command(terminals: &Terminals, client: Option<&str>, link: &str) -
     )?;
     let worker = vendetta_protocol_rt::worker("open")?;
     let own = vendetta_base::enrollment::worker_id();
-    let names = |entry: &&Value| {
-        entry["conversation_key"]
-            .as_str()
-            .is_some_and(|key| reference::names_here(key, own.as_deref(), &wanted.hash))
-    };
+    let names = |entry: &&Value| reference::names_entry(entry, own.as_deref(), &wanted.hash);
     let listing = worker.call("list_agents", json!({}))?;
     let named = listing["agents"]
         .as_array()

@@ -236,7 +236,12 @@ fn push_file_notices(
     for file in list(overview, "project_files") {
         let name = text(&file["project"]);
         let error = file["error"].as_str().is_some_and(|e| !e.is_empty());
-        let key = node_key("notice:file", text(&file["folder"]));
+        let (folder, worker) = (text(&file["folder"]), text(&file["worker"]));
+        let named = match worker {
+            "" => folder.to_owned(),
+            worker => format!("{worker}:{folder}"),
+        };
+        let key = node_key("notice:file", &named);
         if nodes.contains_key(&key) {
             continue;
         }

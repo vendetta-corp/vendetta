@@ -1,0 +1,59 @@
+# The iPhone app of COMMIT, unsigned, only when asked, as by scripts/deploy/iphone.py: an artifact of the run,
+# `ios-COMMIT`, which that signs on the owner's machine and uploads. GitHub is short of the Macs it needs.
+# All of it is built with one Xcode, whose SDK decides how the app looks and behaves on the phone: a Mac without that one
+# fails, and nothing is taken from the caches of jobs that use another.
+name: ios-app
+run-name: ios-app ${{ inputs.commit || github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'The full commit of main to build; empty builds its newest'
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: ios-app-${{ inputs.commit || github.sha }}
+jobs:
+  app:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      XCODE: '27.3'
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - name: Only Xcode ${{ env.XCODE }}
+        run: |
+          found="$(xcodebuild -version)" || found=none
+          [[ "$found" == "Xcode $XCODE"$'\n'* ]] || { echo "::error::This Mac has no Xcode $XCODE: $found"; ls -d /Applications/Xcode*; exit 1; }
+          echo "$found"
+      # GitHub finds the commits of forks and open pull requests too.
+      - name: Only a commit of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit"; exit 1; }
+          state="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$COMMIT" --jq .status)"
+          [[ "$state" == identical || "$state" == behind ]] || { echo "$COMMIT is not on main"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit || github.sha }}
+      - name: Build
+        env:
+          KIT_TRIPLES: aarch64-apple-ios
+        run: |
+          rustup target add aarch64-apple-ios
+          ios/scripts/build-ipa.sh "$PWD/out/Vendetta.ipa"
+          cd out
+          shasum -a 256 Vendetta.ipa | tee SHA256SUMS
+          echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-${{ env.COMMIT }}
+          path: out
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5

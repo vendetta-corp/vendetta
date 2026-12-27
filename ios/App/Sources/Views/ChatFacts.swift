@@ -2,8 +2,8 @@ import SwiftUI
 import VendettaKit
 
 /// What a chat's agent records about its model, effort and context window, read
-/// when the chat opens and again as each turn ends: the composer's chips and
-/// context ring read it, never the chat's rows.
+/// as its `Moment` changes and, while no model is known, as its `Progress` does:
+/// the composer's chips and context ring read it, never the chat's rows.
 @MainActor
 @Observable
 final class ChatFacts {
@@ -11,6 +11,54 @@ final class ChatFacts {
     private var reading: Task<Void, Never>?
     private var readingTopic: String?
     private var shownTopic: String?
+    /// Asked again while the read was out, whose answer may be older than what asked.
+    private var again = false
+    /// The chat moved on while the read was out: once more only if no model came.
+    private var movedOn = false
+    /// The harness records none of this: progress asks no more.
+    private var unsupported = false
+
+    /// When to read: as the chat opens, its agent's start finishes, the agent is bound to the chat,
+    /// its turns begin and end, the server says its model or effort changed, and back online: a read
+    /// the connection took with it is never sent again.
+    struct Moment: Equatable {
+        var topic: String?
+        var conversation: String?
+        var starting: Bool
+        var running: Bool
+        var choiceMs: Int64?
+        var online: Bool
+
+        init(topic: String?, info: Topic?, running: Bool, online: Bool = true) {
+            self.topic = topic
+            conversation = info?.conversation
+            starting = info?.starting == true
+            self.running = running
+            choiceMs = info?.choiceMs
+            self.online = online
+        }
+    }
+
+    /// What a new agent does before it records its model, which it may only once it answers.
+    struct Progress: Equatable {
+        var message: String?
+        var tool: ToolCall?
+
+        /// Off the feed, which keeps the tools apart from its topic.
+        @MainActor init(_ feed: ChatFeed?) {
+            message = feed?.messages.last?.id
+            tool = feed?.tools.last
+        }
+    }
+
+    func progressed(_ model: AppModel, topic: String?) {
+        guard modelName == nil, !unsupported else { return }
+        if reading != nil, readingTopic == topic {
+            movedOn = true
+        } else {
+            read(model, topic: topic)
+        }
+    }
 
     /// The model's short name, `Opus 5.5`.
     var modelName: String? { info?.model?.name ?? info?.model?.id }
@@ -22,18 +70,28 @@ final class ChatFacts {
     /// read keeps what was known; another chat's figures never stand for this one.
     func read(_ model: AppModel, topic: String?) {
         guard let topic else { return }
-        if reading != nil, readingTopic == topic { return }
+        if reading != nil, readingTopic == topic {
+            again = true
+            return
+        }
+        again = false
+        movedOn = false
         reading?.cancel()
+        if readingTopic != topic { unsupported = false }
         if shownTopic != topic { info = nil }
         readingTopic = topic
         reading = Task {
             let result = await model.agentInfo(topic: topic)
             guard !Task.isCancelled, readingTopic == topic else { return }
-            if case .success(let value) = result, value.supported != false {
-                info = value
-                shownTopic = topic
+            if case .success(let value) = result {
+                unsupported = value.supported == false
+                if !unsupported {
+                    info = value
+                    shownTopic = topic
+                }
             }
             reading = nil
+            if again || movedOn && modelName == nil && !unsupported { read(model, topic: topic) }
         }
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-protocol-rt"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Runtime, process, and socket utilities for Vendetta's control protocol"
 license = "AGPL-3.0-only"

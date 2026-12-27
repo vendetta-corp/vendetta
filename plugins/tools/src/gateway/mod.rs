@@ -39,6 +39,8 @@ use std::{
 };
 use upstream::{Server, Upstream};
 use vault::Vault;
+use vendetta_library::entries::McpEntry;
+use vendetta_protocol::rpc::library::McpState;
 
 /// The one server a target's Claude sees.
 pub const SERVER: &str = "vendetta";
@@ -55,9 +57,32 @@ fn retry() -> Duration {
     crate::timer("GATEWAY_RETRY", RETRY)
 }
 
-/// Servers that would not start, each with the definition's hash then and
-/// why: a changed definition, or a start, clears it.
-pub type Failed = Arc<Mutex<BTreeMap<String, (String, Outcome)>>>;
+/// What is wrong with each server, with the definition's hash then: a
+/// changed definition clears it.
+#[derive(Default)]
+struct Failures {
+    /// It did not start or list its tools: a start or a listing clears it.
+    starts: BTreeMap<String, (String, Outcome)>,
+    /// It started and then turned a call down, while its listings pass: only
+    /// a call it answers clears it, for some list their tools to anyone. One
+    /// that turns a listing down too does not, so its next listing counts.
+    calls: BTreeMap<String, (String, Outcome)>,
+    /// Raised by [`Gateway::forget`]: what began before it says nothing now.
+    epochs: BTreeMap<String, u64>,
+}
+
+impl Failures {
+    fn epoch(&self, name: &str) -> u64 {
+        self.epochs.get(name).copied().unwrap_or_default()
+    }
+}
+
+/// Takes the failure of `name` at `hash` out of `kept`.
+fn clear(kept: &mut BTreeMap<String, (String, Outcome)>, name: &str, hash: &str) {
+    if kept.get(name).is_some_and(|(at, _)| at == hash) {
+        kept.remove(name);
+    }
+}
 
 /// One upstream's tools as last listed.
 #[derive(Default)]
@@ -250,7 +275,7 @@ pub struct Gateway {
     pub vault: Arc<dyn Vault>,
     pub tokens: Arc<Tokens>,
     servers: RwLock<BTreeMap<String, Server>>,
-    pub failed: Failed,
+    failures: Arc<Mutex<Failures>>,
     cache: PathBuf,
     names_dir: PathBuf,
     catalogs: Mutex<BTreeMap<String, Catalog>>,
@@ -273,7 +298,7 @@ impl Gateway {
             vault,
             tokens,
             servers: RwLock::default(),
-            failed: Arc::default(),
+            failures: Arc::default(),
             cache: root.join("catalog"),
             names_dir: root.join("names"),
             catalogs: Mutex::default(),
@@ -288,15 +313,19 @@ impl Gateway {
     }
 
     /// The library's servers, as now.
-    pub fn set_servers(&self, entries: &[vendetta_library::entries::McpEntry]) {
+    pub fn set_servers(&self, entries: &[McpEntry]) {
         let servers: BTreeMap<String, Server> = entries
             .iter()
             .map(|entry| (entry.name.clone(), Server::of(entry)))
             .collect();
-        self.failed
-            .lock()
-            .unwrap()
-            .retain(|name, (hash, _)| servers.get(name).is_some_and(|server| &server.hash == hash));
+        let current = |name: &String, (hash, _): &mut (String, Outcome)| {
+            servers.get(name).is_some_and(|server| &server.hash == hash)
+        };
+        {
+            let mut failures = self.failures.lock().unwrap();
+            failures.starts.retain(current);
+            failures.calls.retain(current);
+        }
         *self.servers.write().unwrap() = servers;
     }
 
@@ -342,18 +371,106 @@ impl Gateway {
         }
     }
 
-    /// The `started` a session to `server` reports through, for `mcp list`.
+    /// The `started` a listing's session to `server` reports through, for
+    /// `mcp list`.
     pub fn started_for(&self, server: &Server) -> upstream::Started {
-        let failed = self.failed.clone();
+        self.report_for(server, false)
+    }
+
+    /// The same for a session that calls: what fails once it started is a call.
+    pub fn called_for(&self, server: &Server) -> upstream::Started {
+        self.report_for(server, true)
+    }
+
+    fn report_for(&self, server: &Server, calls: bool) -> upstream::Started {
+        let failures = self.failures.clone();
         let (name, hash) = (server.name.clone(), server.hash.clone());
+        let epoch = failures.lock().unwrap().epoch(&name);
+        let began = AtomicBool::new(false);
         Arc::new(move |outcome| {
-            let mut failed = failed.lock().unwrap();
+            let mut failures = failures.lock().unwrap();
+            if failures.epoch(&name) != epoch {
+                return;
+            }
             if outcome == Outcome::Started {
-                failed.remove(&name);
+                began.store(true, Ordering::Release);
+                clear(&mut failures.starts, &name, &hash);
+                return;
+            }
+            let refusal = |outcome| matches!(outcome, Outcome::SignIn | Outcome::Refused);
+            let lists_to_anyone = !failures
+                .starts
+                .get(&name)
+                .is_some_and(|(at, outcome)| *at == hash && refusal(*outcome));
+            if refusal(outcome) && calls && began.load(Ordering::Acquire) && lists_to_anyone {
+                failures.calls.insert(name.clone(), (hash.clone(), outcome));
             } else {
-                failed.insert(name.clone(), (hash.clone(), outcome));
+                if refusal(outcome) {
+                    failures.calls.remove(&name);
+                }
+                failures
+                    .starts
+                    .insert(name.clone(), (hash.clone(), outcome));
             }
         })
+    }
+
+    /// `name`, defined as `hash`, answered a call.
+    pub fn answered(&self, name: &str, hash: &str) {
+        clear(&mut self.failures.lock().unwrap().calls, name, hash);
+    }
+
+    /// What is wrong with `name`, and the definition's hash then.
+    fn failure(&self, name: &str) -> Option<(String, Outcome)> {
+        let failures = self.failures.lock().unwrap();
+        let failure = failures.starts.get(name);
+        failure.or_else(|| failures.calls.get(name)).cloned()
+    }
+
+    /// What is wrong with `name`, `None` while nothing is known to be.
+    pub fn trouble(&self, name: &str) -> Option<Outcome> {
+        self.failure(name).map(|(_, outcome)| outcome)
+    }
+
+    /// How `entry` was when a session last reached for it, as it is defined now.
+    pub fn state(&self, entry: &McpEntry) -> McpState {
+        let hash = Server::of(entry).hash;
+        if let Some((_, outcome)) = self.failure(&entry.name).filter(|(at, _)| *at == hash) {
+            return match outcome {
+                Outcome::Started => McpState::Ok,
+                Outcome::SignIn => McpState::NeedsSignIn,
+                Outcome::Refused => McpState::Refused,
+                Outcome::Confirm => McpState::NeedsConfirm,
+                Outcome::Failed => McpState::Failed,
+            };
+        }
+        let catalogs = self.catalogs.lock().unwrap();
+        match catalogs.get(&entry.name) {
+            // It started, and then its tools could not be listed.
+            Some(catalog) if catalog.retry_at.as_ref().is_some_and(|(_, at)| *at == hash) => {
+                McpState::Failed
+            }
+            // A listing kept from an earlier run says nothing of now.
+            Some(catalog) if catalog.hash == hash && catalog.listed_at.is_some() => McpState::Ok,
+            _ => McpState::Unknown,
+        }
+    }
+
+    /// The owner signed in to `name`, or removed it: what was known of it no
+    /// longer stands, nor what a session begun before finds, and
+    /// [`Self::upkeep`] reaches for it with no wait.
+    pub fn forget(&self, name: &str) {
+        {
+            let mut failures = self.failures.lock().unwrap();
+            failures.starts.remove(name);
+            failures.calls.remove(name);
+            *failures.epochs.entry(name.to_owned()).or_default() += 1;
+        }
+        if let Some(catalog) = self.catalogs.lock().unwrap().get_mut(name) {
+            catalog.error = None;
+            catalog.retry_at = None;
+            catalog.listed_at = None;
+        }
     }
 
     /// The server as it is now.
@@ -503,6 +620,8 @@ impl Gateway {
         dirty: Arc<AtomicBool>,
         keep: bool,
     ) {
+        let epoch = self.failures.lock().unwrap().epoch(&server.name);
+        let started = self.started_for(&server);
         let connected = match live {
             Some(live) => Ok(live),
             None => {
@@ -514,21 +633,31 @@ impl Gateway {
                         }
                     })
                 };
-                Upstream::connect(
-                    &server,
-                    &self.vault,
-                    &self.tokens,
-                    self.started_for(&server),
-                    notify,
-                )
+                Upstream::connect(&server, &self.vault, &self.tokens, started.clone(), notify)
             }
         };
-        let listed = connected.and_then(|live| live.tools().map(|tools| (live, tools)));
+        // Closed by hand: its reader's thread holds it, so a drop ends nothing.
+        let listed = connected.and_then(|live| match live.tools() {
+            Ok(tools) => Ok((live, tools)),
+            Err(error) => {
+                live.close();
+                Err(error)
+            }
+        });
         let mut catalogs = self.catalogs.lock().unwrap();
         let catalog = catalogs.entry(server.name.clone()).or_default();
         catalog.busy = false;
+        // Forgotten meanwhile: listed again, with what the owner gives it now.
+        if self.failures.lock().unwrap().epoch(&server.name) != epoch {
+            if let Ok((live, _)) = listed {
+                live.close();
+            }
+            return;
+        }
         match listed {
             Ok((live, tools)) => {
+                // An answer now outdates a start that failed before it.
+                started(Outcome::Started);
                 let changed = catalog.tools != tools || catalog.hash != server.hash;
                 catalog.tools = tools;
                 catalog.hash = server.hash.clone();

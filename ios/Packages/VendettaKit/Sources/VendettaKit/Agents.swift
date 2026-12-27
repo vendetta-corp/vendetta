@@ -144,10 +144,19 @@ public struct AgentDeletion: Equatable, Sendable, Identifiable {
         DeletedChat(title: title, continues: continues)
     }
 
-    /// The toast once done: those `deleted` of `total`, the first refusal
-    /// when any was refused, and whose work goes on.
-    public static func outcome(deleted: [DeletedChat], of total: Int, error: String?) -> AgentToast {
-        launchDeletionOutcome(deleted: deleted, total: UInt32(total), error: error)
+    /// This one, which goes once `computer` is back; `kept` as far as is known here.
+    public func waits(for computer: String?, kept: Bool) -> WaitingChat {
+        WaitingChat(title: title, computer: computer, kept: kept)
+    }
+
+    /// This one not deleted, and why; `uncertain` when it may have been.
+    public func stayed(_ why: String, uncertain: Bool = false) -> StayedChat {
+        StayedChat(title: title, why: why, uncertain: uncertain)
+    }
+
+    /// The toast once done: how many went, which stayed and why, and whose work goes on.
+    public static func outcome(deleted: [DeletedChat], waiting: [WaitingChat] = [], stayed: [StayedChat] = []) -> AgentToast {
+        launchDeletionOutcome(deleted: deleted, waiting: waiting, stayed: stayed)
     }
 }
 
@@ -185,6 +194,8 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     public var defaultPlace: String
     /// Every place an agent of it could start on, the default first.
     public var places: [WireProjectPlace] { didSet { look() } }
+    /// The kinds of run its places make, by which those are worded and drawn.
+    public var runs: [WireRunKind] { didSet { look() } }
     /// Its checkouts and worktrees, by which its chats are grouped.
     public var checkouts: [WireProjectCheckout]
     /// The built-in Chats project.
@@ -202,7 +213,7 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     public init(
         name: String, cwd: String, group: String? = nil, sharedBy: String? = nil, record: String? = nil,
         color: UInt32? = nil, defaultPlace: String = ProjectPlace.host, places: [WireProjectPlace] = [],
-        checkouts: [WireProjectCheckout] = [], builtIn: Bool = false
+        runs: [WireRunKind] = [], checkouts: [WireProjectCheckout] = [], builtIn: Bool = false
     ) {
         self.name = name
         self.cwd = cwd
@@ -212,6 +223,7 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         self.color = color
         self.defaultPlace = defaultPlace
         self.places = places
+        self.runs = runs
         self.checkouts = checkouts
         self.builtIn = builtIn
         look()
@@ -231,8 +243,8 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     /// and `unshared`: its sharer shares it no more.
     func launch(sandbox: Bool = false, gone: Bool = false, unshared: Bool = false) -> LaunchProjectJSON {
         LaunchProjectJSON(
-            name: name, cwd: cwd, record: record, group: group, by: sharedBy, default_place: defaultPlace, places: places, chats: isChats,
-            sandbox: sandbox, gone: gone, unshared: unshared)
+            name: name, cwd: cwd, record: record, group: group, by: sharedBy, default_place: defaultPlace, places: places,
+            runs: runs.map { .init(kind: $0.kind, name: $0.name) }, chats: isChats, sandbox: sandbox, gone: gone, unshared: unshared)
     }
 
     private var kitJSON: String {
@@ -244,10 +256,10 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         placeViews.first { $0.place == place.place }
             ?? PlaceView(
                 place: place.place, title: place.place, name: place.place, host: nil, sandboxName: nil,
-                detail: "", note: "", status: "", starts: false, sandbox: place.kind == .sandbox, newSandbox: false, glyph: "desktop")
+                detail: "", note: "", status: "", starts: false, sandbox: place.kind == .sandbox, newSandbox: false, run: nil, canBeDefault: false, glyph: "desktop")
     }
 
-    public init(choice: WireProjectChoice) {
+    public init(choice: WireProjectChoice, runs: [WireRunKind] = []) {
         let home = choice.places.first { $0.place == choice.default_place }?.checkout
             ?? choice.checkouts.first { $0.place == choice.default_place && !$0.gone }?.path
             ?? choice.checkouts.first { !$0.gone }?.path ?? ""
@@ -256,7 +268,7 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
             name: choice.name, cwd: choice.chats ? "" : home, record: choice.id, color: choice.color, defaultPlace: choice.default_place,
             // Chats offers only the places that take a chat.
             places: choice.chats ? choice.places.filter { $0.refused == nil } : choice.places,
-            checkouts: choice.checkouts, builtIn: choice.chats)
+            runs: runs, checkouts: choice.checkouts, builtIn: choice.chats)
     }
 
     /// Chats, Vendetta's own project: a new agent there gets a folder of its
@@ -268,7 +280,8 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
 
     /// The projects as `agents projects` lists them: every record, Chats among them.
     public static func list(_ value: JSON) -> [ProjectSession] {
-        ((try? value.decode(WireProjectChoices.self))?.projects ?? []).map(ProjectSession.init(choice:))
+        guard let choices = try? value.decode(WireProjectChoices.self) else { return [] }
+        return choices.projects.map { ProjectSession(choice: $0, runs: choices.runs ?? []) }
     }
 
     /// The place a launch on `chosen` runs on: that one when listed, else the
@@ -307,10 +320,13 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
 
 /// `launch::LaunchProject`.
 struct LaunchProjectJSON: Encodable {
+    /// `launch::RunWords`.
+    struct Run: Encodable { var kind, name: String }
     var name, cwd: String
     var record, group, by: String?
     var default_place: String
     var places: [WireProjectPlace]
+    var runs: [Run]
     var chats, sandbox, gone, unshared: Bool
 }
 

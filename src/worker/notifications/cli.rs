@@ -230,8 +230,11 @@ fn start(paths: &Paths, config: Option<PathBuf>, socket: Option<PathBuf>) -> Res
         return Ok(());
     }
     let id = vendetta_protocol_rt::process::uuid()?;
-    let log = paths.open("worker.log", true)?;
-    log.set_len(0)?;
+    paths.open("worker.log", true)?.set_len(0)?;
+    // Appended to, so it can be trimmed under the worker.
+    let log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(paths.dir.join("worker.log"))?;
     let mut process = Process::new(std::env::current_exe()?);
     if let Some(socket) = socket {
         process.arg("--socket").arg(socket);
@@ -323,9 +326,13 @@ fn status(paths: &Paths) -> Result<()> {
         }
         if state.plugins.values().any(|health| health == "unavailable") {
             println!(
-                "A plugin that stays unavailable logs why: see {}, or under a service \
-                 manager its journal",
-                paths.dir.join("worker.log").display()
+                "A plugin that stays unavailable logs why: see {}{}",
+                paths.dir.join("worker.log").display(),
+                if cfg!(target_os = "macos") {
+                    ""
+                } else {
+                    ", or under a service manager its journal"
+                }
             );
         }
     } else {

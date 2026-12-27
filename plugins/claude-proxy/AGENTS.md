@@ -1,7 +1,7 @@
 # Claude proxy
 
-Rules for `plugins/claude-proxy` (the admin's Claude, Codex, and Antigravity logins) and
-`claude_proxy`. Skills and MCP tools are the tools plugin's (`plugins/tools/AGENTS.md`).
+`plugins/claude-proxy` (the admin's Claude, Codex, and Antigravity logins) and
+`claude_proxy`.
 
 ## Where things live
 
@@ -15,13 +15,13 @@ Rules for `plugins/claude-proxy` (the admin's Claude, Codex, and Antigravity log
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 ### Claude login
 
 - The login never leaves `vendetta-claude-proxy`: it reads only the access token and expiry
-  from Claude's credentials file, keeps them in memory, never writes the file, never logs a
-  header value or body, and sends the token only to the API.
+  from Claude's credentials file or Mac keychain item, keeps them in memory, never writes
+  either, never logs a header value or body, and sends the token only to the API.
 - Each target has its own socket in a private folder, served into that sandbox alone
   (`/run/vendetta-link/claude`), accepting only this account (`SO_PEERCRED`), connections
   limited per target and per person. It forwards only the allow list: `/v1/messages`,
@@ -50,11 +50,9 @@ The owner's rules: change them only when asked; add new ones here.
   names it (a project's, else its person's, else Everyone's; the admin's projects and `host`
   only their own), else `[claude] login` (`auto`: the coordinator's while joined to one that
   runs the proxy).
-- A joined worker's own plugin runs only for targets taking its login. The host's agents on
-  this worker's login use its `claude` login directly. A coordinator-sourced target the
-  coordinator cannot serve now gets an API error naming why (503, which Claude retries).
-- On a coordinator only its proxy refreshes; workers carry their targets' sockets over the
-  link as bytes only.
+- A joined worker's own plugin serves targets on its login, and is the reserve for the
+  coordinator's: renewed though idle, one request a connection. The host's agents on this
+  worker's login use its `claude` login directly.
 
 ### Codex and Antigravity
 
@@ -75,12 +73,11 @@ The owner's rules: change them only when asked; add new ones here.
 - A target gets Codex and agy only where its `codex` and `agy` flags say: the host's agents
   always, a sandbox only by its own sharing entry, never by being shared Claude. The plugin
   binds those sockets and reads those logins only while some target gets them, and refreshes
-  one only while its socket is in use, so tests and coordinators that need neither never read
-  the admin's Codex or Google login.
+  one only while its socket is in use.
 
 ### Independence
 
-- The Claude proxy carries no git, skills, or MCP tools: it runs, and targets get
+- It carries no git, skills, or MCP tools (`plugins/tools/AGENTS.md`): it runs, and targets get
   `claude.sock`, without the git proxy or tools plugin, and they without it.
 
 ## Validation

@@ -1,5 +1,5 @@
 //! The native apps' endpoint for Vendetta agents: the iOS app and the web
-//! client, paired devices over a loopback WebSocket, push, and media, routed by
+//! app, paired devices over a loopback WebSocket, push, and media, routed by
 //! `vendetta-chat-router`. The plugin reaches the core only through its
 //! control socket.
 
@@ -9,10 +9,11 @@ mod app_devices;
 mod app_media;
 mod app_server;
 mod app_upload;
-mod app_web;
+mod door;
 mod live_activity;
 mod media_store;
 mod narration;
+mod origin;
 mod page_marks;
 #[cfg(test)]
 mod router_tests;
@@ -47,10 +48,12 @@ pub struct Settings {
     /// Web Push to browsers that subscribe from their Settings.
     #[serde(default)]
     pub web_push: web_push::WebPushSettings,
-    /// The built web client's folder, served on the same port. Without it, the
-    /// default install location is served when it holds a built client.
-    #[schemars(extend("default" = "~/.local/share/vendetta/web"))]
-    pub web: Option<std::path::PathBuf>,
+    /// The `https://` address of the web app (`vendetta-web`). Its page may use this
+    /// endpoint, as may one open at `http://127.0.0.1:8742`; other addresses' pages are
+    /// refused. Links to chats, pages, and changes, and those that pair a browser, open there.
+    #[serde(default)]
+    #[schemars(with = "String", extend("x-shared" = true))]
+    pub web_address: Option<String>,
     /// How replies are read aloud in the app's voice.
     #[serde(default)]
     pub(crate) narration: NarrationSettings,
@@ -79,6 +82,10 @@ pub struct Settings {
     /// or `1d12h`; `off` settles only what the owner settles or what finishes.
     #[serde(default = "settle_after")]
     pub settle_after: String,
+    /// The apps draw a chat the message log keeps from that log. Off, they draw every chat from the
+    /// messages they are sent, as they do one no log is kept of.
+    #[serde(default = "on")]
+    pub chats_from_log: bool,
     /// Secret requests' approval cards show here; the apps' policy can turn
     /// them off too.
     #[serde(default = "on")]
@@ -140,7 +147,7 @@ pub struct AppSettings {
     pub public_url: String,
     pub apns: Option<apns::ApnsSettings>,
     pub web_push: web_push::WebPushSettings,
-    pub web: Option<std::path::PathBuf>,
+    pub web_address: Option<String>,
 }
 
 fn app_listen() -> std::net::SocketAddr {
@@ -154,8 +161,13 @@ impl Settings {
             public_url: self.public_url.clone(),
             apns: self.apns.clone(),
             web_push: self.web_push.clone(),
-            web: self.web.clone(),
+            web_address: self.web_address.clone(),
         }
+    }
+
+    /// Where links to this endpoint open.
+    pub fn web_client(&self) -> Option<vendetta_protocol::WebClient> {
+        self.app().web_client()
     }
 
     /// The endpoint devices pair with, which the worker may move.
@@ -163,7 +175,15 @@ impl Settings {
         vendetta_protocol::services::Endpoint {
             listen: self.listen.to_string(),
             public_url: self.public_url.clone(),
+            web_address: self.web_address.clone(),
         }
+    }
+}
+
+impl AppSettings {
+    /// Where links to the endpoint open.
+    pub fn web_client(&self) -> Option<vendetta_protocol::WebClient> {
+        vendetta_protocol::WebClient::new(&self.public_url, self.web_address.as_deref())
     }
 }
 
@@ -203,6 +223,9 @@ pub fn validate(settings: &Settings, master: &vendetta_protocol::Master) -> Resu
             && !settings.public_url.contains(char::is_whitespace),
         "plugins.app.public_url must be a wss:// URL"
     );
+    if let Some(web_address) = &settings.web_address {
+        origin::validate(web_address)?;
+    }
     if let Some(apns) = &settings.apns {
         apns::validate(apns)?;
     }
@@ -219,7 +242,7 @@ pub fn apps(settings: &Settings) -> vendetta_chat_router::service::Apps {
     vendetta_chat_router::service::Apps {
         endpoint: settings.endpoint(),
         pair,
-        starts: app_server::starts_call,
+        chats: app_server::chats_call,
     }
 }
 
@@ -247,7 +270,8 @@ pub fn start(
     validate(&settings, &master)?;
     let master = app_server::coordinator::fleet_master(master, app_server::coordinator::own_app());
     // Devices, links, and pages use the address the worker moved it to.
-    if let Some(url) = vendetta_chat_router::service::address_in_use(&serving.control, PLUGIN) {
+    if let Some((url, _)) = vendetta_chat_router::service::address_in_use(&serving.control, PLUGIN)
+    {
         settings.public_url = url;
     }
     let _ = PUBLIC_URL.set(settings.public_url.clone());
@@ -263,9 +287,11 @@ pub fn start(
         has_master: master.on(),
         idle: app_server::IDLE,
         watch_worker: true,
+        coordinator: app_server::coordinator::own_app(),
+        chats_from_log: settings.chats_from_log,
     });
-    // References that open nowhere else link to the web client there.
-    let public_url = Some(settings.public_url.clone());
+    // References that open nowhere else link to the web app.
+    let web = settings.web_client();
     Runtime::start(
         serving,
         vendetta_chat_router::run::Platform {
@@ -279,7 +305,7 @@ pub fn start(
         master,
         settings.idle_timeout,
         settings.voice.notes(),
-        public_url,
+        web,
     )
 }
 
@@ -302,6 +328,7 @@ mod tests {
         let endpoint = vendetta_protocol::services::Endpoint {
             listen: "127.0.0.1:8790".into(),
             public_url: "wss://host.example/v1".into(),
+            web_address: None,
         };
         let before = vendetta_protocol::now_ms_i64() as u64;
         let answer = pair(&directory, &endpoint).unwrap();

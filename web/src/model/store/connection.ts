@@ -8,14 +8,22 @@ import { parseProjectFiles } from "../../kit/projectFiles";
 import * as kit from "../../kit/rust";
 import { historyMoved } from "../../kit/support";
 import type * as Wire from "../../kit/wire";
+import { answers } from "../hosts";
 import { keptMedia } from "../kept";
 import * as webPush from "../push";
+import { pushesFromHere, pushesOn } from "../servers";
 import { type Credentials, type LinkState, type NetworkPath, Session, pathReconnects } from "../session";
-import { base64ToBlob, credentials, draftAttachments, keptVoice, persistence, readLocal, writeLocal } from "../storage";
+import { base64ToBlob, credentials, draftAttachments, heldSends, keptVoice, persistence, readHere, writeHere, writeLocal } from "../storage";
 import { uploads as uploaded } from "../upload";
 import { testMs } from "../words";
 import type { AppStore } from "../store";
-import { FETCH_PREFIX, type LostSend, PASSED_ON, REQUESTS, currentPath } from "./types";
+import { FETCH_PREFIX, type LostSend, PAGE_SEND_DROPPED, PASSED_ON, REQUESTS, UNCONFIRMED, currentPath } from "./types";
+
+/** How long unpairing waits for the browser to end its push subscription. */
+const UNSUBSCRIBE_MS = 5000;
+
+/** The owner chooses the server: a silent coordinator is waited for. */
+const NEVER = { fallback: Number.POSITIVE_INFINITY, retry: Number.POSITIVE_INFINITY };
 
 export class ConnectionSlice {
   /** Reads the history held again shortly, once for a burst of chat changes. */
@@ -30,23 +38,33 @@ export class ConnectionSlice {
   start(this: AppStore) {
     const stored = credentials.load();
     if (this.session || !stored) return;
+    this.device = stored.device;
     this.connect(stored.server, { kind: "token", token: stored.token });
   }
 
-  pair(this: AppStore, url: string, code: string, deviceName: string) {
-    this.pairingError = undefined;
+  /** Pairs with a server; false, with why, where its token could not be kept: the code stays good. */
+  pair(this: AppStore, url: string, code: string, deviceName: string): boolean {
+    this.pairingError = credentials.room() ? undefined : "This browser has no room to keep a pairing. Free some of its storage, then pair.";
+    if (this.pairingError) {
+      this.changed();
+      return false;
+    }
     this.session?.stop();
     this.session = undefined;
     this.server = url;
     this.connect(url, { kind: "pairing", code, deviceName });
     this.changed();
+    return true;
   }
 
   connect(this: AppStore, url: string, creds: Credentials) {
-    // A coordinator's workers, kept from the last run, for when it does not answer.
-    const endpoints = new Endpoints(url);
+    this.wasOnline = false;
+    this.shutOut = undefined;
+    this.misses = 0;
+    // A coordinator's workers, kept from the last run.
+    const endpoints = new Endpoints(url, NEVER);
     this.endpoints = endpoints;
-    const saved = readLocal<string | null>("endpoints", null);
+    const saved = readHere<string | null>("endpoints", null);
     if (saved) endpoints.load(saved);
     this.direct = null;
     this.coordinator = endpoints.hasWorkers();
@@ -55,7 +73,7 @@ export class ConnectionSlice {
       url,
       endpoints,
       onEndpoint: (direct) => {
-        writeLocal("endpoints", endpoints.save());
+        writeHere("endpoints", endpoints.save());
         const coordinator = endpoints.hasWorkers();
         const paired = endpoints.pairedWorker();
         if (direct?.id === this.direct?.id && coordinator === this.coordinator && paired === this.pairedWorker) return;
@@ -73,7 +91,9 @@ export class ConnectionSlice {
       },
       // A worker linked or dropped off: its chats' rows and screens read it.
       onWorkers: (workers) => {
-        if (this.takeWorkers(workers)) this.changed();
+        if (!this.takeWorkers(workers)) return;
+        this.log.refresh();
+        this.changed();
       },
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
@@ -135,7 +155,7 @@ export class ConnectionSlice {
   takeWorkers(this: AppStore, workers: readonly WorkerAddress[]): boolean {
     if (JSON.stringify(workers) === JSON.stringify(this.workerList)) return false;
     this.workerList = workers;
-    writeLocal("workerList", workers.length ? workers : null);
+    writeHere("workerList", workers.length ? workers : null);
     return true;
   }
 
@@ -145,12 +165,19 @@ export class ConnectionSlice {
 
   async unpair(this: AppStore) {
     for (const forget of this.unpairHooks) forget();
-    if (this.pushEnabled) void webPush.unsubscribe().catch(() => {});
+    // As it is now: another tab may have turned them on, or given them to another server, since this one opened.
+    const pushed = pushesOn();
+    const unsubscribed = pushed ? webPush.unsubscribe().catch(() => {}) : undefined;
+    if (pushed) writeLocal("webPush", false);
     this.pushEnabled = false;
-    writeLocal("webPush", false);
     this.session?.stop();
     this.session = undefined;
     credentials.clear();
+    this.held.clear();
+    this.firstSent.clear();
+    this.askAgain.clear();
+    this.lostUploading.clear();
+    await heldSends.clear();
     this.cancelSave();
     await persistence.clear();
     await this.blobs.clear();
@@ -160,7 +187,13 @@ export class ConnectionSlice {
     await this.subtitles.clear();
     this.kept = [];
     await keptVoice.save([]);
+    await this.log.clear();
     this.state = chat.emptyState();
+    // Nothing on its way to this server goes to the next one paired. Their
+    // messages went with the state, so none is saved again as failed.
+    this.unanswered.clear();
+    for (const clientId of [...this.uploading.keys()]) this.stopUpload(clientId);
+    for (const [id, pending] of [...this.requests]) if (pending.again) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
     this.tasks = undefined;
     this.schedules = undefined;
     this.history = undefined;
@@ -184,36 +217,58 @@ export class ConnectionSlice {
     this.drafts = {};
     this.draftMedia = {};
     await draftAttachments.clear();
-    writeLocal("draftMedia", null);
+    writeHere("draftMedia", null);
     this.collapsed = [];
     this.foldedTeams = [];
-    writeLocal("drafts", null);
-    writeLocal("collapsed", null);
-    writeLocal("foldedTeams", null);
+    writeHere("drafts", null);
+    writeHere("collapsed", null);
+    writeHere("foldedTeams", null);
     this.visits = {};
-    writeLocal("visits", null);
+    writeHere("visits", null);
     this.takeWorkers([]);
     this.pairedWorker = undefined;
-    writeLocal("endpoints", null);
+    writeHere("endpoints", null);
     this.server = undefined;
     this.hasCredentials = false;
     this.link = { kind: "idle" };
     location.hash = "#/";
     this.updateBadge();
     this.changed();
+    // On the next server, or to pair with one: its policy names those paired alone. A reload would cut
+    // off the end of its pushes, which a browser that is offline may never report.
+    await Promise.race([unsubscribed, new Promise((resolve) => setTimeout(resolve, UNSUBSCRIBE_MS))]);
+    location.reload();
+  }
+
+  /** The first connection failed: whether its host is off, or refuses this page. */
+  async askShutOut(this: AppStore) {
+    const server = this.direct?.url ?? this.server;
+    if (this.wasOnline || !server || !(await answers(server)) || this.wasOnline) return;
+    this.shutOut = new URL(server).host;
+    this.changed();
   }
 
   linkChanged(this: AppStore, state: LinkState) {
+    if (state.kind === "online") {
+      this.wasOnline = true;
+      this.shutOut = undefined;
+      this.misses = 0;
+    } else if (state.kind === "waiting" && this.link.kind !== "waiting") {
+      this.misses++;
+      void this.askShutOut();
+    }
     this.link = state;
     if (state.kind !== "online") {
+      this.log.disconnected();
       // Sends the old connection carried will hear nothing more. Each goes again
       // once on the next, under its own ID, and waits as sending; one that already
       // did waits as failed for the owner, cleared if Vendetta had it after all.
       // An upload under way resumes from what Vendetta holds once a connection is back.
       for (const [clientId, held] of [...this.unanswered]) if (held.again) this.unanswered.delete(clientId);
-      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.unanswered.keys()]);
+      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.preparing, ...this.unanswered.keys(), ...this.held]);
       if (unconfirmed.length) {
         this.state = failed;
+        this.record(unconfirmed);
         this.updateBadge();
         this.scheduleSave();
       }
@@ -223,7 +278,7 @@ export class ConnectionSlice {
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
       // A stop or an interrupt goes again once on the next, as a send does.
       for (const [id, pending] of [...this.requests]) if (!pending.again || pending.again.sent) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
-      for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: "The connection dropped before Vendetta replied; check the chat before sending again." });
+      for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: PAGE_SEND_DROPPED });
       // Uploads resume from what Vendetta holds once a connection is back.
       this.videoUploads.dropped();
     }
@@ -249,6 +304,7 @@ export class ConnectionSlice {
       this.colorsAt = 0;
       this.readColors();
       this.reopenUiPages();
+      this.log.connected();
     }
     if (state.kind === "refused") {
       const saved = this.hasCredentials ? credentials.load() : undefined;
@@ -256,6 +312,7 @@ export class ConnectionSlice {
       if (refusal === "saved_token" && saved) {
         // A refused code leaves this browser's pairing as it was.
         this.showToast(state.message, true);
+        this.device = saved.device;
         this.connect(saved.server, { kind: "token", token: saved.token });
       } else if (refusal === "say") {
         this.showToast(state.message, true);
@@ -270,7 +327,8 @@ export class ConnectionSlice {
   /**
    * Sends, stops, and interrupts the last connection wrote and heard nothing
    * of go again once, under the same IDs: Vendetta answers one it had with its
-   * first reply and runs nothing twice.
+   * first reply and runs nothing twice. Another server never had them, and would
+   * run what the last one ran already: there they read as not confirmed.
    */
   sendUnanswered(this: AppStore) {
     for (const [clientId, held] of [...this.unanswered]) {
@@ -279,13 +337,18 @@ export class ConnectionSlice {
         this.unanswered.delete(clientId);
         continue;
       }
+      if (held.server !== this.direct?.id) {
+        this.unanswered.delete(clientId);
+        this.failLocal(clientId, UNCONFIRMED);
+        continue;
+      }
       held.again = true;
       void this.sendOwned(held.frame, clientId, true);
     }
     for (const [id, pending] of [...this.requests]) {
       if (!pending.again || pending.again.sent) continue;
       pending.again.sent = true;
-      if (!this.sendFrame(pending.again.frame)) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
+      if (pending.again.server !== this.direct?.id || !this.sendFrame(pending.again.frame)) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
     }
   }
 
@@ -359,6 +422,10 @@ export class ConnectionSlice {
     if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
     for (const event of events) {
       if (this.takeUi(event)) continue;
+      if (event.type === "log") {
+        this.log.told(typeof event.worker === "string" ? event.worker : undefined);
+        continue;
+      }
       if (event.type === "page_state") {
         this.pageStateHeard(event);
         continue;
@@ -416,6 +483,10 @@ export class ConnectionSlice {
     }
     // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
     if (frame.type === "welcome") this.fetchAgain();
+    if (frame.type === "welcome" || frame.type === "snapshot") void this.sendHeld();
+    this.settleHeld();
+    // A worker that stands in for the paired server may not know a chat just started.
+    if (events.some((event) => (event.type === "snapshot" && !this.direct) || event.type === "topic_deleted")) this.forgetGone(stateBefore);
     this.reconcileKept();
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();
@@ -440,6 +511,10 @@ export class ConnectionSlice {
           if (this.server) {
             credentials.save({ server: this.server, token: effect.token, device: effect.device });
             this.hasCredentials = true;
+            this.device = effect.device;
+            // On that server, whose chats are not kept as this page's.
+            this.over = true;
+            location.reload();
           }
           break;
         case "rejected":
@@ -451,6 +526,7 @@ export class ConnectionSlice {
           break;
         case "sendFailed":
           this.unanswered.delete(effect.clientId);
+          this.noteWent(effect.clientId, undefined, true);
           // Kept at once: a failed note must survive the page closing right after.
           this.flush();
           this.showToast(effect.message, true);
@@ -458,6 +534,7 @@ export class ConnectionSlice {
           break;
         case "sent":
           this.unanswered.delete(effect.clientId);
+          this.settleHeld(effect.clientId);
           this.settlePageSend(effect.clientId, { kind: "done", value: effect.id });
           break;
         case "incoming":
@@ -544,7 +621,8 @@ export class ConnectionSlice {
       if (e.type === "buttons_cleared" && typeof e.id === "string") return [{ topic, message: e.id }];
       return [];
     });
-    webPush.closeShown(clears).catch(() => {});
+    // Another server's notices name other chats by the same ids.
+    if (this.pushEnabled && pushesFromHere()) webPush.closeShown(clears).catch(() => {});
     this.updateBadge();
     if (this.state !== stateBefore) this.scheduleSave(3000, 15_000);
     this.changed();
@@ -566,7 +644,9 @@ export class ConnectionSlice {
 
   flush(this: AppStore) {
     this.cancelSave();
+    if (this.over) return;
     void persistence.save(this.state);
+    void this.log.save();
   }
 
   sendFrame(this: AppStore, frame: unknown): boolean {

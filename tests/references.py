@@ -117,6 +117,13 @@ you sent. Read them with:
 journalctl --user -u vendetta-notify -o cat | grep messaging_delivery
 ```
 
+On a Mac, read the worker's log instead:
+
+```sh
+cd ~/.local/state/vendetta/notifications
+cat worker.log.old worker.log 2>/dev/null | grep messaging_delivery
+```
+
 Each line has `event`, how far the message got; on `rejected`, `reason`, why it was
 refused; and when a call failed, `cause`, what failed underneath, with the source line
 (`control_file`, `control_line`).

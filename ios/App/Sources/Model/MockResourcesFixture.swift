@@ -285,6 +285,7 @@ enum MockResourcesFixture {
         "cores:arch",
         "agents:arch",
         "procs:arch",
+        "reserve:arch",
         "sandboxes:arch"
       ],
       "collapsed": true,
@@ -323,11 +324,12 @@ enum MockResourcesFixture {
         "cores:mac",
         "agents:mac",
         "procs:mac",
+        "reserve:mac",
         "sandboxes:mac"
       ],
       "collapsed": true,
       "kind": "section",
-      "subtitle": "10 cores · up 5 d 1 h · load 2.10",
+      "subtitle": "10 cores · up 5 d 1 h · load 2.10 · Claude reserve missing",
       "title": "mac",
       "trailing": [
         "g:mac:cpu",
@@ -677,6 +679,27 @@ enum MockResourcesFixture {
         }
       ],
       "title": "Processes"
+    },
+    "reserve:arch": {
+      "kind": "row",
+      "spans": [
+        {
+          "text": "Ready"
+        }
+      ],
+      "text": "This computer's own login takes over while the coordinator does not answer.",
+      "title": "Claude reserve"
+    },
+    "reserve:mac": {
+      "kind": "row",
+      "spans": [
+        {
+          "text": "Missing"
+        }
+      ],
+      "text": "This computer has no Claude login of its own. Claude here stops while the coordinator does not answer. On this computer, run claude, then /login.",
+      "title": "Claude reserve",
+      "tone": "ask"
     },
     "s:arch:cpu": {
       "caption": "15 min",

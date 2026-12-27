@@ -85,6 +85,16 @@ pub fn snapshot() -> Result<Snapshot> {
     snapshot_at(&paths)
 }
 
+/// The schedules that prompt the Master, which carry the owner's own matters:
+/// only the owner sees or touches them.
+pub fn private() -> Result<std::collections::HashSet<String>> {
+    let records = snapshot()?.records.into_iter();
+    Ok(records
+        .filter(|record| record.schedule.master)
+        .map(|record| record.schedule.id)
+        .collect())
+}
+
 /// Every schedule's record, without the scheduler's status.
 pub fn records() -> Result<Vec<Record>> {
     Ok(Paths::new()?.state()?.records)

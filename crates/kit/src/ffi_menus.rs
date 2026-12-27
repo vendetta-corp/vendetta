@@ -29,6 +29,8 @@ impl From<chat_menu::Chat> for KitMenuChat {
             shared: chat.shared,
             stopping: chat.stopping,
             update: chat.update,
+            delete_waits: chat.delete_waits,
+            delete_sent: chat.delete_sent,
         }
     }
 }
@@ -42,6 +44,8 @@ pub struct KitRowMenuAsk {
     /// Mark as read has something to mark, its team's chats included.
     pub marked: bool,
     pub away: bool,
+    /// Its computer is what is out of reach.
+    pub host_away: bool,
     pub pinned: bool,
     pub voice: bool,
     pub voice_mode: bool,
@@ -82,6 +86,7 @@ impl ChatEngine {
                         voice_mode: ask.voice_mode,
                         unread,
                         unreachable: ask.away,
+                        host_away: ask.host_away,
                         pinned: ask.pinned,
                         under,
                         pending: ask.pending.clone(),

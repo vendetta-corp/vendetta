@@ -269,7 +269,7 @@ pub fn update_text(update: &ProgressUpdate) -> String {
 }
 
 /// Every ASCII punctuation character escaped, so item text stays text.
-fn escape_markdown(text: &str) -> String {
+pub(super) fn escape_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
         if character.is_ascii_punctuation() {
@@ -287,11 +287,11 @@ fn escape_markdown(text: &str) -> String {
 /// The card for chat services: `Progress 0/7` in bold, each phase's name
 /// in bold when there are several, and a line per item, its text a link
 /// where the referenced chat or reply opens, then a `changes` link to its
-/// change where `public_url` gives one: `<web base>#/p/diff/change-ID`.
+/// change where `web` says where that opens.
 pub fn card_markdown(
     progress: &Progress,
     resolve: impl Fn(&vendetta_protocol::reference::Reference) -> Option<String>,
-    public_url: Option<&str>,
+    web: Option<&vendetta_protocol::WebClient>,
 ) -> String {
     let mut text = format!(
         "**Progress {}/{}**",
@@ -322,7 +322,7 @@ pub fn card_markdown(
             if let Some(url) = item
                 .change
                 .as_deref()
-                .and_then(|change| change_link(change, public_url?))
+                .and_then(|change| change_link(change, web?))
             {
                 text.push_str(&format!(" [changes](<{url}>)"));
             }
@@ -333,12 +333,8 @@ pub fn card_markdown(
 
 /// The web client's link to a change's page, as it opens
 /// `vendetta://page/diff/change-ID`.
-pub fn change_link(change: &str, public_url: &str) -> Option<String> {
-    let page = change.strip_prefix("vendetta://page/diff/")?;
-    Some(format!(
-        "{}#/p/diff/{page}",
-        vendetta_protocol::web_base(public_url)?
-    ))
+pub fn change_link(change: &str, web: &vendetta_protocol::WebClient) -> Option<String> {
+    Some(web.change(change.strip_prefix("vendetta://page/diff/")?))
 }
 
 /// A clock-based number that only grows, across restarts with the clock.
@@ -599,15 +595,7 @@ impl Router {
             return;
         }
         if let Some(live) = self.live_text.get_mut(key) {
-            live.text = live
-                .text
-                .get(live.shown..)
-                .unwrap_or_default()
-                .trim_start_matches('\n')
-                .to_owned();
-            live.shown = 0;
-            live.sent = None;
-            live.next_edit = None;
+            live.go_on_below();
         }
     }
 
@@ -615,7 +603,7 @@ impl Router {
         card_markdown(
             progress,
             |reference| self.reference_target(reference),
-            self.web_url.as_deref(),
+            self.web.as_ref(),
         )
     }
 

@@ -1,8 +1,8 @@
 //! Reference links, `vendetta://conversation/HASH` for an agent's chat and
 //! `…/reply/ANCHOR` for one final reply in it (`docs/protocol.md`), and the
 //! chat and message one names among those the apps hold.
-use crate::chat::{State, key};
-use crate::models::{AgentState, Topic};
+use crate::chat::State;
+use crate::models::{AgentState, Message, Topic};
 use serde::Serialize;
 use vendetta_app_wire as wire;
 pub use vendetta_app_wire::conversation::{
@@ -93,7 +93,8 @@ pub fn clean(refs: Vec<wire::Ref>) -> Option<Vec<wire::Ref>> {
 /// message's refs give, newest first. Of a session's copies the live one
 /// opens, then the one in the fewest places around it, then the first, as the
 /// server chooses (`vendetta_app_wire::conversation::opened`); the copy in the
-/// place the link was written in is the server's to say, in `linked`.
+/// place the link was written in is the server's to say, in `linked`. A chat
+/// with no `conversation` is one links don't name, or not yet: the server says.
 pub fn topic_of(state: &State, hash: &str, linked: &[wire::Ref]) -> Option<String> {
     let hash = hash.to_ascii_lowercase();
     let held = |name: fn(&Topic) -> Option<&String>| {
@@ -116,7 +117,7 @@ pub fn topic_of(state: &State, hash: &str, linked: &[wire::Ref]) -> Option<Strin
             })
             .and_then(|r| r.topic.clone())
     };
-    if let Some(topic) = held(|t| t.fleet_key.as_ref())
+    if let Some(topic) = held(|t| t.conversation.as_ref().and(t.fleet_key.as_ref()))
         .or_else(|| named(linked))
         .or_else(|| held(|t| t.conversation.as_ref()))
     {
@@ -136,9 +137,8 @@ pub fn topic_of(state: &State, hash: &str, linked: &[wire::Ref]) -> Option<Strin
 
 /// The message a reply's anchor names in a chat: the newest carrying it, else
 /// the newest final reply without one whose text gives it.
-pub fn reply(state: &State, topic: Option<&str>, anchor: &str) -> Option<String> {
+pub fn reply(messages: &[Message], anchor: &str) -> Option<String> {
     let anchor = anchor.to_ascii_lowercase();
-    let messages = state.messages.get(&key(topic))?;
     messages
         .iter()
         .rev()
@@ -266,15 +266,15 @@ mod tests {
         assert_eq!(topic_of(&state, other, &[]).as_deref(), Some("t2"));
         assert_eq!(topic_of(&state, &"1".repeat(32), &[]), None);
         assert_eq!(
-            reply(&state, Some("t1"), &ANCHOR.to_uppercase()).as_deref(),
+            reply(&state.messages["t1"], &ANCHOR.to_uppercase()).as_deref(),
             Some("3")
         );
         // One kept from before anchors, by its text.
         assert_eq!(
-            reply(&state, Some("t1"), &reply_anchor("Later")).as_deref(),
+            reply(&state.messages["t1"], &reply_anchor("Later")).as_deref(),
             Some("4")
         );
-        assert_eq!(reply(&state, Some("t1"), &"0".repeat(16)), None);
+        assert_eq!(reply(&state.messages["t1"], &"0".repeat(16)), None);
     }
 
     #[test]
@@ -339,5 +339,20 @@ mod tests {
         }];
         assert_eq!(topic_of(&state, &boxed, &linked).as_deref(), Some("t2"));
         assert_eq!(open(&"c".repeat(32)), None);
+    }
+
+    /// A chat links don't name, as one whose process key named another
+    /// conversation first, is opened by none.
+    #[test]
+    fn a_chat_without_a_conversation_is_opened_by_no_link() {
+        let state = state(&[
+            json!({"type": "snapshot", "epoch": "e", "seq": 1, "device": "d1",
+            "features": {}, "groups": [], "root_read": "0", "queues": [], "older": [],
+            "topics": [{"id": "t1", "title": "t1", "state": "idle", "group": "g", "master": false,
+                "manager": false, "read": "0", "created_ms": 1, "muted": false, "kept": false,
+                "ephemeral": false, "reload_pending": false, "fleet_key": HASH}],
+            "messages": []}),
+        ]);
+        assert_eq!(topic_of(&state, HASH, &[]), None);
     }
 }

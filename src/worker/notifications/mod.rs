@@ -19,9 +19,9 @@ use {
         Alert, HUD_CHARS, Message, REPLY_CHARS, SANDBOX_ALERTS_PER_MINUTE, SandboxBudget, asked,
         hud_notice, turn_reply,
     },
-    std::{sync::Arc, thread},
+    std::{collections::HashSet, sync::Arc, thread},
     transitions::{Observed, RUNNING_FRESH_MS, Released},
-    vendetta_agents::agents::history::{Activity, Entry},
+    vendetta_agents::agents::history::Entry,
     vendetta_base::settings::notifications::{Settings, visible},
 };
 
@@ -38,9 +38,9 @@ use std::{
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
-use transitions::{Awaiting, RUNNING_FILE, RUNNING_REFRESH, Running, Transitions};
-use vendetta_agents::agents::history;
-use vendetta_agents::agents::relay::Relay;
+use transitions::{Awaiting, Kept, RUNNING_REFRESH, Transitions};
+use vendetta_agents::agents::history::{self, Activity};
+use vendetta_agents::agents::relay::{Relay, Returned};
 use vendetta_base::worker_state::{Paths, WorkerState};
 use vendetta_plugins::Supervisor;
 pub(super) const POLL: Duration = Duration::from_secs(1);
@@ -56,6 +56,9 @@ pub(super) const SHOWN_WAIT: Duration = Duration::from_secs(12);
 pub(super) const SHOWN_POLL: Duration = Duration::from_millis(100);
 /// One alert per conversation within this window, whichever source saw it first.
 pub(super) const REPEAT: Duration = Duration::from_secs(20);
+/// How long after the worker's start what it was still to alert the owner of
+/// waits at least: one plugin may listen well before the one that pushes.
+const ALERTS_GO_OUT: Duration = Duration::from_secs(10);
 
 /// Whether `id` has the shape [`vendetta_protocol_rt::process::uuid`] gives:
 /// lowercase hex in groups of 8-4-4-4-12.
@@ -98,16 +101,51 @@ impl Drop for WorkerGuard<'_> {
     }
 }
 
+/// Why this host's agents could have no native bridge: its helper binds no
+/// socket under a longer state folder. A worker that never runs one, as most
+/// tests', still works; a person's never does, their agents being in sandboxes.
+fn bridges_unusable() -> Result<Option<anyhow::Error>> {
+    if vendetta_base::settings::person::is_person() {
+        return Ok(None);
+    }
+    let directory = vendetta_harness::native::directory()?;
+    Ok(vendetta_harness::native::check_directory(&directory).err())
+}
+
+/// Saves what the next worker goes on from, once it changed or grew old.
+fn keep<T: Send + 'static>(
+    transitions: &Transitions,
+    relay: Option<&Relay<T>>,
+    kept: &mut Option<(Kept, Instant)>,
+    dir: &Path,
+) {
+    let relaying = relay.map(Relay::waiting).unwrap_or_default();
+    let mut next = transitions.kept(&relaying, chrono::Utc::now().timestamp_millis());
+    next.owed = relay.map(Relay::owed).unwrap_or_default();
+    let current = kept.as_ref().is_some_and(|(last, at)| {
+        let saved_ms = last.saved_ms;
+        at.elapsed() < RUNNING_REFRESH
+            && *last
+                == Kept {
+                    saved_ms,
+                    ..next.clone()
+                }
+    });
+    if current {
+        return;
+    }
+    if let Err(error) = next.save(dir) {
+        eprintln!("Running turns not kept: {error:#}");
+    }
+    *kept = Some((next, Instant::now()));
+}
+
 pub(crate) fn run(
     paths: &Paths,
     config_path: Option<PathBuf>,
     startup_id: Option<String>,
 ) -> Result<()> {
-    // A native bridge's helper could bind no socket under a longer one; a
-    // worker that never runs one, as most tests', still works.
-    if let Err(error) =
-        vendetta_harness::native::check_directory(&vendetta_harness::native::directory()?)
-    {
+    if let Some(error) = bridges_unusable()? {
         eprintln!("{error:#}");
     }
     crate::plugins::install::first_party::warn_unusable_programs("the worker");
@@ -152,8 +190,9 @@ pub(crate) fn run(
         started_ms: chrono::Utc::now().timestamp_millis(),
         ready: false,
         plugins: BTreeMap::new(),
+        reasons: BTreeMap::new(),
     };
-    paths.save("status.json", &state)?;
+    paths.save_status(&state)?;
     let supervision = crate::plugins::supervision()
         .with_health_changed(std::sync::Arc::new(move || nudge.wake()));
     crate::tools::pipe::install(supervision.clone());
@@ -161,6 +200,7 @@ pub(crate) fn run(
         .next()
         .is_some();
     crate::control::server::begin_listing();
+    vendetta_agents::agents::message_log::begin();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);
@@ -223,16 +263,24 @@ pub(crate) fn run(
     let mut reported: Option<String> = None;
     let mut restart = None;
     let mut scanner = Scanner::new(state.started_ms);
-    let mut transitions = Transitions::resumed(
-        paths.load::<Running>(RUNNING_FILE).ok().flatten(),
-        chrono::Utc::now().timestamp_millis(),
-    );
-    let mut kept_running: Option<(Vec<String>, Instant)> = None;
+    let kept = Kept::load(&paths.dir);
+    if let Some(kept) = &kept {
+        vendetta_agents::agents::relay::resume_told(&kept.relayed);
+    }
+    let owed = kept.as_ref().map(|kept| kept.owed.clone());
+    let mut transitions = Transitions::resumed(kept, chrono::Utc::now().timestamp_millis());
+    let mut kept: Option<(Kept, Instant)> = None;
     let mut awaiting = Awaiting::default();
+    let started = Instant::now();
+    let alerts_go_out = vendetta_protocol::timer("ALERTS_GO_OUT", ALERTS_GO_OUT);
     let listings = control.as_ref().map(Server::watch_agents);
     // A muted member's alerts go to its manager, through the control socket.
     let relay = match &control {
-        Some(_) => Some(Relay::start(config.tmux_socket())?),
+        Some(_) => {
+            let relay = Relay::start(config.tmux_socket())?;
+            relay.resume(owed.unwrap_or_default());
+            Some(relay)
+        }
         None => None,
     };
     // While a device is in command mode, the Master hears of the owner's agents.
@@ -244,6 +292,8 @@ pub(crate) fn run(
     };
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
     vendetta_agents::agents::auto_delete::start(config.tmux_socket())?;
+    // The message log of this computer's conversations.
+    vendetta_agents::agents::message_log::start()?;
     // `[harnesses] resume_after_limit`, reread each check.
     vendetta_agents::agents::limit_resume::start(
         config.tmux_socket(),
@@ -251,6 +301,11 @@ pub(crate) fn run(
     )?;
     // A refused login renewed since, and `[harnesses] restart_stale_when_idle`.
     vendetta_agents::agents::restarts::start(
+        config.tmux_socket(),
+        control.as_ref().map(Server::scans),
+    )?;
+    // Messages saved before they are given.
+    crate::control::methods::start_inbox(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;
@@ -266,9 +321,14 @@ pub(crate) fn run(
             server.owner_alert(),
             Some(server.scans()),
         )?;
-        vendetta_people::secrets::start(server.owner_alert(), config.tmux_socket())?;
+        vendetta_people::secrets::start(
+            server.owner_alert(),
+            server.owner_notice(),
+            config.tmux_socket(),
+        )?;
         vendetta_agents::agents::annotations::publish_with(server.publisher());
         vendetta_agents::agents::pictures::publish_with(server.publisher());
+        vendetta_agents::agents::message_log::publish_with(server.publisher());
     }
     let directory = history::directory();
     // The loop wakes with every change in the state folder, many a second
@@ -394,11 +454,7 @@ pub(crate) fn run(
                         updated_ms: entry.updated_ms,
                         expiry: remaining,
                         turn_started_ms,
-                        background: entry
-                            .background
-                            .iter()
-                            .filter(|work| work["serving"] != true)
-                            .count(),
+                        background: vendetta_agents::agents::servers::work_left(&entry),
                         // A host agent: the host's mutes say.
                         muted: false,
                         quiet: false,
@@ -407,7 +463,9 @@ pub(crate) fn run(
                     // nothing: the owner hears of it once that work ends.
                     let early = happened.early();
                     let at_ms = happened.updated_ms;
+                    let process = happened.process.clone();
                     if router.route(happened, &mut awaiting) && !early {
+                        transitions.ended(&process, activity, at_ms);
                         transitions.alerted(Some(held_by(&key)), Instant::now(), at_ms);
                     }
                 },
@@ -450,27 +508,12 @@ pub(crate) fn run(
                 );
             }
         }
-        for (chat, at_ms) in awaiting.quiet_ended.drain(..) {
+        for (process, chat, at_ms) in awaiting.quiet_ended.drain(..) {
+            transitions.ended(&process, Activity::Completed, at_ms);
             transitions.quiet_ended(chat, Instant::now(), at_ms);
         }
         for listing in listings.iter().flat_map(Receiver::try_iter) {
             transitions.observe(&listing, Instant::now());
-        }
-        if transitions.states.is_some() {
-            let running = transitions.running();
-            if kept_running
-                .as_ref()
-                .is_none_or(|(kept, at)| *kept != running || at.elapsed() >= RUNNING_REFRESH)
-            {
-                let kept = Running {
-                    saved_ms: chrono::Utc::now().timestamp_millis(),
-                    processes: running.clone(),
-                };
-                if let Err(error) = paths.save(RUNNING_FILE, &kept) {
-                    eprintln!("Running turns not kept: {error:#}");
-                }
-                kept_running = Some((running, Instant::now()));
-            }
         }
         let due = transitions.due(Instant::now());
         for alert in due.iter().chain(&transitions.exits()) {
@@ -497,8 +540,28 @@ pub(crate) fn run(
                 &mut awaiting,
             );
         }
-        for alert in relay.iter().flat_map(Relay::returned) {
-            router.alert_owner(alert, &mut awaiting);
+        if let Some(relay) = &relay {
+            let wanted = control.as_ref().is_some_and(Server::notifications_wanted);
+            relay.owner_hears(wanted && started.elapsed() >= alerts_go_out);
+        }
+        for returned in relay.iter().flat_map(Relay::returned) {
+            let alert = match returned {
+                Returned::Alert(alert) => Some(alert),
+                Returned::Kept(event) => router.kept_alert(&event, &transitions.listed),
+                Returned::Unread => {
+                    if let Some(tell) = &owner_alert {
+                        tell("Team updates", vendetta_agents::agents::relay::UNREAD);
+                    }
+                    None
+                }
+            };
+            if let Some(alert) = alert {
+                router.alert_owner(alert, &mut awaiting);
+            }
+        }
+        // Once this round's alerts went out: one told is never kept as owed.
+        if transitions.states.is_some() {
+            keep(&transitions, relay.as_ref(), &mut kept, &paths.dir);
         }
         let shown = |key: &str, updated_ms| {
             control
@@ -510,14 +573,15 @@ pub(crate) fn run(
                 control.push(id, message.push(deadline));
             }
         }
-        let plugins = supervisor
+        let (plugins, reasons) = supervisor
             .as_ref()
-            .map(Supervisor::states)
+            .map(|supervisor| (supervisor.states(), supervisor.reasons()))
             .unwrap_or_default();
-        if !state.ready || state.plugins != plugins {
+        if !state.ready || state.plugins != plugins || state.reasons != reasons {
             state.plugins = plugins;
+            state.reasons = reasons;
             state.ready = true;
-            paths.save("status.json", &state)?;
+            paths.save_status(&state)?;
             drop(launch.take());
         }
         let poll = if awaiting.held.is_empty() {
@@ -527,6 +591,10 @@ pub(crate) fn run(
         };
         stopping.watch(&state_dir);
         stopping.sleep(Instant::now(), Instant::now() + poll);
+    }
+    // What managers took since the last round is told, not owed.
+    if transitions.states.is_some() {
+        keep(&transitions, relay.as_ref(), &mut kept, &paths.dir);
     }
     // A call as the plugins stop (a client's listing reading titles) must not
     // wait for an on-demand harness that will not start again.

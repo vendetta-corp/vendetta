@@ -66,6 +66,7 @@ struct TopicListView: View {
                 ConnectionBanner()
                 HomeHeader(
                     grouping: $grouping, selecting: $selecting, compose: { newAgent = .init() })
+                ComputerLine()
             }
             .background(Quiet.paper)
         }
@@ -284,6 +285,7 @@ private struct ChatsTabView: View, Equatable {
         // The listing, not the state: the list redraws only when it would look different.
         let listing = model.homeListing
         let master = listing.tree().master
+        if !selecting { ownCards }
         if let master {
             RouteLink(route: .topic(master.id), highlight: false, button: true) {
                 TopicRow(topic: master, title: "Master", rule: false).equatable()
@@ -302,7 +304,7 @@ private struct ChatsTabView: View, Equatable {
             projectRows(model.projectLayout.tree)
             sections(model.projectLayout.away, listing)
         }
-        if master == nil && listing.topics.isEmpty {
+        if master == nil && listing.topics.isEmpty && model.ownCards.isEmpty {
             if !model.synced && model.link != .online {
                 // Before the first sync: placeholders, not a claim that nothing exists.
                 Section { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
@@ -312,6 +314,17 @@ private struct ChatsTabView: View, Equatable {
                 }
                 .aloneInScroll()
                 .quietListRows()
+            }
+        }
+    }
+
+    /// What waits in the computers' own settings, in no agent's chat: answered at the top of the list.
+    private var ownCards: some View {
+        ForEach(model.ownCards) { message in
+            if let card = message.secret {
+                SecretCardView(card: card, message: message)
+                    .padding(.vertical, 8)
+                    .quietListRows()
             }
         }
     }

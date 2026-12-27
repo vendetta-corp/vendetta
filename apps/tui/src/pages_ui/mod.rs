@@ -25,7 +25,7 @@ use std::{
     time::Instant,
 };
 use vendetta_kit::ui::{Filter, Page};
-use vendetta_protocol::secrets::SecretRequest;
+use vendetta_protocol::secrets::{RequestsAnswer, SecretRequest};
 use vendetta_ui_common::icons::IconSet;
 use vendetta_ui_common::team;
 
@@ -207,7 +207,7 @@ struct Read {
     colors: Option<Value>,
     teams: Option<team::Roster>,
     /// The open secrets requests, oldest first.
-    secrets: Option<Vec<SecretRequest>>,
+    secrets: Option<RequestsAnswer>,
     error: Option<String>,
 }
 
@@ -404,6 +404,8 @@ pub(crate) struct Screen {
     edit_wanted: bool,
     /// The open secrets requests, each asking agent's oldest on its card.
     secrets: Vec<SecretRequest>,
+    /// What the last read of them says it left out.
+    missing: Vec<String>,
     asks: HashMap<String, crate::secrets_ui::Ask>,
     /// A save's vault the owner picked here, by request.
     vaults: HashMap<String, String>,
@@ -416,6 +418,8 @@ pub(crate) struct Screen {
     changed: HashMap<String, (Option<String>, Instant)>,
     /// A request waiting for the owner to confirm Always.
     always: Option<String>,
+    /// A confirmation being read whole before the yes: its request.
+    confirming: Option<(SecretRequest, Reading)>,
     /// An ask being answered: its request, and what was typed, shown masked.
     typing_answer: Option<(String, zeroize::Zeroizing<String>)>,
     chat_items: Vec<ChatItem>,
@@ -520,10 +524,12 @@ impl Screen {
             asks: HashMap::new(),
             vaults: HashMap::new(),
             decided: HashMap::new(),
+            missing: Vec::new(),
             deciding: None,
             vault_menu: None,
             changed: HashMap::new(),
             always: None,
+            confirming: None,
             typing_answer: None,
             chat_items: Vec::new(),
             back: Vec::new(),
@@ -584,7 +590,10 @@ impl Screen {
                 self.teams = teams;
             }
             if let Some(secrets) = read.secrets {
-                self.secrets = secrets;
+                let shown = std::mem::take(&mut self.secrets);
+                let secrets = crate::secrets_ui::kept(secrets, shown, vendetta_protocol::now_ms());
+                self.missing = crate::secrets_ui::missing(&secrets);
+                self.secrets = secrets.requests;
                 self.ask_again();
             }
             if let Some((shown, page)) = read.page

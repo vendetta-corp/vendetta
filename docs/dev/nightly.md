@@ -3,24 +3,24 @@
 ## Deploy
 
 Each Deploy round runs `tests/run.py --tier deploy --changed LAST --round --run` on the owner's host, where LAST is
-the commit the round before installed (`~/.local/bin/.vendetta-commit`). It runs the gate's checks for the
-round's diff, less those with `deploy = false` (`tests/rust-tests`: each branch ran it in its gate), and
-every round, the deploy smoke: the checks at `tier = "deploy"` in `tests/map.toml`, each a surface that must
-work for a build to ship.
+the commit last installed (`~/.local/bin/.vendetta-commit`): the gate's checks for the diff, less those with
+`deploy = false`, and always the deploy smoke, `tier = "deploy"` in `tests/map.toml`.
 
 A deploy check slower than ten seconds goes to nightly.
 
-Checks with `hosted = false` stay in Deploy, run when their files change:
-`hyprland_panels.py` (Hyprland, GTK 4.20), the timed `diff_bench.py` and `projects_bench.py`, and
-after the push (`deploy = "after"`, `--after`), the iOS app's (`linux-check.sh`, isim).
+Checks with `hosted = false` stay in Deploy, run when their files change, those with `deploy = "after"`
+after the push (`--after`).
 
 ## Nightly
 
-`.github/workflows/nightly.yml` runs every other check at 01:00 UTC on main, on GitHub's hosted runners,
-and by hand (`only` names jobs). Its setup is ci.yml's: `.github/actions/`.
+`after-merge.yml` runs the Mac jobs and the nightly checks the gate left (`run.py --tier nightly
+--after-gate`) for all merges since its last green run, one run at a time; a red one names them. It also builds what a deploy
+installs (`build.yml`).
+`nightly.yml` runs every check at 01:00 UTC, those marked `whole = true` only then: `fleet_vm.py --source`
+builds Vendetta in a VM, over an hour (after a merge the VM installs that commit's build). For a branch:
+`gh workflow run nightly.yml --ref BRANCH -f since=main` (or `paths`; `only` names jobs).
 
 ## No logins
 
-Harnesses run on loopback models and synthetic logins. A check that needs a real login has `paths = []`,
-by hand only: `tests/agy_live.py` (agy's Google sign-in),
-`tests/voice_live.py` (real Claude).
+Harnesses run on loopback models and synthetic logins. A check that needs a real login has `paths = []`:
+by hand only.

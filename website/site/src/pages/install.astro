@@ -34,7 +34,7 @@ const steps = [
   },
   {
     title: "Serve it and pair your phone",
-    text: "In the iPhone app, tap Scan pairing code and scan the QR code. In a browser, open the address and type the code; the server is the address you opened. A code works once, within 10 minutes.",
+    text: "In the iPhone app, tap Scan pairing code and scan the QR code. For a browser, install the web app with <code>vendetta plugin install web</code> and <code>vendetta web setup</code>, open <code>http://127.0.0.1:8742</code>, and paste the link that <code>vendetta app pair</code> prints. A code works once, within 10 minutes.",
     code: "tailscale serve --bg --https=8743 http://127.0.0.1:8743\nvendetta app pair",
   },
   {
@@ -70,7 +70,7 @@ const steps = [
 
   <Section title="From source">
     <div slot="visual" class="words">
-      <p>Build it yourself with a stable Rust toolchain; on Linux also a C toolchain, pkg-config, clang, and the ALSA and PipeWire development files. The web client needs Bun, Rust's <code>wasm32-unknown-unknown</code> target, and <code>wasm-bindgen-cli</code>; without them the installer skips it. Building every plugin takes about 3 minutes on an 8-core desktop. The Hyprland HUD comes only this way.</p>
+      <p>Build it yourself with a stable Rust toolchain; on Linux also a C toolchain, pkg-config, clang, and the ALSA and PipeWire development files. The web client, a plugin you pick, needs Bun, Rust's <code>wasm32-unknown-unknown</code> target, and <code>wasm-bindgen-cli</code>. Building every plugin takes about 3 minutes on an 8-core desktop. The Hyprland HUD comes only this way.</p>
       <Code lang="sh" code={`git clone ${SOURCE_URL}\ncd vendetta && bash install.sh`} />
       <p><a class="link" href={`${docs("start/install")}#from-source`}>Building from source</a></p>
     </div>

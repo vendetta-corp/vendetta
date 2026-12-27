@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-chat-router"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Routing between Vendetta's agents and a chat platform, shared by its chat plugins"
 license = "AGPL-3.0-only"

@@ -175,7 +175,7 @@ test("no time left shows until the last minute of the limit", async ({ page }) =
 
 test("keeps the voice limit Vendetta last said in this browser", async ({ page }) => {
   await open(page, "#/topic/t5");
-  const saved = () => page.evaluate(() => localStorage.getItem("vendetta.voiceMaxSeconds"));
+  const saved = () => page.evaluate(() => localStorage.getItem("vendetta.mock.voiceMaxSeconds"));
   await expect.poll(saved).toBe("900");
   await fetch(`${MOCK}/features?voice_max_seconds=120`);
   await page.reload();
@@ -236,7 +236,7 @@ test("a voice note Vendetta rejects keeps its audio in this browser, and Retry a
   await fetch(`${MOCK}/fail?request=voice&clear`);
   // Kept until Vendetta accepts it, across a reload.
   const kept = () => page.evaluate(async () => {
-    const open = indexedDB.open("vendetta-state");
+    const open = indexedDB.open("vendetta-state.mock");
     const db: IDBDatabase = await new Promise((resolve) => (open.onsuccess = () => resolve(open.result)));
     const read = db.transaction("kv").objectStore("kv").get("keptVoice");
     return new Promise<{ blobs: string[] }[]>((resolve) => (read.onsuccess = () => resolve(read.result ?? [])));
@@ -325,7 +325,7 @@ test.describe("on a phone", () => {
     await slowMicrophone(page);
     await fetch(`${MOCK}/reset`);
     await page.goto("/");
-    await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+    await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
     await page.goto("/#/topic/t5");
     await page.reload();
     await slideUpToLock(page, "touch");

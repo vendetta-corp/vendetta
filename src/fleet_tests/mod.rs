@@ -6,25 +6,50 @@
 //! Each is an instance of its own (`docs/dev/instances.md`), with its own
 //! home and XDG folders, as on hosts of their own.
 
+mod agents;
 mod app_delete;
+mod app_relay;
+mod cards;
+mod chat_log;
+mod close_elsewhere;
+mod contained;
+mod contained_limits;
 mod coordinator;
 mod credentials;
 mod declared_resume;
+mod delete_elsewhere;
+mod delete_turns;
 mod dialogs;
 mod fleet_places;
 mod fleet_projects;
 mod held_replies;
 mod host_devices;
 mod hosts;
+mod joined;
+mod joins;
 mod leases;
 mod links;
 mod master;
+mod message_logs;
+mod model_choice;
 mod notes;
+mod odd_answers;
+mod one_call;
+mod partial_history;
+mod project_files;
 mod proxies;
+mod reach;
+mod receipts;
+mod reopen_elsewhere;
+mod runs;
+mod same_rule;
 mod schedules;
 mod tool_detail;
+mod waiting_deletions;
+mod waiting_updates;
 mod workers;
 
+use crate::worker::fleet_agents::{Wake, tell};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -33,7 +58,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -95,7 +120,20 @@ pub(crate) struct Coordinator {
 impl Coordinator {
     /// Runs one, `extra` following its `[coordinator]` table.
     pub(crate) fn start(extra: &str) -> Self {
-        let world = crate::world::coordinator::Coordinator::start("coordinator", extra);
+        Self::start_with(extra, &[])
+    }
+
+    /// As [`Self::start`], with `variables` in its environment.
+    pub(crate) fn start_with(extra: &str, variables: &[(&str, &str)]) -> Self {
+        Self::of(crate::world::coordinator::Coordinator::start_with(
+            "coordinator",
+            extra,
+            variables,
+        ))
+    }
+
+    /// `world` with a relay before it.
+    pub(crate) fn of(world: crate::world::coordinator::Coordinator) -> Self {
         let direct = world.url();
         let relay = Relay::start(direct.trim_start_matches("http://").parse().unwrap());
         Self {
@@ -127,6 +165,17 @@ impl Coordinator {
         self.relay.cut(false);
     }
 
+    /// The next `links` are refused as by a coordinator of link protocol 6
+    /// to 7, which this one then replaces.
+    pub(crate) fn older_for(&self, links: usize) {
+        self.relay.older.store(links, Ordering::Release);
+    }
+
+    /// The link protocols [`Self::older_for`] refused.
+    pub(crate) fn refused(&self) -> Vec<u32> {
+        self.relay.refused.lock().unwrap().clone()
+    }
+
     /// Its workers' links stay open and carry nothing, as with a frozen
     /// coordinator, until `held` is false.
     pub(crate) fn hold(&self, held: bool) {
@@ -139,6 +188,8 @@ struct Relay {
     address: std::net::SocketAddr,
     cut: AtomicBool,
     held: AtomicBool,
+    older: AtomicUsize,
+    refused: Mutex<Vec<u32>>,
     open: Mutex<Vec<TcpStream>>,
 }
 
@@ -149,6 +200,8 @@ impl Relay {
             address: listener.local_addr().unwrap(),
             cut: AtomicBool::new(false),
             held: AtomicBool::new(false),
+            older: AtomicUsize::new(0),
+            refused: Mutex::default(),
             open: Mutex::new(Vec::new()),
         });
         let shared = relay.clone();
@@ -156,6 +209,11 @@ impl Relay {
             for outer in listener.incoming().flatten() {
                 if shared.cut.load(Ordering::Acquire) {
                     let _ = outer.shutdown(Shutdown::Both);
+                    continue;
+                }
+                if shared.older.load(Ordering::Acquire) > 0 {
+                    shared.refuse(outer);
+                    shared.older.fetch_sub(1, Ordering::AcqRel);
                     continue;
                 }
                 let Ok(inner) = TcpStream::connect(inner) else {
@@ -195,6 +253,23 @@ impl Relay {
             }
         });
         relay
+    }
+
+    /// Answers a worker's hello as an older coordinator's `Registry::link` does.
+    fn refuse(&self, outer: TcpStream) {
+        outer.set_read_timeout(Some(WAIT)).unwrap();
+        let mut socket = tungstenite::accept(outer).unwrap();
+        let Ok(Some(Line::Other(Own::Hello(hello)))) = serve::receive(&mut socket) else {
+            panic!("no hello");
+        };
+        let error = format!(
+            "This coordinator speaks link protocol 6..=7, not {}",
+            hello.protocol
+        );
+        self.refused.lock().unwrap().push(hello.protocol);
+        serve::send(&mut socket, &Line::Other(Own::Refused { error })).unwrap();
+        // Until the worker has read it and hangs up.
+        let _ = serve::receive(&mut socket);
     }
 
     fn cut(&self, cut: bool) {
@@ -536,23 +611,77 @@ impl StandIn {
         }
     }
 
-    /// Links it, answering the coordinator's channels with `answer`.
+    /// Its hello, of `build`.
+    pub(crate) fn hello(&self, build: &str) -> LinkHello {
+        LinkHello {
+            worker_id: self.id.clone(),
+            token: self.token.clone(),
+            protocol: LINK_PROTOCOL,
+            version: "0".into(),
+            revision: None,
+            build: build.into(),
+            app_url: None,
+            master_harness: None,
+            master_logins: None,
+            plugins_state: None,
+        }
+    }
+
+    /// Links it, answering the coordinator's channels with `answer`, and
+    /// telling the agents its `list_agents` gives, as a worker does.
     pub(crate) fn link(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
+        self.link_as(coordinator, LINK_PROTOCOL, answer, true)
+    }
+
+    /// [`Self::link`], its agents told only when `telling`.
+    pub(crate) fn link_telling(
+        &self,
+        coordinator: &Coordinator,
+        answer: Answer,
+        telling: bool,
+    ) -> Linked {
+        self.link_as(coordinator, LINK_PROTOCOL, answer, telling)
+    }
+
+    /// [`Self::link`], by link protocol `protocol`.
+    pub(crate) fn link_speaking(
+        &self,
+        coordinator: &Coordinator,
+        protocol: u32,
+        answer: Answer,
+    ) -> Linked {
+        let telling = protocol >= vendetta_base::link::agents::PROTOCOL;
+        self.link_as(coordinator, protocol, answer, telling)
+    }
+
+    fn link_as(
+        &self,
+        coordinator: &Coordinator,
+        protocol: u32,
+        answer: Answer,
+        telling: bool,
+    ) -> Linked {
+        // Another worker's whole call is taken as a worker takes it.
+        let answer: Answer = Arc::new(move |method, params| {
+            if method != "fleet_call" {
+                return answer(method, params);
+            }
+            use crate::worker::one_call::{arrived, taken};
+            let call = arrived(true, params)?;
+            let method = call.method.clone();
+            answer(
+                &method,
+                taken(call, |method, params| answer(method, params))?,
+            )
+        });
         let _entered = self.instance.enter();
+        let lists = answer.clone();
         let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
         serve::send(
             &mut socket,
             &Line::Other(Own::Hello(LinkHello {
-                worker_id: self.id.clone(),
-                token: self.token.clone(),
-                protocol: LINK_PROTOCOL,
-                version: "0".into(),
-                revision: None,
-                build: "stand-in".into(),
-                app_url: None,
-                master_harness: None,
-                master_logins: None,
-                plugins_state: None,
+                protocol,
+                ..self.hello("stand-in")
             })),
         )
         .unwrap();
@@ -587,11 +716,29 @@ impl StandIn {
                 Ok(near)
             }
         });
-        let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, Box::new(|_| {}));
+        let events: Arc<Mutex<Vec<vendetta_protocol::Event>>> = Arc::default();
+        let told = events.clone();
+        let on_event = Box::new(move |event| told.lock().unwrap().push(event));
+        let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, on_event);
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
+        let (wake, woken) = Wake::new();
+        let looked = Arc::new(AtomicUsize::new(0));
+        if telling {
+            let (link, looked) = (link.clone(), looked.clone());
+            vendetta_instance::Builder::new()
+                .name("stand-in agents".into())
+                .spawn(move || {
+                    tell(&link, &woken, &mut || {
+                        looked.fetch_add(1, Ordering::SeqCst);
+                        lists("list_agents", json!({}))
+                    })
+                })
+                .unwrap();
+        }
         {
             let (link, heard, stop) = (link.clone(), heard.clone(), stop.clone());
+            let wake = wake.clone();
             vendetta_instance::Builder::new()
                 .name("stand-in link".into())
                 .spawn(move || {
@@ -603,6 +750,9 @@ impl StandIn {
                         &link,
                         &lines,
                         |own| {
+                            if matches!(own, Own::AgentsAgain {}) {
+                                wake.whole();
+                            }
                             heard.0.lock().unwrap().push(own);
                             heard.1.notify_all();
                             Ok(())
@@ -614,26 +764,55 @@ impl StandIn {
                 })
                 .unwrap();
         }
-        Linked {
+        let linked = Linked {
             link,
+            events,
             heard,
             stop,
             calls,
+            wake,
+            looked,
             instance: self.instance.clone(),
-        }
+        };
+        // Welcomed before the coordinator routes to it: answered, it does.
+        linked.call("list_workers", json!({})).unwrap();
+        linked
     }
 }
 
 /// A stand-in's live link.
 pub(crate) struct Linked {
     pub link: Arc<Link>,
+    /// The fleet's events it was told.
+    pub events: Arc<Mutex<Vec<vendetta_protocol::Event>>>,
     instance: Arc<Instance>,
     heard: Arc<(Mutex<Vec<Own>>, Condvar)>,
     stop: Arc<AtomicBool>,
     calls: Arc<vendetta_base::link::Calls>,
+    wake: Wake,
+    /// How often its agents were looked at to tell them.
+    looked: Arc<AtomicUsize>,
 }
 
 impl Linked {
+    /// Its agents changed: it tells them, and the coordinator has heard it.
+    pub(crate) fn tells(&self) {
+        // The first look's line is sent once the second begins.
+        for _ in 0..2 {
+            let before = self.looked.load(Ordering::SeqCst);
+            self.wake.look();
+            wait(
+                || "its agents are not looked at".into(),
+                || (self.looked.load(Ordering::SeqCst) != before).then_some(()),
+            );
+        }
+        // Answered after the lines before it.
+        let _ = self.call(
+            "fleet_list",
+            json!({"method": "list_sandboxes", "params": {}}),
+        );
+    }
+
     /// A call on a channel of its own, as a worker's lease calls are.
     pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value> {
         self.instance

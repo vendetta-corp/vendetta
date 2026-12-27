@@ -108,6 +108,17 @@ pub fn zombie(pid: u32) -> bool {
     imp::zombie(pid)
 }
 
+/// Whether process `pid` is stopped by a signal, as Ctrl+Z does.
+pub fn suspended(pid: u32) -> bool {
+    imp::suspended(pid)
+}
+
+/// Whether process `pid` runs no more, stopped or ended: a fork it was in the
+/// middle of when it was told to stop is over.
+pub(crate) fn halted(pid: u32) -> bool {
+    imp::halted(pid)
+}
+
 /// The process group in front of `pid`'s controlling terminal, its leader's
 /// pid; `None` when it has no terminal or is gone.
 pub fn foreground_group(pid: u32) -> Option<u32> {
@@ -496,6 +507,30 @@ mod tests {
     }
 
     #[test]
+    fn a_process_is_suspended_from_its_stop_signal_until_it_is_continued() {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let signal = |signal| {
+            // SAFETY: this test's own child, not reaped yet.
+            assert_eq!(unsafe { libc::kill(pid as libc::pid_t, signal) }, 0);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while suspended(pid) != (signal == libc::SIGSTOP) {
+                assert!(std::time::Instant::now() < deadline, "signal {signal}");
+                std::thread::yield_now();
+            }
+        };
+        assert!(!suspended(pid));
+        signal(libc::SIGSTOP);
+        signal(libc::SIGCONT);
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert!(!suspended(pid));
+    }
+
+    #[test]
     fn a_running_start_is_the_start_until_it_ends_unreaped() {
         // On macOS `ps` is root's by setuid, so it is read as another user's is.
         let mut other = std::process::Command::new("ps")
@@ -532,9 +567,9 @@ mod tests {
     }
 
     /// What a copy of this test binary runs as the process whose program a
-    /// test replaces.
+    /// test replaces or names.
     #[test]
-    #[ignore = "run by a_replaced_program_reads_deleted"]
+    #[ignore = "run by the tests of a program's name"]
     fn sleeper_for_a_replaced_program() {
         if vendetta_instance::var_os("VENDETTA_TEST_SLEEPER").is_some() {
             // sleep-ok: a stand-in process that idles until the test kills it.
@@ -569,6 +604,34 @@ mod tests {
         let mut deleted = program.into_os_string();
         deleted.push(" (deleted)");
         assert_eq!(after.map(PathBuf::into_os_string), Some(deleted));
+    }
+
+    /// A program with two hard links keeps the name it was started under,
+    /// whichever of them is looked at.
+    #[test]
+    fn a_hard_linked_program_keeps_the_name_it_was_started_by() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = std::fs::canonicalize(dir.path()).unwrap();
+        let [program, other] = ["program", "other"].map(|name| folder.join(name));
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        std::fs::hard_link(&program, &other).unwrap();
+        for started in [program.as_path(), std::path::Path::new("./program")] {
+            let mut child = vendetta_instance::command(started)
+                .args(["--ignored", "--exact", "--test-threads=1"])
+                .arg("process::tests::sleeper_for_a_replaced_program")
+                .env("VENDETTA_TEST_SLEEPER", "1")
+                .current_dir(&folder)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let named = [&other, &program, &other].map(|link| {
+                std::fs::read(link).unwrap();
+                executable(child.id())
+            });
+            let _ = child.kill();
+            let _ = child.wait();
+            assert_eq!(named, [(); 3].map(|()| Some(program.clone())));
+        }
     }
 
     /// What `vendetta process-identity` prints: this boot, and each pid's start,

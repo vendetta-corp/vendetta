@@ -34,7 +34,7 @@ mod sample;
 mod snapshot;
 
 use page::{HostView, State};
-use snapshot::{SandboxUsage, Snapshot};
+use snapshot::{Reserve, SandboxUsage, Snapshot};
 
 /// The fast sample and the page's publication.
 const SAMPLE: Duration = Duration::from_secs(2);
@@ -85,6 +85,7 @@ fn hostname() -> String {
 struct Remote {
     agents: Option<Vec<host::Agent>>,
     sandboxes: Vec<SandboxUsage>,
+    reserve: Option<Reserve>,
     /// Other workers by id: their name and what they last said.
     fleet: BTreeMap<String, Fleet>,
 }
@@ -173,6 +174,13 @@ fn remote_loop(client: Client, remote: Arc<Mutex<Remote>>) {
                 remote.lock().unwrap().sandboxes = sandboxes;
             }
             Err(error) => eprintln!("vendetta-resources: sandboxes: {error:#}"),
+        }
+        match client.call_timeout("claude_login", json!({}), CALL_TIME) {
+            Ok(answer) => {
+                remote.lock().unwrap().reserve =
+                    serde_json::from_value(answer["reserve"].clone()).unwrap_or_default();
+            }
+            Err(error) => eprintln!("vendetta-resources: Claude login: {error:#}"),
         }
         match client.call_timeout("fleet_resources", json!({}), Duration::from_secs(30)) {
             Ok(answer) => fleet_answer(&mut remote.lock().unwrap().fleet, &answer, now_ms()),
@@ -266,6 +274,7 @@ fn hold_ms() -> i64 {
 fn views(this: &Snapshot, remote: &Remote, now: i64) -> Vec<HostView> {
     let mut own = this.clone();
     own.sandboxes = remote.sandboxes.clone();
+    own.reserve = remote.reserve.clone();
     let mut others: Vec<HostView> = remote
         .fleet
         .values()
@@ -321,6 +330,7 @@ fn answer(call: &ServiceCall, this: &Snapshot, remote: &Remote) -> Result<Value>
         "snapshot" => {
             let mut own = this.clone();
             own.sandboxes = remote.sandboxes.clone();
+            own.reserve = remote.reserve.clone();
             Ok(serde_json::to_value(own)?)
         }
         "summary" => Ok(

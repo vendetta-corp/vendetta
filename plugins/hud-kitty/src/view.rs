@@ -212,6 +212,9 @@ mod tests {
 
     fn agent(pid: u32, state: State, updated_ms: i64) -> AgentInfo {
         AgentInfo {
+            early_keys: Vec::new(),
+            chat: None,
+            process_key_spent: false,
             provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: "界 Task".into(),
             state,
@@ -252,6 +255,7 @@ mod tests {
             session_id: String::new(),
             cwd: Default::default(),
             question_pending: false,
+            saves_messages: false,
             starting: false,
             bridge_stale_ms: None,
             limit_resets_ms: None,
@@ -262,16 +266,20 @@ mod tests {
             kept: false,
             ephemeral: false,
             annotations: Default::default(),
+            log_chat: None,
             picture: None,
             deletes_ms: None,
+            deletion: None,
             quiet: false,
             quiet_schedule: false,
+            flagged: false,
             declared: None,
             stopping_ms: None,
             created_ms: None,
             background: None,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         }
     }
 

@@ -1,4 +1,4 @@
-//! The owner's documents and videos for an agent on another machine (another
+//! The owner's photos, documents and videos for an agent on another machine (another
 //! worker's, or any from the coordinator's app): sent in pieces to its
 //! worker (`stage_agent_file`), which writes them where the agent reads
 //! them; the prompt then names that worker's path. Nothing is written here.
@@ -15,6 +15,20 @@ use std::{
 use vendetta_protocol::rpc::people::MAX_STAGED_PIECE;
 
 impl Router {
+    /// `image` as a file where `agent` reads it: here, or on its worker.
+    pub(super) fn photo_file(
+        &mut self,
+        agent: &Agent,
+        image: &vendetta_media::Image,
+    ) -> Result<PathBuf> {
+        if !self.files_unreachable(agent) {
+            return self.media.put(image);
+        }
+        let mut bytes = image.bytes();
+        let size = bytes.len() as u64;
+        self.stage_file(agent, &mut bytes, size, false, image.extension())
+    }
+
     /// A file the transport keeps, at `source`, written on `agent`'s worker
     /// as [`vendetta_media::photo_cache::Cache::put_file`] writes one here.
     pub(super) fn stage_kept(

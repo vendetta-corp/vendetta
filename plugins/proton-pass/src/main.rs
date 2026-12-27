@@ -5,8 +5,6 @@
 //! Values travel only in a call's answer, through pipes, never argv; nothing
 //! pass-cli prints is logged or passed on.
 mod fault;
-#[cfg(target_os = "macos")]
-mod keychain;
 mod pass;
 mod run;
 mod session;

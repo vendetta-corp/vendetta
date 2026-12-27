@@ -83,9 +83,17 @@ impl Alerts {
             state: AlertState::Pending,
             ended_ms: None,
             worker: None,
+            posted: false,
         };
         self.pending.push(alert.clone());
         Ok(alert)
+    }
+
+    /// Marks alert `id` as posted in every chat platform's root chat.
+    pub(crate) fn post(&mut self, id: u64) {
+        for alert in self.pending.iter_mut().filter(|alert| alert.id == id) {
+            alert.posted = true;
+        }
     }
 
     /// Fires every alert due by `now_ms`, earliest first; true when any did.

@@ -53,7 +53,8 @@ test("each manager and member shows what its own host says, not this chat's", as
   const { user } = await openApp("#/topic/t2", {
     before: async () => {
       await mock("/fleet?paired");
-      // Its member runs on vm, which this worker's pairing cannot reach.
+      // Its member runs on vm, which the coordinator does not hear.
+      await mock("/fleet?vm=unreachable");
       await mock("/on-workers?vm=t1");
     },
   });

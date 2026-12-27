@@ -388,7 +388,7 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     tmux = str(temp / 'worker/tmux.sock')
     config = temp / 'worker/worker.toml'
     env['VENDETTA_CONFIG'] = str(config)
-    config.write_text(owned_worker.tmux_table(tmux))
+    config.write_text(owned_worker.tmux_table(tmux) + owned_worker.NO_RESERVE)
     worker_log = temp / 'worker.log'
     sock_path = temp / 'worker/state/vendetta/coordinator/proxies/claude.sock'
 
@@ -715,7 +715,7 @@ def test_v7_worker_to_v6_coordinator(temp: Path):
     runtime = short_runtime('v6c-')
     tmux = str(root / 'tmux.sock')
     config = root / 'worker.toml'
-    config.write_text(owned_worker.tmux_table(tmux))
+    config.write_text(owned_worker.tmux_table(tmux) + owned_worker.NO_RESERVE)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
     env.update(
         XDG_STATE_HOME=str(state),
@@ -745,7 +745,9 @@ def test_v7_worker_to_v6_coordinator(temp: Path):
             sock_path = state / 'vendetta/coordinator/proxies/claude.sock'
             waiting.wait(lambda: sock_path.exists() and count_tokens(sock_path) == 200,
                          'v7 worker did not relay through v6 coordinator', 20)
-            assert seen_protocols[:2] == [7, 6], seen_protocols
+            # From its own protocol down, one at a time, to the coordinator's.
+            newest = seen_protocols[0]
+            assert newest > 6 and seen_protocols[:newest - 5] == list(range(newest, 5, -1)), seen_protocols
             assert seen_connects, 'no plain connect seen on v6 coordinator'
             print('PASS mixed 6/7: v7 worker falls back cleanly to old v6 coordinator without resuming fields')
     finally:
@@ -1208,7 +1210,7 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
     tmux = str(temp / 'sw/tmux.sock')
     config = temp / 'sw/worker.toml'
     env['VENDETTA_CONFIG'] = str(config)
-    config.write_text(owned_worker.tmux_table(tmux))
+    config.write_text(owned_worker.tmux_table(tmux) + owned_worker.NO_RESERVE)
     worker_log = temp / 'steady-worker.log'
     sock_path = temp / 'sw/state/vendetta/coordinator/proxies/claude.sock'
 

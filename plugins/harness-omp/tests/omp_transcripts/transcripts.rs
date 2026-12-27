@@ -946,7 +946,7 @@ vendetta_harness::both_ways! {
         assert_eq!(running.name, "bash");
         assert_eq!(running.status, vendetta_protocol::relayed::ToolStatus::Running);
         // The whole command, not the intent the line shows.
-        assert!(running.input.starts_with("ls -la\necho done"), "{}", running.input);
+        assert!(running.input.iter().any(|field| field.text == "ls -la\necho done"), "{:?}", running.input);
         assert!(running.output.is_none());
         writeln!(file, "{}", json!({"type":"message","message":{"role":"toolResult","toolCallId":"b1","content":[{"type":"text","text":"total 4\ndone\n"}]}})).unwrap();
         writeln!(file, "{}", json!({"type":"message","message":{"role":"toolResult","toolCallId":"r1","isError":true,"content":[{"type":"text","text":"missing"}]}})).unwrap();

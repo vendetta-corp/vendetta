@@ -12,11 +12,13 @@ use std::{
         Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{
     BuildInfo, Event,
     rpc::coordinator::{
-        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, Worker, WorkerState, valid_worker_id,
+        CALLS_PROTOCOL, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, RolloutLeftOut, Worker,
+        WorkerState, valid_worker_id,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -76,6 +78,9 @@ pub struct Record {
     /// is never sealed a synced credential nor granted a lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisioned_by: Option<String>,
+    /// Its kind, when its host is a run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<vendetta_protocol::rpc::hosts::RunKind>,
 }
 
 impl Record {
@@ -83,7 +88,26 @@ impl Record {
     pub(super) fn made(&self) -> bool {
         self.provisioned_by.is_some()
     }
+
+    /// Refuses a made host's that says more of itself than one has to: every
+    /// record is in one file, and in what each worker lists. Its run's kind is
+    /// the word of the worker that made it.
+    fn short(&self) -> Result<()> {
+        let said = Self {
+            run: None,
+            ..self.clone()
+        };
+        ensure!(
+            !self.made() || serde_json::to_vec(&said)?.len() <= MADE_RECORD,
+            "{}: the worker says too much of itself",
+            vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+        );
+        Ok(())
+    }
 }
+
+/// The most bytes of a made host's record.
+const MADE_RECORD: usize = 8 * 1024;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,7 +129,25 @@ pub(crate) struct Former {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// The owner removed it: its chats go from every app. One that left keeps
+    /// them, as it may join again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
+
+/// A worker's app address, as last checked from here.
+struct Address {
+    url: String,
+    answers: bool,
+    /// Checks in a row it did not answer, and when the last of them counted.
+    misses: u32,
+    missed: Option<Instant>,
+}
+
+/// An app address that answered is offered until it misses this many checks in a row.
+const ADDRESS_MISSES: u32 = 3;
+/// Misses closer together than this count as one: each new link checks again.
+const MISS_SPACING: Duration = Duration::from_secs(60);
 
 /// Former workers kept at most.
 const MAX_FORMER: usize = 256;
@@ -119,15 +161,26 @@ pub struct Registry {
     /// Linked workers: the link session that holds each.
     live: Mutex<HashMap<String, u64>>,
     next_session: AtomicU64,
+    /// The link protocol each worker last linked with, since this coordinator started.
+    spoken: Mutex<HashMap<String, u32>>,
     /// When each worker's last link ended, since this coordinator started.
     gone: Mutex<HashMap<String, i64>>,
     /// When each linked worker's link began.
     linked_at: Mutex<HashMap<String, i64>>,
+    /// What checking each linked worker's app address found, since this
+    /// coordinator started.
+    addresses: Mutex<HashMap<String, Address>>,
     opened_ms: i64,
     build: BuildInfo,
     publish: Publish,
     /// Counts changes: each link tells its worker once it moved.
     version: AtomicU64,
+}
+
+/// Whether `record` holds `name`. Files are kept under a worker's name, and a
+/// Mac's disk takes `Mac` and `mac` for one.
+fn same_name(record: &Record, name: &str) -> bool {
+    record.name.to_lowercase() == name.to_lowercase()
 }
 
 impl Registry {
@@ -142,8 +195,10 @@ impl Registry {
             former: Mutex::new(file.former),
             live: Mutex::default(),
             next_session: AtomicU64::new(1),
+            spoken: Mutex::default(),
             gone: Mutex::default(),
             linked_at: Mutex::default(),
+            addresses: Mutex::default(),
             opened_ms: now_ms(),
             build,
             publish,
@@ -204,8 +259,62 @@ impl Registry {
             .collect()
     }
 
+    /// Each linked worker's app address, for [`Self::address_checked`].
+    pub(super) fn app_addresses(&self) -> Vec<(String, String)> {
+        let live = self.live.lock().unwrap().clone();
+        let records = self.records.lock().unwrap();
+        (records.iter())
+            .filter(|record| live.contains_key(&record.id))
+            .filter_map(|record| Some((record.id.clone(), record.app_url.clone()?)))
+            .collect()
+    }
+
+    /// Worker `id`'s app address `url` answered at `now`, or nothing serves
+    /// there. Such a one is listed no more, until it answers.
+    pub(super) fn address_checked(&self, id: &str, url: &str, answered: bool, now: Instant) {
+        let mut addresses = self.addresses.lock().unwrap();
+        let known = addresses.get(id).filter(|known| known.url == url);
+        let was = known.map(|known| known.answers);
+        let (mut misses, mut missed) =
+            known.map_or((0, None), |known| (known.misses, known.missed));
+        if answered {
+            (misses, missed) = (0, None);
+        } else if missed.is_none_or(|at| now.saturating_duration_since(at) >= MISS_SPACING) {
+            (misses, missed) = (misses.saturating_add(1), Some(now));
+        }
+        let answers = answered || (was == Some(true) && misses < ADDRESS_MISSES);
+        addresses.insert(
+            id.to_owned(),
+            Address {
+                url: url.to_owned(),
+                answers,
+                misses,
+                missed,
+            },
+        );
+        drop(addresses);
+        if answers == was.unwrap_or(true) {
+            return;
+        }
+        let name = self.name(id).unwrap_or_default();
+        eprintln!(
+            "Coordinator: {name}'s app address {}",
+            if answers {
+                "answers again: apps are offered it"
+            } else {
+                "serves nothing: apps are not offered it"
+            }
+        );
+        self.changed();
+    }
+
     pub fn list(&self) -> Vec<Worker> {
         let live = self.live.lock().unwrap().clone();
+        let spoken = self.spoken.lock().unwrap().clone();
+        let silent: HashMap<String, String> = (self.addresses.lock().unwrap().iter())
+            .filter(|(_, address)| !address.answers)
+            .map(|(id, address)| (id.clone(), address.url.clone()))
+            .collect();
         let mut workers: Vec<Worker> = self
             .records
             .lock()
@@ -217,10 +326,10 @@ impl Registry {
                 os: record.os.clone(),
                 arch: record.arch.clone(),
                 tags: record.tags.clone(),
-                state: if live.contains_key(&record.id) {
-                    WorkerState::Linked
-                } else {
-                    WorkerState::Unreachable
+                state: match spoken.get(&record.id) {
+                    _ if !live.contains_key(&record.id) => WorkerState::Unreachable,
+                    Some(protocol) if *protocol < CALLS_PROTOCOL => WorkerState::NeedsUpdate,
+                    _ => WorkerState::Linked,
                 },
                 last_seen_ms: record.last_seen_ms,
                 build: BuildInfo {
@@ -229,8 +338,9 @@ impl Registry {
                     build: record.build.clone(),
                 },
                 outdated: outdated(record.revision.as_deref(), &record.build, &self.build),
-                app_url: record.app_url.clone(),
+                app_url: (record.app_url.clone()).filter(|url| silent.get(&record.id) != Some(url)),
                 icon: record.icon.clone(),
+                run: record.run.clone(),
                 sandboxes: Vec::new(),
                 leases: Vec::new(),
             })
@@ -272,12 +382,29 @@ impl Registry {
     /// Records a worker; `token` is kept as its digest only. A worker whose
     /// identity key the coordinator knows, enrolled still or formerly, is
     /// the same worker: it keeps its id and name, and the new token replaces
-    /// the old. Returns the worker's id.
-    pub fn enroll(&self, mut record: Record, token: &str) -> Result<String> {
+    /// the old. A key is public and a join proves none, so a made host's code
+    /// takes no other worker's: only that host's own again. Returns the
+    /// worker's id.
+    pub fn enroll(&self, record: Record, token: &str) -> Result<String> {
+        self.enroll_as(None, record, token)
+    }
+
+    /// `enroll`, for `again`, a worker whose join's answer may have been
+    /// lost: only while it is enrolled and has not linked.
+    pub(super) fn enroll_as(
+        &self,
+        again: Option<&str>,
+        mut record: Record,
+        token: &str,
+    ) -> Result<String> {
         let mut records = self.records.lock().unwrap();
         let known = records
             .iter()
             .position(|known| known.identity_pub == record.identity_pub);
+        let awaited = |id: &str| {
+            known.is_some_and(|known| records[known].id == id && records[known].last_seen_ms == 0)
+        };
+        ensure!(again.is_none_or(awaited), super::enroll::USED);
         let former = self
             .former
             .lock()
@@ -285,6 +412,15 @@ impl Registry {
             .iter()
             .find(|former| former.identity_pub == record.identity_pub)
             .cloned();
+        let its_own = |known: usize| {
+            let known = &records[known];
+            known.provisioned_by == record.provisioned_by && known.name == record.name
+        };
+        ensure!(
+            !record.made() || (former.is_none() && known.is_none_or(its_own)),
+            "{}: the identity key is another worker's",
+            vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+        );
         if let Some(index) = known {
             let known = &records[index];
             (record.id, record.name, record.enrolled_ms, record.icon) = (
@@ -297,7 +433,7 @@ impl Registry {
             record.id = former.id;
             record.icon = former.icon;
             // Its name, unless another worker took it meanwhile.
-            if !records.iter().any(|other| other.name == former.name) {
+            if !records.iter().any(|other| same_name(other, &former.name)) {
                 record.name = former.name;
             }
         }
@@ -305,20 +441,22 @@ impl Registry {
             known.is_some() || records.len() < MAX_WORKERS,
             "This coordinator has {MAX_WORKERS} workers; remove one first"
         );
-        ensure!(
-            !records
-                .iter()
-                .enumerate()
-                .any(|(index, other)| Some(index) != known
-                    && (other.name == record.name || other.id == record.id)),
-            "A worker named {} is enrolled; remove it first, or join with another --name",
-            record.name
-        );
+        // One joining again took its name when it first joined.
+        let taken = |other: &&Record| same_name(other, &record.name) || other.id == record.id;
+        if known.is_none()
+            && let Some(other) = records.iter().find(taken)
+        {
+            bail!(
+                "A worker named {} is enrolled; remove it first, or join with another --name",
+                other.name
+            );
+        }
         ensure!(valid_worker_id(&record.id), "Not a worker id");
         record.token_sha256 = digest(token);
         if record.enrolled_ms == 0 {
             record.enrolled_ms = now_ms();
         }
+        record.short()?;
         let id = record.id.clone();
         match known {
             Some(index) => records[index] = record,
@@ -375,18 +513,42 @@ impl Registry {
         self.records.lock().unwrap().clone()
     }
 
-    /// Whether worker `id` is linked now.
-    /// Whether worker `id` ever linked since it enrolled.
-    pub(crate) fn ever_linked(&self, id: &str) -> bool {
-        self.records
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|record| record.id == id && record.last_seen_ms != 0)
+    /// Enrolled worker `id`'s record.
+    pub(super) fn record(&self, id: &str) -> Option<Record> {
+        let records = self.records.lock().unwrap();
+        records.iter().find(|record| record.id == id).cloned()
     }
 
+    /// Whether worker `id` is a run's.
+    pub(super) fn is_run(&self, id: &str) -> bool {
+        let records = self.records.lock().unwrap();
+        records
+            .iter()
+            .any(|record| record.id == id && record.run.is_some())
+    }
+
+    /// Whether worker `id` is linked now.
     pub fn linked(&self, id: &str) -> bool {
         self.live.lock().unwrap().contains_key(id)
+    }
+
+    /// Refuses worker `id` while it is linked by a Vendetta older than calls
+    /// between workers take ([`CALLS_PROTOCOL`]): no call of theirs goes over
+    /// that link, only what the coordinator itself tells it.
+    pub fn current(&self, id: &str) -> Result<()> {
+        let spoken = self.spoken.lock().unwrap().get(id).copied();
+        ensure!(
+            !self.linked(id) || spoken.is_none_or(|protocol| protocol >= CALLS_PROTOCOL),
+            "worker_unreachable: {} needs the update: its Vendetta is older than the coordinator's",
+            self.name(id).unwrap_or_default()
+        );
+        Ok(())
+    }
+
+    /// Whether worker `id` is linked by link protocol `protocol` or a newer one.
+    pub fn speaks(&self, id: &str, protocol: u32) -> bool {
+        let spoken = self.spoken.lock().unwrap().get(id).copied();
+        self.linked(id) && spoken.is_some_and(|spoken| spoken >= protocol)
     }
 
     /// A worker's `hello`: its link session, once its token checks.
@@ -400,7 +562,8 @@ impl Registry {
         let Some(index) = Self::authentic(&records, &hello.worker_id, &hello.token) else {
             bail!("Unknown worker or revoked token: join again");
         };
-        let record = &mut records[index];
+        // Checked before any of it is kept.
+        let mut record = records[index].clone();
         record.version = hello.version.clone();
         record.revision = hello.revision.clone();
         record.build = hello.build.clone();
@@ -408,9 +571,15 @@ impl Registry {
         record.master_harness = hello.master_harness.clone();
         record.master_logins = hello.master_logins.clone();
         record.last_seen_ms = now_ms();
+        record.short()?;
+        records[index] = record;
         self.save(&records)?;
         drop(records);
         let session = self.next_session.fetch_add(1, Ordering::Relaxed);
+        self.spoken
+            .lock()
+            .unwrap()
+            .insert(hello.worker_id.clone(), hello.protocol);
         // A newer link of the same worker replaces the older, which then ends.
         self.live
             .lock()
@@ -459,6 +628,20 @@ impl Registry {
             .any(|record| record.id == id && record.provisioned_by.is_some())
     }
 
+    /// Enrolled worker `id`'s name.
+    pub fn name(&self, id: &str) -> Option<String> {
+        let records = self.records.lock().unwrap();
+        let record = records.iter().find(|record| record.id == id)?;
+        Some(record.name.clone())
+    }
+
+    /// The id of the enrolled worker `name`.
+    pub fn id_of(&self, name: &str) -> Option<String> {
+        let records = self.records.lock().unwrap();
+        let record = records.iter().find(|record| record.name == name)?;
+        Some(record.id.clone())
+    }
+
     /// Whether worker `id` is enrolled directly as one of the owner's workers
     /// (not provisioned on another host).
     pub fn is_owner_worker(&self, id: &str) -> bool {
@@ -467,6 +650,39 @@ impl Registry {
             .unwrap()
             .iter()
             .any(|record| record.id == id && record.provisioned_by.is_none())
+    }
+
+    /// The workers on hosts other workers made.
+    pub fn all_provisioned(&self) -> Vec<String> {
+        let records = self.records.lock().unwrap();
+        let made = records.iter().filter(|record| record.made());
+        made.map(|record| record.id.clone()).collect()
+    }
+
+    /// The hosts workers made, for a rollout to leave out; `before` is what it
+    /// knew of them, kept across the coordinator's restart.
+    pub(super) fn left_out(&self, before: &[RolloutLeftOut]) -> Vec<RolloutLeftOut> {
+        let spoken = self.spoken.lock().unwrap().clone();
+        let records = self.records.lock().unwrap();
+        let made = records.iter().filter(|record| record.made());
+        made.map(|record| {
+            let link_protocol = spoken.get(&record.id).copied().unwrap_or_else(|| {
+                let known = before.iter().find(|host| host.id == record.id);
+                known.map_or(LINK_PROTOCOL, |host| host.link_protocol)
+            });
+            let maker = records
+                .iter()
+                .find(|maker| Some(&maker.id) == record.provisioned_by.as_ref());
+            RolloutLeftOut {
+                id: record.id.clone(),
+                name: record.name.clone(),
+                made_by: maker.map(|maker| maker.name.clone()),
+                run: record.run.is_some(),
+                link_protocol,
+                cut_off: link_protocol < CALLS_PROTOCOL,
+            }
+        })
+        .collect()
     }
 
     /// Refuses `what` for worker `id` when it runs on a host another worker
@@ -481,33 +697,47 @@ impl Registry {
         Ok(())
     }
 
-    /// The workers `parent` made, and whether each is linked.
+    /// The workers `parent` made, and whether each is linked, else for how
+    /// long it is not.
     pub fn provisioned_by(
         &self,
         parent: &str,
     ) -> Vec<vendetta_protocol::rpc::hosts::ProvisionedWorker> {
         let live = self.live.lock().unwrap().clone();
+        let gone = self.gone.lock().unwrap().clone();
+        let now = now_ms();
         self.records
             .lock()
             .unwrap()
             .iter()
             .filter(|record| record.provisioned_by.as_deref() == Some(parent))
-            .map(|record| vendetta_protocol::rpc::hosts::ProvisionedWorker {
-                id: record.id.clone(),
-                name: record.name.clone(),
-                linked: live.contains_key(&record.id),
+            .map(|record| {
+                let linked = live.contains_key(&record.id);
+                // One that never linked, since it enrolled.
+                let since = gone
+                    .get(&record.id)
+                    .copied()
+                    .unwrap_or(self.opened_ms.max(record.enrolled_ms));
+                vendetta_protocol::rpc::hosts::ProvisionedWorker {
+                    id: record.id.clone(),
+                    name: record.name.clone(),
+                    linked,
+                    unlinked_ms: if linked { 0 } else { now - since }.max(0).unsigned_abs(),
+                }
             })
             .collect()
     }
 
-    /// Unenrolls worker `id`; false when there is none.
-    pub fn remove(&self, id: &str) -> Result<bool> {
+    /// Unenrolls worker `id`, `by_owner` for good; false when there is none.
+    pub fn remove(&self, id: &str, by_owner: bool) -> Result<bool> {
         let mut records = self.records.lock().unwrap();
         let Some(index) = records.iter().position(|record| record.id == id) else {
             return Ok(false);
         };
         let gone = records.remove(index);
-        {
+        self.addresses.lock().unwrap().remove(id);
+        // A run's never joins again: its machine is gone.
+        if gone.run.is_none() {
             // Kept by its identity key: joining again, it is the same worker.
             let mut former = self.former.lock().unwrap();
             former.retain(|known| known.identity_pub != gone.identity_pub);
@@ -516,6 +746,7 @@ impl Registry {
                 id: gone.id,
                 name: gone.name,
                 icon: gone.icon,
+                removed: by_owner,
             });
             let excess = former.len().saturating_sub(MAX_FORMER);
             former.drain(..excess);
@@ -523,20 +754,28 @@ impl Registry {
         self.save(&records)?;
         drop(records);
         self.live.lock().unwrap().remove(id);
+        self.spoken.lock().unwrap().remove(id);
         self.changed();
         Ok(true)
+    }
+
+    /// Worker `id`, that left or was removed and has not joined again; never a
+    /// run's, whose end removes it.
+    pub(crate) fn former(&self, id: &str) -> Option<Former> {
+        let former = self.former.lock().unwrap();
+        former.iter().find(|one| one.id == id).cloned()
     }
 
     /// A worker leaving with its own token.
     pub fn leave(&self, id: &str, token: &str) -> Result<()> {
         let known = Self::authentic(&self.records.lock().unwrap(), id, token).is_some();
         ensure!(known, "Unknown worker or revoked token");
-        self.remove(id).map(drop)
+        self.remove(id, false).map(drop)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::{Arc, atomic::AtomicUsize};
 
@@ -568,7 +807,7 @@ mod tests {
         (registry, events)
     }
 
-    fn record(id: &str, name: &str) -> Record {
+    pub(in crate::coordinator) fn record(id: &str, name: &str) -> Record {
         Record {
             id: id.into(),
             name: name.into(),
@@ -580,7 +819,7 @@ mod tests {
         }
     }
 
-    fn hello(id: &str, token: &str, build: &str) -> LinkHello {
+    pub(in crate::coordinator) fn hello(id: &str, token: &str, build: &str) -> LinkHello {
         LinkHello {
             worker_id: id.into(),
             token: token.into(),
@@ -618,15 +857,36 @@ mod tests {
         assert_eq!(registry.enroll(again, "token-3").unwrap(), a);
         assert_eq!(registry.records()[0].name, "a");
         // Another identity never takes its name.
-        let mut other = record("0000000000000003", "a");
-        other.identity_pub = "id-other".into();
-        assert!(registry.enroll(other, "x").is_err());
+        for name in ["a", "A"] {
+            let mut other = record("0000000000000003", name);
+            other.identity_pub = "id-other".into();
+            let refused = registry.enroll(other, "x").unwrap_err().to_string();
+            assert!(
+                refused.contains("A worker named a is enrolled"),
+                "{refused}"
+            );
+        }
         assert_eq!(
             registry
                 .enroll(record("0000000000000003", "b"), "x")
                 .unwrap(),
             "0000000000000003"
         );
+    }
+
+    #[test]
+    fn a_name_taken_meanwhile_in_another_case_does_not_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let (a, b) = ("00112233aabbccdd", "ffeeddccbbaa9988");
+        registry.enroll(record(a, "desk"), "token-a").unwrap();
+        registry.leave(a, "token-a").unwrap();
+        registry.enroll(record(b, "Desk"), "token-b").unwrap();
+        let mut again = record("0000000000000001", "laptop");
+        again.identity_pub = "id-desk".into();
+        assert_eq!(registry.enroll(again, "token-2").unwrap(), a);
+        let names: Vec<_> = registry.records().into_iter().map(|r| r.name).collect();
+        assert_eq!(names, ["Desk", "laptop"]);
     }
 
     #[test]
@@ -652,6 +912,78 @@ mod tests {
         assert_eq!(registry.list()[0].icon.as_deref(), Some("🦀"));
         registry.set_icon(a, None).unwrap();
         assert_eq!(registry.list()[0].icon, None);
+    }
+
+    #[test]
+    fn only_an_app_address_that_answers_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let a = "00112233aabbccdd";
+        registry.enroll(record(a, "a"), "token-a").unwrap();
+        let url = "wss://a.example/v1";
+        let mut said = hello(a, "token-a", "b1");
+        said.app_url = Some(url.into());
+        let session = registry.link(&said).unwrap();
+        let listed = || registry.list()[0].app_url.clone();
+        assert_eq!(registry.app_addresses(), [(a.to_owned(), url.to_owned())]);
+        // Never seen to answer: one miss is enough, and every link hears it.
+        let start = Instant::now();
+        let version = registry.version();
+        registry.address_checked(a, url, false, start);
+        assert_eq!(listed(), None);
+        assert!(registry.version() > version);
+        registry.address_checked(a, url, true, start);
+        assert_eq!(listed().as_deref(), Some(url));
+        // Once it answered, a restart of its app costs it nothing.
+        let version = registry.version();
+        for round in 1..ADDRESS_MISSES {
+            // Several links within a moment each check it: one miss.
+            for _ in 0..5 {
+                registry.address_checked(a, url, false, start + MISS_SPACING * round);
+            }
+        }
+        assert_eq!(listed().as_deref(), Some(url));
+        assert_eq!(registry.version(), version);
+        registry.address_checked(a, url, false, start + MISS_SPACING * ADDRESS_MISSES);
+        assert_eq!(listed(), None);
+        // Another address is judged anew.
+        said.app_url = Some("wss://a.example:8743/v1".into());
+        registry.link(&said).unwrap();
+        assert_eq!(listed(), said.app_url);
+        // One not linked, as a laptop asleep, is not checked and keeps its address.
+        registry.unlink(a, session + 1);
+        assert!(registry.app_addresses().is_empty());
+        assert_eq!(listed(), said.app_url);
+    }
+
+    #[test]
+    fn a_pass_checks_each_address_once_until_it_is_due_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let a = "00112233aabbccdd";
+        registry.enroll(record(a, "a"), "token-a").unwrap();
+        // Nothing publishes its port yet.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = port.local_addr().unwrap();
+        drop(port);
+        let mut said = hello(a, "token-a", "b1");
+        said.app_url = Some(format!("ws://{address}/v1"));
+        registry.link(&said).unwrap();
+        let mut checked = HashMap::new();
+        let hour = Duration::from_secs(3600);
+        let mut pass = |retry| {
+            super::super::serve::check_due(&registry, &mut checked, (hour, retry), &|| ());
+            registry.list()[0].app_url.clone()
+        };
+        assert_eq!(pass(hour), None);
+        // Published: seen by the retry of a first miss, not before.
+        let port = std::net::TcpListener::bind(address).unwrap();
+        let app = std::thread::spawn(move || {
+            tungstenite::accept(port.accept().unwrap().0).unwrap();
+        });
+        assert_eq!(pass(hour), None);
+        assert_eq!(pass(Duration::ZERO), said.app_url);
+        app.join().unwrap();
     }
 
     #[test]
@@ -756,7 +1088,7 @@ mod tests {
         assert_eq!(registry.list()[0].state, WorkerState::Linked);
         registry.unlink(a, newer);
         assert_eq!(registry.list()[0].state, WorkerState::Unreachable);
-        assert!(registry.remove(b).unwrap());
+        assert!(registry.remove(b, true).unwrap());
         assert!(registry.link(&hello(b, "token-b", "b1")).is_err());
         assert!(registry.leave(a, "token-b").is_err());
         registry.leave(a, "token-a").unwrap();

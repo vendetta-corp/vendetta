@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-tui"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "The Vendetta chooser in the terminal: a client of the worker and the terminals"
 repository = "https://github.com/vendetta-corp/vendetta"

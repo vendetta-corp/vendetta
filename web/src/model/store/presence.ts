@@ -4,9 +4,11 @@ import { type AlertSound } from "../../kit/alerts";
 import * as chat from "../../kit/chatState";
 import { displayName } from "../../kit/chatState";
 import { MAC, boundLetters } from "../../kit/keymap";
-import { type Message, notifies, sourceLabel } from "../../kit/models";
+import type * as Wire from "../../kit/wire";
+import { type Message, notifies, sourceLabel, unreachableWorker } from "../../kit/models";
 import * as webPush from "../push";
-import { writeLocal } from "../storage";
+import { here, pushPlace, pushesFor, pushesFromHere } from "../servers";
+import { readLocal, writeLocal } from "../storage";
 import { closeMedia } from "../viewer";
 import type { AppStore } from "../store";
 import { ALERT_NOTICE_MS, type AlertNotice, MESSAGE_NOTICE_MS, type Toast, nextToastId, pagesOpen } from "./types";
@@ -15,19 +17,45 @@ import { ALERT_NOTICE_MS, type AlertNotice, MESSAGE_NOTICE_MS, type Toast, nextT
 const unreadFor = new WeakMap<chat.ChatState, Map<string, boolean>>();
 const unreadChatsOf = new WeakMap<chat.ChatState, number>();
 
+/** What the server that pushes was last told of this browser's subscription. */
+interface PushTold {
+  server: string;
+  endpoint?: string;
+  at: number;
+}
+
+const PUSH_TOLD_MS = 24 * 60 * 60 * 1000;
+
 export class PresenceSlice {
+  /** The chat in the message log an app's chat is drawn from; none for one drawn from its messages. */
+  logOf(this: AppStore, topic?: string): Wire.ChatInLog | undefined {
+    return topic ? this.state.topics[topic]?.log : undefined;
+  }
+
   /** Vendetta holds older messages of the chat than this browser does. */
   hasOlder(this: AppStore, topic?: string): boolean {
+    const log = this.logOf(topic);
+    if (log) return this.log.hasOlder(log.worker, log.chat);
     return chat.hasOlder(this.state, topic);
   }
 
   /** The chat's older messages are on their way. */
   loadingOlder(this: AppStore, topic?: string): boolean {
+    const log = this.logOf(topic);
+    if (log) return this.log.loadingOlder(log.worker, log.chat);
     return chat.loadingOlder(this.state, topic);
+  }
+
+  /** The chat's older messages could not be read, and are asked for again only by the reader. */
+  olderRefused(this: AppStore, topic?: string): boolean {
+    const log = this.logOf(topic);
+    return !!log && this.log.olderRefused(log.worker, log.chat);
   }
 
   /** Asks for the chat's messages before the oldest held, as the owner scrolls up to it; nothing while some are on their way. */
   loadOlder(this: AppStore, topic?: string) {
+    const log = this.logOf(topic);
+    if (log) return this.log.loadOlder(log.worker, log.chat);
     const [next, effects] = chat.loadOlder(this.state, topic);
     this.state = next;
     for (const effect of effects) if (effect.type === "older") this.askOlder(effect.topic, effect.before);
@@ -45,10 +73,10 @@ export class PresenceSlice {
   }
 
   markRead(this: AppStore, topic?: string) {
-    const [next, upto] = chat.markAllRead(this.state, topic);
-    if (upto === undefined) return;
+    const [next, mark] = chat.markAllRead(this.state, topic);
+    if (!mark) return;
     this.state = next;
-    this.sendFrame({ type: "read", topic: topic ?? null, upto: String(upto) });
+    this.sendFrame({ type: "read", topic: topic ?? null, ...mark });
     this.updateBadge();
     this.scheduleSave();
     this.changed();
@@ -89,13 +117,12 @@ export class PresenceSlice {
   }
 
   markReadCovering(this: AppStore, topics: string[]): number {
-    const reads: { topic: string; upto: string }[] = [];
+    const reads: ({ topic: string } & chat.ReadMark)[] = [];
     let state = this.state;
     for (const topic of topics) {
-      const [next, upto] = chat.markAllRead(state, topic);
-      if (upto === undefined) continue;
+      const [next, mark] = chat.markAllRead(state, topic, true);
       state = next;
-      reads.push({ topic, upto: String(upto) });
+      if (mark) reads.push({ topic, ...mark });
     }
     if (reads.length > 0) {
       this.state = state;
@@ -175,6 +202,8 @@ export class PresenceSlice {
   updateBadge(this: AppStore) {
     const count = chat.totalUnread(this.state);
     document.title = count ? `(${count}) Vendetta` : "Vendetta";
+    // The icon counts for the server whose pushes this browser takes.
+    if (!this.pushEnabled && pushPlace()) return;
     const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
     if (count) nav.setAppBadge?.(count).catch(() => {});
     else nav.clearAppBadge?.().catch(() => {});
@@ -272,20 +301,26 @@ export class PresenceSlice {
       return this.changed();
     }
     this.pushEnabled = true;
-    writeLocal("webPush", true);
+    writeLocal("webPush", pushesFor()?.key ?? true);
     await this.syncPush();
   }
 
   async disablePush(this: AppStore): Promise<void> {
+    const from = pushesFromHere() ? undefined : pushPlace();
     this.pushEnabled = false;
     this.pushProblem = undefined;
     writeLocal("webPush", false);
-    this.sendFrame({ type: "web_push_unsubscribe" });
+    writeLocal("pushTold", null);
+    if (!from) this.sendFrame({ type: "web_push_unsubscribe" });
+    // One that is off learns it from the push service, as the subscription ends here.
+    else void webPush.tell(from.url, from.pairing.token, false).catch(() => {});
     this.changed();
     await webPush.unsubscribe().catch(() => {});
   }
 
+  /** Names this browser's subscription to the server that pushes, whichever server the page is on. */
   async syncPush(this: AppStore): Promise<void> {
+    if (!pushesFromHere()) return this.syncPushElsewhere();
     if (!this.pushEnabled) return;
     const key = this.state.webPushKey;
     if (!key) {
@@ -294,18 +329,57 @@ export class PresenceSlice {
       return this.changed();
     }
     if (webPush.unsupported() || Notification.permission !== "granted") {
-      this.pushProblem = Notification.permission === "denied" ? "Blocked in the browser's site settings." : webPush.unsupported();
+      this.pushProblem = webPush.unsupported() ?? (Notification.permission === "denied" ? "Blocked in the browser's site settings." : undefined);
       return this.changed();
     }
     try {
       const subscription = await webPush.subscribe(key);
       if (!this.pushEnabled || key !== this.state.webPushKey) return;
-      this.sendFrame({ type: "web_push_subscribe", key, subscription });
+      if (this.sendFrame({ type: "web_push_subscribe", key, subscription })) writeLocal("pushTold", { server: here, endpoint: subscription.endpoint, at: Date.now() } satisfies PushTold);
       this.pushProblem = undefined;
     } catch {
       this.pushProblem = "The browser's push service could not be reached. It is tried again on the next connection.";
     }
     this.changed();
+  }
+
+  /**
+   * On another server than the pushes come from, that one is told over a connection of its own, which
+   * touches nothing of this page's: when the subscription changed, and once a day.
+   */
+  async syncPushElsewhere(this: AppStore): Promise<void> {
+    const from = pushPlace();
+    if (!from) return;
+    const say = (problem?: string) => {
+      if (this.pushEnabled) this.pushProblem = problem;
+      this.changed();
+    };
+    if (webPush.unsupported() || Notification.permission !== "granted") {
+      return say(webPush.unsupported() ?? (Notification.permission === "denied" ? "Blocked in the browser's site settings." : undefined));
+    }
+    const told = readLocal<PushTold | null>("pushTold", null);
+    const known = told?.server === from.key && told.endpoint === (await webPush.endpoint().catch(() => undefined));
+    if (known && Date.now() - told.at < PUSH_TOLD_MS) return;
+    try {
+      const { endpoint, why } = await webPush.tell(from.url, from.pairing.token, true);
+      if (pushPlace()?.key !== from.key) return;
+      if (endpoint) writeLocal("pushTold", { server: from.key, endpoint, at: Date.now() } satisfies PushTold);
+      say(why && `${from.name}: ${why}`);
+    } catch {
+      // What it was told before still holds.
+      say(known ? undefined : `${from.name} could not be reached to turn them on. It is tried again on the next connection.`);
+    }
+  }
+
+  /** Whether this page, in front, shows a push for `target` itself, so the browser need not. */
+  showsPush(this: AppStore, target: webPush.PushTarget): boolean {
+    if (!this.isOnline || this.leaving) return false;
+    if (pushesFromHere()) return true;
+    const from = pushPlace();
+    if (!from || !this.sameFleet(from) || !target.fleetKey) return false;
+    const found = chat.pushOpen(this.state, target.topic, target.fleetKey);
+    const topic = found !== "wait" && found.topic ? this.state.topics[found.topic] : undefined;
+    return !!topic && !unreachableWorker(topic, this.endpoints);
   }
 
   setAlertSounds(this: AppStore, value: boolean) {

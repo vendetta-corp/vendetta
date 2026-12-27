@@ -157,8 +157,15 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "app_snapshot"
                 | "auto_delete_plan"
                 | "caller_identity"
+                | "chat_log"
+                | "chat_log_changes"
+                | "chat_log_chats"
+                | "chat_log_file"
+                | "chat_log_page"
+                | "chat_log_row"
                 | "check_links"
                 | "check_project_file"
+                | "conversation_unsaved"
                 | "coordinator_status"
                 | "deletions_list"
                 | "expose_targets"
@@ -169,9 +176,12 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "list_tmux_sessions"
                 | "list_workers"
                 | "notifications"
+                | "page_state"
                 | "picture_targets"
                 | "pins"
+                | "waiting_deletions"
                 | "preview_schedule"
+                | "read_page"
                 | "process_gone"
                 | "process_replaced"
                 | "project_files"
@@ -194,6 +204,27 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "ui_page"
                 | "ui_set_page"
                 | "worker_status"
+        )
+}
+
+/// Whether a call of another worker's changes nothing here, so that asking it
+/// twice is as good as once: the reads above, and those of its own machine.
+pub(crate) fn changes_nothing(method: &str) -> bool {
+    is_read_method(method)
+        || matches!(
+            method,
+            "agent_instructions"
+                | "agent_place"
+                | "host_list"
+                | "host_options"
+                | "jobs"
+                | "prepare_agent_messages"
+                | "read_agent_file"
+                | "read_agent_file_image"
+                | "read_final"
+                | "sandbox_project_remove_plan"
+                | "sandbox_runtimes"
+                | "wait_for_agent"
         )
 }
 
@@ -507,6 +538,9 @@ impl Control {
         {
             project = name.clone();
         }
+        let carried =
+            vendetta_agents::agents::session_profiles::carried(agent.pid, &identity.start)
+                .unwrap_or_default();
         let mut described = vendetta_protocol::rpc::agents::Described {
             id: id.to_owned(),
             provider: agent.provider.to_string(),
@@ -531,10 +565,8 @@ impl Control {
             tmux_session_id: String::new(),
             tmux_session_name: String::new(),
             managed: false,
-            launch_token: vendetta_agents::agents::session_profiles::process_marker(
-                agent.pid,
-                &identity.start,
-            ),
+            launch_token: carried.profile,
+            chat: carried.chat,
             server_key: identity.server.clone(),
             source: agent.source.clone(),
             question_pending: agent.question_pending,
@@ -553,6 +585,9 @@ impl Control {
             background: agent.background,
             turn_started_ms: agent.turn_started_ms,
             permission_mode: agent.permission_mode.clone(),
+            choice_ms: agent.choice_ms,
+            saves_messages: !agent.session_id.is_empty()
+                && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str()),
         };
         if let Some(pane) = pane {
             described.project = pane.project().to_owned();
@@ -570,19 +605,20 @@ impl Control {
     }
 
     pub(super) fn live_handle(&mut self, conversation: &str) -> Option<String> {
-        self.live_agent(conversation).map(|(id, _)| id)
+        self.live_agent(conversation).ok()?.map(|(id, _)| id)
     }
 
     /// The process of a conversation's live agent, if one runs.
     pub(super) fn live_pid(&mut self, conversation: &str) -> Option<u32> {
-        self.live_agent(conversation).map(|(_, pid)| pid)
+        self.live_agent(conversation).ok()?.map(|(_, pid)| pid)
     }
 
     /// The handle and process of a conversation's live agent: a handle this
     /// connection holds whose processes still run, else the agent a recent
     /// scan shows, else a fresh scan's. Never a whole listing: `agent_info`
-    /// asks on every call.
-    pub(super) fn live_agent(&mut self, conversation: &str) -> Option<(String, u32)> {
+    /// asks on every call. An error when that scan failed, so whether one runs
+    /// is not known.
+    pub(super) fn live_agent(&mut self, conversation: &str) -> Result<Option<(String, u32)>> {
         let key = |identity: &Identity| {
             conversation_key(
                 &identity.boot,
@@ -595,7 +631,7 @@ impl Control {
         let (panes, unplaced) = match self.recent_scan(recent_read()) {
             Some(scan) => (scan.panes.clone(), scan.unplaced.clone()),
             None => {
-                let (_, panes) = self.snapshot().ok()?;
+                let (_, panes) = self.snapshot()?;
                 (panes, self.unplaced.clone())
             }
         };
@@ -608,7 +644,7 @@ impl Control {
         if let Some((id, identity)) = held {
             let found = (id.clone(), identity.pid);
             if self.still(&found.0).is_ok() {
-                return Some(found);
+                return Ok(Some(found));
             }
         }
         // Only the agents the key can name cost a read of their processes.
@@ -620,7 +656,7 @@ impl Control {
             }
             None => pid == Some(agent.pid),
         };
-        let identity = panes
+        let found = panes
             .iter()
             .filter(|pane| !pane.dead)
             .flat_map(|pane| {
@@ -636,9 +672,11 @@ impl Control {
                     .filter(|found| may_be(&found.agent))
                     .map(|found| Self::identity(None, &found.agent)),
             )
-            .find(|identity| !identity.start.is_empty() && key(identity) == conversation)?;
-        let pid = identity.pid;
-        Some((self.handle(identity), pid))
+            .find(|identity| !identity.start.is_empty() && key(identity) == conversation);
+        Ok(found.map(|identity| {
+            let pid = identity.pid;
+            (self.handle(identity), pid)
+        }))
     }
 
     pub(super) fn resolve(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {

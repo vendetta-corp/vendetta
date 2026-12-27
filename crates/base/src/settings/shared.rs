@@ -97,16 +97,19 @@ pub struct Entry {
     pub settings: toml::Table,
 }
 
+impl Entry {
+    /// Whether it applies to a worker named `name`, on `os`, tagged `tags`.
+    pub fn selects(&self, name: &str, os: &str, tags: &[String]) -> bool {
+        self.on.as_ref().is_none_or(|on| on.selects(name, os, tags))
+    }
+}
+
 /// The shared layer `entries` give a worker named `name` on `os` tagged
 /// `tags`: each selecting entry in order, a later one winning per key.
 pub fn resolve(entries: &[Entry], name: &str, os: &str, tags: &[String]) -> toml::Table {
     let mut layer = toml::Table::new();
     for entry in entries {
-        if entry
-            .on
-            .as_ref()
-            .is_none_or(|on| on.selects(name, os, tags))
-        {
+        if entry.selects(name, os, tags) {
             vendetta_protocol::config::merge(&mut layer, entry.settings.clone());
         }
     }
@@ -126,6 +129,8 @@ mod tests {
         for shared in [
             "icons",
             "auto_delete.after",
+            "harnesses.claude.args",
+            "harnesses.claude.env.LANG",
             "harnesses.claude.login",
             "harnesses.omp.logins.claude",
             "plugins.telegram.enabled",
@@ -174,6 +179,10 @@ mod tests {
             "[auto_delete]\nenabled = true\n[plugins.ntfy]\nenabled = true\n",
         ))
         .unwrap();
+        check(&table(
+            "[harnesses.claude]\nargs = ['--dangerously-skip-permissions']\nenv = { LANG = 'C' }\n",
+        ))
+        .unwrap();
         // A plugin the coordinator does not ship: any key but the never-list's.
         check(&table(
             "[plugins.not-shipped]\nmode = 'x'\nenabled = true\n",
@@ -196,6 +205,10 @@ mod tests {
             "[plugins.not-shipped]\nsound_file = '/tmp/x'\n",
             "[auto_delete]\nafter = 'soon'\n",
             "placement = []\n",
+            "[harnesses.claude]\ncommand = ['claude1']\n",
+            "[harnesses.claude]\nargs = '--one'\n",
+            "[harnesses.claude]\nargs = ['--api-key=invented']\n",
+            "[harnesses.claude.env]\nANTHROPIC_API_KEY = 'pass://v/i'\n",
         ] {
             assert!(check(&table(bad)).is_err(), "{bad}");
         }

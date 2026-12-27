@@ -3,6 +3,7 @@
 import { type TimingPreview, parsePreview, parseStatus } from "../../kit/schedules";
 import { type TaskChange, changeArgs } from "../../kit/tasks";
 import type { AppStore, RequestOutcome } from "../store";
+import { RUN_WAIT } from "../store/types";
 
 export class SchedulesSlice {
   // MARK: Tasks
@@ -61,7 +62,7 @@ export class SchedulesSlice {
   }
 
   async changeSchedule(this: AppStore, action: string, args: unknown, success?: string): Promise<RequestOutcome> {
-    const outcome = await this.call("schedule", action, args, action === "run" ? 200 : 45);
+    const outcome = await this.call("schedule", action, args, action === "run" ? RUN_WAIT : 45);
     if (outcome.kind === "done") {
       if (success) this.showToast(success);
     } else if (outcome.kind === "failed") {

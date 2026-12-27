@@ -153,6 +153,7 @@ fn history_arrives_as_one_frame() {
         (state.epoch.clone(), state.seq)
     };
     let entry = |owner: bool, response: bool, text: &str, key: u64| crate::HistoryEntry {
+        source: None,
         owner,
         text: text.into(),
         ts_ms: 1_700_000_000_000 + key as i64,
@@ -374,7 +375,7 @@ fn history_shows_owner_prompts_as_written() {
     // Text sent from a page shows as written, with the page's title.
     let page = page_prompt(
         "Arms \"+\" core",
-        Path::new("/pages/2026-10-29-arms (v2).html"),
+        "/pages/2026-10-29-arms (v2).html",
         "EZ curl 32.5x12\nDone",
     );
     assert_eq!(
@@ -392,7 +393,7 @@ fn history_shows_owner_prompts_as_written() {
     );
     let ends: String = wire::LINE_BREAKS.iter().collect();
     let title = format!("a{ends}b");
-    let named = page_prompt(&title, Path::new(&format!("/pages{ends}/a.html")), "x");
+    let named = page_prompt(&title, &format!("/pages{ends}/a.html"), "x");
     assert_eq!(named.split(wire::LINE_BREAKS).count(), 2, "{named:?}");
     assert_eq!(owner_text(&named), Some(("x".to_owned(), Some(title))));
     let replied = format!(

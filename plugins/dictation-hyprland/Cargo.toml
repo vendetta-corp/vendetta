@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-dictation-hyprland"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Hyprland frontend for Vendetta dictation: focus capture, the cancel key, and paste"
 license = "AGPL-3.0-only"

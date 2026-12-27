@@ -7,11 +7,6 @@ export function agentLine(text: string): string | undefined {
   return kit.commandAgentLine(text);
 }
 
-/** An agent line's own link text, when it is `[text](vendetta://conversation/…)`. */
-export function agentLineLabel(text: string): string | undefined {
-  return kit.commandAgentLineLabel(text);
-}
-
 /** The agent lines of a reply's Markdown, as written: each paragraph or list item that is one. */
 export function agentLines(markdown: string): string[] {
   return (JSON.parse(kit.commandAgentLines(markdown)) as { text: string }[]).map((line) => line.text);

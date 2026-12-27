@@ -1,10 +1,12 @@
 """Keeps tests/slot's locks until the command it becomes, and what that left running, have ended.
 
-`hold(TOKEN, COMMAND)` is called by the process that has the locks and is about to become the command:
+`hold(TOKEN, COMMAND, LOCKS)` is called by the process that has the locks and is about to become the command:
 they are then held by a process of its own session, which no signal to the command's group reaches. When
 the command has ended it ends what that left, whatever carries VENDETTA_TEST_RUN=TOKEN, and only then
-lets go."""
+lets go. It says what it ended after that: nobody may be reading."""
 
+import contextlib
+import io
 import os
 import select
 import signal
@@ -13,8 +15,9 @@ import sys
 import reaper
 
 
-def hold(token, command):
-    """Returns once the holder watches this process. One that failed says nothing, and nothing may run."""
+def hold(token, command, locks):
+    """Returns once the holder watches this process, with LOCKS, the locks' open files. One that failed says
+    nothing, and nothing may run."""
     pid = os.getpid()
     ready, tell = os.pipe()
     if os.fork():
@@ -41,7 +44,13 @@ def hold(token, command):
         queue.control(None, 1)
     else:
         select.select([ended], [], [])
-    if token and (left := reaper.kill_marked(reaper.RUN, token)):
+    with contextlib.redirect_stderr(io.StringIO()) as said:
+        left = reaper.kill_marked(reaper.RUN, token) if token else {}
+    for lock in locks:
+        os.close(lock)
+    # A write to a full pipe waits for as long as its reader does.
+    sys.stderr.write(said.getvalue())
+    if left:
         names = ', '.join(f'{pid} {comm}' for pid, comm in sorted(left.items()))
         print(f'tests/slot: stopped what {" ".join(command)[:120]!r} left running: {names}', file=sys.stderr)
     sys.exit()

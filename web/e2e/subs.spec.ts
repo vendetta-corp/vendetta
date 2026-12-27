@@ -8,7 +8,7 @@ async function open(page: Page, route = "#/topic/t4", features: { transcription?
   await fetch(`${MOCK}/reset`);
   if (features.transcription) await fetch(`${MOCK}/features?transcription=true`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/" + route);
   await page.reload();
   await online(page);
@@ -98,7 +98,7 @@ test("captions start off, follow the chosen track at the play head, and stay cho
   await tile.getByRole("button", { name: "Captions, On-screen text · EN" }).click();
   await page.getByRole("menuitemradio", { name: "Off" }).click();
   await expect(tile.getByTestId("captions")).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem("vendetta.captionChoices"))).toBe("{}");
+  expect(await page.evaluate(() => localStorage.getItem("vendetta.mock.captionChoices"))).toBe("{}");
   expect(errors).toEqual([]);
 });
 

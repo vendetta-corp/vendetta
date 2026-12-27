@@ -1,13 +1,14 @@
 // One conversation: its messages, the bars beneath them, and the composer.
 import { ArrowDown, Server, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
-import { type Message, type Pin, rowMessages, sandboxDown, stateLabel, unreachableWorker } from "../kit/models";
+import { type DeletionNote, type Message, type Pin, rowMessages, sandboxDown, stateLabel, unreachableWorker } from "../kit/models";
 import { terminalApproval } from "../kit/approval";
 import { isResolvedMenu, showsButtons } from "../kit/question";
 import { type RowFacts, outOfReach, rowLook } from "../kit/rowLook";
 import { sandboxDownNote } from "../kit/connect";
+import { fileKey } from "../kit/projectFiles";
 import { type ChatAction as ShareAction, allows, groupTitle, inputBlocked } from "../kit/sharing";
 import type * as Wire from "../kit/wire";
 import { type Outgoing, store, useApp, voiceModeOn } from "../model/store";
@@ -34,8 +35,10 @@ import { ChatHeader } from "./chat/ChatHeader";
 import { MessageBox } from "./chat/MessageBox";
 import { useChatBarMenu } from "./chat/chatBarMenu";
 import { HoldPlace } from "./chat/holdPlace";
+import { LogLines, LogNotices, linesUnder } from "./chat/LogLines";
 import { HistoryUnread, InterruptedMark, Reader, dayLabel } from "./chat/Reader";
 import { PAGE, useChatScroll } from "./chat/useChatScroll";
+import { useLogged } from "./chat/useLogged";
 
 export { Reader };
 
@@ -52,13 +55,14 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const opened = useMemo((): Wire.Start => ({ phase: "launching", since_ms: Date.now() }), [topic, awaited]);
   const opening = useStartView(awaited ? opened : undefined);
   const all = useApp((s) => s.state.messages[topic ?? ""]);
+  const logged = useLogged(topic);
   const synced = useApp((s) => !!s.state.epoch);
   // After a switch of endpoints, the open chat waits for the new one to name it.
   const carrying = useApp((s) => s.carrying(topic));
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
   const starting = useApp((s) => {
     const declared = topic ? s.state.topics[topic]?.declared : undefined;
-    return !!declared && s.fileBusy.has(`${declared.folder} agent:${declared.id}`);
+    return !!declared && s.fileBusy.has(`${fileKey(declared)} agent:${declared.id}`);
   });
   // What is on its way, as the kit marks it in a header; a Stop the agent outlived reads as stopping too, until it exits.
   const busyFacts = useApp((s) => {
@@ -86,10 +90,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const shared = info?.shared;
   const can = (action: ShareAction) => allows(shared, action);
   const blocked = inputBlocked(shared);
-  // Another worker's while the app is on a worker, or one the coordinator does not hear: read-only until it can be reached.
+  // One the coordinator does not hear: read-only until it can be reached.
   const away = useApp((s) => unreachableWorker(info, s.endpoints));
-  const direct = useApp((s) => !!s.direct);
-  const pairedWorker = useApp((s) => s.pairedWorker);
   // Its sandbox down or its share out of reach keeps an answer or a message from it as its host does.
   const unheard = useApp((s) => outOfReach(info, s.endpoints));
   const standing = useShown(info).state;
@@ -116,7 +118,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   useEffect(() => {
     if (progressReply) setReplyToMessage(undefined);
   }, [progressReply]);
-  const [shown, setShown] = useState(() => filling(all ?? [], 0, OPENING_TEXT));
+  const [shown, setShown] = useState(() => filling(chat.drawnSizes(store.state, topic), 0, OPENING_TEXT));
   const [reading, setReading] = useState<Message>();
   const [photos, setPhotos] = useState(false);
   const [picture, setPicture] = useState(false);
@@ -133,7 +135,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const [snoozing, setSnoozing] = useState(false);
   const pinsRef = useRef<HTMLDivElement>(null);
 
-  const list = all ?? [];
+  /** What it draws from: another object once that changed. */
+  const list = logged ? logged.drawn : all;
   // The window holds `shown` rows as drawn, never raw messages: hidden thinking
   // never pushes the rest behind Show earlier.
   const running = info?.state === "running";
@@ -156,7 +159,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   /** How the window counts rows, for a jump to an older reply. */
   const counting = useRef({ showThinking, showToolCalls, showLiveDiffs, mode: chatMode });
   counting.current = { showThinking, showToolCalls, showLiveDiffs, mode: chatMode };
-  const gallery = useMemo(() => chatMedia(list, topic), [list, topic]);
+  const lines = useMemo(() => linesUnder(drawn.lines), [drawn]);
+  const gallery = useMemo(() => chatMedia(logged ? chat.drawnMedia(store.state, topic) : (all ?? []), topic), [list, topic]);
   const { found, foundRuns } = useMemo(() => {
     const runs = new Map<string, string>();
     const q = finding?.trim().toLowerCase();
@@ -182,7 +186,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     store.clearToolDetails();
     setReplyTo(undefined);
     store.replyToProgressItem(undefined);
-    setShown(filling(store.state.messages[topic ?? ""] ?? [], 0, OPENING_TEXT));
+    setShown(filling(chat.drawnSizes(store.state, topic), 0, OPENING_TEXT));
     setFinding(null);
     setUsage(false);
     setTeamChoices(false);
@@ -207,6 +211,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     topic,
     known,
     list,
+    logged,
+    unreadCount,
     drawn,
     shown,
     setShown,
@@ -282,11 +288,17 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   // A new agent's start says itself in its message box.
   // Nor while it asks for the messages Vendetta holds of it.
   const loading = !synced ? "Loading the chat"
-    : awaitingHistory ? "Loading history"
+    : awaitingHistory && !logged ? "Loading history"
     : info?.state === "starting" && !info.start ? stateLabel.starting
     : scroll.older ? "Loading messages"
     : undefined;
-  const nothing = !messages.length && !info?.history && !loading;
+  const isEmpty = !messages.length && !drawn.lines?.length;
+  // Its rows are on this device or on their way: said in their place, but for a chat that has none.
+  const says = logged?.says(isEmpty);
+  const instead = !info?.start && !logged?.stand?.read ? says?.instead : undefined;
+  const waitsForLog = !!logged && !logged.stand?.read;
+  const history = logged ? undefined : info?.history;
+  const nothing = isEmpty && !history && !loading && !waitsForLog;
 
   const voiceHere = voiceTopic !== null && (voiceTopic || undefined) === topic;
   // The command screen's line stands for voice mode there.
@@ -354,6 +366,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         />
       )}
       <ConnectionBanner />
+      <LogNotices notices={says?.above} onAgain={() => logged?.again()} />
       <div
         className="chat__scroll"
         // Laying out the rest of its first page after opening.
@@ -379,14 +392,34 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               )}
             </div>
           )}
-          {topic && info?.history && <HistoryUnread topic={topic} state={info.history} above={messages.length > 0} />}
-          {!messages.length && !info?.history && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
-          {nothing && away && <Empty title={`${away.name} can't be reached`}>{pairedWorker ? undefined : direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
+          {start === 0 && scroll.olderRefused && (
+            <button type="button" className="btn btn--secondary btn--sm earlier" onClick={() => store.loadOlder(topic)}>
+              Earlier messages couldn't be read · Try again
+            </button>
+          )}
+          {!loading && instead && (
+            <Empty
+              icon={instead.loading && <Spinner size={22} label={instead.title} />}
+              title={instead.title}
+              action={
+                instead.again && (
+                  <Button size="sm" variant="secondary" onClick={() => logged?.again()}>
+                    Try again
+                  </Button>
+                )
+              }
+            >
+              {instead.hint}
+            </Empty>
+          )}
+          {!messages.length && !history && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
+          {nothing && away && <Empty title={`${away.name} can't be reached`}>Its messages show once it can be reached again.</Empty>}
           {nothing && !info?.start && !away && (
             <Empty title="No messages yet">
               {!topic ? "Vendetta commands go here." : info?.ended ? null : "Send a prompt to start."}
             </Empty>
           )}
+          <LogLines lines={lines.get(null)} />
           <HoldPlace value={scroll.holdArriving}>
             {rows.map((row, index) => {
               const first = rowMessages(row)[0];
@@ -411,7 +444,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
                 );
               };
               return (
-                <div key={row.id} className="chat__item">
+                <Fragment key={row.id}>
+                <div className="chat__item">
                   {newDay && (
                     <div className="day">
                       <span>{dayLabel(first.ts)}</span>
@@ -424,12 +458,17 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
                   ) : (
                     "message" in row && render(row.message)
                   )}
+                  {rowMessages(row).some((m) => m.unlogged) && <p className="row-mark">Not in the message log</p>}
                   {rowMessages(row).some((m) => marked.has(m.id)) && <InterruptedMark />}
                 </div>
+                <LogLines lines={lines.get(row.id)} />
+                </Fragment>
               );
             })}
           </HoldPlace>
           {interrupted && <InterruptedMark />}
+          {/* What it lacks is most often its newest: said where the chat opens. */}
+          {topic && history && <HistoryUnread topic={topic} state={history} below={messages.length > 0} />}
         </div>
       </div>
       <div className="chat__bottom">
@@ -449,8 +488,11 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
         <MessageBox topic={topic} info={info} away={unheard} terminal={standing === "approval" && !shared ? terminalApproval(messages, (m) => showsButtons(m, shared)) : undefined}>
+          {topic && info?.deletion && !info.deletion.instead && !voiceHere && <DeletionLine topic={topic} note={info.deletion} />}
           {voiceHere ? (
             <VoicePanel />
+          ) : topic && info?.deletion?.instead ? (
+            <DeletionLine topic={topic} note={info.deletion} />
           ) : topic && info?.ended && info.state === "exited" ? (
             <div className="shared-line ended-line" role="status">
               <span>{info.ended}</span>
@@ -491,5 +533,21 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
+  );
+}
+
+/** What a chat says of its deletion that waits for its computer: in the message box's place while it waits, above it once refused. */
+function DeletionLine({ topic, note }: { topic: string; note: DeletionNote }) {
+  const takingBack = useApp((s) => s.takingBack.has(topic));
+  return (
+    <div className="shared-line ended-line" role="status">
+      <Trash2 size={14} aria-hidden />
+      <span>{note.text}</span>
+      {note.button && (
+        <Button size="sm" disabled={takingBack} onClick={() => void store.takeBackDeletion(topic)}>
+          {note.button}
+        </Button>
+      )}
+    </div>
   );
 }

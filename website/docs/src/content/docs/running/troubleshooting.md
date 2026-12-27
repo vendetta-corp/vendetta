@@ -13,6 +13,20 @@ vendetta snapshot        # every agent as JSON, with where its state came from
 
 The worker and its plugins log to `~/.local/state/vendetta/notifications/worker.log`, which each `vendetta notify start` empties. Under systemd they log to the journal: `journalctl --user -u vendetta-notify.service`.
 
+On a Mac, launchd's services log to files only you can read:
+
+| Service | Log |
+| --- | --- |
+| Worker and its plugins | `~/.local/state/vendetta/notifications/worker.log` |
+| Scheduler | `~/.local/state/vendetta/schedules/scheduler.log` |
+| Coordinator | `~/.local/state/vendetta-coordinator/coordinator.log` |
+
+```sh
+tail -f ~/.local/state/vendetta/notifications/worker.log
+```
+
+A log that passes 4 MiB moves to the same name ending `.old`, replacing the one before.
+
 ## Agents
 
 ### How state is read
@@ -65,11 +79,11 @@ A prompt sent to an agent that is still starting is held in the worker's memory 
 
 ### An agent shows "Login expired"
 
-Its last turn ended on its provider refusing the login. When another session has renewed the login since the agent started, the worker restarts it once and sends the refused prompt again, with a note in its chat. Otherwise sign in again (`/login` in Claude), then restart the agent from the apps, the chooser, or `vendetta agent restart KEY`.
+Its last turn ended on its provider refusing the login. When another session has renewed the login since the agent started, the worker restarts it once and sends the refused prompt again, with a note in its chat; one you started by hand in a terminal is yours to restart. Otherwise sign in again (`/login` in Claude), then restart the agent from the apps, the chooser, or `vendetta agent restart KEY`.
 
 ### A message reads "Offline. Not sent." or "Not confirmed"
 
-The device lost its connection. **Retry** sends it again. Sending a "Not confirmed" one again is safe: Vendetta runs it at most once.
+The device lost its connection. **Retry** sends it again. A "Not confirmed" one runs at most once on the server it first went to. When another server has taken over, such as a worker while the coordinator is down, Retry warns you: check the chat first, as it may run twice.
 
 ## The worker
 
@@ -128,7 +142,11 @@ For a person's device, the code comes from their Vendetta: `vendetta people conn
 
 ### The address shows no web client
 
-`install.sh` builds the web client only when Bun and `wasm-bindgen` are installed, and says "skipping the web client" otherwise. Install them and rerun `install.sh`. The iPhone app and the bots work without it.
+The web client is a program of its own. On the host that is to serve it, run `vendetta plugin install web` and `vendetta web setup`, and open `http://127.0.0.1:8742` there. To open it from other devices, publish it and set `web_address`: see [Publish](/running/publish/#the-web-app). A host's own address then leads there.
+
+### The web client says a server refuses its address
+
+That host takes pages only from its `[plugins.app] web_address` and from `http://127.0.0.1:8742` on itself. Set `web_address` there to the address you open the web client at.
 
 ### Voice mode is missing, or voice notes are refused
 

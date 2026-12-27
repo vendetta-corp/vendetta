@@ -169,61 +169,351 @@ fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
     assert_eq!(next_of(&mut other, "error")["id"], "g");
 }
 
-#[test]
-fn a_prompt_for_another_workers_chat_is_refused_on_a_worker() {
-    let fixture = fixture();
+const DESK: &str = "00112233aabbccdd";
+const VM: &str = "8899aabbccddeeff";
+
+/// The control calls a fixture's app made, in order.
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// Worker desk's own app with a chat of worker vm's agent, and that agent's
+/// key; `reply` answers as desk does, but for its listing of the workers.
+fn on_desk(
+    vm_linked: bool,
+    reply: impl Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync + 'static,
+) -> (Fixture, tempfile::TempDir, Calls, String, String) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let calls = fake_control(path.clone(), move |method, params| match method {
+        "list_workers" => Some(Ok(json!({"workers": [
+            {"id": DESK, "name": "desk", "state": "linked"},
+            {"id": VM, "name": "vm", "state": if vm_linked { "linked" } else { "unreachable" }},
+        ]}))),
+        _ => reply(method, params),
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a");
+    let key = vendetta_protocol::worker_key(VM, &inner).unwrap();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let topic = app.create("✓ checkout copy", None).unwrap().thread.unwrap();
-    let (vm, desk) = ("8899aabbccddeeff", "00112233aabbccdd");
-    let inner = vendetta_protocol::serialized_key("conversation", &["omp", "session-a"]);
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics": [{"conversation_key": key,
+                           "destination": {"channel": "app", "thread": topic}}]})
+        .to_string(),
+    )
+    .unwrap();
     {
         let mut state = fixture.hub.lock();
-        state.set_worker_id(Some(desk.to_owned()));
+        state.set_worker_id(Some(DESK.to_owned()));
         state.set_chats(vec![crate::app::BoundChat {
             topic: topic.clone(),
-            conversation_key: vendetta_protocol::worker_key(vm, &inner).unwrap(),
+            conversation_key: key.clone(),
             ..Default::default()
         }]);
+        assert!(state.elsewhere(&topic));
     }
+    (fixture, directory, calls, topic, key)
+}
+
+/// A worker's own app takes everything for a chat whose agent another worker
+/// runs, as the coordinator's does: the worker it calls passes it on, naming
+/// that agent.
+#[test]
+fn another_workers_chat_takes_input_on_a_worker() {
+    let listed = |key: &str| {
+        json!({"agents": [{"id": "agent-1", "conversation_key": key, "state": "idle",
+                           "process_key": "process-1"}]})
+    };
+    let agent = Arc::new(Mutex::new(Value::Null));
+    let answers = agent.clone();
+    let (fixture, _directory, calls, topic, key) = on_desk(true, move |method, params| {
+        Some(Ok(match method {
+            "list_agents" => answers.lock().unwrap().clone(),
+            "list_history" => json!({"entries": []}),
+            "close_agent" => json!({"id": params["id"], "terminated": true}),
+            "kill_agent" => json!({"id": params["id"], "killed": true}),
+            "restart_agent" => json!({"id": params["id"], "restarted": true, "resending": 0}),
+            "interrupt_agent" => json!({"id": params["id"], "interrupt_sent": true}),
+            "delete_agent" => json!({"agent": params["agent"], "deleted": true}),
+            "rename_agent" | "set_managers" => json!({}),
+            _ => return Some(Err("unexpected".into())),
+        }))
+    });
+    *agent.lock().unwrap() = listed(&key);
     let (mut socket, _, _) = pair(&fixture);
-    write(
-        &mut socket,
-        json!({"type":"send","client_id":"lost","topic":topic,"text":"hello"}),
-    );
-    let failed = next_of(&mut socket, "send_failed");
-    assert_eq!(failed["client_id"], "lost");
-    assert_eq!(failed["message"], ELSEWHERE);
-    assert_eq!(failed["reason"], "worker_unreachable");
-    // The endpoint names itself: a client paired here never falls back from it.
-    assert_eq!(fixture.hub.lock().snapshot_json()["self_worker"], desk);
-    assert!(
-        fixture.hub.lock().snapshot_json()["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|message| message["topic"] != json!(topic)),
-        "nothing kept for the chat"
-    );
-    // Nor a press, a queue edit, or a change to the chat: read-only here.
-    for frame in [
-        json!({"type":"press","topic":topic,"message":"1","data":"yes","request":"p1"}),
-        json!({"type":"queue","request":"q1","topic":topic,"action":"add","text":"later"}),
-        json!({"type":"agents","request":"a1","action":"rename","args":{"topic":topic,"name":"x"}}),
-        json!({"type":"agents","request":"a2","action":"stop","args":{"topic":topic}}),
-        json!({"type":"agents","request":"a3","action":"managers","args":{"topic":"other","managers":[topic]}}),
-    ] {
-        write(&mut socket, frame.clone());
-        let error = next_of(&mut socket, "error");
-        assert_eq!(error["message"], ELSEWHERE, "{frame}");
-        assert_eq!(error["reason"], "worker_unreachable", "{frame}");
-    }
-    // The worker's own chat takes it.
-    fixture.hub.lock().set_worker_id(Some(vm.to_owned()));
     write(
         &mut socket,
         json!({"type":"send","client_id":"kept","topic":topic,"text":"hello"}),
     );
     assert_eq!(next_of(&mut socket, "sent")["client_id"], "kept");
+    // The endpoint names itself: a client paired here never falls back from it.
+    assert_eq!(fixture.hub.lock().snapshot_json()["self_worker"], DESK);
+
+    for (action, more, method, named) in [
+        (
+            "rename",
+            json!({"name": "x"}),
+            "rename_agent",
+            json!({"conversation_key": key, "name": "x"}),
+        ),
+        (
+            "managers",
+            json!({"managers": []}),
+            "set_managers",
+            json!({"agent": key, "managers": []}),
+        ),
+        (
+            "interrupt",
+            json!({}),
+            "interrupt_agent",
+            json!({"id": "agent-1"}),
+        ),
+        (
+            "restart",
+            json!({}),
+            "restart_agent",
+            json!({"id": "agent-1", "force": false}),
+        ),
+        (
+            "force_stop",
+            json!({}),
+            "kill_agent",
+            json!({"id": "agent-1"}),
+        ),
+        (
+            "stop",
+            json!({}),
+            "close_agent",
+            json!({"id": "agent-1", "guard_state": true}),
+        ),
+        ("delete", json!({}), "delete_agent", json!({"agent": key})),
+    ] {
+        let mut args = more;
+        args["topic"] = json!(topic);
+        write(
+            &mut socket,
+            json!({"type":"agents","request":action,"action":action,"args":args}),
+        );
+        let done = next_of(&mut socket, "agents_result");
+        assert_eq!(done["request"], action, "{done}");
+        assert_eq!(done["ok"], true, "{done}");
+        let calls = calls.lock().unwrap();
+        let sent: Vec<&Value> = calls
+            .iter()
+            .filter(|(called, _)| called == method)
+            .map(|(_, params)| params)
+            .collect();
+        assert_eq!(sent, [&named], "{action}");
+    }
+}
+
+/// A chat whose saved key names no computer, in the coordinator's app: the
+/// worker its calls reach has a copy of the conversation, and no button may
+/// name it there.
+#[test]
+fn no_button_of_a_chat_without_a_computer_reaches_a_worker() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let key = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a");
+    let copy = json!({"id": "agent-1", "conversation_key": key.clone(), "state": "idle",
+                      "process_key": "process-1"});
+    let calls = fake_control(path.clone(), move |method, _| {
+        Some(Ok(match method {
+            "list_agents" => json!({"agents": [copy]}),
+            _ => json!({}),
+        }))
+    });
+    let fixture = fixture_of(Some(path.to_str().unwrap()), IDLE, true);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let topic = app.create("✓ held", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics": [{"conversation_key": key,
+                           "destination": {"channel": "app", "thread": topic}}]})
+        .to_string(),
+    )
+    .unwrap();
+    fixture.hub.lock().set_workers(vec![wire::WorkerAddress {
+        id: VM.into(),
+        name: "vm".into(),
+        state: wire::WorkerState::Unreachable,
+        url: None,
+        os: String::new(),
+        icon: None,
+        run: None,
+    }]);
+    let (mut socket, _, _) = pair(&fixture);
+    let of_chat = |mut args: Value| {
+        args["topic"] = json!(topic);
+        args
+    };
+    let mut asked = vec![
+        ("notes", "people", of_chat(json!({}))),
+        (
+            "notes",
+            "add",
+            of_chat(json!({"text": "hi", "mentions": []})),
+        ),
+        (
+            "agents",
+            "assign",
+            json!({"manager": topic, "members": [topic]}),
+        ),
+        ("agents", "release", json!({"topics": [topic]})),
+        ("agents", "reorder", json!({"topics": [topic]})),
+        (
+            "agents",
+            "create",
+            json!({"placement": "terminal", "project": "p", "in_team": topic}),
+        ),
+    ];
+    for (action, args) in [
+        ("stop", json!({})),
+        ("force_stop", json!({})),
+        ("interrupt", json!({})),
+        ("restart", json!({})),
+        ("delete", json!({})),
+        ("rename", json!({"name": "x"})),
+        ("mute", json!({"muted": true})),
+        ("pin", json!({"pinned": true})),
+        ("keep", json!({"kept": true})),
+        ("ephemeral", json!({"ephemeral": true})),
+        ("managers", json!({"managers": []})),
+        ("info", json!({})),
+        ("commands", json!({})),
+        ("set_choice", json!({"model": "m"})),
+        ("team_choices", json!({})),
+        (
+            "set_team_choice",
+            json!({"provider": "claude", "model": "m"}),
+        ),
+        ("set_team_updates", json!({"on": true})),
+    ] {
+        asked.push(("agents", action, of_chat(args)));
+    }
+    // As `history` lists one, by its key.
+    for (action, args) in [
+        ("delete", json!({})),
+        ("rename", json!({"name": "x"})),
+        ("keep", json!({"kept": true})),
+        ("ephemeral", json!({"ephemeral": true})),
+    ] {
+        let mut args = args;
+        args["conversation_key"] = json!(key);
+        asked.push(("agents", action, args));
+    }
+    for (number, (kind, action, args)) in asked.into_iter().enumerate() {
+        write(
+            &mut socket,
+            json!({"type": kind, "request": number.to_string(), "action": action, "args": args}),
+        );
+        let result = format!("{kind}_result");
+        let refused = loop {
+            let frame = next(&mut socket);
+            if frame["type"] == "error" || frame["type"] == result.as_str() {
+                break frame;
+            }
+        };
+        assert_ne!(refused["ok"], true, "{action}: {refused}");
+        let said = refused.to_string();
+        let sentence = action == "reorder" || said.contains("vm can't be asked");
+        assert!(sentence, "{action}: {refused}");
+    }
+    // Over, its Delete goes to the router, which deletes the chat alone.
+    let ended = crate::app::BoundChat {
+        topic: topic.clone(),
+        conversation_key: key.clone(),
+        ended: Some("This conversation can't continue".into()),
+        ..Default::default()
+    };
+    fixture.hub.lock().set_chats(vec![ended]);
+    write(
+        &mut socket,
+        json!({"type": "agents", "request": "over", "action": "delete", "args": {"topic": topic}}),
+    );
+    let done = next_of(&mut socket, "agents_result");
+    assert_eq!(done["ok"], true, "{done}");
+    let pressed = fixture.hub.lock().incoming.back().cloned().unwrap();
+    assert_eq!(pressed.callback.unwrap().data, crate::DELETE_OVER);
+    assert_eq!(pressed.destination.thread, Some(topic));
+    let calls = calls.lock().unwrap();
+    let named = calls.iter().filter(|(method, params)| {
+        params.to_string().contains("session-a") || method == "close_agent"
+    });
+    assert_eq!(named.collect::<Vec<_>>(), Vec::<&(String, Value)>::new());
+}
+
+/// An agent of a worker out of reach runs on: what would stop, interrupt, or
+/// restart it says that worker can't be reached, whether the listings lack
+/// the agent already or its link ends as the call goes out.
+#[test]
+fn an_unreachable_workers_agent_is_out_of_reach_never_not_running() {
+    let ask = |vm_linked: bool, lists: bool, says: &'static str| {
+        let agent = Arc::new(Mutex::new(Value::Null));
+        let listed = agent.clone();
+        let (fixture, _directory, calls, topic, key) =
+            on_desk(vm_linked, move |method, _| match method {
+                "list_agents" => Some(Ok(listed.lock().unwrap().clone())),
+                "list_history" => Some(Ok(json!({"entries": []}))),
+                _ => Some(Err(says.into())),
+            });
+        let entry = json!({"id": "agent-1", "conversation_key": key, "state": "running",
+                           "process_key": "process-1"});
+        *agent.lock().unwrap() = json!({"agents": if lists { vec![entry] } else { Vec::new() }});
+        let (mut socket, _, _) = pair(&fixture);
+        let refused: Vec<Value> = ["stop", "force_stop", "restart", "interrupt"]
+            .into_iter()
+            .map(|action| {
+                write(
+                    &mut socket,
+                    json!({"type":"agents","request":action,"action":action,"args":{"topic":topic}}),
+                );
+                let refused = next_of(&mut socket, "agents_result");
+                assert_eq!(refused["ok"], false, "{refused}");
+                refused
+            })
+            .collect();
+        let sent = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| !method.starts_with("list_"))
+            .count();
+        (refused, sent)
+    };
+    const AWAY: &str = "worker_unreachable: vm is not linked to the coordinator now";
+    for (vm_linked, lists, says, calls) in [
+        (false, false, "vm can't be reached. Nothing was ", 0),
+        (
+            true,
+            true,
+            "vm is not linked to the coordinator now. Nothing was ",
+            4,
+        ),
+    ] {
+        let (refused, sent) = ask(vm_linked, lists, AWAY);
+        assert_eq!(sent, calls);
+        for refused in refused {
+            assert_eq!(refused["reason"], "worker_unreachable", "{refused}");
+            assert_eq!(refused["uncertain"], false, "{refused}");
+            let message = refused["message"].as_str().unwrap();
+            assert!(message.starts_with(says), "{refused}");
+        }
+    }
+    // Linked, and no such agent there: not running. An outcome not known stays so.
+    for refused in ask(true, false, AWAY).0 {
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.contains("is not running"), "{refused}");
+    }
+    for refused in ask(
+        true,
+        true,
+        "worker_uncertain: vm's link ended; it may have run",
+    )
+    .0
+    {
+        assert_eq!(refused["uncertain"], true, "{refused}");
+    }
 }
 
 #[test]
@@ -567,4 +857,41 @@ fn a_send_again_after_a_dropped_link_is_answered_with_its_first_result() {
         json!({"type":"send","client_id":"retry-1","topic":topic,"text":"another"}),
     );
     assert_ne!(next_of(&mut other, "sent")["id"], first["id"]);
+}
+
+/// Each try of a message lost in a restart has an ID of its own; a device may still name an
+/// earlier one in a reply.
+#[test]
+fn a_reply_to_an_earlier_try_of_a_lost_photo_names_the_last_one() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let topic = app.create("✓ vendetta / tests", None).unwrap().thread;
+    let (mut socket, _, _) = pair(&fixture);
+    let photo = json!({"type":"send","client_id":"photo","topic":topic,"attachments":[
+        {"kind":"photo","mime":"image/png","data":STANDARD.encode(plugin::png(3))}]});
+    let mut tries = Vec::new();
+    for _ in 0..3 {
+        let id = sent_as(&mut socket, photo.clone());
+        assert!(!tries.contains(&id));
+        let mut state = fixture.hub.lock();
+        // As a restart leaves it: the words are gone, the ID is told as lost.
+        if tries.len() < 2 {
+            state.messages.clear();
+            state.incoming.clear();
+            assert!(state.send_lost("photo", &id, &topic));
+        }
+        tries.push(id);
+    }
+    for (index, id) in tries.iter().enumerate() {
+        let client = format!("reply-{index}");
+        let reply =
+            json!({"type":"send","client_id":client,"topic":topic,"text":"this one","reply_to":id});
+        let own = sent_as(&mut socket, reply);
+        let state = fixture.hub.lock();
+        let own = state.message(&topic, &own).unwrap();
+        assert_eq!(own.reply_to.as_ref(), tries.last());
+        let photo = &state.message(&topic, &tries[2]).unwrap().blobs[0].id;
+        let update = state.incoming.back().unwrap();
+        assert_eq!(&update.reply_photo.as_ref().unwrap().photo.id, photo);
+    }
 }

@@ -2,7 +2,7 @@
 //! coordinator cache adoption, and record mutations.
 
 use super::records::{merge_from, merge_in, records_in, set_in};
-use super::store::{adopt_in, runs_declared_in};
+use super::store::{adopt_in, bound_elsewhere, runs_declared_in};
 use super::*;
 use vendetta_protocol::rpc::coordinator::{ProjectsSyncReply, WorkerPlace};
 
@@ -485,6 +485,8 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        made: Vec::new(),
+        runs: Vec::new(),
     };
     assert!(adopt_in(&state, reply.clone()).unwrap());
     assert!(!adopt_in(&state, reply).unwrap());
@@ -506,6 +508,26 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
     renamed.me = "zeta".into();
     assert!(!runs_declared_in(&renamed, &here.id, None));
     assert!(runs_declared_in(&renamed, &here.id, Some("zeta")));
+    // Never one on a made host, though it is first by name: the next one does.
+    renamed.made = vec!["beta".into()];
+    assert!(runs_declared_in(&renamed, &here.id, None));
+    // Its bindings are another worker's while that one runs its file, and
+    // nobody's once no worker has a checkout.
+    let bound = |saved: &Saved, master: Option<&str>| bound_elsewhere(saved, master).len();
+    let binding = serde_json::json!([{"folder": "", "id": "writer", "provider": "claude", "cwd": "", "spec": {}}]);
+    renamed.bindings.insert(here.id.clone(), binding);
+    assert_eq!(bound(&renamed, None), 0);
+    renamed.made.clear();
+    assert_eq!(bound(&renamed, None), 1);
+    assert_eq!(bound(&renamed, Some("zeta")), 0);
+    let mut left = renamed.clone();
+    for record in &mut left.projects {
+        record.checkouts.clear();
+    }
+    assert_eq!(bound(&left, None), 0);
+    renamed.made = vec!["zeta".into()];
+    assert!(!runs_declared_in(&renamed, &here.id, None));
+    assert!(!runs_declared_in(&renamed, &here.id, Some("zeta")));
     // Alone again: the others' checkouts and places go.
     let records = records_in(&state, 4, Some(&[]), false, None, no_temp()).unwrap();
     let api = records.iter().find(|r| r.id == here.id).unwrap();
@@ -667,6 +689,8 @@ fn a_coordinated_cache_drops_a_record_the_coordinator_no_longer_holds() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        made: Vec::new(),
+        runs: Vec::new(),
     };
     assert!(adopt_in(&state, reply).unwrap());
     // Its own, not yet filed, stays for the next sync to file.

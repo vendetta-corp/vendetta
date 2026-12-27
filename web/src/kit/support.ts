@@ -25,14 +25,9 @@ export function pairing(server: string, code: string): PairingLink | undefined {
 }
 
 /** What the owner entered by hand: a whole pairing link in the code field (it carries its
- * server), else the code with the server typed under "Another server", else with `last`. */
-export function enteredPairing(code: string, server: string, last: string | undefined): PairingLink | undefined {
-  return found(kit.linkEnteredPairing(code, server, last, LOOPBACK_PLAIN));
-}
-
-/** The endpoint on this page's own origin, where the messaging plugin serves the app. */
-export function sameOriginServer(location: Location): string {
-  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1`;
+ * server), else the code with the server typed under Server. */
+export function enteredPairing(code: string, server: string): PairingLink | undefined {
+  return found(kit.linkEnteredPairing(code, server, undefined, LOOPBACK_PLAIN));
 }
 
 /**
@@ -53,13 +48,15 @@ export interface ProjectSession {
   places?: Wire.ProjectPlace[];
   /** Its checkouts and worktrees, by which its chats are grouped. */
   checkouts?: Wire.ProjectCheckout[];
+  /** The kinds of run there are, which its places may make. */
+  runs?: readonly Wire.RunKind[];
   /** The built-in Chats project. */
   chats?: true;
 }
 
 /** The project records `agents projects` lists: Chats among them, then most recently used first. */
 export function parseProjects(value: unknown): ProjectSession[] {
-  const list = (value as Partial<Wire.ProjectChoices> | undefined)?.projects;
+  const { projects: list, runs } = (value ?? {}) as Partial<Wire.ProjectChoices>;
   if (!Array.isArray(list)) return [];
   return list.map((p) => {
     const home =
@@ -68,7 +65,7 @@ export function parseProjects(value: unknown): ProjectSession[] {
       p.checkouts.find((c) => !c.gone)?.path ??
       "";
     // Chats names no folder: each chat there gets its own.
-    return { name: p.name, cwd: p.chats ? "" : home, id: p.id, color: p.color, defaultPlace: p.default_place, places: p.places, checkouts: p.checkouts, ...(p.chats ? { chats: true as const } : {}) };
+    return { name: p.name, cwd: p.chats ? "" : home, id: p.id, color: p.color, defaultPlace: p.default_place, places: p.places, checkouts: p.checkouts, ...(runs?.length ? { runs } : {}), ...(p.chats ? { chats: true as const } : {}) };
   });
 }
 

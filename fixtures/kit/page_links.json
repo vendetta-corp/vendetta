@@ -2,6 +2,9 @@
  {"read": "link", "why": "the web client's root names a page", "in": "https://arch.ts.net:8743/?page=2026-10-31-log", "out": "2026-10-31-log"},
  {"read": "link", "why": "with no path too, and .html dropped (iOS)", "in": "https://arch.ts.net:8743?x=1&page=log.html", "out": "log"},
  {"read": "link", "why": "other paths are ordinary links (iOS)", "in": "https://example.com/docs?page=2", "out": null},
+ {"read": "link", "why": "the web app at its own address, the server after the hash", "in": "https://web.ts.net/#/at/arch.ts.net:8743/view/mini~my%20plan", "out": "mini~my plan"},
+ {"read": "link", "why": "another screen there", "in": "https://web.ts.net/#/at/arch.ts.net:8743/topic/view", "out": null},
+ {"read": "link", "why": "no server named", "in": "https://web.ts.net/#/at//view/plan", "out": null},
  {"read": "link", "why": "a page file", "in": "file:///home/me/.local/state/vendetta/pages/2026-10-31-log.html", "out": "2026-10-31-log"},
  {"read": "link", "why": "decoded", "in": "file:///tmp/my%20page.html", "out": "my page"},
  {"read": "link", "why": "a file not a page", "in": "file:///home/me/notes.txt", "out": null},
@@ -14,8 +17,9 @@
  {"read": "title", "why": "runs of dashes and underscores are one space", "in": {"html": "<title></title>", "file_name": "a--b_c"}, "out": "A b c"},
  {"read": "title", "why": "nothing left: Page", "in": {"html": "", "file_name": "2026-10-25-.html"}, "out": "Page"},
 
- {"read": "opened", "why": "its blob, title and chat", "in": {"name": "log", "value": {"blob": "b1", "title": " Log ", "topic": "t1"}}, "out": {"blob": "b1", "title": "Log", "topic": "t1"}},
- {"read": "opened", "why": "no title: its name made readable (web); an empty chat is none (web)", "in": {"name": "2026-10-31-gym-log", "value": {"blob": "b1", "topic": ""}}, "out": {"blob": "b1", "title": "Gym log", "topic": null}},
+ {"read": "opened", "why": "its blob, title and chat", "in": {"name": "log", "value": {"blob": "b1", "title": " Log ", "topic": "t1"}}, "out": {"blob": "b1", "title": "Log", "topic": "t1", "note": null}},
+ {"read": "opened", "why": "no title: its name made readable (web); an empty chat is none (web)", "in": {"name": "2026-10-31-gym-log", "value": {"blob": "b1", "topic": ""}}, "out": {"blob": "b1", "title": "Gym log", "topic": null, "note": null}},
+ {"read": "opened", "why": "a copy says that it is one", "in": {"name": "log", "value": {"blob": "b1", "title": "Log", "topic": null, "copy": true}}, "out": {"blob": "b1", "title": "Log", "topic": null, "note": "A copy from earlier: the page itself can't be reached now"}},
  {"read": "opened", "why": "no blob: nothing to open", "in": {"name": "log", "value": {"title": "x"}}, "out": null},
 
  {"read": "pin", "why": "the same blob", "in": {"pins": [{"blob": "a", "page": "one"}, {"blob": "b", "page": "two"}], "blob": "b", "file_name": "other.html"}, "out": 1},

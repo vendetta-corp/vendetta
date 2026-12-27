@@ -14,24 +14,33 @@ import { relative } from "../kit/time";
 import { routePath, store, useApp, useVersion, voiceModeOn } from "../model/store";
 import { AddToManagerDialog } from "./AddToManagerDialog";
 import { ConnectionBanner } from "./Bars";
+import { ServerLine } from "./Servers";
 import { Button, type Confirmation, ConfirmDialog, Empty, Segmented, SkeletonRows, cx, useBoardColors } from "./common";
 import { chatTarget, deleteConfirmation, removeFromManager, resumeConfirmation } from "./chatActions";
 import { useFlip } from "./flip";
 import { HistoryList, HistoryRow } from "./HistoryRow";
+import { LogList } from "./LogList";
 import { type ListBy, ListHead } from "./ListHead";
 import { NewAgentDialog } from "./NewAgentDialog";
 import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
 import { ProjectHeader } from "./ProjectHeader";
+import { WaitingCards, useWaitingCards } from "./SecretCard";
 import { ScreenKeys, useScreens } from "./screens";
 import { arrangeProjects, flatTopics, useSections } from "./sections";
 import { listsChats, revealList, useShortcut } from "./shortcuts";
 import { TabBar } from "./TabBar";
 import { TopicRow, highlight, siblingsOf, teamProps } from "./TopicRow";
 import { usePullToRefresh } from "./touch";
-import { covered, usePhone } from "./viewport";
+import { covered, useNarrow, usePhone } from "./viewport";
 
 type Tab = "chats" | "history";
+/** History's two lists: the agents to resume, and every chat to read. */
+type HistoryOf = "agents" | "log";
+const HISTORY_OF: { value: HistoryOf; label: string }[] = [
+  { value: "agents", label: "Agents" },
+  { value: "log", label: "All chats" },
+];
 
 /** Every project's agents counted by state, exited chats and history's exited conversations included. */
 function useSummaries() {
@@ -51,6 +60,8 @@ function useSummaries() {
 
 function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: ListBy; query: string; scope: SearchScope; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
   const s = useVersion();
+  const narrow = useNarrow();
+  const own = useWaitingCards();
   const state = s.view;
   const { all: home, summaries: allSummaries, history, files } = useSummaries();
   const route = s.route;
@@ -177,6 +188,12 @@ function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: 
             </a>
           ))}
         </>
+      )}
+      {/* A narrow window has no Home beside the list: what waits in no chat is answered here. */}
+      {narrow && !searching && own.length > 0 && (
+        <section className="list__cards" aria-label="Your computers">
+          <WaitingCards cards={own} />
+        </section>
       )}
       {titles && tree.master && (
         <TopicRow topic={tree.master} title="Master" selected={selected === tree.master.id} onConfirm={onConfirm} query={query} />
@@ -412,6 +429,7 @@ export function Sidebar() {
     // Agents are chosen on the chat list only.
     if (value !== "chats") store.endSelecting();
   };
+  const [historyOf, setHistoryOf] = useState<HistoryOf>("agents");
   const selecting = !!selection && tab === "chats";
   // The chat list's search is the switcher's, with a keyboard. History, agents being chosen, and a
   // phone's list, as on iOS, filter in place: a field under the header.
@@ -481,7 +499,7 @@ export function Sidebar() {
       onConfirm: () => void store.markAllRead(),
     });
   // Pulled down, the chat list reconnects at once and the history rereads, as on iOS.
-  const pull = usePullToRefresh(() => (tab === "history" ? store.refreshHistory() : store.reconnectNow()), { scroller: list });
+  const pull = usePullToRefresh(() => (tab === "chats" ? store.reconnectNow() : historyOf === "log" ? store.log.refresh() : store.refreshHistory()), { scroller: list });
   const onResume = (entry: HistoryEntry) => setConfirm(resumeConfirmation(entry));
   return (
     <nav className={cx("sidebar", rowSize !== "regular" && `sidebar--rows-${rowSize}`)} aria-label="Chats">
@@ -497,6 +515,7 @@ export function Sidebar() {
         onSearch={startSearch}
         onNewAgent={() => setNewAgent({})}
       />
+      <ServerLine />
       {field && (
         <div className="sidebar__search">
           <span className="search">
@@ -539,12 +558,15 @@ export function Sidebar() {
             )}
           </span>
           {tab === "chats" && query && <Segmented size="sm" label="Search in" value={scope} onChange={setScope} options={SCOPES} />}
+          {tab === "history" && <Segmented size="sm" label="Show" value={historyOf} onChange={setHistoryOf} options={HISTORY_OF} />}
         </div>
       )}
       <ConnectionBanner />
       <div className="sidebar__list" ref={list}>
         {pull.indicator}
-        {tab === "history" ? (
+        {tab === "history" && historyOf === "log" ? (
+          <LogList query={listQuery} />
+        ) : tab === "history" ? (
           <HistoryList query={listQuery} onResume={onResume} onConfirm={setConfirm} />
         ) : (
           <ChatsList by={by} query={listQuery} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />

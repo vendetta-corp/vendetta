@@ -252,7 +252,7 @@ pub(super) fn watch(
             // a card never answers one the chooser no longer reads.
             read.secrets = Some(
                 call("secret_requests", json!({}))
-                    .and_then(|reply| crate::secrets_ui::parse(&reply))
+                    .and_then(crate::secrets_ui::parse)
                     .unwrap_or_default(),
             );
         }

@@ -7,8 +7,9 @@ use std::{
     hash::BuildHasher,
     io::Read,
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
@@ -31,7 +32,12 @@ pub const MAX_VOICE_DOWNLOAD: usize = 20 * 1024 * 1024;
 /// Telegram's own upload ceiling: a voice note's reported size within it is kept.
 pub const MAX_VOICE_REFERENCE: usize = 2 * 1024 * 1024 * 1024;
 
-/// Telegram explicitly refused the request (e.g., 4xx or unretried 429).
+/// Requests that send nothing: a stop leaves them unanswered. Not `getUpdates`, whose callers
+/// poll on a thread nobody waits for.
+const SENDS_NOTHING: [&str; 3] = ["getMe", "getFile", "sendChatAction"];
+
+/// Telegram explicitly refused the request (e.g., 4xx or unretried 429), or a stop came before it
+/// was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused {
     pub retry_after: Option<Duration>,
@@ -131,12 +137,69 @@ pub struct BotIdentity {
     pub has_topics_enabled: bool,
 }
 
+/// How often a request under way looks for a stop.
+const WATCH_INTERVAL: Duration = Duration::from_millis(100);
+
+/// A client's wind-down, once its plugin is asked to stop.
+struct WindDown {
+    asked: Arc<dyn Fn() -> bool + Send + Sync>,
+    grace: Duration,
+    /// What the grace counts from: the stop as first noticed, or the start of a send it found
+    /// under way that then failed.
+    since: Mutex<Option<Instant>>,
+}
+
+impl WindDown {
+    /// Whether to stop, noting when that was first seen.
+    fn noticed(&self) -> bool {
+        let asked = (self.asked)();
+        if asked {
+            self.since().get_or_insert_with(Instant::now);
+        }
+        asked
+    }
+
+    /// Runs a request, noticing a stop that comes meanwhile.
+    fn watch<T>(&self, request: impl FnOnce() -> T) -> T {
+        let (done, ended) = mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                while !self.noticed()
+                    && ended.recv_timeout(WATCH_INTERVAL) == Err(RecvTimeoutError::Timeout)
+                {
+                }
+            });
+            // Dropped at its end, which ends the watch.
+            let _done = done;
+            request()
+        })
+    }
+
+    /// A send begun at `began` failed.
+    fn failed(&self, began: Instant) {
+        if self.noticed() {
+            let mut since = self.since();
+            *since = since.map(|since| since.min(began));
+        }
+    }
+
+    fn over(&self) -> bool {
+        self.since()
+            .is_some_and(|since| since.elapsed() >= self.grace)
+    }
+
+    fn since(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.since.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 // Deliberately not Debug: the API URL necessarily embeds the credential.
 pub struct BotClient {
     agent: ureq::Agent,
     token: String,
     account: String,
     stop: Arc<AtomicBool>,
+    wind_down: Option<WindDown>,
     #[cfg(any(test, feature = "testing"))]
     endpoint: Option<String>,
     #[cfg(any(test, feature = "testing"))]
@@ -153,6 +216,7 @@ impl BotClient {
             token,
             account,
             stop,
+            wind_down: None,
             #[cfg(any(test, feature = "testing"))]
             endpoint: None,
             #[cfg(any(test, feature = "testing"))]
@@ -199,12 +263,49 @@ impl BotClient {
         &self.stop
     }
 
-    /// An independent client for one background request with the same identity.
-    pub fn clone_client(&self) -> Result<Self> {
-        self.clone_with_stop(self.stop.clone())
+    /// Winds down once `asked` to stop, before [`Self::stop`] ends it: what sends nothing is left
+    /// at once, and what sends begins only within `grace`, so a hanging Telegram holds up the stop
+    /// for one request and not for each one queued.
+    pub fn winding_down(
+        mut self,
+        asked: Arc<dyn Fn() -> bool + Send + Sync>,
+        grace: Duration,
+    ) -> Self {
+        self.wind_down = Some(WindDown {
+            asked,
+            grace,
+            since: Mutex::default(),
+        });
+        self
     }
 
-    /// [`Self::clone_client`], ended by `stop` instead of this client's own signal.
+    /// Whether the plugin stops, so what sends nothing is no longer waited for.
+    fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || self.wind_down.as_ref().is_some_and(WindDown::noticed)
+    }
+
+    /// Refuses a request, not made yet, that a stop leaves no time for.
+    fn may_begin(&self, sends_nothing: bool) -> Result<()> {
+        check_stop(&self.stop)?;
+        if let Some(down) = &self.wind_down
+            && down.noticed()
+            && (sends_nothing || down.over())
+        {
+            return Err(stopped());
+        }
+        Ok(())
+    }
+
+    /// An independent client for one background request with the same identity.
+    pub fn clone_client(&self) -> Result<Self> {
+        let clone = self.clone_with_stop(self.stop.clone())?;
+        Ok(match &self.wind_down {
+            Some(down) => clone.winding_down(down.asked.clone(), down.grace),
+            None => clone,
+        })
+    }
+
+    /// [`Self::clone_client`], ended by `stop` alone instead of this client's own signals.
     pub fn clone_with_stop(&self, stop: Arc<AtomicBool>) -> Result<Self> {
         let poller = Self::new(self.token.clone(), stop)?;
         #[cfg(any(test, feature = "testing"))]
@@ -289,10 +390,12 @@ impl BotClient {
         allow_retry: bool,
     ) -> Result<Value> {
         let mut retried = false;
+        let sends_nothing = SENDS_NOTHING.contains(&method);
         let url = format!("{}/bot{}/{method}", self.endpoint(), self.token);
         loop {
-            check_stop(&self.stop)?;
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            self.may_begin(sends_nothing)?;
+            let began = Instant::now();
+            let remaining = deadline.saturating_duration_since(began);
             ensure!(!remaining.is_zero(), "Telegram operation deadline exceeded");
             let request = self
                 .agent
@@ -300,8 +403,16 @@ impl BotClient {
                 .config()
                 .timeout_global(Some(remaining))
                 .build();
-            let response = match &body {
-                RequestBody::Json(payload) => request.send_json(payload),
+            let send = || match &body {
+                RequestBody::Json(payload) if sends_nothing => {
+                    let payload = (*payload).clone();
+                    vendetta_http::cut(
+                        || self.stopping(),
+                        move || read_answer(method, request.send_json(&payload)),
+                    )
+                    .unwrap_or_else(|| Err(stopped()))
+                }
+                RequestBody::Json(payload) => read_answer(method, request.send_json(payload)),
                 RequestBody::Multipart {
                     prefix,
                     bytes,
@@ -311,39 +422,35 @@ impl BotClient {
                     // Rebuild the borrowed reader only after an explicit 429.
                     // The payload bytes themselves are never cloned or encoded as text.
                     let mut reader = prefix.as_bytes().chain(*bytes).chain(suffix.as_bytes());
-                    request
+                    let response = request
                         .header("Content-Type", *content_type)
                         .header(
                             "Content-Length",
                             (prefix.len() + bytes.len() + suffix.len()).to_string(),
                         )
-                        .send(ureq::SendBody::from_reader(&mut reader))
+                        .send(ureq::SendBody::from_reader(&mut reader));
+                    read_answer(method, response)
                 }
                 RequestBody::MultipartRaw { body, content_type } => {
                     let mut slice = *body;
-                    request
+                    let response = request
                         .header("Content-Type", *content_type)
                         .header("Content-Length", body.len().to_string())
-                        .send(ureq::SendBody::from_reader(&mut slice))
+                        .send(ureq::SendBody::from_reader(&mut slice));
+                    read_answer(method, response)
                 }
             };
-            let mut response = response
-                // Never retain ureq errors: even their source chains can contain
-                // credential URLs or fragments of untrusted response bodies.
-                .map_err(|_| {
-                    anyhow!("Telegram {method} transport failure; outcome may be uncertain")
-                })?;
-            let status = response.status().as_u16();
-            let mut envelope: Value = response
-                .body_mut()
-                .with_config()
-                .limit(MAX_RESPONSE)
-                .read_json()
-                .map_err(|_| {
-                    anyhow!(
-                        "Telegram {method} invalid or oversized response; outcome may be uncertain"
-                    )
-                })?;
+            let answer = match &self.wind_down {
+                Some(down) if !sends_nothing => {
+                    let answer = down.watch(send);
+                    if answer.is_err() {
+                        down.failed(began);
+                    }
+                    answer
+                }
+                _ => send(),
+            };
+            let (status, mut envelope) = answer?;
             if (status == 429 || status == 200)
                 && envelope["ok"] == false
                 && envelope["error_code"] == 429
@@ -363,10 +470,10 @@ impl BotClient {
                     }
                     _ => return Err(refused()),
                 };
-                if Instant::now() + delay >= deadline {
+                let again = Instant::now() + delay;
+                if again >= deadline || !self.waits_until(again) {
                     return Err(refused());
                 }
-                wait_until(Instant::now() + delay, &self.stop)?;
                 retried = true;
                 continue;
             }
@@ -440,6 +547,18 @@ impl BotClient {
         }
     }
 
+    /// Sleeps until `deadline`; false once the plugin stops.
+    fn waits_until(&self, deadline: Instant) -> bool {
+        while !self.stopping() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return true;
+            }
+            std::thread::sleep(remaining.min(STOP_INTERVAL));
+        }
+        false
+    }
+
     /// Resolves `getFile` and downloads the file bytes within `limit`.
     pub fn download_file(
         &self,
@@ -479,7 +598,6 @@ impl BotClient {
             .as_str()
             .filter(|path| valid_file_path(path))
             .ok_or_else(|| anyhow!("Telegram returned an invalid file path"))?;
-        check_stop(&self.stop)?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "Telegram operation deadline exceeded");
         let url = format!("{}/file/bot{}/{path}", self.endpoint(), self.token);
@@ -487,41 +605,9 @@ impl BotClient {
             .agent
             .get(&url)
             .config()
-            .timeout_global(Some(remaining));
-        let mut response = request
-            .build()
-            .call()
-            .map_err(|_| anyhow!("Telegram file download transport failure"))?;
-        ensure!(
-            response.status().as_u16() == 200,
-            "Telegram file download HTTP failure"
-        );
-        if let Some(length) = response.headers().get("content-length") {
-            let length = length
-                .to_str()
-                .ok()
-                .and_then(|length| length.parse::<u64>().ok())
-                .context("Telegram file download has an invalid length")?;
-            if length > limit as u64 {
-                return Err(FileTooBig.into());
-            }
-        }
-        // ureq's limit is exclusive: reserve an EOF probe byte, then enforce the bound.
-        // Only the error's kind is kept: its source can hold response fragments.
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(limit as u64 + 1)
-            .read_to_vec()
-            .map_err(|error| match error {
-                ureq::Error::BodyExceedsLimit(_) => anyhow::Error::new(FileTooBig),
-                _ => anyhow!("Telegram file download invalid or oversized response"),
-            })?;
-        check_stop(&self.stop)?;
-        if bytes.len() > limit {
-            return Err(FileTooBig.into());
-        }
-        Ok(bytes)
+            .timeout_global(Some(remaining))
+            .build();
+        vendetta_http::cut(|| self.stopping(), move || fetch(request, limit)).ok_or_else(stopped)?
     }
 
     /// Calls `getUpdates`, rejecting negative offsets that discard Telegram's queue.
@@ -1075,11 +1161,78 @@ pub fn token_account(token: &str) -> Result<String> {
 
 /// Fails immediately when the shared shutdown signal is set.
 pub fn check_stop(stop: &AtomicBool) -> Result<()> {
-    ensure!(
-        !stop.load(Ordering::Relaxed),
-        "Telegram messaging is stopping"
-    );
+    if stop.load(Ordering::Relaxed) {
+        return Err(stopped());
+    }
     Ok(())
+}
+
+/// A stop came before the request, or left one that sends nothing: it can be made again.
+fn stopped() -> anyhow::Error {
+    let refused = Refused {
+        retry_after: Some(Duration::ZERO),
+    };
+    anyhow::Error::new(refused).context("Telegram messaging is stopping")
+}
+
+/// The bytes of a file, `limit` at most.
+fn fetch(
+    request: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    let mut response = request
+        .call()
+        .map_err(|_| anyhow!("Telegram file download transport failure"))?;
+    ensure!(
+        response.status().as_u16() == 200,
+        "Telegram file download HTTP failure"
+    );
+    if let Some(length) = response.headers().get("content-length") {
+        let length = length
+            .to_str()
+            .ok()
+            .and_then(|length| length.parse::<u64>().ok())
+            .context("Telegram file download has an invalid length")?;
+        if length > limit as u64 {
+            return Err(FileTooBig.into());
+        }
+    }
+    // ureq's limit is exclusive: reserve an EOF probe byte, then enforce the bound.
+    // Only the error's kind is kept: its source can hold response fragments.
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(limit as u64 + 1)
+        .read_to_vec()
+        .map_err(|error| match error {
+            ureq::Error::BodyExceedsLimit(_) => anyhow::Error::new(FileTooBig),
+            _ => anyhow!("Telegram file download invalid or oversized response"),
+        })?;
+    if bytes.len() > limit {
+        return Err(FileTooBig.into());
+    }
+    Ok(bytes)
+}
+
+/// The status and envelope Telegram answered with.
+fn read_answer(
+    method: &str,
+    response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<(u16, Value)> {
+    // Never retain ureq errors: even their source chains can contain
+    // credential URLs or fragments of untrusted response bodies.
+    let mut response = response
+        .map_err(|_| anyhow!("Telegram {method} transport failure; outcome may be uncertain"))?;
+    let status = response.status().as_u16();
+    let envelope = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_RESPONSE)
+        .read_json()
+        .map_err(|_| {
+            anyhow!("Telegram {method} invalid or oversized response; outcome may be uncertain")
+        })?;
+    Ok((status, envelope))
 }
 
 /// Sleeps until `deadline`, polling `stop` every [`STOP_INTERVAL`].

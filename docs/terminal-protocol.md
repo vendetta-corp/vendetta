@@ -67,7 +67,7 @@ you can, so an error means nothing happened.
 | Input | `{"key": KeyPress}`, `{"paste": TEXT}` (bracketed if the pane asked), or `{"submit": TEXT}` (pasted, then Enter in the same burst). |
 | KeyPress | `{key, ctrl, alt, shift}`; `key` is one character or `enter`, `backspace`, `left`, `right`, `up`, `down`, `home`, `end`, `page_up`, `page_down`, `tab`, `backtab`, `delete`, `insert`, `escape`, `null`, `f1`–`f63`. |
 | Destination | `{"existing": {server, session_id}}` or `{"new": {name}}` |
-| LaunchReceipt | `{target, server_key, launch_token}`; `launch_token` may be `null`. |
+| LaunchReceipt | `{target, server_key, launch_token, process?}`; `launch_token` may be `null`. `process`, `{pid, start}`, is the pane's process as the launch read it; without it the worker asks `root`. |
 | Scope | `"session"`, `"window"`, or `"pane"` |
 | Placement | `{server, session, pane, project, tab, managed}`; `managed` is whether Vendetta launched the process, when the pane's root is exactly it, else `null`. |
 

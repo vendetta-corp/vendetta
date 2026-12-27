@@ -155,7 +155,7 @@ pub(crate) fn confirm_as_agent(
     }
     let (what, again) = match subject {
         ConfirmSubject::Secrets => ("config's secrets", "vendetta secret confirm"),
-        ConfirmSubject::OwnerAgents => ("[owner] agents_may", "vendetta owner confirm"),
+        ConfirmSubject::OwnerAgents => ("what agents may do", "vendetta owner confirm"),
         ConfirmSubject::Command => bail!("A command is asked for with `vendetta owner run`"),
     };
     match (asked.state, &asked.request) {
@@ -173,7 +173,7 @@ pub(crate) fn confirm_as_agent(
         }
         (RequestState::Pending, Some(id)) => {
             eprintln!(
-                "Waiting for the owner to confirm {what} on the card in your chat \
+                "Waiting for the owner to confirm {what} on their card \
                  (request {id}). Run `{again} --request {id}` to pick up the answer."
             );
             std::process::exit(PENDING_EXIT);

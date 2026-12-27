@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-hud"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Vendetta HUD plugin: a column of sections over every window, on each desktop"
 license = "AGPL-3.0-only"

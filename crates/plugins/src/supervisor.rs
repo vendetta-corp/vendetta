@@ -18,10 +18,15 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::SOCKET_ENV;
+use vendetta_protocol_rt::{error_line, last_error_file, take_last_error};
 
 const CONFIG_ENV: &str = "VENDETTA_CONFIG";
 const FIRST_RESTART: Duration = Duration::from_secs(1);
 const LAST_RESTART: Duration = Duration::from_secs(60);
+/// How long one of Vendetta's own harness plugins may run without declaring its harness
+/// before it starts again: twice as long after each time, [`DECLARES_DOUBLED`] times at most.
+const DECLARES: Duration = Duration::from_secs(60);
+const DECLARES_DOUBLED: u32 = 4;
 /// A plugin that stayed up this long starts its backoff over.
 const STABLE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(100);
@@ -107,7 +112,7 @@ impl Exits {
     }
 }
 /// Time for a plugin to finish in-flight work after stdin closes and SIGTERM.
-const SHUTDOWN: Duration = Duration::from_secs(20);
+pub const SHUTDOWN: Duration = Duration::from_secs(20);
 
 /// Tells [`demand`] which plugins supervisor `id` enabled, which run on demand,
 /// and which are Vendetta's own programs.
@@ -136,6 +141,8 @@ struct Slot {
     running: bool,
     /// It waits for its job's lease, which another worker holds.
     standby: bool,
+    /// Why it is down, from when it ended by itself or did not start until it starts again.
+    why: Option<String>,
 }
 
 /// One supervised plugin: what starts it, and the flags that end or restart it.
@@ -335,6 +342,10 @@ impl Supervisor {
                 Err(error) => errors.push(format!("plugins.{name}: {error:#}")),
             }
         }
+        // One held anew may have to start again.
+        for entry in &self.plugins {
+            entry.bell.ring();
+        }
         for names in [
             &mut changes.started,
             &mut changes.stopped,
@@ -343,6 +354,14 @@ impl Supervisor {
             names.sort();
         }
         (changes, errors)
+    }
+
+    /// Starts those of `names` it runs again now, whatever their backoff.
+    pub fn restart(&self, names: &[String]) {
+        for entry in self.plugins.iter().filter(|e| names.contains(&e.name)) {
+            entry.restart.store(true, Ordering::Release);
+            entry.bell.ring();
+        }
     }
 
     /// Forgets plugins that finished ending.
@@ -376,6 +395,15 @@ impl Supervisor {
                 };
                 (plugin.name.clone(), state)
             })
+            .collect()
+    }
+
+    /// Why each plugin that ended by itself, or did not start, is down.
+    pub fn reasons(&self) -> BTreeMap<String, String> {
+        let why = |plugin: &Entry| plugin.slot.lock().unwrap().why.clone();
+        self.plugins
+            .iter()
+            .filter_map(|plugin| Some((plugin.name.clone(), why(plugin)?)))
             .collect()
     }
 }
@@ -438,8 +466,17 @@ impl Run {
 }
 
 fn supervise(run: &Run) {
+    let last_error = {
+        let launch = run.launch.lock().unwrap();
+        last_error_file(&launch.control, &launch.name)
+    };
+    if let Some(folder) = last_error.parent() {
+        let _ = vendetta_protocol_rt::private_state_directory(folder);
+    }
     let mut delay = FIRST_RESTART;
     let mut allow_scope = true;
+    // Its starts in a row that ran out of time to declare.
+    let mut late = 0;
     while !run.stopping() {
         // This run reads the launch as it is now, so any restart asked so far is in it.
         run.restart.store(false, Ordering::Release);
@@ -458,7 +495,11 @@ fn supervise(run: &Run) {
         // Another worker holds its job, another process runs it for this
         // worker, or nothing asks for it: it waits, not started, until it runs here.
         if !runs() {
-            run.slot.lock().unwrap().standby = true;
+            {
+                let mut slot = run.slot.lock().unwrap();
+                slot.standby = true;
+                slot.why = None;
+            }
             while !runs() && !run.stopping() && !run.restart.load(Ordering::Acquire) {
                 thread::sleep(POLL);
             }
@@ -467,12 +508,24 @@ fn supervise(run: &Run) {
             allow_scope = true;
             continue;
         }
+        // After the ask that starts it, so that ask never reads as a later one.
+        let spawning = Instant::now();
+        // Its declaration was dropped as it ran: a process declares once, as it starts.
+        let dropped = || demand::held(&launch.name).is_some_and(|since| since > spawning);
+        // Another's plugin may declare when it likes, or go on without.
+        let limit = crate::manifest::shipped_manifest(&launch.name)
+            .map(|_| vendetta_protocol::deadline("DECLARES", DECLARES) * 2u32.pow(late));
+        let overdue = || {
+            limit.is_some_and(|limit| spawning.elapsed() >= limit)
+                && demand::held(&launch.name).is_some()
+        };
         match spawn(&launch, supervision, allow_scope) {
             Ok((child, stdin, pid, start, ack, used_scope)) => {
                 {
                     let mut slot = run.slot.lock().unwrap();
                     slot.spawned = true;
                     slot.running = true;
+                    slot.why = None;
                 }
                 // A lease changes with no bell: a leased plugin looks each POLL.
                 let check = if launch.lease.is_some() || supervision.may_run_elsewhere(&launch.name)
@@ -483,13 +536,19 @@ fn supervise(run: &Run) {
                 } else {
                     IDLE_CHECK
                 };
-                let deliberate = wait(
+                let ended = wait(
                     child,
                     stdin,
                     ack,
                     &run.bell,
                     check,
-                    || run.stopping() || run.restart.load(Ordering::Acquire) || !runs(),
+                    || {
+                        run.stopping()
+                            || run.restart.load(Ordering::Acquire)
+                            || !runs()
+                            || dropped()
+                            || overdue()
+                    },
                     || {
                         !run.stop[0].load(Ordering::Acquire)
                             && !run.restart.load(Ordering::Acquire)
@@ -498,8 +557,14 @@ fn supervise(run: &Run) {
                 );
                 supervision.revoke(pid, &start);
                 supervision.forget_health(&launch.name);
-                run.slot.lock().unwrap().running = false;
-                if !deliberate {
+                let left = take_last_error(&last_error, pid);
+                let by_itself = ended.is_some();
+                {
+                    let mut slot = run.slot.lock().unwrap();
+                    slot.running = false;
+                    slot.why = ended.map(|how| left.unwrap_or(how));
+                }
+                if by_itself {
                     eprintln!("Plugin {} exited; restarting", launch.name);
                     if used_scope && started.elapsed() < Duration::from_secs(2) {
                         // A systemd-run failure after spawn exits almost immediately
@@ -512,8 +577,10 @@ fn supervise(run: &Run) {
                 }
             }
             Err(error) => {
-                run.slot.lock().unwrap().spawned = true;
                 eprintln!("Plugin {} did not start: {error:#}", launch.name);
+                let mut slot = run.slot.lock().unwrap();
+                slot.spawned = true;
+                slot.why = Some(error_line(&format!("it did not start: {error:#}")));
             }
         }
         // A lost lease stops it on purpose: it waits for the lease again.
@@ -539,6 +606,21 @@ fn supervise(run: &Run) {
         // A restart the config asked for starts it again at once, with its backoff over.
         if run.restart.load(Ordering::Acquire) {
             eprintln!("Plugin {}: config changed; restarted", launch.name);
+            delay = FIRST_RESTART;
+            allow_scope = true;
+            continue;
+        }
+        let dropped = dropped();
+        if dropped || overdue() {
+            late = if dropped {
+                0
+            } else {
+                (late + 1).min(DECLARES_DOUBLED)
+            };
+            eprintln!(
+                "Plugin {}: has not declared its harness; restarted",
+                launch.name
+            );
             delay = FIRST_RESTART;
             allow_scope = true;
             continue;
@@ -587,6 +669,10 @@ fn build_plugin_command(
     if let Some(ack_path) = ack_path {
         command.env(vendetta_protocol_rt::HANDOVER_ACK_ENV, ack_path);
     }
+    command.env(
+        vendetta_protocol_rt::LAST_ERROR_ENV,
+        last_error_file(&launch.control, &launch.name),
+    );
     if let Some(config) = &launch.config {
         command.env(CONFIG_ENV, config);
     }
@@ -686,7 +772,7 @@ fn spawn(
 
 /// Wait for the plugin to exit. On shutdown, close its stdin, ask it to
 /// terminate, and kill it only after the grace period unless it acknowledges
-/// handover/drain. Returns whether the plugin was stopped on purpose.
+/// handover/drain. Returns how the plugin ended by itself, or none where it was stopped.
 fn wait(
     mut child: Child,
     mut stdin: ChildStdin,
@@ -695,14 +781,19 @@ fn wait(
     check: Duration,
     stop: impl Fn() -> bool,
     standby: impl Fn() -> bool,
-) -> bool {
+) -> Option<String> {
     let exits = Exits::of(child.id());
     loop {
-        if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+        let ended = match child.try_wait() {
+            Ok(Some(status)) => Some(format!("it ended with {status}")),
+            Ok(None) => None,
+            Err(error) => Some(format!("it ended: {error}")),
+        };
+        if ended.is_some() {
             if let Some((_, ack_path)) = ack {
                 let _ = std::fs::remove_file(ack_path);
             }
-            return false;
+            return ended;
         }
         if stop() {
             break;
@@ -730,7 +821,7 @@ fn wait(
             if let Some((_, ack_path)) = ack {
                 let _ = std::fs::remove_file(ack_path);
             }
-            return true;
+            return None;
         }
         if let Some((listener, ack_path)) = &ack
             && let Ok((stream, _)) = listener.accept()
@@ -751,7 +842,7 @@ fn wait(
                 .spawn(move || {
                     let _ = child.wait();
                 });
-            return true;
+            return None;
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -760,5 +851,5 @@ fn wait(
     }
     let _ = child.kill();
     let _ = child.wait();
-    true
+    None
 }

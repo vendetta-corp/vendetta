@@ -86,8 +86,8 @@ impl agents::Handle for Control {
         Control::integration_replaced(self, id)
     }
 
-    fn restart(&mut self, id: &str, force: bool, failed_since: Option<i64>) -> Result<Restarted> {
-        Control::restart(self, id, force, failed_since)
+    fn restart(&mut self, id: &str, by: agents::RestartBy) -> Result<Restarted> {
+        Control::restart(self, id, by)
     }
 
     fn send_as(
@@ -109,7 +109,7 @@ impl agents::Handle for Control {
         running: &[Value],
         settled: bool,
     ) -> Result<std::result::Result<usize, &'static str>> {
-        let deleted = Control::stop_and_delete(self, conversation, running, settled)?;
+        let deleted = Control::stop_and_delete(self, conversation, running, settled, true)?;
         Ok(deleted.map(|(topics, _)| topics))
     }
 
@@ -119,6 +119,15 @@ impl agents::Handle for Control {
 
     fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
         Control::tell_team_update(self, manager, text)
+    }
+
+    fn tell_elsewhere(
+        &mut self,
+        manager: &str,
+        text: &str,
+        id: &str,
+    ) -> vendetta_agents::agents::relay::Told {
+        crate::worker::fleet::tell_manager(manager, text, id)
     }
 }
 
@@ -179,6 +188,10 @@ impl vendetta_people::people::peers::route::Handle for Control {
 }
 
 impl vendetta_people::people::sandboxes::route::Handle for Control {
+    fn decides_for_owner(&self) -> bool {
+        Control::decides_for_owner(self)
+    }
+
     fn one_moment(
         &mut self,
         read: &mut dyn FnMut(&mut dyn vendetta_people::people::sandboxes::route::Handle),

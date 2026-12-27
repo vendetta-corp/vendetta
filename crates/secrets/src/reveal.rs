@@ -1,24 +1,27 @@
 //! Secret discovery (`status`, `search`), agent read requests (`ask`), reveals (`reveal`), and fills (`fill`).
 
+use crate::handing::SENT;
 use crate::requests::{Open, Resolved};
 use crate::sight::Asker;
 use crate::store::Store;
 use crate::{
-    Ask, Asked, FILL_PROGRAM, Fill, SEARCH_DEFAULT, Secrets, Sight, Who, asks, audit_items, caller,
-    cut, error, origin, policy, requester_is, subject_is,
+    Ask, Asked, FILL_PROGRAM, Fill, SEARCH_DEFAULT, Secrets, Sight, Who, actor_of, asks,
+    audit_items, caller, cut, error, origin, policy, requester_is, subject_is,
 };
 use anyhow::{Result, bail, ensure};
 use std::{
+    cmp::Reverse,
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 use vendetta_protocol::{
     now_ms,
     secrets::{
-        Access, Actor, AgentRef, AuditAction, Changed, DEFAULT_FIELD, DEFAULT_WAIT_MS, ErrorCode,
-        Found, GrantedBy, MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_WAIT_MS, Policy,
-        ProviderState, ProviderStatus, ProviderSummary, RequestState, RevealArgs, RevealedValue,
-        Scope, SearchArgs, SecretRef, SecretValue, StatusAnswer, UrlsArgs, VaultName,
+        Access, Actor, AgentRef, AuditAction, Changed, DEFAULT_FIELD, DEFAULT_WAIT_MS, Described,
+        ErrorCode, Found, Grant, GrantedBy, MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_WAIT_MS,
+        Policy, ProviderState, ProviderStatus, ProviderSummary, RequestState, RevealArgs,
+        RevealedValue, Scope, SearchArgs, SecretRef, SecretValue, StatusAnswer, UrlsArgs,
+        VaultName,
     },
 };
 
@@ -264,43 +267,61 @@ impl Secrets {
         }
     }
 
-    /// How an agent's reads are covered without asking, if they are.
+    /// How an agent's reads are covered without asking, if they are; `own`: the once
+    /// grants this read claimed already. An item takes a once grant only when nothing
+    /// lasting covers it.
     pub(crate) fn covered(
         &self,
         store: &Store,
         effective: &Policy,
         agent: &AgentRef,
         items: &[Resolved],
+        own: &[String],
         now_ms: u64,
-    ) -> Option<GrantedBy> {
+    ) -> Option<Cover> {
         let project = agent.project.as_deref().unwrap_or_default();
-        let mut grant: Option<String> = None;
-        let mut allow = false;
-        for resolved in items {
-            let item = &resolved.described.item;
-            let field = &resolved.described.field;
-            if let Some(found) = store.grants.iter().find(|grant| {
+        let (once, lasting): (Vec<&Grant>, Vec<&Grant>) = store
+            .free_for(own)
+            .filter(|grant| {
                 grant.access == Access::Read
                     && grant.expires_ms.is_none_or(|end| end > now_ms)
                     && subject_is(&grant.subject, agent)
-                    && grant.items.iter().any(|granted| {
-                        granted.scheme == resolved.scheme()
-                            && granted.vault_id == item.vault.id
-                            && granted.item_id.as_deref() == Some(item.id.as_str())
-                            && granted.field.as_deref().is_none_or(|named| named == field)
-                    })
-            }) {
-                grant.get_or_insert_with(|| found.id.clone());
-            } else if policy::allows(effective, resolved.scheme(), item, field, project) {
-                allow = true;
-            } else if !effective.yolo {
-                return None;
-            }
+            })
+            .partition(|grant| grant.scope == Scope::Once);
+        // What covers each item, and those only a once grant can.
+        let mut by: Vec<Option<GrantedBy>> = Vec::new();
+        let mut left = Vec::new();
+        for resolved in items {
+            let Resolved { described, .. } = resolved;
+            by.push(
+                if let Some(found) = lasting.iter().find(|grant| gives(grant, resolved)) {
+                    Some(GrantedBy::grant(&found.id))
+                } else if policy::allows(
+                    effective,
+                    resolved.scheme(),
+                    &described.item,
+                    &described.field,
+                    project,
+                ) {
+                    Some(GrantedBy::Allow)
+                } else if effective.yolo {
+                    Some(GrantedBy::Yolo)
+                } else {
+                    left.push(resolved);
+                    None
+                },
+            );
         }
-        Some(match (grant, allow) {
-            (Some(grant), _) => GrantedBy::Grant { grant },
-            (None, true) => GrantedBy::Allow,
-            (None, false) => GrantedBy::Yolo,
+        let once = fewest(&once, &left)?;
+        let by = items.iter().zip(by).map(|(resolved, by)| {
+            by.or_else(|| {
+                let found = once.iter().find(|grant| gives(grant, resolved))?;
+                Some(GrantedBy::grant(&found.id))
+            })
+        });
+        Some(Cover {
+            by: by.collect::<Option<_>>()?,
+            once: once.iter().map(|grant| grant.id.clone()).collect(),
         })
     }
 
@@ -325,12 +346,12 @@ impl Secrets {
         )?;
         let now = now_ms();
         let covered =
-            self.with_store(|store| Ok(self.covered(store, &effective, agent, &items, now)))?;
-        if let Some(granted) = covered {
+            self.with_store(|store| Ok(self.covered(store, &effective, agent, &items, &[], now)))?;
+        if let Some(cover) = covered {
             return Ok(Asked {
                 state: RequestState::Granted,
                 request: None,
-                granted: Some(granted),
+                granted: Some(cover.granted()),
                 items,
             });
         }
@@ -355,10 +376,11 @@ impl Secrets {
         }
         let effective = self.effective()?;
         let now = now_ms();
-        let covered =
-            self.with_store(|store| Ok(self.covered(store, &effective, agent, &asked.items, now)))?;
+        let covered = self.with_store(|store| {
+            Ok(self.covered(store, &effective, agent, &asked.items, &[], now))
+        })?;
         match covered {
-            Some(granted) => asked.granted = Some(granted),
+            Some(cover) => asked.granted = Some(cover.granted()),
             None => {
                 asked.state = RequestState::Expired;
                 asked.granted = None;
@@ -367,27 +389,35 @@ impl Secrets {
         Ok(asked)
     }
 
-    /// What covers a read now, a once grant used up in the same store edit,
-    /// before any provider call, so two calls at once never both read it.
-    pub(crate) fn claim(&self, agent: &AgentRef, items: &[Resolved]) -> Result<GrantedBy> {
+    /// What covers a read now, its once grants claimed together in the same store edit,
+    /// before any provider call, so two calls at once never both read by one.
+    pub(crate) fn claim(&self, agent: &AgentRef, items: &[Resolved]) -> Result<Cover> {
         let effective = self.effective()?;
         let now = now_ms();
         let claimed = self.with_store(|store| {
-            let Some(granted) = self.covered(store, &effective, agent, items, now) else {
-                return Ok(None);
-            };
-            if let GrantedBy::Grant { grant } = &granted
-                && store
-                    .grants
-                    .iter()
-                    .any(|found| found.id == *grant && found.scope == Scope::Once)
-            {
-                store.grants.retain(|found| found.id != *grant);
-                store.save_grants()?;
+            let cover = self.covered(store, &effective, agent, items, &[], now);
+            if let Some(cover) = &cover {
+                store.claim(&cover.once)?;
             }
-            Ok(Some(granted))
+            Ok(cover)
         })?;
         claimed.ok_or_else(|| error(ErrorCode::Expired, ""))
+    }
+
+    /// What covers a read that claimed `once` when it is made again: all of those, and
+    /// what covers its other items, must stand still.
+    fn reclaim(&self, agent: &AgentRef, items: &[Resolved], once: &[String]) -> Result<Cover> {
+        let effective = self.effective()?;
+        let now = now_ms();
+        let covered = self.with_store(|store| {
+            Ok(self
+                .covered(store, &effective, agent, items, once, now)
+                .filter(|_| store.still_claimed(once, now)))
+        })?;
+        let Cover { by, .. } = covered.ok_or_else(|| error(ErrorCode::Expired, ""))?;
+        // Still claimed, though a newer grant may cover an item of theirs by now.
+        let once = once.to_vec();
+        Ok(Cover { by, once })
     }
 
     /// How the owner's terminal reads: at once in a vault agents see; with
@@ -447,6 +477,7 @@ impl Secrets {
 
     /// `secret_reveal`: the owner's at once; an agent's once granted. The
     /// values are in the answer alone.
+    #[cfg(test)]
     pub(crate) fn reveal(
         &self,
         who: &Who,
@@ -577,6 +608,20 @@ impl Secrets {
         origin: Option<&str>,
         stop: &AtomicBool,
     ) -> Result<(Vec<RevealedValue>, GrantedBy)> {
+        let mut revealing = self.revealing(who, ask, origin, stop)?;
+        let read = revealing.read(stop)?;
+        revealing.used("ok");
+        Ok(read)
+    }
+
+    /// [`Self::reveal_for`] up to the owner's word: nothing is read yet.
+    pub(crate) fn revealing(
+        &self,
+        who: &Who,
+        ask: &Ask,
+        origin: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<Revealing<'_>> {
         let reason = ask
             .reason
             .as_deref()
@@ -587,10 +632,10 @@ impl Secrets {
                 .file_name()
                 .map(|name| cut(&name.to_string_lossy(), 64))
         });
-        let (actor, items, granted) = match who {
+        let (request, items, granted) = match who {
             Who::Owner => {
                 let (items, granted) = self.owner_grant(ask, stop)?;
-                (Actor::Owner, items, granted)
+                (None, items, Some(granted))
             }
             Who::Agent(agent) => {
                 let asked = self.ask(agent, ask, stop)?;
@@ -605,96 +650,307 @@ impl Secrets {
                     RequestState::Denied => return Err(error(ErrorCode::Denied, "")),
                     RequestState::Expired => return Err(error(ErrorCode::Expired, "")),
                 }
-                let granted = self.claim(agent, &asked.items)?;
-                (Actor::Agent(agent.clone()), asked.items, granted)
+                (asked.request, asked.items, None)
             }
             Who::Plugin { .. } => bail!("owner_only: secret_reveal is not for plugins"),
         };
+        Ok(Revealing {
+            secrets: self,
+            who: who.clone(),
+            request,
+            items,
+            reason,
+            program,
+            origin: origin.map(str::to_owned),
+            granted,
+            by: Vec::new(),
+            also: Vec::new(),
+            once: Vec::new(),
+            out: false,
+            read: false,
+            sent: false,
+        })
+    }
+}
+
+/// What lets a read through: what covers each of its items, in their order, and the once
+/// grants it uses up.
+pub(crate) struct Cover {
+    by: Vec<GrantedBy>,
+    once: Vec<String>,
+}
+
+impl Cover {
+    /// Every grant the read relies on, once each.
+    fn grants(&self) -> Vec<String> {
+        let mut grants: Vec<String> = Vec::new();
+        let covering = self.by.iter().filter_map(|by| match by {
+            GrantedBy::Grant { grant } => Some(grant),
+            _ => None,
+        });
+        for id in covering.chain(&self.once) {
+            if !grants.contains(id) {
+                grants.push(id.clone());
+            }
+        }
+        grants
+    }
+
+    /// What let the read through in one word: its first grant, else an allow entry, else
+    /// YOLO.
+    fn granted(&self) -> GrantedBy {
+        match self.grants().into_iter().next() {
+            Some(grant) => GrantedBy::grant(grant),
+            None if self.by.contains(&GrantedBy::Allow) => GrantedBy::Allow,
+            None => GrantedBy::Yolo,
+        }
+    }
+}
+
+/// Whether one of `grant`'s items is `resolved`.
+fn gives(grant: &Grant, resolved: &Resolved) -> bool {
+    let Described { item, field } = &resolved.described;
+    grant.items.iter().any(|granted| {
+        granted.scheme == resolved.scheme()
+            && granted.vault_id == item.vault.id
+            && granted.item_id.as_deref() == Some(item.id.as_str())
+            && granted.field.as_deref().is_none_or(|named| named == field)
+    })
+}
+
+/// Those of the `once` grants that together give `items`, none of them for nothing;
+/// `None` when an item is given by none.
+fn fewest<'a>(once: &[&'a Grant], items: &[&Resolved]) -> Option<Vec<&'a Grant>> {
+    let mut left = items.to_vec();
+    let mut chosen: Vec<&'a Grant> = Vec::new();
+    while !left.is_empty() {
+        // The one giving most of what is left; among equals the one with least besides.
+        let (_, best) = once
+            .iter()
+            .map(|grant| {
+                (
+                    left.iter().filter(|item| gives(grant, item)).count(),
+                    *grant,
+                )
+            })
+            .filter(|(count, _)| *count > 0)
+            .min_by_key(|(count, grant)| (Reverse(*count), grant.items.len()))?;
+        left.retain(|item| !gives(best, item));
+        chosen.push(best);
+    }
+    // Those chosen later may give all that an earlier one was chosen for.
+    let mut at = 0;
+    while at < chosen.len() {
+        let one = chosen.remove(at);
+        if !items
+            .iter()
+            .all(|item| chosen.iter().any(|grant| gives(grant, item)))
+        {
+            chosen.insert(at, one);
+            at += 1;
+        }
+    }
+    Some(chosen)
+}
+
+/// A read that is granted, its values in their provider until a call can have them.
+pub(crate) struct Revealing<'a> {
+    secrets: &'a Secrets,
+    who: Who,
+    request: Option<String>,
+    items: Vec<Resolved>,
+    reason: Option<String>,
+    program: Option<String>,
+    origin: Option<String>,
+    /// What let it through; an agent's is claimed for each try.
+    granted: Option<GrantedBy>,
+    /// What covers each of an agent's items, for its provider.
+    by: Vec<GrantedBy>,
+    /// The grants relied on beside the one in `granted`, for the audit alone.
+    also: Vec<String>,
+    /// The once grants this try claimed.
+    once: Vec<String>,
+    /// The values are on their way.
+    out: bool,
+    /// They were read, and no audit entry says so yet.
+    read: bool,
+    /// Audited as sent, once.
+    sent: bool,
+}
+
+impl Revealing<'_> {
+    pub(crate) fn answer(&mut self, stop: &AtomicBool) -> Result<serde_json::Value> {
+        let (values, granted) = self.read(stop)?;
+        Ok(serde_json::to_value(
+            vendetta_protocol::secrets::SecretRevealAnswer { values, granted },
+        )?)
+    }
+
+    fn read(&mut self, stop: &AtomicBool) -> Result<(Vec<RevealedValue>, GrantedBy)> {
+        if let Who::Agent(agent) = &self.who {
+            // A try that may have arrived keeps its once grants: nobody else reads by them.
+            let claimed = if self.once.is_empty() {
+                self.secrets.claim(agent, &self.items)
+            } else {
+                self.secrets.reclaim(agent, &self.items, &self.once)
+            };
+            match claimed {
+                Ok(cover) => {
+                    self.granted = Some(cover.granted());
+                    self.also = cover.grants().into_iter().skip(1).collect();
+                    (self.by, self.once) = (cover.by, cover.once);
+                }
+                Err(failed) => {
+                    // Read before, and nothing says yet what became of it.
+                    if self.read {
+                        self.refused(ErrorCode::Expired);
+                    }
+                    return Err(failed);
+                }
+            }
+        }
+        let granted = self
+            .granted
+            .clone()
+            .ok_or_else(|| error(ErrorCode::Expired, ""))?;
         let mut values = Vec::new();
-        let mut outcome = Ok(());
-        for resolved in &items {
+        for (at, resolved) in self.items.iter().enumerate() {
             let item = &resolved.described.item;
-            match self.providers.reveal(
+            let by = self.by.get(at).unwrap_or(&granted).clone();
+            let read = self.secrets.providers.reveal(
                 resolved.scheme(),
                 &RevealArgs {
                     vault: item.vault.id.clone(),
                     item: item.id.clone(),
                     field: resolved.described.field.clone(),
-                    reason: reason.clone().unwrap_or_else(|| "Vendetta".to_owned()),
+                    reason: self.reason.clone().unwrap_or_else(|| "Vendetta".to_owned()),
                 },
-                &Asker::of(who).granted(Some(granted.clone()), program.clone()),
+                &Asker::of(&self.who).granted(Some(by), self.program.clone()),
                 stop,
-            ) {
+            );
+            match read {
                 Ok(value) => values.push(RevealedValue {
                     reference: resolved.reference.clone(),
                     value,
                 }),
                 Err(failed) => {
-                    outcome = Err(failed);
-                    break;
+                    let code = ErrorCode::of(&format!("{failed:#}")).unwrap_or(ErrorCode::Failed);
+                    self.refused(code);
+                    return Err(failed);
                 }
             }
         }
-        let code = match &outcome {
-            Ok(()) => "ok".to_owned(),
-            Err(failed) => ErrorCode::of(&format!("{failed:#}"))
-                .unwrap_or(ErrorCode::Failed)
-                .as_str()
-                .to_owned(),
-        };
-        self.with_store(|store| {
-            // A once grant ends at the call that used it.
-            if let GrantedBy::Grant { grant } = &granted
-                && store
-                    .grants
-                    .iter()
-                    .any(|found| found.id == *grant && found.scope == Scope::Once)
-            {
-                store.grants.retain(|found| found.id != *grant);
-                store.save_grants()?;
-            }
-            let mut entry = Self::entry(AuditAction::Reveal, actor.clone(), &code);
-            entry.items = audit_items(&items);
-            entry.granted = Some(granted.clone());
-            entry.program = program.clone();
-            entry.origin = origin.map(str::to_owned);
-            entry.reason = reason;
-            self.audit(store, entry);
-            Ok(())
-        })?;
-        let program_words = program;
-        self.changed(&[Changed::Audit, Changed::Grants]);
-        if matches!(who, Who::Owner) {
-            let what: Vec<String> = items
-                .iter()
-                .map(|resolved| {
-                    format!(
-                        "{} ({})",
-                        resolved.described.item.title, resolved.described.item.vault.name
-                    )
-                })
-                .collect();
-            self.alert(
-                "Vendetta secrets",
-                &cut(
-                    &format!(
-                        "Your terminal read {}{}{}",
-                        what.join(", "),
-                        program_words
-                            .map(|p| format!(" for {p}"))
-                            .unwrap_or_default(),
-                        if outcome.is_ok() {
-                            ""
-                        } else {
-                            ", which failed"
-                        }
-                    ),
-                    280,
-                ),
-            );
-        }
-        outcome?;
+        (self.out, self.read) = (true, true);
         Ok((values, granted))
+    }
+
+    /// Audited before the values leave for a caller that may miss them, once.
+    pub(crate) fn sending(&mut self) {
+        if !std::mem::replace(&mut self.sent, true) {
+            self.audit(SENT);
+        }
+    }
+
+    /// Its once grants are the agent's again, until they would have ended.
+    pub(crate) fn back(&mut self) {
+        self.out = false;
+        self.unclaim(false);
+    }
+
+    /// The values are handed over as `outcome` says.
+    pub(crate) fn used(&mut self, outcome: &str) {
+        if self.out {
+            self.close(outcome);
+        }
+    }
+
+    fn unclaim(&mut self, used: bool) {
+        let once = std::mem::take(&mut self.once);
+        if once.is_empty() {
+            return;
+        }
+        let ended = self.secrets.with_store(|store| store.unclaim(&once, used));
+        if let Err(error) = ended {
+            eprintln!("Secrets: a read by once grants ended: {error:#}");
+        }
+        self.secrets.changed(&[Changed::Grants]);
+    }
+
+    /// A try was refused with `code`: not all there is to say while an earlier one may
+    /// have arrived. When none did, nobody has a value, and the once grants are the
+    /// agent's again.
+    fn refused(&mut self, code: ErrorCode) {
+        let code = if self.out {
+            ErrorCode::Failed
+        } else {
+            self.unclaim(false);
+            code
+        };
+        self.close(code.as_str());
+    }
+
+    /// The once grants still claimed are used, and the read audited as `outcome`.
+    fn close(&mut self, outcome: &str) {
+        (self.out, self.read) = (false, false);
+        self.unclaim(true);
+        self.audit(outcome);
+        if self.who == Who::Owner {
+            self.alert(outcome == "ok");
+        }
+    }
+
+    fn audit(&self, outcome: &str) {
+        let _ = self.secrets.with_store(|store| {
+            let mut entry = Secrets::entry(AuditAction::Reveal, actor_of(&self.who), outcome);
+            entry.items = audit_items(&self.items);
+            entry.granted.clone_from(&self.granted);
+            entry.also.clone_from(&self.also);
+            entry.program.clone_from(&self.program);
+            entry.origin.clone_from(&self.origin);
+            entry.reason.clone_from(&self.reason);
+            self.secrets.audit(store, entry);
+            Ok(())
+        });
+        self.secrets.changed(&[Changed::Audit]);
+    }
+
+    pub(crate) fn missed(mut self) {
+        // The provider was asked, though nobody got the values.
+        if self.read {
+            self.close(ErrorCode::Failed.as_str());
+        }
+        if let Some(request) = &self.request {
+            self.secrets.unheard(request);
+        }
+    }
+
+    fn alert(&self, done: bool) {
+        let what: Vec<String> = self
+            .items
+            .iter()
+            .map(|resolved| {
+                format!(
+                    "{} ({})",
+                    resolved.described.item.title, resolved.described.item.vault.name
+                )
+            })
+            .collect();
+        let text = format!(
+            "Your terminal read {}{}{}",
+            what.join(", "),
+            self.program
+                .as_ref()
+                .map(|p| format!(" for {p}"))
+                .unwrap_or_default(),
+            if done { "" } else { ", which failed" }
+        );
+        self.secrets.alert("Vendetta secrets", &cut(&text, 280));
+    }
+}
+
+impl Drop for Revealing<'_> {
+    fn drop(&mut self) {
+        self.back();
     }
 }
 

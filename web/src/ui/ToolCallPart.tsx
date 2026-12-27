@@ -1,5 +1,5 @@
 // One tool-call line inside a shown response: expands on demand via `tool_detail`
-// to show pretty-printed input, capped tail output, status, and truncation notes.
+// to show its input as labelled fields, capped tail output, status, and truncation notes.
 import { AlertCircle, Check, ChevronRight, Loader2 } from "lucide-react";
 import { useContext, useEffect, useRef, useState } from "react";
 import { parseToolLine } from "../kit/models";
@@ -8,6 +8,7 @@ import { store, useApp } from "../model/store";
 import { HoldPlace } from "./chat/holdPlace";
 import { cx } from "./common";
 import { ToolLine } from "./Markdown";
+import { ToolInput } from "./ToolInput";
 
 export function ToolCallPart({ text, toolKey, topic }: { text: string; toolKey?: string; topic?: string }) {
   const call = parseToolLine(text);
@@ -140,15 +141,13 @@ export function ToolCallPart({ text, toolKey, topic }: { text: string; toolKey?:
             <p className="tool-call__unavailable">Details unavailable</p>
           ) : detail ? (
             <>
-              {detail.input && (
+              {detail.input.length > 0 && (
                 <div className="tool-call__section" data-section="input">
                   <div className="tool-call__label">
                     <span>Input</span>
                     {detail.input_truncated && <span className="tool-call__truncated">Input truncated</span>}
                   </div>
-                  <pre className="tool-call__code">
-                    <code>{detail.input}</code>
-                  </pre>
+                  <ToolInput fields={detail.input} />
                 </div>
               )}
               {detail.output !== undefined && (
@@ -162,7 +161,7 @@ export function ToolCallPart({ text, toolKey, topic }: { text: string; toolKey?:
                   </pre>
                 </div>
               )}
-              {!detail.input && detail.output === undefined && (
+              {detail.input.length === 0 && detail.output === undefined && (
                 <p className="tool-call__unavailable">
                   {detail.status === "running" ? "Running…" : "No details"}
                 </p>

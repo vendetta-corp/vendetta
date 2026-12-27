@@ -217,8 +217,10 @@ pub struct SecretVaultWords {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct SecretCardWords {
+    /// What `agent` is, before it: "Agent", or nothing for a computer's own card.
+    pub lead: String,
     /// The agent's title quoted as its own words, so one titled "You"
-    /// never reads as the owner.
+    /// never reads as the owner; the computers that raised the card themselves.
     pub agent: String,
     /// Between who asks and what.
     pub verb: String,
@@ -227,7 +229,7 @@ pub struct SecretCardWords {
     pub what: String,
     /// The password manager the card is about.
     pub provider: String,
-    /// Who asks, beyond its name: harness, project, sandbox, person; may be empty.
+    /// Who asks, beyond its name: harness, project, sandbox, worker, person; may be empty.
     pub requester: String,
     pub items: Vec<SecretItemWords>,
     /// A save's fields and manager.
@@ -269,6 +271,29 @@ fn what(card: &SecretCard) -> String {
     }
 }
 
+/// The computers a card stands for, as one name: "mac, box and vm".
+pub fn computers(names: &[String]) -> String {
+    match names {
+        [] => "Vendetta".into(),
+        [one] => one.clone(),
+        [others @ .., last] => format!("{} and {last}", others.join(", ")),
+    }
+}
+
+/// Every open card a computer raised itself: it waits for the owner outside
+/// every agent's chat, so the apps' Needs you holds it, oldest first, and
+/// counts it.
+pub fn waiting(root: &[crate::models::Message]) -> Vec<&crate::models::Message> {
+    root.iter()
+        .filter(|message| {
+            message
+                .secret
+                .as_ref()
+                .is_some_and(|card| card.requester.computers.is_some() && card.decision.is_none())
+        })
+        .collect()
+}
+
 fn verb(access: SecretAccess) -> &'static str {
     match access {
         SecretAccess::Save => "asks to save",
@@ -307,6 +332,9 @@ fn requester(requester: &SecretRequester, harnesses: &[Harness]) -> String {
     }
     if let Some(sandbox) = some(&requester.sandbox) {
         parts.push(format!("in {}", isolated(sandbox)));
+    }
+    if let Some(worker) = some(&requester.worker) {
+        parts.push(format!("on {}", isolated(worker)));
     }
     if let Some(person) = some(&requester.person) {
         parts.push(format!("{}'s agent", isolated(person)));
@@ -366,9 +394,21 @@ pub fn words(card: &SecretCard, harnesses: &[Harness]) -> SecretCardWords {
     let project = some(&card.requester.project)
         .map(isolated)
         .unwrap_or_else(|| "its project".into());
+    let raised = card.requester.computers.as_ref();
+    let several = raised.is_some_and(|names| names.len() > 1);
     SecretCardWords {
-        agent: quoted(&card.requester.name),
-        verb: verb(card.access).into(),
+        lead: if raised.is_some() { "" } else { "Agent" }.into(),
+        agent: match raised {
+            Some(names) => {
+                let names: Vec<String> = names.iter().map(|name| isolated(name)).collect();
+                computers(&names)
+            }
+            None => quoted(&card.requester.name),
+        },
+        verb: match several {
+            true => "ask you to confirm".into(),
+            false => verb(card.access).into(),
+        },
         provider: provider(card),
         requester: requester(&card.requester, harnesses),
         items: card
@@ -426,8 +466,12 @@ pub fn words(card: &SecretCard, harnesses: &[Harness]) -> SecretCardWords {
 }
 
 /// How long an open card waits for the owner: whole minutes, rounded up;
-/// "expiring" once due, until the server ends it.
-pub fn time_left(expires_ms: i64, now_ms: i64) -> String {
+/// "expiring" once due, until the server ends it; nothing for one that waits
+/// until it is decided.
+pub fn time_left(expires_ms: Option<i64>, now_ms: i64) -> String {
+    let Some(expires_ms) = expires_ms else {
+        return String::new();
+    };
     let ms = expires_ms - now_ms;
     if ms <= 0 {
         return "expiring".into();
@@ -451,7 +495,7 @@ mod tests {
 
     #[derive(Deserialize)]
     struct Left {
-        expires_ms: i64,
+        expires_ms: Option<i64>,
         now_ms: i64,
         left: String,
     }

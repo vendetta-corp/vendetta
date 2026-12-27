@@ -652,6 +652,7 @@ fn parse_final(value: &Value, line_start: u64, line_hash: u64) -> Option<Message
         final_reference: None,
         schedule_run: None,
         error: false,
+        record: None,
     })
 }
 

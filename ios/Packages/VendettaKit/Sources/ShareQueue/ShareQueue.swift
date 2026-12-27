@@ -130,6 +130,11 @@ public struct ShareQueue: Sendable {
         }
     }
 
+    /// Whether a share waits here or is being sent.
+    public func holds(_ id: String) -> Bool {
+        Self.validID(id) && [pending, taken].contains { FileManager.default.fileExists(atPath: $0.appendingPathComponent(id).path) }
+    }
+
     static let maxTries = 3
 
     /// Removes unfinished and abandoned shares older than `staleAfter`.

@@ -2,7 +2,69 @@
 
 use super::{running::Drained, *};
 
+/// How soon a conversation a process left is asked about again, a chat that
+/// would not delete is tried again.
+const SAVED_RECHECK: Duration = Duration::from_secs(60);
+
+/// How long an exit the history does not record is asked after, before its
+/// chat is left to the rotation.
+const LEFT_WAIT: Duration = Duration::from_secs(15);
+
 impl Router {
+    /// Notes which conversations are gone from the listing since the last one.
+    pub(super) fn note_left(&mut self, agents: &[Agent]) {
+        let listed: HashSet<String> = agents
+            .iter()
+            .map(|agent| agent.conversation_key.clone())
+            .collect();
+        for key in self.listed.difference(&listed) {
+            self.left.insert(key.clone(), (Instant::now(), None));
+        }
+        self.left
+            .retain(|key, (since, _)| !listed.contains(key) && since.elapsed() < LEFT_WAIT);
+        self.listed = listed;
+    }
+
+    /// Chats in `order`, leaving out `fresh`, whose agent left the listing and
+    /// whose exit the history records: each shows at once, once. One the history
+    /// does not have as exited yet, as while its worker is out of reach, is
+    /// asked about again for a while, then waits for its turn in the rotation.
+    pub(super) fn exited_topics(&mut self, order: &[usize], fresh: &[usize]) -> Vec<usize> {
+        let mut exited = Vec::new();
+        let mut asked = 0;
+        for &index in order {
+            if asked == TOPICS_PER_TICK {
+                break;
+            }
+            let topic = &self.state.topics[index];
+            if fresh.contains(&index)
+                || topic.closed
+                || topic.pending.is_some()
+                || topic
+                    .destination
+                    .as_ref()
+                    .is_some_and(|destination| self.notice_pending(destination))
+            {
+                continue;
+            }
+            let key = topic.conversation_key.clone();
+            let Some(&(since, last)) = self.left.get(&key) else {
+                continue;
+            };
+            if last.is_some_and(|at| at.elapsed() < self.left_retry) {
+                continue;
+            }
+            asked += 1;
+            if matches!(self.exit_entry(&key), Ok(Some(_))) && !self.restarting(index) {
+                self.left.remove(&key);
+                exited.push(index);
+            } else {
+                self.left.insert(key, (since, Some(Instant::now())));
+            }
+        }
+        exited
+    }
+
     /// Chats whose name changed since they were last synced, as by a rename,
     /// in `order`, leaving out `fresh`: a live chat whose agent's title
     /// changed, or an exited one whose owner name did. Each comes once per
@@ -47,7 +109,7 @@ impl Router {
     }
 
     /// Chats whose agent's listed state differs from what the chat last
-    /// showed, or that list a question the chat has not shown, and chats
+    /// showed, or that another process now runs, as after a restart, or that list a question the chat has not shown, and chats
     /// whose open question another step saw first. A question the bridge
     /// shows before the listing does keeps its chat out. An unknown state passes on its own grace, and a
     /// chat waiting on a fence syncs once it settles.
@@ -67,7 +129,8 @@ impl Router {
                     && (self.unannounced.contains(&topic.conversation_key)
                         || agents.iter().any(|agent| {
                             agent.conversation_key == topic.conversation_key
-                                && ((agent.question_pending && !topic.question_pending)
+                                && (topic.process_key != agent.process_key
+                                    || (agent.question_pending && !topic.question_pending)
                                     || (agent.state != AgentState::Unknown
                                         && topic.state != Some(agent.state))
                                     // An approval the owner answered shows its end at once.
@@ -297,8 +360,8 @@ impl Router {
                     || agent.process_key == topic.process_key
                     || (agent.sandbox.is_none() && !agent.pane.is_empty()
                         && agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane
-                        && vendetta_protocol::process_identity(&topic.process_key)
-                            .zip(vendetta_protocol::process_identity(&agent.process_key))
+                        && process_of(&topic.process_key)
+                            .zip(process_of(&agent.process_key))
                             .is_some_and(|(old, current)| old.0 == current.0)))
         }) {
             // A reset with a lost, replaced or ambiguous identity cannot mint a
@@ -317,8 +380,7 @@ impl Router {
         // A conversation whose topic was deleted gets a new one only once it is
         // resumed: its deleted process exited and another, live process of the
         // same provider holds it. The deleted topic itself is never recreated.
-        // A retired second topic is not the conversation's: listed again under
-        // its form, the topic that holds the conversation takes that form back.
+        // A retired topic is not the conversation's.
         let revived = self.state.topics.iter().position(|topic| {
             topic.deleted && !topic.superseded && topic.conversation_key == agent.conversation_key
         });
@@ -349,34 +411,22 @@ impl Router {
                 })
             })
             .flatten();
-        // The same conversation under the other form of its key, as the relay
-        // moved: its topic takes this key, and no second topic is made; two
-        // topics made before this was so become the older one.
-        if revived.is_none()
-            && let Some(other) = self.same_conversation(agent, exact)
+        // A conversation its live process left with nothing saved in it, as by
+        // Claude's /resume right after a start: its chat goes on as this one's,
+        // or goes when this one has its own.
+        if !agent.session_id.is_empty()
+            && let Some(left) = self.left_unsaved(agent)
         {
-            if let Some(newer) = exact {
-                let older_key = self.state.topics[other].conversation_key.clone();
-                self.retire_duplicate(newer, older_key)?;
+            if exact.is_none() && revived.is_none() {
+                self.carry_over(left, &agent.conversation_key);
+                self.state.topics[left].hold(agent);
+                self.state.topics[left].start_over();
+                self.state.drop_retired();
+                self.save()?;
+                return Ok(());
             }
-            self.rekey(other, &agent.conversation_key);
-            self.state.drop_retired_twins();
-            self.save()?;
+            self.drop_chat(left)?;
             return self.adopt(agent, master);
-        }
-        if revived.is_none() && exact.is_none() && self.waits_as_other_form(agent) {
-            return Ok(());
-        }
-        // Two such topics where the older already holds the key listed now: the
-        // newer, made while the relay named it the other way, goes, keeping
-        // that other form, which no listing names now.
-        if revived.is_none()
-            && let Some(older) = exact
-            && let Some(newer) = self.newer_conversation(agent, older)
-        {
-            let own = self.state.topics[newer].conversation_key.clone();
-            self.retire_duplicate(newer, own)?;
-            self.save()?;
         }
         let provisional = (!agent.session_id.is_empty())
             .then(|| {
@@ -405,11 +455,9 @@ impl Router {
                 self.archived_names.remove(&old_key);
                 self.live_text.remove(&old_key);
                 let topic = &mut self.state.topics[index];
-                topic.conversation_key = agent.conversation_key.clone();
+                topic.hold(agent);
                 topic.session_known = true;
-                topic.cursor = None;
-                topic.supported = None;
-                topic.progress.clear();
+                topic.start_over();
                 self.save()?;
                 return Ok(());
             }
@@ -419,14 +467,6 @@ impl Router {
                 self.state.topics[index].provider == agent.provider,
                 "Conversation provider changed; routing is blocked"
             );
-            // A topic bound by an unwrapped key before the relay's id was known
-            // is that relay's own: recorded, so the wrapped form finds it later.
-            if self.state.topics[index].worker.is_none()
-                && let Some(worker) = self.own_worker(&agent.conversation_key)
-            {
-                self.state.topics[index].worker = Some(worker);
-                self.save()?;
-            }
             let topic = &mut self.state.topics[index];
             if let Some(Pending::Input { sequence }) = topic.pending
                 && topic.session_known
@@ -519,16 +559,23 @@ impl Router {
             Some(destination) => Some(destination),
             None => match self.effect()?.opened_for(agent) {
                 crate::Opened::None => None,
-                crate::Opened::Hold => return Ok(()),
                 crate::Opened::Bind(destination) => Some(destination),
+                crate::Opened::BindAfter {
+                    destination,
+                    started,
+                } => self
+                    .control
+                    .process_gone(&started)
+                    .gone
+                    .then_some(destination),
                 crate::Opened::Adopt(destination) => {
                     adopted = true;
                     Some(destination)
                 }
             },
         };
-        // A deleted topic's destination is free again only for a chat the
-        // platform opened for this agent, which outlived that topic.
+        // A chat the platform opened for this agent's launch, not one already
+        // its conversation's or adopted from the owner.
         let opened =
             !adopted && original_destination.is_some() && self.session_destination(agent).is_none();
         // A chat the platform opened for this agent's launch holds its whole
@@ -561,21 +608,27 @@ impl Router {
             }
             cursor => cursor,
         };
+        // A chat the platform opened may still be held by the conversation an
+        // earlier launch there started. Once that one is over, it gives the
+        // chat up: two topics of one chat would refuse its input, and the state
+        // would not load.
+        let outlived = original_destination
+            .as_ref()
+            .filter(|_| opened)
+            .map(|destination| self.outlived_topics(agent, destination))
+            .unwrap_or_default();
         ensure!(
             original_destination.as_ref().is_none_or(|destination| !self
                 .state
                 .topics
                 .iter()
-                .filter(|topic| !(opened && topic.deleted))
-                .any(|topic| topic.destination.as_ref() == Some(destination))),
+                .enumerate()
+                .filter(|(index, _)| revived != Some(*index) && !outlived.contains(index))
+                .any(|(_, topic)| topic.destination.as_ref() == Some(destination))),
             "Original topic is already bound"
         );
         let group = self.project_group(agent)?;
         self.active()?;
-        if vendetta_protocol::worker_identity(&agent.conversation_key).is_none() {
-            // Whose own it is, said with it: the app may be relayed elsewhere later.
-            self.learn_fleet();
-        }
         let mut topic = Topic {
             provider: agent.provider.to_string(),
             conversation_key: agent.conversation_key.clone(),
@@ -603,7 +656,9 @@ impl Router {
             closed: false,
             deleted: false,
             superseded: false,
-            worker: self.own_worker(&agent.conversation_key),
+            worker: None,
+            early_keys: agent.early_keys.clone(),
+            process_key_spent: agent.process_key_spent,
             closing: false,
             state: None,
             observed_ms: None,
@@ -626,6 +681,9 @@ impl Router {
             title: String::new(),
             replies: Vec::new(),
         };
+        for index in outlived {
+            self.release_chat(index);
+        }
         let index = if let Some(index) = revived {
             // The deleted topic's no-replay watermarks stay with the conversation.
             topic.retired_operations =
@@ -637,11 +695,24 @@ impl Router {
             self.state
                 .idle_stops
                 .retain(|stop| stop.conversation_key() != key);
+            recovery::follow_chat(&mut topic);
             self.state.topics[index] = topic;
             index
         } else {
             self.state.topics.push(topic);
             self.state.topics.len() - 1
+        };
+        // A chat given up as never saved leaves its record under this key.
+        let index = if self.state.drop_retired().is_empty() {
+            index
+        } else {
+            self.state
+                .topics
+                .iter()
+                .position(|topic| {
+                    !topic.superseded && topic.conversation_key == agent.conversation_key
+                })
+                .context("The new topic is missing")?
         };
         self.save()?;
         if self.state.topics[index].destination.is_none() {
@@ -671,6 +742,7 @@ impl Router {
             );
             let cursor = self.transport.created_cursor(&destination);
             self.state.topics[index].destination = Some(destination);
+            recovery::follow_chat(&mut self.state.topics[index]);
             if let Some(cursor) = cursor {
                 ensure!(
                     Some(&cursor.destination) == self.state.topics[index].destination.as_ref(),
@@ -684,40 +756,141 @@ impl Router {
         Ok(())
     }
 
-    /// The worker an unwrapped key bound now belongs to: this endpoint's.
-    fn own_worker(&self, key: &str) -> Option<String> {
-        vendetta_protocol::worker_identity(key)
-            .is_none()
-            .then(|| self.fleet_id.clone())
-            .flatten()
+    /// The topics in `destination` whose conversation is over: deleted, or its
+    /// process proven replaced by `agent`'s. Never one with something of its
+    /// own uncertain or waiting.
+    fn outlived_topics(&self, agent: &Agent, destination: &Destination) -> Vec<usize> {
+        let over = |topic: &Topic| {
+            let key = &topic.conversation_key;
+            topic.destination.as_ref() == Some(destination)
+                && topic.pending.is_none()
+                && (topic.deleted
+                    || (!self.held_in_memory(key)
+                        && !self.state.holds_input(key)
+                        && self
+                            .control
+                            .process_replaced(&topic.process_key, &agent.process_key)))
+        };
+        (0..self.state.topics.len())
+            .filter(|&index| over(&self.state.topics[index]))
+            .collect()
     }
 
-    /// Topic `index`'s conversation as every endpoint of the fleet names it.
-    fn topic_fleet_form(&self, index: usize) -> String {
+    /// The topic of a conversation `agent`'s process left for the one it
+    /// shows now with nothing saved: no reply of it in the chat, and nothing
+    /// of it uncertain or waiting.
+    fn left_unsaved(&mut self, agent: &Agent) -> Option<usize> {
+        let left: Vec<(usize, String)> = (0..self.state.topics.len())
+            .filter(|&index| {
+                let topic = &self.state.topics[index];
+                let key = &topic.conversation_key;
+                self.usable_for(agent, index)
+                    && topic.session_known
+                    && topic.process_key == agent.process_key
+                    && *key != agent.conversation_key
+                    && topic.latest_reply.is_none()
+                    && topic.final_reference.is_none()
+                    && topic.replies.is_empty()
+                    && self
+                        .saved
+                        .get(key)
+                        .is_none_or(|asked| asked.elapsed() >= SAVED_RECHECK)
+                    && !self.busy(index)
+            })
+            .map(|index| (index, self.state.topics[index].conversation_key.clone()))
+            .collect();
+        left.into_iter()
+            .find(|(_, key)| {
+                let unsaved =
+                    self.control.conversation_unsaved(key, &agent.process_key) == Some(true);
+                if !unsaved {
+                    self.saved.insert(key.clone(), Instant::now());
+                }
+                unsaved
+            })
+            .map(|(index, _)| index)
+    }
+
+    /// Whether something of topic `index` is uncertain or waiting, or its chat
+    /// would not delete just now: it is not given up for another.
+    pub(super) fn busy(&self, index: usize) -> bool {
         let topic = &self.state.topics[index];
-        fleet_form(
-            &topic.conversation_key,
-            topic.worker.as_deref().or(self.fleet_id.as_deref()),
-        )
+        let key = &topic.conversation_key;
+        topic.pending.is_some()
+            || self.held_in_memory(key)
+            || self.state.holds_input(key)
+            || self
+                .undeletable
+                .get(key)
+                .is_some_and(|since| since.elapsed() < SAVED_RECHECK)
+            || topic.destination.as_ref().is_some_and(|destination| {
+                self.notice_pending(destination)
+                    || self.recovered.contains(destination)
+                    || self
+                        .state
+                        .spoken
+                        .iter()
+                        .any(|send| send.destination == *destination)
+            })
     }
 
-    /// The live topic, older than `exact` when there is one, of `agent`'s
-    /// conversation under another form of its key.
-    fn same_conversation(&self, agent: &Agent, exact: Option<usize>) -> Option<usize> {
-        if exact.is_some_and(|index| !self.usable_for(agent, index)) {
-            return None;
+    /// Deletes a chat, remembering one that would not go.
+    fn delete_chat_of(&mut self, index: usize, why: &'static str) -> Result<()> {
+        let Some(destination) = self.state.topics[index].destination.clone() else {
+            return Ok(());
+        };
+        self.active()?;
+        let deleted = self.effect()?.delete_topic(&destination).context(why);
+        if deleted.is_err() {
+            let key = self.state.topics[index].conversation_key.clone();
+            self.undeletable.insert(key, Instant::now());
         }
-        (0..exact.unwrap_or(self.state.topics.len()))
-            .find(|&index| self.other_form_of(agent, index))
+        deleted
     }
 
-    /// A live topic newer than `older`, which holds `agent`'s key, of its
-    /// conversation under another form of the key.
-    fn newer_conversation(&self, agent: &Agent, older: usize) -> Option<usize> {
-        if !self.usable_for(agent, older) {
-            return None;
+    /// Deletes topic `index`'s chat, keeping the record of its conversation:
+    /// retired, so the conversation gets a chat if it is listed again.
+    fn drop_chat(&mut self, index: usize) -> Result<()> {
+        self.delete_chat_of(index, "Deleting the chat of a conversation never saved")?;
+        self.release_chat(index);
+        self.state.topics[index].superseded = true;
+        self.save()
+    }
+
+    /// Topic `index` gives up its chat and stays as the deleted record of its
+    /// conversation, with its receipts.
+    fn release_chat(&mut self, index: usize) {
+        let topic = &mut self.state.topics[index];
+        let key = topic.conversation_key.clone();
+        let destination = topic.destination.take();
+        topic.deleted = true;
+        topic.closed = true;
+        topic.closing = false;
+        topic.forget_delivery();
+        topic.progress.clear();
+        topic.running = None;
+        topic.rename = None;
+        topic.rename_after_ms = None;
+        topic.card = None;
+        topic.control = None;
+        topic.question_id = None;
+        topic.question_pending = false;
+        topic.question_menus.clear();
+        if let Some(destination) = destination {
+            self.state.drop_idle_records(&destination, &key);
         }
-        (older + 1..self.state.topics.len()).find(|&index| self.other_form_of(agent, index))
+        self.forget_conversation(&key);
+    }
+
+    /// What is held in memory of a conversation that no longer has a topic.
+    pub(super) fn forget_conversation(&mut self, key: &str) {
+        self.questions.remove(key);
+        self.handles.remove(key);
+        self.synced_titles.remove(key);
+        self.archived_names.remove(key);
+        self.live_text.remove(key);
+        self.history_shown.remove(key);
+        self.histories.forget(key);
     }
 
     /// Whether topic `index` may stand for `agent`'s conversation.
@@ -729,215 +902,29 @@ impl Router {
             && topic.provider == agent.provider
     }
 
-    /// Whether topic `index` holds `agent`'s conversation under another form of its key.
-    fn other_form_of(&self, agent: &Agent, index: usize) -> bool {
-        self.usable_for(agent, index) && self.names_otherwise(agent, index)
-    }
-
-    /// Whether a topic with something uncertain holds `agent`'s conversation
-    /// under another form of its key: it takes this one once that is settled.
-    fn waits_as_other_form(&self, agent: &Agent) -> bool {
-        self.state.topics.iter().enumerate().any(|(index, topic)| {
-            !topic.deleted
-                && !topic.superseded
-                && topic.pending.is_some()
-                && topic.provider == agent.provider
-                && self.names_otherwise(agent, index)
-        })
-    }
-
-    fn names_otherwise(&self, agent: &Agent, index: usize) -> bool {
-        self.state.topics[index].conversation_key != agent.conversation_key
-            && self.topic_fleet_form(index)
-                == fleet_form(&agent.conversation_key, self.fleet_id.as_deref())
-    }
-
-    /// Each topic goes by its keys as the worker the coordinator's app is
-    /// relayed through names them now. Asked by the plain key of the worker a
-    /// topic was bound on, another would answer from its own history and
-    /// processes: that an agent it never ran has exited, or that nothing is
-    /// known of it. A worker's own endpoint has only its own by plain keys,
-    /// whatever id its coordinator gave it.
-    pub(super) fn follow_relay(&mut self, agents: &[Agent]) -> Result<()> {
-        let open = |topic: &Topic| !topic.deleted && !topic.superseded;
-        let listed = |key: &str| agents.iter().any(|agent| agent.conversation_key == key);
-        let relayed = self.transport.capabilities().away_from_worker;
-        // A topic listed plainly is the relay's own; one bound plainly that the
-        // listing does not name may be another worker's by now.
-        let unsure = relayed
-            && (self.fleet_id.is_none()
-                || self.state.topics.iter().any(|topic| {
-                    open(topic)
-                        && topic.worker.is_some()
-                        && if listed(&topic.conversation_key) {
-                            topic.worker != self.fleet_id
-                        } else {
-                            !topic.closed || topic.pending.is_some()
-                        }
-                }));
-        if unsure {
-            self.learn_fleet();
-        }
-        let Some(here) = self.fleet_id.clone() else {
-            return Ok(());
-        };
-        let mut result = Ok(());
-        let mut moved = false;
-        for index in 0..self.state.topics.len() {
-            let topic = &self.state.topics[index];
-            if !open(topic) {
-                continue;
-            }
-            let full = fleet_form(&topic.conversation_key, topic.worker.as_deref());
-            if !relayed || (listed(&topic.conversation_key) && !listed(&full)) {
-                // Its own under an id it had in another fleet, or before it joined again.
-                if topic.worker.as_ref().is_some_and(|worker| *worker != here) {
-                    self.state.topics[index].worker = Some(here.clone());
-                    moved = true;
-                }
-                continue;
-            }
-            let key = match vendetta_protocol::worker_identity(&full) {
-                Some((worker, own)) if worker == here => own.to_owned(),
-                _ => full,
-            };
-            if key == topic.conversation_key {
-                continue;
-            }
-            let other = self
-                .state
-                .topics
-                .iter()
-                .position(|other| open(other) && other.conversation_key == key);
-            // Two topics of one conversation become the older one, as when its
-            // agent is listed (`adopt`), once neither has anything uncertain.
-            if let Some(other) = other {
-                let twin = &self.state.topics[other];
-                if topic.pending.is_some()
-                    || twin.pending.is_some()
-                    || topic.provider != twin.provider
-                {
-                    continue;
-                }
-                let own = topic.conversation_key.clone();
-                if let Err(error) = self.retire_duplicate(index.max(other), own) {
-                    result = result.and(Err(error));
-                    continue;
-                }
-                moved = true;
-                // What its agent wrote to the deleted chat it has still to
-                // read, even one closed before: closed again once it has.
-                let worker = self.own_worker(&key);
-                let kept = &mut self.state.topics[index.min(other)];
-                kept.closed = false;
-                kept.closing = false;
-                if other < index {
-                    kept.worker = worker;
-                    continue;
-                }
-            }
-            self.rekey(index, &key);
-            moved = true;
-        }
-        if moved {
-            self.state.drop_retired_twins();
-            self.save()?;
-        }
-        result
-    }
-
-    /// Whether topic `index` still goes by the plain key of a worker that the
-    /// coordinator's app is not known to be relayed through now: what the
-    /// relay answers by that key says nothing about the topic's agent.
-    pub(super) fn elsewhere(&self, index: usize) -> bool {
-        let topic = &self.state.topics[index];
+    /// Whether topic `index` names no computer in the coordinator's app, as one
+    /// saved before every key did whose worker is not known: what a worker
+    /// answers by that key says nothing about the topic's agent.
+    pub(super) fn unnamed(&self, index: usize) -> bool {
         self.transport.capabilities().away_from_worker
-            && topic.worker.is_some()
-            && topic.worker != self.fleet_id
-            && vendetta_protocol::worker_identity(&topic.conversation_key).is_none()
+            && vendetta_protocol::worker_identity(&self.state.topics[index].conversation_key)
+                .is_none()
     }
 
-    /// Topic `index` now goes by `key`: what it keeps by its keys follows, what
-    /// waits in memory too, and what was read by its old key goes.
-    fn rekey(&mut self, index: usize, key: &str) {
-        let worker = self.own_worker(key);
+    /// Topic `index`'s chat goes on as that of conversation `key`, which the
+    /// same process shows now: what is kept by the conversation follows, and
+    /// what was read of the old one goes. Nothing of it waits (`busy`).
+    fn carry_over(&mut self, index: usize, key: &str) {
         let topic = &mut self.state.topics[index];
         let old = std::mem::replace(&mut topic.conversation_key, key.to_owned());
-        topic.worker = worker;
-        let process = same_form(&topic.process_key, key);
-        let before = std::mem::replace(&mut topic.process_key, process.clone());
-        if let Some(since) = self.restarts.remove(&before) {
-            self.restarts.insert(process, since);
-        }
-        if let Some(Pending::Resume {
-            previous_process, ..
-        }) = &mut topic.pending
-        {
-            *previous_process = same_form(previous_process, key);
-        }
-        if let Some(running) = &mut topic.running {
-            running.process_key = same_form(&running.process_key, key);
-        }
-        // What it asks is still the same agent's: its cards stay.
-        for menu in &mut topic.approvals {
-            menu.process_key = same_form(&menu.process_key, key);
-        }
-        if let Some(dialog) = &mut topic.dialog {
-            dialog.process_key = same_form(&dialog.process_key, key);
-        }
-        if let Some(control) = &mut topic.control {
-            control.process_key = same_form(&control.process_key, key);
-        }
-        topic.final_reference = topic
-            .final_reference
-            .take()
-            .and_then(|reference| sandboxes::final_for_key(&reference, key));
         if let Some(destination) = topic.destination.clone() {
-            self.state.rekey_idle_records(&destination, &old, key);
-            self.state.rekey_launch(&destination, &old, key);
+            self.state.carry_idle_records(&destination, &old, key);
+            self.state.carry_launch(&destination, &old, key);
         }
-        self.rekey_waiting(&old, key);
-        self.handles.remove(&old);
-        self.synced_titles.remove(&old);
-        self.archived_names.remove(&old);
-        self.live_text.remove(&old);
-    }
-
-    /// Topic `newer`, a second one of a conversation an older topic holds: its
-    /// chat is deleted, and it keeps `keep`, a form of the key no listing names
-    /// now, so it is never revived for the conversation. Once the
-    /// conversation's topic takes that form back, it goes
-    /// ([`State::drop_retired_twins`]).
-    fn retire_duplicate(&mut self, newer: usize, keep: String) -> Result<()> {
-        if let Some(destination) = self.state.topics[newer].destination.clone() {
-            self.active()?;
-            self.effect()?
-                .delete_topic(&destination)
-                .context("Deleting a second chat of one conversation")?;
-        }
-        let key = self.state.topics[newer].conversation_key.clone();
-        // What its deleted chat held goes with it; a root binding names its new key.
-        if let Some(destination) = self.state.topics[newer].destination.clone() {
-            self.state.drop_idle_records(&destination, &key);
-            self.state.rekey_launch(&destination, &key, &keep);
-        }
-        let topic = &mut self.state.topics[newer];
-        if !topic.session_known {
-            keep.clone_into(&mut topic.process_key);
-        }
-        topic.conversation_key = keep;
-        topic.deleted = true;
-        topic.superseded = true;
-        topic.forget_delivery();
-        topic.closed = true;
-        topic.progress.clear();
-        topic.running = None;
-        self.questions.remove(&key);
-        self.handles.remove(&key);
-        self.synced_titles.remove(&key);
-        self.archived_names.remove(&key);
-        self.live_text.remove(&key);
-        Ok(())
+        self.carry_waiting(&old, key);
+        self.forget_conversation(&old);
+        self.history_shown.remove(key);
+        self.histories.forget(key);
     }
 
     pub(super) fn rename_topic(&mut self, index: usize, name: String) -> Result<()> {
@@ -1059,234 +1046,6 @@ impl Router {
         self.active()
     }
 
-    /// Once per conversation and process, for transports without their own history.
-    /// Failures only cost the backfill; routing never depends on it.
-    pub(super) fn show_history(&mut self, destination: &Destination, agent: &Agent) {
-        if !self.transport.capabilities().wants_history
-            || !self.has(agent.provider.as_str(), Capability::Transcripts)
-            || !self.history_due(&agent.conversation_key)
-            || !self.history_shown.insert(agent.conversation_key.clone())
-        {
-            return;
-        }
-        let result = self
-            .call(
-                "read_agent_history",
-                // The app always shows thinking, marked for each device to show or hide.
-                json!({"id": agent.id, "responses": true, "reasoning": true}),
-            )
-            .and_then(|value| {
-                Ok(serde_json::from_value::<Vec<crate::HistoryEntry>>(
-                    value["messages"].clone(),
-                )?)
-            })
-            .and_then(|mut entries| {
-                self.label_prompts(&agent.conversation_key, &mut entries);
-                // A sandbox's files are inside it; its replies show as text.
-                if self.transport.capabilities().takes_media && agent.sandbox.is_none() {
-                    for entry in entries
-                        .iter_mut()
-                        .filter(|entry| !entry.owner && !entry.response)
-                    {
-                        entry.files = crate::replies::reply_files(&entry.text, &agent.cwd);
-                    }
-                }
-                self.effect()
-                    .and_then(|transport| transport.show_history(destination, &entries))
-            });
-        match result {
-            Ok(()) => {
-                self.history_retry.remove(&agent.conversation_key);
-                if let Some(transport) = self.effect_or_skip() {
-                    transport.history_failed(destination, false);
-                }
-            }
-            Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
-                // Over this tick's budget: shown on a later one.
-                self.history_shown.remove(&agent.conversation_key);
-            }
-            Err(error) => {
-                // A sandbox or harness restarting, a link down: the chat would
-                // stay without its history, so it is read again later.
-                let after = self.history_failed(&agent.conversation_key);
-                if let Some(transport) = self.effect_or_skip() {
-                    transport.history_failed(destination, true);
-                }
-                eprintln!(
-                    "Conversation history unavailable for an app topic ({}), read again in {} s: {error:#}",
-                    crate::router::delivery_diagnostics::cause_of(&error),
-                    after.as_secs()
-                );
-            }
-        }
-    }
-
-    /// Whether a chat's history may be read now: not waiting after a failed read.
-    fn history_due(&self, key: &str) -> bool {
-        self.history_retry
-            .get(key)
-            .is_none_or(|(due, _)| Instant::now() >= *due)
-    }
-
-    /// A chat's history read failed: it is read again after a wait that doubles
-    /// with each failure in a row. Returns the wait.
-    fn history_failed(&mut self, key: &str) -> Duration {
-        self.history_shown.remove(key);
-        let failures = self
-            .history_retry
-            .get(key)
-            .map_or(0, |(_, failures)| *failures);
-        let after = HISTORY_RETRY
-            .saturating_mul(1 << failures.min(12))
-            .min(HISTORY_RETRY_MAX);
-        self.history_retry
-            .insert(key.to_owned(), (Instant::now() + after, failures + 1));
-        after
-    }
-
-    /// The owner's Retry: each chat's history is read again now, a live
-    /// agent's at once, an exited one's with the next few; a chat with no
-    /// failed read waiting says so at once.
-    pub(super) fn retry_history(&mut self, agents: &[Agent]) {
-        for destination in self.transport.unrecorded().take_history_retries() {
-            let Some(key) = self
-                .state
-                .topics
-                .iter()
-                .find(|topic| topic.destination.as_ref() == Some(&destination))
-                .map(|topic| topic.conversation_key.clone())
-            else {
-                if let Some(transport) = self.effect_or_skip() {
-                    transport.history_failed(&destination, false);
-                }
-                continue;
-            };
-            if self.history_retry.remove(&key).is_none() {
-                // Read since, or never failed in this process.
-                if let Some(transport) = self.effect_or_skip() {
-                    transport.history_failed(&destination, false);
-                }
-                continue;
-            }
-            self.history_shown.remove(&key);
-            if let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key) {
-                let agent = agent.clone();
-                self.show_history(&destination, &agent);
-            }
-        }
-    }
-
-    /// Every chat waiting after a failed history read is due now.
-    #[cfg(feature = "testing")]
-    pub fn retry_history_now(&mut self) {
-        let now = Instant::now();
-        for (due, _) in self.history_retry.values_mut() {
-            *due = now;
-        }
-    }
-
-    /// A chat whose conversation has exited shows its history too, read once
-    /// from its transcript, so a device that comes after a restart sees it;
-    /// a few chats a tick. Failures only cost the backfill; a sandbox that
-    /// cannot answer now is asked again later.
-    pub(super) fn show_exited_history(&mut self, agents: &[Agent]) {
-        if !self.transport.capabilities().wants_history {
-            return;
-        }
-        let harnesses = self.harnesses().clone();
-        let waiting: Vec<(String, String, Destination)> = self
-            .state
-            .topics
-            .iter()
-            .filter(|topic| {
-                !topic.deleted
-                    && !topic.superseded
-                    && harnesses.has(&topic.provider, Capability::Transcripts)
-                    && !self.history_shown.contains(&topic.conversation_key)
-                    && self.history_due(&topic.conversation_key)
-                    && !agents
-                        .iter()
-                        .any(|agent| agent.conversation_key == topic.conversation_key)
-            })
-            .filter_map(|topic| {
-                Some((
-                    topic.conversation_key.clone(),
-                    topic.process_key.clone(),
-                    topic.destination.clone()?,
-                ))
-            })
-            .take(EXITED_HISTORY_PER_TICK)
-            .collect();
-        for (key, process_key, destination) in waiting {
-            self.history_shown.insert(key.clone());
-            let result = (|| -> Result<()> {
-                let listed = self.call("list_history", json!({"conversation_key": key}))?;
-                let entries = listed["entries"].as_array().cloned().unwrap_or_default();
-                let Some(entry) = entries
-                    .iter()
-                    .filter(|entry| entry["conversation_key"] == key.as_str())
-                    .find(|entry| entry["process_key"] == process_key.as_str())
-                    .or_else(|| {
-                        entries
-                            .iter()
-                            .find(|entry| entry["conversation_key"] == key.as_str())
-                    })
-                else {
-                    return Ok(());
-                };
-                let id = entry["id"]
-                    .as_str()
-                    .context("A history entry without an id")?;
-                let read = self.call(
-                    "read_agent_history",
-                    json!({"id": id, "responses": true, "reasoning": true}),
-                )?;
-                let mut messages: Vec<crate::HistoryEntry> =
-                    serde_json::from_value(read["messages"].clone())?;
-                self.label_prompts(&key, &mut messages);
-                // A sandbox's files are inside it; its replies show as text.
-                let cwd = entry["cwd"].as_str().unwrap_or_default();
-                if self.transport.capabilities().takes_media
-                    && entry.get("sandbox").is_none_or(Value::is_null)
-                    && !cwd.is_empty()
-                {
-                    for message in messages
-                        .iter_mut()
-                        .filter(|message| !message.owner && !message.response)
-                    {
-                        message.files = crate::replies::reply_files(&message.text, Path::new(cwd));
-                    }
-                }
-                self.effect()
-                    .and_then(|transport| transport.show_history(&destination, &messages))
-            })();
-            match result {
-                Ok(()) => {
-                    self.history_retry.remove(&key);
-                    if let Some(transport) = self.effect_or_skip() {
-                        transport.history_failed(&destination, false);
-                    }
-                }
-                Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
-                    // Over this tick's budget: later.
-                    self.history_shown.remove(&key);
-                }
-                Err(error) => {
-                    let after = self.history_failed(&key);
-                    if let Some(transport) = self.effect_or_skip() {
-                        transport.history_failed(&destination, true);
-                    }
-                    if sandboxes::refused(&error).is_none() {
-                        eprintln!(
-                            "An exited chat's history is unavailable, read again in {} s: {error:#}",
-                            after.as_secs()
-                        );
-                    }
-                }
-            }
-        }
-    }
-
     /// The newest prompts, as the Master or the agent's terminal sent them,
     /// join a chat that shows history once their turn is seen; one the chat
     /// sent or already shows stays as it is.
@@ -1294,6 +1053,15 @@ impl Router {
         if !self.transport.capabilities().wants_history
             || !self.has(agent.provider.as_str(), Capability::Transcripts)
         {
+            return;
+        }
+        // Its history still to be read brings them, each in its place.
+        if self.histories.pending(&agent.conversation_key)
+            || !self.history_shown.contains(&agent.conversation_key)
+        {
+            self.histories
+                .skipped
+                .insert(agent.conversation_key.clone());
             return;
         }
         let result = self
@@ -1307,12 +1075,20 @@ impl Router {
                 )?)
             })
             .and_then(|entries| {
+                let more = entries.len() >= PROMPT_HISTORY;
                 let mut prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
                 self.label_prompts(&agent.conversation_key, &mut prompts);
-                self.effect()?.show_history(destination, &prompts)
+                let joined = self.effect()?.show_prompts(destination, &prompts, more)?;
+                if more && !joined {
+                    // Others came before them: its history read again brings those.
+                    self.read_again(&agent.conversation_key, destination);
+                }
+                Ok(())
             });
         if let Err(error) = result {
             eprintln!("Agent prompts unavailable for an app topic: {error:#}");
+            // Its history read again brings them.
+            self.read_again(&agent.conversation_key, destination);
         }
     }
 
@@ -1329,7 +1105,6 @@ impl Router {
             .destination
             .clone()
             .context("Agent topic is unbound")?;
-        self.show_history(&destination, agent);
         if self.state.topics[index].closed {
             // The same process seen again, as after a worker restart, resumed nothing.
             let resumed = self.state.topics[index].process_key != agent.process_key;
@@ -1512,24 +1287,28 @@ impl Router {
             return Ok(None);
         }
         let key = topic.conversation_key.clone();
-        let mut listed = self.call("list_history", json!({"conversation_key": key}))?;
-        let entry = listed["entries"]
-            .as_array_mut()
-            .and_then(|entries| {
-                entries.iter_mut().find(|entry| {
-                    entry["conversation_key"] == key.as_str() && entry["exited"] == true
-                })
-            })
-            .map(Value::take);
-        entry
+        self.exit_entry(&key)?
             .map(|entry| serde_json::from_value(entry).context("Invalid history entry"))
             .transpose()
+    }
+
+    /// The history entry that records conversation `key`'s agent as exited.
+    fn exit_entry(&mut self, key: &str) -> Result<Option<Value>> {
+        let mut listed = self.call("list_history", json!({"conversation_key": key}))?;
+        Ok(listed["entries"]
+            .as_array_mut()
+            .and_then(|entries| {
+                entries
+                    .iter_mut()
+                    .find(|entry| entry["conversation_key"] == key && entry["exited"] == true)
+            })
+            .map(Value::take))
     }
 
     /// Closes the topic of an agent no longer listed, once every reply it wrote
     /// is sent; false while one is not.
     pub(super) fn archive(&mut self, index: usize) -> Result<bool> {
-        if self.elsewhere(index) {
+        if self.unnamed(index) {
             return Ok(false);
         }
         let key = self.state.topics[index].conversation_key.clone();
@@ -1544,6 +1323,17 @@ impl Router {
             // Discovery absence is not proof that a signaled process actually exited.
             return Ok(false);
         }
+        // A restart's old process is no exit while its new one is yet to be listed.
+        if !self.state.topics[index].closed && self.restarting(index) {
+            return Ok(false);
+        }
+        // Its history says first: a worker or sandbox that can't be asked proves
+        // no exit, so what the chat shows and its open cards stay as they are.
+        let exited = if self.state.topics[index].closed {
+            None
+        } else {
+            self.exited_agent(index)?
+        };
         let named = owner.and_then(|title| named_topic_name(&self.state.topics[index], &title));
         let topic = &self.state.topics[index];
         if let Some(name) = named {
@@ -1571,7 +1361,6 @@ impl Router {
         let key = self.state.topics[index].conversation_key.clone();
         // Any other answer than that nothing has it starts the wait anew.
         let absent = self.absent.remove(&key);
-        let exited = self.exited_agent(index)?;
         // Elsewhere: in a sandbox, on another worker, or shared.
         let lost = exited.is_none()
             && (vendetta_protocol::sandbox_identity(&key).is_some()
@@ -1623,21 +1412,7 @@ impl Router {
     }
 }
 
-/// `process`, a process key, in the form its conversation's key `key` has:
-/// wrapped with the worker that one names, or plain.
-pub(super) fn same_form(process: &str, key: &str) -> String {
-    let own = vendetta_protocol::worker_identity(process).map_or(process, |(_, own)| own);
-    let worker = vendetta_protocol::worker_identity(key).map(|(worker, _)| worker);
-    fleet_form(own, worker)
-}
-
-/// `key` as every endpoint of the fleet names it: wrapped with `worker`, the
-/// worker it was this endpoint's own on, when it names none.
-pub(crate) fn fleet_form(key: &str, worker: Option<&str>) -> String {
-    match worker {
-        Some(worker) if vendetta_protocol::worker_identity(key).is_none() => {
-            vendetta_protocol::worker_key(worker, key).unwrap_or_else(|| key.to_owned())
-        }
-        _ => key.to_owned(),
-    }
+/// The process a host agent's key names, on whichever worker.
+fn process_of(key: &str) -> Option<(&str, &str, u32, &str)> {
+    vendetta_protocol::process_identity(vendetta_protocol::on_its_worker(key))
 }

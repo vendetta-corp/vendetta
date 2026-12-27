@@ -56,7 +56,7 @@ People the admin adds need only a phone or a browser. See
 | Running it | Linux, or macOS 13 or newer, and a stable Rust toolchain to build it |
 | Agents | At least one :term[provider] you already use, installed and logged in |
 | Managed agents, pane navigation, live previews | tmux 3.3 or newer (optional) |
-| The web client | Bun at install time |
+| The web client, built from source | Bun, and Rust's WebAssembly tools |
 | A phone or another computer | A private way to reach your host, such as a :term[tailnet] |
 | People and sandbox projects | Docker or Podman, or for a [VM sandbox](/running/sandboxes/#in-a-vm) a writable `/dev/kvm` and `passt`; people's projects always run in rootless Podman |
 

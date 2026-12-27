@@ -38,22 +38,29 @@ fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
     assert!(executable.replaced());
 }
 
+/// The pid of [`host`]'s Claude, one no process has: the helper reads what runs
+/// under it, and under pid 1 on macOS run other sessions' orphaned shells.
+const CLAUDE: u32 = 999_999_999;
+
 fn host() -> Host {
     Host {
+        first_session: "session".into(),
         identity: Identity {
             provider: "claude".to_string(),
-            pid: 1,
+            pid: CLAUDE,
             process_start: "1".into(),
             session_id: "session".into(),
         },
         seq: 0,
         snapshot: Some(Snapshot {
+            question_call: None,
             v: 1,
             seq: 1,
             session_id: "session".into(),
             cwd: "/tmp".into(),
             state: State::Idle,
             can_submit: true,
+            keeps_ids: false,
             question: None,
             todos: None,
             todos_supported: false,
@@ -61,7 +68,7 @@ fn host() -> Host {
             shown: Vec::new(),
             subagents: Vec::new(),
             usage: None,
-            stopped: false,
+            effort: None,
             approvals: Vec::new(),
             dialog: None,
             unseen: None,
@@ -80,11 +87,19 @@ fn host() -> Host {
         written: None,
         unwritten: false,
         observed: None,
+        working: Default::default(),
         commands: None,
         deliveries: VecDeque::new(),
+        rows: VecDeque::new(),
+        dialog_ends: VecDeque::new(),
         serving: Default::default(),
         shells: Vec::new(),
         policy_wait: None,
+        held: None,
+        header: None,
+        switching: None,
+        switches: Default::default(),
+        choice_ms: None,
     }
 }
 #[test]
@@ -365,7 +380,8 @@ fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
         vec![Background {
             id: "bjob".into(),
             kind: BackgroundKind::Shell,
-            serving: false
+            serving: false,
+            commands: Vec::new(),
         }]
     );
     assert_eq!(kept.background_shown().state, State::Running);
@@ -414,7 +430,7 @@ fn a_turn_ended_on_the_usage_limit_is_recorded_limited_until_another_starts() {
 fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
     let dir = tempfile::tempdir().unwrap();
     let mut idle = host();
-    idle.hook = dir.path().join("claude-native-1-1-4000000-1.json");
+    idle.hook = dir.path().join("claude-native-999999999-1-4000000-1.json");
     idle.persist().unwrap();
     // The Mod went quiet: the helper writes unknown, keeping what it knew.
     idle.healthy = None;
@@ -427,7 +443,7 @@ fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
 
     // Running when it went quiet: never idle.
     let mut running = host();
-    running.hook = dir.path().join("claude-native-1-1-4000001-1.json");
+    running.hook = dir.path().join("claude-native-999999999-1-4000001-1.json");
     running.snapshot.as_mut().unwrap().state = State::Running;
     running.persist().unwrap();
     running.healthy = None;
@@ -438,7 +454,7 @@ fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
 
     // Unknown from its start, it knew nothing.
     let mut never = host();
-    never.hook = dir.path().join("claude-native-1-1-4000002-1.json");
+    never.hook = dir.path().join("claude-native-999999999-1-4000002-1.json");
     never.healthy = None;
     never.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&never.hook).unwrap()).unwrap();
@@ -476,10 +492,57 @@ fn unknown_state_and_idle_guard_fail_closed() {
             text: "synthetic".into(),
             require_idle: true,
             naming: None,
+            request: None,
         },
     };
     assert!(host.operation(request, &mut host.response()).is_err());
     assert!(host.pending.is_none());
+}
+#[test]
+fn only_a_mod_that_says_so_keeps_the_ids_it_was_given() {
+    let mut host = host();
+    let mut seq = 1;
+    for (said, keeps) in [("", false), (r#","keeps_ids":true"#, true), ("", false)] {
+        seq += 1;
+        let state = format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true{said}}}"#
+        );
+        host.control("/state", state.as_bytes()).unwrap();
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        assert_eq!(response["keeps_ids"], keeps);
+    }
+}
+#[test]
+fn a_message_is_typed_only_into_an_idle_session() {
+    let mut host = host();
+    let typed = |host: &Host, text: &str| {
+        let request = json!({"v":1,"identity":host.identity,"op":"type","text":text});
+        host.operation(
+            serde_json::from_value(request).unwrap(),
+            &mut host.response(),
+        )
+    };
+    assert_eq!(
+        typed(&host, "go on").unwrap().unwrap(),
+        json!({"op":"type","text":"go on"})
+    );
+    assert!(typed(&host, " ").is_err());
+    let alone = |prompt: &str| {
+        let request = json!({"v":1,"identity":host.identity,"op":"alone","prompt":prompt});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+    };
+    let id = "1".repeat(32);
+    assert_eq!(
+        alone(&id).unwrap().unwrap(),
+        json!({"op":"alone","prompt":id})
+    );
+    assert!(alone("another").is_err());
+    host.snapshot.as_mut().unwrap().state = State::Running;
+    assert!(typed(&host, "go on").is_err());
 }
 #[test]
 fn a_prompt_tells_the_mod_how_it_names_the_session() {
@@ -602,7 +665,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     // The main loop's and a subagent's, each answered on its own.
     let subagents = "e".repeat(32);
     let open = json!([
-        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null},
+        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,"call":"toolu_1"},
         {"id":subagents,"tool":"Bash","input":{"command":"rm -f y"},"reason":null,"agent":"Review"},
     ]);
     host.control("/state", &state(2, open)).unwrap();
@@ -618,19 +681,25 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .unwrap();
     assert_eq!(inspected["approvals"][0]["id"], id);
     assert_eq!(inspected["approvals"][1]["agent"], "Review");
-    let approve = |host: &Host, approval_id: &str| {
+    // The key its tool line and its row in the message log have.
+    let key = vendetta_harness::edits::key_of("toolu_1");
+    assert_eq!(inspected["approvals"][0]["call"], key);
+    assert!(inspected["approvals"][1].get("call").is_none());
+    let answer = |host: &Host, approval_id: &str, allow: bool, words: Option<&str>| {
         host.operation(
             External {
                 v: 1,
                 identity: host.identity.clone(),
                 op: Operation::Approve {
                     approval_id: approval_id.into(),
-                    allow: true,
+                    allow,
+                    words: words.map(Into::into),
                 },
             },
             &mut host.response(),
         )
     };
+    let approve = |host: &Host, approval_id: &str| answer(host, approval_id, true, None);
     assert!(approve(&host, &"d".repeat(32)).is_err(), "a stale dialog");
     for id in [&id, &subagents] {
         assert_eq!(
@@ -638,10 +707,20 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
             Some(json!({"op":"approve","approval_id":id,"allow":true}))
         );
     }
+    assert!(answer(&host, &id, false, Some("Why")).is_err(), "no plan");
+    // A plan is told whole, and rejected with the owner's words.
+    let plan =
+        json!([{"id":id,"tool":"ExitPlanMode","input":{},"plan":"# Ship it\n","reason":null}]);
+    host.control("/state", &state(3, plan)).unwrap();
+    assert_eq!(
+        answer(&host, &id, false, Some("Smaller")).unwrap(),
+        Some(json!({"op":"approve","approval_id":id,"allow":false,"words":"Smaller"}))
+    );
+    assert!(answer(&host, &id, true, Some("Smaller")).is_err());
     // One only the terminal answers is told, never answered from here.
     let told = json!([{"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,
         "agent":"Review","terminal":true}]);
-    host.control("/state", &state(3, told)).unwrap();
+    host.control("/state", &state(4, told)).unwrap();
     assert!(approve(&host, &id).is_err(), "the terminal's");
     host.healthy = None;
     assert!(approve(&host, &id).is_err(), "stale state");
@@ -659,7 +738,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .enumerate()
     {
         let beside = json!({"id":subagents,"tool":"Bash","input":{},"reason":null});
-        host.control("/state", &state(seq + 4, json!([invalid, beside])))
+        host.control("/state", &state(seq + 5, json!([invalid, beside])))
             .unwrap();
         let snapshot = host.snapshot.as_ref().unwrap();
         assert!(snapshot.state == State::Approval);
@@ -675,11 +754,11 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
                 "whole":true,"reason":null})
         })
         .collect();
-    host.control("/state", &state(8, json!(many))).unwrap();
+    host.control("/state", &state(9, json!(many))).unwrap();
     let held = &host.snapshot.as_ref().unwrap().approvals;
     assert!(held.len() > 1 && json!(held).to_string().len() <= MAX_APPROVALS_BYTES);
     assert_eq!(held[0].id, format!("{:032x}", 0));
-    let idle = br#"{"v":1,"seq":9,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
+    let idle = br#"{"v":1,"seq":10,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
     assert!(host.control("/state", idle).is_err());
 }
 #[test]
@@ -867,34 +946,340 @@ fn usage_is_served_with_the_claude_configuration_it_counts_for() {
     assert_eq!(usage(&host), Value::Null, "stale");
 }
 #[test]
-fn inspection_tells_a_stop_from_the_terminal() {
+fn a_switched_models_effort_is_what_claudes_header_says_or_its_default() {
     let dir = tempfile::tempdir().unwrap();
+    let catalogs = dir.path().join("cache/model-catalog");
+    fs::create_dir_all(&catalogs).unwrap();
+    fs::write(
+        catalogs.join("cc.json"),
+        json!({"fetchedAt":1,"catalog":{"config":{"models":[
+            {"id":"claude-fable-5-1","name":"Fable 5.1","runtime":{"default_effort":"high","effort_levels":["low","medium","high","xhigh","max"]}},
+            {"id":"claude-haiku-4-5","name":"Haiku 4.5","runtime":{}}]}}})
+        .to_string(),
+    )
+    .unwrap();
+    // As Claude publishes it, for a session with no account's own.
+    fs::write(
+        catalogs.join("published.json"),
+        json!({"fetchedAt":2,"document":{"surfaces":{"cc":{"model_selector_config":[{"id":"cc","models":[
+            {"id":"claude-sonnet-4-6","name":"Sonnet 4.6","runtime":{"default_effort":"high","effort_levels":["low","medium","high","max"]}}]}]}}}})
+        .to_string(),
+    )
+    .unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let stopped = |host: &Host| {
+    let mut seq = 1;
+    let mut say = |host: &mut Host, effort: Value| {
+        seq += 1;
+        let state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"effort":effort});
+        host.control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+    };
+    let mut runs = |header: Value| {
+        say(&mut host, header);
+        let running = host
+            .snapshot
+            .as_ref()?
+            .effort
+            .as_ref()?
+            .running(Some(dir.path()));
+        Some((running.model, running.effort))
+    };
+    let on = |model: &str, effort: Option<&str>| Some((model.into(), effort.map(Into::into)));
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","level":"max"})),
+        on("Fable 5.1", Some("max"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1"})),
+        on("Fable 5.1", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1 (1M context)"})),
+        on("Fable 5.1 (1M context)", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","cap":"medium"})),
+        on("Fable 5.1", Some("medium"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","cap":"max"})),
+        on("Fable 5.1", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Sonnet 4.6"})),
+        on("Sonnet 4.6", Some("high"))
+    );
+    // Asked for by the environment, it is lowered to one the model takes.
+    assert_eq!(
+        runs(json!({"model":"Fable 5.1","wanted":"xhigh"})),
+        on("Fable 5.1", Some("xhigh"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Sonnet 4.6","wanted":"xhigh"})),
+        on("Sonnet 4.6", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Sonnet 4.6","wanted":"max","cap":"xhigh"})),
+        on("Sonnet 4.6", Some("high"))
+    );
+    assert_eq!(
+        runs(json!({"model":"Haiku 4.5","wanted":"xhigh"})),
+        on("Haiku 4.5", None)
+    );
+    assert_eq!(
+        runs(json!({"model":"Opus 9","wanted":"xhigh"})),
+        on("Opus 9", None)
+    );
+    // Without effort, or in no catalog: none is made up.
+    assert_eq!(runs(json!({"model":"Haiku 4.5"})), on("Haiku 4.5", None));
+    assert_eq!(
+        runs(json!({"model":"Opus 9","cap":"low"})),
+        on("Opus 9", None)
+    );
+    // What this build cannot read is left out, and the state holds.
+    assert_eq!(runs(json!({"model":"Fable 5.1","level":"extreme"})), None);
+    assert_eq!(runs(json!({"model":""})), None);
+
+    say(&mut host, json!({"model":"Fable 5.1","level":"low"}));
+    let running = |host: &Host| {
         let request = External {
             v: 1,
             identity: host.identity.clone(),
-            op: Operation::Inspect,
+            op: Operation::Usage,
         };
         let mut response = host.response();
-        assert_eq!(host.operation(request, &mut response).unwrap(), None);
-        response["stopped"].clone()
+        host.operation(request, &mut response).unwrap();
+        response["running"].clone()
     };
-    let state = |seq: u64, stopped: Option<bool>| {
-        let mut state = json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]});
-        if let Some(stopped) = stopped {
-            state["stopped"] = json!(stopped);
-        }
-        serde_json::to_vec(&state).unwrap()
-    };
-    host.control("/state", &state(2, Some(true))).unwrap();
-    assert_eq!(stopped(&host), json!(true));
-    host.control("/state", &state(3, None)).unwrap();
-    assert_eq!(stopped(&host), json!(false));
-    host.control("/state", &state(4, Some(true))).unwrap();
+    assert_eq!(running(&host), json!({"model":"Fable 5.1","effort":"low"}));
     host.healthy = None;
-    assert_eq!(stopped(&host), json!(false), "stale");
+    assert_eq!(running(&host), Value::Null, "stale");
+}
+/// A helper of the session `session`, and the transcript its switches are read from.
+struct Switched {
+    dir: tempfile::TempDir,
+    host: Host,
+    seq: u64,
+}
+impl Switched {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("session.jsonl"), "").unwrap();
+        let mut host = host();
+        host.hook = dir.path().join("claude-native.json");
+        Self { dir, host, seq: 1 }
+    }
+    /// As Claude records a command's output, `ago` milliseconds before now.
+    fn output(&self, text: &str, ago: i64) {
+        let at = chrono::Utc::now() - chrono::Duration::milliseconds(ago);
+        let line = json!({"type":"user","isSidechain":false,"sessionId":"session","timestamp":at.to_rfc3339(),
+            "message":{"role":"user","content":format!("<local-command-stdout>{text}</local-command-stdout>")}});
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(self.dir.path().join("session.jsonl"))
+            .unwrap();
+        writeln!(file, "{line}").unwrap();
+    }
+    fn header(&mut self, effort: Value) {
+        self.seq += 1;
+        let state = json!({"v":1,"seq":self.seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"effort":effort});
+        self.host
+            .control("/state", &serde_json::to_vec(&state).unwrap())
+            .unwrap();
+        self.host.switches.transcript = Some(self.dir.path().join("session.jsonl"));
+    }
+    fn told(&self) -> Option<i64> {
+        serde_json::from_slice::<HookRecord>(&fs::read(&self.host.hook).unwrap())
+            .unwrap()
+            .choice_ms
+    }
+    /// What the record tells after the next look.
+    fn look(&mut self) -> Option<i64> {
+        if let Some(switching) = &mut self.host.switching {
+            switching.look = Instant::now();
+        }
+        self.host.settle_switch().unwrap();
+        self.told()
+    }
+    /// The same once it waits no longer.
+    fn wait_out(&mut self) -> Option<i64> {
+        self.host.switching.as_mut().unwrap().until = Instant::now();
+        self.look()
+    }
+}
+/// The record tells of a switch only once the transcript does: an app that then
+/// reads `agent_info` never gets the model or effort from before.
+#[test]
+fn a_switch_is_told_once_the_transcript_names_it() {
+    let mut s = Switched::new();
+    // What a helper first reads is no switch.
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    assert_eq!(s.look(), None);
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    assert_eq!(s.look(), None);
+
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    assert_eq!(s.look(), None, "not in the transcript yet");
+    s.output("Set model to `Sonnet 5.6`", 0);
+    let first = s.look().unwrap();
+    assert!(s.host.switching.is_none());
+
+    // An earlier line of the same kind is not this one.
+    s.output("Set effort level to high (this session only)", 0);
+    s.header(json!({"model":"Sonnet 5.6","level":"max"}));
+    assert_eq!(s.look(), Some(first));
+    s.output("Set effort level to max (this session only)", 0);
+    let second = s.look().unwrap();
+    assert!(second > first);
+
+    // Any other state keeps it.
+    s.host.healthy = None;
+    s.host.persist().unwrap();
+    assert_eq!(s.told(), Some(second));
+}
+#[test]
+fn a_line_already_counted_is_not_the_next_switchs() {
+    let mut s = Switched::new();
+    // Recorded before the agent restarted on another model.
+    s.output("Set model to `Opus 5.6`", 60_000);
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    s.look();
+    let before = s.told();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    assert_eq!(s.look(), before, "the line is the earlier process's");
+    s.output("Set model to `Opus 5.6`", 0);
+    let first = s.look();
+    assert!(first > before);
+
+    // The header may move with no line, as a level the environment sets does.
+    s.output("Set effort level to max", 0);
+    s.header(json!({"model":"Opus 5.6","level":"max"}));
+    let second = s.look();
+    assert!(second > first);
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    let third = s.wait_out();
+    assert!(third > second);
+    s.header(json!({"model":"Opus 5.6","level":"max"}));
+    assert_eq!(s.look(), third, "the line was the switch's before");
+    s.output("Set effort level to max", 0);
+    assert!(s.look() > third);
+}
+#[test]
+fn a_line_that_comes_late_is_told_again() {
+    let mut s = Switched::new();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.look();
+    let before = s.told();
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    let first = s.wait_out();
+    assert!(first > before, "told all the same");
+    assert_eq!(s.look(), first);
+    s.output("Set model to `Sonnet 5.6`", 0);
+    let second = s.look();
+    assert!(second > first, "agent_info has it only now");
+    assert!(s.host.switching.is_none());
+
+    // One that never comes is looked for no longer than that.
+    s.header(json!({"model":"Haiku 4.5","unknown":true}));
+    let third = s.wait_out();
+    assert!(third > second);
+    assert_eq!(s.wait_out(), third);
+    assert!(s.host.switching.is_none());
+}
+#[test]
+fn a_model_and_effort_switched_together_are_told_at_once() {
+    let mut s = Switched::new();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.look();
+    let before = s.told();
+    s.output("Set model to `Sonnet 5.6`", 0);
+    s.output("Set effort level to max", 0);
+    s.header(json!({"model":"Sonnet 5.6","level":"max"}));
+    let first = s.look();
+    assert!(first > before);
+    assert!(s.host.switching.is_none());
+
+    // The header names each in turn, before either line is there: one change.
+    s.header(json!({"model":"Opus 5.6","level":"max"}));
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.output("Set effort level to low", 0);
+    assert_eq!(
+        s.look(),
+        first,
+        "agent_info still has the model from before"
+    );
+    s.output("Set model to `Opus 5.6`", 0);
+    assert!(s.look() > first);
+}
+#[test]
+fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
+    let mut s = Switched::new();
+    s.header(json!({"model":"Opus 5.6","level":"low"}));
+    s.look();
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    s.output("Set model to `Sonnet 5.6`", 0);
+    let told = s.look();
+    assert!(told.is_some());
+    // A deploy replaces the helper.
+    let replace = |s: &mut Switched| {
+        let mut next = host();
+        next.hook = s.host.hook.with_extension("next.json");
+        next.observed = carried(&[(s.host.hook.clone(), true)], CLAUDE, "1");
+        next.choice_ms = next.observed.as_ref().and_then(|was| was.choice_ms);
+        s.host = next;
+        next_ms();
+    };
+    replace(&mut s);
+    s.header(json!({"model":"Sonnet 5.6","level":"low"}));
+    assert_eq!(s.look(), told);
+    assert_eq!(s.wait_out(), told, "nothing changed");
+    assert!(s.host.switching.is_none());
+
+    // Switched as no helper ran.
+    replace(&mut s);
+    s.output("Set effort level to max", 0);
+    s.header(json!({"model":"Sonnet 5.6","level":"max"}));
+    assert!(s.look() > told);
+}
+/// Without `CLAUDE_CONFIG_DIR`, Claude keeps its transcripts in the home folder.
+#[test]
+fn a_transcript_is_found_in_the_home_folder_and_where_the_config_is_set() {
+    let home = tempfile::tempdir().unwrap();
+    let id = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    let place = |root: &Path| {
+        let project = root.join("projects/-work");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            project.join(format!("{id}.jsonl")),
+            format!(
+                "{}\n",
+                json!({"type":"user","sessionId":id,"isSidechain":false,"cwd":root,"uuid":"message",
+                    "parentUuid":null,"message":{"role":"user","content":"synthetic"}})
+            ),
+        )
+        .unwrap();
+        fs::canonicalize(project.join(format!("{id}.jsonl"))).unwrap()
+    };
+    let (usual, set) = (
+        place(&home.path().join(".claude")),
+        place(&home.path().join("set")),
+    );
+    // SAFETY: each test runs in its own process, before any thread of it reads these.
+    unsafe {
+        std::env::set_var("HOME", home.path());
+        std::env::remove_var("CLAUDE_CONFIG_DIR");
+    }
+    let found = |path: Option<PathBuf>| path.map(|path| fs::canonicalize(path).unwrap());
+    assert_eq!(found(super::wire::transcript(id)), Some(usual.clone()));
+    // So a prompt sent mid-turn is looked for in Claude's queue there too.
+    assert_eq!(
+        found(Queued::new(id).map(|queued| queued.path)),
+        Some(usual)
+    );
+    // SAFETY: as above.
+    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", home.path().join("set")) };
+    assert_eq!(found(super::wire::transcript(id)), Some(set));
 }
 #[test]
 fn a_mod_from_another_release_keeps_its_session_linked() {
@@ -950,8 +1335,13 @@ fn http_rejects_ambiguous_framing() {
     }
 }
 #[test]
-fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
-    for status in ["taken", "after_turn"] {
+fn what_was_left_unsent_is_refused_with_why() {
+    for (status, error) in [
+        ("taken", "taken"),
+        ("after_turn", "after_turn"),
+        ("stopped", "stopped"),
+        ("busy", "typing"),
+    ] {
         let mut host = host();
         let (stream, client) = UnixStream::pair().unwrap();
         host.pending = Some(Pending {
@@ -974,8 +1364,8 @@ fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
         std::io::BufRead::read_line(&mut std::io::BufReader::new(client), &mut reply).unwrap();
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["ok"], false);
-        assert_eq!(reply["rejected"], true, "nothing was interrupted");
-        assert_eq!(reply["error"], status);
+        assert_eq!(reply["rejected"], true, "nothing was sent");
+        assert_eq!(reply["error"], error);
     }
 }
 #[test]
@@ -1208,6 +1598,91 @@ fn an_accepted_prompt_names_its_fate_which_the_mod_reports_later() {
     );
 }
 #[test]
+fn the_worker_names_a_prompt_and_reads_which_row_it_is() {
+    let mut host = host();
+    let id = "0123456789abcdef0123456789abcdef";
+    let submit = |request: &str| {
+        let request = json!({"v":1,"identity":host.identity,"op":"submit","text":"synthetic",
+            "require_idle":false,"request":request});
+        let request = serde_json::from_value(request).unwrap();
+        host.operation(request, &mut host.response())
+    };
+    assert_eq!(submit(id).unwrap().unwrap()["id"], id);
+    assert!(submit("ABC").is_err());
+
+    let stored = |id: &str, row: &str| {
+        json!({"v":1,"session_id":"session","row":row,"prompts":[{"id":id,"part":1}]}).to_string()
+    };
+    let (mut mod_side, mut server) = UnixStream::pair().unwrap();
+    let body = stored(id, "row");
+    write!(
+        mod_side,
+        "POST /row HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let (path, body) = http(&mut server).unwrap();
+    host.control(&path, &body).unwrap();
+    // Told again, as after a reload.
+    host.control(&path, &body).unwrap();
+    let other = stored(id, "row").replace("\"session\"", "\"other\"");
+    for refused in [stored("ABC", "row"), stored(id, ""), other] {
+        assert!(host.control("/row", refused.as_bytes()).is_err());
+    }
+    let rows = |host: &Host| {
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        response["rows"].clone()
+    };
+    assert_eq!(rows(&host), json!([{"id": id, "row": "row", "part": 1}]));
+    for n in 0..MAX_FATES {
+        let new = stored(&format!("{n:032x}"), "row");
+        host.control("/row", new.as_bytes()).unwrap();
+    }
+    assert_eq!(rows(&host).as_array().unwrap().len(), MAX_FATES);
+    assert_eq!(rows(&host)[0]["id"], format!("{:032x}", 0));
+}
+#[test]
+fn a_dialog_the_mod_saw_answered_is_told_once_and_the_oldest_go() {
+    let mut host = host();
+    let ended = |call: &str, session: &str| {
+        json!({"v": 1, "session_id": session, "call": call, "tool": "Bash", "allowed": true, "subagent": false, "owner": true})
+            .to_string()
+    };
+    for refused in [
+        ended("a", "other"),
+        ended("", "session"),
+        ended(&"a".repeat(129), "session"),
+    ] {
+        assert!(host.control("/decision", refused.as_bytes()).is_err());
+    }
+    for _ in 0..2 {
+        host.control("/decision", ended("a", "session").as_bytes())
+            .unwrap();
+    }
+    let told = |host: &Host| {
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        response["dialog_ends"].as_array().unwrap().clone()
+    };
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (1, &json!("a"))
+    );
+    for n in 0..MAX_FATES {
+        host.control("/decision", ended(&n.to_string(), "session").as_bytes())
+            .unwrap();
+    }
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (MAX_FATES, &json!("0"))
+    );
+}
+#[test]
 fn expired_dispatch_cannot_be_accepted() {
     let mut host = host();
     let (stream, _client) = UnixStream::pair().unwrap();
@@ -1240,6 +1715,7 @@ fn stale_identity_and_sequence_do_not_mutate() {
             text: "synthetic".into(),
             require_idle: false,
             naming: None,
+            request: None,
         },
     };
     assert!(host.operation(request, &mut host.response()).is_err());
@@ -1441,6 +1917,108 @@ fn poll_never_dispatches_an_expired_queued_command() {
     assert_eq!(receipt["rejected"], true);
     assert_ne!(receipt["submitted"], true);
 }
+fn waiting() -> Pending {
+    let (stream, _client) = UnixStream::pair().unwrap();
+    Pending {
+        id: "0123456789abcdef0123456789abcdef".into(),
+        session_id: "session".into(),
+        command: Some(json!({"op":"submit","text":"synthetic"})),
+        stream,
+        deadline: Instant::now() + Duration::from_secs(5),
+        dispatched: false,
+        queued: None,
+        submit: true,
+        approval: None,
+    }
+}
+/// What the helper answered on a held poll, `None` while it is still open.
+fn answered(mod_end: &mut UnixStream) -> Option<Value> {
+    if !readable(mod_end) {
+        return None;
+    }
+    let mut reply = String::new();
+    // A held poll's answer closes its connection.
+    mod_end.read_to_string(&mut reply).unwrap();
+    let (_, body) = reply.split_once("\r\n\r\n").unwrap();
+    Some(serde_json::from_str(body).unwrap())
+}
+#[test]
+fn a_poll_is_held_only_as_asked_with_a_known_state_and_no_command() {
+    let fixture = SocketFixture::new();
+    let mut host = host();
+    host.hook = fixture.directory.join("native.json");
+    let wait = br#"{"v":1,"session_id":"session","wait":true}"#;
+    let at_once = br#"{"v":1,"session_id":"session"}"#;
+    let reply = host.control("/poll", wait).unwrap();
+    assert!(host.holds("/poll", wait, &reply));
+    assert!(!host.holds("/poll", at_once, &reply));
+    host.pending = Some(waiting());
+    let reply = host.control("/poll", wait).unwrap();
+    assert_eq!(reply["command"]["op"], "submit");
+    assert!(!host.holds("/poll", wait, &reply));
+    // With no state known it is answered at once, and the Mod sends it.
+    host.pending = None;
+    host.snapshot = None;
+    let reply = host.control("/poll", wait).unwrap();
+    assert!(reply["again"].is_null());
+    assert!(!host.holds("/poll", wait, &reply));
+}
+#[test]
+fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
+    let mut host = host();
+    let (stream, mut mod_end) = UnixStream::pair().unwrap();
+    host.healthy = Some(Instant::now() - FRESH * 2);
+    assert!(!host.fresh());
+    host.hold(stream);
+    host.release();
+    assert!(host.fresh() && host.held.is_some());
+    assert!(answered(&mut mod_end).is_none());
+    host.pending = Some(waiting());
+    host.release();
+    let reply = answered(&mut mod_end).unwrap();
+    assert!(reply["command"].is_null() && reply["again"] == true);
+    // A Mod that never asks again took nothing: the command settles rejected.
+    assert!(!host.pending.as_ref().unwrap().dispatched && host.held.is_none());
+    // It was there until now: its next poll has the usual time to come.
+    assert!(host.fresh());
+    host.healthy = Some(Instant::now() - FRESH);
+    assert!(!host.fresh());
+}
+#[test]
+fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_claude() {
+    let mut host = host();
+    let (stream, mut mod_end) = UnixStream::pair().unwrap();
+    host.hold(stream);
+    host.held.as_mut().unwrap().deadline = Instant::now();
+    host.release();
+    let reply = answered(&mut mod_end).unwrap();
+    assert!(reply["command"].is_null() && reply["again"] == true);
+
+    let (stream, mut mod_end) = UnixStream::pair().unwrap();
+    host.hold(stream);
+    host.invalidate();
+    assert_eq!(answered(&mut mod_end).unwrap()["again"], true);
+    assert!(!host.fresh());
+
+    let (stream, mut mod_end) = UnixStream::pair().unwrap();
+    host.hold(stream);
+    host.suspended();
+    assert!(host.held.is_none() && host.fresh());
+    assert_eq!(mod_end.read(&mut [0]).unwrap(), 0);
+    // One already gone moves nothing: the time since runs on.
+    host.healthy = Some(Instant::now() - FRESH);
+    host.suspended();
+    assert!(!host.fresh());
+
+    // Closed by Claude, its command waits for the next poll.
+    let (stream, mod_end) = UnixStream::pair().unwrap();
+    host.hold(stream);
+    drop(mod_end);
+    host.pending = Some(waiting());
+    host.release();
+    assert!(host.held.is_none() && host.fresh());
+    assert!(!host.pending.as_ref().unwrap().dispatched);
+}
 /// A turn may be over in the Mod while this helper still reads it running: the
 /// command then runs at once there, and outlasts what a prompt is given.
 #[test]
@@ -1588,6 +2166,7 @@ fn listener_wait_wakes_for_either_endpoint() {
         wait_listeners(
             control.listener.as_ref().unwrap(),
             external.listener.as_ref().unwrap(),
+            None,
             Instant::now() + Duration::from_secs(1),
         )
         .unwrap();
@@ -1619,6 +2198,13 @@ fn listener_deadline_tracks_pending_and_freshness_before_health() {
     assert_eq!(wake_deadline(&host, health), expiry);
     let sooner = Instant::now();
     assert_eq!(wake_deadline(&host, sooner), sooner);
+    // A held poll is freshness itself: its own end counts instead.
+    host.pending = None;
+    host.healthy = Some(Instant::now() - FRESH);
+    host.hold(UnixStream::pair().unwrap().0);
+    assert_eq!(wake_deadline(&host, health), health);
+    let end = host.held.as_ref().unwrap().deadline;
+    assert_eq!(wake_deadline(&host, end + FRESH), end);
 }
 #[test]
 fn helper_shutdown_preserves_uncertain_effects_and_rejects_queued_work() {
@@ -1734,6 +2320,24 @@ fn companion_replacement_is_preserved_with_external_provenance() {
     assert!(control.exists());
     assert!(control.with_extension("owner").exists());
 }
+/// A Claude's one record names its first session after `/clear` too, over a
+/// helper restart: a link made before it had a session is never the second's.
+#[test]
+fn a_record_keeps_the_first_session_past_a_clear_and_the_next_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    let prefix = native::record_prefix(ID, CLAUDE, "1");
+    host.hook = dir.path().join(format!("{prefix}4000001-1.json"));
+    host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
+    assert_eq!(host.identity.session_id, "replacement");
+    let sessions = native::sessions_of(dir.path(), ID, CLAUDE, "1");
+    assert_eq!(Vec::from_iter(sessions), ["replacement", "session"]);
+    assert!(native::sessions_of(dir.path(), ID, CLAUDE, "2").is_empty());
+    let next = dir.path().join(format!("{prefix}4000002-1.json"));
+    let prior = earlier(dir.path(), CLAUDE, "1", &next);
+    let first = first_session(&prior, CLAUDE, "1");
+    assert_eq!(first.as_deref(), Some("session"));
+}
 #[test]
 fn unknown_keeps_the_last_known_time_and_state() {
     let dir = tempfile::tempdir().unwrap();
@@ -1760,6 +2364,61 @@ fn unknown_keeps_the_last_known_time_and_state() {
     assert_eq!(read(&host).hook.updated_ms, idle.hook.updated_ms);
 }
 
+#[test]
+fn work_a_silent_mod_last_named_is_kept_for_its_session_and_by_the_next_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native-999999999-1-4000004-1.json");
+    let read = |host: &Host| -> NativeRecord {
+        serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+    };
+    let named = |record: &NativeRecord| -> Vec<String> {
+        let work = record.hook.background.iter();
+        work.map(|work| work.id.clone()).collect()
+    };
+    let work = |id: &str, kind| Background {
+        id: id.into(),
+        kind,
+        serving: false,
+        commands: Vec::new(),
+    };
+    host.snapshot.as_mut().unwrap().background = vec![
+        work("sub", BackgroundKind::Subagent),
+        work("shell", BackgroundKind::Shell),
+    ];
+    host.persist().unwrap();
+    // The shell is the helper's to find: none runs here.
+    host.healthy = Some(Instant::now() - 2 * FRESH);
+    host.persist().unwrap();
+    assert_eq!(read(&host).hook.state, State::Unknown);
+    assert_eq!(named(&read(&host)), ["sub"]);
+    host.invalidate();
+    host.persist().unwrap();
+    assert_eq!(named(&read(&host)), ["sub"]);
+
+    // The next helper, whose Mod never reports.
+    let prior = [(host.hook.clone(), true)];
+    let mut next = self::host();
+    next.hook = dir.path().join("claude-native-999999999-1-4000005-1.json");
+    next.invalidate();
+    next.working = working(&prior, CLAUDE, "1");
+    next.persist().unwrap();
+    assert_eq!(named(&read(&next)), ["sub"]);
+
+    // Another session has none of it.
+    next.identity.session_id = "other".into();
+    next.persist().unwrap();
+    assert!(read(&next).hook.background.is_empty());
+
+    // Reported again, the Mod's own word stands.
+    host.snapshot = host_snapshot();
+    host.healthy = Some(Instant::now());
+    host.persist().unwrap();
+    host.invalidate();
+    host.persist().unwrap();
+    assert!(read(&host).hook.background.is_empty());
+}
+
 fn host_snapshot() -> Option<Snapshot> {
     host().snapshot
 }
@@ -1770,7 +2429,9 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     let own = std::process::id();
     let own_start = vendetta_protocol_rt::process::process_start(own);
     // An earlier helper of root 1 (started "1"), gone, last wrote unknown over idle.
-    let gone = dir.path().join("claude-native-1-1-999999999-5.json");
+    let gone = dir
+        .path()
+        .join("claude-native-999999999-1-999999999-5.json");
     let mut earlier = host();
     earlier.hook = gone.clone();
     earlier.persist().unwrap();
@@ -1783,16 +2444,16 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     // A live helper's record and another root's are never touched.
     let live = dir
         .path()
-        .join(format!("claude-native-1-1-{own}-{own_start}.json"));
+        .join(format!("claude-native-999999999-1-{own}-{own_start}.json"));
     fs::write(&live, b"{}").unwrap();
     let other = dir.path().join("claude-native-2-1-999999999-5.json");
     fs::write(&other, b"{}").unwrap();
 
     let mut host = host();
-    host.hook = dir.path().join("claude-native-1-1-1-1.json");
-    let records = earlier_records(dir.path(), ID, 1, "1", &host.hook);
+    host.hook = dir.path().join("claude-native-999999999-1-1-1.json");
+    let records = earlier_records(dir.path(), ID, CLAUDE, "1", &host.hook);
     assert_eq!(records.len(), 2);
-    host.observed = carried(&records, 1, "1");
+    host.observed = carried(&records, CLAUDE, "1");
     next_ms();
     host.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
@@ -1949,7 +2610,7 @@ fn a_command_the_mod_answered_or_refused_carries_its_output() {
 fn an_agent_whose_mod_waits_on_the_policy_says_so_until_the_mod_reports() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
-    host.hook = dir.path().join("claude-native-1-1-4000003-1.json");
+    host.hook = dir.path().join("claude-native-999999999-1-4000003-1.json");
     // This test process stands in for the note: the helper's Claude is its parent.
     host.identity.pid = parent(std::process::id()).unwrap();
     host.healthy = None;
@@ -2016,7 +2677,7 @@ fn an_unwritable_or_missing_record_folder_does_not_exit_the_helper_and_recovers(
     let records = dir.path().join("native");
     private_dir(&records).unwrap();
     let mut host = host();
-    host.hook = records.join("claude-native-1-1-2-2.json");
+    host.hook = records.join("claude-native-999999999-1-2-2.json");
     host.persist().unwrap();
     assert!(host.hook.exists());
 
@@ -2065,7 +2726,7 @@ fn a_failed_write_is_retried_within_beat_even_when_state_reverts() {
     let records = dir.path().join("native");
     private_dir(&records).unwrap();
     let mut host = host();
-    host.hook = records.join("claude-native-1-1-2-2.json");
+    host.hook = records.join("claude-native-999999999-1-2-2.json");
 
     host.persist().unwrap();
     assert!(!host.unwritten);

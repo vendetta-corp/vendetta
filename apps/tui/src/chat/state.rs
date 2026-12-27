@@ -205,6 +205,7 @@ impl ChatView {
 
     /// Opens a chat: its draft in the composer, read, its commands asked for.
     pub(crate) fn open_chat(&mut self, topic: &str) {
+        self.leave_saved();
         if let Some(open) = self.model.open.clone().filter(|open| open != topic) {
             self.previous_chat = Some(open);
         }
@@ -332,7 +333,7 @@ impl ChatView {
     /// Opens the chat of an agent the switcher names, by its conversation
     /// key, and on a coordinator its worker's id: false when no chat has it yet.
     /// The chat of the conversation `key` names, when the app lists it.
-    pub(super) fn conversation_topic(&self, key: &str) -> Option<String> {
+    pub(crate) fn conversation_topic(&self, key: &str) -> Option<String> {
         self.model.topic_of(&self.names(key))
     }
 
@@ -361,6 +362,8 @@ impl ChatView {
                 true
             }
             None => {
+                // It opens where chats do, once it is listed.
+                self.leave_saved();
                 self.model.want(self.names(key));
                 false
             }
@@ -378,8 +381,9 @@ impl ChatView {
             .is_none_or(|ui| ui.view.scroll == 0)
     }
 
+    /// The open chat, read while the owner sees it.
     pub(super) fn mark_read(&mut self) {
-        if let Some(topic) = self.model.open.clone() {
+        if let Some(topic) = self.model.open.clone().filter(|_| self.looking()) {
             self.model.mark_read(&topic);
             self.flush();
         }

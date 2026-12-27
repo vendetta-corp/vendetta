@@ -100,6 +100,7 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
         background_since_ms: None,
         policy_wait: false,
         permission_mode: word(&value["permission_mode"]),
+        choice_ms: None,
         turn: word(&value["turn_id"]),
         unseen: None,
         model_moved: None,

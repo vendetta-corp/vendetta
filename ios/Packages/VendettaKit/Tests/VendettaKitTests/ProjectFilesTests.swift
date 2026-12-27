@@ -60,7 +60,13 @@ final class ProjectFilesTests: XCTestCase {
         XCTAssertEqual(shop.trust(false)["trusted"], false)
         XCTAssertEqual(
             shop.approve(shop.pending[1]), ["folder": "/src/shop", "kind": "schedule", "id": "weekly", "hash": "h1"])
-        XCTAssertEqual(ProjectFile.start(folder: "/src/shop", id: "api"), ["folder": "/src/shop", "id": "api"])
+        let api = WireDeclared(folder: "/src/shop", worker: nil, id: "api", paused: true, idle_stopped: false, failed: nil)
+        XCTAssertEqual(ProjectFile.start(api), ["folder": "/src/shop", "id": "api"])
+        // Another worker's file is decided on there.
+        var theirs = shop
+        theirs.worker = "lab"
+        XCTAssertEqual(theirs.trust(), ["folder": "/src/shop", "at": "lab", "trusted": true, "hash": "h1"])
+        XCTAssertEqual(theirs.start(shop.agents[1]), ["folder": "/src/shop", "at": "lab", "id": "api"])
         XCTAssertTrue(ProjectFile.changed("changed: /src/shop's vendetta.toml changed since it was shown; look at it again"))
         XCTAssertFalse(ProjectFile.changed("Not the owner"))
         XCTAssertFalse(ProjectFile.changed(nil))
@@ -107,7 +113,7 @@ final class ProjectFilesTests: XCTestCase {
     func testAChatWithTheDeclarationReplacesItsPlaceholder() {
         let files = ProjectFiles(json: json)
         var api = Topic(id: "t-api", title: "API", state: .exited)
-        api.declared = WireDeclared(folder: "/src/shop", id: "api", paused: true, idle_stopped: false, failed: nil)
+        api.declared = WireDeclared(folder: "/src/shop", worker: nil, id: "api", paused: true, idle_stopped: false, failed: nil)
         let placed = files.placing(TreeSection(id: "shop", title: "shop", rows: [TreeRow(topic: api)]), project: "shop")!
         // The lead has no chat here (none by key without history): a placeholder heads
         // its team, and docs, under the chat of api, sits beneath it.
@@ -115,6 +121,27 @@ final class ProjectFilesTests: XCTestCase {
         XCTAssertEqual(placed.rows[0].team.map(\.topic.title), ["docs"])
         XCTAssertEqual(placed.rows[1].team.map(\.topic.title), ["web"])
         XCTAssertEqual(placed.topics.filter { $0.title == "API" }.count, 1)
+    }
+
+    /// Two workers may each run a file in the same folder: a row, a chat, and
+    /// what is asked about one name its worker beside the folder.
+    func testOneFoldersFilesOnTwoWorkersAreToldApart() throws {
+        func file(_ worker: String, _ name: String) -> JSON {
+            ["folder": "/src/shop", "worker": .string(worker), "project": "shop", "hash": .string(worker), "state": "trusted", "trusted": true,
+             "agents": [["id": "lead", "name": .string(name), "state": "paused", "provider": "claude"]]]
+        }
+        let files = ProjectFiles(json: ["files": [file("arch", "Arch lead"), file("lab", "Lab lead")]])
+        XCTAssertEqual(Set(files.files.map(\.id)).count, 2)
+        let rows = try XCTUnwrap(files.placing(nil, project: "shop")).rows.map(\.topic)
+        XCTAssertEqual(Set(rows.map(\.id)).count, 2)
+        XCTAssertEqual(rows.compactMap { files.agent($0.declared)?.name }, ["Arch lead", "Lab lead"])
+        let lab = try XCTUnwrap(files.files.first { $0.declares(rows[1].declared) })
+        XCTAssertEqual(lab.worker, "lab")
+        XCTAssertEqual(lab.runsOn, "It runs on lab.\n\n")
+        let start: JSON = ["folder": "/src/shop", "at": "lab", "id": "lead"]
+        XCTAssertEqual(lab.start(lab.agents[0]), start)
+        XCTAssertEqual(ProjectFile.start(try XCTUnwrap(rows[1].declared)), start)
+        XCTAssertEqual(lab.trust(false), ["folder": "/src/shop", "at": "lab", "trusted": false, "hash": "lab"])
     }
 
     /// Replays fixtures/kit/declared.json's placing cases through `placing`,
@@ -129,7 +156,7 @@ final class ProjectFilesTests: XCTestCase {
             func topic(_ row: JSON) -> Topic {
                 var topic = Topic(id: row["id"].string ?? "", title: row["id"].string ?? "", state: .idle)
                 if let folder = row["folder"].string, let id = row["declared"].string {
-                    topic.declared = WireDeclared(folder: folder, id: id, paused: false, idle_stopped: false, failed: nil)
+                    topic.declared = WireDeclared(folder: folder, worker: row["worker"].string, id: id, paused: false, idle_stopped: false, failed: nil)
                 }
                 return topic
             }
@@ -154,7 +181,7 @@ final class ProjectFilesTests: XCTestCase {
                     fields["provider"] = .string("claude")
                     return .object(fields)
                 }
-                return ["folder": file["folder"], "project": "p", "state": "trusted", "trusted": true, "agents": .array(agents)]
+                return ["folder": file["folder"], "worker": file["worker"], "project": "p", "state": "trusted", "trusted": true, "agents": .array(agents)]
             }
             var keys: [String: JSON] = [:]
             if case .object(let found) = c["keys"] { keys = found }
@@ -198,11 +225,28 @@ final class ProjectFilesTests: XCTestCase {
         actions = ChatAction.menu(for: topic, interrupt: false).flatMap { $0 }
         XCTAssertTrue(actions.contains(.start))
         XCTAssertFalse(actions.contains(.pause))
-        XCTAssertEqual(topic.declared?.stateLabel, "Failed · start uncertain")
+        XCTAssertEqual(topic.declared?.stateLabel, "Failed · its start was not confirmed")
         XCTAssertEqual(StopWording(topic).verb, "Pause")
         topic = engineTopic("a", "API", "exited", ["manager": true, "managers": ["lead"]])
         XCTAssertEqual(StopWording(topic).button, "Stop agent")
         XCTAssertTrue(ChatAction.menu(for: topic, interrupt: false).flatMap { $0 }.contains(.rename))
+    }
+
+    /// Why a declared agent is stopped is asked of the kit once for each state, running as declared among them.
+    func testADeclaredAgentsStateIsAskedOnce() {
+        func labels() -> [String?] {
+            [(false, false, nil), (true, false, nil), (false, true, nil), (false, false, "crash_loop")].map { (paused: Bool, idle: Bool, failed: String?) in
+                WireDeclared(folder: "/src/shop", worker: nil, id: "api", paused: paused, idle_stopped: idle, failed: failed).stateLabel
+            }
+        }
+        let first = labels()
+        XCTAssertEqual(Array(first.prefix(3)), [nil, "Paused", "Stopped while idle"])
+        XCTAssertEqual(first[3]?.hasPrefix("Failed · "), true)
+        KitCalls.counting = true
+        defer { KitCalls.counting = false }
+        let before = KitCalls.count
+        XCTAssertEqual(labels(), first)
+        XCTAssertEqual(KitCalls.count, before, KitCalls.since(before))
     }
 
     /// The topic's declaration comes from the wire and survives saving.

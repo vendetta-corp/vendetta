@@ -117,6 +117,9 @@ pub enum Event {
     /// Inside a sandbox: a plugin command waits for its host, whose link
     /// reads it with `host_take` and answers with `host_reply`.
     HostCall { call: u64 },
+    /// Inside a sandbox: a call's caller went before its answer. Its host may stop
+    /// the work; a reply is refused.
+    HostCallEnded { call: u64 },
     /// The services plugins serve changed; reread `services`.
     Services,
     /// A call waits for the plugin that serves `service`, which reads it with
@@ -152,6 +155,12 @@ pub enum Event {
     /// On a coordinator: a worker enrolled, linked, went unreachable, or was
     /// removed; reread `list_workers`.
     Workers,
+    /// The message log has something new, on a coordinator the copy of worker `worker`'s;
+    /// read it on with `chat_log_changes`.
+    ChatLog {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        worker: String,
+    },
     /// Supervised plugins only (topic `agent_lifecycle`): an agent's process
     /// appeared in the worker's scan, launched by it or found running. Comes
     /// for every running agent when a plugin subscribes.
@@ -212,7 +221,7 @@ impl Event {
             Self::ExposeTargets => Topic::Expose,
             Self::Ui { .. } => Topic::Ui,
             Self::UiCall { .. } | Self::UiWanted { .. } => Topic::UiCalls,
-            Self::HostCall { .. } => Topic::HostCalls,
+            Self::HostCall { .. } | Self::HostCallEnded { .. } => Topic::HostCalls,
             Self::Services => Topic::Services,
             Self::ServiceCall { .. } | Self::ServiceCancelled { .. } => Topic::ServiceCalls,
             Self::Notes => Topic::Notes,
@@ -222,6 +231,7 @@ impl Event {
             Self::Activity { .. } => Topic::Activity,
             Self::Coordinator => Topic::Coordinator,
             Self::Workers => Topic::Workers,
+            Self::ChatLog { .. } => Topic::ChatLog,
             Self::AgentStarted(_) | Self::AgentExited(_) => Topic::AgentLifecycle,
             Self::Resync => Topic::Resync,
         }
@@ -269,6 +279,7 @@ pub enum Topic {
     Activity,
     Coordinator,
     Workers,
+    ChatLog,
     AgentLifecycle,
     Resync,
 }

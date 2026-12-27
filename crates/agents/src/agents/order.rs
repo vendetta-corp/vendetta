@@ -101,6 +101,12 @@ pub fn update<T>(change: impl FnMut(&mut Order) -> Result<T>) -> Result<T> {
     crate::agents::shared::update(&ORDER, crate::agents::shared::ORDER, change)
 }
 
+/// [`update`] for one made again later when it is not taken now: it never waits.
+pub fn update_now<T>(change: impl FnMut(&mut Order) -> Result<T>) -> Result<T> {
+    let none = std::time::Duration::ZERO;
+    crate::agents::shared::update_within(&ORDER, crate::agents::shared::ORDER, none, change)
+}
+
 /// The saved order store, as the coordinator's copy arrives.
 pub fn store() -> &'static Store<Order> {
     &ORDER

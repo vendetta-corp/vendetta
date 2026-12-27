@@ -71,7 +71,9 @@ fn failure(method: &str, text: &str) -> anyhow::Error {
     match ErrorCode::of(text) {
         Some(_) => anyhow::anyhow!(text.to_owned()),
         // Refused before its `local-secrets` was asked.
-        None if text.starts_with("admin_only") => coded(ErrorCode::Unavailable, text),
+        None if text.starts_with(vendetta_protocol::rpc::hosts::PROVISIONED_HOST) => {
+            coded(ErrorCode::Unavailable, text)
+        }
         None => coded(
             ErrorCode::Unavailable,
             &format!("{text}{}", unclear(method)),
@@ -95,7 +97,7 @@ mod tests {
         for (method, text) in [
             (SEARCH, lost),
             (SAVE, "secrets_exists: the vault holds that title already"),
-            (SAVE, "admin_only: worker w saves no secrets here"),
+            (SAVE, "provisioned_host: worker w saves no secrets here"),
         ] {
             let said = failure(method, text).to_string();
             assert!(!said.contains("may have saved"), "{said}");

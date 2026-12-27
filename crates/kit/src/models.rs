@@ -2,8 +2,10 @@
 //! `vendetta-app-wire` types as the iOS kit built them, with what both apps
 //! derive from them: previews, the lines a working agent shows, how a running
 //! turn is displayed, albums, folded responses, and origins.
+use crate::chat::{PAIRED, UNCONFIRMED};
 use serde::{Deserialize, Serialize};
 use vendetta_app_wire as wire;
+use vendetta_app_wire::copies::Copies;
 
 pub use wire::{BlobRef as Blob, Kind, Sender, TextFormat as Format};
 
@@ -162,6 +164,10 @@ pub struct Topic {
     pub managers: Vec<String>,
     /// The newest message read on any device.
     pub read: u64,
+    /// The newest message held from before any here named its row in the message log, as the chat got
+    /// its `log`: up to it, one that names none has one all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<u64>,
     pub created_ms: i64,
     pub picture: Option<Picture>,
     pub tools: Vec<ToolCall>,
@@ -193,14 +199,19 @@ pub struct Topic {
     /// Its harness's permission mode, shown after the effort.
     #[serde(default)]
     pub permission_mode: Option<String>,
+    /// When its model or effort last changed: what shows them reads `info` again.
+    pub choice_ms: Option<i64>,
     /// When the owner's Stop reached its agent, while it runs on.
     #[serde(default)]
     pub stopping_ms: Option<i64>,
     /// Its agent runs an older build of its harness: Restart moves it.
     #[serde(default)]
     pub stale_build: Option<wire::StaleBuild>,
+    /// The owner deleted it while its computer was off ([`Topic::deletion_note`]).
+    #[serde(default)]
+    pub deletion: Option<wire::TopicDeletion>,
     /// Its history could not be read (`failed`: "Couldn't load this chat's
-    /// history" with Retry), or is read again.
+    /// history" with Retry), or is not read yet.
     #[serde(default)]
     pub history: Option<wire::TopicHistory>,
     /// Its exited conversation can't continue: why, shown with Delete in
@@ -239,9 +250,18 @@ pub struct Topic {
     /// Its agent's change totals and pull request, where the worker knows them.
     #[serde(default)]
     pub git: Option<wire::TopicGit>,
+    /// The message log keeps it: it is drawn from there (`live_log`).
+    #[serde(default)]
+    pub log: Option<wire::ChatInLog>,
 }
 
 impl Topic {
+    /// What it says of its deletion that waits.
+    pub fn deletion_note(&self) -> Option<crate::deletion::Note> {
+        let deletion = self.deletion.as_ref()?;
+        Some(crate::deletion::note(deletion, self.kept))
+    }
+
     pub fn from_wire(topic: wire::Topic) -> Topic {
         let state = AgentState::from(topic.state);
         let picture = topic
@@ -264,6 +284,7 @@ impl Topic {
             team_updates: topic.team_updates,
             managers: topic.managers,
             read: topic.read.parse().unwrap_or(0),
+            unnamed: None,
             created_ms: topic.created_ms,
             picture,
             tools: topic.tools.into_iter().map(tool_call).collect(),
@@ -289,8 +310,10 @@ impl Topic {
                 .turn_started_ms
                 .filter(|_| state == AgentState::Running && topic.background.is_none()),
             permission_mode: topic.permission_mode.clone(),
+            choice_ms: topic.choice_ms,
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
+            deletion: topic.deletion,
             history: topic.history,
             ended: topic.ended.filter(|_| state == AgentState::Exited),
             deletes_ms: topic
@@ -309,6 +332,7 @@ impl Topic {
             snoozed_until_ms: topic.snoozed_until_ms,
             settled: topic.settled,
             git: topic.git,
+            log: topic.log,
         }
     }
 }
@@ -414,6 +438,10 @@ pub struct Message {
     #[serde(default)]
     pub cancellable: bool,
     pub error: Option<String>,
+    /// The servers the owner's send was written to that have not answered it,
+    /// the last one last: a worker that served directly, or `chat::PAIRED`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub went_to: Vec<String>,
     /// Why the worker refused it, while `rejected`.
     pub reason: Option<String>,
     pub refusal: Option<wire::Refusal>,
@@ -471,8 +499,36 @@ pub struct Message {
     pub secret: Option<wire::SecretCard>,
     pub links: Option<Vec<String>>,
     pub same: Option<Vec<String>>,
+    /// The ID its transcript entry has, on a live message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<String>,
+    /// The transcript entries a live message stands for: the chat shows none of them.
+    #[serde(default, skip_serializing_if = "Copies::is_empty")]
+    pub copies: Copies,
+    /// The entry the owner's message took the place of here: it shows again once that one is
+    /// found to stand for another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Box<Message>>,
     /// One response of a running turn, as `displayed` shows it.
     pub step: bool,
+    /// The message log's rows it becomes, one for each of `responses` or one for all of it
+    /// (`live_log`), and when each was said, by its chat's own computer; 0 where that is not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said_ms: Vec<i64>,
+    /// The chat in the log that `sources` and `call` are of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_chat: Option<String>,
+    /// The key of the tool call a card is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
+    /// The log's row it is drawn from, `CHAT.KEY`: what a reply to it names, whatever its `id`.
+    #[serde(skip)]
+    pub row: Option<String>,
+    /// It was said, but has no row and gets none.
+    #[serde(skip)]
+    pub unlogged: bool,
     pub alert: Option<wire::AlertSound>,
     pub page: Option<String>,
     pub timer: Option<wire::Timer>,
@@ -568,9 +624,9 @@ impl Message {
             }
             None => None,
         };
-        let reason = message
-            .reason
-            .filter(|_| delivery == Some(Delivery::Rejected));
+        let reason = message.reason.filter(|_| {
+            delivery == Some(Delivery::Rejected) || message.receipt == Some(wire::Receipt::Waiting)
+        });
         let mut shown = Message {
             id: message.id,
             topic: message.topic,
@@ -603,6 +659,7 @@ impl Message {
             cancellable: message.cancellable && message.receipt == Some(wire::Receipt::Waiting),
             receipt: message.receipt,
             error: None,
+            went_to: Vec::new(),
             reason,
             refusal: None,
             history: message.history,
@@ -627,7 +684,16 @@ impl Message {
             secret: message.secret,
             links: some_vec(message.links),
             same: some_vec(message.same),
+            copy_of: message.copy_of,
+            copies: Copies::default(),
+            entry: None,
             step: false,
+            sources: message.sources,
+            said_ms: message.said,
+            log_chat: message.log_chat,
+            call: message.call,
+            row: None,
+            unlogged: false,
             alert: message.alert,
             page: message.page,
             timer: message.timer,
@@ -738,6 +804,11 @@ impl Message {
             && (self.approval.is_some() || self.alert.is_some() || self.timer.is_some())
     }
 
+    /// Whether it says which row of the message log it is, or its call's.
+    pub fn names_row(&self) -> bool {
+        self.call.is_some() || self.sources.iter().any(|source| !source.is_empty())
+    }
+
     pub fn numeric_id(&self) -> u64 {
         numeric_id(&self.id)
     }
@@ -757,7 +828,13 @@ impl Message {
         self.format == Format::Progress && self.text.is_empty()
     }
 
-    fn thought(&self, index: usize) -> bool {
+    /// A status that has no responses either.
+    pub fn is_bare_status(&self) -> bool {
+        self.is_status() && self.responses.as_ref().is_none_or(Vec::is_empty)
+    }
+
+    /// Whether a response is the agent's thinking.
+    pub fn is_thought(&self, index: usize) -> bool {
         self.thinking
             .as_ref()
             .is_some_and(|list| list.contains(&(index as u32)))
@@ -769,7 +846,7 @@ impl Message {
             .iter()
             .flatten()
             .enumerate()
-            .filter(|(index, _)| !self.thought(*index))
+            .filter(|(index, _)| !self.is_thought(*index))
             .map(|(_, text)| text.as_str())
             .collect()
     }
@@ -998,6 +1075,23 @@ impl Message {
             && self.refusal.is_none()
     }
 
+    /// Whether Send again may run it twice: another server than `server` (the
+    /// worker serving directly now, none for the paired one) has it and never
+    /// confirmed it. Only a server it went to runs its ID once.
+    pub fn may_run_twice(&self, server: Option<&str>) -> bool {
+        let elsewhere = match self.went_to.as_slice() {
+            [] => self.error.as_deref() == Some(UNCONFIRMED) && server.is_some(),
+            _ => self.went_elsewhere(server),
+        };
+        self.delivery == Some(Delivery::Failed) && elsewhere
+    }
+
+    /// Whether another server than `server` was sent it, and may have it.
+    pub fn went_elsewhere(&self, server: Option<&str>) -> bool {
+        let server = server.unwrap_or(PAIRED);
+        self.went_to.iter().any(|to| to != server)
+    }
+
     /// What sending a dropped prompt again sends: its text, or a voice note's
     /// transcript; none when there is none.
     pub fn resend_text(&self) -> Option<String> {
@@ -1032,21 +1126,35 @@ impl Message {
             response.format = Format::Markdown;
             response.responses = None;
             response.thinking = None;
-            response.is_thinking = self.thought(index);
+            response.is_thinking = self.is_thought(index);
             response.buttons = Vec::new();
             response.step = true;
             // An interrupted turn is marked once, after its last response.
             response.interrupted = index == responses.len() - 1 && self.interrupted;
             shown.push(response);
         }
-        let mut status = self.clone();
-        status.text = String::new();
-        status.responses = None;
-        status.edits = Vec::new();
-        status.tool_keys = Vec::new();
-        status.interrupted = false;
-        shown.push(status);
+        shown.push(self.without_responses());
         shown
+    }
+
+    fn without_responses(&self) -> Message {
+        Message {
+            text: String::new(),
+            responses: None,
+            edits: Vec::new(),
+            tool_keys: Vec::new(),
+            interrupted: false,
+            ..self.clone()
+        }
+    }
+
+    /// The last of `displayed`, if that is a status.
+    pub fn status(&self) -> Option<Message> {
+        let has_responses = self.responses.as_ref().is_some_and(|all| !all.is_empty());
+        match has_responses {
+            true => Some(self.without_responses()),
+            false => self.is_status().then(|| self.clone()),
+        }
     }
 }
 

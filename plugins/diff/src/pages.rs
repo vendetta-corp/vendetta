@@ -140,8 +140,7 @@ impl<'a> OfDeleted<'a> {
     }
 
     /// The button that lists them, and beside it, over that list, the one that
-    /// closes them, saying how many of each first. In the page, not its
-    /// header, whose buttons on a phone set no filter.
+    /// closes them, saying how many of each first.
     fn nodes(&self) -> [(String, Value); 3] {
         let (gone, there, all) = (self.gone.len(), self.there.len(), self.count());
         let changes = |count| plural(count, "change", "changes");

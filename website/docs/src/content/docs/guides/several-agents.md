@@ -108,7 +108,7 @@ stops after a failed one. See [A nightly job with run history](/guides/nightly-j
   take prompts and answers from the apps. Codex and Antigravity CLI need tmux or
   Kitty for remote prompts, and so do agents Vendetta starts for you. See
   [Without a terminal](/using/chooser/#without-a-terminal).
-- **No iPhone:** the web client does the same in any phone's browser. Pair it as a
-  browser.
+- **No iPhone:** the web client does the same in any phone's browser, once you
+  [serve it](/start/connect/#pair-a-browser-on-another-device).
 - **Only SSH:** below 100 columns the chooser switches to a compact layout that works
   from a phone's terminal, down to 20×6.

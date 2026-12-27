@@ -23,11 +23,24 @@ pub struct Snapshot {
     /// The Progress of each chat that has one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub progress: Vec<AgentProgress>,
+    /// What the list says of each chat with a `log`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<ChatLine>,
     /// The chats whose older messages the server holds past the snapshot's
     /// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
     /// request reads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub older: Vec<String>,
+    /// Of those, the chats where what the client holds (`known`) reaches into what the snapshot
+    /// carries or left out as held: nothing between is missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<String>,
+    /// Every owner message that waits for its agent, also one past the
+    /// snapshot's messages or from before a restart. One a client holds as
+    /// waiting that is not here waits no longer. Always sent: without it a
+    /// client knows only of the messages the snapshot carries.
+    #[serde(default)]
+    pub waiting: Vec<MessageReceipt>,
     /// Every worker of this server's coordinator, which a client connects to
     /// directly, with the same token, while the coordinator does not answer.
     /// Empty from a worker with no coordinator.
@@ -160,6 +173,9 @@ pub struct WorkerAddress {
     /// (`vendetta_protocol::worker_icon`); absent, the default for `os`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Set for a run's worker: its kind, whose name and mark its chats carry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunKind>,
     /// Its `wss://…/v1`, on the coordinator's app only; absent for a worker
     /// with no app endpoint, which apps never fall back to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,7 +269,11 @@ pub struct LinkedChat {
     /// The app chat of the conversation the link names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
-    /// Without one, why, in words to show.
+    /// The conversation in the message log, also where no app chat has it. The reply a link names
+    /// is the row whose message has its `anchor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<ChatInLog>,
+    /// Without either, why, in words to show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

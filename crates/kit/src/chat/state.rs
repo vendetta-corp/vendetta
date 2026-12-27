@@ -11,6 +11,8 @@ pub const MAX_MESSAGES: usize = 1500;
 /// What a send says when nothing confirmed it: the connection that carried
 /// it dropped, or the app ended, before Vendetta said whether it took it.
 pub const UNCONFIRMED: &str = "Not confirmed";
+/// The paired server, as `Message::went_to` names it; a worker serving directly goes by its ID.
+pub const PAIRED: &str = "";
 /// The saved state's format; a state saved in another one starts over from the server.
 pub const FORMAT: u32 = 4;
 /// The most content keys a `hello` lists as `known`.
@@ -75,11 +77,24 @@ pub struct State {
     /// here, as the last snapshot or `older_result` said.
     #[serde(default)]
     pub older: BTreeSet<String>,
+    /// Where what came after each gap begins, by its order: its next page goes before it.
+    #[serde(default)]
+    pub gap_ends: BTreeMap<String, (u64, String)>,
+    /// Chats whose gap may hold several, with messages between: only its pages say where it ends.
+    #[serde(default)]
+    pub unsure: BTreeSet<String>,
+    /// Chats some of whose messages came before their history was read, from which one on, by its
+    /// order, and whether the connection was lost since: these say nothing of what is missing.
+    #[serde(default)]
+    pub early: BTreeMap<String, (u64, bool)>,
     /// Chats with an `older` request on its way on this connection.
     #[serde(skip)]
     pub fetching: BTreeSet<String>,
-    /// The oldest message a chat's `older` page brought, by its order, where the chat draws nothing of it
-    /// and so doesn't hold it: the next page goes on from there.
+    /// Of those, the ones to ask again: the server read older messages meanwhile.
+    #[serde(skip)]
+    pub refetch: BTreeSet<String>,
+    /// The oldest message the server brought of a chat, by its order, where the chat doesn't hold it: it
+    /// draws nothing of it, or shows it as a live one: the next page goes on from there.
     #[serde(skip)]
     pub reached: HashMap<String, (u64, String)>,
     /// Chats a snapshot left a gap in, by the order of the newest message held
@@ -97,6 +112,12 @@ pub struct State {
     /// The owner's pins, from the snapshot and the `pinned` event.
     #[serde(default)]
     pub pinned: Pinned,
+    /// What the server says of each chat drawn from the message log, by topic.
+    #[serde(default)]
+    pub lines: BTreeMap<String, wire::ChatLine>,
+    /// Chats that had messages as they got their `log`: drawn from those until its rows are read.
+    #[serde(default)]
+    pub unswitched: BTreeSet<String>,
 }
 
 /// The owner's pins (docs/app-protocol.md, `pinned`).
@@ -436,17 +457,13 @@ pub(super) fn delivery(previous: &Message, incoming: &Message) -> Option<Deliver
     later(previous.delivery, incoming.delivery)
 }
 
-/// Why a refused owner message was refused, as a new copy of it arrives.
+/// Why an owner message was refused, or what it waits for, as a new copy of it arrives.
 pub(super) fn reason(previous: &Message, incoming: &Message) -> Option<String> {
     if incoming.delivery != Some(Delivery::Rejected) {
-        return None;
+        let waits = incoming.receipt == Some(wire::Receipt::Waiting);
+        return incoming.reason.clone().filter(|_| waits);
     }
     incoming.reason.clone().or_else(|| previous.reason.clone())
-}
-
-pub(super) fn same_content(a: &Message, b: &Message) -> bool {
-    let other = b.same.as_deref().unwrap_or_default();
-    a.same.iter().flatten().any(|key| other.contains(key))
 }
 
 /// A live agent message with an alert its earlier copy lacked.
@@ -455,6 +472,16 @@ pub(super) fn brings_alert(message: &Message, previous: Option<&Message>) -> boo
         && message.alert.is_some()
         && !message.history
         && previous.is_none_or(|p| p.alert.is_none())
+}
+
+/// `held` with what follows its first `from` replaced by `added`.
+fn spliced<T: Clone + Default>(held: &[T], from: usize, added: &[T]) -> Vec<T> {
+    let mut next = held[..from.min(held.len())].to_vec();
+    if !added.is_empty() {
+        next.resize(from, T::default());
+        next.extend_from_slice(added);
+    }
+    next
 }
 
 /// The message a progress change makes of `held`, when `held` is at its
@@ -491,6 +518,9 @@ pub(super) fn applied(delta: &wire::ProgressDelta, held: &Message) -> Option<Mes
     }
     let same = held.same.as_deref().unwrap_or_default();
     next.same = Some(same.iter().take(from).chain(&delta.same).cloned().collect());
+    // One for each response, or none at all.
+    next.sources = spliced(&held.sources, from, &delta.sources);
+    next.said_ms = spliced(&held.said_ms, from, &delta.said);
     next.thinking = (!delta.thinking.is_empty()).then(|| delta.thinking.clone());
     next.links = (!delta.links.is_empty()).then(|| delta.links.clone());
     next.refs = (!delta.refs.is_empty()).then(|| delta.refs.clone());

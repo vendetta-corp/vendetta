@@ -20,12 +20,20 @@ enum ChangesSource: String, CaseIterable, Identifiable {
     }
 }
 
+/// The file Changes is asked to open at, with the chat's own edit of it where one was tapped.
+struct ChangesTarget {
+    var path: String
+    var edit: EditedFile?
+}
+
 struct ChangesScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let topic: String
     /// The edited file it opens at, by its path.
     var file: String? = nil
+    /// Shown where no change holds `file`.
+    var edit: EditedFile? = nil
     @State private var source = ChangesSource.branch
     /// The change's pages by source, once its first page is read.
     @State private var pages: [ChangesSource: String] = [:]
@@ -50,7 +58,7 @@ struct ChangesScreen: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if choices.count > 1, !chosen {
-                    ChangeChoices(choices: choices, missing: landing) { choice in
+                    ChangeChoices(choices: choices, missing: landing, edit: edit) { choice in
                         landing = nil
                         open(choice.page)
                     }
@@ -65,8 +73,12 @@ struct ChangesScreen: View {
                         }
                         .accessibilityIdentifier("changes-source")
                     }
-                    ChangesPager(topic: topic, pageID: page, change: Array(pages.values), root: root, file: landing, dismiss: { dismiss() })
+                    ChangesPager(topic: topic, pageID: page, change: Array(pages.values), root: root, file: landing, edit: edit, dismiss: { dismiss() })
                         .id(page)
+                } else if problem != nil, landing != nil, let edit {
+                    ScrollView {
+                        MissingChange(file: edit.file.path, edit: edit).padding(.horizontal, Quiet.Metrics.chatEdge)
+                    }
                 } else if let problem {
                     EmptyState("No changes", problem).frame(maxHeight: .infinity)
                 } else {
@@ -416,13 +428,14 @@ private struct ChangeChoices: View {
     let choices: [ChangeChoice]
     /// The file asked for, which none of them changes.
     var missing: String?
+    var edit: EditedFile?
     let pick: (ChangeChoice) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                if let missing { MissingChange(file: missing).padding(.horizontal, Quiet.Metrics.chatEdge) }
+                if let missing { MissingChange(file: missing, edit: edit).padding(.horizontal, Quiet.Metrics.chatEdge) }
                 TimelineView(.everyMinute) { context in
                     VStack(spacing: 0) {
                         ForEach(choices) { choice in row(choice, now: context.date) }
@@ -455,15 +468,30 @@ private struct ChangeChoices: View {
     }
 }
 
-/// The line a list leads with where the file asked for has no change in it.
+/// What a list leads with where the file asked for has no change in it: the chat's own
+/// lines of it, else a line that says so.
 private struct MissingChange: View {
     let file: String
+    var edit: EditedFile?
 
     var body: some View {
-        Text(ChangedFile.missing(file)).secondFont().foregroundStyle(Quiet.ink2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        if let edit, edit.file.path == file {
+            VStack(alignment: .leading, spacing: 0) {
+                // Its status is as of the tap: a write in progress is not said here.
+                EditedFile(file: edit.file, status: edit.status == .pending ? .applied : edit.status).line(weight: .semibold).padding(.horizontal, 12).frame(minHeight: 40)
+                Hairline()
+                LiveEditLines(file: edit.file)
+            }
+            .chatCard(Quiet.paper)
             .padding(.vertical, 12)
-            .accessibilityIdentifier("changes-missing")
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("changes-edit")
+        } else {
+            Text(ChangedFile.missing(file)).secondFont().foregroundStyle(Quiet.ink2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
+                .accessibilityIdentifier("changes-missing")
+        }
     }
 }
 
@@ -477,6 +505,7 @@ private struct ChangesPager: View {
     var root: String?
     /// The file it opens at.
     var file: String?
+    var edit: EditedFile?
     var dismiss: () -> Void
     @State private var doc: DiffDocument?
     /// While the file asked for has no change on this page, its files are listed with a line that says so, until one is picked.
@@ -567,8 +596,8 @@ private struct ChangesPager: View {
                                     guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
                                     move(drag.translation.width < 0 ? 1 : -1, count: all.count)
                                 } : nil)
-                    } else if let missing = landing.missing, !files.isEmpty {
-                        MissingChange(file: missing)
+                    } else if let missing = landing.missing, !files.isEmpty || edit != nil {
+                        MissingChange(file: missing, edit: edit)
                     } else {
                         Text("Nothing changed here yet.").secondFont().foregroundStyle(Quiet.ink2)
                             .frame(maxWidth: .infinity).padding(.top, 40)

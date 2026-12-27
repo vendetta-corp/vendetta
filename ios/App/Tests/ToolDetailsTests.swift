@@ -56,7 +56,8 @@ extension AppModelTests {
         XCTAssertTrue(loaded)
         guard case .loaded(let detail)? = model.toolDetails.entry(id) else { return XCTFail("a detail") }
         XCTAssertEqual(detail.status, .ok)
-        XCTAssertEqual(detail.input, "cargo test -p scheduler -- --test-threads 1")
+        XCTAssertEqual(detail.input.map(\.label), ["command"])
+        XCTAssertEqual(detail.input.first?.text, "cargo test -p scheduler -- --test-threads 1")
         XCTAssertTrue(detail.output?.contains("12 passed") == true)
         XCTAssertEqual(detail.output_truncated, true)
         XCTAssertEqual(MockToolDetails.requests, ["kc1"])
