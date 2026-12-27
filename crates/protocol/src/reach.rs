@@ -439,6 +439,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "host_calls",
             "host_reply",
             "host_take",
+            "pause_declared",
             "remote_service_call",
             "schedule_remove",
             "schedule_sync",

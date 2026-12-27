@@ -56,6 +56,7 @@ pub(crate) const LISTINGS: &[&str] = &[
 /// ([`Reach::Given`]).
 const WORKER_CALLS: &[&str] = &[
     "create_agent",
+    "pause_declared",
     "read_final",
     "run_schedule",
     "trigger_schedule",

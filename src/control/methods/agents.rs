@@ -8,7 +8,9 @@ use vendetta_protocol::rpc::agents::{
     ListHistory, ListTmuxSessions, ProcessGone, ProcessReplaced, ProfileBound, ProjectItem,
     ReadAgent, RenameAgent, Renamed, Replaced, Screen, TmuxSessions, Unsaved, WaitForAgent, Waited,
 };
-use vendetta_protocol::rpc::control::{AdoptDeclared, Done, ProjectFiles, SetDeclared};
+use vendetta_protocol::rpc::control::{
+    AdoptDeclared, DeclaredPaused, Done, PauseDeclared, ProjectFiles, SetDeclared,
+};
 use vendetta_protocol::rpc::harnesses::{HarnessList, HarnessLogo, UnfoundProgram};
 use vendetta_protocol::{Harnesses, ProviderId};
 
@@ -37,6 +39,7 @@ pub(super) const METHODS: &[Method] = &[
     ("start_declared", project_item),
     ("approve_project_item", project_item),
     ("set_declared", set_declared),
+    ("pause_declared", pause_declared),
     ("adopt_declared", adopt_declared),
     ("wait_for_agent", wait_for_agent),
     ("list_history", list_history),
@@ -722,6 +725,22 @@ fn set_declared(control: &mut Control, name: &str, arguments: Value) -> Result<V
     let args: SetDeclared = serde_json::from_value(arguments)?;
     vendetta_agents::agents::bindings::set_sandbox_declared(args.keys)?;
     Ok(serde_json::to_value(Done {})?)
+}
+
+/// Another worker stops an agent that a file this one runs declares: paused
+/// here first, so it is not started again.
+fn pause_declared(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    ensure!(
+        control.is_coordinator_link() && control.is_linked_owner(),
+        "{name} is only for another worker of the owner's"
+    );
+    let args: PauseDeclared = serde_json::from_value(arguments)?;
+    let keys = args.named(|key| Some(key.to_owned()))?;
+    let changed = vendetta_agents::agents::bindings::set_paused_here(
+        &keys.each_ref().map(String::as_str),
+        args.paused,
+    )?;
+    Ok(serde_json::to_value(DeclaredPaused { changed })?)
 }
 
 /// The owner binds a declared agent to one already running, by its handle,

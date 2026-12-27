@@ -383,13 +383,30 @@ impl Control {
             start: identity.start.clone(),
         };
         let provider = identity.provider.clone();
+        // A declared agent stopped is paused where its file runs, whoever stops
+        // it; a sandbox's host did that before it asked. That may take a while,
+        // so what follows checks the agent again.
+        let keys = self.identity_keys(id)?;
+        let named = [keys.0.as_str(), keys.1.as_str()];
+        let paused =
+            !self.sandbox_link && vendetta_agents::agents::bindings::set_paused(&named, true)?;
+        // Not stopped after all: not paused either.
+        let runs_on = || {
+            if paused {
+                let _ = vendetta_agents::agents::bindings::set_paused(&named, false);
+            }
+        };
         let process = match AgentProcess::pin(agent.pid) {
             Ok(process) => process,
-            Err(_) => return Ok(rejected()),
+            Err(_) => {
+                runs_on();
+                return Ok(rejected());
+            }
         };
         // The pidfd pins a process, not its session or terminal. Refresh all
         // identity, ambiguity, ancestor and foreground checks after opening it.
         if self.shutdown_target(id, guard_state).is_err() {
+            runs_on();
             return Ok(rejected());
         }
         let idle = matches!(agent.state, State::Idle | State::Input | State::Limited)
@@ -406,21 +423,7 @@ impl Control {
             })?;
             anyhow::Ok(ended.and_then(|ended| ended.continues(idle)))
         };
-        // A declared agent stopped is paused, whoever stops it.
-        let keys = self.identity_keys(id)?;
-        let continues = if vendetta_agents::agents::bindings::is_declared(&keys.0, &keys.1) {
-            let paused = vendetta_agents::agents::bindings::pause(&[&keys.0, &keys.1])?;
-            // Not stopped after all: not paused either.
-            terminate().inspect_err(|_| {
-                let _ = vendetta_agents::agents::bindings::unpause(
-                    &paused,
-                    &[keys.0.clone(), keys.1.clone()],
-                );
-            })?
-        } else {
-            terminate()?
-        }
-        .map(str::to_owned);
+        let continues = terminate().inspect_err(|_| runs_on())?.map(str::to_owned);
         super::conversation::inbox::stopped(self, &keys.0);
         // Still running past the wait: it is stopping, and may be force stopped.
         if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {

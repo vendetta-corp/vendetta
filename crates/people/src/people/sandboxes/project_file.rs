@@ -9,7 +9,10 @@ use super::link::{Link, Links};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
-use vendetta_protocol::SandboxState;
+use vendetta_protocol::{
+    SandboxState,
+    rpc::control::{DeclaredPaused, PauseDeclared},
+};
 
 /// How long the sandbox has to answer a call.
 const READ: Duration = Duration::from_secs(10);
@@ -120,6 +123,20 @@ pub fn rename(key: &str, name: &str) -> Result<()> {
 pub fn tell_declared(link: &Link, keys: &[String]) -> Result<()> {
     link.call("set_declared", json!({"keys": keys}), READ)?;
     Ok(())
+}
+
+/// A sandbox's worker stops one of its declared agents: paused where its file
+/// runs first, or that taken back. `None` when `payload` asks something else.
+pub(super) fn serve_pause(sandbox: &str, payload: &Value) -> Option<Result<Value>> {
+    let asked = payload.get("pause_declared")?;
+    let pause = || {
+        let asked: PauseDeclared = serde_json::from_value(asked.clone())?;
+        let keys = asked.named(|key| vendetta_protocol::sandbox_key(sandbox, key))?;
+        let keys = keys.each_ref().map(String::as_str);
+        let changed = vendetta_agents::agents::bindings::set_paused(&keys, asked.paused)?;
+        Ok(serde_json::to_value(DeclaredPaused { changed })?)
+    };
+    Some(pause())
 }
 
 /// The linked sandboxes as one reconciler pass sees them.

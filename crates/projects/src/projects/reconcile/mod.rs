@@ -228,6 +228,9 @@ pub(super) struct Reconciler {
     pub(super) fleet_live: Vec<Value>,
     /// What each sandbox was last told its declared agents are, and when.
     pub(super) told: HashMap<String, (Vec<String>, Instant)>,
+    /// Those someone started again, until they run: how their last run ended
+    /// no longer counts.
+    pub(super) asked: HashSet<(String, String)>,
     /// Declared agents told to the owner as waiting for a sandbox, until placed.
     pub(super) waiting: HashSet<(String, String)>,
     pub(super) live: Option<vendetta_agents::agents::handle::Listing>,
@@ -268,6 +271,7 @@ impl Reconciler {
             fleet: HashSet::new(),
             fleet_live: Vec::new(),
             told: HashMap::new(),
+            asked: HashSet::new(),
             waiting: HashSet::new(),
             live: None,
             roots: BTreeSet::new(),
@@ -397,6 +401,7 @@ impl Reconciler {
         let restarts: Vec<_> = std::mem::take(&mut *bindings::RESTARTS.lock().unwrap());
         for key in restarts {
             self.runs.remove(&key);
+            self.asked.insert(key);
         }
         let due = std::mem::take(&mut self.woken)
             || self.read_at.is_none_or(|at| {

@@ -1345,6 +1345,9 @@ pub struct HostCall {
     pub secret: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflows: Option<String>,
+    /// A declared agent of the sandbox's to pause before it is stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_declared: Option<super::control::PauseDeclared>,
     /// The command's or the method's arguments, as the caller gave them.
     #[serde(default)]
     pub args: Value,

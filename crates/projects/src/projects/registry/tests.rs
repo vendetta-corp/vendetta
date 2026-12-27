@@ -2,7 +2,7 @@
 //! coordinator cache adoption, and record mutations.
 
 use super::records::{merge_from, merge_in, records_in, set_in};
-use super::store::{adopt_in, runs_declared_in};
+use super::store::{adopt_in, runner, runners, runs_declared_in};
 use super::*;
 use vendetta_protocol::rpc::coordinator::{ProjectsSyncReply, WorkerPlace};
 
@@ -511,6 +511,15 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
     // Never one on a made host, though it is first by name: the next one does.
     renamed.made = vec!["beta".into()];
     assert!(runs_declared_in(&renamed, &here.id, None));
+    // Its bindings are another worker's to run, which is named.
+    let bound = |saved: &Saved, master: Option<&str>| {
+        let record = saved.projects.iter().find(|r| r.id == here.id).unwrap();
+        runner(&runners(saved, record), master).map(str::to_owned)
+    };
+    assert_eq!(bound(&renamed, None).as_deref(), Some("zeta"));
+    renamed.made.clear();
+    assert_eq!(bound(&renamed, None).as_deref(), Some("beta"));
+    assert_eq!(bound(&renamed, Some("zeta")).as_deref(), Some("zeta"));
     renamed.made = vec!["zeta".into()];
     assert!(!runs_declared_in(&renamed, &here.id, None));
     assert!(!runs_declared_in(&renamed, &here.id, Some("zeta")));

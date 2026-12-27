@@ -11,22 +11,27 @@ use std::{
 use vendetta_agents::agents::bindings::{self, Declared};
 
 impl Reconciler {
-    /// Tells each running sandbox which of its agents its project file
+    /// Tells each running sandbox which of its agents a project file
     /// declares, when that changed and every [`TELL_AGAIN`], as its worker
     /// keeps that in memory only.
     pub(super) fn tell_sandboxes(&mut self) {
-        let Ok(store) = bindings::current() else {
-            return;
-        };
         let now = Instant::now();
-        let running: Vec<(String, String)> = self
+        let running: Vec<String> = self
             .view
             .sandboxes()
             .filter(|(_, _, up)| *up)
-            .map(|(folder, name, _)| (folder.to_owned(), name.to_owned()))
+            .map(|(_, name, _)| name.to_owned())
             .collect();
-        for (folder, name) in running {
-            let keys = declared_in(&store, &folder, &name);
+        if running.is_empty() {
+            return;
+        }
+        let mut declared = bindings::declared_in_sandboxes();
+        for name in running {
+            let keys: Vec<String> = declared
+                .remove(&name)
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
             let due = match self.told.get(&name) {
                 Some((sent, at)) => *sent != keys || now.duration_since(*at) >= TELL_AGAIN,
                 None => !keys.is_empty(),
@@ -193,28 +198,6 @@ impl Reconciler {
             .of(declared.root())
             .map(|(name, up)| (name.to_owned(), up))
     }
-}
-
-/// The sandbox's own keys of what a folder's file declares in sandbox `name`.
-pub(super) fn declared_in(store: &bindings::Store, folder: &str, name: &str) -> Vec<String> {
-    let mut keys: Vec<String> = store
-        .agents
-        .iter()
-        .filter(|agent| agent.active() && agent.folder == folder)
-        .flat_map(|agent| {
-            [
-                agent.conversation_key.as_deref(),
-                agent.process_key.as_deref(),
-            ]
-        })
-        .flatten()
-        .filter_map(vendetta_protocol::sandbox_identity)
-        .filter(|(sandbox, _)| *sandbox == name)
-        .map(|(_, inner)| inner.to_owned())
-        .collect();
-    keys.sort();
-    keys.dedup();
-    keys
 }
 
 /// A binding as the coordinator keeps it: no folder, its keys wrapped as

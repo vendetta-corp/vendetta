@@ -248,6 +248,11 @@ pub(super) fn record_seen(
     };
     found.starting = None;
     if let Some(process) = process {
+        // Someone started it again, there or here: that ends its pause.
+        let known = found.process_key.as_deref();
+        if known.is_some_and(|known| bindings::later_run(process, known)) {
+            found.paused = false;
+        }
         found.process_key = Some(process.to_owned());
     }
     if let Some(conversation) = conversation {
