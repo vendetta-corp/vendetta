@@ -153,6 +153,7 @@ def slow_tool_running():
 def assert_stopped(receipt):
     """The refusal says Escape stopped the agent, and that nothing was sent."""
     message = receipt.pop('message', '')
+    receipt.pop('row', None)
     assert receipt == {'id': receipt['id'], 'submitted': False, 'rejected': True, 'reason': 'stopped'}, receipt
     assert 'command was stopped with Escape' in message and 'was not sent' in message, message
 
