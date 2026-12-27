@@ -281,7 +281,9 @@ activity, the time its row shows, whatever its state, whether it is live, muted,
 another worker's or sandbox's (ties in no set order); with `conversation_key`, only that conversation,
 found in every record of any age, so one that newer agents pushed out of a listing, or
 older than the week, can still be resumed; past the week, only while its transcript
-exists. `conversation_keys` (at most 256) does the same for several in one read: one it
+exists. One that runs where `list_agents` does not have it, as in another tmux server, is an entry
+with `exited: false`; asked with `conversation_key` while that list is `partial`, it is
+`worker_starting`: ask again. `conversation_keys` (at most 256) does the same for several in one read: one it
 leaves out can't resume. A key of a running sandbox's or another worker's conversation is
 asked of that sandbox or worker; one that cannot be asked fails the call
 (`sandbox_unreachable`, `worker_unreachable`), never reads as gone, nor does one whose worker left
@@ -382,7 +384,10 @@ worker's prompts submitted (the scheduler's runs): the owner's, and the schedule
 worker's of this state directory as its own record names it.
 
 A `list_agents` answer has `partial: true` for the first seconds of a worker, while a terminal or
-harness plugin has not connected yet: an agent missing from it may be running.
+harness plugin has not connected yet: an agent missing from it may be running. Other
+workers are not sent such a list: until it is whole, the worker counts as one that does not answer.
+A call from another worker, or into a sandbox, that names an agent missing from it is
+`worker_starting`.
 
 `list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
 `process_key`, `conversation_key`, `session_id`, and `master: true` for the Master,

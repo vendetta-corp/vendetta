@@ -1307,7 +1307,7 @@ fn a_refused_secret_audit_is_answered_and_the_connection_serves_on() {
     // Until a worker just started knows its agents, whoever it does not know may be one.
     begin_listing();
     refused(server.path(), "worker_starting");
-    listed();
+    listed(start_now());
     vendetta_agents::agents::harness_plugins::await_declared(Instant::now());
     refused(server.path(), "owner_only");
 }

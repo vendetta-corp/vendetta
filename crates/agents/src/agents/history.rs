@@ -1485,7 +1485,8 @@ pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Ent
 /// any age rather than the newest week a listing reads: a quiet conversation
 /// stays resumable after newer agents push it out of a listing, or after the
 /// week, while its transcript is kept. An exited one past the week whose
-/// transcript is gone is left out: nothing can resume it.
+/// transcript is gone is left out: nothing can resume it. One that runs where
+/// no listing has it is there, not exited.
 pub fn refresh_conversations(panes: &[Pane], unplaced: &[Discovered], keys: &[&str]) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
@@ -1676,7 +1677,15 @@ fn refresh_journals(
         }
     }
     for (mut entry, exited) in saved.into_iter().zip(exited) {
-        if processes.contains(&entry.agent_key()) || !exited {
+        if processes.contains(&entry.agent_key()) {
+            continue;
+        }
+        if !exited {
+            // Asked for by its key, it runs, where no listing has it.
+            if only_conversations.is_some() {
+                entry.exited = false;
+                live.push(entry);
+            }
             continue;
         }
         if (!entry.session_id.is_empty()
