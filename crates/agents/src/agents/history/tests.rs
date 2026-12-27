@@ -1321,6 +1321,16 @@ fn a_receipt_is_void_for_good_once_its_conversation_runs_again() {
         assert!(!kept.exists());
         assert_eq!(deleted("second"), stands);
     }
+    // A worker's start marks what a later record shows, and nothing by an older one.
+    delete(10, "second");
+    for (later, stands) in [(-hour, true), (hour, false)] {
+        let mut record = ran(7, "second");
+        record.updated_ms = chrono::Utc::now().timestamp_millis() + later;
+        fs::write(&kept, serde_json::to_vec(&[record]).unwrap()).unwrap();
+        void_earlier_receipts().unwrap();
+        fs::remove_file(&kept).unwrap();
+        assert_eq!(deleted("second"), stands);
+    }
     // What can't be read proves nothing.
     delete(8, "third");
     assert!(deleted("third"));
@@ -1346,6 +1356,7 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     vendetta_layers_testing::serve();
     let (dir, receipts) = (directory(), lifecycle::directory());
     let pid = std::process::id();
+    let at = chrono::Utc::now().timestamp_millis();
     let start = crate::agents::discovery::process_start(pid);
     let ran = |running: bool, session: &str| {
         let mut entry = entry();
@@ -1369,7 +1380,7 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     let status = |session: &str| -> HookRecord {
         serde_json::from_value(serde_json::json!({
             "provider": "codex", "pid": pid, "process_start": start, "session_id": session,
-            "state": "idle", "detail": "", "updated_ms": ran(true, session).updated_ms,
+            "state": "idle", "detail": "", "updated_ms": at,
             "cwd": "", "heartbeat_ms": 0,
         }))
         .unwrap()
@@ -1394,6 +1405,12 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     assert!(!hook_journaled(&old));
     record_hook(&old).unwrap();
     assert!(gone() && conversation_deleted("codex", "left").unwrap());
+    // It went back just before a deletion, which its journal does not have yet.
+    let mut back = status("left");
+    back.updated_ms += 1000;
+    back.write(&state).unwrap();
+    crate::agents::hooks::forget(&state, &ran(true, "left"));
+    assert!(back.file(&state).exists());
     // It goes back: used from here on, also once its journal dropped the record.
     let mut back = ran(true, "left");
     back.updated_ms += 1000;
@@ -1417,23 +1434,16 @@ fn deleted_conversations_are_known_by_provider_and_session() {
     let deleted = |provider: &str, session: &str| {
         conversation_deleted_in(dir.path(), provider, session).unwrap()
     };
-    let process = exited.agent_key();
     assert!(!deleted(&exited.provider, &exited.session_id));
-    assert!(!process_deleted_in(dir.path(), &process).unwrap());
     let archived = refresh_from(dir.path(), &[], &[], 10, exited.updated_ms);
     delete_from(dir.path(), &archived[0]).unwrap();
     assert!(deleted(&exited.provider, &exited.session_id));
-    assert!(process_deleted_in(dir.path(), &process).unwrap());
-    let mut other = process.clone();
-    other.3.push('1');
-    assert!(!process_deleted_in(dir.path(), &other).unwrap());
     // A week later the deletion is still on disk, and forgotten.
     let path = dir.path().join("deleted.json");
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let long_ago = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS - 1;
     saved[0]["deleted_ms"] = long_ago.into();
     fs::write(&path, saved.to_string()).unwrap();
-    assert!(!process_deleted_in(dir.path(), &process).unwrap());
     assert!(!deleted(&exited.provider, &exited.session_id));
     assert!(!deleted("other-provider", &exited.session_id));
     assert!(!deleted(&exited.provider, "another-session"));

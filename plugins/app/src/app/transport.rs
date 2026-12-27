@@ -1338,6 +1338,10 @@ impl Transport for App {
         self.hub.lock().opened_histories()
     }
 
+    fn owner_not_done(&self, destination: &Destination) -> bool {
+        self.hub.lock().owner_not_done(destination)
+    }
+
     fn unread_histories(&self) -> (Vec<Destination>, usize) {
         let now = crate::app_devices::now_ms();
         self.hub.lock().unread_histories(now)

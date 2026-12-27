@@ -989,7 +989,10 @@ A press answers it once (`answer_agent_approval`): its buttons go and its
 `approval` gains `decision`, `allowed` or `denied`. Allowed, the call ends unrun and the
 agent makes it again, which runs once; denied, it is refused. One only the agent's
 terminal can answer has `terminal: true` and no buttons. A subagent's has `agent`, its
-task. Several may be open in one chat. When the dialog closes in
+task. A plan has `plan: true` and its Markdown whole in `code`; its buttons are `Approve` and
+`Reject`, and it is answered only where it is shown. `Reject`'s `press` may carry `value`, what
+should change, up to 4,000 characters; its `decision` is `allowed` or `denied` too, and Claude
+goes on by itself. Several may be open in one chat. When the dialog closes in
 the terminal or changes, the buttons go with `decision: closed`; a `buttons_cleared`
 event for an approval a client holds means the same. Other dialogs appear only as
 topic state and a notice.
