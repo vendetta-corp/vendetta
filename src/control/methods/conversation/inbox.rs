@@ -1110,6 +1110,7 @@ mod tests {
         }
 
         fn begin(&self) -> Control {
+            vendetta_agents::agents::message_log::begin();
             vendetta_agents::agents::message_log::start().unwrap();
             vendetta_agents::agents::prompts::install(Default::default());
             self.owner()
