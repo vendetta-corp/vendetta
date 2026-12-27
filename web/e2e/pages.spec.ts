@@ -192,9 +192,13 @@ test.describe("under a finger", () => {
     expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
     await page.keyboard.press("Enter");
     await page.keyboard.press("Space");
+    await page.keyboard.down("Enter");
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
     await page.evaluate(() => (window as unknown as { uncover(): void }).uncover());
     await expect(cover).toHaveCount(0);
+    // Held since, a key goes on repeating.
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 
     // One that began on the page is the first it hears of.
