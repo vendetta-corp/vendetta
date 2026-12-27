@@ -793,6 +793,18 @@ impl LogBook {
             };
         };
         let newest = About::Newest(worker.into(), chat.into());
+        // Opened at its address, refused, and not among all there are.
+        let listed = computer.at.is_some() && computer.listing.is_none();
+        if held.rows.is_empty()
+            && self.failed.contains(&newest)
+            && listed
+            && !computer.chats.contains_key(chat)
+        {
+            return Stand {
+                gone: true,
+                ..Default::default()
+            };
+        }
         let known = computer.at.as_ref();
         let missed = |at: &LogPlace| known.is_some_and(|known| earlier(at, known));
         Stand {

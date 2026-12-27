@@ -784,3 +784,33 @@ fn a_refused_ask_waits_for_a_reason_to_go_again() {
     app.settle(&mut log);
     app.shows(&log, 1);
 }
+
+#[test]
+fn an_address_whose_chat_is_nowhere_says_it_was_deleted_until_it_is_there() {
+    let mut log = Log::new(1);
+    let mut app = App::default();
+    app.book.connected();
+    app.book.open(HERE, "gone");
+    let ask = app.book.asks().into_iter().find(|ask| ask.action == "page");
+    app.book.failed(&ask.unwrap().id);
+    // Which chats there are is not known yet.
+    let stand = app.book.stand(HERE, "gone");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    app.book.connected();
+    for _ in 0..5 {
+        for ask in app.book.asks() {
+            match ask.action {
+                "page" => app.book.failed(&ask.id),
+                _ => app.answer(&mut log, &ask),
+            };
+        }
+    }
+    let stand = app.book.stand(HERE, "gone");
+    assert!(stand.gone && !stand.failed, "{stand:?}");
+    log.say("gone");
+    app.told(&mut log);
+    app.book.open(HERE, "gone");
+    app.settle(&mut log);
+    assert!(!app.book.stand(HERE, "gone").gone);
+    assert_eq!(app.book.rows(HERE, "gone").len(), 1);
+}
