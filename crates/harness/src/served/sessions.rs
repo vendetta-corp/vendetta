@@ -26,8 +26,9 @@ pub(super) fn session_metadata(kit: &Kit, path: &Path, id: &str) -> Option<(Stri
 }
 
 /// The transcript of conversation `id` and the working directory its header
-/// names: `hint` when its header is `id`'s, else the one file under the
-/// session roots that is.
+/// names: `hint` when its header is `id`'s. Without one, or once it is gone
+/// (Claude moves a transcript as its session enters a worktree), the one file
+/// under the session roots that is.
 pub(super) fn locate(
     kit: &Kit,
     id: &str,
@@ -39,6 +40,8 @@ pub(super) fn locate(
         kit.id
     );
     ensure_session_id(kit, id)?;
+    let home = vendetta_protocol_rt::dirs::var_os("HOME").map(PathBuf::from);
+    let roots = || kit.plugin.session_roots(home.as_deref());
     if let Some(path) = hint {
         ensure!(
             path.is_absolute() && !path.to_string_lossy().chars().any(char::is_control),
@@ -46,14 +49,51 @@ pub(super) fn locate(
         );
         // A path from before sandboxes' rename names the file it moved to.
         let path = PathBuf::from(crate::renamed(&path.to_string_lossy()));
-        let path = fs::canonicalize(path).context("Transcript file is unavailable")?;
+        let path = match fs::canonicalize(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(found) = find_moved(kit, &roots(), id)? {
+                    return Ok(Some(found));
+                }
+                Err(error)
+            }
+            path => path,
+        }
+        .context("Transcript file is unavailable")?;
         ensure!(path.is_file(), "Transcript file is unavailable");
         let (_, cwd) = session_metadata(kit, &path, id)
             .context("Transcript header does not match this conversation")?;
         return Ok(Some((path, cwd)));
     }
-    let home = vendetta_protocol_rt::dirs::var_os("HOME").map(PathBuf::from);
-    find(kit, &kit.plugin.session_roots(home.as_deref()), id)
+    find(kit, &roots(), id)
+}
+
+/// How many moved transcripts are remembered.
+const MOVED: usize = 4096;
+
+/// [`find`], but first where it was found before, while that still is
+/// conversation `id`'s.
+fn find_moved(kit: &Kit, roots: &[PathBuf], id: &str) -> Result<Option<(PathBuf, String)>> {
+    let moved = || {
+        kit.moved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let known = moved().get(id).cloned();
+    if let Some(path) = known
+        && let Some((_, cwd)) = session_metadata(kit, &path, id)
+    {
+        return Ok(Some((path, cwd)));
+    }
+    let found = find(kit, roots, id)?;
+    let mut moved = moved();
+    moved.remove(id);
+    if let Some((path, _)) = &found {
+        if moved.len() >= MOVED {
+            moved.clear();
+        }
+        moved.insert(id.to_owned(), path.clone());
+    }
+    Ok(found)
 }
 
 /// Whether nothing of conversation `id` is saved where `pid`, a live process

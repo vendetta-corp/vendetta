@@ -251,6 +251,21 @@ pub struct SendMessage {
     /// are always the agent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// The sender's own id of the message, 1 to 64 letters, digits, `-` or
+    /// `_`, the same with every try of one that was refused: the worker's log
+    /// has it once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+impl SendMessage {
+    /// Whether `request` can be a message's id.
+    pub fn is_request(request: &str) -> bool {
+        (1..=64).contains(&request.len())
+            && request
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    }
 }
 
 request!(SendMessage = "send_message" => Sent);

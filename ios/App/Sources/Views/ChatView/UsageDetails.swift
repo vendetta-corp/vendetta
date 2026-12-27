@@ -31,10 +31,13 @@ final class AgentInfoReader {
         if let reading {
             await reading.value
         } else {
-            let task = Task { await fetch(model) }
+            // Its last step, so nobody who waited for it finds it still out.
+            let task = Task {
+                await fetch(model)
+                reading = nil
+            }
             reading = task
             await task.value
-            reading = nil
         }
         guard asked else { return }
         let left = 0.4 - Date().timeIntervalSince(tapped)

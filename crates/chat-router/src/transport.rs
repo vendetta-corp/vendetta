@@ -401,6 +401,9 @@ pub struct Incoming {
     /// Text the prompt ends with, after the owner's words: the command feed's
     /// notice of what waited. Set by the app only.
     pub postscript: Option<String>,
+    /// What the worker knows its message by, the same with every try, from
+    /// its first on. The router's own.
+    pub request: Option<String>,
     /// The voice notes this input carries and replies to, once transcribed
     /// off the router thread; it then comes through again with them.
     #[cfg(feature = "testing")]
@@ -449,6 +452,7 @@ impl Incoming {
             marks: None,
             preamble: None,
             postscript: None,
+            request: None,
             heard_voice: None,
             expected_agent: None,
         }
