@@ -517,6 +517,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 .flat_map(|(arguments, _)| arguments.iter().map(String::as_str)),
         )
         .collect();
+    let has_first = args.prompt.is_some() || !images.is_empty();
+    let first = (has_first && !args.defer_prompt)
+        .then(|| control.sending_first())
+        .transpose()?;
     let destination = LaunchDestination::New {
         name: &args.project,
     };
@@ -684,10 +688,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         };
     // The caller's first message, once the agent takes input; a deferred
     // one is the caller's to deliver.
-    if !args.defer_prompt && (args.prompt.is_some() || !images.is_empty()) {
+    if let Some(first) = first {
         let prompt = args.prompt.as_deref().unwrap_or_default();
         prompted = Some(match &started {
-            Ok(key) => control.first_prompt(&receipt, key, prompt, provider, images),
+            Ok(key) => first.first_prompt(&receipt, key, prompt, provider, images),
             Err(error) => (
                 String::new(),
                 super::Handoff::NotSent(format!(
