@@ -895,6 +895,7 @@ impl Host {
                     _ => json!([]),
                 };
                 if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.fresh()) {
+                    response["keeps_ids"] = json!(snapshot.keeps_ids);
                     if let Some(dialog) = &snapshot.dialog {
                         response["dialog"] = json!(dialog);
                     }

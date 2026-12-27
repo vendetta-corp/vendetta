@@ -50,6 +50,8 @@ pub(super) struct WireSnapshot {
     pub(super) state: State,
     pub(super) can_submit: bool,
     #[serde(default)]
+    pub(super) keeps_ids: Option<Value>,
+    #[serde(default)]
     pub(super) question: Option<Value>,
     #[serde(default)]
     pub(super) question_call: Option<Value>,
@@ -292,6 +294,8 @@ pub(super) struct Snapshot {
     pub(super) cwd: String,
     pub(super) state: State,
     pub(super) can_submit: bool,
+    /// The Mod knows a message that comes again by its id.
+    pub(super) keeps_ids: bool,
     pub(super) question: Option<Question>,
     /// The key of the call that asks it.
     pub(super) question_call: Option<String>,
@@ -341,6 +345,7 @@ impl Snapshot {
             cwd: wire.cwd,
             state: wire.state,
             can_submit: wire.can_submit,
+            keeps_ids: part::<bool>(wire.keeps_ids).unwrap_or(false),
             question: part(wire.question),
             question_call: token(wire.question_call).map(|id| key_of(&id)),
             todos: part(wire.todos),

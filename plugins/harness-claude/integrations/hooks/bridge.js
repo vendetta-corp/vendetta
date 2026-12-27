@@ -1154,7 +1154,7 @@ export class NativeBridge {
     // A root question open too shows first: the helper takes an approval only as one.
     const approvals = state === 'approval' ? this.approvals() : [];
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state,
-      can_submit: this.canSubmit(), question, ...(question ? { question_call: this.asked()[0] } : {}), todos: this.tasks.snapshot(), todos_supported: true,
+      can_submit: this.canSubmit(), keeps_ids: true, question, ...(question ? { question_call: this.asked()[0] } : {}), todos: this.tasks.snapshot(), todos_supported: true,
       tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), 
       subagents: this.suspended ? [] : this.subagents(), usage: this.usage,
       ...(this.effort ? { effort: this.effort } : {}),

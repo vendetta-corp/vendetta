@@ -119,6 +119,66 @@ fn a_message_takes_its_place_when_the_agent_has_read_it() {
 }
 
 #[test]
+fn a_message_read_as_a_row_of_its_own_is_one_with_it() {
+    let (_folder, mut log) = log();
+    log.append("a", &[entry("one", Kind::Message)], None)
+        .unwrap();
+    let mut sent = message("one");
+    sent.content.at_ms += 1;
+    sent.content.data = Some("{}".into());
+    let sent = log.accept("a", &sent).unwrap();
+    // It waits; and what was read before it was sent is another.
+    assert!(
+        log.join("a", sent.key, Read::Since(sent.at_ms))
+            .unwrap()
+            .is_none()
+    );
+    log.give("a", sent.key, None).unwrap();
+    assert!(
+        log.join("a", sent.key, Read::Since(sent.at_ms))
+            .unwrap()
+            .is_none()
+    );
+    let mut read = entry("stored", Kind::Message);
+    read.content.text = "one".into();
+    read.content.at_ms = sent.at_ms + 1;
+    log.append("a", &[read.clone(), entry("answer", Kind::Reply)], None)
+        .unwrap();
+    let at = log.position().unwrap();
+    let one = log
+        .join("a", sent.key, Read::Since(sent.at_ms))
+        .unwrap()
+        .unwrap();
+    assert_eq!((one.n, one.state), (Some(2), Some(State::Read)));
+    assert_eq!((one.at_ms, one.data.as_deref()), (sent.at_ms, Some("{}")));
+    assert_eq!(log.sent("one").unwrap().unwrap().key, one.key);
+    let page = log.page("a", None, 10).unwrap();
+    assert!(page.waiting.is_empty());
+    let shown = page.rows.iter().filter(|row| !row.erased);
+    let shown: Vec<_> = shown
+        .map(|row| (row.n.unwrap(), row.text.clone()))
+        .collect();
+    assert_eq!(shown, text(&[(1, "one"), (2, "one"), (3, "answer")]));
+    // A copy hears of the emptied row first, which has the request no more.
+    let changes = log.changes(Some(&at), 9, usize::MAX).unwrap().changes;
+    let rows = changes.iter().map(|change| match change {
+        Change::Row(row) => (row.key, row.request.clone()),
+        _ => panic!("only rows changed"),
+    });
+    let rows: Vec<_> = rows.collect();
+    assert_eq!(rows, [(sent.key, None), (one.key, Some("one".into()))]);
+    // The session read again changes nothing.
+    let at = log.position().unwrap();
+    log.append("a", &[read], None).unwrap();
+    assert!(
+        log.join("a", one.key, Read::Since(one.at_ms))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(log.position().unwrap(), at);
+}
+
+#[test]
 fn sending_twice_adds_nothing() {
     let (_folder, mut log) = log();
     let first = log.accept("a", &message("one")).unwrap();
