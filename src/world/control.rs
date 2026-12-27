@@ -489,3 +489,39 @@ fn a_delete_leaves_an_agent_that_began_its_first_conversation() {
     );
     assert!(world.listed(&agent).is_some(), "stopped");
 }
+
+/// Its terminal closed: no listing has it, and its process takes a moment to exit. A delete
+/// waits for that, and refuses only one that runs on.
+#[test]
+fn a_delete_waits_for_one_that_is_exiting_unlisted() {
+    use vendetta_agents::agents::history;
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "listed");
+    wait("recorded", || {
+        world.listed(&agent);
+        !history::recorded(&agent.key()).is_empty()
+    });
+    let mut entry = history::recorded(&agent.key()).remove(0);
+    let mut worker = world.worker();
+    for (session, runs, deleted) in [("leaving", "1", true), ("staying", "600", false)] {
+        if !deleted {
+            // SAFETY: nextest runs each test in its own process.
+            unsafe { std::env::set_var("VENDETTA_TEST_DELETE_EXIT_MS", "300") };
+        }
+        let mut process = std::process::Command::new("sleep")
+            .arg(runs)
+            .spawn()
+            .unwrap();
+        entry.pid = process.id();
+        entry.process_start = vendetta_protocol_rt::process::process_start(entry.pid);
+        entry.session_id = session.into();
+        entry.session_file = String::new();
+        history::save_before_idle_stop(&entry).unwrap();
+        let key = vendetta_agents::agents::lifecycle::conversation(&entry);
+        assert_eq!(history::running(&key).len(), 1);
+        let answer = worker.stop_and_delete(&key, &[], true).unwrap();
+        assert_eq!(answer.is_ok(), deleted, "{session}: {answer:?}");
+        let _ = process.kill();
+        process.wait().unwrap();
+    }
+}
