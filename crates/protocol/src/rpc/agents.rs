@@ -488,7 +488,7 @@ pub struct Killed {
     pub reason: Option<String>,
 }
 
-/// Restart: the owner's alone. Stops the exact process and resumes its
+/// Restart. Stops the exact process and resumes its
 /// conversation in its place on the harness build a launch starts now,
 /// declared agents too; prompts its bridge still held are sent again once.
 /// Refused while a turn runs, a question or approval is open, unless `force`.

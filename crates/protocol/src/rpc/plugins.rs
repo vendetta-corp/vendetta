@@ -637,6 +637,9 @@ pub struct Prompts {
     /// asked for, while a full disk hides what its worker saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unanswered: Vec<String>,
+    /// A full disk is why.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disk_full: bool,
 }
 
 /// A prompt and what became of it.

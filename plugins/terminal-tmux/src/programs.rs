@@ -1,7 +1,7 @@
 //! OSC 7501 program status in tmux, which drops the sequence: each pane's
 //! output is piped (`pipe-pane -O`) to `vendetta-terminal-tmux tap`, which hands
-//! the pipe to this plugin over a socket and exits, so one process reads
-//! every pane. A pane already piped elsewhere is left alone; this plugin's
+//! the pipe to this plugin over a socket and exits once it is taken, so one
+//! process reads every pane. A pane already piped elsewhere is left alone; this plugin's
 //! pipes close with it. The server pipes each new pane itself, from hooks
 //! ([`HOOKS`]); panes are listed when a pipe arrives for one not listed yet or
 //! closes, when the server changes, and every [`BACKSTOP`] for what no hook saw.
@@ -35,6 +35,8 @@ const HOOKS: [&str; 3] = [
 ];
 /// How long a pipe asked for may take to arrive before it is asked again.
 const PIPE_WAIT: Duration = Duration::from_secs(10);
+/// How long a tap stays for the plugin to take its pipe.
+const TAP_WAIT: Duration = Duration::from_secs(5);
 /// The most read from a pane at once.
 const CHUNK: usize = 16 * 1024;
 
@@ -500,10 +502,21 @@ fn set_nonblocking(fd: &OwnedFd) -> Result<()> {
 }
 
 /// `vendetta-terminal-tmux tap SOCKET PANE`, tmux's pipe for a pane: hands its
-/// standard input, the pane's output, to the plugin, and ends.
+/// standard input, the pane's output, to the plugin, and ends once it is taken.
 pub fn tap(socket: &str, pane: &str) -> Result<()> {
     let stream = UnixStream::connect(socket).context("The tmux terminal is not running")?;
-    send(&stream, pane.as_bytes(), 0)
+    hand_over(&stream, pane, 0)
+}
+
+/// Sends the pane's pipe and stays until the plugin has it and hangs up, for
+/// [`TAP_WAIT`] at most: macOS ends the socketpair tmux gives a tap when the last
+/// process holding it leaves, even with the descriptor on its way.
+fn hand_over(stream: &UnixStream, pane: &str, pipe: i32) -> Result<()> {
+    // Before it is sent: macOS refuses a timeout once the other end has closed.
+    stream.set_read_timeout(Some(TAP_WAIT))?;
+    send(stream, pane.as_bytes(), pipe)?;
+    let _ = std::io::Read::read(&mut &*stream, &mut [0]);
+    Ok(())
 }
 
 fn send(stream: &UnixStream, data: &[u8], fd: i32) -> Result<()> {
@@ -592,6 +605,34 @@ mod tests {
         let mut got = [0_u8; 2];
         std::io::Read::read_exact(&mut std::fs::File::from(fd), &mut got).unwrap();
         assert_eq!(&got, b"hi");
+    }
+
+    #[test]
+    fn a_tap_stays_until_its_pipe_is_taken_and_what_the_pane_writes_then_arrives() {
+        let (tap, plugin) = UnixStream::pair().unwrap();
+        // tmux gives a tap one end of a socketpair, not a pipe.
+        let (mut pane, input) = UnixStream::pair().unwrap();
+        let (left, leaving) = std::sync::mpsc::channel();
+        let tap = std::thread::spawn(move || {
+            hand_over(&tap, "%7", input.as_raw_fd()).unwrap();
+            drop((input, tap));
+            left.send(()).unwrap();
+        });
+        leaving
+            .recv_timeout(Duration::from_millis(200))
+            .expect_err("the tap left before its pipe was taken");
+        let taps = Taps::default();
+        taps.accept(&plugin).unwrap();
+        drop(plugin);
+        leaving
+            .recv_timeout(TAP_WAIT / 2)
+            .expect("the tap stayed on after its pipe was taken");
+        tap.join().unwrap();
+        std::io::Write::write_all(&mut pane, b"hello").unwrap();
+        let taps = taps.taps.lock().unwrap();
+        let mut got = [0; 16];
+        let read = read_some(&taps["%7"].pipe, &mut got).unwrap();
+        assert_eq!(&got[..read], b"hello");
     }
 
     #[test]

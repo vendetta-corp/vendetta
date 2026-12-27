@@ -409,6 +409,7 @@ impl Control {
     /// what reads every vault needs (docs/protocol.md, "Secrets").
     pub(crate) fn terminal_owner_check(&self) -> Result<(), Refusal> {
         match &self.owner {
+            _ if self.for_agent => Err(Refusal::Elsewhere),
             Some(Owner::Always) => Ok(()),
             Some(Owner::Gate(gate)) => {
                 // Asked first: a terminal found after it is known to the check.
@@ -442,6 +443,7 @@ impl Control {
             return Ok(());
         }
         match &self.owner {
+            _ if self.for_agent => Err(Refusal::Elsewhere),
             Some(Owner::Always) => Ok(()),
             Some(Owner::Gate(gate)) => gate.not_agent(),
             None => Err(Refusal::Worker),
@@ -527,6 +529,13 @@ impl Control {
         if !crate::control::delegated::allows(name) {
             return Ok(false);
         }
+        // The worker it comes from lets its agent too, and tells its chat.
+        if self.for_agent {
+            eprintln!(
+                "Owner: an agent of another worker called {name} in the owner's place, as [owner] agents_may lets it"
+            );
+            return Ok(true);
+        }
         let CalledBy::Agent(key) = self.called_by()? else {
             return Ok(false);
         };
@@ -588,7 +597,7 @@ impl Control {
     /// The conversation of the agent calling, as the nearest agent among
     /// the caller's ancestors: the agent whose command asks.
     /// `None` only when no agent does; one not listed is refused.
-    pub(super) fn launcher(&mut self) -> Result<Option<String>> {
+    pub(crate) fn launcher(&mut self) -> Result<Option<String>> {
         match self.called_by()? {
             CalledBy::Agent(key) => Ok(Some(key)),
             CalledBy::Unlisted(why) => bail!("Vendetta does not list the agent that calls: {why}"),

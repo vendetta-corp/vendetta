@@ -446,8 +446,7 @@ impl Router {
         self.state.topics[index].pending = Some(Pending::Input {
             sequence: update.sequence,
         });
-        let own = images.is_empty() && Self::request_of(update, &current).is_some();
-        if !own {
+        if !images.is_empty() || Self::request_of(update, &current).is_none() {
             self.disown(update.sequence);
         }
         self.save()?;
@@ -486,7 +485,7 @@ impl Router {
             )
         } else {
             self.dispatch_send_message(
-                (update, own),
+                (update, saved),
                 &key,
                 &current,
                 &prompt,

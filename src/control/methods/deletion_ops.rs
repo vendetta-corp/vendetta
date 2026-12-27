@@ -241,7 +241,7 @@ impl Control {
             None if teams.is_manager(key)
                 || !teams.managers_of(key).is_empty()
                 || !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty()
-                || !history::recorded_of(&[key]).is_empty() =>
+                || history::is_recorded(key) =>
             {
                 key.to_owned()
             }

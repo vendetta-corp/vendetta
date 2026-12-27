@@ -49,7 +49,7 @@ The owner's rules: change only when asked; add new ones here.
 ### OSC 7501 under tmux
 
 - tmux drops it, so each pane with no pipe is piped (`pipe-pane -O -o`) to
-  `vendetta-terminal-tmux tap`, which hands the descriptor to the plugin and exits. New panes
+  `vendetta-terminal-tmux tap`, which hands the descriptor to the plugin and exits once it is taken. New panes
   are piped by server hooks (`[112]`, removed as it ends); panes are listed only on a pipe
   change, a new server, or every 30 s, never polled fast.
 - The tap socket ends `.taps`: a `.sock` there would be probed as a terminal.

@@ -293,21 +293,8 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
             .contains("HELPER BRIEF")
     });
 
-    // The sandbox's own agents may not stop or delete a declared one.
+    // The sandbox's own agents may not delete a declared one.
     let pid = &lead["sandbox"]["pid"];
-    let closed = shop.as_agent(
-        pid,
-        "close_agent",
-        json!({"id": inner_key(&helper["conversation_key"])}),
-    );
-    let closed = closed.unwrap();
-    assert!(
-        closed["rejected"] == true
-            && closed["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.starts_with("declared")),
-        "{closed}"
-    );
     let deleted = shop.as_agent(
         pid,
         "delete_agent",
@@ -326,8 +313,12 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
     assert_eq!(still["process_key"], helper["process_key"]);
     assert_eq!(shop.state("helper"), "running");
 
-    // An exit inside is resumed there, in the same conversation.
-    super::project_file::kill(&json!({"pid": helper["sandbox"]["pid"]}));
+    // They may stop one. Its host, which runs the file, resumes it there as after
+    // any exit, in the same conversation.
+    let key = inner_key(&helper["conversation_key"]);
+    let closed = shop.as_agent(pid, "close_agent", json!({"id": key}));
+    let closed = closed.unwrap();
+    assert_eq!(closed["terminated"], true, "{closed}");
     let mut again = Value::Null;
     wait("the helper resumed in the sandbox", || {
         again = shop.declared("helper").unwrap_or(Value::Null);

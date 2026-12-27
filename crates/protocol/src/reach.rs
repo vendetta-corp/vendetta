@@ -29,7 +29,8 @@ pub enum Reach {
     /// or a secret request, which these may ask of another's.
     Given(Asker),
     /// It runs on the worker `at` names, for the owner only (`jobs` for this
-    /// worker's agents too), else on this one.
+    /// worker's agents too, and what `[owner] agents_may` names where both
+    /// workers let agents), else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),
