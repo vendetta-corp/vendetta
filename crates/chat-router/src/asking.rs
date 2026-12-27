@@ -984,7 +984,8 @@ impl Router {
             .clone()
             .context("Unbound approval topic")?;
         self.still_open(Ask::Approval, &destination, |id| {
-            open.iter().any(|open| open.id == id)
+            // Without an id it is told of, while no card can show it.
+            open.iter().any(|open| open.id == id) || (id.is_empty() && open.is_empty())
         })?;
         if open.is_empty() && self.state.topics[index].approvals.is_empty() {
             return Ok(false);
@@ -1171,6 +1172,9 @@ impl Router {
         }
         let Some(open) = open else {
             self.young_dialogs.remove(&key);
+            if let Some(destination) = self.state.topics[index].destination.clone() {
+                self.still_open(Ask::Dialog, &destination, |_| false)?;
+            }
             return Ok(());
         };
         // One the owner answers here is its question card instead; one they
@@ -1549,6 +1553,10 @@ impl Router {
                 .question_menus
                 .push(callback.message_id.clone());
             self.save()?;
+        }
+        if update.callback.is_some() {
+            // The card pressed did arrive.
+            self.seen(Ask::Question, &update.destination, &nonce)?;
         }
         match action {
             Action::Selected(text) => self.callback_notice(update, &text),

@@ -111,6 +111,11 @@ fn open(harness: &Arc<Mutex<Harness>>, router: &mut Router, what: &str) -> &'sta
             open_approval(harness, &"a".repeat(32));
             "Approval needed"
         }
+        "approval no card shows" => {
+            harness.lock().approval_buttons = true;
+            state("approval");
+            "Agent needs approval"
+        }
         "approval text" => {
             state("approval");
             "Agent needs approval"
@@ -144,13 +149,14 @@ fn close(harness: &Arc<Mutex<Harness>>, router: &mut Router) {
     router.secrets.due = true;
 }
 
-const ALL: [&str; 7] = [
+const ALL: [&str; 8] = [
     "question",
     "question for the terminal",
     "dialog",
     "dialog card",
     "approval",
     "approval text",
+    "approval no card shows",
     "secret",
 ];
 
@@ -496,4 +502,102 @@ fn a_state_with_notices_of_before_loads() {
     assert_eq!(sent_prompts(&harness), ["next prompt"]);
     // An older version still finds the field.
     assert_eq!(on_disk(&path)["notices"], json!([]));
+}
+
+/// Reads of the secret requests in ten ticks.
+fn secret_reads(harness: &Arc<Mutex<Harness>>, router: &mut Router) -> usize {
+    let before = harness.lock().secret_reads.len();
+    for _ in 0..10 {
+        router.tick().unwrap();
+    }
+    harness.lock().secret_reads.len() - before
+}
+
+/// The computer of a lost card is away: its time to be shown passes, and the
+/// requests are not read each tick for it.
+#[test]
+fn a_lost_secret_card_of_a_silent_computer_is_not_read_for_each_tick() {
+    const WORKER: &str = "00112233aabbccdd";
+    let ((_directory, harness, mut router), text) = asks("secret", true);
+    let id = vendetta_protocol::worker_prompt(WORKER, "r-0011223344556677");
+    open_secret(&harness, &mut router, &id);
+    lose(&harness, &mut router, 1);
+    let requests = std::mem::take(&mut harness.lock().secret_requests);
+    harness.lock().secrets_unanswered = vec![WORKER.into()];
+    router.all_due_again();
+    assert_eq!(secret_reads(&harness, &mut router), 1);
+    // Back, it is shown again.
+    harness.lock().secrets_unanswered.clear();
+    harness.lock().secret_requests = requests;
+    router.secrets.due = true;
+    router.tick().unwrap();
+    assert_eq!(told(&harness, text), (1, 1));
+}
+
+/// Lost in one chat and confirmed in another, it waits in neither.
+#[test]
+fn a_secret_card_confirmed_in_another_chat_is_not_waited_for() {
+    let ((_directory, harness, mut router), _) = asks("secret", true);
+    lose(&harness, &mut router, 1);
+    router.state.unseen[0].destination = destination(None);
+    router.secrets.due = true;
+    router.tick().unwrap();
+    assert_eq!(harness.lock().tracked.len(), 1);
+    assert!(router.state.unseen.is_empty());
+    router.all_due_again();
+    assert_eq!(secret_reads(&harness, &mut router), 1);
+}
+
+/// A press proves that the card arrived: what follows it is new.
+#[test]
+fn what_follows_a_press_is_not_said_to_be_shown_again() {
+    for label in ["1", "Other / custom"] {
+        let ((_directory, harness, mut router), _) = asks("question", true);
+        {
+            let mut h = harness.lock();
+            let page = |id: &str, text: &str| {
+                json!({"id": id, "question": text,
+                    "options": [{"label": "X"}, {"label": "Y"}], "custom": true})
+            };
+            let pages = [page("one", "First page"), page("two", "Second page")];
+            let question = json!({"id": "f".repeat(32), "questions": pages});
+            h.questions.insert("live-a".into(), question);
+        }
+        router.tick().unwrap();
+        let card = (button(&harness, label), newest(&harness));
+        unconfirm_question(&mut router);
+        lose_next(&harness);
+        router.tick().unwrap();
+        assert_eq!(router.state.unseen.len(), 1);
+        press(&harness, &mut router, 1, &card.0, &card.1);
+        again(&mut router);
+        assert!(router.state.unseen.is_empty(), "{label}");
+        assert_eq!(told(&harness, "First page"), (1, 0), "{label}");
+        let turned = usize::from(label == "1");
+        assert_eq!(told(&harness, "Second page"), (turned, 0), "{label}");
+    }
+}
+
+/// An agent that ended asks nothing more, on disk either.
+#[test]
+fn what_an_ended_agent_asked_is_forgotten() {
+    for what in ["question", "dialog", "approval", "approval text"] {
+        let ((_directory, harness, mut router), _) = asks(what, true);
+        lose(&harness, &mut router, 1);
+        assert_eq!(router.state.unseen.len(), 1, "{what}");
+        harness.lock().agents.clear();
+        router.tick().unwrap();
+        assert!(router.state.topics[0].closed, "{what}");
+        assert!(router.state.unseen.is_empty(), "{what}");
+    }
+}
+
+#[test]
+fn a_dialog_gone_while_the_agent_still_waits_is_forgotten() {
+    let ((_directory, harness, mut router), text) = asks("dialog", true);
+    lose(&harness, &mut router, 1);
+    harness.lock().dialog = None;
+    again(&mut router);
+    assert!(router.state.unseen.is_empty());
+    assert_eq!(told(&harness, text), (0, 0));
 }

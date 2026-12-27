@@ -258,8 +258,11 @@ impl Router {
                 break;
             }
         }
-        // One whose card may not have arrived is shown again.
+        // One whose card may not have arrived is shown again. A time already past
+        // stands for one that could not be shown now, as while its computer is away.
+        let now = Instant::now();
         let again = self.next_again(Ask::Secret);
+        let again = again.map(|at| if at <= now { now + retry() } else { at });
         self.secrets.again_at = self.secrets.again_at.into_iter().chain(again).min();
     }
 
@@ -364,7 +367,8 @@ impl Router {
             token,
             expires_ms: request.expires_ms,
         });
-        self.seen(Ask::Secret, &destination, &request.id)?;
+        // In whichever chat an earlier card of it went.
+        self.secrets_open(|id| id != request.id);
         self.save()
     }
 

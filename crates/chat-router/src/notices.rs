@@ -263,6 +263,21 @@ impl Router {
             .retain(|one| one.ask != Ask::Secret || open(&one.id));
     }
 
+    /// A chat with no open topic asks nothing: its agent ended.
+    pub(super) fn drop_closed_asks(&mut self) -> Result<()> {
+        let before = self.state.unseen.len();
+        let topics = &self.state.topics;
+        self.state.unseen.retain(|one| {
+            let mut open = topics.iter().filter(|topic| !topic.closed);
+            one.ask == Ask::Secret
+                || open.any(|topic| topic.destination.as_ref() == Some(&one.destination))
+        });
+        if self.state.unseen.len() == before {
+            return Ok(());
+        }
+        self.save()
+    }
+
     /// When the first of what `ask`s and may not have arrived is shown again.
     pub(super) fn next_again(&self, ask: Ask) -> Option<Instant> {
         let asks = self.state.unseen.iter().filter(|one| one.ask == ask);

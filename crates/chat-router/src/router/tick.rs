@@ -75,6 +75,7 @@ impl Router {
             }
             crate::trace::phase("reconcile");
             self.sync_chats(agents);
+            self.drop_closed_asks()?;
             if let Err(error) = self.drop_deleted() {
                 blocked.push(say("chats deleted elsewhere", &error));
             }
