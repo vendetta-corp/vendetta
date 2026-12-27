@@ -358,7 +358,6 @@ no_web() {
 # Can be run again after it was cut short: nothing leaves before/ until it is in its place.
 back() {
     local file name
-    failed=""
     if [[ -d "$here/before/bin" ]]; then
         cd "$here/before"
         for file in bin/* bin/.vendetta-commit; do
@@ -391,6 +390,7 @@ back() {
         trap 'bring_up needed 9>&- || true' EXIT
         trap 'exit 143' TERM
         # Never beside a service that could still write.
+        failed=""  # until here --look says why the last try failed
         if stop_services; then repair; else failed="a service did not stop in $STOP s, so nothing was repaired"; fi
         save
         bring_up all
@@ -402,7 +402,7 @@ back() {
     else
         echo "nothing was changed here"
     fi
-    open=""
+    open="" failed=""
 }
 
 # Leaves the watch behind, apart from this shell and from what it runs.
@@ -420,6 +420,7 @@ start_watch() {
 due() { [[ "$asked" == "$commit" && -n "$open" && ("$reached" == back || "$(date +%s)" -ge "${limit:-0}") ]]; }
 # Whether going back failed TRIES times in vain. A repair that fails is tried once more: each try stops what runs.
 enough() { # TRIES
+    [[ -e "$root/state" ]] || return 0
     lock 60 || return 1
     if [[ "$1" -ge 5 && -z "$failed" ]] && due; then failed="it failed $1 times; its log: $here/back.log"; save; fi
     exec 9>&-

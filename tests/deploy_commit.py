@@ -658,9 +658,12 @@ def main() -> None:
         # The machine tries once more, says why, and it can be done again.
         os.environ |= {"VENDETTA_TEST_DEPLOY_REPAIR_MS": "1000", "VENDETTA_TEST_DEPLOY_STOP_MS": "1000"}
         for how, why in (("fails", "chats: disk full"), ("slow repair", "it did not end"), ("stays up", "a service did not stop in 1 s")):
+            # Anew: a watch of a round before may wake and finish that one's way back.
+            deploy(NEW, "--host", "lap", "--repair", str(repair))
+            chats.write_text("chats")
             (top / how).touch()
             assert why in deploy("--back", NEW, "--host", "lap", ok=False)
-            assert set(unit.name for unit in (lap / "units").iterdir()) == {NOTIFY, SCHEDULE}
+            wait(lambda: set(unit.name for unit in (lap / "units").iterdir()) == {NOTIFY, SCHEDULE})
             said = deploy("--look", "--host", "lap")
             assert "FAILED: " in said and why in said and "goes back by itself" not in said, said
             (top / how).unlink()
