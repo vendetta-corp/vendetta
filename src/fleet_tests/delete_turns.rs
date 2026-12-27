@@ -253,10 +253,10 @@ fn auto_delete_leaves_what_is_being_deleted() {
         })
     };
     let turn = all.worker.0.run(|| Deleting::now(&held)).unwrap();
-    assert_eq!(all.answering(pass).0, [other.clone()]);
+    assert_eq!(all.answering(pass).0, std::slice::from_ref(&other));
     assert!(deletions_of(&all.service, &held).is_empty());
     all.worker.0.run(|| drop(turn));
-    assert_eq!(all.answering(pass).0, [held.clone()]);
+    assert_eq!(all.answering(pass).0, std::slice::from_ref(&held));
     all.one_ready(&held);
     all.one_ready(&other);
 }
