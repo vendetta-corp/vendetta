@@ -40,7 +40,7 @@ use std::{
 };
 use transitions::{Awaiting, Kept, RUNNING_REFRESH, Transitions};
 use vendetta_agents::agents::history::{self, Activity};
-use vendetta_agents::agents::relay::Relay;
+use vendetta_agents::agents::relay::{Relay, Returned};
 use vendetta_base::worker_state::{Paths, WorkerState};
 use vendetta_plugins::Supervisor;
 pub(super) const POLL: Duration = Duration::from_secs(1);
@@ -56,6 +56,9 @@ pub(super) const SHOWN_WAIT: Duration = Duration::from_secs(12);
 pub(super) const SHOWN_POLL: Duration = Duration::from_millis(100);
 /// One alert per conversation within this window, whichever source saw it first.
 pub(super) const REPEAT: Duration = Duration::from_secs(20);
+/// How long after the worker's start what it was still to alert the owner of
+/// waits at least: one plugin may listen well before the one that pushes.
+const ALERTS_GO_OUT: Duration = Duration::from_secs(10);
 
 /// Whether `id` has the shape [`vendetta_protocol_rt::process::uuid`] gives:
 /// lowercase hex in groups of 8-4-4-4-12.
@@ -266,6 +269,8 @@ pub(crate) fn run(
     let mut transitions = Transitions::resumed(kept, chrono::Utc::now().timestamp_millis());
     let mut kept: Option<(Kept, Instant)> = None;
     let mut awaiting = Awaiting::default();
+    let started = Instant::now();
+    let alerts_go_out = vendetta_protocol::timer("ALERTS_GO_OUT", ALERTS_GO_OUT);
     let listings = control.as_ref().map(Server::watch_agents);
     // A muted member's alerts go to its manager, through the control socket.
     let relay = match &control {
@@ -524,8 +529,24 @@ pub(crate) fn run(
                 &mut awaiting,
             );
         }
-        for alert in relay.iter().flat_map(Relay::returned) {
-            router.alert_owner(alert, &mut awaiting);
+        if let Some(relay) = &relay {
+            let wanted = control.as_ref().is_some_and(Server::notifications_wanted);
+            relay.owner_hears(wanted && started.elapsed() >= alerts_go_out);
+        }
+        for returned in relay.iter().flat_map(Relay::returned) {
+            let alert = match returned {
+                Returned::Alert(alert) => Some(alert),
+                Returned::Kept(event) => router.kept_alert(&event, &transitions.listed),
+                Returned::Unread => {
+                    if let Some(tell) = &owner_alert {
+                        tell("Team updates", vendetta_agents::agents::relay::UNREAD);
+                    }
+                    None
+                }
+            };
+            if let Some(alert) = alert {
+                router.alert_owner(alert, &mut awaiting);
+            }
         }
         // Once this round's alerts went out: one told is never kept as owed.
         if transitions.states.is_some() {
