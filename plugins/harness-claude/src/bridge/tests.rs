@@ -86,6 +86,7 @@ fn host() -> Host {
         commands: None,
         deliveries: VecDeque::new(),
         rows: VecDeque::new(),
+        dialog_ends: VecDeque::new(),
         serving: Default::default(),
         shells: Vec::new(),
         policy_wait: None,

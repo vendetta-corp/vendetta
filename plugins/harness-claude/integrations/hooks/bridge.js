@@ -881,10 +881,27 @@ export class NativeBridge {
   }
   // A call that runs was allowed in the terminal: an answer from Vendetta now
   // would end it midway. True when its dialog was shown.
-  askRuns(id) {
-    const shown = this.asks.get(id)?.shown === true;
+  askRuns(api, id) {
+    const ask = this.asks.get(id);
     this.asks.delete(id);
-    return shown;
+    if (ask?.shown) void this.tellDecision(api, id, ask, true);
+    return ask?.shown === true;
+  }
+  // A subagent's call ended with its dialog open: how the owner answered, where
+  // that is known. The main loop's transcript says how its own did.
+  async askEnds(api, id, entry, result) {
+    const ask = this.asks.get(id);
+    if (!ask?.shown) return;
+    if (entry.approval) await this.tellDecision(api, id, ask, entry.approval.command.allow);
+    else if (result?.isError === true) await this.tellDecision(api, id, ask, false);
+  }
+  // For the message log: Claude's transcript has no word of a call allowed, nor
+  // of a subagent's. Never what the call was given.
+  async tellDecision(api, call, ask, allowed) {
+    const { socket, session } = this;
+    try {
+      if (socket) await this.post(api, socket, 'decision', { v: 1, session_id: session, call, tool: ask.tool, allowed, subagent: ask.agent !== null });
+    } catch { /* Said nowhere, the log has no row of it. */ }
   }
   // A subagent's call ending closes its ask; true when what is shown changed.
   callEnded(id) {

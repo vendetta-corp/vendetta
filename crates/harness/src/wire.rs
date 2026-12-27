@@ -265,6 +265,9 @@ pub enum LogSaid {
         input: serde_json::Value,
         /// The whole line of it a running turn shows, without its key.
         line: String,
+        /// What it asks the owner, in Markdown, when it asks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked: Option<String>,
     },
     /// The call named `call` ended.
     Result {
@@ -273,6 +276,9 @@ pub enum LogSaid {
         /// What was answered, when the call asked the owner.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<String>,
+        /// How its permission was decided, where the record says so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decided: Option<Decided>,
     },
     Notice {
         what: Noted,
@@ -288,6 +294,21 @@ pub enum LogSaid {
 pub enum Asks {
     Question,
     Approval,
+}
+
+/// How a call's permission was decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decided {
+    pub allowed: bool,
+    pub by: DecidedBy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecidedBy {
+    Owner,
+    /// One the owner or the harness set, with nobody asked.
+    Rule,
 }
 
 impl LogSaid {

@@ -52,6 +52,8 @@ pub(super) struct Host {
     pub(super) deliveries: VecDeque<(String, Delivery)>,
     /// The newest accepted prompts the Mod saw stored, by command id.
     pub(super) rows: VecDeque<StoredRow>,
+    /// The newest dialogs the Mod saw the owner answer.
+    pub(super) dialog_ends: VecDeque<native::DialogEnd>,
     /// Whether each background shell serves, by task id ([`Host::judge_servers`]).
     pub(super) serving: HashMap<String, vendetta_harness::serving::Judge>,
     /// The background shells running under Claude now, by task id, sorted: work
@@ -739,6 +741,33 @@ impl Host {
                 self.rows.drain(..old);
                 Ok(json!({"v":1,"ok":true}))
             }
+            "/decision" => {
+                let ended: Ended = serde_json::from_slice(bytes)?;
+                ensure!(
+                    ended.v == 1
+                        && ended.session_id == self.identity.session_id
+                        && [(&ended.call, 128), (&ended.tool, 256)]
+                            .iter()
+                            .all(|(name, most)| !name.is_empty() && name.len() <= *most),
+                    "Invalid decision"
+                );
+                if self
+                    .dialog_ends
+                    .iter()
+                    .all(|known| known.call != ended.call)
+                {
+                    self.dialog_ends.push_back(native::DialogEnd {
+                        call: ended.call,
+                        tool: ended.tool,
+                        allowed: ended.allowed,
+                        at_ms: chrono::Utc::now().timestamp_millis(),
+                        subagent: ended.subagent,
+                    });
+                }
+                let old = self.dialog_ends.len().saturating_sub(MAX_FATES);
+                self.dialog_ends.drain(..old);
+                Ok(json!({"v":1,"ok":true}))
+            }
             _ => bail!("Invalid control route"),
         }
     }
@@ -843,6 +872,7 @@ impl Host {
                         .collect::<Vec<_>>()
                 );
                 response["rows"] = json!(self.rows);
+                response["dialog_ends"] = json!(self.dialog_ends);
                 response["question"] = if self.fresh() {
                     json!(self.snapshot.as_ref().and_then(|s| s.question.as_ref()))
                 } else {
