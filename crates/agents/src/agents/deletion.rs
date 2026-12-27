@@ -4,6 +4,7 @@
 use crate::{
     agents::discovery::{Monitor, State},
     agents::history::Recorded as _,
+    agents::lifecycle::{ChatsChanged, chats_unchanged},
     agents::stopping,
     terminals::terminal::{Terminal, Terminals},
 };
@@ -434,6 +435,46 @@ pub fn carry_out(
     Ok(continues)
 }
 
+/// A chat and the process it is bound to, as an earlier try of a deletion found it.
+pub type SeenChat = (String, vendetta_protocol::TopicRef);
+
+/// Runs `delete`, which plans and carries out what nobody was shown the chats of, again while a
+/// chat was bound between the two, as one of an agent that just started is: nothing was deleted
+/// then, and the next plan has it. Each try gets the chats the one before saw, which its plan must
+/// still have ([`has_seen`]). One let go refuses: its conversation may run again.
+pub fn with_chats_of_now<T>(mut delete: impl FnMut(&[SeenChat]) -> Result<T>) -> Result<T> {
+    const TRIES: usize = 5;
+    let mut seen = Vec::new();
+    for _ in 1..TRIES {
+        let done = delete(&seen);
+        match done.as_ref().err().and_then(|error| error.downcast_ref()) {
+            Some(ChatsChanged { added: true, now }) => seen.clone_from(now),
+            _ => return done,
+        }
+    }
+    delete(&seen)
+}
+
+/// Refuses a plan made again that lacks a chat `seen` before, or has a process without one: the
+/// conversation may run in it again.
+pub fn has_seen(plan: &Deletion, seen: &[SeenChat]) -> Result<()> {
+    if seen.is_empty() {
+        return Ok(());
+    }
+    let mut left: Vec<&SeenChat> = seen.iter().collect();
+    let known = plan.entries.iter().all(|(entry, bound)| {
+        let process = crate::agents::lifecycle::process(entry);
+        left.retain(|(its, chat)| *its != process || !bound.contains(chat));
+        seen.iter().any(|(its, _)| *its == process)
+    });
+    let refused = ChatsChanged {
+        added: false,
+        now: Vec::new(),
+    };
+    anyhow::ensure!(known && left.is_empty(), refused);
+    Ok(())
+}
+
 /// [`carry_out`] of a removed sandbox's: what was said in it stays in the message log, until its
 /// owner deletes the chat.
 pub fn carry_out_removed(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> Result<()> {
@@ -489,10 +530,13 @@ pub fn carry_out_told(
     )?;
     fresh.scoped_members = vendetta_protocol_rt::deletion::scope_members(&confirmed.scopes, &panes);
     fresh.scopes = confirmed.scopes.clone();
-    anyhow::ensure!(
-        serde_json::to_value(&fresh)? == serde_json::to_value(confirmed)?,
-        "Selected panes changed; review a fresh confirmation"
-    );
+    if serde_json::to_value(&fresh)? != serde_json::to_value(confirmed)? {
+        let now: Vec<_> = (fresh.entries.iter())
+            .map(|(_, bound)| bound.clone())
+            .collect();
+        chats_unchanged(&now, &confirmed.entries)?;
+        anyhow::bail!("Selected panes changed; review a fresh confirmation");
+    }
     vendetta_protocol_rt::deletion::validate_members(&fresh, &panes)?;
     // Before anything ends: one refused leaves every agent at its work.
     fresh.validate(terminals, chooser)?;
@@ -603,6 +647,7 @@ fn forget_log(conversation: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::lifecycle;
 
     fn within(conversations: &[&str], limit: Duration) -> Result<Deleting> {
         let conversations = conversations.iter().map(|one| (*one).to_owned());
@@ -636,6 +681,78 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// What a deletion does with the chats each try finds as it plans and as it carries out, on
+    /// another worker's conversation: its processes are taken as exited here. The tries it took.
+    fn tries(found: &[[&[(&str, &str)]; 2]]) -> (Result<()>, usize) {
+        let worker = |key: &str| vendetta_protocol::worker_key(&"1".repeat(16), key).unwrap();
+        let conversation = vendetta_protocol::conversation_key("boot", "fixture", 1, "1", "a");
+        let entries = |chats: &[(&str, &str)]| -> Vec<_> {
+            let mut processes: Vec<&str> = chats.iter().map(|(process, _)| *process).collect();
+            processes.dedup();
+            (processes.into_iter())
+                .map(|start| {
+                    let process = vendetta_protocol::process_key("boot", "fixture", 1, start);
+                    let entry = lifecycle::exited_entry(&worker(&conversation), &worker(&process));
+                    let its = chats.iter().filter(|(process, _)| *process == start);
+                    let bound = its.map(|(_, thread)| vendetta_protocol::TopicRef {
+                        account: "native".into(),
+                        owner: "owner".into(),
+                        destination: vendetta_protocol::Destination {
+                            channel: "owner".into(),
+                            thread: Some((*thread).into()),
+                            group: None,
+                        },
+                        service: "app".into(),
+                    });
+                    (entry.unwrap(), bound.collect::<Vec<_>>())
+                })
+                .collect()
+        };
+        let mut tried = 0;
+        let done = with_chats_of_now(|seen| {
+            let [planned, now] = found[tried];
+            tried += 1;
+            let mut plan = vendetta_protocol_rt::deletion::new("", vec![], &[], vec![]);
+            plan.entries = entries(planned);
+            has_seen(&plan, seen)?;
+            let now: Vec<_> = (plan.entries.iter())
+                .map(|(entry, _)| {
+                    let mut its = entries(now);
+                    its.retain(|(one, _)| lifecycle::process(one) == lifecycle::process(entry));
+                    its.pop().map_or_else(Vec::new, |(_, bound)| bound)
+                })
+                .collect();
+            Ok(chats_unchanged(&now, &plan.entries)?)
+        });
+        (done, tried)
+    }
+
+    #[test]
+    fn a_deletion_planned_again_only_ever_finds_more_chats_of_the_same_processes() {
+        let (a, ab) = (&[("1", "a")][..], &[("1", "a"), ("1", "b")][..]);
+        let gone = &[("1", "b")][..];
+        let refused = |found: &[[&[(&str, &str)]; 2]], after: usize| {
+            let (done, tried) = tries(found);
+            assert!(done.unwrap_err().is::<ChatsChanged>());
+            assert_eq!(tried, after);
+        };
+        // One more is there by the next try.
+        let (done, tried) = tries(&[[a, ab], [ab, ab]]);
+        done.unwrap();
+        assert_eq!(tried, 2);
+        // Bound and let go, before the next plan or within it, though another comes for it.
+        refused(&[[a, ab], [a, a]], 2);
+        refused(&[[a, ab], [ab, a]], 2);
+        refused(&[[a, ab], [gone, gone]], 2);
+        // With another process by then, all of them or one of its own.
+        refused(&[[a, ab], [&[("2", "a"), ("2", "b")], &[]]], 2);
+        refused(&[[a, ab], [&[("1", "a"), ("1", "b"), ("2", "c")], &[]]], 2);
+        // Another each time: never deleted.
+        let all: Vec<(&str, &str)> = ["a", "b", "c", "d", "e", "f"].map(|t| ("1", t)).into();
+        let more: Vec<_> = (1..=5).map(|n| [&all[..n], &all[..=n]]).collect();
+        refused(&more, 5);
     }
 
     /// A conversation with no entry left to plan with is told all the same: the

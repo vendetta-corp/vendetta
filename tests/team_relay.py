@@ -269,9 +269,14 @@ def main():
 
             # The worker says Vendetta sent the brief and the notice, not the owner,
             # by their text's hash alone.
-            prompts = [p for p in rpc.call('prompts')['prompts'] if p['conversation_key'] == key['manager']]
-            sent = {p['origin'].get('name') for p in prompts if p['origin']['kind'] == 'worker'}
-            assert {'Manager brief', 'Team update'} <= sent, prompts
+            # It lists a prompt once it is submitted, a moment after its text shows.
+            def to_manager():
+                return [p for p in rpc.call('prompts')['prompts'] if p['conversation_key'] == key['manager']]
+
+            wait_for(lambda: {'Manager brief', 'Team update'} <=
+                     {p['origin'].get('name') for p in to_manager() if p['origin']['kind'] == 'worker'},
+                     'The brief and the team update are not both listed as the worker\'s')
+            prompts = to_manager()
             assert all(len(p['text_hash']) == 64 and 'origin' in p for p in prompts), prompts
             assert 'RELAY_REPLY_ONE' not in json.dumps(prompts), prompts
             print('PASS the brief and the team update are listed as sent by Vendetta, not the owner')
