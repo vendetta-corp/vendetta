@@ -189,21 +189,15 @@ fn a_chat_that_names_no_worker_waits_until_every_worker_answered() {
     router.tick().unwrap();
     assert_eq!(times(&harness, missing), said + 4);
     harness.lock().wants_history = false;
-    // Back, B has it: still not over, though which worker it is stays open.
+    // Back, B has none of it either.
     harness.lock().workers =
         Some(json!({"workers": [{"id": B, "name": "beta", "state": "linked"}]}));
-    harness.lock().history = vec![json!({"id": "archive-b", "provider": "omp",
-        "conversation_key": on_b(), "process_key": on(B, &process()),
-        "session_id": "session-a", "cwd": "/owned", "exited": true, "resumed": false})];
     let due = |router: &mut Router| {
         for (_, again) in router.chats.ended.values_mut() {
             *again = Instant::now();
         }
         router.tick().unwrap();
     };
-    due(&mut router);
-    assert_eq!(told_ended(&harness), None);
-    harness.lock().history.clear();
     due(&mut router);
     assert!(told_ended(&harness).is_some());
     update(&mut router, &harness, 7, "again", false);
@@ -219,6 +213,205 @@ fn a_chat_that_names_no_worker_waits_until_every_worker_answered() {
     router.tick().unwrap();
     router.handle(&delete_click(&router, true)).unwrap();
     assert!(router.state.topics[0].deleted);
+}
+
+/// Opened once it is over, such a chat says only that: its computer is not looked for.
+#[test]
+fn an_opened_chat_that_is_over_does_not_say_its_computer_is_looked_for() {
+    let (_directory, harness, mut router) = held_chat(&[("beta", B, "linked")]);
+    {
+        let mut h = harness.lock();
+        h.wants_history = true;
+        h.opened_histories = vec![router.state.topics[0].destination.clone().unwrap()];
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert!(told_ended(&harness).is_some());
+    assert_eq!(times(&harness, "isn't known"), 0);
+    // One not looked at yet says nothing till it is, and then what is so.
+    let key = router.state.topics[0].conversation_key.clone();
+    router.chats.ended.clear();
+    router.chats.unread.insert(key.clone());
+    router.tell_unnamed(key.clone());
+    assert_eq!(times(&harness, "isn't known"), 0);
+    router.chats.unread.clear();
+    router.tell_unnamed(key);
+    assert_eq!(times(&harness, "isn't known"), 1);
+}
+
+/// The app's Delete of such a chat: taken once it is over, never before.
+#[test]
+fn the_delete_button_takes_a_chat_that_names_no_worker_once_it_is_over() {
+    let (_directory, harness, mut router) = held_chat(&[("beta", B, "unreachable")]);
+    router.tick().unwrap();
+    let chat = router.state.topics[0].destination.clone().unwrap();
+    let press = |sequence| {
+        let mut update = rich_update(sequence, chat.clone());
+        update.callback = Some(crate::Callback {
+            id: format!("press-{sequence}"),
+            data: crate::DELETE_OVER.into(),
+            message_id: String::new(),
+        });
+        harness.lock().rich_updates.push(update);
+    };
+    press(1);
+    router.tick().unwrap();
+    assert!(!router.state.topics[0].deleted);
+    harness.lock().workers = fleet(&[("beta", B, "linked")]);
+    for (_, again) in router.chats.ended.values_mut() {
+        *again = Instant::now();
+    }
+    router.tick().unwrap();
+    press(2);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().deleted_topics, std::slice::from_ref(&chat));
+    assert!(router.state.topics[0].deleted);
+}
+
+fn fleet(workers: &[(&str, &str, &str)]) -> Option<Value> {
+    let listed =
+        |(name, id, state): &(&str, &str, &str)| json!({"id": id, "name": name, "state": state});
+    Some(json!({"workers": workers.iter().map(listed).collect::<Vec<_>>()}))
+}
+
+/// The coordinator's app with a chat saved without a computer, and no agent.
+fn held_chat(workers: &[(&str, &str, &str)]) -> (tempfile::TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = chat_of_b("idle");
+    router.state.topics[0].conversation_key = inner();
+    router.state.topics[0].process_key = process();
+    let mut h = harness.lock();
+    h.agents.clear();
+    h.gone.0 = true;
+    h.workers = fleet(workers);
+    drop(h);
+    (directory, harness, router)
+}
+
+fn entry_on(worker: &str) -> Value {
+    json!({"id": format!("archive-{worker}"), "provider": "omp",
+        "conversation_key": on(worker, &inner()), "process_key": on(worker, &process()),
+        "session_id": "session-a", "cwd": "/owned", "exited": true, "resumed": false})
+}
+
+/// The fleet is looked at again at the next tick.
+fn look(router: &mut Router) {
+    router.unnamed.looked = None;
+    router.tick().unwrap();
+}
+
+/// Without a restart: as the computer that was off links, all are asked, and the one that has
+/// the conversation has the chat, before its agent would get a second one.
+#[test]
+fn a_chat_gets_its_computer_as_that_links() {
+    let (_directory, harness, mut router) =
+        held_chat(&[("alpha", A, "linked"), ("beta", B, "unreachable")]);
+    // A copy elsewhere is no proof while B is off.
+    harness.lock().history = vec![entry_on(A)];
+    look(&mut router);
+    assert_eq!(router.state.topics[0].conversation_key, inner());
+    let chat = router.state.topics[0].destination.clone();
+    {
+        let mut h = harness.lock();
+        h.workers = fleet(&[("alpha", A, "linked"), ("beta", B, "linked")]);
+        h.history = vec![entry_on(A), entry_on(B)];
+    }
+    // Two have it: it stays open which is meant.
+    look(&mut router);
+    assert_eq!(router.state.topics[0].conversation_key, inner());
+    harness.lock().workers = fleet(&[("alpha", A, "unreachable"), ("beta", B, "linked")]);
+    look(&mut router);
+    {
+        let mut h = harness.lock();
+        h.workers = fleet(&[("alpha", A, "linked"), ("beta", B, "linked")]);
+        h.history = vec![entry_on(B)];
+        h.agents = vec![agent("idle")];
+        h.agents[0]["conversation_key"] = json!(on_b());
+        h.agents[0]["process_key"] = json!(on(B, &process()));
+        h.gone.0 = false;
+    }
+    look(&mut router);
+    assert_eq!(router.state.topics.len(), 1);
+    assert_eq!(router.state.topics[0].conversation_key, on_b());
+    assert_eq!(router.state.topics[0].process_key, on(B, &process()));
+    assert_eq!(router.state.topics[0].destination, chat);
+    update(&mut router, &harness, 1, "hello", false);
+    router.tick().unwrap();
+    assert_eq!(sent_prompts(&harness).len(), 1);
+}
+
+/// Its agent got a second chat meanwhile: the two become that one, once nothing of the first
+/// is under way.
+#[test]
+fn a_chat_joins_its_conversations_other_chat_once_nothing_of_it_is_under_way() {
+    let (_directory, harness, mut router) = chat_of_b("idle");
+    let second = router.state.topics[0].destination.clone();
+    let mut held: Topic =
+        serde_json::from_value(serde_json::to_value(&router.state.topics[0]).unwrap()).unwrap();
+    held.conversation_key = inner();
+    held.process_key = process();
+    held.destination.as_mut().unwrap().thread = Some("held".into());
+    held.pending = Some(Pending::DeleteTopic { sequence: 1 });
+    router.state.topics.insert(0, held);
+    harness.lock().history = vec![entry_on(B)];
+    look(&mut router);
+    assert_eq!(router.state.topics.len(), 2);
+    router.state.topics[0].pending = None;
+    router.tick().unwrap();
+    assert_eq!(router.state.topics.len(), 1);
+    assert_eq!(router.state.topics[0].destination, second);
+    assert_eq!(router.state.topics[0].conversation_key, on_b());
+}
+
+/// As they join, what the agent still asks is asked in the chat that stays.
+#[test]
+fn an_open_approval_is_kept_as_two_chats_join() {
+    let (_directory, harness, mut router, second) =
+        asks_from_b(|harness| super::question_menus::open_approval(harness, &"a".repeat(32)));
+    assert_eq!(router.state.topics[0].approvals.len(), 1);
+    let mut held: Topic =
+        serde_json::from_value(serde_json::to_value(&router.state.topics[0]).unwrap()).unwrap();
+    held.conversation_key = inner();
+    held.process_key = process();
+    held.destination.as_mut().unwrap().thread = Some("held".into());
+    // Only the chat that goes shows it.
+    router.state.topics[0].approvals.clear();
+    router.state.topics.insert(0, held);
+    harness.lock().history = vec![entry_on(B)];
+    look(&mut router);
+    router.tick().unwrap();
+    assert_eq!(router.state.topics.len(), 1);
+    assert_eq!(router.state.topics[0].destination, Some(second));
+    assert_eq!(router.state.topics[0].approvals.len(), 1);
+}
+
+/// While the router runs, only a chat without a computer gets one: a removed computer's keeps
+/// its name, though another has a copy, and takes no live agent's chat.
+#[test]
+fn a_named_chat_keeps_its_computer_while_the_router_runs() {
+    let (_directory, harness, mut router) = chat_of_b("idle");
+    let copy = |router: &Router, thread: &str| -> Topic {
+        let mut topic: Topic =
+            serde_json::from_value(serde_json::to_value(&router.state.topics[0]).unwrap()).unwrap();
+        topic.destination.as_mut().unwrap().thread = Some(thread.into());
+        topic
+    };
+    let mut removed = copy(&router, "removed");
+    removed.conversation_key = on(A, &inner());
+    removed.process_key = on(A, &process());
+    let mut held = copy(&router, "held");
+    held.conversation_key = inner();
+    held.process_key = process();
+    router.state.topics.push(removed);
+    router.state.topics.push(held);
+    {
+        let mut h = harness.lock();
+        h.workers = fleet(&[("beta", B, "linked")]);
+        h.history = vec![entry_on(B)];
+    }
+    look(&mut router);
+    let keys = router.state.topics.iter();
+    let keys: Vec<&str> = keys.map(|topic| topic.conversation_key.as_str()).collect();
+    assert_eq!(keys, [on_b(), on(A, &inner())]);
 }
 
 /// B's agent with what it asks shown; and its card's chat.

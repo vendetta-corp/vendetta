@@ -1,5 +1,6 @@
 //! The admin's Claude login as Claude keeps it: the access token and its
-//! expiry from the credentials file, re-read when the file changes, and
+//! expiry from the credentials file, re-read when the file changes, or on a Mac
+//! from the login keychain, where Claude signed in at the desktop keeps it, and
 //! refreshed only by the admin's own Claude (one minimal `claude -p`
 //! request, [`REFRESH_ARGS`]), never here. The token stays in this process's memory; nothing here logs it.
 
@@ -40,7 +41,47 @@ pub const REFRESH_ARGS: [&str; 10] = [
     "1",
 ];
 
+/// An idle login that serves only as a reserve ([`Login::keep_ready`]) is
+/// renewed this near its expiry: later than one in use, so a coordinator on
+/// the same login has renewed it first.
+const RESERVE_WINDOW_MS: u64 = 2 * 60 * 1000;
+/// A reserve that cannot be renewed is tried again after [`RETRY`], twice as
+/// long after each failure, and no longer than this many doublings: an hour.
+const RESERVE_DOUBLED: u32 = 6;
+/// The keychain is read this often: nothing tells that it changed.
+const KEYCHAIN_AGAIN: Duration = Duration::from_secs(60);
+/// The item Claude keeps its login in on a Mac.
+const KEYCHAIN_ITEM: &str = "Claude Code-credentials";
+
 pub use vendetta_socket_proxy::now_ms;
+
+/// The macOS login keychain, read through the tool Claude itself uses, which
+/// alone reads the item without a dialog.
+pub struct Keychain {
+    /// `/usr/bin/security`.
+    pub security: PathBuf,
+    /// Locked, reading would put up its unlock dialog.
+    pub locked: fn() -> Option<bool>,
+}
+
+impl Keychain {
+    /// This Mac's; none elsewhere.
+    pub fn here() -> Option<Self> {
+        #[cfg(target_os = "macos")]
+        return Some(Self {
+            security: "/usr/bin/security".into(),
+            locked: vendetta_protocol_rt::keychain::locked,
+        });
+        #[cfg(not(target_os = "macos"))]
+        None
+    }
+
+    fn read(&self) -> Option<Token> {
+        let mut command = Command::new(&self.security);
+        command.args(["find-generic-password", "-s", KEYCHAIN_ITEM, "-w"]);
+        crate::agy::login::read_secret(&mut command).and_then(|bytes| parse(&bytes))
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Token {
@@ -78,7 +119,21 @@ impl Refresh {
 #[derive(Default)]
 struct Read {
     key: Option<(u64, i64, i64, u64)>,
-    token: Option<Token>,
+    file: Option<Token>,
+    /// When the keychain was last read, and what it held.
+    keychain_at: Option<Instant>,
+    keychain: Option<Token>,
+}
+
+impl Read {
+    /// The login as Claude keeps it: of two, the one that lasts longer.
+    fn token(&self) -> Option<Token> {
+        [&self.file, &self.keychain]
+            .into_iter()
+            .flatten()
+            .max_by_key(|token| token.expires_ms.unwrap_or(u64::MAX))
+            .cloned()
+    }
 }
 
 #[derive(Default)]
@@ -89,6 +144,8 @@ struct State {
     /// When a refresh last ran, and for which expiry: one per expiry each
     /// [`RETRY`], so a run that left the token as it was runs again.
     tried: Option<(Option<u64>, Instant)>,
+    /// Refreshes that failed since one succeeded.
+    failed: u32,
 }
 
 /// The login under a synced `claude` credential (#39; docs/coordinator.md,
@@ -106,6 +163,7 @@ pub enum Synced {
 
 pub struct Login {
     path: PathBuf,
+    keychain: Option<Keychain>,
     synced: Mutex<Synced>,
     /// The refresh whose token was pushed last, by when it ended.
     pushed_for: Mutex<Option<u64>>,
@@ -156,6 +214,7 @@ impl Login {
             .map(Path::to_path_buf);
         Self {
             path,
+            keychain: None,
             synced: Mutex::new(Synced::Off),
             pushed_for: Mutex::new(None),
             claude,
@@ -164,6 +223,12 @@ impl Login {
             done: Condvar::new(),
             retry: RETRY,
         }
+    }
+
+    /// This login, read from `keychain` too.
+    pub fn with_keychain(mut self, keychain: Option<Keychain>) -> Self {
+        self.keychain = keychain;
+        self
     }
 
     /// The token, re-read when the file changed since the last read; a
@@ -175,11 +240,11 @@ impl Login {
         self.file_token()
     }
 
-    /// What Claude's own credentials file holds here, synced or not.
+    /// What Claude itself keeps here, synced or not.
     pub fn file_token(&self) -> Option<Token> {
         let mut state = self.state.lock().unwrap();
-        Self::reread(&self.path, &mut state.read);
-        state.read.token.clone()
+        self.reread(&mut state.read, false);
+        state.read.token()
     }
 
     /// What the worker said of a synced `claude` credential.
@@ -212,20 +277,33 @@ impl Login {
             return None;
         }
         *pushed = Some(ended);
-        state.read.token.clone()
+        state.read.token()
     }
 
-    fn reread(path: &Path, read: &mut Read) {
-        let key = std::fs::metadata(path)
+    /// Reads the login again where it may have changed; `now`, the keychain
+    /// too, however lately it was read.
+    fn reread(&self, read: &mut Read, now: bool) {
+        let key = std::fs::metadata(&self.path)
             .ok()
             .map(|meta| (meta.ino(), meta.mtime(), meta.mtime_nsec(), meta.size()));
-        if key.is_some() && key == read.key {
-            return;
+        if key.is_none() || key != read.key {
+            read.key = key;
+            read.file = key
+                .and_then(|_| std::fs::read(&self.path).ok())
+                .and_then(|bytes| parse(&bytes));
         }
-        read.key = key;
-        read.token = key
-            .and_then(|_| std::fs::read(path).ok())
-            .and_then(|bytes| parse(&bytes));
+        if let Some(keychain) = &self.keychain
+            && (now
+                || read
+                    .keychain_at
+                    .is_none_or(|at| at.elapsed() >= KEYCHAIN_AGAIN))
+        {
+            read.keychain_at = Some(Instant::now());
+            // Locked, what it last held stands.
+            if (keychain.locked)() == Some(false) {
+                read.keychain = keychain.read();
+            }
+        }
     }
 
     pub fn status(&self) -> (Option<Token>, Option<Refresh>, Option<u64>) {
@@ -264,8 +342,8 @@ impl Login {
             }
             state = self.done.wait_timeout(state, left).unwrap().0;
         }
-        Self::reread(&self.path, &mut state.read);
-        let token = state.read.token.clone()?;
+        self.reread(&mut state.read, false);
+        let token = state.read.token()?;
         let expired = token.expires_ms.is_some_and(|expires| expires <= now_ms());
         (!expired).then_some(token)
     }
@@ -286,18 +364,41 @@ impl Login {
         }
     }
 
+    /// The periodic check of a login nothing uses, kept valid as a reserve:
+    /// renewed as it expires, and ever more rarely while that fails, as on a
+    /// computer offline or signed out.
+    pub fn keep_ready(self: &Arc<Self>) {
+        let due = self.current().is_some_and(|token| {
+            token
+                .expires_ms
+                .is_some_and(|expires| expires <= now_ms() + RESERVE_WINDOW_MS)
+        });
+        let waits = {
+            let state = self.state.lock().unwrap();
+            let wait = self.retry * 2u32.pow(state.failed.min(RESERVE_DOUBLED));
+            state.failed > 0 && state.tried.is_some_and(|(_, at)| at.elapsed() < wait)
+        };
+        if due && !waits {
+            self.start_refresh();
+        }
+    }
+
     /// Runs the admin's Claude ([`REFRESH_ARGS`]) once for the current expiry, on
     /// its own thread. A second call for the same expiry does nothing.
     pub fn start_refresh(self: &Arc<Self>) {
         if matches!(self.synced(), Synced::Follower(_)) {
             return;
         }
+        // Locked, Claude would bring up the keychain's unlock dialog.
+        if (self.keychain.as_ref()).is_some_and(|keychain| (keychain.locked)() != Some(false)) {
+            return;
+        }
         let claude = self.claude.clone();
         let config_dir = self.config_dir.clone();
         {
             let mut state = self.state.lock().unwrap();
-            Self::reread(&self.path, &mut state.read);
-            let Some(token) = state.read.token.clone() else {
+            self.reread(&mut state.read, false);
+            let Some(token) = state.read.token() else {
                 return;
             };
             let tried = state.tried.is_some_and(|(expiry, at)| {
@@ -315,15 +416,16 @@ impl Login {
             .spawn(move || {
                 let ok = run_refresh(&claude, config_dir.as_deref());
                 let mut state = login.state.lock().unwrap();
-                Self::reread(&login.path, &mut state.read);
+                login.reread(&mut state.read, true);
                 let fresh = state
                     .read
-                    .token
-                    .as_ref()
-                    .is_some_and(|token| !Self::due(token, now_ms()));
+                    .token()
+                    .is_some_and(|token| !Self::due(&token, now_ms()));
                 state.refresh = Some(if ok && fresh {
+                    state.failed = 0;
                     Refresh::Ok
                 } else {
+                    state.failed = state.failed.saturating_add(1);
                     eprintln!(
                         "vendetta-claude-proxy: Claude's refresh {}; the login stays due, tried again in {} s",
                         if ok { "left the token as it was" } else { "failed" },
@@ -549,6 +651,94 @@ mod tests {
         }
         assert!(first.elapsed() >= login.retry, "tried again too soon");
         assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 2);
+    }
+
+    #[test]
+    fn an_idle_reserve_is_renewed_as_it_expires_and_ever_more_rarely_while_that_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        // Due for a request, yet not for a reserve.
+        write(&path, "old", now_ms() + 4 * 60_000);
+        let count = directory.path().join("count");
+        let claude = stand_in(
+            directory.path(),
+            &format!("echo x >> '{}'; exit 1", count.display()),
+        );
+        let runs = || std::fs::read_to_string(&count).map_or(0, |text| text.lines().count());
+        let mut login = Login::new(path.clone(), claude, None);
+        login.retry = Duration::from_millis(200);
+        let login = Arc::new(login);
+        login.keep_ready();
+        assert_eq!((login.status().1, runs()), (None, 0));
+
+        write(&path, "old", now_ms().saturating_sub(1000));
+        let mut at = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while at.len() < 3 {
+            assert!(Instant::now() < deadline, "tried {} times", at.len());
+            login.keep_ready();
+            if runs() > at.len() && login.status().1 == Some(Refresh::Failed) {
+                // When it began: how long one takes varies.
+                at.push(login.state.lock().unwrap().tried.unwrap().1);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(at[1] - at[0] >= login.retry, "tried again too soon");
+        assert!(at[2] - at[1] >= login.retry * 3, "it does not wait longer");
+    }
+
+    #[test]
+    fn a_login_in_the_keychain_serves_and_the_one_that_lasts_longer_wins() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        // As Claude leaves the file on a Mac: other logins, none of its own.
+        std::fs::write(&path, r#"{"mcpOAuth":{}}"#).unwrap();
+        let item = directory.path().join("item");
+        write(&item, "keychain", now_ms() + 3_600_000);
+        let security = directory.path().join("security");
+        std::fs::write(
+            &security,
+            format!(
+                "#!/bin/sh\n[ \"$*\" = 'find-generic-password -s {KEYCHAIN_ITEM} -w' ] || exit 44\ncat '{}'\n",
+                item.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&security, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let login = |locked| {
+            Login::new(path.clone(), "/bin/false".into(), None).with_keychain(Some(Keychain {
+                security: security.clone(),
+                locked,
+            }))
+        };
+        assert!(
+            login(|| Some(true)).current().is_none(),
+            "read while locked"
+        );
+        let login = login(|| Some(false));
+        assert_eq!(login.current().unwrap().access, "keychain");
+        write(&path, "file", now_ms() + 7_200_000);
+        assert_eq!(login.current().unwrap().access, "file");
+    }
+
+    #[test]
+    fn behind_a_locked_keychain_claude_is_not_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        write(&path, "file", now_ms() + 1_000);
+        for (locked, runs) in [(true, false), (false, true)] {
+            let login = Login::new(path.clone(), "/bin/false".into(), None);
+            let login = Arc::new(login.with_keychain(Some(Keychain {
+                security: "/bin/false".into(),
+                locked: if locked {
+                    || Some(true)
+                } else {
+                    || Some(false)
+                },
+            })));
+            login.keep_ready();
+            assert_eq!(login.status().1.is_some(), runs, "locked: {locked}");
+        }
     }
 
     #[test]

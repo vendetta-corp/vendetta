@@ -11,6 +11,8 @@ pub mod dirs;
 pub mod idle;
 mod kept;
 mod kept_log;
+#[cfg(target_os = "macos")]
+pub mod keychain;
 mod lasting;
 mod open_files;
 pub mod page_state;

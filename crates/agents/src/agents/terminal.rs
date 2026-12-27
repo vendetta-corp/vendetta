@@ -103,6 +103,7 @@ pub fn launch(
     let logins = &taken.logins;
     let mut environment = crate::agents::above::above().launch_environment(provider, logins);
     environment.extend(crate::agents::logins::pick_marker(&taken));
+    environment.extend(crate::agents::session_profiles::chat_marker());
     let mut command = crate::agents::launch::launch_command(&environment, &[]);
     policy.append_command(&mut command, &program, marker.as_deref());
     command.extend(own.iter().map(String::as_str));

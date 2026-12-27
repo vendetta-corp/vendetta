@@ -13,40 +13,112 @@ use vendetta_protocol::rpc::conversation::{
 
 /// `send_message`: from the owner (their terminal, the app, Telegram,
 /// Discord), a read-only panel holding a Mod-bridged agent's terminal is
-/// closed with Esc and the message sent then, its receipt naming the panel.
+/// closed with Esc and the message sent then, its receipt naming the panel;
+/// and to an agent stopped with Escape there, it is entered at its prompt,
+/// which only the owner's input goes on from.
 pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let mut typing_lock = None;
-    let sent = send_once(control, name, arguments.clone(), &mut typing_lock)?;
-    let held = sent["reason"] == serde_json::json!(InputBlockReason::TerminalPrompt);
-    if !held || !control.is_owner()? || control.require_owner_decision(name).is_err() {
-        return Ok(sent);
+    let mut sent = send_once(control, name, arguments.clone(), &mut typing_lock)?;
+    let refused =
+        |sent: &Value, reason: InputBlockReason| sent["reason"] == serde_json::json!(reason);
+    if refused(&sent, InputBlockReason::TerminalPrompt)
+        && control.is_owner()?
+        && control.require_owner_decision(name).is_ok()
+        && let Some((pane, agent, start)) = typed_target(control, &arguments)
+        && let Some(panel) = vendetta_agents::agents::dialogs::close_panel(
+            &agent,
+            &start,
+            pane.as_ref(),
+            &*control.terminals,
+            Some(&mut typing_lock),
+        )?
+    {
+        sent = send_once(control, name, arguments.clone(), &mut typing_lock)?;
+        sent["closed_panel"] = serde_json::json!(panel);
     }
-    let Some(id) = arguments["id"].as_str() else {
-        return Ok(sent);
-    };
-    let Ok((pane, agent)) = control.controllable(id) else {
-        return Ok(sent);
-    };
-    let Some(start) = control
-        .agents
-        .get(id)
-        .map(|identity| identity.start.clone())
+    if refused(&sent, InputBlockReason::Stopped) {
+        let args = serde_json::from_value(arguments)?;
+        if let Some(entered) = enter_stopped(control, name, args, &mut typing_lock)? {
+            return Ok(entered);
+        }
+    }
+    Ok(sent)
+}
+
+/// The agent a call names, its pane and process start, when it can be typed to.
+fn typed_target(control: &mut Control, arguments: &Value) -> Option<(Option<Pane>, Agent, String)> {
+    let id = arguments["id"].as_str()?;
+    let (pane, agent) = control.controllable(id).ok()?;
+    let start = control.agents.get(id)?.start.clone();
+    Some((pane, agent, start))
+}
+
+/// Whether the owner wrote this message themselves: never an agent, a
+/// schedule, a person a chat is shared with, a plugin or this worker. One
+/// another worker or a sandbox's host relays says whose it is.
+pub(in crate::control::methods) fn owners_own(
+    control: &mut Control,
+    name: &str,
+    claimed: Option<&vendetta_agents::agents::prompts::Origin>,
+) -> Result<bool> {
+    Ok(!control.worker_caller()
+        && (claimed.is_some() || !control.relays_decided_origins())
+        && (!control.is_coordinator_link() || control.is_linked_owner())
+        && control.is_owner()?
+        && control.require_owner_decision(name).is_ok()
+        && control.prompt_origin(claimed.cloned())?.kind
+            == vendetta_agents::agents::prompts::OriginKind::Owner)
+}
+
+/// The owner's message to an agent stopped with Escape, entered at its prompt
+/// in the terminal; `None` for anyone else's, or when it could not be typed.
+fn enter_stopped(
+    control: &mut Control,
+    name: &str,
+    mut args: SendMessage,
+    typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
+) -> Result<Option<Value>> {
+    use vendetta_agents::agents::prompts::{Delivery, Watch};
+    if !owners_own(control, name, args.origin.as_ref())? {
+        return Ok(None);
+    }
+    let origin = control.prompt_origin(args.origin.clone())?;
+    if !control.already_written() {
+        args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
+    }
+    let Some((pane, agent, start)) = typed_target(control, &serde_json::json!({"id": args.id}))
     else {
-        return Ok(sent);
+        return Ok(None);
     };
-    let Some(panel) = vendetta_agents::agents::dialogs::close_panel(
+    let entered = vendetta_agents::agents::after_escape::enter(
         &agent,
         &start,
         pane.as_ref(),
         &*control.terminals,
-        Some(&mut typing_lock),
-    )?
-    else {
-        return Ok(sent);
+        typing_lock,
+        &args.text,
+    );
+    let (command, delivery) = match entered {
+        Ok(entered) => entered,
+        // Another types there now: the message waits as for any other.
+        Err(InputBlockReason::Busy) => {
+            return Ok(Some(serde_json::to_value(Sent {
+                reason: Some(SendRefusal::Blocked(InputBlockReason::Busy)),
+                ..Sent::refused(&args.id)
+            })?));
+        }
+        Err(_) => return Ok(None),
     };
-    let mut sent = send_once(control, name, arguments, &mut typing_lock)?;
-    sent["closed_panel"] = serde_json::json!(panel);
-    Ok(sent)
+    control.prompted(&args.id, None);
+    let mut receipt = Sent::submitted(&args.id);
+    if !args.text.trim_start().starts_with('/') || delivery == Delivery::Waiting {
+        let tracked = control
+            .prompt_target(&args.id)
+            .map(|target| (target, origin));
+        let watch = Some(Watch::Bridge { command });
+        control.track_prompt(&mut receipt, tracked, &args.text, delivery, watch);
+    }
+    Ok(Some(serde_json::to_value(receipt)?))
 }
 
 fn send_once(

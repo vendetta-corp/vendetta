@@ -232,6 +232,17 @@ READS = 'for-each-ref'
 CALLS = ['"method":']
 
 
+def a_started_sandbox_can_be_entered(world):
+    """The runtime's start answers once a command can run inside, as every check here relies on."""
+    demo = Project(world, 'entered', host=None)
+    demo.add()
+    for _ in range(5):
+        for call in ('stop', 'start'):
+            answer = world.boxes.call(call, {'name': demo.container})
+            assert 'ok' in answer, answer
+        demo.inside('test -L ~/.gitconfig')
+
+
 def start_keeps_the_clone(world):
     """A start whose look at the clone the runtime cannot run makes no new clone over it."""
     demo = Project(world, 'startkeeps')
@@ -621,7 +632,8 @@ def other_repositories_count_as_the_clone_does(world):
         demo.assert_gone()
 
 
-CHECKS = [start_keeps_the_clone, a_cut_clone_is_finished, a_failed_create_leaves_no_container,
+CHECKS = [a_started_sandbox_can_be_entered, start_keeps_the_clone, a_cut_clone_is_finished,
+          a_failed_create_leaves_no_container,
           recreate_has_the_image_first, a_failed_recreate_is_finished, a_create_with_no_answer_is_not_called_gone,
           a_full_disk_keeps_the_container, unread_is_not_none, a_purge_takes_only_what_is_elsewhere,
           a_clean_one_is_purged_whatever_its_stop_says, work_done_until_it_stops_is_kept,

@@ -310,6 +310,7 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
             if !owner {
                 schedules.retain(|record| !record.schedule.master);
             }
+            schedules.iter_mut().for_each(name_conversation);
             serde_json::to_value(ScheduleList { schedules })?
         }
         "scheduler_status" => {
@@ -319,6 +320,8 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
                     .schedules
                     .retain(|record| !record.record.schedule.master);
             }
+            let listed = status.schedules.iter_mut();
+            listed.for_each(|listed| name_conversation(&mut listed.record));
             serde_json::to_value(status)?
         }
         "schedule_history" => {
@@ -347,4 +350,17 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
             value,
         )?)?,
     })
+}
+
+/// A schedule another worker fires has its conversation there: the key it is listed by says so,
+/// as that worker's agents' do.
+fn name_conversation(record: &mut vendetta_scheduler::Record) {
+    let me = vendetta_base::enrollment::enrolled_id();
+    if let (Some(conversation), Some(target)) = (&mut record.conversation, &record.target)
+        && me.is_some_and(|me| me != target.worker)
+        && let Some(key) =
+            vendetta_protocol::worker_key(&target.worker, &conversation.conversation_key)
+    {
+        conversation.conversation_key = key;
+    }
 }
