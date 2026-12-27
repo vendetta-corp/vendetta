@@ -1,6 +1,6 @@
 # Agents and launches
 
-Rules for discovering, launching, and controlling agents (`agents`, `src/control/methods*`, `integrations/`), auto-delete, project files (`projects`), schedules (`crates/scheduler`, `crates/projects/src/scheduling*`), and webhooks. Also: `teams.md` (teams, mutes, relay), `usage-limits.md`, `deletion.md`, `restart.md`, `placement.md`, `chats.md` (Chats, the Master), `projects.md`.
+Discovering, launching, and controlling agents (`agents`, `src/control/methods*`, `integrations/`), auto-delete, project files (`projects`), schedules (`crates/scheduler`, `crates/projects/src/scheduling*`), and webhooks. Also: `teams.md` (teams, mutes, relay), `usage-limits.md`, `deletion.md`, `restart.md`, `placement.md`, `chats.md` (Chats, the Master), `projects.md`.
 
 ## Where things live
 
@@ -14,7 +14,7 @@ Rules for discovering, launching, and controlling agents (`agents`, `src/control
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked, and add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - Every Vendetta launch (`vendetta agent create`, the TUI, schedules, Telegram, Master startup) uses one launcher: a fresh native pane in the real project's owned `Agents` window, index zero, same tmux socket. No hidden backing servers or projection terminals.
 - Keep physical session/window/pane IDs separate from managed ownership, which is tied to PID and start time.

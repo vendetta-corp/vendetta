@@ -1,6 +1,6 @@
 # Terminals and keys
 
-Rules for terminals (`crates/terminal`, `terminals::terminal`, `crates/tmux`,
+Terminals (`crates/terminal`, `terminals::terminal`, `crates/tmux`,
 `plugins/terminal-tmux`, `plugins/terminal-kitty`), global keys (`plugins/shortcuts`,
 `src/chooser/shortcut.rs`), and tmux tab labels. Setups: `docs/terminals.md`; the wire
 protocol, which changes with `rpc.rs`: `docs/terminal-protocol.md`.
@@ -17,7 +17,7 @@ protocol, which changes with `rpc.rs`: `docs/terminal-protocol.md`.
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 ### Setups and keys
 

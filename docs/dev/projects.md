@@ -1,6 +1,6 @@
 # Projects
 
-Rules for projects as records across places (`projects::{registry,branch,placement,placing}`, `people::sandboxes::places`, `src/control/methods/projects.rs`). Contract: docs/protocol.md, "Projects". The project file: [project-file.md](project-file.md). Read with `agents.md`, and `people.md` for sandboxes.
+Projects as records across places (`projects::{registry,branch,placement,placing}`, `people::sandboxes::places`, `src/control/methods/projects.rs`). Contract: docs/protocol.md, "Projects". The project file: [project-file.md](project-file.md). Read with `agents.md`, and `people.md` for sandboxes.
 
 ## Where things live
 
@@ -11,7 +11,7 @@ Rules for projects as records across places (`projects::{registry,branch,placeme
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked.
+The owner's rules: change only when asked.
 
 ### What makes one project
 
