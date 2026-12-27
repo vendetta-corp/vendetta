@@ -56,7 +56,7 @@ function step(state: chat.ChatState, frame: unknown): chat.ChatState {
 describe("chat state", () => {
   it("measures a chat's text as it reads, whatever its letters", () => {
     const state = step(loaded(), { type: "message", seq: 6, message: wire({ id: "300", topic: "t3", from: "agent", ts: 4000, text: "Готово 👍" }) });
-    expect([...chat.drawnSizes(state, "t3")]).toEqual(["cart done".length, "Готово 👍".length]);
+    expect(Array.from(chat.drawnSizes(state, "t3"))).toEqual(["cart done".length, "Готово 👍".length]);
   });
 
   it("shows the server's list, the Master above it", () => {
