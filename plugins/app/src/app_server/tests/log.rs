@@ -182,6 +182,9 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
     more();
     assert_eq!(next_of(&mut socket, "log")["worker"], WORKER);
     more();
+    // The next it hears is another computer's: the second was handled before it asks again.
+    worker.event(json!({"kind": "chat_log", "worker": "off"}));
+    assert_eq!(next_of(&mut socket, "log")["worker"], "off");
     assert_eq!(log(&mut socket, "changes", ask)["ok"], true);
     more();
     assert_eq!(next_of(&mut socket, "log")["worker"], WORKER);

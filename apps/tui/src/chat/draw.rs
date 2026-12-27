@@ -774,8 +774,9 @@ impl ChatView {
         let view = self.model.chats.get_mut(key).map(|ui| &mut ui.view);
         let scroll = view.map_or(0, |view| {
             // In a window enlarged until everything fits, the end is what shows.
-            if top == 0 && !lines.is_empty() {
-                view.scroll = 0;
+            if top == 0 && !lines.is_empty() && std::mem::take(&mut view.scroll) > 0 {
+                // The owner comes to the end by this too.
+                self.looked = false;
             }
             view.scroll.min(top)
         });

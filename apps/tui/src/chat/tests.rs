@@ -193,6 +193,25 @@ fn a_reply_to_an_open_chat_nobody_looks_at_stays_unread_until_they_do() {
 }
 
 #[test]
+fn a_window_enlarged_until_all_shows_reads_the_chat() {
+    let frames = fixture("sync.json");
+    let mut view = view(&frames[..1]);
+    press(&mut view, KeyCode::Char('2'));
+    drawn(&mut view, 120, 12);
+    view.model.chats.get_mut("t1").unwrap().view.scroll = 1;
+    view.model.outbox.clear();
+    let is_reply = |f: &&Value| f["type"] == "message" && f["message"]["topic"] == "t1";
+    let reply = frames.iter().find(is_reply).unwrap();
+    let mut changed = model::Changed::default();
+    view.absorb(Incoming::Frame(reply.clone()), &mut changed);
+    view.settle(changed);
+    drawn(&mut view, 120, 12);
+    assert!(!reads(&view, "t1"), "scrolled up, it stays unread");
+    drawn(&mut view, 120, 200);
+    assert!(reads(&view, "t1"), "{:?}", view.model.outbox);
+}
+
+#[test]
 fn drafts_stay_with_their_chat() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.open_chat("t1");

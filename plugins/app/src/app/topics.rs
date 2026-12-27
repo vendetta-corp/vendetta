@@ -13,7 +13,7 @@ impl State {
             .as_deref()
             .and_then(|group| self.group_label(group));
         wire::Topic {
-            log: None,
+            log: self.topic_log(&topic.id),
             id: topic.id.clone(),
             title: wire::clean_title(name, project.as_deref()),
             state,
@@ -1033,9 +1033,16 @@ impl State {
         );
         self.conversations = conversations;
         self.link_keys = link_keys;
-        if self.conversation_keys != conversation_keys {
-            self.conversation_keys = conversation_keys;
+        let rebound = self.conversation_keys != conversation_keys;
+        if rebound {
+            let before = std::mem::replace(&mut self.conversation_keys, conversation_keys);
             self.put_away_changes += 1;
+            for (topic, key) in before {
+                let now = self.conversation_keys.get(&topic);
+                if now.is_some_and(|now| *now != key) {
+                    self.left_conversation(&topic, &key);
+                }
+            }
         }
         self.remember_fleet_keys();
         self.remember_workers();
@@ -1065,7 +1072,11 @@ impl State {
                 && !meta.deleted
             {
                 self.emit_topic(&meta);
+                self.line_moved(&topic);
             }
+        }
+        if rebound {
+            self.sync_logs(|_| true);
         }
         self.sync_order();
         self.sync_pins();

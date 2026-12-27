@@ -162,6 +162,7 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "chat_log_chats"
                 | "chat_log_file"
                 | "chat_log_page"
+                | "chat_log_row"
                 | "check_links"
                 | "check_project_file"
                 | "conversation_unsaved"

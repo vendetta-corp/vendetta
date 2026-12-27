@@ -293,6 +293,8 @@ pub(crate) struct State {
     page_cache: RefCell<HashMap<String, PageInfo>>,
     /// Connections that sent a still-running command again, by device and ID.
     command_waiters: HashMap<(String, String), Vec<u64>>,
+    /// The chats drawn from the message log. Never persisted.
+    logs: live_log::LiveLogs,
     /// Whether the router's first poll since the plugin started settled the
     /// sends it left waiting.
     sends_settled: bool,
@@ -602,6 +604,7 @@ impl Hub {
                 life_swept: None,
                 put_away_changes: 0,
                 settle_after_ms: None,
+                logs: live_log::LiveLogs::default(),
                 clean: HashMap::new(),
                 clean_pending: HashSet::new(),
                 read_pending: HashSet::new(),
@@ -917,9 +920,10 @@ pub(crate) mod histories;
 mod known;
 pub(crate) use known::Known;
 mod live_diffs;
+pub(crate) mod live_log;
 mod log;
 pub(crate) use live_diffs::without_edits;
-pub(crate) use log::log_anchor;
+pub(crate) use log::{log_anchor, sent_as};
 pub(crate) mod ledger;
 pub(crate) mod lifecycle;
 pub(crate) mod list;

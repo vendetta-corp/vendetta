@@ -1239,7 +1239,7 @@ Options:
 
 ```text
 Prints the `read_agent_history` answer as JSON:
-{messages: [{anchor, error, hidden, interrupted, joined, key, origin: {conversation_key, kind, name, via: {kind, name}}, owner, record, response, text, thinking, ts_ms}], supported}
+{messages: [{anchor, error, hidden, interrupted, joined, key, origin: {conversation_key, kind, name, via: {kind, name}}, owner, record, response, source, text, thinking, ts_ms}], supported}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
