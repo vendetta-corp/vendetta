@@ -2210,6 +2210,51 @@ both! {
     }
 }
 
+/// The log keeps what the owner answered, not the words Claude tells its model.
+#[test]
+fn a_questions_answer_is_logged_in_the_owners_words() {
+    use vendetta_harness::wire::{LogRead, LogSaid, SessionRef};
+    let told = "Your questions have been answered. You can now continue.";
+    let asked = json!([{"question": "Which color?"}, {"question": "How many?"}]);
+    for (questions, answers, expected) in [
+        (&asked, json!({"Which color?": "Red"}), "Red"),
+        (
+            &asked,
+            json!({"How many?": "Two", "Which color?": "Red"}),
+            "Which color? Red\nHow many? Two",
+        ),
+        (&json!([]), json!({"Which color?": "Red"}), told),
+        (&asked, json!({"Which color?": ["Red"]}), told),
+    ] {
+        let dir = tempdir();
+        let (path, mut file) = claude_file(dir.path());
+        let content = json!([{"type": "tool_result", "tool_use_id": "ask", "content": told}]);
+        let mut record = claude_record(dir.path(), "answer", "user", "", content);
+        record["toolUseResult"] = json!({"questions": questions, "answers": answers});
+        writeln!(file, "{record}").unwrap();
+        let session = SessionRef {
+            session_id: CLAUDE_SESSION.into(),
+            hint: Some(path),
+        };
+        let part = harness()
+            .log_part(&LogRead {
+                session,
+                offset: 0,
+                mark: 0,
+            })
+            .unwrap()
+            .unwrap();
+        let answer = part
+            .records
+            .into_iter()
+            .find_map(|record| match record.said {
+                LogSaid::Result { answer, .. } => answer,
+                _ => None,
+            });
+        assert_eq!(answer.as_deref(), Some(expected), "{answers}");
+    }
+}
+
 /// What a running turn shows, and the reply that ends it, name the very rows the message log keeps
 /// of them, with the rows' own time: the two readers count a record's parts alike.
 #[test]
