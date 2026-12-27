@@ -637,6 +637,7 @@ pub(super) fn scan_agents(
         &revisions,
     ));
     if changed(&mut observed.own_agents, own) {
+        vendetta_agents::agents::message_log::listed(&own_agents);
         events.push(Event::Agents);
     }
     if observed.fleet_agents.is_none() {

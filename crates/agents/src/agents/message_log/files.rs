@@ -134,7 +134,12 @@ impl Files {
 
     /// Sends what is new of the chats to be looked at.
     pub(super) fn copy<W: Way>(&mut self, way: &mut W) -> Result<(), W::Stop> {
-        while let Some((key, look)) = self.next() {
+        loop {
+            // New rows go before the next chat too, not only before its next piece.
+            way.first()?;
+            let Some((key, look)) = self.next() else {
+                return Ok(());
+            };
             if let Err(stop) = self.chat(way, &key, &look) {
                 *self.failed.entry(key.clone()).or_default() += 1;
                 // Unless it is to be looked at anew already.
@@ -143,7 +148,6 @@ impl Files {
             }
             self.failed.remove(&key);
         }
-        Ok(())
     }
 
     fn chat<W: Way>(&mut self, way: &mut W, key: &Key, look: &Look) -> Result<(), W::Stop> {

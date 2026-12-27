@@ -129,8 +129,9 @@ impl ChatView {
     /// The app's chat of the open one's conversation, while the app has it.
     fn live(&self) -> Option<&Topic> {
         let (worker, chat) = self.model.log.open.as_ref()?;
-        let topic = self.model.log.book.chat(worker, chat)?.chat.topic?;
-        self.model.topic(&topic)
+        let name = self.model.log.book.chat(worker, chat)?.chat.fleet_key?;
+        let mut topics = self.model.chat.state.topics.values();
+        topics.find(|topic| topic.fleet_key.as_ref() == Some(&name))
     }
 
     /// Asks for messages before those here.
