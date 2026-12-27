@@ -7,12 +7,13 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 ### Link and sends
 
 - Pairs once, as "Terminal on HOSTNAME", through this worker's `service_call {service: "app", method: "pair"}`; the token is kept in `tui-app.json` (state directory, 0600) and every computer of the owner's takes it. Without `--host` or a pick (`hosts.rs`) Chats connects only to this worker's app; a chosen one is never left, the others only offered, once. App plugin off: Chats says so.
-- On any, every linked worker's chat takes the same input.
+- Every linked worker's chat takes the same input.
 - An unreachable worker's chat (`Model::unreachable`, from the kit's `Endpoints`) is read-only: `unreachable_note`, no buttons, Ctrl+X, queue, own-message or plugin actions.
-- With nothing to connect to, Chats retries every 5 s and on Ctrl+r, and says why in plain words, never a refusal's codes.
-- A send shows at once and goes again once after a dropped link; still unanswered, it fails. Of other requests only stop and interrupt are asked again; the rest settle as uncertain. A send to a starting agent goes to its queue. Attachments cannot be queued. A computer left for another keeps its `ChatView` (`App::chats_left`), unlinked, and sends when chosen again.
-- A failed history read shows "Couldn't load this chat's history" with Ctrl+R Retry (`retry_history`) above any messages, never an empty chat.
-- The open chat is read only while looked at (`presence.rs`). Long chats draw the newest window; older messages are asked for past the top, or as a chat holding none of its own opens (`ask_newest`).
+- With nothing to connect to, Chats retries every 5 s and on Ctrl+r, and says why in plain words, no codes.
+- A send shows at once and goes again once after a dropped link; still unanswered, it fails. Of other requests only stop and interrupt are asked again; the rest settle as uncertain. A send to a starting agent goes to its queue. Attachments cannot be queued. A computer left for another keeps its `ChatView` (`App::chats_left`) and sends when chosen again.
+- A failed history read says so with Ctrl+R Retry (`retry_history`) above any messages, never an empty chat.
+- The open chat is read only while looked at (`presence.rs`). Long chats draw the newest window; older messages are asked for past the top, or as a chat holding none opens (`ask_newest`).
+- A chat with `log` draws its rows and what came live (`model/live.rs`), asking only while on screen.
 
 ### Drafts (privacy)
 
@@ -39,7 +40,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 ### Keys
 
 - `[tui.keys.chat]` binds by the kit's action IDs. A key two actions take, or 1–9, is refused at config load (so `vendetta tui check` refuses it). Moving actions never act in the message box, whose editing chords keep their meaning.
-- The chooser asks for modified keys (`CSI > 4;2 m`). tmux's `extended-keys-format xterm` sends `CSI 27;…~`, and two Escapes in one read must stay two: both need the patched crossterm in `third_party/crossterm` (`PATCHES.md`). An Alt+Esc (tmux's quick Esc Esc) becomes two Escapes but in a pane being typed into (`event_loop::escapes`).
+- Modified keys are asked for (`CSI > 4;2 m`). tmux's `extended-keys-format xterm` sends `CSI 27;…~`, and two Escapes in one read must stay two: both need the patched crossterm in `third_party/crossterm` (`PATCHES.md`). An Alt+Esc (tmux's quick Esc Esc) becomes two Escapes but in a pane being typed into (`event_loop::escapes`).
 - `@` offers the apps' mentions (a shared chat's people, the message's photos, agents by the kit's `mentions::agents`, open tasks); the send carries `mentions` only for names the text still holds. Naming a person warns (`NOTE_WARNING`) and Enter sends `notes add`: text only, no reply, never queued.
 - Tab/Shift+Tab open the next chat needing the owner by `waiting::next` over every chat, whatever the search shows: `waits_on_owner`, then unread finished turn, then any unread; never a muted chat's unread. None: "Nothing else needs you."
 - Own-message actions match the apps' menu: Send now and Cancel on a waiting one; Send again (with reply, files, mentions) and Discard on a failed or refused one. The newest `SENDS_KEPT` alone keep files and mentions, in memory; one refused before a restart, its files not held, offers only Discard. An open menu follows its message and closes with it.
@@ -49,7 +50,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 
 - A row ends with its age; its last words (`row_preview`) take a second line when every row fits, else follow the title; none while it needs the owner or shows a draft.
 - The top line counts chats needing the owner and others' unread replies.
-- All chats (`saved.rs`) reads the message log through the kit's `LogBook`, in memory only, and lays out only what shows.
+- All chats (`saved.rs`) reads the same `LogBook`, in memory only, and lays out only what shows.
 
 ## Validation
 
