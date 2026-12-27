@@ -411,9 +411,10 @@ impl Control {
                     // Its history entry is gone, aged out or deleted, but
                     // chats are still bound to it: they go as an exited
                     // conversation's do.
-                    if let Some(topics) =
-                        self.orphaned_chats(conversation, Told::NotYet, unless_kept)?
-                    {
+                    let chats = deletion::with_chats_of_now(|| {
+                        self.orphaned_chats(conversation, Told::NotYet, unless_kept)
+                    });
+                    if let Some(topics) = chats? {
                         return Ok(topics);
                     }
                     let processes: Vec<String> = running
@@ -442,15 +443,12 @@ impl Control {
             }
             std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(250)));
         };
-        let plan = vendetta_agents::agents::deletion::exited(&self.terminals.server_key()?, entry)?;
-        let topics = plan.entries[0].1.len();
-        vendetta_agents::agents::deletion::carry_out(
-            &plan,
-            &self.terminals,
-            self.caller(),
-            unless_kept,
-        )?;
-        Ok(topics)
+        deletion::with_chats_of_now(|| {
+            let plan = deletion::exited(&self.terminals.server_key()?, entry.clone())?;
+            let topics = plan.entries[0].1.len();
+            deletion::carry_out(&plan, &self.terminals, self.caller(), unless_kept)?;
+            Ok(topics)
+        })
     }
 
     /// Deletes the chats still bound to `conversation`, which no live agent
@@ -463,7 +461,7 @@ impl Control {
         unless_kept: bool,
     ) -> Result<Option<usize>> {
         let _turn = Deleting::begin(conversation)?;
-        self.orphaned_chats(conversation, told, unless_kept)
+        deletion::with_chats_of_now(|| self.orphaned_chats(conversation, told, unless_kept))
     }
 
     /// [`Self::delete_orphaned_chats`] in a turn already begun.

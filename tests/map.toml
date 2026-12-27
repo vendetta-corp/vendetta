@@ -2851,7 +2851,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "python3 tests/tmux_smoke.py" = "#1061"
 "python3 tests/opencode_unblock.py" = "#1061"
 "python3 tests/team_relay.py" = "#1285"
-"python3 tests/tmux_chats_fleet.py" = "#1286"
 # A defect, not load: a tool can run on after the interrupt.
 "python3 tests/claude_interrupt.py" = "#1001"
 # Not load: they fail each time since messages are saved first.

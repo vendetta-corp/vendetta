@@ -437,6 +437,20 @@ pub fn carry_out(
     Ok(continues)
 }
 
+/// Runs `delete`, which plans and carries out what nobody was shown the chats of, again while a
+/// chat was bound or let go between the two, as one of an agent that just started is: nothing was
+/// deleted then, and the next plan has it.
+pub fn with_chats_of_now<T>(mut delete: impl FnMut() -> Result<T>) -> Result<T> {
+    const TRIES: usize = 5;
+    for _ in 1..TRIES {
+        match delete() {
+            Err(error) if error.is::<crate::agents::lifecycle::ChatsChanged>() => {}
+            done => return done,
+        }
+    }
+    delete()
+}
+
 /// [`carry_out`] of a removed sandbox's: what was said in it stays in the message log, until its
 /// owner deletes the chat.
 pub fn carry_out_removed(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> Result<()> {
@@ -492,10 +506,19 @@ pub fn carry_out_told(
     )?;
     fresh.scoped_members = vendetta_protocol_rt::deletion::scope_members(&confirmed.scopes, &panes);
     fresh.scopes = confirmed.scopes.clone();
-    anyhow::ensure!(
-        serde_json::to_value(&fresh)? == serde_json::to_value(confirmed)?,
-        "Selected panes changed; review a fresh confirmation"
-    );
+    if serde_json::to_value(&fresh)? != serde_json::to_value(confirmed)? {
+        let chats = |plan: &Deletion| -> Vec<_> {
+            plan.entries
+                .iter()
+                .map(|(_, bound)| bound.clone())
+                .collect()
+        };
+        anyhow::ensure!(
+            chats(&fresh) == chats(confirmed),
+            crate::agents::lifecycle::ChatsChanged
+        );
+        anyhow::bail!("Selected panes changed; review a fresh confirmation");
+    }
     vendetta_protocol_rt::deletion::validate_members(&fresh, &panes)?;
     // Before anything ends: one refused leaves every agent at its work.
     fresh.validate(terminals, chooser)?;

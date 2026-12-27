@@ -151,14 +151,28 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
     let chats: Chats = Arc::default();
     let app = connect(&socket);
     let stop = Arc::new(AtomicBool::new(false));
+    // A chat bound once the plan of its deletion was read twice, before it is carried out.
+    let late: Chats = Arc::default();
     let answering = {
-        let (chats, stop) = (chats.clone(), stop.clone());
+        let (chats, late, stop) = (chats.clone(), late.clone(), stop.clone());
         let socket = socket.clone();
         // Its own connection, as the router's service is apart from the router.
         let service = serve_bound_topics(&socket, APP);
         thread::spawn(move || {
+            let mut asked_of_late = 0;
             while !stop.load(Ordering::Acquire) {
-                answer_calls(&service, APP, &chats);
+                let Some(question) = asked(&service, APP, Duration::from_millis(100)) else {
+                    continue;
+                };
+                let mut late = late.lock().unwrap();
+                let process = question.1["process_key"].clone();
+                answer(&service, question, &chats);
+                if late.iter().any(|(_, its, _)| process == its.as_str()) {
+                    asked_of_late += 1;
+                    if asked_of_late == 2 {
+                        chats.lock().unwrap().append(&mut late);
+                    }
+                }
             }
         })
     };
@@ -201,8 +215,8 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
     );
     // As the app has it.
     vendetta_protocol::computers::name(&a_id, &mut on_a);
-    for (agent, thread) in [(&on_b, "t1"), (&on_a, "t2")] {
-        chats.lock().unwrap().push((
+    for (agent, thread, bound) in [(&on_b, "t1", &chats), (&on_a, "t2", &late)] {
+        bound.lock().unwrap().push((
             agent["conversation_key"].as_str().unwrap().to_owned(),
             agent["process_key"].as_str().unwrap().to_owned(),
             thread.to_owned(),

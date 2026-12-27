@@ -616,6 +616,18 @@ fn binders_running(serving: &[(String, String)]) -> Result<()> {
     Ok(())
 }
 
+/// Refused as other chats are bound to a conversation of the plan by now; nothing was written.
+#[derive(Debug)]
+pub struct ChatsChanged;
+
+impl std::fmt::Display for ChatsChanged {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Topics or chats changed; review a fresh confirmation")
+    }
+}
+
+impl std::error::Error for ChatsChanged {}
+
 pub fn prepare(directory: &Path, entries: &[(Entry, Vec<TopicRef>)]) -> Result<Vec<Request>> {
     prepare_from(directory, entries, &ask_services)
 }
@@ -632,10 +644,7 @@ fn prepare_from(
             entry.pid > 0 && !entry.boot.is_empty() && !entry.process_start.is_empty(),
             "Conversation has incomplete process identity"
         );
-        ensure!(
-            topics_from(entry, source)? == *confirmed,
-            "Topics or chats changed; review a fresh confirmation"
-        );
+        ensure!(topics_from(entry, source)? == *confirmed, ChatsChanged);
     }
     let path = directory.join("lifecycle");
     let _lock = private_directory(&path)?;
@@ -1004,7 +1013,8 @@ mod tests {
         let rebound = binding(&resumed, "10");
         assert_eq!(topics_from(&resumed, &rebound).unwrap(), confirmed);
         assert!(topics_from(&original, &rebound).unwrap().is_empty());
-        assert!(prepare_from(root.path(), &[(original, confirmed)], &rebound).is_err());
+        let refused = prepare_from(root.path(), &[(original, confirmed)], &rebound).unwrap_err();
+        assert!(refused.is::<ChatsChanged>(), "{refused:#}");
         assert!(list(root.path()).unwrap().is_empty());
     }
 
