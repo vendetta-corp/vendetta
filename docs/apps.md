@@ -141,7 +141,7 @@ A chat's menu holds, among others:
 Agents link other chats, or one reply in one, as `vendetta://conversation/…`. Tapping
 one opens that chat at the reply and highlights it, whether the agent that wrote it runs
 in a sandbox, on this worker or on another. A chat's address in the web client,
-`?conversation=HASH&reply=ANCHOR`, does the same.
+`?conversation=HASH&reply=ANCHOR`, does the same, as does its link [with a `web_address`](#links).
 
 ## Sending
 
@@ -276,7 +276,7 @@ agent rewrites stays pinned. Ready-made pages are [apps](marketplace.md).
 
 Agents link a page by the web link `vendetta page link FILE` prints. In a terminal it
 opens the page in the web client; in the apps, in the chat. With a coordinator that
-runs an app, the link opens there, whichever worker made the page. `vendetta page check FILE`
+runs an app, the link names it, whichever worker made the page. `vendetta page check FILE`
 reports what would keep a page from working: a file outside the pages folder or over
 1 MiB, network loads, browser storage, or a missing viewport, title, or dark colours.
 
@@ -334,8 +334,39 @@ above. Then open it and pair each browser with your coordinator or a computer.
 - The browser's **Install**, or **Add to Home Screen**, makes it an app. On an iPhone, pair inside
   that app: it shares nothing with Safari.
 - The browser keeps a copy of it, so it opens while that host is off. Files for voice are kept once used.
-- Once paired, the page reaches only its server and that server's workers.
+- Over the chats it says which server it is on; tap that to choose another, the coordinator first. A
+  coordinator's computers take its pairing. **Pair another** adds one of its own.
+- Each keeps its own chats, drafts, and unsent files in the browser. A message still on its way, an
+  upload, or a failed message with its **Send again** waits there, and goes on when you choose that
+  server again. A day after it first went, or once you paired with that server anew, a message on its
+  way waits for **Send again** too.
+- It never moves by itself: when a server can't be reached it says so and offers the others.
+- Push notifications come from one server at a time: from your coordinator, whichever of its computers
+  the page is on. A click may open a chat on another server than yours; it says so, and only in that tab.
+- Once paired, the page reaches only the servers it is paired with, their computers, and one more while
+  you pair with it.
 - After an update it restarts by itself, and the next load is the new version.
+
+### Links
+
+With `web_address` set, every web link opens there and says which server it is about: those agents and
+Vendetta write to pages, chats, and changes, those Telegram and Discord get, and those that pair a
+browser, other people's included. Without it, a link opens the server's own web client.
+
+```
+https://vendetta.example.ts.net/#/at/HOST:8743/view/PAGE
+```
+
+- What follows `#` stays in the browser, so no web server's log holds a pairing code. The page takes the
+  code out of the address as it opens.
+- A link about another server you are paired with opens in that tab alone; the next one opens on the
+  server you chose.
+- When the browser isn't paired with that server, the page says so and offers to pair. It pairs only when
+  you press **Pair**.
+- A server is known by the address it was paired at, and a coordinator's computer by the one it has now.
+  Paired under another name or port, it reads as not paired.
+- The iPhone app opens these page links, and pairs with these pairing links, from the version that came
+  with them on: update it before you set `web_address`.
 
 ### Home
 

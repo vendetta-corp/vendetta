@@ -10,11 +10,25 @@ fn page_name(file_name: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+/// What a link of the web app at an address of its own names,
+/// `https://WEB/#/at/HOST/ROUTE`: the server's host, and the app's route there.
+pub fn at_server(href: &str) -> Option<(&str, &str)> {
+    let (web, at) = href.trim().split_once("/#/at/")?;
+    let (scheme, web) = web.split_once("://")?;
+    let (host, route) = at.split_once('/')?;
+    let https = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
+    (https && !web.is_empty() && !web.contains('/') && !host.is_empty()).then_some((host, route))
+}
+
 /// The page a link in an agent's reply names: a `file://` path's `.html`
-/// file, or the web client's root with `?page=<name>` (`.html` dropped).
-/// Other paths are ordinary links.
+/// file, or the web client's root with `?page=<name>` (`.html` dropped), or
+/// the web app's `#/at/HOST/view/<name>`. Other paths are ordinary links.
 pub fn link_name(href: &str) -> Option<String> {
     let href = href.trim();
+    if let Some((_, route)) = at_server(href) {
+        let name = route.strip_prefix("view/")?;
+        return decode(name).filter(|name| !name.is_empty() && !name.contains('/'));
+    }
     let (scheme, rest) = href.split_once("://")?;
     let rest = rest.split('#').next().unwrap_or_default();
     let name = match scheme.to_ascii_lowercase().as_str() {

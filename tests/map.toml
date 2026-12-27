@@ -35,13 +35,14 @@
 # Deploy and after-merge.yml skip them, nightly still runs them. Each names its issue; fix the wait and take it out.
 
 [before]
-itest = "cargo build --profile itest --locked --features vendetta/test-hooks,vendetta-provision-ssh/test-hooks,vendetta-dictation/test-hooks,vendetta-dictation-plugin/test-hooks && cargo build --profile itest --locked -p vendetta-provision-fake"  # test-hooks: the fake provisioner (tests/fixtures/build.py), the stand-in microphone
+# In this order. These two before itest: a GitHub job builds them while another still builds that.
+harness-echo = "cargo build --profile itest --locked -p vendetta-harness --example harness-echo"
+test-binary = "cargo test -p vendetta-telegram -p vendetta-chat-router --lib --locked --no-run"  # the chat smokes' unit-test executables
+itest = "python3 tests/fixtures/itest_build.py"  # test-hooks: the fake provisioner (tests/fixtures/build.py), the stand-in microphone
 sandbox = "python3 tests/fixtures/sandbox_build.py"  # the image's binaries, built in its base
 hud = "cargo build --profile itest --locked -p vendetta-hud"
-harness-echo = "cargo build --profile itest --locked -p vendetta-harness --example harness-echo"
 release = "cargo build --release --locked"
 debug = "cargo build --locked"
-test-binary = "cargo test -p vendetta-telegram -p vendetta-chat-router --lib --locked --no-run"  # the chat smokes' unit-test executables
 bun = "bun install --frozen-lockfile --ignore-scripts"
 web = "cd web && bun install --frozen-lockfile"
 website-site = "cd website/site && bun install --frozen-lockfile"
@@ -170,7 +171,7 @@ note = "No new fixed sleep in test code (`sleep-ok: WHY` allows one); reads the 
 
 [[test]]
 run = "python3 tests/gate_guards.py"
-paths = [".github/scripts/last-green", ".github/scripts/ask-again", ".github/scripts/drop-old-caches", ".github/scripts/retry", "tests/gate_guards.py", "tests/sleeps.py", "tests/run.py", "tests/rust-tests", "tests/fixtures/gate_budget.py", "tests/fixtures/own_time.py", "tests/fixtures/relay.py", "tests/fixtures/trend.py", "scripts/build-speed/gate_slow_tests.py", ".config/nextest.toml"]
+paths = [".github/scripts/last-green", ".github/scripts/ask-again", ".github/scripts/drop-old-caches", ".github/scripts/retry", ".github/scripts/packages", ".github/scripts/packages-check", ".github/scripts/fetch-programs", ".github/scripts/nightly-plan", "tests/fixtures/itest_build.py", "tests/gate_guards.py", "tests/sleeps.py", "tests/run.py", "tests/rust-tests", "tests/fixtures/gate_budget.py", "tests/fixtures/own_time.py", "tests/fixtures/relay.py", "tests/fixtures/trend.py", "scripts/build-speed/gate_slow_tests.py", ".config/nextest.toml"]
 note = "The gate's guards: test and check budgets, the sleep lint, Deploy's trend report. Builds nothing."
 
 [[test]]
@@ -2080,7 +2081,7 @@ note = "A host made as a micro VM on an owned coordinator on loopback, reached f
 [[test]]
 run = "python3 tests/vms_host.py --kind vm"
 tier = "nightly"
-takes = 300
+takes = 520
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/hosts/**", "crates/coordinator/src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-vm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman (skipped without them); builds the host image once"

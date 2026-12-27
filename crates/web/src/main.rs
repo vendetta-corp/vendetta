@@ -3,6 +3,7 @@
 //! publishes it (the Tailscale plugin, a proxy) adds TLS. It holds no state, login or host's
 //! name. When an update replaces its file it ends, and its service starts the new one.
 
+mod open;
 mod serve;
 
 use anyhow::{Context, Result, ensure};
@@ -11,7 +12,7 @@ use std::{
     net::{SocketAddr, TcpListener},
     os::unix::fs::MetadataExt,
     path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::Arc,
     thread,
     time::Duration,
 };
@@ -22,7 +23,7 @@ static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/files.rs"))
 const LOOK: Duration = Duration::from_secs(5);
 /// How long requests under way may take to end before it does.
 const ENDING: Duration = Duration::from_secs(10);
-/// The most requests answered at once.
+/// The most requests answered at once; one more ends the oldest.
 const OPEN_MAX: usize = 128;
 
 /// Serves the Vendetta web app at an address of its own.
@@ -48,7 +49,7 @@ fn main() -> Result<()> {
     let listener = TcpListener::bind(arguments.listen)
         .with_context(|| format!("Listen on {}", arguments.listen))?;
     println!("vendetta-web: http://{}/", listener.local_addr()?);
-    static OPEN: AtomicUsize = AtomicUsize::new(0);
+    static OPEN: open::Open = open::Open::new(OPEN_MAX);
     let own = Program::running()?;
     thread::spawn(move || {
         while !own.replaced() {
@@ -57,7 +58,7 @@ fn main() -> Result<()> {
         println!("vendetta-web: replaced by an update; ending for the new one");
         let step = Duration::from_millis(100);
         let mut left = ENDING;
-        while OPEN.load(Ordering::Relaxed) > 0 && !left.is_zero() {
+        while !OPEN.is_empty() && !left.is_zero() {
             thread::sleep(step);
             left -= step;
         }
@@ -69,17 +70,15 @@ fn main() -> Result<()> {
             thread::sleep(Duration::from_millis(100));
             continue;
         };
-        if OPEN.fetch_add(1, Ordering::Relaxed) >= OPEN_MAX {
-            OPEN.fetch_sub(1, Ordering::Relaxed);
-            continue;
-        }
+        let stream = Arc::new(stream);
+        let key = OPEN.begin(&stream);
         let answered = thread::Builder::new().spawn(move || {
             // A client that went away or sent nonsense is no one's concern.
-            let _ = site.answer(stream);
-            OPEN.fetch_sub(1, Ordering::Relaxed);
+            let _ = site.answer(&stream);
+            OPEN.end(key);
         });
         if answered.is_err() {
-            OPEN.fetch_sub(1, Ordering::Relaxed);
+            OPEN.end(key);
         }
     }
     Ok(())

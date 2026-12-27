@@ -1230,11 +1230,14 @@ pub struct PublicUrl {
     pub state: String,
 }
 
-/// What [`AppAddress`] answers: each null without an endpoint.
+/// What [`AppAddress`] answers: `url` and `port` null without an endpoint.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Address {
     pub url: Option<String>,
     pub port: Option<u16>,
+    /// The web app's address, where links to this endpoint open; absent when it has none of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_address: Option<String>,
 }
 
 // Leases and a sandbox's host calls.

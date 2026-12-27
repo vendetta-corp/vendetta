@@ -50,12 +50,23 @@ public enum PageAction: Equatable, Sendable {
 }
 
 /// A link in an agent's reply to one of its pages: the server's
-/// `https://<host>:8743/?page=<name>`, or the page file's `file://` path.
+/// `https://<host>:8743/?page=<name>`, the web app's
+/// `https://<web>/#/at/<host>:8743/view/<name>`, or the page file's `file://` path.
 public enum PageLink {
     /// The page's name, its file name without `.html`, when the link is to a
-    /// page, read by the kit: a `file://` page file, or the web client's root
-    /// with `?page=`; other paths are ordinary links. Read on a tap.
+    /// page, read by the kit: a `file://` page file, the web client's root
+    /// with `?page=`, or the web app's `#/at/<host>/view/`; other paths are
+    /// ordinary links. Read on a tap.
     public static func name(_ url: URL) -> String? { pageLinkName(href: url.absoluteString) }
+
+    /// Whether a web link is to `server`: at its own address, or the web app's about it.
+    public static func isTo(_ server: URL, _ url: URL) -> Bool {
+        guard url.scheme == "https" else { return false }
+        let at = url.fragment(percentEncoded: true)?.split(separator: "/", omittingEmptySubsequences: false) ?? []
+        guard at.count > 2, at[0].isEmpty, at[1] == "at" else { return url.host() == server.host() && url.port == server.port }
+        guard let named = URL(string: "https://\(at[2])") else { return false }
+        return named.host() == server.host() && named.port == server.port
+    }
 
     /// A page's name made readable: "2026-10-25-tcp-handshake" reads as "Tcp
     /// handshake"; "Page" when nothing is left. Drawn on every page card while a

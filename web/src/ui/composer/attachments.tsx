@@ -2,6 +2,7 @@
 import { FileText, Film, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type Outgoing, store } from "../../model/store";
+import { during } from "../../model/unfinished";
 import { MAX_MESSAGE_UPLOADS, MAX_UPLOAD, uploads, videoMime } from "../../model/upload";
 
 const MAX_PHOTO = 8 * 1024 * 1024;
@@ -31,7 +32,9 @@ async function preparePhoto(file: File): Promise<Outgoing> {
  * Files as they attach: photos made fit to send, MP4 and MOV videos to upload
  * as video, anything else as a file, uploaded first when large. What can't go says why.
  */
-export async function prepareFiles(files: File[], have: number): Promise<Outgoing[]> {
+export const prepareFiles = (files: File[], have: number): Promise<Outgoing[]> => during("A file is still being made ready to send. Wait a moment.", prepare(files, have));
+
+async function prepare(files: File[], have: number): Promise<Outgoing[]> {
   const out: Outgoing[] = [];
   for (const file of files.slice(0, Math.max(0, MAX_ATTACHMENTS - have))) {
     try {
