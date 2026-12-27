@@ -176,6 +176,8 @@ pub(super) fn forget(directory: &std::path::Path, left: &vendetta_protocol::hist
             && record.pid == left.pid
             && record.process_start == left.process_start
             && record.session_id == left.session_id
+            // A later one is of its return, which the history has yet to hear.
+            && record.updated_ms <= left.updated_ms
     }) {
         let _ = fs::remove_file(path);
     }

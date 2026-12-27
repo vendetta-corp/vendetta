@@ -240,11 +240,13 @@ impl ChatView {
     pub(crate) fn leave(&mut self) -> Option<Option<String>> {
         if matches!(self.start, Start::Planning(_) | Start::Off(_)) {
             // Left again before it linked again: as it was.
-            self.left?;
+            if !self.left {
+                return None;
+            }
         } else {
             self.poll();
             self.model.leave();
-            self.left = Some(super::now_ms());
+            self.left = true;
         }
         self.save_drafts();
         self.dialog = None;

@@ -1027,8 +1027,6 @@ pub(super) fn worker_call(
     if method.starts_with("log_") {
         return super::message_logs::call(coordinator, id, method, params);
     }
-    // A worker removed from the fleet has no conversations any more; one that
-    // is only not linked now is refused below.
     if method == "fleet_call"
         && params["method"] == "list_history"
         && let Some((worker, _)) = params["key"]
@@ -1040,7 +1038,7 @@ pub(super) fn worker_call(
             .iter()
             .any(|record| record.id == worker)
     {
-        return Ok(json!({"entries": []}));
+        return history_of_former(coordinator, worker, &params["params"]);
     }
     if method == "fleet_list" && contained {
         return Ok(json!({"workers": []}));
@@ -1288,7 +1286,7 @@ fn hosts_call(
                 .iter()
                 .any(|worker| worker.id == remove.id);
             ensure!(made, "Worker {} is not one this worker made", remove.id);
-            remove_worker(coordinator, &remove.id)?;
+            remove_worker(coordinator, &remove.id, false)?;
             json!({})
         }
         _ => return Ok(None),
@@ -1296,12 +1294,40 @@ fn hosts_call(
     Ok(Some(answer))
 }
 
-/// Removes an enrolled worker: its token refused, its leases, projects'
-/// places, and sealed keys gone.
-pub(super) fn remove_worker(coordinator: &Coordinator, id: &str) -> Result<()> {
+/// `list_history` of a worker that is not enrolled, `args` naming its
+/// conversations by its own keys. One that left may join again with all of them,
+/// so it is only away. A removed one has none any more, and each named counts as
+/// deleted; nor has a run that ended.
+fn history_of_former(coordinator: &Coordinator, worker: &str, args: &Value) -> Result<Value> {
+    let former = coordinator.registry.former(worker);
+    let removed = former.as_ref().is_some_and(|former| former.removed);
+    if let Some(former) = former.filter(|_| !removed) {
+        anyhow::bail!(
+            "worker_unreachable: {} left the coordinator, and has its conversations again once it joins",
+            former.name
+        );
+    }
+    let mut history = json!({"entries": []});
+    if removed {
+        let named = vendetta_people::people::remote::keys_in(
+            args,
+            &["conversation_key", "conversation_keys"],
+        );
+        history["deleted"] = named
+            .into_iter()
+            .filter_map(|key| vendetta_protocol::worker_key(worker, key))
+            .map(|key| json!({"conversation_key": key}))
+            .collect();
+    }
+    Ok(history)
+}
+
+/// Removes an enrolled worker, `by_owner` for good: its token refused, its
+/// leases, projects' places, and sealed keys gone.
+pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool) -> Result<()> {
     let made = coordinator.registry.provisioned(id);
     ensure!(
-        coordinator.registry.remove(id)?,
+        coordinator.registry.remove(id, by_owner)?,
         "No worker {id} is enrolled"
     );
     coordinator.leases.drop_worker(id)?;
