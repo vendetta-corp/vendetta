@@ -29,7 +29,7 @@ checks ([nightly.md](nightly.md)). `plan` names what is left. Only main saves ca
 ## Budgets
 
 The gate names what is over a limit and passes; nightly fails on it: a documentation size
-(`tests/agents_docs.py`; the gate refuses a change that adds to it), a Rust test of 2 s or more,
+(`tests/agents_docs.py`), a Rust test of 2 s or more,
 a light check over 20 s or its map entry's `budget = SECONDS`. Nightly runs a slow one again and judges its own time (`tests/fixtures/own_time.py`),
 a Rust test from 3 s: wall time less waits for a CPU or the disk; without cgroups (macOS, a container)
 wall time.

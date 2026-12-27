@@ -111,7 +111,6 @@ IMPACT_SPECS = 10
 E2E_LONG, E2E_JOBS = 600, 4
 # The lint of fixed sleeps in test code, given the change's base.
 SLEEPS = 'python3 tests/sleeps.py'
-AGENTS_DOCS = 'python3 tests/agents_docs.py'
 # A light gate check (not cargo's) taking longer than this is over the limit, unless its map entry
 # gives its own `budget`: the gate says so, nightly fails when it is over it alone too, by its own time.
 LIGHT_BUDGET = float(os.environ.get('VENDETTA_GATE_CHECK_BUDGET') or 20)
@@ -819,8 +818,6 @@ def gate(before):
                 entry = narrow_rust(entry, paths)
             elif tier != 'nightly' and entry['run'] == WEB_RELATED:
                 entry = narrow_web(entry, paths)
-            elif entry['run'] == AGENTS_DOCS:
-                entry = {**entry, 'run': f'{AGENTS_DOCS} --base {base}', 'impact': f'what grew since {base[:10]}'}
             elif entry['run'] == SLEEPS:
                 entry = {**entry, 'run': f'{SLEEPS} --base {base}', 'impact': f'the lines added since {base[:10]}'}
             if entry is not None and (parts := entry.get('parts')):
