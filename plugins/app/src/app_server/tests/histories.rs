@@ -150,6 +150,8 @@ struct Fleet {
     bound: Duration,
     /// The chats' harness is not listed.
     unlisted: bool,
+    /// It is, and keeps no transcripts.
+    keeps_none: bool,
 }
 
 impl Fleet {
@@ -160,6 +162,7 @@ impl Fleet {
             hung: Arc::default(),
             bound: Duration::from_secs(3600),
             unlisted: false,
+            keeps_none: false,
         }))
     }
 
@@ -254,6 +257,12 @@ impl Fleet {
             "teams" => ok(json!({"managers": []})),
             "harnesses" => {
                 let mut listed = harnesses();
+                if held.keeps_none {
+                    let mut listed = listed.as_array_mut().unwrap().iter_mut();
+                    let claude = listed.find(|harness| harness["id"] == "claude").unwrap();
+                    let can = claude["capabilities"].as_array_mut().unwrap();
+                    can.retain(|can| can != "transcripts");
+                }
                 if held.unlisted {
                     let listed = listed.as_array_mut().unwrap();
                     listed.retain(|harness| harness["id"] != "claude");
@@ -841,6 +850,57 @@ fn any_frame_that_names_a_chat_reads_it() {
 
 /// The chats nobody opens are read one at a time, after all others; an app gets the newest
 /// message of each it lacks, and the rest once it opens the chat.
+/// Chats said to be gone while nothing listed them: the one an app opens is read before the rest.
+#[test]
+fn an_opened_chat_that_was_said_to_be_gone_is_read_first() {
+    rest(Duration::from_millis(20));
+    let mut all = chats(8, 0, 1);
+    // One computer's, which are read one by one.
+    for chat in &mut all {
+        chat.worker = Some(WORKER);
+    }
+    let fleet = Fleet::new(all);
+    let app = restarted(&fleet, &[], active(&[]));
+    wait_for("the chats are read", || {
+        (0..8).all(|chat| app.history(chat).is_null()).then_some(())
+    });
+    let mut socket = app.resume(Vec::new());
+    for topic in app.topics.values() {
+        let mut hub = app.plugin.fixture.hub.lock();
+        hub.drop_messages(topic);
+        hub.set_history_missing(topic);
+    }
+    let before = app.read().len();
+    let asked = || {
+        let calls = app.worker.called("list_history").into_iter();
+        let keys =
+            calls.filter_map(|params| params["conversation_key"].as_str().map(str::to_owned));
+        keys.collect::<Vec<_>>()
+    };
+    let asked_before = asked().len();
+    let hung = fleet.lock().unwrap().hung.clone();
+    hung.store(true, Ordering::Release);
+    app.worker.cut();
+    let key = wait_for("the new router reads one", || {
+        asked().get(asked_before).cloned()
+    });
+    let chats = fleet.lock().unwrap().chats.clone();
+    let first = chats.iter().position(|chat| chat.conversation() == key);
+    let first = first.unwrap();
+    // They are read from one end to the other.
+    let opened = if first == 0 { 7 } else { 0 };
+    assert_eq!(app.history(opened), "missing");
+    app.open(&mut socket, opened);
+    wait_for("the opened one says that it is read", || {
+        (app.history(opened) == "retrying").then_some(())
+    });
+    hung.store(false, Ordering::Release);
+    wait_for("all are read again", || {
+        (app.read().len() >= before + 8).then_some(())
+    });
+    assert_eq!(app.read()[before..before + 2], [first, opened]);
+}
+
 #[test]
 fn chats_nobody_opens_are_read_last_and_send_their_newest_message() {
     rest(Duration::from_millis(50));
@@ -979,6 +1039,29 @@ fn a_chat_whose_harness_is_not_listed_yet_stays_unread() {
             .iter()
             .all(|chat| app.history(*chat).is_null())
             .then_some(())
+    });
+}
+
+/// One whose harness, listed only later, keeps no transcripts has none to load.
+#[test]
+fn a_chat_whose_harness_turns_out_to_keep_no_transcripts_is_not_loading() {
+    rest(Duration::from_millis(20));
+    let fleet = Fleet::new(chats(3, 0, 0));
+    fleet.lock().unwrap().unlisted = true;
+    // One is waited for with the recent ones, the others with the rest.
+    let app = restarted(&fleet, &[], active(&[0]));
+    wait_for("the router goes on", || {
+        app.worker.emit("agents");
+        (app.worker.called("list_agents").len() > 4).then_some(())
+    });
+    assert!((0..3).all(|chat| app.history(chat) == "retrying"));
+    {
+        let mut fleet = fleet.lock().unwrap();
+        (fleet.unlisted, fleet.keeps_none) = (false, true);
+    }
+    app.worker.emit("harnesses");
+    wait_for("none says it is loading", || {
+        (0..3).all(|chat| app.history(chat).is_null()).then_some(())
     });
 }
 
