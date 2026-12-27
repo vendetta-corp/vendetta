@@ -238,6 +238,10 @@ pub(super) fn reload(
     }
     // Cheap, and read as each reminder is set or due.
     vendetta_agents::agents::relay::configure(&new.config.teams);
+    // Its tags may have changed, which the coordinator picks shared settings by.
+    if plan.sections.contains("worker") {
+        vendetta_projects::projects::registry::want_sync();
+    }
     if plan.sections.contains("workflows") {
         vendetta_projects::workflows::configure(&new.config.workflows);
     }

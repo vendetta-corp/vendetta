@@ -87,8 +87,9 @@ Manage the fleet from one of your own workers.
 
 A made host is told every project's name, git address, checkout paths, default place, and workflow
 names, and your other workers' names, ids, systems, and tags. It is also told the fleet's teams,
-mutes, order, and pins with their chats' ids, the shared settings, placement rules, and plugins, and
-which workers run the Master and the [jobs that run once](coordinator.md#jobs-that-run-once).
+mutes, order, and pins with their chats' ids, the shared settings that apply to it, placement
+rules, and plugins, and which workers run the Master and the
+[jobs that run once](coordinator.md#jobs-that-run-once).
 
 Beside its agents, everything on the host can use what the host is given:
 

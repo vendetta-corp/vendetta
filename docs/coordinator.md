@@ -508,10 +508,11 @@ settings.harnesses.claude.args = ["--dangerously-skip-permissions"]
 settings.harnesses.claude.env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1"
 ```
 
-Entries apply in order; a later matching entry wins per key. Each worker gets them when it
-links and whenever the file changes, and writes what applies to it to
+Entries apply in order; a later matching entry wins per key. Each worker gets those that match
+it when it links and whenever the file or its tags change, and writes them to
 `~/.config/vendetta/shared.toml`. It keeps that file while the coordinator is down and
-deletes it when it leaves. Edits to `shared.toml` are overwritten.
+deletes it when it leaves. Edits to `shared.toml` are overwritten. A [host](hosts.md) a worker
+made matches by the tags it joined with.
 
 A worker's own `config.toml` wins over a shared value: `vendetta config set KEY VALUE` there
 overrides it, `vendetta config unset KEY` takes the shared one again, and `vendetta config

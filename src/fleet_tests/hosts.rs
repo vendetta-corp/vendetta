@@ -188,3 +188,69 @@ fn listed_after(link: &Linked) -> Vec<Value> {
         .unwrap()
         .clone()
 }
+
+/// Each worker is sent the shared settings that select it, by the tags it has
+/// now; a made host by those it joined with, whatever it says later.
+#[test]
+fn a_worker_is_sent_only_the_shared_settings_that_select_it() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start(
+        "[[shared]]\nsettings.icons = 'nerd'\n\
+         [[shared]]\non = { worker = 'a' }\nsettings.harnesses.fixture.env.FOR = 'a'\n\
+         [[shared]]\non = { tag = 'gpu' }\nsettings.harnesses.fixture.env.FOR = 'gpu'\n",
+    );
+    /// Whom each entry it was last sent sets `FOR` to.
+    fn sent(link: &Linked) -> Vec<String> {
+        link.heard(|own| match own {
+            Own::SharedSettings { entries, .. } => Some(
+                entries
+                    .iter()
+                    .map(|entry| match entry.settings.get("harnesses") {
+                        Some(harnesses) => harnesses["fixture"]["env"]["FOR"]
+                            .as_str()
+                            .unwrap()
+                            .to_owned(),
+                        None => "all".to_owned(),
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+    }
+    let a = StandIn::join(&coordinator, "a");
+    let link_a = a.link(&coordinator, refuse_all());
+    let lab = super::contained::made(&coordinator, &a, &link_a, "lab");
+    let link = lab.link(&coordinator, refuse_all());
+    assert_eq!(sent(&link_a), ["all", "a"]);
+    assert_eq!(sent(&link), ["all"]);
+    let tagged = json!({"places": [{"place": "host", "os": "linux", "tags": ["gpu"]}]});
+    link.call("projects_sync", tagged.clone()).unwrap();
+    link_a.call("projects_sync", tagged).unwrap();
+    wait(
+        || format!("a is not sent its new tag's: {:?}", sent(&link_a)),
+        || (sent(&link_a) == ["all", "a", "gpu"]).then_some(()),
+    );
+    assert_eq!(sent(&link), ["all"]);
+
+    // A worker's own tags, changed while it is linked.
+    let b = Worker::start("b", "");
+    b.join(&coordinator, "b");
+    let layer = || {
+        let path = vendetta_protocol::config::shared_path(b.0.config());
+        std::fs::read_to_string(path).unwrap_or_default()
+    };
+    wait(
+        || format!("b has no shared settings: {}", layer()),
+        || layer().contains("nerd").then_some(()),
+    );
+    let waiting = || b.call("owner_agents", json!({}))["launch"].to_string();
+    assert!(!waiting().contains("gpu"));
+    let config = std::fs::read_to_string(b.0.config()).unwrap();
+    let config = config.split("\n[plugins.terminal-tmux]").next().unwrap();
+    b.0.configure(&format!("{config}\n[worker]\ntags = ['gpu']\n"))
+        .unwrap();
+    wait(
+        || format!("b is not sent its new tag's: {}", waiting()),
+        || waiting().contains("gpu").then_some(()),
+    );
+}

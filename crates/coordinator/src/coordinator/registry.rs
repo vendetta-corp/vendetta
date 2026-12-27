@@ -512,6 +512,12 @@ impl Registry {
         self.records.lock().unwrap().clone()
     }
 
+    /// Enrolled worker `id`'s record.
+    pub(super) fn record(&self, id: &str) -> Option<Record> {
+        let records = self.records.lock().unwrap();
+        records.iter().find(|record| record.id == id).cloned()
+    }
+
     /// Whether worker `id` is a run's.
     pub(super) fn is_run(&self, id: &str) -> bool {
         let records = self.records.lock().unwrap();
