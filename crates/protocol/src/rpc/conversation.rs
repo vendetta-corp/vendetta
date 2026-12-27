@@ -438,7 +438,8 @@ request!(CancelPrompt = "cancel_prompt" => Cancelled);
 pub struct Cancelled {
     pub prompt: String,
     pub cancelled: bool,
-    /// Why not: `gone`, `delivered`, or why the prompt cannot be withdrawn.
+    /// Why not: `gone`, `delivered`, `never` (no message of that request is here, and one that
+    /// still comes is not taken), or why the prompt cannot be withdrawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

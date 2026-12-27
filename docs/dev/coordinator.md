@@ -61,17 +61,14 @@ The owner's rules: change only when asked.
 - A call that changes something carries a request id, scoped to the asking worker, and is asked
   again when it is cut off. A read is named in `scan::changes_nothing`, so it takes none.
   `secret_decide` is sent once: a second decision is the owner's.
-- A change to what workers ask each other raises `LINK_PROTOCOL` and `CALLS_PROTOCOL` together.
+- A change to what workers ask each other raises `LINK_PROTOCOL` and `CALLS_PROTOCOL` together, but for
+  a field older versions refuse (`deny_unknown_fields`).
 - Each worker checks its caller first as for its sandboxes' agents (the table's `Asker`,
-  `origin_for_sandbox` for prompts), since the other runs the call as its owner.
+  `origin_for_sandbox` for prompts), since the other runs the call as its owner. One an
+  agent makes in the owner's place (`agents_may`) goes with `for_agent`: nobody is the owner there.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).
 - Coordinator owner methods take rule 1 of the owner check only; a coordinator has no viewports.
 - Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.
-
-## Stopping
-
-SIGTERM, SIGINT, and SIGHUP stop the coordinator at once (`serve.rs` `stop_on_signals`): its
-loop waits in short steps.
 
 ## The link's loop
 
@@ -93,7 +90,6 @@ and every call in flight turns uncertain. So:
 - Links due on the clock are served together on one thread; a turn that runs past `ROUND_TURN`
   brings another thread for the rest.
 - Writes to a channel's local stream time out after `LOCAL_WRITE`, ending that channel, never the link.
-- Queued output is bounded by `QUEUED` lines and `QUEUED_BYTES`; past either, the link closes.
 
 ## Leases on a worker
 

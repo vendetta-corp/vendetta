@@ -3,6 +3,7 @@
 //! sent again by its device, under the same id: the words are nowhere here.
 
 use super::*;
+use crate::app_wire::Receipt;
 
 const ASK_AGAIN: Duration = Duration::from_secs(5);
 
@@ -13,9 +14,15 @@ pub(super) struct Owed {
     sequence: i64,
     destination: Destination,
     message: String,
+    /// The owner cancelled it, and its worker has yet to say that it never goes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cancel: bool,
     /// The process that took it is gone: its worker is to be asked.
     #[serde(skip)]
     ask: bool,
+    /// How often its worker answered, and did not take it back.
+    #[serde(skip)]
+    missed: u8,
 }
 
 impl State {
@@ -68,17 +75,11 @@ impl State {
     }
 }
 
-/// The message `request` among those its worker has.
-pub(super) fn listed(prompts: Vec<Value>, request: &str) -> Option<Value> {
-    // Another computer's go by its name too.
-    prompts.into_iter().find(|listed| {
-        listed["prompt"].as_str().is_some_and(|prompt| {
-            prompt == request
-                || prompt
-                    .strip_suffix(request)
-                    .is_some_and(|name| name.ends_with(['/', ':']))
-        })
-    })
+/// What one computer said of the messages the process before left on their way there.
+pub(super) struct Answer {
+    standing: crate::backend::Standing,
+    /// Of each it was to take back, whether it never goes, else why not.
+    back: HashMap<String, std::result::Result<(), String>>,
 }
 
 impl Router {
@@ -96,7 +97,9 @@ impl Router {
                 sequence: update.sequence,
                 destination: update.destination.clone(),
                 message: message.clone(),
+                cancel: false,
                 ask: false,
+                missed: 0,
             });
         }
     }
@@ -131,30 +134,57 @@ impl Router {
                 None => settled.push((owed.clone(), None)),
             }
         }
-        let mut away = Vec::new();
-        while let Some(answers) = &self.owed_answers {
-            let (key, prompts) = match answers.try_recv() {
-                Ok(answer) => answer,
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.owed_answers = None;
-                    break;
-                }
-            };
-            for owed in self.state.owed.iter().filter(|owed| owed.ask) {
-                if self.owed_key(owed) != Some(&key) {
+        let mut waits = Vec::new();
+        let mut answered = Vec::new();
+        self.owed_answers.retain(|computer, answers| {
+            use std::sync::mpsc::TryRecvError;
+            match answers.try_recv() {
+                Ok(answer) => answered.push((computer.clone(), answer)),
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => {}
+            }
+            false
+        });
+        let mut cancelled = Vec::new();
+        for (computer, answer) in &answered {
+            let why = answer.standing.why();
+            for at in 0..self.state.owed.len() {
+                let owed = self.state.owed[at].clone();
+                if !owed.ask || self.owed_key(&owed).map(|key| computer_of(key)) != Some(computer) {
                     continue;
                 }
-                match &prompts {
-                    Some(prompts) => {
-                        settled.push((owed.clone(), listed(prompts.clone(), &owed.request)));
+                let away = (owed.destination.clone(), owed.message.clone(), why);
+                match (
+                    answer.back.get(&owed.request),
+                    answer.standing.of(&owed.request),
+                ) {
+                    (Some(Ok(())), _) => cancelled.push(owed),
+                    (_, None) => waits.push(away),
+                    // Not taken back, and not there: it may have arrived.
+                    (Some(Err(_)), Some(None)) => unsure.push(owed),
+                    (Some(Err(why)), Some(listed)) => {
+                        let _ = self.notice(&owed.destination, receipts::not_withdrawn(why));
+                        settled.push((owed, listed));
                     }
-                    None => away.push((owed.destination.clone(), owed.message.clone())),
+                    // Its worker answers, and twice could not take it back: nobody can say.
+                    (None, _) if owed.cancel && owed.missed > 1 => unsure.push(owed),
+                    (None, _) if owed.cancel => {
+                        self.state.owed[at].missed += 1;
+                        waits.push(away);
+                    }
+                    (None, Some(listed)) => settled.push((owed, listed)),
                 }
             }
         }
-        for (destination, message) in away {
-            self.show_away(&destination, &message)?;
+        for owed in cancelled {
+            self.state
+                .owed
+                .retain(|other| other.sequence != owed.sequence);
+            self.save()?;
+            self.end_held(&owed.destination, &owed.message, Some(Receipt::Cancelled));
+        }
+        for (destination, message, why) in waits {
+            self.show_away(&destination, &message, why)?;
         }
         for owed in unsure {
             self.state
@@ -206,38 +236,83 @@ impl Router {
         topic.map(|topic| &topic.conversation_key)
     }
 
-    /// Asks the workers for what the process before left, beside this thread: one that is slow
-    /// holds up no chat.
+    /// Notes whether the message `sequence` is cancelled, for a restart before its worker answers.
+    pub(super) fn owe_cancel(&mut self, sequence: i64, cancel: bool) -> Result<()> {
+        for owed in &mut self.state.owed {
+            if owed.sequence == sequence {
+                owed.cancel = cancel;
+            }
+        }
+        self.save()
+    }
+
+    /// Cancels a message the process before left on its way; false for any other.
+    pub(super) fn cancel_owed(&mut self, destination: &Destination, message: &str) -> Result<bool> {
+        let mut owed = self.state.owed.iter().filter(|owed| owed.ask);
+        let owed = owed.find(|owed| owed.destination == *destination && owed.message == message);
+        let Some(sequence) = owed.map(|owed| owed.sequence) else {
+            return Ok(false);
+        };
+        self.owe_cancel(sequence, true)?;
+        Ok(true)
+    }
+
+    /// Whether the owner cancelled a message that is still on its way.
+    pub(super) fn is_cancelled(&self, destination: &Destination, message: &str) -> bool {
+        let mut owed = self.state.owed.iter().filter(|owed| owed.cancel);
+        owed.any(|owed| owed.destination == *destination && owed.message == message)
+    }
+
+    /// Asks each computer for what the process before left there, side by side
+    /// and beside this thread: a slow one holds up no chat of another.
     fn ask_owed(&mut self) -> Result<()> {
         let again = vendetta_protocol::deadline("OWED_AGAIN", ASK_AGAIN);
-        if self.owed_answers.is_some() || self.owed_asked.is_some_and(|at| at.elapsed() < again) {
-            return Ok(());
+        let mut asks: HashMap<String, (String, Vec<Owed>)> = HashMap::new();
+        for owed in self.state.owed.iter().filter(|owed| owed.ask) {
+            let Some(key) = self.owed_key(owed) else {
+                continue;
+            };
+            let ask = asks.entry(computer_of(key).to_owned());
+            let (_, theirs) = ask.or_insert_with(|| (key.clone(), Vec::new()));
+            theirs.push(owed.clone());
         }
-        let owed = self.state.owed.iter().filter(|owed| owed.ask);
-        let keys: std::collections::BTreeSet<String> = owed
-            .filter_map(|owed| self.owed_key(owed).cloned())
-            .collect();
-        if keys.is_empty() {
-            return Ok(());
-        }
-        self.owed_asked = Some(Instant::now());
-        let (tx, rx) = std::sync::mpsc::channel();
-        let control = self.control.clone();
-        let inbox = self.observed.inbox().cloned();
-        vendetta_instance::Builder::new()
-            .name("owed-messages".into())
-            .spawn(move || {
-                for key in keys {
-                    let prompts = control.prompts_of(&key);
-                    if tx.send((key, prompts)).is_err() {
-                        return;
+        for (computer, (key, theirs)) in asks {
+            let asked = self.owed_asked.get(&computer);
+            if self.owed_answers.contains_key(&computer)
+                || asked.is_some_and(|at| at.elapsed() < again)
+            {
+                continue;
+            }
+            self.owed_asked.insert(computer.clone(), Instant::now());
+            let (tx, rx) = std::sync::mpsc::channel();
+            let control = self.control.clone();
+            let inbox = self.observed.inbox().cloned();
+            vendetta_instance::Builder::new()
+                .name("owed-messages".into())
+                .spawn(move || {
+                    let mut back = HashMap::new();
+                    for owed in theirs.iter().filter(|owed| owed.cancel) {
+                        // One that does not answer is asked no more this time.
+                        let Some(taken) = control.take_back(&key, &owed.request) else {
+                            break;
+                        };
+                        back.insert(owed.request.clone(), taken);
                     }
-                    if let Some(inbox) = &inbox {
+                    let requests: Vec<String> =
+                        theirs.into_iter().map(|owed| owed.request).collect();
+                    let standing = control.standing(&key, &requests);
+                    let _ = tx.send(Answer { standing, back });
+                    if let Some(inbox) = inbox {
                         inbox.notify();
                     }
-                }
-            })?;
-        self.owed_answers = Some(rx);
+                })?;
+            self.owed_answers.insert(computer, rx);
+        }
         Ok(())
     }
+}
+
+/// The computer the conversation `key` is on, none for the worker's own.
+fn computer_of(key: &str) -> &str {
+    vendetta_protocol::worker_identity(key).map_or("", |(worker, _)| worker)
 }

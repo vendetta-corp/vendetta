@@ -526,7 +526,7 @@ fn trusting_starts_the_declared_team_whose_schedules_follow_the_file() {
         json!([deep["conversation_key"]])
     );
 
-    // Neither an agent nor a schedule quits a declared agent.
+    // An agent and a schedule may quit a declared agent: it hears each.
     let quit = shop
         .as_bystander(
             "send_message",
@@ -534,11 +534,9 @@ fn trusting_starts_the_declared_team_whose_schedules_follow_the_file() {
             lead_key.as_str().unwrap(),
         )
         .unwrap();
-    assert_eq!(quit["rejected"], true, "{quit}");
-    assert!(
-        quit["reason"].as_str().unwrap().contains("declared"),
-        "{quit}"
-    );
+    assert_eq!(quit["submitted"], true, "{quit}");
+    let quits = || shop.typed(&lead["pid"]).matches("/exit").count();
+    wait("an agent's quit", || quits() == 1);
     shop.world
         .call(
             "create_schedule",
@@ -550,11 +548,7 @@ fn trusting_starts_the_declared_team_whose_schedules_follow_the_file() {
     shop.world
         .call("run_schedule", json!({"id": "quitter"}))
         .unwrap();
-    assert_eq!(shop.declared("lead").unwrap()["pid"], lead["pid"]);
-    assert!(
-        !shop.typed(&lead["pid"]).contains("/exit"),
-        "a schedule quit it"
-    );
+    wait("a schedule's quit", || quits() == 2);
     shop.world
         .call("delete_schedule", json!({"id": "quitter"}))
         .unwrap();
@@ -901,17 +895,9 @@ fn closing_pauses_a_declared_agent_and_deleting_its_conversation_starts_it_fresh
             .unwrap_or(Value::Null);
         !entry.is_null()
     });
-    let refused = shop.as_bystander("resume_agent", json!({}), key);
-    assert!(error(refused).contains("declared"));
-    assert!(
-        shop.declared("helper").is_none(),
-        "an agent resumed a paused declared agent"
-    );
-    shop.world
-        .call("resume_agent", json!({"id": entry["id"]}))
-        .unwrap();
-    let again = shop.wait_declared("helper", "the owner's resume", None);
-    wait("the owner's resume runs it", || {
+    shop.as_bystander("resume_agent", json!({}), key).unwrap();
+    let again = shop.wait_declared("helper", "an agent's resume", None);
+    wait("an agent's resume runs it", || {
         shop.state("helper") == "running"
     });
     assert_eq!(again["conversation_key"], key);

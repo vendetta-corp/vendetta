@@ -796,6 +796,9 @@ pub struct LogArgs {
     pub before: Option<crate::Rev>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// `page`: so many rows were missing between those the app had, and it reads the chat again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<u32>,
     /// `changes`: what came after this place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<crate::LogPlace>,

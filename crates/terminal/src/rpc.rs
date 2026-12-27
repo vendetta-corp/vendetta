@@ -994,6 +994,9 @@ mod tests {
         assert!(!remote.standing());
     }
 
+    // Linux alone tells a writer that the other end closed only its reading half,
+    // which stands in here for a terminal that closes between the check and the write.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_kept_connection_the_terminal_closed_is_dropped_and_the_call_goes_once_more() {
         let directory = tempfile::tempdir().unwrap();

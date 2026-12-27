@@ -107,6 +107,9 @@ fn answer(shared: &Shared, connection: u64, action: &str, args: wire::LogArgs) -
                 limit: args.limit.map(|limit| limit as usize),
             };
             let page: rpc::LogPage = call(shared, &asked)?;
+            if let Some(missing) = args.missing {
+                tell_missing(&asked, missing, &page);
+            }
             serde_json::to_value(wire::LogPage {
                 rows: rows(shared, &worker, page.rows),
                 more: page.more,
@@ -147,6 +150,28 @@ fn answer(shared: &Shared, connection: u64, action: &str, args: wire::LogArgs) -
         _ => bail!("Unknown log action"),
     };
     Ok(value?)
+}
+
+/// Says that an app missed rows between those it had, and reads the chat again; and whether this
+/// page of it lacks some too, so that the log does. Counts and the chat's id alone.
+fn tell_missing(asked: &rpc::ChatLogPage, missing: u32, page: &rpc::LogPage) {
+    let chat = &asked.chat;
+    if asked.before.is_none() {
+        eprintln!("Message log: an app missed {missing} rows of chat {chat} and reads it again");
+    }
+    // A copy with more to come may have a part of a move.
+    let lacks = lacking(page, asked.before);
+    if lacks > 0 && page.at.seen <= page.at.rev {
+        eprintln!("Message log: the log itself lacks {lacks} rows of chat {chat}");
+    }
+}
+
+/// How many rows are missing between those of a page, and between it and its ends.
+fn lacking(page: &rpc::LogPage, before: Option<i64>) -> i64 {
+    let mut last = (!page.more).then_some(0);
+    let places = page.rows.iter().filter_map(|row| row.n).chain(before);
+    let lacks = places.filter_map(|n| last.replace(n).map(|last| (n - last - 1).max(0)));
+    lacks.sum()
 }
 
 /// Deletes the chat everywhere, as Delete does, whether or not an agent of it is listed.
@@ -640,5 +665,25 @@ mod tests {
         // Older than the log's page reaches.
         let long = of(&[(2, "older"), (10, "a"), (20, "b"), (30, "c")]);
         assert_eq!(count(long, logged[1..].to_vec(), Some(10), 50), (0, 0));
+    }
+
+    #[test]
+    fn a_page_that_lacks_rows_is_told_from_a_whole_one() {
+        let page = |places: &[i64], more: bool| rpc::LogPage {
+            rows: (places.iter())
+                .map(|n| rpc::LogRow {
+                    n: Some(*n),
+                    ..Default::default()
+                })
+                .collect(),
+            more,
+            ..Default::default()
+        };
+        assert_eq!(lacking(&page(&[1, 2, 3], false), None), 0);
+        assert_eq!(lacking(&page(&[7, 8], true), Some(9)), 0);
+        assert_eq!(lacking(&page(&[], false), None), 0);
+        // Between two, at its end, and at the chat's beginning.
+        assert_eq!(lacking(&page(&[7, 10], true), Some(12)), 3);
+        assert_eq!(lacking(&page(&[3], false), None), 2);
     }
 }

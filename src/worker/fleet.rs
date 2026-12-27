@@ -178,9 +178,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         _ => match reach(name) {
             Some(Reach::Agent(names, asker)) if names_elsewhere(control, args) => {
                 may_ask(control, name, asker)?;
-                if name == "resume_agent" {
-                    resume(control, &link, name, args)
-                } else if names.contains(&"id") {
+                if names.contains(&"id") {
                     by_id(control, &link, name, args)
                 } else {
                     by_keys(control, &link, name, args, names)
@@ -204,10 +202,11 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     }
 }
 
-/// `name` on the worker `at` names, for the owner only, or `None` for this
+/// `name` on the worker `at` names, for the owner only, or an agent in their
+/// place where both workers' `[owner] agents_may` lets it; `None` for this
 /// worker, which it may name too. Of its jobs this worker's agents read those
 /// a launch starts there, to follow their own; the rest are the owner's.
-fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value>> {
+fn at_worker(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
     let at = args["at"].as_str().unwrap_or_default();
     if at.is_empty() {
         return Ok(None);
@@ -219,8 +218,12 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
     if at == vendetta_projects::projects::registry::me() {
         return Ok(None);
     }
-    if name != "jobs" {
-        may_ask(control, name, Asker::Owner)?;
+    let mut for_agent = false;
+    if name != "jobs"
+        && let Err(refused) = may_ask(control, name, Asker::Owner)
+    {
+        ensure!(control.delegated(name)?, refused);
+        for_agent = true;
     }
     let link = link().with_context(|| {
         format!(
@@ -244,7 +247,11 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
             })?;
         params["agent"] = json!(there.1);
     }
-    let mut answer = send(&link, on_worker(at, name, params))?;
+    let call = on_worker(at, name, params);
+    let mut answer = match for_agent {
+        true => one_call::send_for_agent(&link, call)?,
+        false => send(&link, call)?,
+    };
     if may_ask(control, name, Asker::Owner).is_err()
         && let Some(jobs) = answer["jobs"].as_array_mut()
     {
@@ -444,22 +451,41 @@ pub fn prompts(
     Ok(listed)
 }
 
+/// `key` as this worker has it, where it names one of its own as others do.
+fn own_key(key: &str) -> Option<&str> {
+    let (worker, own) = worker_identity(key)?;
+    (vendetta_base::enrollment::worker_id().as_deref() == Some(worker)).then_some(own)
+}
+
 /// Cancels the alert `args` name on the worker that set it, or `None` for
 /// this worker's own: another's has the number this worker's listing gave it,
-/// so the one that listed it says which of its own that is.
-pub fn cancel_alert(control: &Control, args: &Value) -> Result<Option<Value>> {
+/// so the one that listed it says which of its own that is. An agent cancels
+/// only its own.
+pub fn cancel_alert(control: &mut Control, args: &Value) -> Result<Option<Value>> {
     let Some(id) = args["id"].as_u64().filter(|id| id & joins::ELSEWHERE != 0) else {
         return Ok(None);
     };
-    may_ask(control, "cancel_alert", Asker::OwnerOrWorker)?;
+    let refused = may_ask(control, "cancel_alert", Asker::OwnerOrWorker).err();
+    let agent = match &refused {
+        Some(_) => control.launcher()?,
+        None => None,
+    };
     let link = link().context(UNLINKED)?;
     let asked = asked(&link, "alerts", &json!({}));
     let found = asked.answered.iter().find_map(|(worker, _, listed)| {
-        let alerts = listed["alerts"].as_array()?;
-        let mut own = alerts.iter().filter_map(|alert| alert["id"].as_u64());
-        Some((worker, own.find(|own| joins::alert_id(worker, *own) == id)?))
+        let mut alerts = listed["alerts"].as_array()?.iter();
+        let number = |alert: &Value| alert["id"].as_u64();
+        let alert = alerts
+            .find(|alert| number(alert).is_some_and(|own| joins::alert_id(worker, own) == id))?;
+        Some((worker, number(alert)?, alert["conversation_key"].as_str()))
     });
-    let Some((worker, own)) = found else {
+    if let Some(refused) = refused {
+        let its = found
+            .and_then(|(.., key)| key)
+            .map(|key| own_key(key).unwrap_or(key));
+        ensure!(agent.is_some() && its == agent.as_deref(), refused);
+    }
+    let Some((worker, own, _)) = found else {
         let answered = |id: &str| asked.answered.iter().any(|(worker, ..)| worker == id);
         let known = super::coordinator::workers().workers;
         let mut silent = known
@@ -562,7 +588,13 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, method, &json!({})) {
-        added.extend(joins::numbered(&id, list, &result));
+        for mut entry in joins::numbered(&id, list, &result) {
+            // Set there for an agent of this worker's.
+            if let Some(own) = entry["conversation_key"].as_str().and_then(own_key) {
+                entry["conversation_key"] = json!(own);
+            }
+            added.push(entry);
+        }
     }
     extend(&mut local, list, added);
     local
@@ -1597,30 +1629,6 @@ fn by_id(
     let mut result = send(link, signed(control, claimed, call)?)?;
     restore_id(&mut result, host_id);
     Ok(Some(result))
-}
-
-/// `resume_agent` on the worker that has the conversation, which hears the
-/// owner whoever asks here, so it is told when that is not the owner. An agent
-/// this worker's own project file placed there is declared here alone.
-fn resume(
-    control: &mut Control,
-    link: &Arc<Link>,
-    name: &str,
-    args: &Value,
-) -> Result<Option<Value>> {
-    use vendetta_agents::agents::bindings;
-    if control.worker_caller() || control.is_owner()? {
-        return by_id(control, link, name, args);
-    }
-    let target = args["id"].as_str().and_then(|id| control.fleet_target(id));
-    ensure!(
-        !target.is_some_and(|target| bindings::is_declared(&target.key, "")),
-        "{}",
-        bindings::OWNER_RESUMES
-    );
-    let mut args = args.clone();
-    args["for_agent"] = json!(true);
-    by_id(control, link, name, &args)
 }
 
 /// A call naming agents by key in the arguments `names`, on the worker that

@@ -5,7 +5,7 @@ use super::lifecycle::resume;
 use super::{Handle, Target, WRAPPING, id_target, link, timeout, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Lease, Links};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     sync::Arc,
@@ -187,9 +187,9 @@ fn target_keys(links: &Links, target: &Target) -> Vec<String> {
     keys
 }
 
-/// A project file's agents in a sandbox are kept as the host's are: only
-/// the owner stops, quits, or resumes one, idle closing and renaming never
-/// do, and an owner's stop pauses it. `Some` answers the call here.
+/// A project file's agents in a sandbox are kept as the host's are: a stop
+/// pauses one, a resume ends its pause, and idle closing and renaming never
+/// touch one. `Some` answers the call here.
 fn declared_guard(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -201,7 +201,7 @@ fn declared_guard(
     if control.worker_caller()
         || !matches!(
             method,
-            "close_agent" | "close_idle_agent" | "send_message" | "rename_agent" | "resume_agent"
+            "close_agent" | "close_idle_agent" | "rename_agent" | "resume_agent"
         )
     {
         return Ok(None);
@@ -214,24 +214,13 @@ fn declared_guard(
     {
         return Ok(None);
     }
-    const KEPT: &str =
-        "declared: its project's vendetta.toml keeps it running; only the owner stops it";
     let id = text(args, "id").to_owned();
-    let owner = control.is_owner()?;
     match method {
         "close_idle_agent" => Ok(Some(serde_json::to_value(
             vendetta_protocol::rpc::agents::ClosedIdle {
                 id,
                 terminated: false,
                 rejected: true,
-            },
-        )?)),
-        "close_agent" if !owner => Ok(Some(serde_json::to_value(
-            vendetta_protocol::rpc::agents::Closed {
-                id,
-                rejected: true,
-                reason: Some(KEPT.into()),
-                ..Default::default()
             },
         )?)),
         "close_agent" => {
@@ -247,32 +236,18 @@ fn declared_guard(
             }
             result.map(Some)
         }
-        "send_message" if !owner && vendetta_agents::agents::prompts::quits(text(args, "text")) => {
-            use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
-            Ok(Some(serde_json::to_value(Sent {
-                reason: Some(SendRefusal::Other(KEPT.into())),
-                ..Sent::refused(&id)
-            })?))
-        }
         "rename_agent" => {
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
         "resume_agent" => {
-            use vendetta_agents::agents::bindings::OWNER_RESUMES;
-            control.require_owner(method).context(OWNER_RESUMES)?;
-            // Another worker's link has the owner's rights, whoever asks there.
-            ensure!(
-                args["for_agent"] != true,
-                "{OWNER_RESUMES}: asked for one who is not the owner"
-            );
-            let claim = vendetta_agents::agents::bindings::claim_owner_resume(&refs)?;
+            let claim = vendetta_agents::agents::bindings::claim_resume(&refs)?;
             let result = resume(control, links, target, args);
             if let Some(claim) = &claim {
                 let failed = result
                     .as_ref()
                     .err()
-                    .map(|error| format!("the owner's resume may have started it ({error:#})"));
-                let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
+                    .map(|error| format!("the resume may have started it ({error:#})"));
+                let _ = vendetta_agents::agents::bindings::settle_resume(claim, failed);
             }
             result.map(Some)
         }

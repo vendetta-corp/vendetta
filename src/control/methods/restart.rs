@@ -12,9 +12,8 @@ use vendetta_protocol::rpc::agents::{EndedBy, RestartAgent, Restarted};
 
 pub(super) const METHODS: &[Method] = &[("restart_agent", restart_agent)];
 
-fn restart_agent(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+fn restart_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: RestartAgent = serde_json::from_value(arguments)?;
-    control.require_owner_or_worker(name)?;
     Ok(serde_json::to_value(control.restart(
         &args.id,
         RestartBy::Owner { force: args.force },
@@ -335,7 +334,7 @@ impl Control {
             return Ok(None);
         }
         let claim = match declared {
-            Some(keys) => vendetta_agents::agents::bindings::claim_owner_resume(keys)?,
+            Some(keys) => vendetta_agents::agents::bindings::claim_resume(keys)?,
             None => None,
         };
         // Its exit is confirmed: the entry is the exited conversation's.
@@ -346,7 +345,7 @@ impl Control {
                 .as_ref()
                 .err()
                 .map(|error| format!("the restart's resume may have started it ({error:#})"));
-            let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
+            let _ = vendetta_agents::agents::bindings::settle_resume(claim, failed);
         }
         let receipt = receipt.map_err(|error| {
             error.context(
