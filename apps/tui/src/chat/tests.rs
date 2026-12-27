@@ -2945,6 +2945,73 @@ fn the_message_box_says_the_model_and_how_full_the_context_is() {
     assert!(wide.contains("─ Opus 5.6 · high ─"), "{wide}");
 }
 
+/// Read again as a chat is opened again, whatever ran meanwhile, and while its turn runs on
+/// screen: a compaction in the middle of one leaves no figure until the next response.
+#[test]
+fn the_figure_is_read_again_on_coming_back_and_while_a_turn_runs_on_screen() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    let asked = |view: &ChatView, topic: &str| {
+        let asked = view.model.outbox.iter();
+        asked
+            .filter(|f| f["action"] == "info" && f["args"]["topic"] == topic)
+            .count()
+    };
+    let answer = |view: &mut ChatView, context: Value| {
+        let last = view.model.outbox.iter().rfind(|f| f["action"] == "info");
+        let request = last.unwrap()["request"].clone();
+        view.absorb(
+            Incoming::Frame(json!({"type": "agents_result", "request": request, "action": "info",
+                "ok": true, "value": {"provider": "claude", "supported": true, "context": context}})),
+            &mut model::Changed::default(),
+        );
+    };
+    let known = || json!({"used": 5, "window": 100});
+    for topic in ["t1", "t2", "t1"] {
+        view.model.open_chat(topic);
+        view.poll();
+        answer(&mut view, known());
+    }
+    assert_eq!(asked(&view, "t1"), 2, "a whole turn may have run meanwhile");
+    view.model.open_chat("t1");
+    view.poll();
+    assert_eq!(asked(&view, "t1"), 2, "it was open all along");
+
+    let run = |view: &mut ChatView, state| {
+        let topic = view.model.chat.state.topics.get_mut("t1").unwrap();
+        topic.state = state;
+    };
+    let later = |view: &mut ChatView| {
+        view.model.infos.get_mut("t1").unwrap().asked_ms -= usage::FIGURE_MS;
+        view.poll();
+    };
+    run(&mut view, AgentState::Running);
+    view.model.infos.get_mut("t1").unwrap().moment = None;
+    view.poll();
+    answer(&mut view, Value::Null);
+    drawn(&mut view, 120, 40);
+    view.poll();
+    assert_eq!(asked(&view, "t1"), 3, "not yet");
+    later(&mut view);
+    assert_eq!(asked(&view, "t1"), 4);
+    answer(&mut view, known());
+    view.set_in_front(false);
+    later(&mut view);
+    assert_eq!(asked(&view, "t1"), 4, "another window is in front");
+    view.set_in_front(true);
+    view.poll();
+    assert_eq!(asked(&view, "t1"), 5);
+    // One that never names a window isn't asked for it.
+    answer(&mut view, json!({"used": 5}));
+    later(&mut view);
+    assert_eq!(asked(&view, "t1"), 5);
+    answer(&mut view, known());
+    run(&mut view, AgentState::Idle);
+    view.poll();
+    answer(&mut view, known());
+    later(&mut view);
+    assert_eq!(asked(&view, "t1"), 6, "its turn's end alone");
+}
+
 #[test]
 fn in_a_narrow_box_the_figure_stays_and_the_effort_goes_first() {
     let info = |used: u64, window: Option<u64>| usage::Info {

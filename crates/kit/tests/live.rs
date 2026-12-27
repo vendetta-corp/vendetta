@@ -92,4 +92,6 @@ fn a_context_window_says_how_full_it_is_from_the_start() {
     assert_eq!(context_figure(0), "0%");
     assert_eq!(context_figure(42), "42%");
     assert_eq!(context_label(42), "42% of the context used");
+    assert_eq!(context_figure(130), "100%");
+    assert_eq!(context_label(130), "100% of the context used");
 }

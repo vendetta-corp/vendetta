@@ -65,6 +65,21 @@ final class ChatFacts {
     var effort: String? { info?.model?.effort }
     /// The share of the context window in use, 0...1.
     var context: Double? { info?.context?.fraction }
+    /// Whether the harness may say it: one that counts tokens and names no window doesn't. After a
+    /// compaction it has no count yet.
+    private var tells: Bool { !unsupported && (info?.context?.used == nil || context != nil) }
+
+    /// How often a turn on screen is read again.
+    static var rereadNanoseconds: UInt64 = 30_000_000_000
+
+    /// Reads again while a turn runs on screen, until its task ends.
+    func follow(_ model: AppModel, topic: String?) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: Self.rereadNanoseconds)
+            guard !Task.isCancelled else { return }
+            if tells, UIApplication.shared.applicationState != .background { read(model, topic: topic) }
+        }
+    }
 
     /// Reads the figures unless this chat's read is out; a read of another chat is dropped. A failed
     /// read keeps what was known; another chat's figures never stand for this one.

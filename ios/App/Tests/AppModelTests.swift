@@ -5813,6 +5813,31 @@ extension AppModelTests {
         }
     }
 
+    /// While a turn runs its figures are read again by themselves; nothing else tells of them then.
+    func testARunningTurnsFiguresAreReadAgain() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let topic = "t-lead"
+        let facts = ChatFacts()
+        let usual = ChatFacts.rereadNanoseconds
+        ChatFacts.rereadNanoseconds = 50_000_000
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 370, height: 400))
+        let reader = FactsReader(facts: facts, topic: topic, info: model.state.topics[topic], running: true)
+        window.rootViewController = UIHostingController(rootView: Color.clear.modifier(reader).environment(model))
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            ChatFacts.rereadNanoseconds = usual
+            MockSocket.agentChoices[topic] = nil
+        }
+        let opened = await wait { facts.modelName != nil }
+        XCTAssertTrue(opened)
+        MockSocket.agentChoices[topic] = (name: "Sonnet 5", effort: "low")
+        let again = await wait { facts.modelName == "Sonnet 5" }
+        XCTAssertTrue(again)
+    }
+
     /// The chat's screen reads again by itself: as the server tells of a switch, and back online
     /// after a read the connection took with it.
     func testAReadLostToADisconnectIsRepeatedOnceOnline() async throws {

@@ -15,6 +15,9 @@ use serde_json::Value;
 /// How often the open view reads its agent again.
 pub(crate) const REREAD_MS: i64 = 10_000;
 
+/// How often the message box reads its agent again while a turn runs on screen.
+pub(crate) const FIGURE_MS: i64 = 30_000;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Model {
     pub id: String,
@@ -181,11 +184,12 @@ pub(crate) fn tokens(n: u64) -> String {
     n.to_string()
 }
 
+/// At most 100: a switch to a smaller model may leave more than it holds.
 fn percent_of(used: u64, window: u64) -> u64 {
     if window == 0 {
         0
     } else {
-        ((used as f64 / window as f64) * 100.0).round() as u64
+        ((used as f64 / window as f64) * 100.0).round().min(100.0) as u64
     }
 }
 
@@ -200,6 +204,14 @@ pub(crate) fn context_line(context: Option<(u64, Option<u64>)>) -> String {
             tokens(window),
             percent_of(used, window)
         ),
+    }
+}
+
+impl Info {
+    /// Whether its harness may say how full the context is: one that counts tokens and names no
+    /// window doesn't. After a compaction it has no count yet.
+    pub(crate) fn may_tell_figure(&self) -> bool {
+        self.supported && self.context.is_none_or(|(_, window)| window.is_some())
     }
 }
 

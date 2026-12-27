@@ -142,7 +142,7 @@ this device: agents, team members, and project headers. Chats keep their size.
   and says so there. Under the text are the model and effort, the permission mode, and how much of the
   context is used ("Opus 5.6 · high · 42%"), amber from 80% and red from 95%; where it gets narrow the
   mode goes first, then the effort. Pressed, the figure opens the agent's details. It is there for Claude,
-  Codex and omp agents, and after a compaction from the next answer on. On a phone held sideways, while you type,
+  Codex and omp agents, and after a compaction again within half a minute of the next answer. On a phone held sideways, while you type,
   they stand beside the text, or a note's warning in their place, and the line on its top edge, the pinned
   pages, and an open search make room for the messages. A search you type in has the box's place; **Search
   in chat** in the chat's menu brings it back.

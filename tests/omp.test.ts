@@ -2312,6 +2312,12 @@ test("a compaction omp starts by itself is told from its start to its end, and i
     await f.emit("session_compact", { fromExtension: false });
     expect(state().choice_ms).toBeGreaterThan(before);
     expect(state().updated_ms).toBe(ended.updated_ms);
+    // An end omp never tells is over with the next turn.
+    await f.emit("auto_compaction_start");
+    expect(state().compacting_ms).toBeNumber();
+    await f.emit("agent_start");
+    expect(state().compacting_ms).toBeUndefined();
+    await f.emit("agent_end", { messages: [] });
     // Another session's is not this one's.
     await f.emit("auto_compaction_start");
     await f.switchSession("other");

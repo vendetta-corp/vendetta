@@ -122,14 +122,15 @@ pub fn usage(provider_name: &str, limits: &[Limit]) -> Vec<Usage> {
 }
 
 /// How full an agent's context window is, as its message box shows it beside the model and
-/// effort: "42%", in the colour of its [`usage_band`].
+/// effort: "42%", in the colour of its [`usage_band`]. Never more than full: after a switch to a
+/// smaller model the context may be, until the next response.
 pub fn context_figure(percent: u32) -> String {
-    format!("{percent}%")
+    format!("{}%", percent.min(100))
 }
 
 /// The same for a screen reader, which doesn't see what it stands beside.
 pub fn context_label(percent: u32) -> String {
-    format!("{percent}% of the context used")
+    format!("{}% of the context used", percent.min(100))
 }
 
 /// How many of [`USAGE_BANDS`] a plan has reached.

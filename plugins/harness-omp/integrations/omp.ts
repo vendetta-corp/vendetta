@@ -1690,6 +1690,8 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     if (!root(ctx)) return;
     refused = false; resets = undefined;
     if (!turn) nextTurn();
+    // Should omp not have told a compaction's end.
+    compactingMs = undefined;
     active = true; phase = "working"; detail = "Working"; publish();
   });
   pi.on("agent_end", (event, ctx) => {

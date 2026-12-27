@@ -327,6 +327,8 @@ pub(crate) struct ChatView {
     list_area: Rect,
     /// The owner is at the chooser, and saw the open chat when last asked.
     here: bool,
+    /// Its terminal has the focus, or never says.
+    in_front: bool,
     looked: bool,
     /// The preview's keys: in the message box's place while it is idle,
     /// and on its top rule while it is written in.
@@ -452,6 +454,7 @@ impl ChatView {
             transcript_area: Rect::default(),
             list_area: Rect::default(),
             here: false,
+            in_front: true,
             looked: false,
             panel_hint: None,
             images: images::Images::new(wake.clone()),
@@ -542,7 +545,8 @@ impl ChatView {
                 self.model.read_info(&topic);
             }
         }
-        self.model.keep_info();
+        let on_screen = self.in_front && !self.model.log.shown && !self.transcript_area.is_empty();
+        self.model.keep_info(on_screen);
         self.model.ask_busy_tool_details_again();
         self.model.log_again();
         if self.model.live_due() {

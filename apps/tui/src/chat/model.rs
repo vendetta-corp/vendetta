@@ -1169,15 +1169,26 @@ impl Model {
             .is_none_or(|info| info.moment != self.topic(topic).map(Moment::of))
     }
 
-    /// Reads what the open chat's message box says of its agent, once for each [`Moment`].
-    pub(crate) fn keep_info(&mut self) {
+    /// Reads what the open chat's message box says of its agent, once for each [`Moment`], and
+    /// while its turn runs `on_screen` every [`super::usage::FIGURE_MS`].
+    pub(crate) fn keep_info(&mut self, on_screen: bool) {
         let Some(open) = self.open.clone().filter(|_| self.online()) else {
             return;
         };
         let shows = self
             .topic(&open)
             .is_some_and(|topic| topic.start.is_none() && self.read_only(topic).is_none());
-        if shows && self.info_moved(&open) {
+        let runs = on_screen
+            && (self.topic(&open)).is_some_and(|topic| topic.state == AgentState::Running);
+        let due = runs
+            && self.infos.get(&open).is_some_and(|info| {
+                super::now_ms() - info.asked_ms >= super::usage::FIGURE_MS
+                    && info
+                        .read
+                        .as_ref()
+                        .is_none_or(|(read, _)| read.may_tell_figure())
+            });
+        if shows && (due || self.info_moved(&open)) {
             self.read_info(&open);
         }
     }
@@ -1417,6 +1428,12 @@ impl Model {
     pub(crate) fn open_chat(&mut self, topic: &str) {
         if let Some(previous) = self.open.clone().filter(|prev| prev != topic) {
             self.clear_tool_details(&previous);
+        }
+        // Whole turns may have run while another chat was open.
+        if self.open.as_deref() != Some(topic)
+            && let Some(info) = self.infos.get_mut(topic)
+        {
+            info.moment = None;
         }
         self.open = Some(topic.to_owned());
         self.opened = true;
