@@ -56,7 +56,7 @@ state directory, changed only through `vendetta sandbox project`:
 | `vendetta sandbox project add --existing DIR` | DIR's git repository. A folder that is not one is refused unless `--make-git`, which runs `git init` and commits what is there. |
 | `vendetta sandbox project add --new NAME` | An empty repository with one commit in `[sandboxes] checkouts`/NAME. |
 | `vendetta sandbox project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. `-` for URL reads it from stdin. |
-| `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. [What was said in it](#its-chats) stays. Before you confirm it warns, plainly, of [work that would be lost](#what-a-removal-would-lose). A running sandbox is stopped, then read again: work that came meanwhile ends the removal, and nothing is deleted. Shares of it end first. |
+| `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. [What the history already has of its chats](#its-chats) stays. Before you confirm it warns, plainly, of [work that would be lost](#what-a-removal-would-lose). A running sandbox is stopped, then read again: work that came meanwhile ends the removal, and nothing is deleted. Shares of it end first. |
 | `vendetta sandbox project add … --runtime NAME [--cpus N] [--memory 4g] [--disk 30G]` | Runs it in `NAME`'s sandbox, kept for good: `docker`, `podman`, or a [VM](#in-a-vm); `[sandboxes] runtime` when omitted. `--cpus` and `--disk` size a VM. |
 | `vendetta sandbox project set NAME --tags a,b` | Its sandbox's tags, replacing what it had (`""` for none). |
 | `vendetta sandbox project set NAME [--memory 4g] [--cpus N] [--disk 30G]` | Its size, applied when its sandbox is next recreated; `""` (or `--cpus 0`) goes back to the default. |
@@ -203,7 +203,7 @@ project already has it, which the refusal names.
 | `vendetta sandbox create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container, or whichever of these is missing after one that failed. |
 | `vendetta sandbox start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
 | `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. The image, the volumes, and room for the new container are there before the old one goes; if the new one then fails, `create` makes it. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation; an agent that had no turn yet has nothing to resume and is named as not resumed. A person's Master that ran starts again, turn or not. |
-| `vendetta sandbox remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, its own transcripts and history, `~/projects`) and the clone. [What was said in it](#its-chats) stays. [Work that is nowhere else](#what-a-removal-would-lose) needs `--force`. A running sandbox is read before it stops, and goes on running when refused; and again after, for work that came meanwhile. |
+| `vendetta sandbox remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, its own transcripts and history, `~/projects`) and the clone. [What the history already has of its chats](#its-chats) stays. [Work that is nowhere else](#what-a-removal-would-lose) needs `--force`. A running sandbox is read before it stops, and goes on running when refused; and again after, for work that came meanwhile. |
 | `vendetta sandbox status [NAME] [--json]` | State (as your worker reads it while it runs, with why a sandbox cannot be reached), image (current only when it is what this install builds), memory, link, agents, and unfetched branches, or why they could not be read (`unfetched` is `null` then). |
 | `vendetta sandbox login NAME` | Runs `claude` inside, for `/login`: only for a project that does not have your Claude ([sharing](/running/people/#sharing)). |
 | `vendetta sandbox fetch NAME` | Brings the sandbox's branches into your repo as `refs/remotes/sandbox/*`. One the sandbox no longer has goes from there too, unless nothing else has its commits: then it stays, and `fetch` names it. For one rewritten there, `fetch` says how to keep the commits it had, when nothing else has them. When a sandbox gets a new clone, what only the last one's fetches brought moves to `refs/remotes/sandbox-kept/NAME-COMMIT` first, and a line says so. |
@@ -351,7 +351,9 @@ npm put the tools their servers need. `~/.gitconfig` (git's global config, such 
 
 What is said in a sandbox is kept on this computer, where nothing in the sandbox can change it: conversations
 with Claude, as those outside. They stay when the sandbox stops, and when it is removed, also with
-`--purge`, until you delete each chat. A stopped sandbox's chat can't be deleted: start it first. With a
+`--purge`, until you delete each chat. What was not copied
+yet, such as what was said while the link was down, goes with the volumes. A stopped sandbox's chat
+can't be deleted: start it first. With a
 [coordinator](/running/coordinator/) they are copied there too, for your own sandboxes; not another person's. 1 GB of a chat and
 10 GB of a sandbox are kept at most. The sandbox needs an image of this version ([`update`](#commands) it).
 

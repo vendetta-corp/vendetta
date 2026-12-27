@@ -108,8 +108,8 @@ pub enum Command {
         #[command(flatten)]
         of: Of,
     },
-    /// Remove a sandbox's container. What was said in its chats stays in the
-    /// history here until you delete each chat.
+    /// Remove a sandbox's container. What the history here already has of its
+    /// chats stays until you delete each chat.
     Remove {
         /// The sandbox project's name.
         name: String,

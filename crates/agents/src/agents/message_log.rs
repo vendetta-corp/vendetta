@@ -32,7 +32,7 @@ use std::{
 };
 use vendetta_harness::{
     Harness,
-    wire::{LogRead, SessionRef},
+    wire::{LogRead, LogRecord, SessionRef},
 };
 use vendetta_message_log::{
     Chat, Content, Entry, Error, Fill, Kind, Log, ReadTo, Room, Source, Watch,
@@ -54,6 +54,9 @@ const AGAIN: Duration = Duration::from_secs(60);
 /// The rest after work, in times as long as it took: at most a tenth of one core.
 const REST: u32 = 9;
 const LONGEST_REST: Duration = Duration::from_secs(5);
+/// How many of a sandbox's records are written at once, and how long others may have the log then.
+const AT_ONCE: usize = 1000;
+const BETWEEN: Duration = Duration::from_millis(1);
 /// How often a conversation that no list has is listed for early.
 const UNLISTED: u32 = 3;
 /// What a chat says whose transcript was gone before the log was kept.
@@ -830,7 +833,7 @@ impl Keeper {
                 id: record.source.clone(),
                 part: record.part.into(),
             }));
-            part::keep(&mut self.log(), &chat, records, &told, None)?;
+            self.keep(&chat, records, &told, None)?;
             if more {
                 let again = Again {
                     path: path.clone(),
@@ -844,7 +847,7 @@ impl Keeper {
             }
         } else {
             let read_to = (&*path.to_string_lossy(), read_to);
-            part::keep(&mut self.log(), &chat, records, &told, Some(read_to))?;
+            self.keep(&chat, records, &told, Some(read_to))?;
         }
         self.given_read(key, &tied);
         if there.is_none()
@@ -881,6 +884,24 @@ impl Keeper {
             files::look(self.files_of(key, target));
         }
         Ok(more)
+    }
+
+    /// Writes a part's records; a sandbox's, which may be any number, a few at a time, and the log
+    /// is free for others between them.
+    fn keep(
+        &self,
+        chat: &str,
+        records: Vec<LogRecord>,
+        told: &part::Told,
+        read_to: Option<(&str, ReadTo)>,
+    ) -> Result<(), Error> {
+        let mut records = records.into_iter();
+        while told.once && records.len() > AT_ONCE {
+            let some = records.by_ref().take(AT_ONCE).collect();
+            part::keep(&mut self.log(), chat, some, told, None)?;
+            std::thread::sleep(BETWEEN);
+        }
+        part::keep(&mut self.log(), chat, records.collect(), told, read_to)
     }
 
     fn read_to_end(&mut self, key: &Key, stamp: Option<Stamp>) {

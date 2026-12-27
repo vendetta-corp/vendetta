@@ -165,6 +165,8 @@ struct Copy {
     done: Option<(i64, bool)>,
     /// It takes no more.
     full: bool,
+    /// Another than of the one before its chat was deleted.
+    number: u64,
 }
 
 struct Store {
@@ -172,6 +174,8 @@ struct Store {
     copies: BTreeMap<String, Copy>,
     /// The sandboxes told to be over a bound.
     told: BTreeSet<String>,
+    /// How many copies were begun, or deleted, since the start.
+    numbers: u64,
 }
 
 vendetta_instance::instance_local! {
@@ -209,6 +213,12 @@ impl Copy {
 
     fn sandbox(&self) -> &str {
         sandbox_identity(&self.note.conversation).map_or("", |(name, _)| name)
+    }
+
+    /// Whether its chat was deleted, and did not run since.
+    fn is_deleted(&self, found: &Found) -> bool {
+        let ran_since = |deleted_ms| found.live && found.updated_ms > deleted_ms;
+        self.note.deleted_ms.is_some_and(|at| !ran_since(at))
     }
 
     fn save(&self) -> io::Result<()> {
@@ -268,6 +278,7 @@ impl Store {
                 files: Vec::new(),
                 live: false,
                 full: false,
+                number: 0,
             };
             while let Ok(file) = fs::metadata(copy.file(copy.files.len())) {
                 copy.files.push(file.len());
@@ -278,6 +289,7 @@ impl Store {
             root,
             copies,
             told: BTreeSet::new(),
+            numbers: 0,
         })
     }
 
@@ -303,11 +315,17 @@ impl Store {
                 live: found.live,
                 done: None,
                 full: false,
+                number: self.number(),
             };
             make_folder(&copy.folder)?;
             self.copies.insert(found.conversation.clone(), copy);
         }
         Ok(self.copies.get_mut(&found.conversation))
+    }
+
+    fn number(&mut self) -> u64 {
+        self.numbers += 1;
+        self.numbers
     }
 
     fn folder(&self, conversation: &str) -> PathBuf {
@@ -329,9 +347,7 @@ pub fn is_due(found: &Found) -> bool {
         let Some(copy) = store.copies.get_mut(&found.conversation) else {
             return Ok(true);
         };
-        if let Some(deleted_ms) = copy.note.deleted_ms
-            && !(found.live && found.updated_ms > deleted_ms)
-        {
+        if copy.is_deleted(found) {
             return Ok(false);
         }
         copy.live = found.live;
@@ -370,17 +386,26 @@ pub fn linked(sandboxes: &BTreeSet<String>) {
     });
 }
 
+/// A part asked for, of the copy with this number.
+pub struct Asked {
+    pub part: TranscriptPart,
+    copy: u64,
+}
+
 /// What to ask the sandbox for next of `found`; none once it is all here, or takes no more.
-pub fn ask(found: &Found) -> io::Result<Option<TranscriptPart>> {
+pub fn ask(found: &Found) -> io::Result<Option<Asked>> {
     with(|store| {
-        let Some(copy) = store.begin(found)?.filter(|copy| !copy.full) else {
+        let Some(copy) = (store.begin(found)?).filter(|copy| !copy.full && !copy.is_deleted(found))
+        else {
             return Ok(None);
         };
-        Ok(Some(TranscriptPart {
-            conversation_key: sandbox_identity(&copy.note.conversation)
-                .map(|(_, inner)| inner.to_owned())
-                .unwrap_or_default(),
-            from: copy.files.last().copied().unwrap_or(0),
+        let inner = sandbox_identity(&copy.note.conversation).map(|(_, inner)| inner);
+        Ok(Some(Asked {
+            part: TranscriptPart {
+                conversation_key: inner.unwrap_or_default().to_owned(),
+                from: copy.files.last().copied().unwrap_or(0),
+            },
+            copy: copy.number,
         }))
     })
 }
@@ -397,16 +422,18 @@ pub enum Took {
 }
 
 /// A part of `found`, as its sandbox answered [`ask`].
-pub fn take(found: &Found, asked: &TranscriptPart, part: &TranscriptBytes) -> Result<Took> {
+pub fn take(found: &Found, asked: &Asked, part: &TranscriptBytes) -> Result<Took> {
     let (head, before) = (bytes(&part.head, EDGE)?, bytes(&part.before, EDGE)?);
     let data = bytes(&part.data, PIECE)?;
-    let folder = directory();
+    let (folder, from) = (directory(), asked.part.from);
     let took = with(|store| {
-        let Some(copy) = store.copies.get(&found.conversation) else {
+        let copy = store.copies.get(&found.conversation);
+        // None: its chat was deleted since it was asked for.
+        let Some(copy) = copy.filter(|copy| copy.number == asked.copy) else {
             return Ok(Took::All);
         };
-        // Deleted, or begun anew, since it was asked for.
-        if copy.files.last().copied().unwrap_or(0) != asked.from {
+        // Begun anew since.
+        if copy.files.last().copied().unwrap_or(0) != from {
             return Ok(Took::More);
         }
         let whole = |copy: &Copy| copy.files.iter().sum::<u64>();
@@ -415,9 +442,7 @@ pub fn take(found: &Found, asked: &TranscriptPart, part: &TranscriptBytes) -> Re
         let sandbox: u64 = store.copies.values().filter(of).map(whole).sum();
         let name = copy.sandbox().to_owned();
         // One that is gone, or empty for now, is not another.
-        let anew = part.size > 0
-            && asked.from > 0
-            && !is_same(copy, asked.from, part.size, &head, &before)?;
+        let anew = part.size > 0 && from > 0 && !is_same(copy, from, part.size, &head, &before)?;
         let new = data.len() as u64;
         let over = taken + new > CHAT_BYTES || sandbox + new > SANDBOX_BYTES;
         if over || anew && copies >= COPIES {
@@ -436,7 +461,7 @@ pub fn take(found: &Found, asked: &TranscriptPart, part: &TranscriptBytes) -> Re
             write(copy, copies, &[])?;
             return Ok(Took::More);
         }
-        let all = data.is_empty() || asked.from + new >= part.size;
+        let all = data.is_empty() || from + new >= part.size;
         if !data.is_empty() {
             write(copy, copies.saturating_sub(1), &data)?;
         }
@@ -588,6 +613,7 @@ pub(super) fn delete(conversation: &str) -> io::Result<()> {
             live: false,
             done: None,
             full: false,
+            number: store.number(),
         };
         copy.save()?;
         for entry in fs::read_dir(&copy.folder)? {

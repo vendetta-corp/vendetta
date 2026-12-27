@@ -31,6 +31,8 @@ const GAP: Duration = Duration::from_secs(1);
 /// The most parts of one chat, and of one sandbox, before the others' turn.
 const CHAT_PARTS: usize = 16;
 const SANDBOX_PARTS: usize = 64;
+/// How long one sandbox's turn takes, but for the part it is at.
+const TURN: Duration = Duration::from_secs(15);
 /// The rest after a part, in times as long as it took.
 const REST: u32 = 3;
 const LONGEST_REST: Duration = Duration::from_secs(5);
@@ -187,13 +189,14 @@ impl<B: Fn()> Copier<B> {
     }
 
     fn copy(&mut self, link: &Link, due: &[Found]) -> Turn {
+        let until = Instant::now() + vendetta_protocol::deadline("SANDBOX_CHATS_TURN", TURN);
         let mut parts = 0;
         let mut more = false;
         for found in due {
-            if parts >= SANDBOX_PARTS {
+            if parts >= SANDBOX_PARTS || parts > 0 && Instant::now() >= until {
                 return Turn::More;
             }
-            match self.chat(link, found, &mut parts) {
+            match self.chat(link, found, &mut parts, until) {
                 Turn::Done => {}
                 Turn::More => more = true,
                 stop => return stop,
@@ -205,8 +208,11 @@ impl<B: Fn()> Copier<B> {
         }
     }
 
-    fn chat(&mut self, link: &Link, found: &Found, parts: &mut usize) -> Turn {
-        for _ in 0..CHAT_PARTS {
+    fn chat(&mut self, link: &Link, found: &Found, parts: &mut usize, until: Instant) -> Turn {
+        for at in 0..CHAT_PARTS {
+            if at > 0 && Instant::now() >= until {
+                break;
+            }
             (self.beat)();
             let asked = match copies::ask(found) {
                 Ok(Some(asked)) => asked,
@@ -215,7 +221,7 @@ impl<B: Fn()> Copier<B> {
             };
             *parts += 1;
             let began = Instant::now();
-            let params = serde_json::to_value(&asked).unwrap_or_default();
+            let params = serde_json::to_value(&asked.part).unwrap_or_default();
             let answer = link.call(
                 "transcript_part",
                 params,

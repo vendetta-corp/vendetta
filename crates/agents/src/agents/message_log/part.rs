@@ -3,6 +3,10 @@
 use super::given::split;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+};
 use vendetta_harness::native::{DialogEnd, StoredRow};
 use vendetta_harness::wire::{Asks, Decided, DecidedBy, LogRecord, LogSaid};
 use vendetta_message_log::{Content, Entry, Kind, Log, NewFile, ReadTo, Result, Row, Source};
@@ -18,6 +22,9 @@ pub(super) type Senders<'a> = dyn Fn(&str, i64) -> Vec<(Origin, i64)> + 'a;
 
 /// How much later a message is known to be sent than its harness may have stored it.
 pub(super) const NOTED_MS: i64 = 5_000;
+
+/// How many senders of a sandbox's prompts are looked for at once.
+const SENDER_LOOKS: usize = 16;
 
 /// What is known of a part's records beside the transcript.
 pub(super) struct Told<'a> {
@@ -54,6 +61,18 @@ pub(super) fn keep(
         true => log.append(chat, &once(log, chat, entries)?, read_to),
         false => log.append(chat, entries, read_to),
     };
+    // Each look for a sender reads the chat's rows: a sandbox's transcript may ask for any number.
+    let looks = Cell::new(0);
+    let senders = |text: &str, at_ms| {
+        if told.once && looks.get() >= SENDER_LOOKS {
+            return Vec::new();
+        }
+        let senders = (told.senders)(text, at_ms);
+        looks.set(looks.get() + senders.len());
+        senders
+    };
+    // A call ends once, however often its transcript says so.
+    let mut ended_calls = HashSet::new();
     let mut entries: Vec<Entry> = Vec::with_capacity(records.len());
     for (record, request) in split(records, told.tied) {
         let source = Source {
@@ -69,7 +88,9 @@ pub(super) fn keep(
             } => {
                 let call = Source { id: call, part: 0 };
                 let ended = |entry: &mut Entry| end(&mut entry.content.data, failed, record.ts_ms);
+                let known = told.once && !ended_calls.insert(call.clone());
                 match entries.iter_mut().rfind(|entry| entry.source == call) {
+                    _ if known => {}
                     Some(entry) => ended(entry),
                     None => {
                         if let Some(mut entry) = log.find(chat, &call)?.map(again) {
@@ -119,7 +140,7 @@ pub(super) fn keep(
                     keep_end(&mut entry.content.data, known.as_deref());
                 }
                 if entry.kind == Kind::Message && entry.request.is_none() {
-                    find_sender(log, chat, &mut entry, &entries, told.senders)?;
+                    find_sender(log, chat, &mut entry, &entries, &senders)?;
                 }
                 entries.push(entry);
             }
@@ -153,28 +174,37 @@ pub(super) fn keep(
 /// Those of `entries` the log lacks, each once, and the calls in it that they give their end.
 fn once(log: &Log, chat: &str, entries: &[Entry]) -> Result<Vec<Entry>> {
     let has_end = |data: &Option<String>| told(data.clone()).contains_key("ended_ms");
+    let is_call = |kind| matches!(kind, Kind::Tool | Kind::Question | Kind::Approval);
     let mut new: Vec<Entry> = Vec::with_capacity(entries.len());
+    // Where each is in `new`; none of a row that stays as it is.
+    let mut places: HashMap<&Source, Option<usize>> = HashMap::new();
     for entry in entries {
-        let said = new.iter().position(|new| new.source == entry.source);
-        let mut first = match said {
-            Some(at) => new[at].clone(),
-            None => match log.find(chat, &entry.source)? {
-                Some(row) => again(row),
-                None => {
-                    new.push(entry.clone());
-                    continue;
-                }
-            },
+        let ends = is_call(entry.kind) && has_end(&entry.content.data);
+        let place = match places.get(&entry.source) {
+            Some(place) => *place,
+            None => {
+                let known = log.find(chat, &entry.source)?;
+                // One still without its end may get it here.
+                let open = |row: &Row| is_call(row.kind) && !has_end(&row.data);
+                let first = match known {
+                    None => Some(entry.clone()),
+                    Some(row) if ends && open(&row) => Some(again(row)),
+                    Some(row) if open(&row) => continue,
+                    Some(_) => None,
+                };
+                let place = first.map(|first| {
+                    new.push(first);
+                    new.len() - 1
+                });
+                places.insert(&entry.source, place);
+                place
+            }
         };
-        let is_call = |kind| matches!(kind, Kind::Tool | Kind::Question | Kind::Approval);
-        let ends = is_call(first.kind) && is_call(entry.kind) && has_end(&entry.content.data);
-        if !ends || has_end(&first.content.data) {
+        let Some(first) = place.map(|at| &mut new[at]).filter(|_| ends) else {
             continue;
-        }
-        keep_end(&mut first.content.data, entry.content.data.as_deref());
-        match said {
-            Some(at) => new[at] = first,
-            None => new.push(first),
+        };
+        if is_call(first.kind) && !has_end(&first.content.data) {
+            keep_end(&mut first.content.data, entry.content.data.as_deref());
         }
     }
     Ok(new)

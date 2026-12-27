@@ -63,7 +63,7 @@ impl Inside {
         assert!(copies::is_due(&found));
         for count in 1..100 {
             let asked = copies::ask(&found).unwrap().unwrap();
-            let part = self.part(asked.from, piece);
+            let part = self.part(asked.part.from, piece);
             if copies::take(&found, &asked, &part).unwrap() == Took::All {
                 assert!(!copies::is_due(&found));
                 return count;
@@ -247,9 +247,68 @@ fn a_deleted_chat_of_a_sandbox_leaves_no_copy_and_comes_back_only_once_it_runs_a
     assert!(!copies::is_due(&inside.found()));
     inside.live = true;
     assert!(!copies::is_due(&inside.found()), "it was said before");
-    std::thread::sleep(Duration::from_millis(2));
-    inside.updated_ms = chrono::Utc::now().timestamp_millis();
+    let deleted = chrono::Utc::now().timestamp_millis();
+    while inside.updated_ms <= deleted {
+        std::thread::yield_now();
+        inside.updated_ms = chrono::Utc::now().timestamp_millis();
+    }
     assert!(copies::is_due(&inside.found()));
+}
+
+#[test]
+fn a_part_on_its_way_when_its_chat_is_deleted_brings_nothing_back() {
+    let desk = Desk::new("log-sandbox-late");
+    let _entered = desk.instance.enter();
+    let mut inside = Inside::new(lines(&desk.turn("one")));
+    inside.live = false;
+    let found = inside.found();
+    let asked = copies::ask(&found).unwrap().unwrap();
+    fs::create_dir_all(directory()).unwrap();
+    forget(&[boxed().1]).unwrap();
+    copies::take(&found, &asked, &inside.part(0, 1 << 18)).unwrap();
+    assert!(!keeps_copy());
+    // Nor one asked for by a listing from before.
+    assert!(copies::ask(&found).unwrap().is_none());
+    assert!(!copies::is_due(&found));
+}
+
+#[test]
+fn a_line_of_very_many_blocks_never_keeps_the_log_from_others_for_long() {
+    let desk = Desk::new("log-sandbox-long");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let blocks = vec![json!({"type": "thinking", "thinking": "x"}); 470_000];
+    let line = desk.record("long", "assistant", "end_turn", json!(blocks));
+    let mut records = desk.turn("one");
+    records.push(line);
+    let inside = Inside::new(lines(&records));
+    assert!(inside.bytes.len() > 16_000_000);
+    inside.copied(1 << 18);
+    let log = Arc::downgrade(&keeper.log);
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let waits = {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let mut longest = Duration::ZERO;
+            while !done.load(std::sync::atomic::Ordering::Acquire) {
+                let Some(log) = log.upgrade() else { break };
+                let began = Instant::now();
+                drop(copier::lock(&log));
+                longest = longest.max(began.elapsed());
+                // sleep-ok: it asks for the log now and then, as the copier does.
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            longest
+        })
+    };
+    read(&desk, &mut keeper);
+    done.store(true, std::sync::atomic::Ordering::Release);
+    let longest = waits.join().unwrap();
+
+    assert!(longest < Duration::from_secs(5), "{longest:?}");
+    let chat = &keeper.chats[&boxed()].id;
+    let last = keeper.log().page(chat, None, 1).unwrap().rows[0].n;
+    assert!(last > Some(470_000), "{last:?}");
 }
 
 fn keeps_copy() -> bool {
@@ -321,7 +380,7 @@ fn what_a_sandbox_answers_names_no_path_and_is_bounded() {
             break;
         }
         while let Some(asked) = copies::ask(&found).unwrap() {
-            let part = inside.part(asked.from, 1 << 18);
+            let part = inside.part(asked.part.from, 1 << 18);
             if copies::take(&found, &asked, &part).unwrap() == Took::All {
                 break;
             }

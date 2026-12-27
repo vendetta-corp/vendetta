@@ -711,7 +711,7 @@ fn agreed(losing: &[cli::Loss]) -> Vec<String> {
 
 /// What a removal leaves here of a sandbox's chats.
 pub(super) const LOG_STAYS: &str =
-    "Not what was said in its chats: that stays in the history until you delete each chat";
+    "What the history already has of its chats stays until you delete each chat";
 
 /// The plan names its project, whether its folder goes, and a digest of the
 /// lines, each conversation's by its process: removal goes ahead only while they

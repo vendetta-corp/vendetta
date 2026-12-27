@@ -999,7 +999,7 @@ pub(super) fn remove(
             ""
         }
     );
-    println!("What was said in its chats stays in the history until you delete each chat");
+    println!("What the history already has of its chats stays until you delete each chat");
     Ok(())
 }
 

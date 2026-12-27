@@ -115,6 +115,20 @@ fn a_sandbox_that_never_answers_holds_no_other_and_rests() {
 }
 
 #[test]
+fn a_sandbox_that_always_has_more_leaves_the_next_its_turn() {
+    let (_folder, instance) = instance("sandbox-chats-more");
+    instance.set_var("VENDETTA_TEST_SANDBOX_CHATS_TURN_MS", "0");
+    let _entered = instance.enter();
+    let mut endless = whole("one\n");
+    endless["size"] = json!(1_000_000);
+    let linked = linked(&[("list_history", listing(&["a", "b"])), (ASK, Ok(endless))]);
+    running(&linked);
+    let more = Copier::new(|| {}).pass(&all_of(&[("m", &linked)]));
+    assert!(more, "the rest of it is for its next turn");
+    assert_eq!(linked.sandbox.asked(ASK).len(), 1);
+}
+
+#[test]
 fn an_older_image_is_asked_once_and_a_chat_it_refuses_holds_no_other() {
     let (_folder, instance) = instance("sandbox-chats-refused");
     let _entered = instance.enter();
