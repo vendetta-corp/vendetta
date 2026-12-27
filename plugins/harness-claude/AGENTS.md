@@ -106,7 +106,7 @@ plan or other dialog, or close a panel.
   unrun, its identical repeat approved once in the same loop, where Claude would ask, within
   2 minutes of its next whole response (an hour in all), in that turn or its continuation
   (`approvals.js`). A second one moves the record (`approval_ms`), so it is read and alerts.
-- A plan (`plans.js`) is answered in its hook; a changed one has a new id; the mode is Claude's.
+- A plan (`plans.js`) is answered in its hook; a changed one has a new id; Claude sets the mode.
   Person-only and capped dialogs are only told (`terminal`).
 - Never answer trust dialogs. Managed launches pre-accept trust for the git root (or
   directory) via `hasTrustDialogAccepted` under Claude's config lock and set
@@ -115,7 +115,7 @@ plan or other dialog, or close a panel.
 - A command unsettled while a dialog holds Claude's keys, or sent during one, settles
   `terminal` (`terminal_prompt`), never queued.
 - Dialogs the Mod did not raise (Claude's confirmations, MCP elicitations) are published as
-  `dialog`, reading `input`. The owner alone answers from a chat (`answer_agent_dialog`)
+  `dialog`, reading `input`. The owner answers in chat (`answer_agent_dialog`)
   by keys: a digit, a one-field MCP form, else off the
   screen (`blocker.rs`). The worker types through its pinned-pane guard, only once the dialog
   has shown 150 ms; one still open after is the terminal's, never typed again. Esc only on
