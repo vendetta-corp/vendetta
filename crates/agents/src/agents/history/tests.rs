@@ -1351,7 +1351,7 @@ fn a_receipt_is_void_for_good_once_its_conversation_runs_again() {
     let both = both.each_ref().map(String::as_str);
     assert_eq!(deleted_for_good(&both).unwrap(), [key("second")]);
     // The process that was deleted voids nothing, late as its word may be.
-    void_receipts(&dir, &ran(base, "second"));
+    void_receipts(&dir, &ran(base, "second"), |_| true);
     assert!(deleted("second"));
     // Another runs it: what it wrote goes, and the receipt stays void.
     append(&dir, "hook", &ran(base + 1, "second")).unwrap();
@@ -1362,17 +1362,82 @@ fn a_receipt_is_void_for_good_once_its_conversation_runs_again() {
     // Deleted once more, it is.
     delete(base + 1, "second");
     assert!(deleted("second"));
-    // A run recorded without the mark leaves it when its record goes at last.
+    // A run recorded without the mark leaves it when its record goes at last; a
+    // record older than the receipt is no run after it, there or gone.
     let kept = dir.join("kept-codex-7-99.json");
-    fs::write(&kept, serde_json::to_vec(&[ran(7, "second")]).unwrap()).unwrap();
-    assert!(!deleted("second"));
-    prune_kept(&kept);
-    assert!(!kept.exists() && !deleted("second"));
+    let hour = 60 * 60 * 1000;
+    for (later, stands) in [(-hour, true), (hour, false)] {
+        let mut record = ran(7, "second");
+        record.updated_ms = chrono::Utc::now().timestamp_millis() + later;
+        fs::write(&kept, serde_json::to_vec(&[record]).unwrap()).unwrap();
+        assert_eq!(deleted("second"), stands);
+        assert_eq!(conversation_deleted("codex", "second").unwrap(), stands);
+        prune_kept(&kept);
+        assert!(!kept.exists());
+        assert_eq!(deleted("second"), stands);
+    }
     // What can't be read proves nothing.
     delete(8, "third");
     assert!(deleted("third"));
+    // A sandbox's or another worker's is theirs to say: nothing here marks it.
+    let own = key("third");
+    let wrapped = [
+        vendetta_protocol::sandbox_key("box", &own).unwrap(),
+        vendetta_protocol::worker_key("00112233aabbccdd", &own).unwrap(),
+    ];
+    assert!(
+        deleted_for_good(&wrapped.each_ref().map(String::as_str))
+            .unwrap()
+            .is_empty()
+    );
     fs::write(journal(9), "{").unwrap();
     assert!(deleted_for_good(&[&key("third")]).is_err());
+}
+
+/// A process that left the conversation by `/clear` before its deletion, and still
+/// runs, has a record of it: no later run, until it goes back to the conversation.
+#[test]
+fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
+    vendetta_layers_testing::serve();
+    let (dir, receipts) = (directory(), lifecycle::directory());
+    let pid = std::process::id();
+    let start = crate::agents::discovery::process_start(pid);
+    let ran = |running: bool, session: &str| {
+        let mut entry = entry();
+        entry.session_id = session.into();
+        if running {
+            entry.boot = boot_id().into();
+            (entry.pid, entry.process_start) = (pid, start.clone());
+        }
+        entry
+    };
+    let key = lifecycle::conversation(&ran(true, "left"));
+    let gone = || !deleted_for_good(&[&key]).unwrap().is_empty();
+    append(&dir, "hook", &ran(false, "left")).unwrap();
+    for session in ["left", "other"] {
+        append(&dir, "hook", &ran(true, session)).unwrap();
+    }
+    assert!(!ran(true, "left").process_exited() && !gone());
+    let mut ended = ran(false, "left");
+    ended.exited = true;
+    let made = lifecycle::prepare(&receipts, &[(ended, Vec::new())]).unwrap();
+    assert!(lifecycle::recover_prepared(&receipts, &made[0]).unwrap());
+    let sessions = || {
+        let entries = load_newest(&dir, 0, usize::MAX, Window::Any).into_iter();
+        entries.map(|entry| entry.session_id).collect::<Vec<_>>()
+    };
+    assert_eq!(sessions(), ["other"], "the running one stays recorded");
+    assert!(gone());
+    append(&dir, "hook", &ran(true, "other")).unwrap();
+    assert!(gone());
+    // It goes back: used from here on, also once its journal dropped the record.
+    append(&dir, "hook", &ran(true, "left")).unwrap();
+    assert_eq!(sessions(), ["left", "other"]);
+    assert!(!gone());
+    for file in fs::read_dir(&dir).unwrap().flatten() {
+        fs::remove_file(file.path()).unwrap();
+    }
+    assert!(!gone());
 }
 
 #[test]

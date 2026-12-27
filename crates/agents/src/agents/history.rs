@@ -498,39 +498,52 @@ struct Deleted {
 }
 
 /// Whether the owner deleted this conversation from the history in the last
-/// week, as a reusing schedule must know before resuming it. One a journal
-/// records ran again since: a deletion leaves no record of it.
+/// week, as a reusing schedule must know before resuming it. One with a later
+/// record ran again since.
 pub fn conversation_deleted(provider: &str, session_id: &str) -> Result<bool> {
     conversation_deleted_in(&directory(), provider, session_id)
 }
 
-/// Those of `keys` that were deleted for good: a deletion's receipt names
-/// exactly this conversation, and no process ran it again, by the receipt's mark
-/// or by a journal. A journal that can't be read is an error.
+/// Those of `keys`, this computer's own, that were deleted for good: a
+/// deletion's receipt names exactly this conversation, and no process ran it
+/// again, by the receipt's mark or by a later record. One of a sandbox or
+/// another worker is never among them, as nothing here marks its receipt. A
+/// journal that can't be read is an error.
 pub fn deleted_for_good(keys: &[&str]) -> Result<Vec<String>> {
     let requests = lifecycle::list(&lifecycle::directory())?;
-    let mut deleted: Vec<&str> = keys.to_vec();
-    deleted.retain(|key| {
-        let mut receipts = lifecycle::carried_out(&requests, key);
-        receipts.any(|request| !request.ran_again)
-    });
+    let mut deleted = std::collections::BTreeMap::new();
+    for key in keys.iter().copied().filter(|key| {
+        vendetta_protocol::conversation_identity(key).is_some()
+            || vendetta_protocol::process_identity(key).is_some()
+    }) {
+        let receipts = lifecycle::carried_out(&requests, key);
+        let standing: Vec<_> = receipts.filter(|request| !request.ran_again).collect();
+        if !standing.is_empty() {
+            deleted.insert(key, standing);
+        }
+    }
     if deleted.is_empty() {
         return Ok(Vec::new());
     }
-    let before = unread();
-    let recorded = recorded_of(&deleted);
+    let (before, now) = (unread(), chrono::Utc::now().timestamp_millis());
+    load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
+        // One receipt of it that this run did not follow is enough.
+        deleted.retain(|key, standing| {
+            !entry.is_conversation(key) || !standing.iter().all(|request| request.is_before(entry))
+        });
+        false
+    });
     ensure!(unread() == before, "The history can't be read whole");
-    let deleted = deleted.into_iter().map(str::to_owned);
-    Ok(deleted.filter(|key| !recorded.contains(key)).collect())
+    Ok(deleted.into_keys().map(str::to_owned).collect())
 }
 
-/// Voids the receipts of a deletion of the conversation `entry`, whose process
-/// ran it again ([`lifecycle::ran_again`]).
-fn void_receipts(dir: &Path, entry: &Entry) {
+/// Voids the receipts that `older` takes of a deletion of the conversation
+/// `entry`, whose process ran it again ([`lifecycle::ran_again`]).
+fn void_receipts(dir: &Path, entry: &Entry, older: impl Fn(&lifecycle::Request) -> bool) {
     let Some(state) = dir.parent().filter(|_| !entry.session_id.is_empty()) else {
         return;
     };
-    if let Err(error) = lifecycle::ran_again(&state.join("notifications"), entry) {
+    if let Err(error) = lifecycle::ran_again(&state.join("notifications"), entry, older) {
         eprintln!("A deleted conversation runs again, and its receipt can't say so: {error:#}");
     }
 }
@@ -618,18 +631,20 @@ fn newest_of(
 }
 
 fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Result<bool> {
-    Ok(!session_id.is_empty()
-        && deleted_lately(dir, |removed| {
-            removed.agent.1 == provider && removed.session_id == session_id
-        })?
-        && load_newest_where(
-            dir,
-            chrono::Utc::now().timestamp_millis(),
-            usize::MAX,
-            Window::Any,
-            |entry| entry.provider == provider && entry.session_id == session_id,
-        )
-        .is_empty())
+    let now = chrono::Utc::now().timestamp_millis();
+    let deleted = deleted(dir)?.into_iter().filter(|removed| {
+        removed.agent.1 == provider
+            && removed.session_id == session_id
+            && removed.deleted_ms >= now - MAX_AGE_MS
+    });
+    let last = deleted.map(|removed| removed.deleted_ms).max();
+    let Some(last) = last.filter(|_| !session_id.is_empty()) else {
+        return Ok(false);
+    };
+    let later = load_newest_where(dir, now, usize::MAX, Window::Any, |entry| {
+        entry.provider == provider && entry.session_id == session_id && entry.updated_ms > last
+    });
+    Ok(later.is_empty())
 }
 
 fn process_deleted_in(dir: &Path, agent: &(String, String, u32, String)) -> Result<bool> {
@@ -768,7 +783,16 @@ pub(crate) fn delete_from(
             continue;
         };
         let before = entries.len();
+        let last = entries.last().cloned();
         entries.retain(|saved| {
+            // A running process left it by `/clear` or `/resume`: that record goes
+            // too, or it would pass for a later run. The process stays recorded.
+            let left = last
+                .as_ref()
+                .is_some_and(|last| last.same_process(saved) && !last.same_conversation(entry));
+            if left && saved.same_conversation(entry) && !saved.process_exited() {
+                return false;
+            }
             if saved.same_process(entry)
                 || (saved.same_conversation(entry) && saved.process_exited())
             {
@@ -908,8 +932,9 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
             return Ok(Appended::Written);
         }
     }
-    if !(entries.iter()).any(|saved| saved.session_id == entry.session_id) {
-        void_receipts(dir, &entry);
+    // It runs this one from here on, for the first time or again.
+    if (entries.last()).is_none_or(|last| last.session_id != entry.session_id) {
+        void_receipts(dir, &entry, |_| true);
     }
     entries.push(entry);
     if entries.len() > JOURNAL_LIMIT {
@@ -1086,7 +1111,9 @@ fn prune_kept(path: &Path) {
     }) {
         // The last that shows its conversations ran.
         if let Some(dir) = path.parent() {
-            entries.iter().for_each(|entry| void_receipts(dir, entry));
+            for entry in &entries {
+                void_receipts(dir, entry, |request| request.is_before(entry));
+            }
         }
         let _ = fs::remove_file(path);
     }

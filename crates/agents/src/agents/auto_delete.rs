@@ -287,6 +287,8 @@ impl Judge {
                 .map(|requests| {
                     requests
                         .iter()
+                        // One used again since is a conversation like any other.
+                        .filter(|request| !request.ran_again)
                         .map(|request| request.conversation_key.clone())
                         .collect()
                 })

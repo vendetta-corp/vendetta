@@ -96,14 +96,36 @@ fn save(path: &Path, request: &Request) -> Result<()> {
 /// removed by unlinking one, so any change to its requests changes this.
 pub type FolderStamp = (u64, i64, i64, i64, i64);
 
-/// Voids for good each receipt of the conversation `entry` runs that another
-/// process has: whoever ran it again uses it, whatever becomes of its journal.
-pub(super) fn ran_again(directory: &Path, entry: &Entry) -> Result<()> {
+impl Request {
+    /// When it was made, which its ID holds ([`prepare`]).
+    fn made_ms(&self) -> i64 {
+        let nanos = self.id.split('-').nth(1).and_then(|at| at.parse().ok());
+        nanos.map_or(i64::MAX, |nanos: i64| nanos / 1_000_000)
+    }
+
+    /// Whether `entry` is of a later run of its conversation. A process that had
+    /// left the conversation before the deletion can have an older record of it.
+    pub(super) fn is_before(&self, entry: &Entry) -> bool {
+        self.conversation_key == conversation(entry)
+            && self.process_key != process(entry)
+            && self.made_ms() < entry.updated_ms
+    }
+}
+
+/// Voids for good each receipt of the conversation `entry` that another process
+/// has and `older` takes: whoever ran it again uses it, whatever becomes of its
+/// journal.
+pub(super) fn ran_again(
+    directory: &Path,
+    entry: &Entry,
+    older: impl Fn(&Request) -> bool,
+) -> Result<()> {
     let (conversation, process) = (conversation(entry), process(entry));
     let of_another = |request: &Request| {
         !request.ran_again
             && request.conversation_key == conversation
             && request.process_key != process
+            && older(request)
     };
     let requests = list(directory)?;
     if !requests.iter().any(of_another) {
@@ -1041,6 +1063,7 @@ mod tests {
         let mut again = first.clone();
         again.pid += 1;
         again.process_start = "200".into();
+        again.updated_ms = chrono::Utc::now().timestamp_millis() + 1;
         assert!(again.process_exited());
         record(&again);
         assert_eq!(listed(), [again.pid]);
