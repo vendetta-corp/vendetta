@@ -466,7 +466,13 @@ extension AppModel {
     /// Whether Vendetta would know the message for the one it may have: the same device, within the day it keeps its ID.
     func knownAgain(_ client: String) -> Bool {
         guard let first = attempts[client] else { return true }
-        return first.device == device && Date().timeIntervalSince(first.at) < 23 * 3600
+        // Further ahead, it was timed by a clock since set right: how long ago it was is not known.
+        return first.device == device && (-60..<23 * 3600).contains(Date().timeIntervalSince(first.at))
+    }
+
+    /// `knownAgain`, by the server that serves now: the message went to no other.
+    private func knownHere(_ client: String) -> Bool {
+        knownAgain(client) && !state.wentElsewhere(clientId: client, server: directId)
     }
 
     /// Paired anew, this iPhone is another device: what went before and was not answered would run again. Its messages
@@ -553,7 +559,7 @@ extension AppModel {
         uploadSends[clientId] = UploadSend(topic: topic, uploads: ids, at: Date())
         saveUploadSends()
         uploadProgress[clientId] = 0
-        let known = knownAgain(clientId)
+        let known = knownHere(clientId)
         uploadTasks[clientId]?.cancel()
         uploadTasks[clientId] = Task { [weak self] in
             guard let self else { return }
@@ -570,7 +576,7 @@ extension AppModel {
             if let failure {
                 self.toast = Toast(text: failure, isError: true)
                 self.failLocal(clientId: clientId, message: failure)
-            } else if known, !self.knownAgain(clientId) {
+            } else if known, !self.knownHere(clientId) {
                 self.failLocal(clientId: clientId, message: ChatState.unconfirmed)
             } else {
                 if lost { self.showSendingAgain(clientId, in: topic) }

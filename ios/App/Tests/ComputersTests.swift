@@ -282,6 +282,43 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(sends("a clip for a day"), 1)
     }
 
+    /// The coordinator goes silent as the owner's Send again uploads the clip: desk serves next.
+    func testAClipGoingUpAgainAsAnotherComputerServesDoesNotSendItsMessageThere() async throws {
+        let computers = await started()
+        let model = computers.model
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "a clip, then desk", topic: "t-thinking", attachments: [try clip()])
+        let own = { model.state.messages["t-thinking"]?.last { $0.from == .owner && $0.text == "a clip, then desk" } }
+        await until("it went, and its link dropped") { self.sends("a clip, then desk") == 1 && !model.isOnline }
+        MockFleet.setDown(true)
+        await until("not by itself to desk") { model.direct?.name == "desk" && own()?.error == ChatState.unconfirmed }
+        MockFleet.setDown(false)
+        await until("the coordinator again, with desk") {
+            model.direct == nil && model.synced && model.unreachableWorker(model.state.topics["t-thinking"]) == nil
+        }
+        let failed = try XCTUnwrap(own())
+        XCTAssertFalse(model.mayRunTwice(failed), "the coordinator would know it")
+        MockSocket.uploads.delay = 1_500
+        model.resend(failed)
+        let client = try XCTUnwrap(failed.clientId)
+        await until("its clip goes up") { model.uploadTasks[client] != nil }
+        MockFleet.setDown(true)
+        await until("direct to desk") { model.direct?.name == "desk" && model.isOnline }
+        XCTAssertNotNil(model.uploadTasks[client], "still going up")
+        MockSocket.uploads.delay = 0
+        await until("it says so") { own()?.error == ChatState.unconfirmed && model.uploadTasks[client] == nil }
+        XCTAssertEqual(sends("a clip, then desk"), 1, "never sent to desk")
+        XCTAssertTrue(model.mayRunTwice(try XCTUnwrap(own())))
+    }
+
+    func testAnAttemptTimedByAClockSinceSetRightIsNotKnownAgain() async throws {
+        let model = await started().model
+        for (ahead, known) in [(0.0, true), (30, true), (3600, false), (2 * 86_400, false)] {
+            model.attempts["c"] = .init(device: "d", topic: nil, at: Date(timeIntervalSinceNow: ahead))
+            XCTAssertEqual(model.knownAgain("c"), known, "\(ahead) s ahead")
+        }
+    }
+
     func testAnAnswerTheChatAloneShowsForgetsTheAttempt() async throws {
         let model = await started().model
         MockSocket.cutSends = [.unheard]
