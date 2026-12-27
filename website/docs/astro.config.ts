@@ -9,6 +9,8 @@ import { sidebar } from "./src/sidebar";
 import { MISSING_MEDIA, remarkVendetta } from "./src/plugins/remark-vendetta";
 
 const shared = fileURLToPath(new URL("../shared", import.meta.url));
+// The app's tokens, which shared/look.css builds on.
+const tokens = fileURLToPath(new URL("../../web/src/styles", import.meta.url));
 
 // MEDIA_BASE as a folder: the dev server answers /media/ from it, and a build links
 // dist/media to it so `bun run preview` shows the same files. Never deploy that build.
@@ -27,10 +29,11 @@ export default defineConfig({
   server: { port: 4431 },
   markdown: {
     processor: unified({ remarkPlugins: [remarkVendetta] }),
-    // Tokens are coloured by CSS variables, set from the product's --tok-* in code.css.
+    // Tokens are coloured by CSS variables, set from the product's --tok-* in content.css.
     shikiConfig: { theme: "css-variables", wrap: false },
   },
-  vite: { server: { fs: { allow: [".", shared] } } },
+  // The oldest browsers that know light-dark(): Safari 17 still needs its prefix for the blur under the bar.
+  vite: { build: { cssTarget: ["chrome123", "firefox120", "safari17.5"] }, server: { fs: { allow: [".", shared, tokens] } } },
   integrations: [
     starlight({
       title: "Vendetta docs",
@@ -42,7 +45,7 @@ export default defineConfig({
       lastUpdated: true,
       pagination: true,
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
-      customCss: ["./src/styles/fonts.css", "./src/styles/theme.css", "./src/styles/content.css"],
+      customCss: ["./src/styles/theme.css", "./src/styles/content.css"],
       sidebar: sidebar(),
       components: {
         Header: "./src/components/Header.astro",

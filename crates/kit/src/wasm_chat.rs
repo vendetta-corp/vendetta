@@ -616,10 +616,10 @@ impl WebChatEngine {
         report(&mut self.chat, vec![], false, Map::new())
     }
 
-    /// Notes the server a send is written to (`Chat::went_to`).
+    /// Notes that a send is written to the server (`Chat::went_to`).
     #[wasm_bindgen(js_name = wentTo)]
-    pub fn went_to(&mut self, client_id: &str, server: Option<String>) -> String {
-        self.chat.went_to(client_id, server.as_deref());
+    pub fn went_to(&mut self, client_id: &str) -> String {
+        self.chat.went_to(client_id, None);
         report(&mut self.chat, vec![], false, Map::new())
     }
 
@@ -628,14 +628,6 @@ impl WebChatEngine {
     pub fn fail_local(&mut self, client_id: &str, why: &str) -> String {
         self.chat.fail_local(client_id, why);
         report(&mut self.chat, vec![], false, Map::new())
-    }
-
-    /// Whether Send again may run a send twice (`Message::may_run_twice`).
-    #[wasm_bindgen(js_name = mayRunTwice)]
-    pub fn may_run_twice(&self, client_id: &str, server: Option<String>) -> bool {
-        self.chat
-            .find_local(client_id)
-            .is_some_and(|m| m.may_run_twice(server.as_deref()))
     }
 
     /// The transcript entry a reply to a message names beside its ID.
