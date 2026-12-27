@@ -889,7 +889,7 @@ vendetta owner [OPTIONS] <COMMAND>
 
 ### `vendetta owner status`
 
-[owner] agents\_may: what each name lets agents do, what is in force, and what waits for you
+[owner] agents\_may: what each name lets agents do, what is in force, and what waits for you, changed shared launch settings included
 
 ```text
 vendetta owner status [OPTIONS]
@@ -902,7 +902,7 @@ Options:
 
 ### `vendetta owner confirm`
 
-Review and confirm [owner] agents\_may as it stands. From an agent, asks the owner on a card in its chat; exits 75 with the request while they have not answered
+Review and confirm [owner] agents\_may as it stands, and changed launch settings the coordinator shares (a harness's args and env). From an agent, asks the owner on a card in its chat; exits 75 with the request while they have not answered
 
 ```text
 vendetta owner confirm [OPTIONS]

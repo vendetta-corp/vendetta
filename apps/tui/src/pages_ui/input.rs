@@ -130,6 +130,10 @@ impl Screen {
             self.allowing_key(action);
             return Outcome::Stay;
         }
+        if self.confirming.is_some() {
+            self.confirming_key(action);
+            return Outcome::Stay;
+        }
         if let Some((_, on, node)) = &self.confirm {
             let (on, node) = (on.clone(), node.clone());
             match action {
@@ -854,6 +858,7 @@ impl Screen {
             || self.typing_answer.is_some()
             || self.asking.is_some()
             || self.always.is_some()
+            || self.confirming.is_some()
             || self.composer.is_some()
             || self.sending.is_some()
             || self.forward.is_some()

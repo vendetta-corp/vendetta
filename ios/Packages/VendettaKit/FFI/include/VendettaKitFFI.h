@@ -1675,7 +1675,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_launch_default_label(RustBuffer fallback,
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_OUTCOME
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_OUTCOME
-RustBuffer uniffi_vendetta_kit_fn_func_launch_deletion_outcome(RustBuffer deleted, uint32_t total, RustBuffer error, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_launch_deletion_outcome(RustBuffer deleted, RustBuffer stayed, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_WORDS

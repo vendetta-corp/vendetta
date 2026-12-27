@@ -647,7 +647,9 @@ pub(crate) fn action(
             }
             Err(error) => {
                 reply.ok = false;
-                reply.message = Some(error.to_string());
+                reply.message = Some(vendetta_kit::agent_toasts::without_cut_code(
+                    &error.to_string(),
+                ));
             }
         }
         wire::tagged("ui_action_result", &reply)

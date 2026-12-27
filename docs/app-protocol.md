@@ -1025,10 +1025,12 @@ its own words, never the reason or command. `secret`:
 - `ask`, an ask's: `{label, origin?}`, `label` what the owner is asked to type, the
   agent's words; `origin` the page a browser tool types it into.
 - `confirm`, a confirmation's: `{title, changes: [{title, detail}]}`, `title` what it
-  confirms after "asks you to confirm" ("config's secrets", "what agents may do in your
-  place"), and `changes` everything confirming applies, in the server's words: config's
+  confirms after "asks you to confirm" ("config's secrets", "what agents may do"), and
+  `changes` everything confirming applies, in the server's words: config's
   secrets as `vendetta secret requests` lists them; `[owner] agents_may` a
   line per name saying what it lets agents do, new ones marked, and what agents never do;
+  the coordinator's changed launch settings a line per argument and variable, now and once
+  confirmed;
   an owner-only command an agent asked to run, a line for the method and one per argument
   ("running workflow_install"), run once as the owner when they allow it. A command's
   `confirm` has `command: true`: apps head it "Command", its yes reads "Allow" and settles

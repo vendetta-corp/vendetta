@@ -151,6 +151,7 @@ impl Chat {
                     return vec![];
                 };
                 let message = text(frame, "message").unwrap_or_else(|| "Not sent".to_owned());
+                let message = crate::agent_toasts::without_cut_code(&message);
                 let refusal = frame
                     .get("reason")
                     .and_then(|r| wire::Refusal::deserialize(r).ok());
