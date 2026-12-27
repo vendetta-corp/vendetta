@@ -754,6 +754,11 @@ fn granted_word(granted: &GrantedBy) -> &'static str {
 fn actor_text(actor: &Actor) -> String {
     match actor {
         Actor::Owner => "owner".into(),
+        Actor::Worker { name, also } => {
+            let mut names: Vec<&str> = also.iter().map(|other| other.name.as_str()).collect();
+            names.insert(0, name.as_deref().unwrap_or("Vendetta"));
+            names.join(", ")
+        }
         Actor::Plugin { name, path } if path.is_empty() => format!("plugin {name}"),
         Actor::Plugin { name, path } => format!("plugins.{name}.{}", path.join(".")),
         Actor::Agent(agent) => {

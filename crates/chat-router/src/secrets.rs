@@ -488,6 +488,7 @@ impl Router {
             minutes: (scope == Some(Scope::Project)).then_some(minutes),
             vault: picked.as_ref().map(|vault| vault.id.clone()),
             value,
+            also: Vec::new(),
         };
         self.active()?;
         let answer = self

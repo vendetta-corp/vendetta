@@ -45,10 +45,11 @@ use vendetta_protocol::{
     Event,
     secrets::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
-        ConfigReference, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode, Grant, GrantItem,
-        GrantedBy, Item, MAX_REASON, MAX_WAIT_MS, PluginReference, Policy, ProviderStatus,
-        REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs, SaveArgs, SaveTarget, Saved,
-        Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue, Subject, UrlsArgs,
+        ConfigChange, ConfigReference, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode, Grant,
+        GrantItem, GrantedBy, Item, MAX_REASON, MAX_WAIT_MS, PluginReference, Policy,
+        ProviderStatus, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs, SaveArgs,
+        SaveTarget, Saved, Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue,
+        Subject, UrlsArgs,
     },
 };
 
@@ -271,18 +272,21 @@ pub struct Secrets {
     pub(crate) declared: Mutex<std::collections::BTreeMap<String, Vec<ConfigReference>>>,
 }
 
-/// What waits for a confirmation: its hash, and the card's lines as
-/// `(title, detail)`.
-pub type Waiting = (String, Vec<(String, String)>);
-
 /// What the worker gives the card confirming `[owner] agents_may` and the
 /// coordinator's shared launch settings (`secret_confirm` with subject `owner_agents`).
 pub trait OwnerAgents: Send + Sync {
-    /// What waits for the owner: its hash and the card's lines, `None` when
-    /// nothing does.
-    fn waiting(&self) -> Result<Option<Waiting>>;
-    /// The owner confirms what `hash` names, refused when something else waits now.
+    /// What waits for the owner, as the card's lines; none when nothing does.
+    fn waiting(&self) -> Result<Vec<ConfigChange>>;
+    /// The owner confirms the lines `hash` names
+    /// ([`vendetta_protocol::secrets::changes_hash`]), refused when others
+    /// wait now.
     fn confirm(&self, hash: &str) -> Result<()>;
+    /// What the owner denied last, by its hash, kept across restarts: it
+    /// waits on, and is not put before them again.
+    fn denied(&self) -> Option<String>;
+    fn deny(&self, hash: Option<&str>);
+    /// Whether this worker joined no coordinator, so the card is its alone.
+    fn alone(&self) -> bool;
 }
 
 pub(crate) use vendetta_protocol::now_ms;

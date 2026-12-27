@@ -129,6 +129,41 @@ impl Held {
     }
 }
 
+/// Whether `row` is one [`Held::changes`] writes: a harness's `args` or `env`,
+/// when, and a value as [`push`] quotes it. Its value is all another worker
+/// chooses of the words.
+pub(crate) fn worded(row: &ConfigChange) -> bool {
+    let title = (row.title.strip_suffix(CONTINUED)).unwrap_or(&row.title);
+    let when = title.split_once(' ').and_then(|(harness, rest)| {
+        let named = (1..=64).contains(&harness.len())
+            && harness
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        named.then_some(rest)
+    });
+    let quoted = || {
+        let inner = (row.detail.strip_prefix('"')).and_then(|rest| rest.strip_suffix('"'));
+        inner.is_some_and(|inner| {
+            let mut escaped = false;
+            inner.len() <= ROW
+                && inner.bytes().all(|b| {
+                    let bare = b == b'"' && !escaped;
+                    escaped = b == b'\\' && !escaped;
+                    matches!(b, b' '..=b'~') && !bare
+                })
+                && !escaped
+        })
+    };
+    match when {
+        Some("args now" | "args once confirmed") => row.detail == "none" || quoted(),
+        Some("env now" | "env now, removed once confirmed" | "env once confirmed") => quoted(),
+        _ => false,
+    }
+}
+
+/// Ends the title of a row that goes on with the one before.
+const CONTINUED: &str = ", continued";
+
 fn variable(rows: &mut Vec<(String, String)>, title: &str, name: &str, value: &Value) {
     let value = value.as_str().unwrap_or_default();
     push(rows, title, &format!("{name}={value}"));
@@ -157,7 +192,7 @@ fn push(rows: &mut Vec<(String, String)>, title: &str, text: &str) {
         let title = if at == 0 {
             title.to_owned()
         } else {
-            format!("{title}, continued")
+            format!("{title}{CONTINUED}")
         };
         rows.push((title, format!("\"{line}\"")));
     }

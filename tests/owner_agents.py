@@ -145,7 +145,7 @@ def main():
             refused = rpc.call('owner_agents_confirm', {'agents_may': ['workflow_install']}, error=True)
             assert 'changed since it was shown' in refused, refused
             ran = as_agent('owner', 'confirm', '--wait', '0')
-            assert ran['code'] == 75 and 'card in your chat' in ran['stderr'], ran
+            assert ran['code'] == 75 and 'on their card' in ran['stderr'], ran
             assert 'install a workflow' in ran['stdout'] and 'never approve' in ran['stdout'], ran
             cards = [r for r in rpc.call('secret_requests')['requests']
                      if r.get('confirm', {}).get('subject') == 'owner_agents']

@@ -181,6 +181,14 @@ pub(crate) fn asker(request: &SecretRequest) -> Option<&str> {
     }
 }
 
+/// The other workers' requests `request`'s card stands for.
+fn also(request: &SecretRequest) -> Vec<String> {
+    match &request.requester {
+        Actor::Worker { also, .. } => also.iter().map(|other| other.request.clone()).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The vault a save goes to: the owner's pick, else the agent's.
 fn save_vault<'a>(request: &'a SecretRequest, picked: Option<&String>) -> Option<&'a VaultName> {
     let save = request.save.as_ref()?;
@@ -408,6 +416,7 @@ pub(crate) fn decide_with(
         minutes: (scope == Some(Scope::Project)).then_some(DEFAULT_PROJECT_MINUTES),
         vault,
         value,
+        also: also(request),
     };
     let params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
     drop(args);

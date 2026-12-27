@@ -13,6 +13,7 @@ fn owner_types(setup: &Setup, request: &str) {
         minutes: None,
         vault: None,
         value: Some(SecretValue::new(VALUE.into())),
+        also: Vec::new(),
     };
     setup.secrets.decide(&Who::Owner, &answer).unwrap();
 }

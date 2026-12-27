@@ -1016,6 +1016,45 @@ pub enum Actor {
         path: Vec<String>,
     },
     Owner,
+    /// The worker itself, for what waits in its own settings: no call makes
+    /// one. A list of every worker's names it, and the others whose card
+    /// shows the very same.
+    Worker {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<AlsoOn>,
+    },
+}
+
+/// Another worker one card stands for, and that worker's own request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AlsoOn {
+    pub request: String,
+    pub name: String,
+}
+
+/// When a request that stays until it is decided would end: year 9999.
+pub const UNTIL_DECIDED_MS: u64 = 253_402_300_799_000;
+
+/// What names `changes`, word for word.
+pub fn changes_hash(changes: &[ConfigChange]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for change in changes {
+        for text in [&change.title, &change.detail] {
+            digest.update((text.len() as u64).to_le_bytes());
+            digest.update(text);
+        }
+    }
+    format!("{:x}", digest.finalize())
+}
+
+/// The id of the request a worker raises itself for what `hash` names
+/// ([`changes_hash`]): a yes to it counts for those words alone.
+pub fn raised_request_id(hash: &str) -> String {
+    format!("r-{}", hash.get(..16).unwrap_or(hash))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1074,6 +1113,10 @@ pub struct DecideArgs {
     // An ask's answer, which allowing one needs; nothing else takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<SecretValue>,
+    // The other workers' requests the card showed itself to stand for
+    // (`requester.also`): each is decided the same, by its own worker.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 /// What one of the owner's workers adds as `passed` to the `secret_requests` and
@@ -1114,6 +1157,17 @@ pub struct SealedAnswer {
 pub struct DecideAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<String>,
+    // With `also`: the workers that did not take the decision, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<Missed>,
+}
+
+/// A worker a decision for several did not reach.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Missed {
+    pub request: String,
+    pub why: String,
 }
 
 /// An owner's yes that outlives one call, kept in `secrets/grants.json`.

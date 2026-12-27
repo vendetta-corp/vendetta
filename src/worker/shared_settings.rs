@@ -39,6 +39,8 @@ pub(crate) fn told(name: &str, entries: &[Entry], placement: &[Rule]) {
     let told = (name.to_owned(), entries.to_vec(), placement.to_vec());
     let failed = !apply(&told);
     *PENDING.lock().unwrap() = failed.then(|| (told, Instant::now()));
+    // Its card shows at once what waits now.
+    vendetta_people::secrets::worker().check_owner_agents();
 }
 
 /// Retries a layer that failed to apply, at most every `SHARED_RETRY`; called
@@ -100,14 +102,8 @@ fn apply((name, entries, placement): &Told) -> bool {
     }
     if held.waiting().is_some() {
         eprintln!(
-            "Coordinator: changed launch settings wait for `vendetta owner confirm`: {}",
+            "Coordinator: changed launch settings wait for the owner: {}",
             held.names()
-        );
-        vendetta_people::secrets::worker().alert(
-            "Vendetta",
-            &format!(
-                "Shared launch settings wait for you on {name}: have an agent there run `vendetta owner confirm`, and confirm on its card"
-            ),
         );
     }
     true
@@ -494,15 +490,18 @@ mod tests {
         // Taken back before the owner looked: nothing waits any more.
         tell("text", one);
         assert!(launch_waiting().is_none());
-        // Removed: it waits too, here for the card in an agent's chat.
+        // Removed: it waits too, here for the card.
         tell("text", "");
         assert_eq!(taken(), (Icons::Text, confirmed));
         use vendetta_secrets::OwnerAgents;
         let card = crate::control::delegated::Card;
-        let (hash, lines) = card.waiting().unwrap().unwrap();
+        let lines = card.waiting().unwrap();
         assert_eq!(lines.len(), 4, "{lines:?}");
-        card.confirm(&hash).unwrap();
-        assert!(card.waiting().unwrap().is_none());
+        assert!(crate::control::delegated::worded(&lines));
+        assert!(card.confirm("another").is_err());
+        card.confirm(&vendetta_protocol::secrets::changes_hash(&lines))
+            .unwrap();
+        assert!(card.waiting().unwrap().is_empty());
         assert_eq!(taken(), (Icons::Text, None));
         // The owner's files alone; left, what was confirmed is forgotten.
         tell("text", one);
