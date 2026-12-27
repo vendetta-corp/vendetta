@@ -284,6 +284,48 @@ fn what_is_new_comes_once_and_an_answer_twice_or_late_changes_nothing() {
 }
 
 #[test]
+fn far_behind_a_chat_starts_again_from_its_newest_page() {
+    let mut log = Log::new(3);
+    log.say("other");
+    let mut app = App::open(&mut log);
+    log.most = 200;
+    // Not that far: the changes bring it up, a part at a time.
+    for _ in 0..500 {
+        log.say(CHAT);
+    }
+    app.book.told(Some(HERE));
+    let ask = app.book.asks().remove(0);
+    app.answer(&mut log, &ask);
+    assert!(app.book.stand(HERE, CHAT).catching_up);
+    assert_eq!(app.settle(&mut log), ["changes"; 2]);
+    assert!(!app.book.stand(HERE, CHAT).catching_up);
+    app.shows(&log, 503);
+
+    for _ in 0..15_000 {
+        log.say(CHAT);
+    }
+    log.remove("other");
+    app.book.connected();
+    for ask in app.book.asks() {
+        app.answer(&mut log, &ask);
+    }
+    // What is there stays until the page is.
+    let stand = app.book.stand(HERE, CHAT);
+    assert!(stand.catching_up && stand.read, "{stand:?}");
+    assert_eq!(app.book.rows(HERE, CHAT).len(), 503);
+    log.say(CHAT);
+    app.settle(&mut log);
+    assert!(app.asked.len() <= 4, "{:?}", app.asked);
+    app.shows(&log, app.book.rows(HERE, CHAT).len());
+    assert!(app.book.rows(HERE, CHAT).len() <= 51);
+    let stand = app.book.stand(HERE, CHAT);
+    assert!(stand.more && !stand.catching_up, "{stand:?}");
+    let kept = app.book.kept();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].chat.n, 15_504);
+}
+
+#[test]
 fn a_chat_opened_late_or_closed_meanwhile_is_read_again() {
     let mut log = Log::new(3);
     let mut app = App::open(&mut log);

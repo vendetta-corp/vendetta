@@ -21,6 +21,8 @@ const ROWS: u32 = 50;
 /// Closed chats whose rows are kept, the last ones, and how many of each go to the phone's disk.
 const CLOSED: usize = 20;
 const SAVED: usize = 100;
+/// Further behind a log than this many changes, its chats are read from their newest again.
+const FAR: u64 = 500;
 
 /// One `log` request to send: its answer goes to [`LogBook::answered`] by `id`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -76,6 +78,9 @@ struct Computer {
     /// The log asked has not come as far as this.
     #[serde(skip)]
     behind: bool,
+    /// The last changes read were not all there are.
+    #[serde(skip)]
+    more: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -228,6 +233,7 @@ impl LogBook {
         for computer in self.computers.values_mut() {
             computer.listing = None;
             computer.news = true;
+            computer.more = false;
         }
     }
 
@@ -525,8 +531,9 @@ impl LogBook {
         let Some(computer) = self.computers.get_mut(worker) else {
             return changed;
         };
-        let was_behind = std::mem::replace(&mut computer.behind, answer.behind);
-        if was_behind != answer.behind {
+        let was = (computer.behind, computer.more);
+        (computer.behind, computer.more) = (answer.behind, answer.more);
+        if was != (answer.behind, answer.more) {
             for chat in computer.held.keys() {
                 changed.chats.insert((worker.into(), chat.clone()));
             }
@@ -547,6 +554,17 @@ impl LogBook {
         let Some(at) = answer.at else {
             return changed;
         };
+        if at.seen.saturating_sub(at.rev) > FAR {
+            // As far as the log had come: its list and the chats' newest pages are read from there.
+            computer.at = Some(LogPlace { rev: at.seen, ..at });
+            computer.listing = Some(Listing::default());
+            computer.news = true;
+            computer.more = false;
+            for held in computer.held.values_mut() {
+                held.at = None;
+            }
+            return changed;
+        }
         // Places before these rows moved any.
         let from: BTreeMap<String, Option<u64>> = (computer.held.iter())
             .map(|(id, held)| (id.clone(), held.oldest()))
@@ -680,7 +698,7 @@ impl LogBook {
         Stand {
             read: held.at.is_some() || !held.rows.is_empty(),
             more: held.more,
-            catching_up: computer.behind || held.at.as_ref().is_none_or(missed),
+            catching_up: computer.behind || computer.more || held.at.as_ref().is_none_or(missed),
             as_of: computer.as_of,
             failed: self.failed.contains(&newest),
             gone: false,
