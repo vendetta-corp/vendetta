@@ -987,7 +987,7 @@ public struct WireOrigin: Codable, Equatable, Sendable {
 public struct WireSpoken: Codable, Equatable, Sendable {
 	/// The mark it is the note of; absent for the message's own text.
 	public let mark: UInt32?
-	/// The recording, live only: `fetch` serves it until the plugin restarts.
+	/// The recording, while the server keeps it.
 	public let blob: WireBlobRef?
 	/// What it said, once transcribed and sent.
 	public let transcript: String?

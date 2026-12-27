@@ -1507,7 +1507,9 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 A row has `key`, its name, which never changes; `n`, its place, absent while a message waits; and
 `rev`: a later one replaces the row with its `key`. Order is by `n`, then the waiting ones by `key`.
 `message` is what to draw, a [message](#synchronization) with the ID `CHAT.KEY`; a tool call,
-question, approval or notice has a `name` instead, and `failed` once it ended.
+question, approval or notice has a `name`, and `failed` once it ended. A question's or plan's row has
+a `message` too, with what it asks, where the harness records it. The files, voice and recordings of a
+message come with it while the app's server keeps them.
 
 `log {worker?}` tells a connection that asked for the log that `worker`'s, or any, has something new:
 once, until it asks again.
@@ -1536,8 +1538,8 @@ than the topic's now is not drawn, but an open card.
   held, is drawn in its place, with Cancel and Send now. A slash command that
   is saved as a row names it like any message; one that is not names none.
 - **What the row draws** is its own `message`, whole. What that lacks it takes from the live messages
-  that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, blobs and a
-  voice note's recording. "Interrupted" is a row, the notice `interrupted`: with that row held, the
+  that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, a tool's
+  images, and, while a message waits, its files, marks and recordings. "Interrupted" is a row, the notice `interrupted`: with that row held, the
   flag on a live message draws nothing.
 - **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
   `history` messages are never drawn: they have rows. What was sent live by a server that named no
@@ -1560,7 +1562,7 @@ than the topic's now is not drawn, but an open card.
   are older rows to load, and else goes as a piece whose row never comes.
 - **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
   `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
-  on its own row.
+  on its own row. Claude Code's have them; a call a rule allowed with no dialog has none.
 - **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
   last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
   some rows off, no more.

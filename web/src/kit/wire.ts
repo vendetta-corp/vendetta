@@ -558,7 +558,7 @@ export interface Origin {
 export interface Spoken {
 	/** The mark it is the note of; absent for the message's own text. */
 	mark?: number;
-	/** The recording, live only: `fetch` serves it until the plugin restarts. */
+	/** The recording, while the server keeps it. */
 	blob?: BlobRef;
 	/** What it said, once transcribed and sent. */
 	transcript?: string;

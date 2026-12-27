@@ -208,7 +208,7 @@ pub struct Spoken {
     /// The mark it is the note of; absent for the message's own text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<u32>,
-    /// The recording, live only: `fetch` serves it until the plugin restarts.
+    /// The recording, while the server keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blob: Option<BlobRef>,
     /// What it said, once transcribed and sent.
