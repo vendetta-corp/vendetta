@@ -956,7 +956,7 @@ extension AppModel {
         for deletion in deletions { deletingAgents.insert(deletion.id) }
         defer { for deletion in deletions { deletingAgents.remove(deletion.id) } }
         var deleted: [DeletedChat] = []
-        var refusal: String?
+        var stayed: [StayedChat] = []
         for deletion in deletions {
             // A live agent is stopped first, which takes the server a while.
             switch await request("agents", "delete", .object(deletion.args), timeout: Self.runTimeout) {
@@ -970,16 +970,17 @@ extension AppModel {
                     path.removeAll { $0 == .topic(topic) }
                 }
             case .failed(let message):
-                refusal = refusal ?? message
+                stayed.append(deletion.stayed(message))
             case .uncertain(let message):
-                refusal = refusal ?? agentActionToast(action: "delete", outcome: "uncertain", message: message, subject: .about())?.text
+                let why = agentActionToast(action: "delete", outcome: "uncertain", message: message, subject: .about())?.text
+                stayed.append(deletion.stayed(why ?? message, uncertain: true))
             }
         }
-        let said = AgentDeletion.outcome(deleted: deleted, of: deletions.count, error: refusal)
-        if refusal == nil { Haptics.success() } else { Haptics.error() }
+        let said = AgentDeletion.outcome(deleted: deleted, stayed: stayed)
+        if stayed.isEmpty { Haptics.success() } else { Haptics.error() }
         toast = Toast(said)
         await refreshHistory()
-        return refusal == nil
+        return stayed.isEmpty
     }
 
     func resumed(_ entry: HistoryEntry) {

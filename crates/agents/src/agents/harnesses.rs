@@ -292,6 +292,19 @@ pub fn configure(settings: &Settings) {
     crate::agents::harness_plugins::changed();
 }
 
+/// Configures anew when the config now says otherwise: a process that lives
+/// long beside the worker, as the scheduler, before it launches an agent. A
+/// config that doesn't read changes nothing.
+pub fn reread() {
+    match vendetta_base::config::load_current() {
+        Ok(config) if config.harnesses != *settings() => configure(&config.harnesses),
+        Ok(_) => {}
+        Err(error) => {
+            eprintln!("The config doesn't read, its harnesses stay as they were: {error:#}")
+        }
+    }
+}
+
 /// `[harnesses] resume_after_limit`, as the worker last read it.
 pub fn resume_after_limit() -> bool {
     settings().resume_after_limit
@@ -326,7 +339,8 @@ pub fn default_provider() -> Result<vendetta_protocol::ProviderId> {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).default_provider()
 }
 
-pub(super) fn policy(provider: &str) -> Result<LaunchPolicy> {
+/// What a launch of `provider` adds: its arguments and environment.
+pub fn policy(provider: &str) -> Result<LaunchPolicy> {
     settings().policy(provider)
 }
 

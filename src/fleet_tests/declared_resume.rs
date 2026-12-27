@@ -290,8 +290,9 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
         assert_eq!(drawn, [true, true, true, false, false, false], "{left:?}");
     });
 
-    // B leaves, and may join again with all of them: nothing is known of any.
-    // Then A does, and has no fleet.
+    // B leaves, the only other worker: it may join again with all of them, so
+    // none is gone. The owner removes it: it holds none any more. Then A leaves,
+    // and has no fleet.
     let held = || {
         a.0.run(|| {
             let terminals =
@@ -306,12 +307,96 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
     assert!(both.iter().all(|key| kept.contains(key)), "{kept:?}");
     super::coordinator::leave(&b);
     wait(
-        || "what B holds can't be told".into(),
-        || held().is_none().then_some(()),
+        || "nothing is known of them".into(),
+        || {
+            let kept = held();
+            assert!(
+                kept.as_ref().is_none_or(|kept| !kept.is_empty()),
+                "gone, though B only left"
+            );
+            kept.is_none().then_some(())
+        },
     );
-    super::coordinator::leave(&a);
+    assert_eq!(b.join(&coordinator, "b"), id);
     wait(
-        || "they are gone".into(),
-        || held()?.is_empty().then_some(()),
+        || "B has them again".into(),
+        || {
+            both.iter()
+                .all(|key| held().is_some_and(|kept| kept.contains(key)))
+                .then_some(())
+        },
     );
+
+    // Its conversation deleted there while the coordinator is down, the declared
+    // agent starts in one of its own, and only the one before counts as deleted,
+    // for every app's chat of it.
+    let running = agents(&b)
+        .into_iter()
+        .find(|agent| agent["conversation_key"] == inner.as_str())
+        .unwrap();
+    coordinator.cut();
+    wait(
+        || "A sees the coordinator go again".into(),
+        || (a.status()["state"] == "unreachable").then_some(()),
+    );
+    b.0.agent_at(running["pid"].as_u64().unwrap() as u32).kill();
+    wait(
+        || "B records it exited again".into(),
+        || {
+            history(&b, &inner, true)
+                .iter()
+                .any(|entry| entry["exited"] == true)
+                .then_some(())
+        },
+    );
+    let done = b.owner("delete_agent", json!({"agent": inner, "exited": true}));
+    assert_eq!(done["deleted"], true, "{done}");
+    coordinator.restore();
+    // Only the owner starts a fresh one in place of a conversation that is gone.
+    let start = || a.owner("start_declared", json!({"folder": folder, "id": "remote"}));
+    wait(
+        || "A is linked again".into(),
+        || (a.status()["state"] == "linked").then_some(()),
+    );
+    start();
+    wait(
+        || format!("A finds it gone: {}", remote(&a, &folder)),
+        || (remote(&a, &folder)["state"] == "failed").then_some(()),
+    );
+    start();
+    let fresh = wait(
+        || format!("A starts it afresh on B: {}", remote(&a, &folder)),
+        || {
+            let remote = remote(&a, &folder);
+            let key = remote["conversation_key"].as_str()?.to_owned();
+            (remote["state"] == "running" && key != bound).then_some(key)
+        },
+    );
+    let listing = a.call("list_history", json!({"conversation_keys": [bound, fresh]}));
+    assert_eq!(
+        listing["deleted"],
+        json!([{"conversation_key": bound}]),
+        "{listing}"
+    );
+    wait(
+        || "A lists the fresh one".into(),
+        || {
+            a.call("list_agents", json!({}))["agents"]
+                .as_array()?
+                .iter()
+                .any(|agent| agent["conversation_key"] == fresh.as_str())
+                .then_some(())
+        },
+    );
+
+    coordinator.call("coordinator_remove", json!({"id": id}));
+    let gone = || {
+        wait(
+            || "they are gone".into(),
+            || held()?.is_empty().then_some(()),
+        );
+    };
+    gone();
+    super::coordinator::leave(&a);
+    gone();
 }
