@@ -134,6 +134,106 @@ fn an_exited_chat_is_called_gone_by_its_own_worker_alone() {
     assert!(told_ended(&harness).unwrap().contains("can't continue"));
 }
 
+/// A chat of another worker's conversation goes once that worker says it was
+/// deleted there, in the coordinator's app and in a worker's own: never on
+/// silence, nor while a message waits in it or the owner has something unread or unsent. An
+/// answer that did not come says nothing of the conversation either.
+#[test]
+fn a_chat_goes_once_its_own_worker_says_its_conversation_was_deleted() {
+    for away in [true, false] {
+        let (_directory, harness, mut router) = chat_of_b("idle");
+        harness.lock().away_from_worker = away;
+        let chat = router.state.topics[0].destination.clone().unwrap();
+        let again = |router: &mut Router| {
+            for (_, again) in router.chats.ended.values_mut() {
+                *again = Instant::now();
+            }
+            let _ = router.tick();
+        };
+        let stays = |why: &str| assert!(harness.lock().deleted_topics.is_empty(), "{why}");
+        let agents = b_drops_off(&harness);
+        harness.lock().deleted.insert(on_b());
+        let _ = router.tick();
+        again(&mut router);
+        stays("B is only off");
+        b_returns(&harness, agents);
+        {
+            let mut h = harness.lock();
+            h.agents.clear();
+            h.history_refusal = Some("worker_unreachable: beta left the coordinator".into());
+        }
+        again(&mut router);
+        stays("B left");
+        assert_eq!(told_ended(&harness), None);
+        {
+            let mut h = harness.lock();
+            h.history_refusal = None;
+            h.deleted.clear();
+        }
+        again(&mut router);
+        assert!(told_ended(&harness).is_some());
+        stays("B says no more");
+        {
+            let mut h = harness.lock();
+            h.deleted.insert(on_b());
+            h.owner_not_done = true;
+        }
+        router.undeletable.insert(on_b(), Instant::now());
+        again(&mut router);
+        stays("it is busy");
+        router.undeletable.clear();
+        let _ = router.tick();
+        stays("the owner is not done with it");
+        harness.lock().owner_not_done = false;
+        let _ = router.tick();
+        assert_eq!(harness.lock().deleted_topics, [chat], "away: {away}");
+        assert!(router.state.topics[0].deleted);
+        again(&mut router);
+        assert_eq!(harness.lock().deleted_topics.len(), 1);
+    }
+}
+
+/// A chat kept for its unread reply goes on a fresh word alone: its
+/// conversation may have run again on its worker since the last one.
+#[test]
+fn a_kept_chat_goes_only_if_its_worker_says_again_that_it_was_deleted() {
+    for since in ["off", "runs", "ran", "deleted"] {
+        let (_directory, harness, mut router) = chat_of_b("idle");
+        let agents = std::mem::take(&mut harness.lock().agents);
+        {
+            let mut h = harness.lock();
+            h.deleted.insert(on_b());
+            h.owner_not_done = true;
+        }
+        let _ = router.tick();
+        assert!(router.chats.deleted.contains(&on_b()), "{since}");
+        // Read before anything asked again: only the drop itself can.
+        harness.lock().owner_not_done = false;
+        match since {
+            "off" => drop(b_drops_off(&harness)),
+            "runs" => {
+                let mut h = harness.lock();
+                h.agents = agents;
+                h.deleted.clear();
+            }
+            "ran" => harness.lock().deleted.clear(),
+            _ => {}
+        }
+        let _ = router.tick();
+        let gone = harness.lock().deleted_topics.len();
+        assert_eq!(gone, usize::from(since == "deleted"), "{since}");
+        assert!(since == "deleted" || router.chats.deleted.is_empty());
+        if since == "off" {
+            b_returns(&harness, Vec::new());
+            for (_, again) in router.chats.ended.values_mut() {
+                *again = Instant::now();
+            }
+            let _ = router.tick();
+            assert_eq!(harness.lock().deleted_topics.len(), 1);
+        }
+    }
+}
+
 /// A chat saved with no worker's name whose worker is not known: nothing any
 /// worker says ends it, a message to it is not sent, and it is over only when
 /// every worker answered that it has no such conversation.

@@ -1014,7 +1014,12 @@ impl WorkerClient for FakeWorkerClient {
                 } else {
                     g.history.clone()
                 };
-                Ok(json!({ "entries": entries }))
+                let deleted: Vec<Value> = key_filter
+                    .filter(|_| g.deleted)
+                    .map(|key| json!({"conversation_key": key}))
+                    .into_iter()
+                    .collect();
+                Ok(json!({ "entries": entries, "deleted": deleted }))
             }
             "resume_agent" => {
                 let mut g = lock.lock();
@@ -1223,10 +1228,7 @@ impl WorkerClient for FakeWorkerClient {
                 cv.notify_all();
                 out
             }
-            "process_gone" => {
-                let deleted = lock.lock().deleted;
-                Ok(json!({"gone": true, "project_removed": false, "deleted": deleted}))
-            }
+            "process_gone" => Ok(json!({"gone": true, "project_removed": false})),
             "read_agent_history" => {
                 let g = lock.lock();
                 if g.no_history {

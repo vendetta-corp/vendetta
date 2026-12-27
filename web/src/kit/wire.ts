@@ -214,6 +214,11 @@ export interface Approval {
 	args?: string;
 	/** Some of the call is not here: too long, or its harness can't say all of it. */
 	partial?: boolean;
+	/**
+	 * `code` is the agent's plan, in Markdown: approved, it goes on with exactly that; its
+	 * rejection may carry the owner's words.
+	 */
+	plan?: boolean;
 	/** Why the provider asks. */
 	reason?: string;
 	/** The subagent whose call asks, by its task; absent for the agent's own. */
@@ -241,8 +246,7 @@ export interface SecretChange {
 }
 
 /**
- * What a confirmation applies: config's secrets, or what agents may do in
- * the owner's place.
+ * What a confirmation applies: config's secrets, or what agents may do.
  */
 export interface SecretConfirm {
 	/** What the card names after "asks you to confirm", in the server's words. */

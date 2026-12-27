@@ -528,6 +528,7 @@ pick_plugins() (
 # What GROUPS (comma-separated, the core always) put on this host, one per line: `bin NAME
 # PACKAGE` for each binary whose condition holds, `skip GROUP NAME` for one whose does not,
 # and `data PATH`.
+# Its loops read what has ended: a Mac's bash 3.2 loses a line it prints while a child ends.
 plugin_entries() {
     local list="$1" name default label kind entry rest package condition word
     while read -r name default label; do
@@ -550,8 +551,8 @@ plugin_entries() {
                     ;;
                 data) printf 'data %s\n' "$entry" ;;
             esac
-        done < <(group_lines "$list" "$name")
-    done < <(plugin_groups "$list")
+        done <<<"$(group_lines "$list" "$name")"
+    done <<<"$(plugin_groups "$list")"
 }
 
 # The programs the core and GROUPS (comma-separated) of LIST run, each once: `PROGRAM
@@ -562,8 +563,8 @@ runtime_programs() {
         [[ "$default" == always || ",$2," == *",$name,"* ]] || continue
         while read -r kind entry rest; do
             [[ "$kind" == runs ]] && printf '%s %s\n' "$entry" "$rest"
-        done < <(group_lines "$list" "$name")
-    done < <(plugin_groups "$list") | awk '!seen[$1]++'
+        done <<<"$(group_lines "$list" "$name")"
+    done <<<"$(plugin_groups "$list")" | awk '!seen[$1]++'
 }
 
 # What is wrong with PROGRAM here, if anything: missing, or ffmpeg without its fd protocol.

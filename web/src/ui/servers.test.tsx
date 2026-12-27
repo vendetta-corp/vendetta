@@ -117,7 +117,12 @@ test("on a page left open for more than a day, a message waits for the owner as 
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Overnight{Enter}");
   await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
   const [id] = JSON.parse(await mock("/link")).unread;
-  store.firstSent.get(id)!.at! -= 24 * 60 * 60 * 1000;
+  const first = store.firstSent.get(id)!;
+  expect(store.mayRepeat(id)).toBe(true);
+  // A clock that was two days ahead, since set right.
+  first.at! += 48 * 60 * 60 * 1000;
+  expect(store.mayRepeat(id)).toBe(false);
+  first.at! -= 72 * 60 * 60 * 1000;
   await mock("/link?clear");
   store.session!.reconnect();
   await waitFor(() => expect(mine("Overnight")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"), { timeout: 10_000 });

@@ -88,8 +88,9 @@ args = []
 `args` and `env` are the harness's own flags and variables, passed as written. Every agent
 of that harness Vendetta starts on this host gets them: new, resumed, or restarted, from the
 chooser, the apps, or `vendetta agent create`, by a schedule or a project file, and the
-Master, whose own `[master.start] arguments` come after them. Sandboxes, people's agents, and
-your other hosts never take them.
+Master, whose own `[master.start] arguments` come after them. A running agent takes a change
+at its next restart. Sandboxes and people's agents never take them. To give them to all your
+workers, [share them from the coordinator](/running/coordinator/#shared-launch-arguments).
 
 **A harness missing from New agent.** The worker looks for its program on its own `PATH`,
 which launchd and systemd may keep shorter than your shell's. `vendetta status` names each
@@ -174,7 +175,8 @@ Claude's own APIs, and bridges its questions and permission dialogs.
 - **Approvals.** Each permission dialog reaches the iPhone and web apps and the chooser as
   a card with **Allow once** and **Deny**; a subagent's names the subagent. Several open at
   once are answered one by one, in any order. One that only the terminal can answer says so
-  and has no buttons. What you send while a dialog is open waits until its call is done.
+  and has no buttons. A [plan](/using/apps/#questions-and-approvals) shows whole, with **Approve**
+  and **Reject**. What you send while a dialog is open waits until its call is done.
 - **Titles.** A session started by a Vendetta prompt is titled at once with a short
   Haiku title, as is the first prompt after `/clear`, and a `/goal` session from its
   goal. A manager is titled from your request. A session started with `--name`, or

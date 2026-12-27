@@ -3,6 +3,7 @@
 machine is a folder. No network, no login, and never this host's own install."""
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -355,17 +356,26 @@ def main() -> None:
         assert "1 Not resumed: failed" in said_by and "FAILED: facts: the connection was lost: no answer in 2 s" in said_by, said_by
         (top / "stuck").unlink()
         # An answer of another shape, and ssh's own error, which names the address.
-        for odd in ('["desk"]', '{"workers": 3}', '7', 'no JSON'):
+        for odd in ('["desk"]', '{"workers": 3}', '7', 'no JSON', '[{"id": "desk", "revision": 7}]', '[{"id": ["desk"]}]'):
             (top / "odd").write_text(odd)
             said_by = deploy("--look", "--host", "edge", ok=False)
             assert "no deploy is open" in said_by and "FAILED: the coordinator does not say" in said_by, said_by
-        (top / "odd").write_text('[{"id": "desk", "revision": 7}]')
-        assert "FAILED: look: an answer it can't read (TypeError)" in deploy("--look", "--host", "edge", ok=False)
         (top / "odd").unlink()
         (top / "refuse").touch()
         said_by = deploy("--look", "--host", "lap", ok=False)
         assert "Connection refused" in said_by and "100.64" not in said_by and "lap.net" not in said_by, said_by
         (top / "refuse").unlink()
+        spec = importlib.util.spec_from_file_location("deploy_py", ROOT / "scripts/deploy/deploy.py")
+        deploy_py = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(deploy_py)
+        for told, says in (("Offending key in /Users/ann/.ssh/known_hosts:5", "Offending key in ~/.ssh/known_hosts:5"),
+                           ("ssh: box.corp.example: Name or service not known", "ssh: …: Name or service not known"),
+                           ("no install.toml, kit.tar.gz; dev.vendetta.notify failed", "no install.toml, kit.tar.gz; dev.vendetta.notify failed"),
+                           ("x" * 60_000 + " lost", "… lost")):
+            assert deploy_py.nameless(told) == says, deploy_py.nameless(told)[:200]
+        for agents in ('{"agents": 3}', '{"agents": ["k"]}', '{"agents": [{"pid": 1}]}', '7'):
+            assert deploy_py.parsed(f"@@agents\n{agents}\n@@end\n")["agents"] is None, agents
+        assert deploy_py.parsed('@@link\n{"state": "linked", "worker_id": ["a"]}\n@@end\n')["link"] is None
         programs = re.findall(r"^bin vendetta-([a-z-]+)", (ROOT / "integrations/binaries.txt").read_text(), re.M)
         known = re.search(r'^known="(.*?)"', (ROOT / "scripts/deploy/host.sh").read_text(), re.M | re.S)[1]
         assert set(known.replace("\\\n", "").split()) == set(programs), "host.sh's `known` is not binaries.txt's"
@@ -480,6 +490,13 @@ def main() -> None:
         assert "deploy: failed on edge" in deploy("--host", "edge", "--host", "me", ok=False)
         (top / "mute").unlink()
         deploy("--back", NEW, "--host", "me")
+        all_run(OLD)
+        # So does one that lists none of those that say they are linked.
+        (top / "odd").write_text("[]")
+        out = deploy("--host", "edge", "--host", "me", ok=False)
+        assert "deploy: failed on edge" in out and "does not say what me runs" in out, out
+        (top / "odd").unlink()
+        deploy("--back", NEW, "--host", "edge", "--host", "me")
         all_run(OLD)
 
         # Nothing that --back could be asked beside.

@@ -149,6 +149,59 @@ fn an_agents_ask_is_answered_from_another_worker() {
     );
 }
 
+/// The coordinator's changed launch settings, which wait on B, are confirmed on
+/// A from the card B's agent asks for: whole there, and B takes them.
+#[test]
+fn shared_launch_settings_are_confirmed_from_another_worker() {
+    let long = "x".repeat(400);
+    let coordinator = Coordinator::start(&format!(
+        "[[shared]]\non = {{ worker = 'b' }}\n\
+         settings.harnesses.fixture = {{ args = ['--one'], env = {{ LONG = '{long}' }} }}\n"
+    ));
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    let agent = b.0.start_agent(&b.0.dir, "asks");
+    listed_agent(&b, agent.pid);
+    wait(
+        || "the settings wait on B".into(),
+        || {
+            b.call("owner_agents", json!({}))["launch"]
+                .is_object()
+                .then_some(())
+        },
+    );
+    let ask = json!({"subject": "owner_agents", "wait_ms": 0});
+    let asked = b.0.as_agent(&agent, "secret_confirm", ask).unwrap();
+    assert_eq!(asked["state"], "pending", "{asked}");
+    let id = shown(&a, 1).remove(0);
+    let card = cards(&a).0.remove(0);
+    let details: Vec<&str> = card["confirm"]["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change["detail"].as_str().unwrap())
+        .collect();
+    assert!(details.contains(&"\"--one\""), "{details:?}");
+    let whole: String = details.iter().map(|line| line.trim_matches('"')).collect();
+    assert!(whole.contains(&format!("LONG={long}")), "{whole}");
+    let taken = || {
+        b.0.run(|| {
+            use vendetta_agents::agents::harnesses::Launch;
+            let config = vendetta_base::config::Config::load(Some(b.0.config().to_owned()));
+            let policy = config.unwrap().harnesses.policy("fixture").unwrap();
+            policy.arguments
+        })
+    };
+    assert!(taken().is_empty());
+    a.owner(
+        "secret_decide",
+        json!({"request": id, "allow": true, "scope": "once"}),
+    );
+    assert_eq!(taken(), ["--one"]);
+    assert!(b.call("owner_agents", json!({}))["launch"].is_null());
+}
+
 /// Shown and decided on another worker, a card keeps the rules of the one whose
 /// agent asks: a repeat waits on the card no call waits on, a call beside a
 /// waiting one has its own card and answer, and one agent has 16 at most.

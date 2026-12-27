@@ -58,7 +58,7 @@ packages() {
         loads[least]=$((${loads[least]:-0} + weight))
         [[ "$least" -eq "${part%/*}" ]] || continue
         printf -- '-p %s ' "$package"
-    done < <(plugin_entries integrations/plugins.txt "$all")
+    done <<<"$(plugin_entries integrations/plugins.txt "$all")"
     printf '\n'
 }
 

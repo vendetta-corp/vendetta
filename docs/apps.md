@@ -231,6 +231,13 @@ terminal. A card that can no longer be answered loses its buttons and says why: 
 exited, the dialog closed or changed in the terminal, or Vendetta can no longer reach the
 session.
 
+When Claude Code finishes a plan, its card shows the whole plan, with **Approve** and **Reject**.
+Approved, Claude goes on with it in the permission mode it had before planning. **Reject** asks what
+should change; what you write, if anything, reaches Claude, which goes on planning. A plan that
+changes gets a new card. Answer it in its chat or in the terminal; everywhere else it only opens its
+chat. A plan over 48 KB, a subagent's, and one under a company's managed Claude settings or a Claude
+Team or Enterprise login wait in the terminal.
+
 Answers take no press for the first 0.6 seconds after they appear or move, so a press meant for one
 request never answers the next. While a request waits in sight, what comes below it leaves it in
 place, and the button down to the end shows there is more.
