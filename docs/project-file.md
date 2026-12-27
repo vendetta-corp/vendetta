@@ -125,7 +125,8 @@ again.
 
 - **Stopping** a declared agent from the chooser or the app pauses it: it is not
   restarted until you or an agent start it again. An agent that stops one pauses it
-  too, from the computer that runs the file; stopped from elsewhere, one is resumed. The apps' idle timeouts cannot stop one.
+  too. One the file placed on another computer is not paused: stopped, it is resumed.
+  The apps' idle timeouts cannot stop one.
 - **Deleting** its conversation pauses it too; its next start is a fresh
   conversation with its brief. Auto-delete never deletes one.
 - **`name`** is its name everywhere; rename it in the file, as clients refuse to.

@@ -977,8 +977,8 @@ untrusted, invalid, missing, or with items awaiting approval, as `{folder, worke
 A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`, and a
 manager's `delete_agent`. Any agent may close, quit (`/exit`), resume, and restart one, as
 any other agent: `close_agent` pauses it, `resume_agent` starts it as `start_declared`
-does, and after a quit its project file resumes it. Only the worker that runs the file
-keeps the pause: one closed from elsewhere, placed there by the file, is resumed.
+does, and after a quit its project file resumes it. One the file placed on another
+worker is not paused by a close: it is resumed, as is one its own sandbox's agent closes.
 
 ## Workflows
 
