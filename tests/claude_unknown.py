@@ -247,7 +247,7 @@ def main():
             moving = ask(MOVED)
             assert moving['cwd'] != before['cwd'], f'It did not go to its worktree: {moving}\n{screen()}'
             bridge.write_text(silent)
-            again = wait(lambda: (a := listed()) and a['pid'] != moving['pid'] and a,
+            again = wait(lambda: (a := listed()) and a['pid'] != moving['pid'] and not a['starting'] and a,
                          lambda: f'The silent one was not restarted: {listed()}\n{screen()}', timeout=120)
             assert again['conversation_key'] == before['conversation_key'], (before, again)
             reload(again, source)
