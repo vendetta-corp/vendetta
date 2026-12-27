@@ -506,6 +506,13 @@ impl LogBook {
         }
     }
 
+    /// The connection ended: no row can come until the next one's first changes are answered.
+    pub fn disconnected(&mut self) {
+        for computer in self.computers.values_mut() {
+            computer.answered = false;
+        }
+    }
+
     /// The `log` event: `worker` has something new, or any may have.
     pub fn told(&mut self, worker: Option<&str>) {
         let known = |worker| self.computers.get(worker).is_some_and(|of| of.at.is_some());
@@ -1237,12 +1244,13 @@ impl LogBook {
     }
 
     /// Draws an app's chat `topic`, which the log has as `log`: its rows, and of its `live` messages
-    /// what is no row yet. `drawn` is what this made of the chat the last time.
+    /// what is no row yet; with them, up to which `Topic::unnamed` holds. `drawn` is what this made of
+    /// the chat the last time.
     pub fn live(
         &mut self,
         log: &ChatInLog,
         topic: &str,
-        live: &[Message],
+        (live, unnamed): (&[Message], u64),
         running: bool,
         now_ms: i64,
         drawn: &mut Composed,
@@ -1265,6 +1273,7 @@ impl LogBook {
                 stand: &self.stand(&log.worker, &log.chat),
                 answered: computer.is_some_and(|computer| computer.answered),
                 live,
+                unnamed,
                 running,
                 now_ms,
             },

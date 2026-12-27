@@ -136,6 +136,27 @@ struct LogEmpty: View {
     }
 }
 
+/// While its screen shows an app's chat, that is read and drawn from the message log, if its topic has a `log`.
+struct FollowsLog: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let topic: String?
+    /// The one that reads it, as in `LogListView`.
+    @State private var reader: LogReader?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard reader == nil, let topic else { return }
+                reader = model.log
+                reader?.follow(topic)
+            }
+            .onDisappear {
+                if let topic { reader?.unfollow(topic) }
+                reader = nil
+            }
+    }
+}
+
 /// One chat read from the message log, to read only: its messages as a chat draws them, and quiet lines for the tools
 /// called and what the log notes.
 struct LogChatView: View {
@@ -275,8 +296,8 @@ struct LogChatView: View {
             LogEmpty(notice: instead) { if let view { model.log.retry(view) } }.padding(.top, 80)
         } else if let day = LogItems.day(id, view?.drawn) {
             DayHeader(date: day)
-        } else if let line = LogItems.line(id, view?.drawn) {
-            QuietLine(symbol: line.symbol, lead: line.lead, what: line.what).padding(.top, 4)
+        } else if let line = LogItems.line(id, view?.drawn?.rows.lines) {
+            LogItems.view(line)
         }
     }
 
@@ -367,13 +388,8 @@ enum LogItems {
         items.reserveCapacity(drawn.rows.rows.count * 2)
         if drawn.more { items.append(ChatItem(id: ChatScroll.older, look: .line("older \(olderLoading) \(olderRefused)"))) }
         if let instead = drawn.says.instead { items.append(ChatItem(id: empty, look: .line("\(instead)"))) }
-        func add(_ lines: [LogLine]?) {
-            for line in lines ?? [] {
-                items.append(ChatItem(id: quiet + line.id, look: .line("\(line.kind) \(line.lead) \(line.what)")))
-            }
-        }
-        add(drawn.lines[""])
         let rows = drawn.rows
+        items += lines(rows.lines[""])
         for (index, row) in rows.rows.enumerated() {
             let start = row.messages[0]
             if rows.days[index] { items.append(ChatItem(id: days + start.id, look: .line("day \(start.ts)"))) }
@@ -390,9 +406,13 @@ enum LogItems {
                 if rows.interrupted.contains(message.id) { look.marked = true }
             }
             items.append(ChatItem(id: row.id, revision: ChatView.revision(row, look), look: .row(look)))
-            add(drawn.lines[row.id])
+            items += lines(rows.lines[row.id])
         }
         return items
+    }
+
+    static func lines(_ lines: [LogLine]?) -> [ChatItem] {
+        (lines ?? []).map { ChatItem(id: quiet + $0.id, look: .line("\($0.kind) \($0.lead) \($0.what)")) }
     }
 
     /// Listen reads a chat the app follows, which this is not.
@@ -407,9 +427,13 @@ enum LogItems {
         return drawn?.rows.shown.first { $0.id == id.dropFirst(days.count) }?.date
     }
 
-    static func line(_ id: String, _ drawn: LogDrawn?) -> LogLine? {
+    static func view(_ line: LogLine) -> some View {
+        QuietLine(symbol: line.symbol, lead: line.lead, what: line.what).padding(.top, 4)
+    }
+
+    static func line(_ id: String, _ lines: [String: [LogLine]]?) -> LogLine? {
         guard id.hasPrefix(quiet) else { return nil }
-        for lines in (drawn?.lines ?? [:]).values {
+        for lines in (lines ?? [:]).values {
             if let line = lines.first(where: { $0.id == id.dropFirst(quiet.count) }) { return line }
         }
         return nil

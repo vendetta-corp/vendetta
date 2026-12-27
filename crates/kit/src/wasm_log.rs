@@ -28,6 +28,11 @@ impl KitLogBook {
         self.0.connected();
     }
 
+    /// The connection ended.
+    pub fn disconnected(&mut self) {
+        self.0.disconnected();
+    }
+
     /// The `log` event, with its `worker`.
     pub fn told(&mut self, worker: Option<String>) {
         self.0.told(worker.as_deref());

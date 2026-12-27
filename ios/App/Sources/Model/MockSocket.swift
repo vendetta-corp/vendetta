@@ -579,7 +579,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     func push(_ frame: JSON) {
         guard born == Self.generation else { return }
-        let frame = MockFleet.fields(frame, self)
+        let frame = MockLog.shared.fields(MockFleet.fields(frame, self))
         // The list a snapshot or welcome carries is the last sent: a `list` event follows only a change.
         let greets = ["snapshot", "welcome"].contains(frame["type"].string ?? "")
         if greets { MockList.sent = frame["list"] }

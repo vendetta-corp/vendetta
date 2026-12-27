@@ -7,8 +7,12 @@ import VendettaKit
 @Observable
 final class LogView {
     let name: LogName
+    /// The app's chat drawn from it with what comes live: its feed has the rows. Nil for one read on its own screen.
+    let topic: String?
     /// What it draws; nil until what this phone keeps is read.
     fileprivate(set) var drawn: LogDrawn?
+    /// How a live chat's rows stand; nil until then too.
+    fileprivate(set) var live: LogStand?
     /// Older messages are on their way.
     fileprivate(set) var loadingOlder = false
     /// They could not be read: offered again.
@@ -19,11 +23,25 @@ final class LogView {
     @ObservationIgnored fileprivate var due: (any: Bool, rows: Bool) = (false, false)
     /// The messages rendered ahead already.
     @ObservationIgnored fileprivate var rendered: Set<String> = []
+    /// A live chat's agent worked as it was last asked to be drawn.
+    @ObservationIgnored fileprivate var running = false
+    /// What never got its row goes, or is marked, though nothing comes to say so.
+    @ObservationIgnored fileprivate var again: Task<Void, Never>?
 
-    fileprivate init(_ name: LogName, _ options: RowsOptions) {
+    fileprivate var more: Bool { (live ?? drawn?.stand)?.more == true }
+    fileprivate var key: LogKey { LogKey(name: name, topic: topic) }
+
+    fileprivate init(_ name: LogName, _ options: RowsOptions, topic: String?) {
         self.name = name
+        self.topic = topic
         self.options = options
     }
+}
+
+/// A chat of the log and the app's chat drawn from it, if any.
+private struct LogKey: Hashable {
+    var name: LogName
+    var topic: String?
 }
 
 /// The chats read from the message log (docs/app-protocol.md, "The message log"): sends what the kit's book asks for
@@ -32,6 +50,9 @@ final class LogView {
 @MainActor
 @Observable
 final class LogReader {
+    /// This phone's clock, which a test moves.
+    nonisolated(unsafe) static var now: @Sendable () -> Date = { Date() }
+
     /// The chats the search finds, and what is said of them; nil until what this phone keeps is read.
     private(set) var list: LogList?
     /// History shows these chats, not the agents to resume.
@@ -49,7 +70,9 @@ final class LogReader {
     @ObservationIgnored private var loading = false
     /// How many screens show the list, and the chats that are open with how many show each.
     @ObservationIgnored private var lists = 0
-    @ObservationIgnored private var open: [LogName: (view: LogView, screens: Int)] = [:]
+    @ObservationIgnored private var open: [LogKey: (view: LogView, screens: Int)] = [:]
+    /// The app's chats on screen, drawn from the log or not, with how many screens show each.
+    @ObservationIgnored private var followed: [String: Int] = [:]
     @ObservationIgnored private var listing = 0
     @ObservationIgnored private var again: (at: Date, task: Task<Void, Never>)?
     @ObservationIgnored private var unsaved = false
@@ -75,14 +98,15 @@ final class LogReader {
     }
 
     /// Reads a chat and follows it, until `hide`.
-    func show(_ name: LogName, _ options: RowsOptions) -> LogView {
-        if let shown = open[name] {
-            open[name]?.screens += 1
+    func show(_ name: LogName, _ options: RowsOptions, topic: String? = nil) -> LogView {
+        let key = LogKey(name: name, topic: topic)
+        if let shown = open[key] {
+            open[key]?.screens += 1
             show(shown.view, options)
             return shown.view
         }
-        let view = LogView(name, options)
-        open[name] = (view, 1)
+        let view = LogView(name, options, topic: topic)
+        open[key] = (view, 1)
         begin()
         ask { $0.open(name) }
         draw(view)
@@ -96,20 +120,59 @@ final class LogReader {
         draw(view)
     }
 
-    func hide(_ name: LogName) {
-        guard let shown = open[name] else { return }
+    func hide(_ name: LogName, topic: String? = nil) {
+        let key = LogKey(name: name, topic: topic)
+        guard let shown = open[key] else { return }
         if shown.screens > 1 {
-            open[name]?.screens -= 1
+            open[key]?.screens -= 1
             return
         }
-        open[name] = nil
-        ask { $0.close(name) }
+        open[key] = nil
+        shown.view.again?.cancel()
+        // Another screen may show it too: as the app's chat, or on its own.
+        if !open.keys.contains(where: { $0.name == name }) { ask { $0.close(name) } }
         save()
+    }
+
+    // MARK: The app's chats
+
+    /// A screen shows an app's chat: while its topic has a `log`, it is read and drawn from there, until `unfollow`.
+    func follow(_ topic: String) {
+        followed[topic, default: 0] += 1
+        aim(topic)
+    }
+
+    func unfollow(_ topic: String) {
+        guard let screens = followed[topic] else { return }
+        followed[topic] = screens > 1 ? screens - 1 : nil
+        aim(topic)
+    }
+
+    /// These chats' messages, or what else is known of them, changed.
+    func changed(messages: Set<String>, topics: Set<String>) {
+        for topic in followed.keys where messages.contains(topic) || topics.contains(topic) {
+            aim(topic, changed: messages.contains(topic))
+        }
+    }
+
+    /// Reads a chat from where its topic has it now, and draws it again if what it draws from changed.
+    private func aim(_ topic: String, changed: Bool = false) {
+        guard let app else { return }
+        let feed = app.feed(topic), chat = app.chat.topics[topic]
+        let name = followed[topic] == nil ? nil : chat?.log
+        if feed.log?.name != name {
+            if let old = feed.log { hide(old.name, topic: topic) }
+            feed.log = name.map { show($0, RowsOptions(rows: 0, showThinking: true, showToolCalls: true), topic: topic) }
+            feed.log?.running = chat?.state == .running
+        } else if let view = feed.log, changed || view.running != (chat?.state == .running) {
+            view.running = chat?.state == .running
+            draw(view)
+        }
     }
 
     /// The reader came to the top of an open chat's messages.
     func older(_ view: LogView) {
-        guard isOnline, !view.loadingOlder, view.drawn?.more == true else { return }
+        guard isOnline, !view.loadingOlder, view.more else { return }
         (view.loadingOlder, view.olderRefused) = (true, false)
         ask { $0.older(view.name) }
     }
@@ -130,7 +193,7 @@ final class LogReader {
 
     /// The app connected, or no longer is.
     func linkChanged() {
-        if isOnline { ask { $0.connected() } }
+        if isOnline { ask { $0.connected() } } else { ask { $0.disconnected() } }
         relist()
         for (view, _) in open.values {
             view.loadingOlder = false
@@ -149,7 +212,7 @@ final class LogReader {
             guard pairing == self.pairing else { return }
             loading = false
             self.book = book
-            let names = Array(open.keys)
+            let names = open.keys.map(\.name)
             let online = isOnline
             ask { book in
                 if online { book.connected() }
@@ -185,12 +248,16 @@ final class LogReader {
         }
         guard book === self.book, let changed else { return }
         if !changed.goneFiles.isEmpty { forgetFiles(changed.goneFiles) }
-        if let say = changed.say { app?.toast = .init(text: say, isError: true) }
+        // An app's chat says it above its messages: nobody pressed anything.
+        let older = ask.action == "page" && ask.args["before"].number != nil
+            ? LogName(worker: ask.args["worker"].string ?? "", chat: ask.args["chat"].string ?? "") : nil
+        let isSaid = open.values.contains { $0.view.topic != nil && $0.view.name == older && $0.view.loadingOlder }
+        if let say = changed.say, !isSaid { app?.toast = .init(text: say, isError: true) }
         if let pause = changed.againMs { askAgain(TimeInterval(pause) / 1000) }
         if changed.list { relist() }
         if changed.list || !changed.chats.isEmpty { unsaved = true }
-        for (name, shown) in open {
-            let rows = changed.chats.contains(name)
+        for (key, shown) in open {
+            let rows = changed.chats.contains(key.name)
             if rows, shown.view.loadingOlder {
                 shown.view.loadingOlder = false
                 shown.view.olderRefused = changed.say != nil
@@ -234,6 +301,10 @@ final class LogReader {
         view.drawing = true
         Task {
             while view.due.any, book === self.book {
+                if let topic = view.topic {
+                    await drawLive(view, topic, book)
+                    continue
+                }
                 let (options, online, last) = (view.options, isOnline, view.due.rows ? nil : view.drawn)
                 let name = view.name
                 view.due = (false, false)
@@ -244,6 +315,31 @@ final class LogReader {
             }
             view.drawing = false
         }
+    }
+
+    /// Draws an app's chat from the log in the engine that has it, on the book's queue: the main thread waits for no more
+    /// than what changed takes to draw.
+    private func drawLive(_ view: LogView, _ topic: String, _ book: LogBook) async {
+        let (rows, online, name) = (view.due.rows, isOnline, view.name)
+        view.due = (false, false)
+        guard let state = app?.chat.reading else { return }
+        let next = await work.run {
+            book.live(name, topic: topic, in: state, draws: rows, online: online, now: LogReader.now(), moment: LogReader.moment)
+        }
+        guard book === self.book, let app, let next, open[view.key]?.view === view else { return }
+        if view.live != next.stand { view.live = next.stand }
+        guard rows else { return }
+        view.again?.cancel()
+        view.again = next.againMs.map { pause in
+            Task { [weak self, weak view] in
+                try? await Task.sleep(for: .milliseconds(pause))
+                guard !Task.isCancelled, let self, let view else { return }
+                draw(view)
+            }
+        }
+        // Another engine took this one's place meanwhile, as when the state is loaded.
+        guard app.chat.reads(as: state) else { return view.due = (true, true) }
+        app.feed(topic).drew(app.chat)
     }
 
     /// What it draws for the first time is laid out ahead, in the background, the newest first.
@@ -324,6 +420,8 @@ final class LogReader {
         unsaved = false
         for (view, _) in open.values {
             view.drawn = nil
+            view.live = nil
+            view.again?.cancel()
             view.loadingOlder = false
         }
         let store = store

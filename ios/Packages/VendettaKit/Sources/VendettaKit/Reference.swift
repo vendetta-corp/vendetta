@@ -52,8 +52,7 @@ extension ChatState {
 
     /// The message a reference's anchor names in a chat: the newest carrying
     /// it, else a final reply from before anchors whose text gives it.
-    public func reply(anchored anchor: String, in topic: String?) -> Message? {
-        guard let id = engine.engine.referenceReply(topic: topic, anchor: anchor) else { return nil }
-        return messages[Self.key(topic)]?.last { $0.id == id }
+    public func reply(anchored anchor: String, in topic: String?) -> String? {
+        engine.engine.referenceReply(topic: topic, anchor: anchor)
     }
 }

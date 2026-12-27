@@ -35,8 +35,6 @@ pub struct Chat {
     pub(super) unanswered: HashMap<String, Vec<String>>,
     /// The chats drawn from the message log, by topic, as last drawn (`log.rs`).
     logged: HashMap<String, Logged>,
-    /// Chats that had messages as they got their `log`: drawn from those until its rows are read.
-    unswitched: std::collections::HashSet<String>,
 }
 
 impl Chat {

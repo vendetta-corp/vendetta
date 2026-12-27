@@ -363,6 +363,8 @@ public struct Topic: Equatable, Sendable, Identifiable {
     public var settled: WireSettled?
     /// Its agent's change totals and pull request, where the worker knows them.
     public var git: WireTopicGit?
+    /// Its chat in the message log, which it is drawn from.
+    public var log: LogName?
     /// What its menus read of it, as the kit reads the engine's chat
     /// (`chat_menu::Chat::of`); nothing for a chat the engine does not hold.
     public internal(set) var menu: KitMenuChat = .unknown
@@ -791,6 +793,12 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// A text message without text, media, or buttons; a timer or an alert
     /// shows without text.
     public var isBlank = false
+    /// Drawn from the message log: what a reply to it names, `CHAT.KEY`.
+    public var row: String?
+    /// Said in a chat of the message log, which never got it.
+    public var unlogged = false
+    /// What a reply to it names.
+    public var replyID: String { row ?? id }
     public var isHistory: Bool { history == true }
 
     /// The sound an agent's alert makes when it arrives live at `now`: within

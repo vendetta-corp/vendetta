@@ -382,7 +382,7 @@ extension AppModel {
                 return
             }
             send(
-                text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments,
+                text: message.text, topic: message.topic, replyTo: replied(message), attachments: attachments,
                 mentions: Self.photoMentions(message.text, attachments))
         default:
             return
@@ -394,7 +394,7 @@ extension AppModel {
     /// kept them, with its uploads under the same IDs. Its old copy goes once
     /// the new one is ready. Nil once it is on its way, else why not.
     private func sendAgain(_ message: Message, client: String) -> String? {
-        let topic = message.topic
+        let (topic, replyTo) = (message.topic, replied(message))
         if message.pageMarks != nil { return "Send the marks again from their page." }
         if message.marks != nil {
             guard let send = markSends[client],
@@ -411,7 +411,7 @@ extension AppModel {
             guard !refusedUnreachable(topic) else { return toast?.text }
             forget(client)
             post(
-                text: message.text, topic: topic, replyTo: message.replyTo, progressItem: Self.progressReply(message),
+                text: message.text, topic: topic, replyTo: replyTo, progressItem: Self.progressReply(message),
                 mentions: Self.photoMentions(message.text, []), clientId: client)
             return nil
         }
@@ -422,9 +422,14 @@ extension AppModel {
         guard !refusedUnreachable(topic) else { return toast?.text }
         forget(client)
         post(
-            text: message.text, topic: topic, replyTo: message.replyTo, progressItem: Self.progressReply(message),
+            text: message.text, topic: topic, replyTo: replyTo, progressItem: Self.progressReply(message),
             attachments: attachments, mentions: Self.photoMentions(message.text, attachments), clientId: client)
         return nil
+    }
+
+    /// What a message replied to, as it was sent: drawn from the message log, it names what is on screen.
+    private func replied(_ message: Message) -> String? {
+        state.find(message.topic, id: message.id)?.replyTo ?? message.replyTo
     }
 
     /// The Progress item a message replied to, to reply to again.

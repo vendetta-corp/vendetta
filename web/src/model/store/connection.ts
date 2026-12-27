@@ -260,6 +260,7 @@ export class ConnectionSlice {
     }
     this.link = state;
     if (state.kind !== "online") {
+      this.log.disconnected();
       // Sends the old connection carried will hear nothing more. Each goes again
       // once on the next, under its own ID, and waits as sending; one that already
       // did waits as failed for the owner, cleared if Vendetta had it after all.
