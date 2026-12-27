@@ -465,6 +465,10 @@ impl LogBook {
         };
         match &about {
             About::Newest(worker, chat) => {
+                // One not in the list was deleted, or began since: the changes say which.
+                if let Some(computer) = self.computers.get_mut(worker) {
+                    computer.news |= !computer.chats.contains_key(chat);
+                }
                 changed.chats.insert((worker.clone(), chat.clone()));
             }
             About::Older(worker, chat) => {
@@ -487,6 +491,7 @@ impl LogBook {
             About::Computers | About::Chats(_) => {}
         }
         if about.is_followed() {
+            changed.chats.append(&mut self.nowhere());
             let times = self.refused.entry(about.clone()).or_default();
             changed.again_ms = Some((AGAIN_MS << (*times).min(16)).min(LONGEST_MS));
             *times += 1;
@@ -501,6 +506,19 @@ impl LogBook {
         held.filter(|(_, held)| held.open)
             .map(|(chat, _)| (worker.to_owned(), chat.clone()))
             .collect()
+    }
+
+    /// Open chats that were refused: what is learnt of the list may say why.
+    fn nowhere(&self) -> BTreeSet<(String, String)> {
+        let open = self
+            .computers
+            .keys()
+            .flat_map(|worker| self.open_chats(worker));
+        open.filter(|(worker, chat)| {
+            let newest = About::Newest(worker.clone(), chat.clone());
+            self.failed.contains(&newest)
+        })
+        .collect()
     }
 
     /// Takes the answer (`value`) to ask `id`. One no longer waited for changes nothing.
@@ -532,6 +550,9 @@ impl LogBook {
                     && let About::Changes(worker) = &about
                 {
                     changed.chats.append(&mut self.open_chats(worker));
+                }
+                if about.is_followed() {
+                    changed.chats.append(&mut self.nowhere());
                 }
                 changed
             }
@@ -772,6 +793,28 @@ impl LogBook {
         rows
     }
 
+    /// Whether the list has every chat its computer has now, not only those it had when it was
+    /// kept: none if that can't be known.
+    fn knows_all(&self, worker: &str, computer: &Computer) -> Option<bool> {
+        let followed = [
+            About::Computers,
+            About::Chats(worker.into()),
+            About::Changes(worker.into()),
+        ];
+        let mut under_way = self.under_way.values();
+        let refused = followed
+            .iter()
+            .any(|about| self.refused.contains_key(about));
+        if refused || computer.as_of.is_some() {
+            return None;
+        }
+        if under_way.any(|(about, _)| followed.contains(about)) {
+            return Some(false);
+        }
+        let read = self.listed && computer.at.is_some() && computer.listing.is_none();
+        (read && !computer.news && !computer.behind && !computer.more).then_some(true)
+    }
+
     pub fn stand(&self, worker: &str, chat: &str) -> Stand {
         let Some(computer) = self.computers.get(worker) else {
             return Stand::default();
@@ -783,15 +826,12 @@ impl LogBook {
             };
         };
         let newest = About::Newest(worker.into(), chat.into());
-        // Opened at its address, refused, and not among all there are.
-        let listed = computer.at.is_some() && computer.listing.is_none();
-        if held.rows.is_empty()
-            && self.failed.contains(&newest)
-            && listed
-            && !computer.chats.contains_key(chat)
-        {
+        // Opened at its address and refused: deleted, if it is not among all there are.
+        let refused = self.failed.contains(&newest);
+        let nowhere = refused && held.rows.is_empty() && !computer.chats.contains_key(chat);
+        if nowhere && let Some(gone) = self.knows_all(worker, computer) {
             return Stand {
-                gone: true,
+                gone,
                 ..Default::default()
             };
         }
@@ -802,8 +842,7 @@ impl LogBook {
             more: held.more,
             catching_up: computer.behind || computer.more || held.at.as_ref().is_none_or(missed),
             as_of: computer.as_of,
-            failed: self.failed.contains(&newest)
-                || self.refused.contains_key(&About::Changes(worker.into())),
+            failed: refused || self.refused.contains_key(&About::Changes(worker.into())),
             gone: false,
         }
     }

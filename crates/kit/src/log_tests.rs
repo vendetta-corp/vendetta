@@ -813,9 +813,8 @@ fn an_address_whose_chat_is_nowhere_says_it_was_deleted_until_it_is_there() {
     app.book.open(HERE, "gone");
     let ask = app.book.asks().into_iter().find(|ask| ask.action == "page");
     app.book.failed(&ask.unwrap().id);
-    // Which chats there are is not known yet.
-    let stand = app.book.stand(HERE, "gone");
-    assert!(stand.failed && !stand.gone, "{stand:?}");
+    // Which chats there are is asked still.
+    assert_eq!(app.book.stand(HERE, "gone"), Stand::default());
     app.book.connected();
     for _ in 0..5 {
         for ask in app.book.asks() {
@@ -833,4 +832,69 @@ fn an_address_whose_chat_is_nowhere_says_it_was_deleted_until_it_is_there() {
     app.settle(&mut log);
     assert!(!app.book.stand(HERE, "gone").gone);
     assert_eq!(app.book.rows(HERE, "gone").len(), 1);
+}
+
+#[test]
+fn a_chat_is_called_deleted_only_when_the_list_is_known_to_have_every_chat() {
+    let mut log = Log::new(1);
+    let kept = App::open(&mut log).book.saved();
+    log.say("begun since");
+    let opened = |connected: bool| {
+        let mut book = LogBook::restored(&kept);
+        if connected {
+            book.connected();
+        }
+        book.open(HERE, "begun since");
+        App {
+            book,
+            ..App::default()
+        }
+    };
+    let failed = |app: &App| {
+        let stand = app.book.stand(HERE, "begun since");
+        assert!(stand.failed && !stand.gone, "{stand:?}");
+    };
+    // The server refuses each, however often it is asked.
+    let mut app = opened(true);
+    for _ in 0..4 {
+        for ask in app.book.asks() {
+            app.book.failed(&ask.id);
+        }
+        failed(&app);
+        app.book.again();
+        failed(&app);
+    }
+    // It answers what it is asked of the list, the chat's page alone is refused: it is there.
+    let mut app = opened(true);
+    let page = |ask: &Ask| ask.action == "page";
+    for _ in 0..5 {
+        for ask in app.book.asks() {
+            if page(&ask) {
+                app.book.failed(&ask.id);
+            } else {
+                app.answer(&mut log, &ask);
+            }
+        }
+    }
+    failed(&app);
+    // The connection drops after the list was read.
+    let mut app = App::open(&mut log);
+    app.book.open(HERE, "never");
+    let ask = app.book.asks().into_iter().find(page).unwrap();
+    app.book.failed(&ask.id);
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    for ask in app.book.asks() {
+        app.book.failed(&ask.id);
+    }
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    // Asked again, the list has all there are and not this one.
+    app.book.again();
+    let ask = app.book.asks().remove(0);
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    app.answer(&mut log, &ask);
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.gone && !stand.failed, "{stand:?}");
 }
