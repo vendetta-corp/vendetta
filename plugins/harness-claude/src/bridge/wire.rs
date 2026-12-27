@@ -518,6 +518,18 @@ pub(super) struct Fate {
     pub(super) id: String,
     pub(super) state: Delivery,
 }
+/// A permission dialog that ended, whose transcript does not say so; `owner` when they are known to
+/// have answered it.
+#[derive(Deserialize)]
+pub(super) struct Ended {
+    pub(super) v: u8,
+    pub(super) session_id: String,
+    pub(super) call: String,
+    pub(super) tool: String,
+    pub(super) allowed: bool,
+    pub(super) subagent: bool,
+    pub(super) owner: bool,
+}
 /// The row Claude stored messages as, each its `part` of it (`rows.js`).
 #[derive(Deserialize)]
 pub(super) struct Stored {

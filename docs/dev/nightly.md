@@ -3,9 +3,8 @@
 ## Deploy
 
 Each Deploy round runs `tests/run.py --tier deploy --changed LAST --round --run` on the owner's host, where LAST is
-the commit the round before installed (`~/.local/bin/.vendetta-commit`). It runs the gate's checks for the
-round's diff, less those with `deploy = false`, and
-every round, the deploy smoke: the checks at `tier = "deploy"` in `tests/map.toml`.
+the commit last installed (`~/.local/bin/.vendetta-commit`): the gate's checks for the diff, less those with
+`deploy = false`, and always the deploy smoke, `tier = "deploy"` in `tests/map.toml`.
 
 A deploy check slower than ten seconds goes to nightly.
 

@@ -1239,6 +1239,7 @@ impl Transport for App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         state.input_row(&topic, message_id, row);
+        self.hub.note_sent(&state, &topic, message_id);
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
