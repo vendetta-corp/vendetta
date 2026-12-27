@@ -689,6 +689,9 @@ impl Names {
     }
 }
 
+/// A plugin's connection: what it sends, and what it is sent.
+pub(super) type Taken = (BufReader<UnixStream>, Arc<Mutex<UnixStream>>);
+
 /// One connection of the coordinator's plugin `plugin`, relayed to a worker.
 pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Result<()> {
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
@@ -704,6 +707,11 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
     if method != "hello" {
         refuse("hello must come first".into());
         return Ok(());
+    }
+    // The copies of the message logs are read here, with no worker.
+    let reads = params["plugin"] == super::message_logs::reading::READER;
+    if reads && speaks_for_devices(plugin) {
+        return super::message_logs::reading::serve(coordinator, id, (reader, writer));
     }
     let relays = coordinator
         .relays

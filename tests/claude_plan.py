@@ -30,7 +30,7 @@ import owned_worker  # noqa: E402
 from fixtures import tmux_end  # noqa: E402
 import tmux_control  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
-from fixtures.waiting import wait  # noqa: E402
+from fixtures.waiting import soon, wait  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -47,6 +47,7 @@ THIRD = '# Third plan\n\n- Only this\n'
 CALL = {'command': 'touch owned-after-plan.txt', 'description': 'Owned fixture file'}
 TITLE_ASK = 'Write a title of 3 to 6 words'
 DIALOG = 'Do you want to proceed?'
+PLAN_DIALOG = 'Would you like to proceed?'
 # Claude drops a hook it waited 40 seconds for.
 HOLD = 45
 
@@ -258,9 +259,15 @@ def main():
 
         send(TERMINAL_PROMPT)
         third = plan(THIRD)
-        tmux('send-keys', '-t', 'plan', 'Escape')
+        wait(lambda: PLAN_DIALOG in screen(), lambda: f'The dialog did not open:\n{screen()}')
+
+        def escaped():
+            tmux('send-keys', '-t', 'plan', 'Escape')
+            return soon(lambda: PLAN_DIALOG not in screen(), timeout=3)
+        # Claude's own list of changed files, open beside the dialog, can take the first one.
+        wait(escaped, lambda: f'Escape did not close the dialog:\n{screen()}')
         wait(lambda: not approvals() and not state('approval'),
-             lambda: f'The plan is still told: {claude()}\n{screen()}', timeout=60)
+             lambda: f'The plan is still told: {claude()}\n{screen()}')
         late = answer(third, True)
         assert late.get('rejected') is True and not late.get('answered'), late
         wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)

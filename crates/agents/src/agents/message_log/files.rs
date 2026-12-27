@@ -1,0 +1,666 @@
+//! Copies the harness's own files of each chat to the coordinator, whole and as they are, once the
+//! log itself is copied: a piece at a time, resting three times as long as each took, and the log
+//! goes first again after every piece.
+//!
+//! What the copy has is asked once a link for each chat. A file that grew after what was sent is
+//! read on from there; any other change has its pieces compared, and those from the first that
+//! differs are sent. Each piece is read together with the end of what is before it, so that a change
+//! there is seen, also while the file is being sent. A file its harness removed, or left empty,
+//! stays in the copy.
+
+use super::{Key, session};
+use crate::agents::harness_link;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    cmp::Reverse,
+    collections::HashMap,
+    fs::File,
+    io,
+    os::unix::fs::{FileExt, MetadataExt},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use vendetta_harness::wire::{SessionFile, SessionFiles};
+use vendetta_message_log::{PIECE, Piece, SessionCopy, hash, pack};
+
+/// How much before the end of what was sent tells whether the file only grew.
+const TAIL: usize = 4096;
+
+/// A chat whose files may have changed.
+#[derive(Clone)]
+pub(super) struct Look {
+    pub chat: String,
+    pub transcript: Option<PathBuf>,
+    pub live: bool,
+    pub updated_ms: i64,
+}
+
+vendetta_instance::instance_local! {
+    static LOOKS: Mutex<HashMap<Key, Look>> = Mutex::new(HashMap::new());
+}
+
+fn looks() -> std::sync::MutexGuard<'static, HashMap<Key, Look>> {
+    LOOKS.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Has the files of these chats looked at, soon.
+pub(super) fn look(at: impl IntoIterator<Item = (Key, Look)>) {
+    let mut looks = looks();
+    let before = looks.len();
+    looks.extend(at);
+    let any = !looks.is_empty() || before > 0;
+    drop(looks);
+    if any {
+        super::copier::files_changed();
+    }
+}
+
+pub(super) fn forget(key: &Key) {
+    looks().remove(key);
+}
+
+/// Of a file: as it was sent last.
+struct Sent {
+    size: u64,
+    modified: Option<i64>,
+    /// The hash of its last bytes, when this process sent it to its end and it did not change
+    /// meanwhile.
+    tail: Option<String>,
+}
+
+/// What the copy answers to a piece.
+#[derive(Deserialize)]
+struct Put {
+    taken: bool,
+    full: bool,
+}
+
+#[derive(Deserialize)]
+struct Known {
+    /// None when the copy has no such chat.
+    files: Option<Vec<SessionCopy>>,
+}
+
+#[derive(Deserialize)]
+struct Pieces {
+    pieces: Vec<Piece>,
+}
+
+/// How a chat's files are sent: a call on the link, which rests after it, and what goes first.
+pub(super) trait Way {
+    type Stop: From<anyhow::Error>;
+    fn ask(&mut self, method: &str, params: Value) -> Result<Value, Self::Stop>;
+    /// Before the next piece: anything more pressing is done.
+    fn first(&mut self) -> Result<(), Self::Stop>;
+    fn full(&self) -> Self::Stop;
+}
+
+#[derive(Default)]
+pub(super) struct Files {
+    /// By chat, then name; of the chats the copy was asked of on this link.
+    sent: HashMap<String, HashMap<String, Sent>>,
+    /// The chats that failed on this link, and how often in a row: they go behind the others.
+    failed: HashMap<Key, u32>,
+    /// By chat: how many of its files could not be read, as was said.
+    left_out: HashMap<String, u64>,
+    /// Why the last of them could not be: the system's words, which name no file.
+    why: Option<String>,
+}
+
+fn answer<T: serde::de::DeserializeOwned>(value: Value) -> anyhow::Result<T> {
+    Ok(serde_json::from_value(value)?)
+}
+
+impl Files {
+    /// The copy may be another, or behind: it is asked again.
+    pub(super) fn ask_again(&mut self) {
+        self.sent.clear();
+        self.failed.clear();
+    }
+
+    /// The chat to go next: running ones first, then the newest, and behind them those that failed.
+    fn next(&self) -> Option<(Key, Look)> {
+        let mut looks = looks();
+        let (key, _) = looks.iter().max_by_key(|(key, look)| {
+            let failed = self.failed.get(*key).copied().unwrap_or(0);
+            (Reverse(failed), look.live, look.updated_ms)
+        })?;
+        let key = key.clone();
+        let look = looks.remove(&key)?;
+        Some((key, look))
+    }
+
+    /// Sends what is new of the chats to be looked at.
+    pub(super) fn copy<W: Way>(&mut self, way: &mut W) -> Result<(), W::Stop> {
+        while let Some((key, look)) = self.next() {
+            if let Err(stop) = self.chat(way, &key, &look) {
+                *self.failed.entry(key.clone()).or_default() += 1;
+                // Unless it is to be looked at anew already.
+                looks().entry(key).or_insert(look);
+                return Err(stop);
+            }
+            self.failed.remove(&key);
+        }
+        Ok(())
+    }
+
+    fn chat<W: Way>(&mut self, way: &mut W, key: &Key, look: &Look) -> Result<(), W::Stop> {
+        // One that fails is asked again at the next look; its words may quote the files.
+        let Ok(harness) = harness_link::link(&key.0) else {
+            return Ok(());
+        };
+        let session = session(key, look.transcript.as_deref());
+        let Ok(Some(files)) = harness.get().session_files(&session) else {
+            return Ok(());
+        };
+        self.why = None;
+        let left_out = files.left_out + self.send(way, &look.chat, &files)?;
+        if left_out == 0 {
+            self.left_out.remove(&look.chat);
+        } else if self.left_out.insert(look.chat.clone(), left_out) != Some(left_out) {
+            let why = self.why.take().map(|why| format!(": {why}"));
+            eprintln!(
+                "Message log: {left_out} session files of a chat could not be read and are not copied{}",
+                why.unwrap_or_default()
+            );
+        }
+        Ok(())
+    }
+
+    /// Sends what is new of these files; how many could not be read.
+    pub(super) fn send<W: Way>(
+        &mut self,
+        way: &mut W,
+        chat: &str,
+        files: &SessionFiles,
+    ) -> Result<u64, W::Stop> {
+        if !self.sent.contains_key(chat) {
+            let known: Known = answer(way.ask("log_session_at", json!({ "chat": chat }))?)?;
+            let Some(known) = known.files else {
+                return Ok(0);
+            };
+            let known = known.into_iter().map(|file| {
+                let sent = Sent {
+                    size: file.size,
+                    modified: file.modified,
+                    tail: None,
+                };
+                (file.name, sent)
+            });
+            self.sent.insert(chat.to_owned(), known.collect());
+        }
+        let mut left_out = 0;
+        for file in &files.files {
+            // The chat is asked of again when a piece was not taken.
+            let Some(sent) = self.sent.get(chat) else {
+                break;
+            };
+            let same = sent
+                .get(&file.name)
+                .is_some_and(|sent| sent.size == file.size && sent.modified == Some(file.modified));
+            if same || file.size == 0 {
+                continue;
+            }
+            left_out += u64::from(!self.file(way, chat, file)?);
+        }
+        Ok(left_out)
+    }
+
+    /// Sends what is new of a file; whether it could be read. One that is cut or goes meanwhile is
+    /// seen to be so at the next look.
+    fn file<W: Way>(
+        &mut self,
+        way: &mut W,
+        chat: &str,
+        file: &SessionFile,
+    ) -> Result<bool, W::Stop> {
+        let why = &mut self.why;
+        let mut read = |error: io::Error| {
+            let gone = matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
+            );
+            if !gone {
+                *why = Some(error.to_string());
+            }
+            gone
+        };
+        let open = match open(&file.path) {
+            Ok(open) => open,
+            Err(error) => return Ok(read(error)),
+        };
+        let known = self.sent.get(chat).and_then(|sent| sent.get(&file.name));
+        let size = known.map_or(0, |sent| sent.size);
+        let mut from = size.min(file.size);
+        // Of what is before `from`, as it was sent; none when its pieces are to be compared.
+        let mut end = known
+            .filter(|_| size < file.size)
+            .and_then(|sent| sent.tail.clone());
+        let mut compared = false;
+        loop {
+            way.first()?;
+            let before = TAIL.min(from as usize);
+            let mut bytes = vec![0; before + PIECE.min((file.size - from) as usize)];
+            if let Err(error) = open.read_exact_at(&mut bytes, from - before as u64) {
+                return Ok(read(error));
+            }
+            if from > 0 && end != Some(hash(&bytes[..before])) {
+                // Written anew again since: the next look compares it.
+                if std::mem::replace(&mut compared, true) {
+                    return Ok(true);
+                }
+                let asked = json!({"chat": chat, "name": file.name});
+                let known: Pieces = answer(way.ask("log_session_pieces", asked)?)?;
+                match same_until(&open, file.size, &known.pieces) {
+                    Ok((same, tail)) => (from, end) = (same, Some(tail)),
+                    Err(error) => return Ok(read(error)),
+                }
+                continue;
+            }
+            let new = &bytes[before..];
+            let to = from + new.len() as u64;
+            let last = to == file.size;
+            // Only then is all of it of one time. If not, the copy knows it as not all there, and
+            // its pieces are compared at the next look.
+            let modified = (last && as_listed(&open, file)).then_some(file.modified);
+            let mut piece = json!({"chat": chat, "name": file.name, "from": from,
+                "modified": modified});
+            if !new.is_empty() {
+                let packed = pack(new).map_err(anyhow::Error::from)?;
+                piece["hash"] = hash(new).into();
+                piece["data"] = STANDARD.encode(packed).into();
+            }
+            let put: Put = answer(way.ask("log_session_put", piece)?)?;
+            if put.full {
+                return Err(way.full());
+            }
+            let Some(sent) = self.sent.get_mut(chat).filter(|_| put.taken) else {
+                // Deleted, or not what was thought to be there.
+                self.sent.remove(chat);
+                return Ok(true);
+            };
+            // Of the bytes sent: the file may say something else by now.
+            end = Some(tail(&bytes));
+            let now = Sent {
+                size: to,
+                modified,
+                tail: end.clone().filter(|_| modified.is_some()),
+            };
+            sent.insert(file.name.clone(), now);
+            from = to;
+            if last {
+                return Ok(true);
+            }
+        }
+    }
+}
+
+/// Opens a listed file, unless a link is anywhere on the way to it by now, or it is no regular file.
+/// It does not wait, as for a pipe's other end.
+fn open(path: &Path) -> io::Result<File> {
+    #[cfg(target_os = "linux")]
+    let file = {
+        use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let open = openat2(CWD, path, flags, Mode::empty(), ResolveFlags::NO_SYMLINKS);
+        File::from(open.map_err(|error| match error {
+            // A container may refuse the call itself.
+            rustix::io::Errno::NOSYS | rustix::io::Errno::PERM => io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("openat2, which Linux has since 5.6, is missing or refused here ({error})"),
+            ),
+            error => error.into(),
+        })?)
+    };
+    #[cfg(target_os = "macos")]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+            .open(path)?
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
+/// Whether nothing was written to it since it was listed.
+fn as_listed(open: &File, file: &SessionFile) -> bool {
+    open.metadata().is_ok_and(|now| {
+        now.len() == file.size && now.mtime() * 1_000_000_000 + now.mtime_nsec() == file.modified
+    })
+}
+
+/// The hash of the last of these bytes.
+fn tail(bytes: &[u8]) -> String {
+    hash(&bytes[bytes.len().saturating_sub(TAIL)..])
+}
+
+/// How far a file of `size` bytes is made of `pieces`, and the [`tail`] of that much.
+fn same_until(file: &File, size: u64, pieces: &[Piece]) -> io::Result<(u64, String)> {
+    let mut same = 0;
+    let mut last = Vec::new();
+    let mut bytes = Vec::new();
+    for piece in pieces {
+        if piece.size > PIECE as u64 || same + piece.size > size {
+            break;
+        }
+        bytes.resize(piece.size as usize, 0);
+        file.read_exact_at(&mut bytes, same)?;
+        if hash(&bytes) != piece.hash {
+            break;
+        }
+        same += piece.size;
+        last.extend_from_slice(&bytes);
+        last.drain(..last.len().saturating_sub(TAIL));
+    }
+    Ok((same, tail(&last)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::Path};
+    use vendetta_message_log::{Chat, Copied, Error, Log, NewPiece, Room};
+
+    const ROOM: Room = Room {
+        accept: 0,
+        delete: 0,
+    };
+
+    /// A copy, asked without a link; the unpacked bytes it was sent, and what it was asked.
+    struct Direct {
+        copy: Copied,
+        sent: usize,
+        asked: Vec<String>,
+        /// Run while the first piece is on its way, and before the second is read.
+        during: Option<Box<dyn FnOnce()>>,
+        between: Option<Box<dyn FnOnce()>>,
+    }
+
+    impl Direct {
+        fn new(folder: &Path) -> Self {
+            let mut home = Log::open(&folder.join("home"), ROOM).unwrap();
+            home.put_chat(&Chat {
+                id: "a".into(),
+                home: "computer".into(),
+                term: 1,
+                harness: "echo".into(),
+                conversation: Some("one".into()),
+                project: None,
+                title: None,
+                created_ms: 0,
+                read_n: 0,
+                muted: false,
+                moved_from: None,
+            })
+            .unwrap();
+            let mut copy = Copied::open(&folder.join("copy"), ROOM).unwrap();
+            copy.take(&home.changes(None, 9, usize::MAX).unwrap())
+                .unwrap();
+            Self {
+                copy,
+                sent: 0,
+                asked: Vec::new(),
+                during: None,
+                between: None,
+            }
+        }
+
+        fn copied(&self) -> Vec<u8> {
+            let mut copied = Vec::new();
+            (self.copy.read_session("a", "one.jsonl", &mut copied)).unwrap();
+            copied
+        }
+    }
+
+    impl Way for Direct {
+        type Stop = anyhow::Error;
+
+        fn ask(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
+            self.asked.push(method.to_owned());
+            let text = |name: &str| params[name].as_str().unwrap_or_default();
+            let (chat, name) = (text("chat"), text("name"));
+            Ok(match method {
+                "log_session_at" => json!({"files": self.copy.session_files(chat).ok()}),
+                "log_session_pieces" => {
+                    json!({"pieces": self.copy.session_pieces(chat, name)?})
+                }
+                "log_session_put" => {
+                    if let Some(during) = self.during.take() {
+                        during();
+                    }
+                    let packed = params["data"].as_str().map(|data| STANDARD.decode(data));
+                    let packed = packed.transpose()?;
+                    let piece = packed.as_ref().map(|packed| NewPiece {
+                        hash: text("hash"),
+                        packed,
+                    });
+                    let from = params["from"].as_u64().unwrap();
+                    let modified = params["modified"].as_i64();
+                    let put = (self.copy).put_session(chat, name, from, piece.as_ref(), modified);
+                    let taken = !matches!(put, Err(Error::NotNext));
+                    if taken {
+                        put?;
+                        let files = self.copy.session_files(chat)?;
+                        let size = files.iter().find(|file| file.name == name).unwrap().size;
+                        self.sent += (size - from) as usize;
+                    }
+                    json!({"taken": taken, "full": false})
+                }
+                other => panic!("{other}"),
+            })
+        }
+
+        fn first(&mut self) -> anyhow::Result<()> {
+            if self.asked.iter().any(|asked| asked == "log_session_put")
+                && let Some(between) = self.between.take()
+            {
+                between();
+            }
+            Ok(())
+        }
+
+        fn full(&self) -> anyhow::Error {
+            anyhow::anyhow!("full")
+        }
+    }
+
+    fn files(paths: &[&Path]) -> SessionFiles {
+        SessionFiles {
+            files: paths.iter().map(|path| file(path)).collect(),
+            left_out: 0,
+        }
+    }
+
+    fn file(path: &Path) -> SessionFile {
+        let metadata = fs::metadata(path).unwrap();
+        SessionFile {
+            name: path.file_name().unwrap().to_str().unwrap().into(),
+            // As a harness names it.
+            path: fs::canonicalize(path).unwrap(),
+            size: metadata.len(),
+            modified: metadata.mtime() * 1_000_000_000 + metadata.mtime_nsec(),
+        }
+    }
+
+    #[test]
+    fn only_what_is_new_is_sent_and_a_file_written_anew_is_seen() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut way = Direct::new(folder.path());
+        let path = folder.path().join("one.jsonl");
+        // No two pieces alike.
+        let line = |n: usize| format!("{n:0>99}\n");
+        let mut text: Vec<u8> = (0..10_000).flat_map(|n| line(n).into_bytes()).collect();
+        fs::write(&path, &text).unwrap();
+        let mut files = Files::default();
+        let mut send = |files: &mut Files, text: &[u8], sent: usize| {
+            way.sent = 0;
+            files
+                .send(&mut way, "a", &super::tests::files(&[&path]))
+                .unwrap();
+            assert!(way.copied() == text, "the copy is the file");
+            assert_eq!(way.sent, sent);
+            std::mem::take(&mut way.asked)
+        };
+        let whole = text.len();
+        assert_eq!(send(&mut files, &text, whole).len(), 1 + 4);
+        assert_eq!(send(&mut files, &text, 0), [] as [String; 0]);
+
+        // It grew: the new bytes alone, whether this process sent the rest or an earlier one.
+        for restarted in [false, true] {
+            if restarted {
+                files = Files::default();
+            }
+            text.extend(line(7).into_bytes());
+            fs::write(&path, &text).unwrap();
+            let asked = send(&mut files, &text, 100);
+            assert_eq!(asked.contains(&"log_session_pieces".to_owned()), restarted);
+        }
+
+        // A line near its end went, as Claude does with a reply it takes back; then it grew more.
+        text.drain(whole - 200..whole - 100);
+        text.extend(line(8).repeat(3).into_bytes());
+        fs::write(&path, &text).unwrap();
+        send(&mut files, &text, text.len() - 3 * PIECE);
+        // As long as before, and another.
+        text[PIECE + 5] = b'x';
+        fs::write(&path, &text).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        send(&mut files, &text, text.len() - PIECE);
+        // Shorter, at a piece's end.
+        text.truncate(PIECE);
+        fs::write(&path, &text).unwrap();
+        send(&mut files, &text, 0);
+        // Emptied, it is as good as removed.
+        fs::write(&path, b"").unwrap();
+        send(&mut files, &text, 0);
+        files.send(&mut way, "a", &SessionFiles::default()).unwrap();
+        assert_eq!(way.copy.session_files("a").unwrap().len(), 1);
+    }
+
+    /// In place while it is being sent: a line is taken back, or a letter near the start is another,
+    /// and more is written.
+    #[test]
+    fn a_file_changed_while_it_is_sent_is_right_at_the_next_look() {
+        let line = |n: usize| format!("{n:0>99}\n").into_bytes();
+        // One piece alone, and several.
+        for (lines, between, taken_back) in [
+            (1_000, false, true),
+            (10_000, false, true),
+            (10_000, true, true),
+            (10_000, true, false),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut way = Direct::new(folder.path());
+            let path = folder.path().join("one.jsonl");
+            let text: Vec<u8> = (0..lines).flat_map(line).collect();
+            fs::write(&path, &text).unwrap();
+            let text_before = text.clone();
+            let listed = files(&[&path]);
+            let change: Box<dyn FnOnce()> = {
+                let path = path.clone();
+                Box::new(move || {
+                    let mut text = text;
+                    if taken_back {
+                        // Shortly before the end of the first piece.
+                        let at = (PIECE.min(text.len()) / 100 - 2) * 100;
+                        text.drain(at..at + 100);
+                    } else {
+                        text[5] = b'x';
+                    }
+                    text.extend((0..5).flat_map(|n| line(n + 20_000)));
+                    fs::write(&path, text).unwrap();
+                })
+            };
+            *(if between {
+                &mut way.between
+            } else {
+                &mut way.during
+            }) = Some(change);
+            let mut own = Files::default();
+            own.send(&mut way, "a", &listed).unwrap();
+            assert!(way.between.is_none() && way.during.is_none());
+            // Should the file go now, or the computer: a mix is not said to be whole.
+            let whole = way.copy.session_files("a").unwrap()[0].modified.is_some();
+            assert!(!whole || way.copied() == text_before);
+            own.send(&mut way, "a", &files(&[&path])).unwrap();
+            assert!(
+                way.copied() == fs::read(&path).unwrap(),
+                "{lines} lines, between {between}, taken back {taken_back}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_listed_file_itself_is_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut way = Direct::new(folder.path());
+        let (own, other) = (folder.path().join("own"), folder.path().join("other"));
+        let mut all = SessionFiles::default();
+        for name in ["behind", "pipe", "link", "gone"] {
+            for folder in [&own, &other] {
+                fs::create_dir_all(folder.join(name)).unwrap();
+                fs::write(folder.join(name).join(name), "of the other").unwrap();
+            }
+            all.files.push(file(&own.join(name).join(name)));
+        }
+        // Since they were listed.
+        let link = std::os::unix::fs::symlink::<PathBuf, PathBuf>;
+        fs::remove_dir_all(own.join("behind")).unwrap();
+        link(other.join("behind"), own.join("behind")).unwrap();
+        for name in ["pipe", "link", "gone"] {
+            fs::remove_file(own.join(name).join(name)).unwrap();
+        }
+        link(other.join("link/link"), own.join("link/link")).unwrap();
+        let pipe = std::ffi::CString::new(own.join("pipe/pipe").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+
+        // Those are counted, but for the one that is gone.
+        let left_out = Files::default().send(&mut way, "a", &all).unwrap();
+        assert_eq!(left_out, 3);
+        assert_eq!(way.copy.session_files("a").unwrap(), []);
+    }
+
+    #[test]
+    fn a_chat_that_fails_goes_behind_the_others() {
+        let key = |name: &str| ("echo".to_owned(), name.to_owned());
+        let chat = |name: &str, live, updated_ms| {
+            let look = Look {
+                chat: name.into(),
+                transcript: None,
+                live,
+                updated_ms,
+            };
+            (key(name), look)
+        };
+        let all = || {
+            [
+                chat("live", true, 1),
+                chat("new", false, 9),
+                chat("old", false, 2),
+            ]
+        };
+        let order = |files: &Files| {
+            look(all());
+            let next = || files.next().map(|(key, _)| key.1);
+            std::iter::from_fn(next).collect::<Vec<_>>()
+        };
+        let mut files = Files::default();
+        assert_eq!(order(&files), ["live", "new", "old"]);
+        // Also when it is to be looked at anew.
+        files.failed.insert(key("live"), 1);
+        assert_eq!(order(&files), ["new", "old", "live"]);
+        files.ask_again();
+        assert_eq!(order(&files), ["live", "new", "old"]);
+    }
+}

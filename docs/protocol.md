@@ -77,7 +77,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   argument, the method runs once, as the owner, only when they allow it, and its answer
   goes back to the agent. Only methods the control dispatches that take no
   `list_agents`/`list_history` handle can be asked for; approvals (`answer_agent_*`,
-  `owner_agents_confirm`), secrets (`secret_*`), credentials (`credential_*`) and
+  `owner_agents_confirm`), the message log (`chat_log*`), secrets (`secret_*`), credentials (`credential_*`) and
   sharing (`sharing_*`: logins, passwords, MCP, Git, Voice) never are.
 
 Same-user processes are never a security boundary: an agent can still type into the
@@ -151,6 +151,7 @@ afresh.
 | `transcript {process_key}` | That agent's transcript grew or was replaced, or `read_agent_messages` now gives a reply it held back. |
 | `history` | The lifecycle history changed. |
 | `deletions` | A local deletion request changed. |
+| `chat_log {worker}` | The [message log](#message-log) of computer `worker` has something new, or its chats changed; read on with `chat_log_changes`. |
 | `tasks` | The owner's tasks changed; the plugin serving [`tasks`](#tasks) raises it. |
 | `dictation` | A dictation started, changed, or ended. |
 | `notifications` | An alert arrived, or one came due for plugins that push it. |
@@ -592,7 +593,7 @@ worker takes a logo only as a square, static SVG of at most 32 KiB: no script,
 
 A target's folder of skills and gateway entry (`tools/TARGET/vendetta-tools/shared/`: `.claude-plugin/plugin.json`,
 `skills/NAME`, `.mcp.json`) reaches every harness through two calls on the harness socket
-(`crates/harness`, contract 16), so the tools plugin and the harness plugins never meet.
+(`crates/harness`, contract 18), so the tools plugin and the harness plugins never meet.
 Both are idempotent, and both keep every other entry of the harness's config and its formatting; removal
 touches only what Vendetta added, never an owner's entry of the same name. The tools plugin never touches a
 harness's files, and no harness plugin reads another plugin's.
@@ -663,7 +664,7 @@ beneath every one of its `managers`, marking there the others it has.
 | `tools_harness_import {op, harness?, skills?, paths?, servers?}` | The owner's, at their terminal (`list` too; an agent can't call it): each running harness's `tools_import` ([harness tools](#harness-tools)): `op: "list"` or `"remove"` (with `skills` and `servers` names, and for skills the `paths` of their entries: one goes only from an entry listed, never by name alone); `harness` limits it to one. Answers `{results: {HARNESS: reply \| {error}}}`, so one harness's broken config hides no other. |
 | `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: its project, its team, and `task`, the owner's request; how a manager works is the `default` workflow's ([Workflows](workflows.md)). The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. One still starting then has its brief held, as a first message is, and written as its team stands when it goes (`brief_held`). The receipt adds `manager: true`, `conversation_key`, `briefed`, `brief_held`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent another agent (not the Master) creates joins the caller's team, muted, the caller becoming a manager if it was not one; every tmux receipt carries `muted`. A manager that an agent creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
 | `assign_agents {manager?, members}` | Adds the manager to each member's `managers`, making it a manager; a member keeps the managers it had. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. Each joining member that manages a team and took its brief, but the caller, is told once in the same way that it joined, naming its new manager and where its replies now go (its managers when muted, else the owner as well); its mute is left as it was. `{manager, members: [joined], notified, notice_error?, members_notified: [key], member_notice_error?}`. A manager may join a team and a member may manage one; a member that becomes a manager is briefed naming its managers, and, when muted, that its replies reach them, not the owner. Refuses, changing nothing, unknown keys, the Master, an agent managing itself, and a member that manages the manager at any depth (a cycle). |
-| `delete_agent {agent, caller?, exited?, asked_ms_ago?, asked_at_ms?, unless_kept?, for_manager?}` | Deletes an agent: the owner (the chooser, supervised plugins such as the apps' Delete) any but the Master, a manager a member of its own team it no longer needs (`caller` names the manager for a script no agent runs, as in `create_agent`). Stops it, if live, with one SIGTERM once it is idle with no question open (listed idle or Unknown with no question open, though the guarded stop refuses it: regardless), waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. A conversation no listing or history entry knows any more, whose chats remain, is deleted the same way, its chats by the processes they are bound to. Another worker's agent (a `worker:` key) is deleted by that worker, through the coordinator, once this one checked a manager's team; its chats on this worker's plugins are deleted after. One whose worker is not linked is refused `worker_unreachable`, and nothing of it is deleted: only that worker can say whether it is at work, kept, or declared, and it refuses by what holds there as it is asked. `{agent: conversation_key, deleted: true, topics, continues?}`, `continues` as `close_agent`'s. With `exited` it is the owner's deletion of an exited conversation, whichever worker has it and however long quiet, as `delete_history` deletes one: a kept one and a manager's with members too, refusing one that runs (a conversation shown as exited may have been resumed meanwhile), and `owner_only`. With `asked_ms_ago`, how long ago the owner asked while its computer was off, or `asked_at_ms`, when that was (the earlier counts), it refuses one not proved unused since: a transcript the history or the message log names is gone or can't be read to its end, or has a later record that is not known to be nobody's words to it. Approving a tool without words is no use. With `unless_kept` a kept one is refused, `exited` too; with `for_manager`, what a manager is refused: a worker asking another, or a sandbox, says so for one who is not the owner. Refuses, changing nothing, with `rejected: true` and `reason`, a kept conversation, an agent working, asking, or waiting on an approval, and a manager whose team still has members; for the owner, the Master; for a manager, an agent not in its team, a member with another manager (the caller releases it instead), and a declared one; and any other caller. |
+| `delete_agent {agent, caller?, exited?, asked_ms_ago?, asked_at_ms?, unless_kept?, for_manager?}` | Deletes an agent: the owner (the chooser, supervised plugins such as the apps' Delete) any but the Master, a manager a member of its own team it no longer needs (`caller` names the manager for a script no agent runs, as in `create_agent`). Stops it, if live, with one SIGTERM once it is idle with no question open (listed idle or Unknown with no question open, though the guarded stop refuses it: regardless), waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. It takes exactly that conversation: one its process left before, by `/clear` or `/resume`, stays in the [message log](#message-log) until it is deleted itself. A conversation no listing or history entry knows any more, whose chats remain, is deleted the same way, its chats by the processes they are bound to. Another worker's agent (a `worker:` key) is deleted by that worker, through the coordinator, once this one checked a manager's team; its chats on this worker's plugins are deleted after. One whose worker is not linked is refused `worker_unreachable`, and nothing of it is deleted: only that worker can say whether it is at work, kept, or declared, and it refuses by what holds there as it is asked. `{agent: conversation_key, deleted: true, topics, continues?}`, `continues` as `close_agent`'s. With `exited` it is the owner's deletion of an exited conversation, whichever worker has it and however long quiet, as `delete_history` deletes one: a kept one and a manager's with members too, refusing one that runs (a conversation shown as exited may have been resumed meanwhile), and `owner_only`. With `asked_ms_ago`, how long ago the owner asked while its computer was off, or `asked_at_ms`, when that was (the earlier counts), it refuses one not proved unused since: a transcript the history or the message log names is gone or can't be read to its end, or has a later record that is not known to be nobody's words to it. Approving a tool without words is no use. With `unless_kept` a kept one is refused, `exited` too; with `for_manager`, what a manager is refused: a worker asking another, or a sandbox, says so for one who is not the owner. One kept while its agent was being stopped is refused then: the agent is stopped, its chat stays. Refuses, changing nothing, with `rejected: true` and `reason`, a kept conversation, an agent working, asking, or waiting on an approval, and a manager whose team still has members; for the owner, the Master; for a manager, an agent not in its team, a member with another manager (the caller releases it instead), and a declared one; and any other caller. |
 | `release_agents {agents, manager?}` | Removes one manager from each agent: `manager`, else the calling agent. An agent names only itself as `manager`, and only its own members. The owner and supervised plugins may name any manager, or none: then each agent leaves every team it is in, a sub-manager keeping its own, and each manager among them in no team is dismissed, freeing its members. Managers that did not ask are told who left, and each briefed manager that left its last team, but the caller, is told once that it reports to the owner again (one that keeps a manager is told which left). `{released, dismissed, notified, notice_error?, members_notified: [key], member_notice_error?}`. A refused notice is reported, never retried, and never undoes the change. |
 | `set_managers {agent, managers}` | The owner's alone: sets the agent's `managers` to exactly these conversation keys, in this order where they are new; each added one becomes a manager, and the managers added and removed are told as `assign_agents` and `release_agents` tell them. `[]` takes it out of every team. `{agent, managers, added, removed, notified, notice_error?}`. Refuses, changing nothing, an agent caller, unknown keys, the Master, the agent itself, and a cycle. `vendetta agent managers AGENT [MANAGER…]` calls it. |
 
@@ -765,6 +766,27 @@ these ([Chat list](app-protocol.md#chat-list)).
 
 A client that hides exited agents, searches, or shows one project derives that view from
 the list without reordering it, as [Chat list](app-protocol.md#chat-list) says.
+
+## Message log
+
+Every chat kept, whatever its age, also one left by `/clear` or `/resume`. A worker answers from
+its own log; the coordinator answers its own app, on a connection whose hello names the plugin
+`message-log`, from the copies of every computer's, whether or not one is linked. For the owner
+and the app plugin alone: any other plugin, an agent, and a call over the coordinator's link are
+refused `owner_only`.
+
+| Method | Answer |
+|---|---|
+| `chat_log` | `{computers: [{worker, at?, as_of_ms?, failed?, earlier}]}`: whose logs can be read here (`worker` is empty for one with no coordinator), where each stands, and when one that is off was last there. `failed`: that one's can't be read now. `earlier`: how many logs it lost are read here with it. |
+| `chat_log_chats {worker, after?, limit?}` | `{chats: [{id, harness, conversation?, project?, title?, created_ms, n, at_ms, read_n}], more}`, the last active first, 500 at most; `after` is the last one's `[at_ms, id]`. |
+| `chat_log_page {worker, chat, before?, limit?}` | `{rows, more, at}`: rows before the place `before`, or the newest, oldest first; 50, 200 at most, and fewer long ones. On the newest page the messages still waiting come last. |
+| `chat_log_changes {worker, after, open}` | `{rows, chats, gone, at, more}` after the place `after`: whole rows of the chats `open` (32 at most), every changed chat in short, and the deleted ones' ids. `behind`: this log has not come as far; keep what is there. `anew`: the place is none of this log's; read its chats anew. |
+| `chat_log_file {worker, hash, offset?}` | `{data?}`: up to 512 KB of a stored file, base64; none when it is not here. |
+
+A row has `key`, its name in the chat, which never changes; `n`, its place, from 1 on without
+holes, none while a message waits; and `rev`, its last change: of two, the higher is the row now. A
+place (`at`) is given back as it came. A kept chat is deleted with `delete_agent` and its
+conversation key, also when no agent is listed for it.
 
 ## Command mode
 
@@ -956,7 +978,7 @@ project; `params` the owner's values over the workflow's.
 With `[auto_delete]` enabled, the worker deletes a stopped conversation once it has
 been stopped (its last recorded activity) longer than `after`, exactly as a confirmed
 `delete_history` does: its history entry, and a deletion request for each app chat,
-Telegram topic, and Discord channel bound to it. Its rows in the message log go too, with those of the chats its process left by `/clear` or `/resume`, unless kept, named by a schedule, or run by another process. Conversation files stay. It never
+Telegram topic, and Discord channel bound to it. Its rows in the message log go too; a chat its process left before, by `/clear` or `/resume`, is one of its own there and stays. Conversation files stay. It never
 deletes a kept conversation, a declared one, a live one, one a schedule reuses or targets by session,
 the Master, a manager whose team has members, a member any of whose managers is running, or
 one whose earlier deletion request never finished, and deletes nothing while the kept, team, schedule, or deletion state
@@ -2637,6 +2659,14 @@ another copy, when the worker's log is not the one copied before; the earlier on
 chats. `log_delete {gone}` drops deleted chats ahead of the rest, on a full disk too, and `log_file
 {hash, offset, data}` adds base64 bytes to a file, `data` null when the worker has it no more. A failed
 batch is refused without its words.
+
+A chat's session files, its harness's own, follow the log. `log_session_at {chat}` answers `{files}`, each
+`{name, size, modified}` as the copy has it, `modified` null while the rest is to come, and `files` null
+for a chat it does not have. `log_session_pieces {chat, name}` answers `{pieces}`, each `{size, hash}`: the
+worker sends again from the first that differs. `log_session_put {chat, name, from, hash?, data?, modified?}`
+puts the next piece, 256 KiB at most, `data` packed with gzip and in base64, `hash` the SHA-256 of what is
+in it; the file ends there, so what was after `from` goes. `modified` comes with the last. It answers
+`{taken, full}`.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;
