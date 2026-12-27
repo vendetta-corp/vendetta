@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -112,6 +113,10 @@ class Fixture:
     def run(self, *args, ok=True):
         return self.vendetta('--config', str(self.config), 'people', *args, ok=ok)
 
+    def systemctl(self, *args):
+        """The stand-in, never the owner's."""
+        subprocess.run([str(self.base / 'bin/systemctl'), '--user', *args], env=self.env, check=True, capture_output=True, timeout=60)
+
     def commands(self):
         """The logged commands since the last call, as strings."""
         if not self.log.exists():
@@ -157,6 +162,15 @@ class Fixture:
 def check(condition, message):
     if not condition:
         raise AssertionError(message)
+
+
+def page(port):
+    """What a browser gets at an app endpoint's own address; nothing while it does not answer."""
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=5) as answer:
+            return answer.read().decode()
+    except OSError:
+        return ''
 
 
 def mode(path):
@@ -313,6 +327,15 @@ def scenario(fixture):
     check('$ vendetta person ana sandbox image refresh' in result.stdout, result.stdout)
     check('No sandboxes' in result.stdout, result.stdout)
     check(fixture.entries('ana') == defaults, 'an update changed what she gets')
+    # Her worker takes the admin's web address as it starts, as an install does before any update: her
+    # old links never open the page that says how to run the web app.
+    own = fixture.xdg_config / 'vendetta/config.toml'
+    own.parent.mkdir(exist_ok=True)
+    own.write_text('[plugins.app]\nweb_address = "https://web.test.ts.net"\n')
+    fixture.systemctl('restart', 'vendetta-person-notify@ana.service')
+    wait(lambda: 'data-app="https://web.test.ts.net/"' in page(fixture.entry('ana')['port']), 'her links lead nowhere')
+    own.unlink()
+    fixture.actions()
     # Her Master off, then on again: the registry follows, with no sandbox to stop.
     fixture.run('update', 'ana', '--master', 'off')
     check(fixture.entry('ana')['master'] is False, fixture.entry('ana'))

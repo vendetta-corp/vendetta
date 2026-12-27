@@ -137,12 +137,7 @@ impl Admin {
             "A person's Vendetta has no people of its own"
         );
         let inherited = inherited_settings();
-        let apps = vendetta_plugins::apps_plugin(&loaded.plugins).to_owned();
-        let web_address = loaded
-            .plugins
-            .get(&apps)
-            .and_then(|plugin| plugin.settings::<toml::Table>().ok())
-            .and_then(|table| Some(table.get("web_address")?.as_str()?.to_owned()));
+        let (apps, web_address) = web_app(&loaded);
         Ok(Admin {
             apps,
             web_address,
@@ -393,6 +388,29 @@ fn write_folder(admin: &Admin, store: &Store, name: &str) -> Result<()> {
         has_master(admin, &entry),
     ))?;
     Ok(())
+}
+
+/// The plugin serving the apps in the admin's `config`, and its `web_address`.
+fn web_app(config: &vendetta_base::config::Config) -> (String, Option<String>) {
+    let apps = vendetta_plugins::apps_plugin(&config.plugins).to_owned();
+    let web_address = config
+        .plugins
+        .get(&apps)
+        .and_then(|plugin| plugin.settings::<toml::Table>().ok())
+        .and_then(|table| Some(table.get("web_address")?.as_str()?.to_owned()));
+    (apps, web_address)
+}
+
+/// `name`'s config takes the admin's `web_address` as their worker starts: an install starts it
+/// anew well before `people update` reaches them, and their old links lead there at once. That
+/// it is gone is left to the update, as an admin's config elsewhere is not known here.
+pub(super) fn follow_web_address(name: &str) -> Result<()> {
+    let (apps, web_address) = web_app(&vendetta_base::config::Config::load(None)?);
+    let Some(web_address) = web_address else {
+        return Ok(());
+    };
+    let path = crate::people::person::config_file(&root_of(name));
+    setup::write_web_address(&path, &apps, &web_address)
 }
 
 /// Where `instance`'s app endpoint is reached now: where the Tailscale

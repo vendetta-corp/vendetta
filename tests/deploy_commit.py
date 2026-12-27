@@ -193,6 +193,7 @@ def machine(top: Path, name: str) -> Path:
     home = top / name
     write(home / ".local/bin/vendetta", worker(OLD))
     write(home / ".local/share/vendetta/marketplace/vendetta/apps.json", OLD)
+    write(home / ".local/share/vendetta/web/index.html", OLD)  # served by versions before vendetta-web
     write(home / ".local/bin/.vendetta-commit", OLD)
     if name in ("edge", "air"):  # with the web app at an address of its own
         write(home / ".local/bin/vendetta-web", OLD)
@@ -287,6 +288,7 @@ def main() -> None:
             runs = {**dict.fromkeys(homes, commit), "edge": coordinator or commit}
             assert {name: running(home) for name, home in homes.items()} == runs
             assert all((home / ".local/share/vendetta/marketplace/vendetta/apps.json").read_text() == commit for name, home in homes.items() if name != "edge")
+            assert all((home / ".local/share/vendetta/web/index.html").read_text() == OLD for home in homes.values())
             assert {name: len(list((home / "units").iterdir())) for name, home in homes.items()} == {"me": 2, "edge": 2, "desk": 4, "lap": 2, "air": 3}
 
         def state(home):
