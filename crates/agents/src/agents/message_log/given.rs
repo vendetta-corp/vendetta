@@ -455,16 +455,8 @@ impl Keeper {
                     if self.without.contains(&key.0) {
                         continue;
                     }
-                    let target = self.targets.entry(key.clone()).or_insert_with(|| Target {
-                        path: None,
-                        project: String::new(),
-                        title: String::new(),
-                        updated_ms: at_ms,
-                        live: true,
-                        created_ms: None,
-                        later: false,
-                        process: None,
-                    });
+                    let target = self.targets.entry(key.clone());
+                    let target = target.or_insert_with(|| Target::unlisted(at_ms, true));
                     target.live = true;
                     let target = target.clone();
                     self.chat(&key, &target, target.path.as_deref())?;
