@@ -185,6 +185,8 @@ export interface StripFacts {
   jobs?: number;
   jobsSinceMs?: number;
   resetsMs?: number;
+  /** Since when it compacts its conversation. */
+  compactingMs?: number;
   sinceMs?: number;
   /** An ended conversation that a message can't start again. */
   over?: boolean;

@@ -91,6 +91,7 @@ pub mod receipts;
 #[path = "../receipts.rs"]
 pub(crate) mod receipts;
 use delivery_diagnostics::{Event as DeliveryEvent, Refusal, emit as delivery_event};
+pub use receipts::read_sender_line;
 #[path = "../asking.rs"]
 mod asking;
 #[path = "../delivery_timeout.rs"]

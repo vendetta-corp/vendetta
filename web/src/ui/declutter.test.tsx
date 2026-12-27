@@ -60,7 +60,7 @@ test("declutters header and rows and keeps live+exited unified", async () => {
   expect([...about.querySelectorAll(".about__row dt")].map((el) => el.textContent)).toEqual(expect.arrayContaining(["Host", "Project", "Harness", "Model"]));
   await user.keyboard("{Escape}");
 
-  // Manager with team working + pending update: the team mark + "1" badge on More button.
+  // Manager with team working + pending update: the team mark + "1" badge on the title's arrow.
   const docsLead = await waitFor(() => {
     const el = [...document.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.querySelector(".row__title")?.textContent === "Docs lead");
     expect(el).toBeTruthy();

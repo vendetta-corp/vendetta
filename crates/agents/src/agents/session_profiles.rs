@@ -153,7 +153,12 @@ pub fn for_chat<T>(chat: Option<String>, launch: impl FnOnce() -> Result<T>) -> 
 
 /// The assignment a launch on this thread carries its chat in.
 pub(super) fn chat_marker() -> Option<String> {
-    STARTED_FOR.with(|chat| Some(format!("{CHAT}={}", chat.borrow().as_ref()?)))
+    Some(format!("{CHAT}={}", started_for()?))
+}
+
+/// The chat the agent a launch on this thread starts is for.
+pub(super) fn started_for() -> Option<String> {
+    STARTED_FOR.with(|chat| chat.borrow().clone())
 }
 
 /// Whether `chat` is an id a launch takes.

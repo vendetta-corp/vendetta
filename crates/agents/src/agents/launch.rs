@@ -448,9 +448,23 @@ struct ResumeIntent {
 
 impl ResumeGuard {
     fn acquire<H: Terminal + ?Sized>(host: &H, provider: &str, session: &str) -> Result<Self> {
+        Self::found(host, (provider, session), Self::at)
+    }
+
+    /// For a launch that gives the conversation its id. The agent it starts carries that as its
+    /// chat's, so one an unknown launch left is found by it, and none found means none runs.
+    fn first<H: Terminal + ?Sized>(host: &H, provider: &str, session: &str) -> Result<Self> {
+        Self::found(host, (provider, session), Self::lock)
+    }
+
+    fn found<H: Terminal + ?Sized>(
+        host: &H,
+        (provider, session): (&str, &str),
+        lock: impl FnOnce(&Path, &str) -> Result<Self>,
+    ) -> Result<Self> {
         ensure!(safe_session_id(session), "Missing safe resume conversation");
         // A conversation runs once, wherever it is shown.
-        let mut guard = Self::at(&resume_store()?, &launch_key(&[provider, session]))?;
+        let mut guard = lock(&resume_store()?, &launch_key(&[provider, session]))?;
         guard.session = session.into();
         let mut panes = host.panes()?;
         let unplaced = crate::agents::discovery::Monitor::default().refresh(&mut panes);
@@ -459,13 +473,30 @@ impl ResumeGuard {
                 .iter()
                 .flat_map(|pane| &pane.agents)
                 .chain(unplaced.iter().map(|found| &found.agent))
-                .any(|agent| agent.provider == provider && agent.session_id == session),
+                .any(|agent| agent.provider == provider
+                    && (agent.session_id == session
+                        || agent.session_id.is_empty() && carries(agent.pid, session))),
             "Conversation is already running"
         );
         Ok(guard)
     }
 
+    /// The lock, with no launch before it live or uncertain.
     fn at(dir: &Path, key: &str) -> Result<Self> {
+        let guard = Self::lock(dir, key)?;
+        if let Some(intent) = read_private_json::<ResumeIntent>(&guard.path)? {
+            ensure!(
+                intent
+                    .receipt
+                    .as_ref()
+                    .is_some_and(crate::agents::master_start::Receipt::exited),
+                "Conversation launch is live or uncertain; refusing duplicate resume"
+            );
+        }
+        Ok(guard)
+    }
+
+    fn lock(dir: &Path, key: &str) -> Result<Self> {
         let lock = fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -482,21 +513,11 @@ impl ResumeGuard {
         );
         lock.try_lock()
             .context("Conversation resume is already in progress")?;
-        let guard = Self {
+        Ok(Self {
             _lock: lock,
             path: dir.join(format!("{key}.json")),
             session: String::new(),
-        };
-        if let Some(intent) = read_private_json::<ResumeIntent>(&guard.path)? {
-            ensure!(
-                intent
-                    .receipt
-                    .as_ref()
-                    .is_some_and(crate::agents::master_start::Receipt::exited),
-                "Conversation launch is live or uncertain; refusing duplicate resume"
-            );
-        }
-        Ok(guard)
+        })
     }
 
     fn claim(&self) -> Result<()> {
@@ -511,6 +532,50 @@ impl ResumeGuard {
                 receipt: Some(receipt),
             },
         )
+    }
+}
+
+/// Whether process `pid` was started for the chat `id`.
+fn carries(pid: u32, id: &str) -> bool {
+    let start = crate::agents::discovery::process_start(pid);
+    let carried = crate::agents::session_profiles::carried(pid, &start);
+    carried.is_some_and(|carried| carried.chat.as_deref() == Some(id))
+}
+
+/// A launch for a chat whose harness takes its conversation's id: the chat's id is that, so the
+/// conversation is known before anything runs, and is one however often it is started.
+struct Named {
+    guard: ResumeGuard,
+    arguments: Vec<String>,
+    /// Where it began, when an earlier start of it did.
+    cwd: Option<String>,
+}
+
+impl Named {
+    fn of<H: Terminal + ?Sized>(host: &H, provider: &str) -> Result<Option<Self>> {
+        let Some(id) = crate::agents::session_profiles::started_for()
+            .filter(|_| crate::agents::harness::capabilities(provider).session_at_launch)
+        else {
+            return Ok(None);
+        };
+        let guard = ResumeGuard::first(host, provider, &id)?;
+        let begun = crate::agents::harness::sessions::locate(provider, &id, None)?;
+        let (arguments, cwd) = match begun {
+            Some(begun) => {
+                let file = begun.path.to_str().context("Non-UTF8 session file")?;
+                let resume = crate::agents::harnesses::resume(provider, &id, file, &begun.cwd)?;
+                (resume, Some(begun.cwd))
+            }
+            None => (
+                crate::agents::harnesses::session_arguments(provider, &id)?,
+                None,
+            ),
+        };
+        Ok(Some(Self {
+            guard,
+            arguments,
+            cwd,
+        }))
     }
 }
 
@@ -898,19 +963,23 @@ pub fn agent<H: Terminal + ?Sized>(
     choice: &crate::agents::harnesses::Choice,
     arguments: &[&str],
 ) -> Result<LaunchReceipt> {
+    let named = Named::of(host, provider)?;
+    let begun = named.as_ref().and_then(|named| named.cwd.as_deref());
+    let cwd = begun.unwrap_or(cwd);
     let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
     let policy = crate::agents::harnesses::policy(provider)?.beside(provider, &chosen)?;
     let mut command = Vec::with_capacity(
-        3 + policy.environment.len() + policy.arguments.len() + chosen.len() + arguments.len(),
+        5 + policy.environment.len() + policy.arguments.len() + chosen.len() + arguments.len(),
     );
     policy.append_command(&mut command, &program, None);
     let configured = command.len();
     command.extend(chosen.iter().map(String::as_str));
     let own = configured..command.len();
     command.extend_from_slice(arguments);
-    remember_launch(
+    remember_named(
         host,
+        named.as_ref(),
         RememberLaunch {
             provider,
             cwd,
@@ -921,6 +990,29 @@ pub fn agent<H: Terminal + ?Sized>(
             saved: None,
         },
     )
+}
+
+/// [`remember_launch`] with the conversation's id, where the harness takes it.
+fn remember_named<'a, H: Terminal + ?Sized>(
+    host: &H,
+    named: Option<&'a Named>,
+    launch: RememberLaunch<'a>,
+) -> Result<LaunchReceipt> {
+    let Some(named) = named else {
+        return remember_launch(host, launch);
+    };
+    let mut command = launch.command.to_vec();
+    command.extend(named.arguments.iter().map(String::as_str));
+    let receipt = remember_launch(
+        host,
+        RememberLaunch {
+            command: &command,
+            resume: Some(&named.guard),
+            ..launch
+        },
+    )?;
+    named.guard.record(host, &receipt)?;
+    Ok(receipt)
 }
 
 pub fn profile<H: Terminal + ?Sized>(
@@ -940,6 +1032,9 @@ pub fn profile<H: Terminal + ?Sized>(
         profile.model.is_none() || choice.model.is_none(),
         "The session profile names the model already"
     );
+    let named = Named::of(host, provider)?;
+    let begun = named.as_ref().and_then(|named| named.cwd.as_deref());
+    let cwd = begun.unwrap_or(cwd);
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
     let arguments = crate::agents::session_profiles::arguments(profile)?;
     let own = [&chosen[..], &arguments[..]].concat();
@@ -958,8 +1053,9 @@ pub fn profile<H: Terminal + ?Sized>(
     command.extend(own.iter().map(String::as_str));
     let own = configured..command.len();
     command.extend_from_slice(extra);
-    let mut receipt = remember_launch(
+    let mut receipt = remember_named(
         host,
+        named.as_ref(),
         RememberLaunch {
             provider,
             cwd,

@@ -95,6 +95,18 @@ both! {
         );
     }
 
+    fn it_takes_its_conversations_id_at_launch() {
+        let with = |id: &str| {
+            launch(LaunchRequest {
+                session: Some(id.into()),
+                ..LaunchRequest::default()
+            })
+        };
+        let id = "13653caf-38b4-4d2c-b792-3852b81c6d49";
+        assert_eq!(with(id).unwrap(), ["--session-id", id]);
+        assert!(with("--resume").is_err());
+    }
+
     fn native_flags_and_unknown_tools_fail_closed() {
         let mut p = Profile {
             provider: ProviderId::new("claude").unwrap(),

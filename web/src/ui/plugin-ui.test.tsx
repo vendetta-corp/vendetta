@@ -5,7 +5,7 @@
 import { render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import type { UiNode } from "../kit/ui";
-import { mock, navEntry, openApp, poll, screen, sentFrames, waitFor, within } from "../test/app";
+import { chatTitle, mock, navEntry, openApp, poll, screen, sentFrames, waitFor, within } from "../test/app";
 import { Page, type PageContext } from "./plugin/page/context";
 import { ButtonNode } from "./plugin/page/SectionsAndLayout";
 
@@ -58,7 +58,7 @@ test("a chat menu contribution calls its plugin with the chat and shows its noti
   const notes = async () => (JSON.parse(await mock("/ui-actions")) as { plugin: string }[]).filter((call) => call.plugin === "notes");
   await poll(notes, (n) => expect(n).toEqual([{ plugin: "notes", node: "note", context: { topic: "t4" } }]));
   // The chat's own menu has it too.
-  await user.click(within(screen.getByRole("main", { name: "Checkout copy" })).getByRole("button", { name: "More" }));
+  await user.click(chatTitle("Checkout copy"));
   expect(await screen.findByRole("menuitem", { name: "Add note" })).toBeInTheDocument();
 });
 
