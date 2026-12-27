@@ -85,6 +85,12 @@ pub(super) fn command_request(
         let conversation = stop_args(shared, args, &action.replace('_', " "))?;
         let topic = args["topic"].as_str().map(str::to_owned);
         let action_name = action.clone();
+        // At once: the agent itself may be out of reach.
+        if action_name != "interrupt"
+            && let Some(topic) = &topic
+        {
+            shared.hub.stop_waiting(connection, topic);
+        }
         spawn_request_as(
             shared,
             connection,

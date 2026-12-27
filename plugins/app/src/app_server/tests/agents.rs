@@ -716,7 +716,12 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
             state.wire_topic(state.topic(&chats["ok"]).unwrap()).state,
             crate::app::TopicState::Exited
         );
-        assert!(state.incoming.is_empty());
+        // Each tells the router what waits no more, and nothing else.
+        let mut queued = state.incoming.iter();
+        assert!(queued.all(|update| {
+            let callback = update.callback.as_ref();
+            callback.is_some_and(|callback| callback.data == crate::STOP_WAITING)
+        }));
         assert!(
             state
                 .messages

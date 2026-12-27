@@ -86,6 +86,14 @@ impl Router {
         {
             return done(self.cancel_waiting(update));
         }
+        // The app itself stops the agent.
+        if update
+            .callback
+            .as_ref()
+            .is_some_and(|callback| callback.data == crate::STOP_WAITING)
+        {
+            return done(self.drop_waiting_at(&update.destination));
+        }
         if update
             .callback
             .as_ref()

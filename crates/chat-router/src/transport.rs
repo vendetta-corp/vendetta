@@ -491,6 +491,9 @@ pub const DELETE_OVER: &str = "x:over";
 /// The press an app sends to cancel the owner's message while it waits:
 /// never sent to the agent.
 pub const CANCEL_WAITING: &str = "n:cancel";
+/// What an app queues when the owner stops a chat's agent there: what came before it in the
+/// chat and was not sent yet is not sent.
+pub const STOP_WAITING: &str = "n:stop";
 
 /// Quoted prompt context only, held in memory: never persisted or a command.
 #[derive(Clone)]
