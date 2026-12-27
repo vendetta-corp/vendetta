@@ -37,6 +37,13 @@ pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
         );
         arguments.extend(kit.name_arguments(name));
     }
+    if let Some(id) = &launch.session {
+        ensure!(
+            kit.capabilities.session_at_launch && kit.valid_session_id(id),
+            "{kit} takes no such conversation id at launch"
+        );
+        arguments.extend(kit.session_arguments(id));
+    }
     if let Some(text) = &launch.instructions {
         ensure!(
             kit.capabilities.launch_instructions,

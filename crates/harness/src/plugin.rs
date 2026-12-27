@@ -31,6 +31,8 @@ pub struct Capabilities {
     pub native_reports: bool,
     /// Takes a conversation's display name as a launch argument.
     pub names_at_launch: bool,
+    /// Takes its new conversation's id, a UUID, as a launch argument.
+    pub session_at_launch: bool,
     /// Resumes an exact conversation from its transcript file.
     pub resumes_from_file: bool,
     /// `/new` from a chat resets its idle conversation in the same process.
@@ -104,6 +106,7 @@ impl Capabilities {
             has_mod: has(Capability::ModBridge),
             native_reports: has(Capability::NativeReports),
             names_at_launch: has(Capability::NamesAtLaunch),
+            session_at_launch: has(Capability::SessionAtLaunch),
             resumes_from_file: has(Capability::ResumesFromFile),
             resets_from_chat: has(Capability::ResetsFromChat),
             queues_prompts: has(Capability::QueuesPrompts),
@@ -309,6 +312,12 @@ pub trait Plugin: Send + Sync {
     }
 
     fn name_arguments(&self, _name: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The arguments that give a new conversation its id, for a harness that declares
+    /// `session_at_launch`.
+    fn session_arguments(&self, _id: &str) -> Vec<String> {
         Vec::new()
     }
 
