@@ -528,6 +528,16 @@ impl AgentInfo {
             .any(|keys| keys.get(RELOAD_PENDING) == Some(&serde_json::Value::Bool(true)))
     }
 
+    /// Its pane where it runs, `session:window.pane`, as a launch or resume
+    /// receipt's `target` names it: another worker's agent has its own there.
+    pub fn target(&self) -> String {
+        let (session, window, pane) = match &self.worker {
+            Some(worker) => (&worker.session, &worker.window, &worker.pane),
+            None => (&self.tmux_session_id, &self.window, &self.pane),
+        };
+        format!("{session}:{window}.{pane}")
+    }
+
     /// The placements to rank: each linked session, or the entry's own.
     pub fn placements(&self) -> Vec<Placement> {
         if self.sessions.is_empty() {
