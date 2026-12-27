@@ -122,6 +122,47 @@ fn a_request_id_is_its_workers_own() {
     assert_eq!(marks.next().unwrap()["outcome"], "running");
 }
 
+/// The asking worker's list can be older than a restart, made there or in the
+/// agent's own terminal: the call goes to the process that runs now, also when
+/// that comes only while it waits.
+#[test]
+fn a_call_reaches_an_agent_that_restarted_since_it_was_listed() {
+    timers(&[("RUNS_AGAIN", "20000")]);
+    let coordinator = Coordinator::start("");
+    let b = Worker::start("b", "");
+    let b_id = b.join(&coordinator, "b");
+    let x = StandIn::join(&coordinator, "x");
+    let from_x = x.link(&coordinator, refuse_all());
+    let kill = |pid: u32| {
+        // SAFETY: the test's own agent.
+        unsafe { libc::kill(i32::try_from(pid).unwrap(), libc::SIGKILL) };
+    };
+    let first = b.0.start_agent(&b.0.dir, "theirs");
+    let listed = vendetta_protocol::worker_key(&b_id, &process_of(&b, "theirs")).unwrap();
+    let call = |method: &str, params: Value| {
+        from_x.call(
+            "fleet_call",
+            json!({"key": listed, "method": method, "params": params}),
+        )
+    };
+    kill(first.pid);
+    wait(|| "it ends".into(), || (!first.alive()).then_some(()));
+    let second = b.0.start_agent(&b.0.dir, "theirs");
+    let asked = call("read_agent_question", json!({"id": ""})).unwrap();
+    assert!(asked["question"].is_null(), "{asked}");
+    // Nothing runs it as this one is asked.
+    kill(second.pid);
+    wait(|| "it ends".into(), || (!second.alive()).then_some(()));
+    let third = thread::scope(|scope| {
+        let asking = scope.spawn(|| call("close_agent", json!({"id": ""})));
+        let third = b.0.start_agent(&b.0.dir, "theirs");
+        let closed = asking.join().unwrap().unwrap();
+        assert_eq!(closed["terminated"], true, "{closed}");
+        third
+    });
+    assert!(!third.alive());
+}
+
 /// Who speaks is said by the worker that asks, and B's agent reads it so.
 #[test]
 fn a_calls_words_are_whose_the_asking_worker_says() {

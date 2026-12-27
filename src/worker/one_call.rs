@@ -23,6 +23,9 @@ use vendetta_protocol_rt::{deadline, uncertain};
 const REASK: Duration = Duration::from_secs(10);
 /// How often it is asked while the link, or the worker's, is still down.
 const AGAIN: Duration = Duration::from_millis(200);
+/// How long a call waits for the agent it names to run again, its process gone:
+/// a restart's next one takes a moment. `VENDETTA_TEST_RUNS_AGAIN_MS` in a test.
+const RUNS_AGAIN: Duration = Duration::from_secs(3);
 
 /// Sends `call` once, and waits for its answer at most `within`. A coordinator
 /// that speaks a link protocol older than whole calls is asked nothing.
@@ -126,12 +129,35 @@ pub(crate) fn arrived(coordinator: bool, params: Value) -> Result<FleetCall> {
     Ok(call)
 }
 
+/// The handle of the agent that runs now what process `key` ran last: the asking
+/// worker's list can be older than a restart, wherever that was made, and only
+/// this one knows. One that ended for good has none, once [`RUNS_AGAIN`] is over.
+fn runs_now(
+    list: &mut impl FnMut(&str, Value) -> Result<Value>,
+    key: &str,
+) -> Result<Option<String>> {
+    let Some(conversation) = vendetta_agents::agents::history::last_conversation(key) else {
+        return Ok(None);
+    };
+    let until = Instant::now() + vendetta_protocol::deadline("RUNS_AGAIN", RUNS_AGAIN);
+    loop {
+        let listing = list("list_agents", json!({}))?;
+        let mut runs = (listing["agents"].as_array().into_iter().flatten())
+            .filter(|agent| agent["conversation_key"] == conversation.as_str());
+        match (runs.next(), runs.next()) {
+            (Some(agent), None) => return Ok(agent["id"].as_str().map(str::to_owned)),
+            (None, _) if Instant::now() < until => std::thread::sleep(AGAIN),
+            _ => return Ok(None),
+        }
+    }
+}
+
 /// `call`'s arguments as this worker takes them: the agent it names by this
 /// connection's own handle, as `list` lists it, and its words as those of who
 /// speaks. Words nobody signed are unconfirmed, never the owner's.
 pub(crate) fn taken(
     call: FleetCall,
-    list: impl FnMut(&str, Value) -> Result<Value>,
+    mut list: impl FnMut(&str, Value) -> Result<Value>,
 ) -> Result<Value> {
     let FleetCall {
         method,
@@ -144,7 +170,11 @@ pub(crate) fn taken(
     if let Some(key) = key
         && params.get("id").is_some()
     {
-        params["id"] = json!(inner_handle(list, &key, history)?);
+        let found = inner_handle(&mut list, &key, history);
+        params["id"] = json!(match found {
+            Err(gone) if !history => runs_now(&mut list, &key)?.ok_or(gone)?,
+            found => found?,
+        });
     }
     if let Some(field) = words(&method) {
         let origin = origin.unwrap_or_else(|| Origin::of(OriginKind::Unconfirmed, None));
