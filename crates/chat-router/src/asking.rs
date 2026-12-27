@@ -453,10 +453,15 @@ impl Router {
                 .unwrap_or(false),
             None => false,
         };
-        let drop = if cancels {
+        let ends = waiting::stop_ends(agent);
+        let drop = if cancels && ends {
             "Cancel on a message drops it; /stop drops all that waits and ends the agent"
-        } else if self.transport.capabilities().owner_chat {
+        } else if cancels {
+            "Cancel on a message drops it; /stop drops all that waits"
+        } else if self.transport.capabilities().owner_chat && ends {
             "/stop drops what waits and ends the agent"
+        } else if self.transport.capabilities().owner_chat {
+            "/stop drops what waits"
         } else {
             "/stop, once the agent is idle, drops what waits"
         };
@@ -688,8 +693,8 @@ impl Router {
         if message.is_some_and(|message| self.shows_held(&destination, &message)) {
             return Ok(());
         }
-        let owner_chat = self.transport.capabilities().owner_chat;
-        self.notice(&destination, &waiting::wait_line(&why, count, owner_chat))
+        let ends = self.transport.capabilities().owner_chat && waiting::stop_ends(agent);
+        self.notice(&destination, &waiting::wait_line(&why, count, ends))
     }
 
     /// Shows on `update`, held for `key`, what it waits for.

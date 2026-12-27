@@ -340,12 +340,13 @@ impl Router {
                 .harnesses()
                 .name(&provider.unwrap_or_default())
                 .to_owned();
-            let why = format!("Waiting: {}", super::waiting::words(&name, Some(why)));
-            let owner_chat = self.transport.capabilities().owner_chat;
-            let _ = self.notice(
-                &destination,
-                &super::waiting::wait_line(&why, 1, owner_chat),
+            let asks = matches!(
+                why,
+                InputBlockReason::Approval | InputBlockReason::QuestionPending
             );
+            let ends = self.transport.capabilities().owner_chat && !asks;
+            let why = format!("Waiting: {}", super::waiting::words(&name, Some(why)));
+            let _ = self.notice(&destination, &super::waiting::wait_line(&why, 1, ends));
         }
     }
 
