@@ -71,7 +71,9 @@ one whose agent is gone or left with `/clear`; search it by title, project or co
 to read, and new messages come in while it is open; **Open chat** goes to the live one. What you
 opened stays on this device until you unpair it. While a computer can't be reached, its chats say as
 of when they are shown; one whose chats can't be read is named above the list. Far behind,
-a chat opens at its newest messages and says so.
+a chat opens at its newest messages and says so. A conversation that began and ended while its
+computer couldn't be reached gets its row in the list once it is back, if it is of the last day; an
+older one is here only.
 
 Within a project: pinned agents, then those its `vendetta.toml` declares, then other live agents,
 then exited ones; a new agent shows at the top of its group. Rows stay put as messages arrive and

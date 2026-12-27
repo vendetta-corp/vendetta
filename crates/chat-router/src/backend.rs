@@ -133,7 +133,7 @@ impl From<(&str, &str)> for Whom {
 }
 
 /// Whether `key` is of an agent another person shares.
-fn persons(key: &str) -> bool {
+pub(crate) fn persons(key: &str) -> bool {
     vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(key)).is_some()
 }
 

@@ -1,15 +1,20 @@
 //! Conversations that began and ended while the router had no link to their computer. No list of
 //! running agents has them any more, only the history: each gets its chat from there, as any that
-//! ended has, and its messages as every chat's history is read (`histories.rs`).
+//! ended has, and its messages as every chat's history is read (`histories.rs`). Not one that
+//! another person shares: a project shared later brings all that ended in it before.
 //!
 //! Until when each computer was seen is in a file beside the state file, `<state>.seen`, which an
 //! older build does not look at; without it, or with one that can't be read, a chat may be missed.
 
 use super::*;
+use crate::backend::persons;
 use std::collections::VecDeque;
 
 /// How far behind what is saved of a computer may be: its conversations go on all the time.
 const BEHIND_MS: i64 = 10 * 60 * 1000;
+
+/// What did nothing for longer gets no chat: a computer back after weeks would fill the list.
+const LATELY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Each conversation's last activity, as the history has it.
 type Updated = Arc<HashMap<String, i64>>;
@@ -21,7 +26,7 @@ pub(super) struct Missed {
     /// The history last looked through.
     looked: Option<Updated>,
     /// Those found in it whose chats are still to be opened.
-    left: VecDeque<String>,
+    left: VecDeque<(String, Value)>,
     /// Computers with one that could not be opened: it is found again when the history changes.
     failed: HashSet<String>,
 }
@@ -38,6 +43,16 @@ impl Missed {
             ..Self::default()
         }
     }
+}
+
+/// Whether the history's `entry` may be of a conversation that was missed: over, listed running by
+/// its worker once, and nobody else's.
+pub(super) fn ended_lately(entry: &Value) -> bool {
+    let since = chrono::Utc::now().timestamp_millis() - LATELY_MS;
+    entry["exited"] == true
+        && entry["observed"] == true
+        && entry["updated_ms"].as_i64().is_some_and(|at| at > since)
+        && !entry["conversation_key"].as_str().is_none_or(persons)
 }
 
 fn seen_path(store: &StateFile) -> PathBuf {
@@ -63,7 +78,7 @@ impl Router {
             return false;
         }
         let mut missed: Vec<(i64, &String)> = ended
-            .iter()
+            .keys()
             .filter_map(|key| Some((*updated.get(key)?, key)))
             // Of a computer seen for the first time, nothing was missed.
             .filter(|(at, key)| {
@@ -73,7 +88,8 @@ impl Router {
             .filter(|(_, key)| !self.has_topic(key))
             .collect();
         missed.sort_unstable();
-        self.missed.left = missed.into_iter().map(|(_, key)| key.clone()).collect();
+        let entry = |(_, key): (_, &String)| (key.clone(), ended[key].clone());
+        self.missed.left = missed.into_iter().map(entry).collect();
         self.missed.failed.clear();
         self.missed.looked = Some(updated);
         true
@@ -91,13 +107,13 @@ impl Router {
         }
         for _ in 0..TOPICS_PER_TICK {
             self.active()?;
-            let Some(key) = self.missed.left.pop_front() else {
+            let Some((key, entry)) = self.missed.left.pop_front() else {
                 break;
             };
             if self.has_topic(&key) || self.deletion_names(&key) {
                 continue;
             }
-            let opened = self.open_ended(&key);
+            let opened = self.open_ended(&key, &entry);
             self.trouble(&key, opened.as_ref().err());
             if opened.is_err() {
                 self.missed.failed.insert(computer_of(&key));
@@ -113,7 +129,8 @@ impl Router {
     fn note_seen(&mut self) -> Result<()> {
         let mut changed = false;
         let mut newest: BTreeMap<String, i64> = BTreeMap::new();
-        for (key, at) in self.missed.looked.iter().flat_map(|looked| looked.iter()) {
+        let looked = self.missed.looked.iter().flat_map(|looked| looked.iter());
+        for (key, at) in looked.filter(|(key, _)| !persons(key)) {
             let last = newest.entry(computer_of(key)).or_insert(*at);
             *last = (*last).max(*at);
         }
@@ -139,11 +156,9 @@ impl Router {
         topics.any(|topic| topic.conversation_key == key)
     }
 
-    fn open_ended(&mut self, key: &str) -> Result<()> {
-        let Some(entry) = self.exit_entry(key)? else {
-            return Ok(());
-        };
-        let Some(mut agent) = targets::listed_agent(&entry)? else {
+    /// From its `entry` alone: its computer may hang by now, and is asked nothing for it.
+    fn open_ended(&mut self, key: &str, entry: &Value) -> Result<()> {
+        let Some(mut agent) = targets::listed_agent(entry)? else {
             return Ok(());
         };
         let harness = self.harnesses().get(agent.provider.as_str());
@@ -156,18 +171,23 @@ impl Router {
         agent.question_pending = false;
         let master = agent.master;
         self.reading(&agent, |router| router.adopt(&agent, master))?;
-        let mut topics = self.state.topics.iter();
-        let topic = topics.find(|topic| topic.conversation_key == key && !topic.deleted);
-        if let Some(destination) = topic.and_then(|topic| topic.destination.clone()) {
+        let mut topics = self.state.topics.iter_mut();
+        let topic = topics.find(|topic| topic.conversation_key == key && topic.pending.is_none());
+        if let Some(topic) = topic
+            && let Some(destination) = topic.destination.clone()
+        {
+            // As `archive` leaves one that has no more to say, which asks its computer first.
+            topic.closing = true;
+            topic.closed = true;
+            self.save()?;
             self.read_again(key, &destination);
         }
         Ok(())
     }
 }
 
-/// Whose clock dates the conversation `key`: its worker's, or the person's who shares it.
+/// The worker whose clock dates the conversation `key`, none for the router's own.
 fn computer_of(key: &str) -> String {
-    let (worker, own) = vendetta_protocol::worker_identity(key).unwrap_or(("", key));
-    let person = vendetta_protocol::peer_identity(own).map_or("", |(person, _)| person);
-    format!("{worker}/{person}")
+    let worker = vendetta_protocol::worker_identity(key);
+    worker.map_or_else(String::new, |(worker, _)| worker.to_owned())
 }
