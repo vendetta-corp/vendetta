@@ -571,8 +571,14 @@ impl Ended {
 }
 
 /// The terminals of harness `id` that started too lately to have recorded what
-/// they show, and whether a server of it runs.
-fn unrecorded(id: &str) -> (Vec<Process>, bool) {
+/// they show, and whether a server of it runs: this worker's alone, as another's
+/// terminals record elsewhere.
+pub(super) fn unrecorded(id: &str) -> (Vec<Process>, bool) {
+    let state = vendetta_protocol_rt::state_directory();
+    let ours = |pid| {
+        vendetta_protocol_rt::process::environment(pid)
+            .is_none_or(|environment| !super::elsewhere(&environment, &state))
+    };
     let (mut starting, mut servers) = (Vec::new(), Vec::new());
     for (pid, (_, name)) in vendetta_protocol_rt::process::table() {
         if detect::named(&name).is_none_or(|harness| harness.id().as_str() != id) {
@@ -581,6 +587,9 @@ fn unrecorded(id: &str) -> (Vec<Process>, bool) {
         let Some(command_line) = vendetta_protocol_rt::process::command_line(pid) else {
             continue;
         };
+        if !ours(pid) {
+            continue;
+        }
         if detect::shared_server(&name, &command_line).is_some() {
             servers.push(pid);
         } else if detect::harness(&name, &command_line).is_some() {

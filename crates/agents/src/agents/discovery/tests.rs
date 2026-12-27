@@ -1520,6 +1520,21 @@ fn terminals_that_record_what_they_show_are_never_asked_about() {
     let (first, second, third) = (process(one), process(two), process(none));
     let ended = stopping::begin("one", SELF_SHOWN, &first, &Screens);
     assert_eq!(ended, Some(Ended::ShownElsewhere));
+    // Another worker's records what it shows elsewhere.
+    let mut theirs = vendetta_instance::command(dir.path().join("client/self-agent"))
+        .args(idler(dir.path(), None).get_args())
+        .env("VENDETTA_TEST_IDLE", "1")
+        .env("XDG_STATE_HOME", dir.path())
+        .spawn()
+        .unwrap();
+    environment(&theirs);
+    assert!(
+        !shared::unrecorded(SELF_SHOWN)
+            .0
+            .contains(&process(theirs.id()))
+    );
+    theirs.kill().unwrap();
+    theirs.wait().unwrap();
     // One just opened has yet to say what it shows: it may be this.
     agents.push(shared_agent(dir.path(), "self-agent", false));
     let fresh = process(agents[4].id());
