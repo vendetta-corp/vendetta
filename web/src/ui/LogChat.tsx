@@ -163,6 +163,22 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
   );
 }
 
+/** The first of the messages and lines in `column` that ends below `top`: halved, as a chat can have thousands. */
+function firstBelow(column: Element | null, top: number): Element | undefined {
+  const rows = column?.children;
+  if (!rows) return undefined;
+  let [from, to] = [0, rows.length];
+  while (from < to) {
+    const at = (from + to) >> 1;
+    if (rows[at].getBoundingClientRect().bottom > top) to = at;
+    else from = at + 1;
+  }
+  // Above them stands the button for earlier ones.
+  let row: Element | null | undefined = rows[from];
+  while (row && !row.classList.contains("chat__item")) row = row.nextElementSibling;
+  return row ?? undefined;
+}
+
 /** Opens at the newest message and stays there; older ones above, or new ones below, move nothing the reader looks at. */
 function useHeldScroll(drawn: unknown) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -171,8 +187,7 @@ function useHeldScroll(drawn: unknown) {
   const onScroll = useCallback(() => {
     const box = scroller.current;
     if (!box) return;
-    const from = box.getBoundingClientRect().top;
-    const row = [...box.querySelectorAll(".chat__item")].find((el) => el.getBoundingClientRect().bottom > from);
+    const row = firstBelow(column.current, box.getBoundingClientRect().top);
     held.current = { bottom: box.scrollHeight - box.scrollTop - box.clientHeight < 40, row, end: row?.getBoundingClientRect().bottom ?? 0 };
   }, []);
   const settle = useCallback(() => {
