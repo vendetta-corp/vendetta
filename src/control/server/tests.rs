@@ -2553,10 +2553,12 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         schedule: Default::default(),
         to: None,
         given_ms: None,
+        starts: false,
         files: Vec::new(),
     };
-    let sent = inbox::accept(&agent, "sent", "words", &kept).unwrap();
-    inbox::accept(&agent, "waits", "words", &kept).unwrap();
+    let chat = (agent.provider.to_string(), agent.session_id.clone());
+    let sent = inbox::accept(&chat, "sent", "words", &kept).unwrap();
+    inbox::accept(&chat, "waits", "words", &kept).unwrap();
     let key = sent.conversation_key();
     let mut send = message_log::Sending::kept(sent, false);
     send.give(&agent, &start, "").unwrap();
@@ -2582,7 +2584,7 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         assert_eq!(told["cancelled"], reason.is_null(), "{prompt}");
     }
     // One send of it was past the first look already, and another comes after.
-    let late = inbox::accept(&agent, "late", "words", &kept);
+    let late = inbox::accept(&chat, "late", "words", &kept);
     let refused = inbox::Error::Settled(inbox::State::Cancelled).to_string();
     assert_eq!(late.err().map(|error| error.to_string()), Some(refused));
     let late = json!({"id": "gone", "text": "words", "request": "late"});
@@ -2591,5 +2593,5 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         "cancelled"
     );
     assert!(inbox::find("late").unwrap().is_none());
-    inbox::accept(&agent, "another", "words", &kept).unwrap();
+    inbox::accept(&chat, "another", "words", &kept).unwrap();
 }

@@ -340,10 +340,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         args.prompt.is_none() || args.placement != Placement::Terminal,
         "A first message needs the project's Agents tab, not a terminal window"
     );
-    ensure!(
-        args.images.len() <= 10,
-        "A first message carries at most ten photos"
-    );
+    // Checked before anything starts.
+    let images = decoded(&args.images)?;
     // Photos go with the brief, which `deliver_first` sends.
     ensure!(
         args.images.is_empty() || !args.manager || args.defer_prompt,
@@ -353,12 +351,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         args.images.is_empty() || args.placement != Placement::Terminal,
         "A first message needs the project's Agents tab, not a terminal window"
     );
-    // Checked before anything starts.
-    let images = args
-        .images
-        .iter()
-        .map(|image| decode_image(&image.mime_type, &image.data))
-        .collect::<Result<Vec<_>>>()?;
     ensure!(
         !args.ephemeral || args.placement != Placement::Terminal,
         "An ephemeral agent starts in its project's Agents tab, not a terminal window"
@@ -448,6 +440,27 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     };
     vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
     let login = logins.pick();
+    // The first message is on the disk before anything starts, under its conversation's id: the
+    // chat's, or one of its own when the call itself sends it.
+    let has_first = args.prompt.is_some() || !images.is_empty();
+    let sends_first = has_first && !args.defer_prompt && !args.check_only;
+    let saves_first = has_first
+        && !args.manager
+        && args.placement != Placement::Terminal
+        && (sends_first || args.save_first.is_some() && args.chat.is_some());
+    let mut saved = None;
+    if saves_first {
+        if args.chat.is_none() {
+            args.chat = Some(vendetta_protocol_rt::process::uuid()?);
+        }
+        let id = args.chat.clone().unwrap_or_default();
+        if save_first(control, provider, &args, &images)? {
+            saved = Some(SavedFirst {
+                id,
+                goes: !sends_first,
+            });
+        }
+    }
     if args.check_only {
         ensure!(
             args.placement == Placement::Terminal
@@ -456,6 +469,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         );
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
+            conversation_key: saved
+                .map(|first| vendetta_protocol::conversation_key("", provider, 0, "", &first.id)),
             sandbox: None,
             place: None,
             run: None,
@@ -684,11 +699,15 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         };
     // The caller's first message, once the agent takes input; a deferred
     // one is the caller's to deliver.
-    if !args.defer_prompt && (args.prompt.is_some() || !images.is_empty()) {
+    if sends_first {
         let prompt = args.prompt.as_deref().unwrap_or_default();
-        prompted = Some(match &started {
-            Ok(key) => control.first_prompt(&receipt, key, prompt, provider, images),
-            Err(error) => (
+        prompted = Some(match (&started, &mut saved) {
+            (Ok(key), Some(first)) => {
+                first.goes = true;
+                control.saved_first(&receipt, key, provider, &first.id)
+            }
+            (Ok(key), None) => control.first_prompt(&receipt, key, prompt, provider, images),
+            (Err(error), _) => (
                 String::new(),
                 super::Handoff::NotSent(format!(
                     "The agent's process is unknown, so the first message was not sent: {error:#}"
@@ -718,6 +737,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         prompted: None,
         prompt_error: None,
         prompt_held: false,
+        saved: saved.is_some(),
         brief_held: false,
         manager: args.manager,
         briefed: None,
@@ -756,6 +776,64 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     Ok(serde_json::to_value(Created::Launched(Box::new(
         Launched::Managed(Box::new(launched)),
     )))?)
+}
+
+/// Saves the first message of `args` for its chat's conversation: whether it is saved.
+fn save_first(
+    control: &mut Control,
+    provider: &str,
+    args: &CreateAgent,
+    images: &[vendetta_media::Image],
+) -> Result<bool> {
+    let chat = args.chat.as_deref().context("Missing chat")?;
+    let words = args.prompt.as_deref().unwrap_or_default();
+    let files = args.save_first.as_ref().map(|first| first.files.as_slice());
+    let first = (words, images, files.unwrap_or_default());
+    super::conversation::inbox::save_first(control, provider, chat, first)
+}
+
+/// [`save_first`] for a checked launch whose checkout is still to be cloned here: the key of the
+/// conversation it is saved for.
+pub(super) fn save_before_clone(control: &mut Control, args: Value) -> Result<Option<String>> {
+    let args: CreateAgent = serde_json::from_value(args)?;
+    let (Some(chat), Some(_), false) = (&args.chat, &args.save_first, args.manager) else {
+        return Ok(None);
+    };
+    vendetta_agents::agents::session_profiles::check_chat(chat)?;
+    let provider = vendetta_agents::agents::harnesses::launchable(args.provider.as_deref())?;
+    let images = decoded(&args.images)?;
+    if args.prompt.is_none() && images.is_empty() {
+        return Ok(None);
+    }
+    Ok(save_first(control, &provider, &args, &images)?
+        .then(|| vendetta_protocol::conversation_key("", &provider, 0, "", chat)))
+}
+
+/// The photos of a first message.
+fn decoded(images: &[vendetta_protocol::MessageImage]) -> Result<Vec<vendetta_media::Image>> {
+    ensure!(
+        images.len() <= 10,
+        "A first message carries at most ten photos"
+    );
+    images
+        .iter()
+        .map(|image| decode_image(&image.mime_type, &image.data))
+        .collect()
+}
+
+/// A first message saved before its launch. One the call itself sends does not outlive a launch that
+/// failed: its caller hears that, and nobody starts that conversation again.
+struct SavedFirst {
+    id: String,
+    goes: bool,
+}
+
+impl Drop for SavedFirst {
+    fn drop(&mut self) {
+        if !self.goes {
+            super::conversation::inbox::drop_first(&self.id);
+        }
+    }
 }
 
 /// What a launch's receipt tells its caller to do next.
@@ -870,20 +948,12 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
         "A first message is 1 to {MAX_TASK} bytes of text"
     );
     ensure!(
-        args.images.len() <= 10,
-        "A first message carries at most ten photos"
-    );
-    ensure!(
         args.request
             .as_deref()
             .is_none_or(vendetta_protocol::rpc::conversation::SendMessage::is_request),
         "request is 1 to 64 letters, digits, - or _"
     );
-    let images = args
-        .images
-        .iter()
-        .map(|image| decode_image(&image.mime_type, &image.data))
-        .collect::<Result<Vec<_>>>()?;
+    let images = decoded(&args.images)?;
     let pane = args.server_key.as_deref().zip(args.pane.as_deref());
     let delivered = control.deliver_first(
         &args.agent,

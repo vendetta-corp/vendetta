@@ -202,6 +202,10 @@ pub(super) fn create(
         "sandbox_unsupported: the sandbox's image has no {provider}"
     );
     let mut forwarded = args.clone();
+    // No log is kept in a sandbox.
+    if let Some(fields) = forwarded.as_object_mut() {
+        fields.remove("save_first");
+    }
     write_words(control, &mut forwarded, "prompt")?;
     // A host agent's agent joins its team here, muted, with its team's model
     // and effort, as one it starts on the host does: the host relays its turns.

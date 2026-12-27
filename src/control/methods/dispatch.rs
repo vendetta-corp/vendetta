@@ -211,9 +211,21 @@ impl Control {
                     self.require_owner_or_worker("create_agent")?;
                 }
                 super::projects::file_sessions(self);
+                let first = arguments["save_first"]
+                    .is_object()
+                    .then(|| arguments.clone());
                 let (arguments, extra) =
                     match vendetta_projects::projects::placing::place_launch(arguments)? {
-                        vendetta_projects::projects::placing::Placed::Answer(answer) => {
+                        vendetta_projects::projects::placing::Placed::Answer(mut answer) => {
+                            // Its first message is on the disk before its checkout is cloned here.
+                            if let Some(first) = first
+                                && answer["checked"] == true
+                                && answer["clone"].is_object()
+                                && answer["place"] == vendetta_protocol::rpc::projects::HOST
+                                && let Some(key) = super::launch::save_before_clone(self, first)?
+                            {
+                                answer["conversation_key"] = json!(key);
+                            }
                             return Ok(Reply::Value(answer));
                         }
                         vendetta_projects::projects::placing::Placed::Launch { args, extra } => {

@@ -1095,6 +1095,13 @@ fn live_working(
         .collect()
 }
 
+/// Whether a message to this past conversation is saved, and starts it again.
+fn saves_messages(entry: &history::Entry) -> bool {
+    entry.exited
+        && !entry.session_id.is_empty()
+        && vendetta_agents::agents::message_log::inbox::saves(&entry.provider)
+}
+
 fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ListHistory = serde_json::from_value(arguments)?;
     let limit = args.limit.unwrap_or(256);
@@ -1241,6 +1248,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 starting: !entry.exited
                     && discovery::starting(entry.updated_ms, &entry.process_start),
                 resumed: control.resumed.contains(&id),
+                saves_messages: saves_messages(&entry),
                 named: names.contains_key(&conversation),
                 conversation_key: conversation,
                 process_key: process_key(
@@ -1382,6 +1390,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             exited: entry.exited,
             starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
             resumed: control.resumed.contains(&id),
+            saves_messages: saves_messages(&entry),
             // The title is a name the owner gave the conversation.
             named: names.contains_key(&conversation),
             conversation_key: conversation,

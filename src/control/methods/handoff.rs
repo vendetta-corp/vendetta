@@ -1,5 +1,6 @@
 //! Manager briefs, team updates, first-prompt delivery, and launch naming handoffs.
 
+use super::conversation::inbox::First as Stands;
 use super::{
     CalledBy, Control, Duration, InputBlockReason, Instant, Result, ancestors, bail, discovery,
     ensure, may_take_input, process_gone, thread, workflows,
@@ -767,6 +768,25 @@ impl Control {
         }
     }
 
+    /// [`Self::first_prompt`] for one saved under `chat`, its conversation's id: the inbox gives it,
+    /// and has it still when this ends its wait.
+    pub(super) fn saved_first(
+        &mut self,
+        receipt: &vendetta_agents::terminals::terminal::LaunchReceipt,
+        started: &str,
+        provider: &str,
+        chat: &str,
+    ) -> (String, Handoff) {
+        let conversation = vendetta_protocol::conversation_key("", provider, 0, "", chat);
+        super::conversation::inbox::soon(&conversation);
+        let wait = vendetta_protocol::deadline("FIRST_PROMPT", FIRST_PROMPT_WAIT);
+        let went = super::conversation::inbox::first_went(chat, started, wait);
+        let (server, pane) = launch_pane(receipt);
+        // Its team follows it to its conversation.
+        let (key, _) = self.await_input((&server, &pane), started, "agent", Duration::ZERO);
+        (key, went)
+    }
+
     /// Waits for an agent it just launched to take input, then sends it the
     /// caller's first prompt once, through `send_message`'s guards, as the
     /// caller would. One still starting when the wait ends, its process
@@ -1031,6 +1051,15 @@ impl Control {
             conversation_key: conversation,
             row: None,
         };
+        // One saved under its conversation's id goes from the inbox: only its end is told here.
+        let saved = first
+            .request
+            .filter(|_| first.text.is_empty() && first.images.is_empty());
+        if let Some(chat) = saved
+            && let Ok(Some(message)) = inbox::find(chat)
+        {
+            super::conversation::inbox::soon(&message.conversation_key());
+        }
         loop {
             let found = self
                 .call("list_agents", json!({}))
@@ -1039,6 +1068,26 @@ impl Control {
                     let agents = listing["agents"].as_array()?;
                     launched(agents, &[key], pane).cloned()
                 });
+            let stands = saved.map(super::conversation::inbox::first);
+            let waits = matches!(stands, Some(Stands::Waits | Stands::Given(_)));
+            match stands {
+                Some(Stands::Not(why)) => {
+                    return done(FirstOutcome::Refused, Some(why), conversation);
+                }
+                Some(Stands::Went(row)) => {
+                    return Delivered {
+                        row: Some(row),
+                        ..done(FirstOutcome::Sent, None, conversation)
+                    };
+                }
+                Some(Stands::Given(row)) if Instant::now() >= deadline => {
+                    return Delivered {
+                        row: Some(row),
+                        ..done(FirstOutcome::Sent, None, conversation)
+                    };
+                }
+                _ => {}
+            }
             match found {
                 None => {
                     if process_gone(key).is_ok_and(|(gone, _)| gone) {
@@ -1068,7 +1117,7 @@ impl Control {
                         })
                         .flatten();
                     if let Some(status) = status {
-                        if status["input_ready"] == true {
+                        if status["input_ready"] == true && !waits {
                             let asked = Some(first.text).filter(|text| !text.is_empty());
                             if brief
                                 && let Some(sent) = self.brief_deferred(&agent, asked, first.images)

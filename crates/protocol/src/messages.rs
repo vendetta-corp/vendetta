@@ -380,6 +380,8 @@ pub enum InputBlockReason {
     Ended,
     /// A file the message names is no longer there.
     FilesGone,
+    /// The agent wasn't running, and could not be started again for the message.
+    NotStarted,
 }
 
 impl InputBlockReason {
@@ -447,6 +449,9 @@ impl InputBlockReason {
             Self::Ended => "The agent isn't running; the message goes once it runs again.",
             Self::FilesGone => {
                 "A file of the message is no longer on the agent's computer, so nothing was sent. Send the message again."
+            }
+            Self::NotStarted => {
+                "The agent wasn't running and could not be started again, so nothing was sent. Resume it, then send the message again."
             }
             Self::Busy => {
                 "Another key sequence is being typed into the agent's pane; try again shortly."

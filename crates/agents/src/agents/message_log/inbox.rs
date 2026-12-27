@@ -7,12 +7,8 @@ use super::{
     attached,
     copier::{self, lock},
     given::{ATTEMPT, attempt_of, data_with, message_of},
-    session_key,
 };
-use crate::agents::{
-    discovery::Agent,
-    prompts::{Origin, Target},
-};
+use crate::agents::prompts::{Origin, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -168,6 +164,9 @@ pub struct Kept {
     /// before is not it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given_ms: Option<i64>,
+    /// Its agent wasn't running, or was being stopped, as it was sent: it starts that again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starts: bool,
     /// The files its text names ([`attached`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
@@ -222,9 +221,10 @@ fn read(log: &Log, row: Row) -> Result<Option<Message>, Error> {
     }))
 }
 
-/// Takes a message to `agent`: once this returns it is on the disk. One taken before under the same
+/// Takes a message to the conversation `key`, its harness and id, whether or not that began: once
+/// this returns it is on the disk. One taken before under the same
 /// request is answered as it is now, whatever `text` says; one cancelled before it came is refused.
-pub fn accept(agent: &Agent, request: &str, text: &str, kept: &Kept) -> Result<Message, Error> {
+pub fn accept(key: &super::Key, request: &str, text: &str, kept: &Kept) -> Result<Message, Error> {
     let log = log()?;
     let mut log = lock(&log);
     if let Some(row) = log.sent(request)? {
@@ -234,7 +234,7 @@ pub fn accept(agent: &Agent, request: &str, text: &str, kept: &Kept) -> Result<M
         return Err(Error::Settled(State::Cancelled));
     }
     let at_ms = chrono::Utc::now().timestamp_millis();
-    let chat = chat_in(&mut log, &session_key(agent), at_ms)?;
+    let chat = chat_in(&mut log, key, at_ms)?;
     let origin = Some(&kept.origin).filter(|origin| super::part::another(origin));
     let mut content = super::part::prompt(at_ms, text.to_owned(), origin.cloned());
     let mut data = data_with(content.data.as_deref(), KEPT, json!(kept));

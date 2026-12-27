@@ -566,7 +566,10 @@ impl Named {
                 let resume = crate::agents::harnesses::resume(provider, &id, file, &begun.cwd)?;
                 (resume, Some(begun.cwd))
             }
-            None => (crate::agents::harnesses::session_arguments(provider, &id)?, None),
+            None => (
+                crate::agents::harnesses::session_arguments(provider, &id)?,
+                None,
+            ),
         };
         Ok(Some(Self {
             guard,

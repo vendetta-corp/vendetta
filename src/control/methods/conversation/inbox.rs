@@ -221,10 +221,14 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     {
         return cancelled(request);
     }
+    let stopped = control.archives.get(&args.id).cloned();
     let saves = match control.agents.get(&args.id) {
         Some(identity) => {
             !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
         }
+        None if stopped.is_some() => stopped.as_ref().is_some_and(|entry| {
+            !entry.session_id.is_empty() && inbox::saves(entry.provider.as_str())
+        }),
         // It may be saved from before, under an ID its agent no longer has.
         None => args.request.is_some(),
     };
@@ -246,45 +250,35 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         // An earlier try may have saved it, also where the full disk keeps the log closed.
         Err(error) => return Err(error.into()),
     }
-    if let Some(origin) = &args.origin
-        && !control.relays_decided_origins()
-    {
-        claimed_origin(origin)?;
-    }
-    let origin = control.prompt_origin(args.origin.clone())?;
-    let text = if control.already_written() {
-        args.text.clone()
-    } else {
-        vendetta_protocol::prompt_lines::written(&origin, &args.text)
+    let (text, mut kept) = match written(control, name, args)? {
+        Ok(written) => written,
+        Err(reason) => return Ok(Some(refused(&args.id, reason))),
     };
-    if never_taken(&text) {
-        return Ok(Some(refused(&args.id, InputBlockReason::NativeInspection)));
-    }
-    if !vendetta_protocol::text_ok(&text, 64 * 1024) {
-        return Ok(Some(refused(&args.id, InputBlockReason::Unavailable)));
-    }
-    if !attached::are_kept(&args.files) {
-        return Ok(Some(refused(&args.id, InputBlockReason::FilesGone)));
-    }
-    let agent = match control.resolve(&args.id) {
-        Ok((_, agent)) => agent,
-        Err(error) => {
-            return Ok(Some(refused(&args.id, InputBlockReason::from_error(error))));
+    let (key, conversation) = match &stopped {
+        Some(entry) => {
+            // Only its owner starts an agent by writing to it.
+            if !kept.owners {
+                return Ok(None);
+            }
+            kept.starts = true;
+            let key = (entry.provider.clone(), entry.session_id.clone());
+            (key, vendetta_agents::agents::lifecycle::conversation(entry))
+        }
+        None => {
+            let agent = match control.resolve(&args.id) {
+                Ok((_, agent)) => agent,
+                Err(error) => {
+                    return Ok(Some(refused(&args.id, InputBlockReason::from_error(error))));
+                }
+            };
+            let (conversation, process) = control.identity_keys(&args.id)?;
+            kept.starts = kept.owners && is_stopping(&process);
+            let key = (agent.provider.to_string(), agent.session_id.clone());
+            (key, conversation)
         }
     };
-    let kept = Kept {
-        origin,
-        owners: owners_own(control, name, args.origin.as_ref())?,
-        command: text.trim_start().starts_with('/'),
-        schedule: control.schedule_sent(args),
-        naming: control.naming.clone(),
-        to: None,
-        given_ms: None,
-        files: args.files.clone(),
-    };
-    let (conversation, _) = control.identity_keys(&args.id)?;
     let claim = Claim::take(&conversation);
-    let message = match inbox::accept(&agent, request, &text, &kept) {
+    let message = match inbox::accept(&key, request, &text, &kept) {
         Ok(message) => message,
         Err(Error::DiskFull) => return Ok(Some(refused(&args.id, InputBlockReason::DiskFull))),
         // Its cancel came while this was on its way here.
@@ -294,6 +288,8 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     show(control, &message);
     // From here on it is saved: whatever happens, that is what its sender hears.
     let first = claim.is_some()
+        && stopped.is_none()
+        && !kept.starts
         && message.state == inbox::State::Waiting
         && inbox::unsettled().is_ok_and(|messages| {
             let before = |other: &&Message| other.request != message.request;
@@ -310,6 +306,174 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     }
     inbox::changed();
     Ok(Some(named(stands(control, &args.id, &message), &message)))
+}
+
+/// The words of a message as its agent gets them, and what giving it needs; or why it is not taken.
+fn written(
+    control: &mut Control,
+    name: &str,
+    args: &SendMessage,
+) -> Result<std::result::Result<(String, Kept), InputBlockReason>> {
+    if let Some(origin) = &args.origin
+        && !control.relays_decided_origins()
+    {
+        claimed_origin(origin)?;
+    }
+    let origin = control.prompt_origin(args.origin.clone())?;
+    let text = if control.already_written() {
+        args.text.clone()
+    } else {
+        vendetta_protocol::prompt_lines::written(&origin, &args.text)
+    };
+    if never_taken(&text) {
+        return Ok(Err(InputBlockReason::NativeInspection));
+    }
+    if !vendetta_protocol::text_ok(&text, 64 * 1024) {
+        return Ok(Err(InputBlockReason::Unavailable));
+    }
+    if !attached::are_kept(&args.files) {
+        return Ok(Err(InputBlockReason::FilesGone));
+    }
+    let kept = Kept {
+        origin,
+        owners: owners_own(control, name, args.origin.as_ref())?,
+        command: text.trim_start().starts_with('/'),
+        schedule: control.schedule_sent(args),
+        naming: control.naming.clone(),
+        to: None,
+        given_ms: None,
+        starts: false,
+        files: args.files.clone(),
+    };
+    Ok(Ok((text, kept)))
+}
+
+/// Saves the first message of the conversation `chat` that `provider` is about to begin, under that
+/// id as its request, once: whether it is saved. False where no message to its agents is.
+pub(in crate::control::methods) fn save_first(
+    control: &mut Control,
+    provider: &str,
+    chat: &str,
+    (text, images, files): (&str, &[vendetta_media::Image], &[String]),
+) -> Result<bool> {
+    if !vendetta_agents::agents::harness::capabilities(provider).session_at_launch
+        || !inbox::saves(provider)
+    {
+        return Ok(false);
+    }
+    let failed = |error: Error| match error {
+        Error::DiskFull => InputBlockReason::DiskFull.into(),
+        error => anyhow::Error::from(error).context("The first message could not be saved"),
+    };
+    match inbox::find(chat) {
+        Ok(Some(_)) => return Ok(true),
+        Ok(None) => {}
+        Err(_) if inbox::never_opens() => return Ok(false),
+        Err(error) => return Err(failed(error)),
+    }
+    let (mut text, mut files) = (text.to_owned(), files.to_vec());
+    if !images.is_empty() {
+        let mut cache = vendetta_media::photo_cache::Cache::new(super::super::uploads::folder())?;
+        for image in images {
+            let path = cache.put(image)?;
+            text = vendetta_protocol::with_photo_file(&text, &path);
+            files.push(path.to_string_lossy().into_owned());
+        }
+    }
+    let args = SendMessage {
+        text,
+        files,
+        ..SendMessage::default()
+    };
+    let (text, kept) = written(control, "create_agent", &args)??;
+    let key = (provider.to_owned(), chat.to_owned());
+    let message = inbox::accept(&key, chat, &text, &kept).map_err(failed)?;
+    show(control, &message);
+    Ok(true)
+}
+
+/// What became of a first message saved under its conversation's id.
+pub(in crate::control::methods) enum First {
+    /// None is saved there.
+    Unknown,
+    Waits,
+    /// Given to its agent, which has yet to take it into a turn.
+    Given(GivenRow),
+    Went(GivenRow),
+    Not(String),
+}
+
+pub(in crate::control::methods) fn first(chat: &str) -> First {
+    use inbox::State;
+    let message = match inbox::find(chat) {
+        Ok(Some(message)) => message,
+        Ok(None) => return First::Unknown,
+        Err(_) => return First::Waits,
+    };
+    let row = GivenRow {
+        source: message.request.clone(),
+        ts_ms: message.at_ms,
+    };
+    match message.state {
+        State::Waiting => First::Waits,
+        State::Given => First::Given(row),
+        State::Read => First::Went(row),
+        State::MayHaveArrived => {
+            First::Not("Vendetta could not tell whether the agent got this message.".into())
+        }
+        State::Cancelled => First::Not("It was cancelled".into()),
+        State::Refused => {
+            let why = message
+                .reason()
+                .unwrap_or(InputBlockReason::NativeInspection);
+            First::Not(why.message().into())
+        }
+    }
+}
+
+/// Waits, for `wait` at most, until the first message saved under `chat` went to the agent `started`,
+/// its process: what became of it. One whose agent ended first never goes.
+pub(in crate::control::methods) fn first_went(
+    chat: &str,
+    started: &str,
+    wait: Duration,
+) -> Handoff {
+    let end = Instant::now() + wait;
+    loop {
+        match first(chat) {
+            First::Given(_) | First::Went(_) => return Handoff::Sent,
+            First::Not(why) => return Handoff::NotSent(why),
+            First::Unknown => return Handoff::NotSent("It was deleted before it went".into()),
+            First::Waits => {}
+        }
+        if process_gone(started).is_ok_and(|(gone, _)| gone) {
+            drop_first(chat);
+            return Handoff::NotSent(
+                "The agent exited before it took input; the first message was not sent".into(),
+            );
+        }
+        if Instant::now() >= end || crate::control::server::stopping() {
+            return Handoff::Held;
+        }
+        std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
+    }
+}
+
+/// The first message saved under `chat` does not go: nothing runs for it.
+pub(in crate::control::methods) fn drop_first(chat: &str) {
+    if let Ok(Some(message)) = inbox::find(chat)
+        && message.state == inbox::State::Waiting
+    {
+        let why = inbox::code(InputBlockReason::NotStarted);
+        let _ = message.settle(inbox::State::Refused, Some(&why));
+        if let (Ok(Some(now)), Some(prompts)) = (
+            inbox::find(chat),
+            vendetta_agents::agents::prompts::installed(),
+        ) {
+            let at_ms = chrono::Utc::now().timestamp_millis();
+            prompts.lock().unwrap().keep(&now, at_ms);
+        }
+    }
 }
 
 /// Whether `text` is a command a Mod refuses whatever its agent does: kept, it would hold up all
@@ -579,6 +743,10 @@ fn pass(
         .lock()
         .unwrap()
         .retain(|request, _| messages.iter().any(|message| message.request == *request));
+    STARTED_FOR
+        .lock()
+        .unwrap()
+        .retain(|request, _| messages.iter().any(|message| message.request == *request));
     let mut rests = LOOKS;
     let mut seen = HashSet::new();
     for message in messages {
@@ -646,10 +814,22 @@ fn later(
             ..Default::default()
         },
     );
-    let id = match control.live_agent(&claim.0) {
+    let live = match control.live_agent(&claim.0) {
+        // It takes nothing more: its conversation gets this in its next process.
+        Ok(Some((id, _)))
+            if (control.identity_keys(&id)).is_ok_and(|(_, process)| is_stopping(&process)) =>
+        {
+            Ok(None)
+        }
+        live => live,
+    };
+    let id = match live {
         Ok(Some((id, _))) => id,
         Ok(None) => {
             asked(request, Now::Ended);
+            if !again && message.kept.starts && !start_again(&mut control, &message) {
+                return;
+            }
             if !again
                 && message.wait(InputBlockReason::Ended).is_ok()
                 && let Ok(Some(now)) = inbox::find(request)
@@ -678,6 +858,112 @@ fn later(
             &format!("A message that waited was not sent: {why}"),
         );
     }
+}
+
+/// How often an agent is started for one message, and how long one just started, or ended to be
+/// restarted, has to be listed. `VENDETTA_TEST_INBOX_STARTED_MS` in a test.
+const STARTS: u8 = 3;
+const STARTED: Duration = Duration::from_secs(60);
+/// How long a Stop holds back what comes after it: a process that outlives that runs on.
+const STOPPING: Duration = Duration::from_secs(15 * 60);
+
+/// The starts made for one message.
+struct Started {
+    times: u8,
+    at: Instant,
+    /// The process that had ended before.
+    after: String,
+}
+
+vendetta_instance::instance_local! {
+    static STARTED_FOR: Mutex<HashMap<String, Started>> = Mutex::new(HashMap::new());
+}
+
+/// Whether a Stop of `process` is under way.
+fn is_stopping(process: &str) -> bool {
+    let since = vendetta_agents::agents::stopping::since(process);
+    since.is_some_and(|since| {
+        vendetta_protocol::now_ms_i64().saturating_sub(since) < STOPPING.as_millis() as i64
+    })
+}
+
+/// Starts the conversation of `message` again when nothing runs it. False once that failed too
+/// often: the message is refused then, and says so.
+fn start_again(control: &mut Control, message: &Message) -> bool {
+    let request = &message.request;
+    let conversation = message.conversation_key();
+    let Ok(listed) = control.call("list_history", json!({"conversation_key": conversation})) else {
+        return true;
+    };
+    let entries = listed["entries"].as_array().into_iter().flatten();
+    let mut entries = entries.filter(|entry| entry["conversation_key"] == conversation.as_str());
+    let error = match entries.next() {
+        // Still running, or being stopped.
+        Some(entry) if entry["exited"] != true => return true,
+        Some(entry) => {
+            let after = entry["process_key"].as_str().unwrap_or_default();
+            let Some(times) = due(request, after) else {
+                return true;
+            };
+            let resumed = if times > STARTS {
+                Err(anyhow::anyhow!("it ended each time before it took it"))
+            } else {
+                // As its owner, who sent the message.
+                let before = control.saved_owners.replace(message.kept.owners);
+                let resumed = control.call("resume_agent", json!({"id": entry["id"]}));
+                control.saved_owners = before;
+                resumed
+            };
+            match resumed {
+                Ok(_) => return true,
+                Err(error) if times >= STARTS => error,
+                Err(_) => {
+                    // Nothing it began is waited for.
+                    if let Some(started) = STARTED_FOR.lock().unwrap().get_mut(request) {
+                        started.after.clear();
+                    }
+                    return true;
+                }
+            }
+        }
+        None => anyhow::anyhow!("its conversation is no longer saved"),
+    };
+    let why = inbox::code(InputBlockReason::NotStarted);
+    if message.settle(inbox::State::Refused, Some(&why)).is_ok()
+        && let Ok(Some(now)) = inbox::find(request)
+    {
+        show(control, &now);
+    }
+    worker_note(
+        &conversation,
+        &format!("A message was not sent, as the agent could not be started again: {error:#}"),
+    );
+    false
+}
+
+/// The how-manieth start for the message `request` it is time for, after the process `after` ended.
+fn due(request: &str, after: &str) -> Option<u8> {
+    let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED);
+    let since = ASKED.lock().unwrap().get(request).map(|asked| asked.since);
+    let restarts = vendetta_agents::agents::stopping::ended(after)
+        == Some(vendetta_protocol::rpc::agents::EndedBy::Restarted);
+    if restarts && since.is_none_or(|since| since.elapsed() < limit) {
+        return None;
+    }
+    let mut all = STARTED_FOR.lock().unwrap();
+    let times = match all.get(request) {
+        // The one started last is on its way.
+        Some(started) if started.after == after && started.at.elapsed() < limit => return None,
+        Some(started) => started.times,
+        None => 0,
+    };
+    let started = Started {
+        times: times + 1,
+        at: Instant::now(),
+        after: after.to_owned(),
+    };
+    all.insert(request.to_owned(), started);
+    Some(times + 1)
 }
 
 /// Takes back a message of the inbox; none for a prompt that is none, which is not taken any more
