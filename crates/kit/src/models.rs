@@ -336,7 +336,7 @@ impl Topic {
             snoozed_until_ms: topic.snoozed_until_ms,
             settled: topic.settled,
             git: topic.git,
-            log: topic.log,
+            log: topic.log.or(topic.shared_log),
         }
     }
 }

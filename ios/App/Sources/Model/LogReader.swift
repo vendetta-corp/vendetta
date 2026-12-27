@@ -353,7 +353,7 @@ final class LogReader {
 
     // MARK: Pictures
 
-    /// A stored file on this phone, read in parts and kept as any attachment.
+    /// A stored file on this phone, read in parts and kept as any attachment, but one of a chat someone shares.
     func file(_ id: String, _ file: LogFile) async -> URL? {
         if let reading = files[id] { return await reading.value }
         let reading = Task { await read(id, file) }
@@ -376,14 +376,14 @@ final class LogReader {
         let pairing = pairing
         var data = Data()
         while true {
-            let args: JSON = ["worker": .string(file.worker), "hash": .string(file.hash), "offset": .number(Double(data.count))]
+            let args: JSON = ["worker": .string(file.worker), "chat": .string(file.chat), "hash": .string(file.hash), "offset": .number(Double(data.count))]
             guard case .done(let part) = await app?.request("log", "file", args), pairing == self.pairing, !Task.isCancelled,
                 let bytes = part["data"].string.flatMap({ Data(base64Encoded: $0) })
             else { return nil }
             if bytes.isEmpty { break }
             data.append(bytes)
         }
-        return data.isEmpty ? nil : app?.blobs.store(id: id, data: data, mime: file.mime)
+        return data.isEmpty ? nil : app?.blobs.store(id: id, data: data, mime: file.mime, passing: file.isShared)
     }
 
     // MARK: Keeping

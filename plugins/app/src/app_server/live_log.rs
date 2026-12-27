@@ -3,6 +3,7 @@
 
 use super::{Shared, log};
 use crate::app::live_log::{KeptChat, RowRead, in_a_line};
+use crate::app::log_is_shared as is_shared;
 use crate::app_wire as wire;
 use anyhow::{Context, Result};
 use std::{
@@ -23,9 +24,11 @@ fn again() -> Duration {
     vendetta_protocol::timer("LIVE_LOG_AGAIN", AGAIN)
 }
 
-/// The logs followed.
+/// The logs followed: the computers', or those of who shares chats with the owner, each on a thread
+/// of its own, as a person's worker may take its time.
 #[derive(Default)]
 struct Follower {
+    people: bool,
     events: Option<Client>,
     /// Where each computer's log stands here, and how many it lost.
     stands: HashMap<String, (rpc::LogPlace, u32)>,
@@ -41,25 +44,31 @@ struct Follower {
 }
 
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
-    thread::Builder::new()
-        .name("app-live-log".into())
-        .spawn(move || {
-            let mut follower = Follower::default();
-            while !shared.stop.load(Ordering::Acquire) {
-                if follower.step(&shared).is_err() {
-                    // The worker is away: what the chats say of the log stays.
-                    follower.events = None;
-                    thread::sleep(again());
+    for people in [false, true] {
+        let shared = shared.clone();
+        thread::Builder::new()
+            .name("app-live-log".into())
+            .spawn(move || {
+                let mut follower = Follower {
+                    people,
+                    ..Follower::default()
+                };
+                while !shared.stop.load(Ordering::Acquire) {
+                    if follower.step(&shared).is_err() {
+                        // The worker is away: what the chats say of the log stays.
+                        follower.events = None;
+                        thread::sleep(again());
+                    }
                 }
-            }
-        })?;
+            })?;
+    }
     Ok(())
 }
 
 impl Follower {
     fn step(&mut self, shared: &Shared) -> Result<()> {
         if self.events.as_ref().is_none_or(Client::closed) {
-            let client = log::connect(shared)?;
+            let client = log::connect(shared, self.people)?;
             client.subscribe(&[Topic::ChatLog])?;
             self.events = Some(client);
             self.all = true;
@@ -93,7 +102,8 @@ impl Follower {
             .next_event(wait)?
         {
             match event {
-                Event::ChatLog { worker } if rpc::log_person(&worker).is_some() => {}
+                // The other thread follows those.
+                Event::ChatLog { worker } if is_shared(&worker) != self.people => {}
                 Event::ChatLog { worker } if self.stands.contains_key(&worker) => {
                     self.news.insert(worker);
                 }
@@ -110,9 +120,9 @@ impl Follower {
 
     /// Every computer whose log can be read: its chats, all of one not followed yet.
     fn computers(&mut self, shared: &Shared) -> Result<()> {
-        let listed: rpc::ChatLogs = log::call(shared, &rpc::ChatLog::default())?;
+        let listed = log::listed(shared, self.people)?;
         let mut there = BTreeSet::new();
-        for computer in listed.computers {
+        for computer in listed {
             let Some(at) = computer.at.filter(|_| !computer.failed) else {
                 continue;
             };
@@ -129,7 +139,7 @@ impl Follower {
             }
         }
         self.stands.retain(|worker, _| there.contains(worker));
-        let known = shared.hub.lock().logged_workers();
+        let known = shared.hub.lock().logged_workers(self.people);
         for worker in known.iter().filter(|worker| !there.contains(*worker)) {
             shared.hub.lock().logs_listed(worker, Vec::new(), true);
             shared.hub.changed.notify_all();
@@ -154,7 +164,7 @@ impl Follower {
                 after: at.clone(),
                 open: Vec::new(),
             };
-            let changes: rpc::LogChanges = log::call(shared, &asked)?;
+            let changes: rpc::LogChanges = log::call(shared, self.people, &asked)?;
             // One that is behind tells when it has more.
             if changes.behind {
                 break;
@@ -184,7 +194,7 @@ impl Follower {
     /// Finds up to which row the chats were read whose messages are not all read: by the time of the last
     /// one that was, as a row and a message share no number.
     fn place_reads(&mut self, shared: &Shared) -> Result<()> {
-        let unplaced = shared.hub.lock().unplaced_reads();
+        let unplaced = shared.hub.lock().unplaced_reads(self.people);
         let mut unplaced = unplaced.into_iter();
         while let Some((topic, log, until_ms)) = unplaced.next() {
             let asked = rpc::ChatLogRow {
@@ -193,7 +203,7 @@ impl Follower {
                 key: None,
                 until_ms: Some(until_ms),
             };
-            let found: rpc::OneLogRow = match log::call(shared, &asked) {
+            let found: rpc::OneLogRow = match log::call(shared, self.people, &asked) {
                 Ok(found) => found,
                 Err(error) if error.is::<Answered>() => {
                     self.passed_over(error)?;
@@ -229,7 +239,7 @@ fn list(shared: &Shared, worker: &str) -> Result<()> {
             after,
             limit: None,
         };
-        let listed: rpc::LogChats = log::call(shared, &asked)?;
+        let listed: rpc::LogChats = log::call(shared, is_shared(worker), &asked)?;
         after = (listed.chats.last()).map(|last| (last.at_ms, last.id.clone()));
         chats.append(&mut kept(shared, worker, listed.chats));
         if !listed.more {
@@ -274,13 +284,14 @@ pub(super) fn row_read(shared: &Shared, mark: &wire::ReadMark) -> Option<RowRead
     let at_ms = if n >= newest_n {
         newest_ms
     } else {
+        let people = is_shared(&log.worker);
         let asked = rpc::ChatLogPage {
             worker: log.worker,
             chat: log.chat,
             before: Some(n.saturating_add(1).cast_signed()),
             limit: Some(1),
         };
-        let page: Result<rpc::LogPage> = log::call(shared, &asked);
+        let page: Result<rpc::LogPage> = log::call(shared, people, &asked);
         // Not to be had, its messages are read up to the one the device names.
         let row = page.ok().and_then(|page| page.rows.into_iter().next());
         row.map_or(0, |row| row.at_ms)
@@ -300,14 +311,15 @@ pub(super) fn replied_to(
     key: &str,
 ) -> Result<wire::Message> {
     const GONE: &str = "The replied-to message is no longer available";
-    let log = shared.hub.lock().log_with(chat).context(GONE)?;
+    let log = shared.hub.lock().log_with(topic, chat).context(GONE)?;
+    let people = is_shared(&log.worker);
     let asked = rpc::ChatLogRow {
         worker: log.worker,
         chat: log.chat,
         key: Some(key.parse().ok().context(GONE)?),
         until_ms: None,
     };
-    let found: rpc::OneLogRow = log::call(shared, &asked)?;
+    let found: rpc::OneLogRow = log::call(shared, people, &asked)?;
     let row = found.row.context(GONE)?;
     let topic = topic.map(str::to_owned);
     let message = shared.hub.log_message(&shared.hub.lock(), &topic, &row);

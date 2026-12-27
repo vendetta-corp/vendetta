@@ -48,13 +48,13 @@ fn blob(worker: &str, chat: &str, file: &wire::LogFile) -> String {
     format!("{}{}:{}", blobs_of(worker, chat), file.hash, file.mime)
 }
 
-/// The computer, the file's hash and its type, as an attachment ID of [`blob`] names them; none
-/// for any other.
-pub fn file_of(blob: &str) -> Option<[&str; 3]> {
+/// The computer, the chat, the file's hash and its type, as an attachment ID of [`blob`] names them;
+/// none for any other.
+pub fn file_of(blob: &str) -> Option<[&str; 4]> {
     let (rest, mime) = blob.strip_prefix("log:")?.rsplit_once(':')?;
     let (rest, hash) = rest.rsplit_once(':')?;
-    let (_, worker) = rest.split_once(':')?;
-    Some([worker, hash, mime])
+    let (chat, worker) = rest.split_once(':')?;
+    Some([worker, chat, hash, mime])
 }
 
 /// The messages of `rows`, a chat's of `worker`, in their order, with their files.

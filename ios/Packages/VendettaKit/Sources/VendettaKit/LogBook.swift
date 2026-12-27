@@ -210,12 +210,16 @@ extension ChatState {
 /// A stored file of the log, as an attachment's ID names it.
 public struct LogFile: Sendable {
     public var worker: String
+    public var chat: String
     public var hash: String
     public var mime: String
 
     /// None for an attachment of a followed chat.
     public init?(blob: String) {
         guard blob.hasPrefix("log:"), let file = logFileOf(blob: blob) else { return nil }
-        (worker, hash, mime) = (file.worker, file.hash, file.mime)
+        (worker, chat, hash, mime) = (file.worker, file.chat, file.hash, file.mime)
     }
+
+    /// A person shares its chat: nothing of it is kept on this phone.
+    public var isShared: Bool { logIsShared(worker: worker) }
 }

@@ -3,7 +3,7 @@
 //! of names none, and is drawn from its messages. Nothing here is saved: how much is unread and up
 //! to where a chat was read is what `reads.rs` keeps, whichever way the chat is drawn.
 
-use super::*;
+use super::{log::is_shared, *};
 use crate::media_store::{FilesOf, Noted};
 use vendetta_kit::models::{AgentState, Message};
 
@@ -111,10 +111,12 @@ impl State {
         self.sync_logs(|key| keys.contains(key));
     }
 
-    /// The computers whose logs are known here.
-    pub(crate) fn logged_workers(&self) -> HashSet<String> {
+    /// The computers whose logs are known here, or the people.
+    pub(crate) fn logged_workers(&self, people: bool) -> HashSet<String> {
         let kept = self.logs.kept.values();
-        kept.map(|kept| kept.log.worker.clone()).collect()
+        let workers = kept.map(|kept| &kept.log.worker);
+        let workers = workers.filter(|worker| is_shared(worker) == people);
+        workers.cloned().collect()
     }
 
     /// Names the log of each chat whose conversation `of` takes, or no more, and says what a list
@@ -367,9 +369,16 @@ impl State {
         }
     }
 
-    /// The chats whose read row is to be found, with when what was read last landed.
-    pub(crate) fn unplaced_reads(&mut self) -> Vec<(String, wire::ChatInLog, i64)> {
-        let topics = std::mem::take(&mut self.logs.unplaced).into_iter();
+    /// The chats whose read row is to be found, with when what was read last landed: those of
+    /// computers, or of people.
+    pub(crate) fn unplaced_reads(&mut self, people: bool) -> Vec<(String, wire::ChatInLog, i64)> {
+        let named = &self.logs.named;
+        let of = |topic: &String| {
+            let log = named.get(topic);
+            log.is_some_and(|log| is_shared(&log.worker)) == people
+        };
+        let topics: Vec<_> = self.logs.unplaced.extract_if(of).collect();
+        let topics = topics.into_iter();
         let place = |topic: String| {
             let read = self.topic(&topic)?.read;
             let log = self.topic_log(&topic)?;
@@ -512,19 +521,26 @@ impl State {
         })
     }
 
-    /// The kept chat of the conversation a link's `hash` names.
+    /// The kept chat of the conversation a link's `hash` names. One someone shares is reached by its
+    /// chat alone.
     pub(crate) fn linked_log(&self, hash: &str) -> Option<wire::ChatInLog> {
         let hash = hash.to_ascii_lowercase();
-        let mut kept = self.logs.kept.iter();
+        let kept = self.logs.kept.iter();
+        let mut kept = kept.filter(|(_, kept)| !is_shared(&kept.log.worker));
         let named = kept.find(|(key, _)| self.names(&json!({"conversation_key": key}), &hash));
         named.map(|(_, kept)| kept.log.clone())
     }
 
-    /// The computer of the kept chat `id`.
-    pub(crate) fn log_with(&self, id: &str) -> Option<wire::ChatInLog> {
-        let mut kept = self.logs.kept.values();
-        kept.find(|kept| kept.log.chat == id)
-            .map(|kept| kept.log.clone())
+    /// The kept chat `id`, as the chat `topic` has it. A person's is that only in its own chat: the
+    /// IDs there are theirs to choose, and may be as one's here.
+    pub(crate) fn log_with(&self, topic: Option<&str>, id: &str) -> Option<wire::ChatInLog> {
+        let own = topic.and_then(|topic| self.logs.named.get(topic));
+        if let Some(log) = own.filter(|log| log.chat == id) {
+            return Some(log.clone());
+        }
+        let mut kept = self.logs.kept.values().map(|kept| &kept.log);
+        let found = kept.find(|log| log.chat == id && !is_shared(&log.worker));
+        found.cloned()
     }
 }
 

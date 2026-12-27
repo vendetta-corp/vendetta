@@ -7,6 +7,9 @@
 //! an answer that comes twice or late changes nothing. The book follows each computer's changes
 //! from one place on. A chat's rows are as of a place of their own (`at`): a chat opened late, or
 //! left out of the changes while it was closed, is read again rather than patched.
+//!
+//! What a person shares is held like a computer's, but only while the app runs: [`LogBook::saved`]
+//! leaves it out, and it goes once they share it no more.
 
 use crate::live_log::{self, Composed, Memory, Source};
 use crate::models::Message;
@@ -14,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use vendetta_app_wire::{
     ChatInLog, LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage, LogPlace, LogRow,
+    shared_by,
 };
 
 /// The most chats whose rows one `changes` brings.
@@ -435,6 +439,9 @@ pub struct LogBook {
     /// The computers were asked for on this connection, and nothing says to ask again.
     #[serde(skip)]
     listed: bool,
+    /// The last answer did not have all who share chats.
+    #[serde(skip)]
+    partly: bool,
     #[serde(skip)]
     asked: u64,
     /// Under way, with the chats a `changes` asked for.
@@ -462,9 +469,12 @@ impl LogBook {
         serde_json::from_str(saved).unwrap_or_default()
     }
 
-    /// The book for the phone's disk: the list, and the newest rows of the chats it holds.
+    /// The book for the phone's disk: the list, and the newest rows of the chats it holds, but
+    /// nothing a person shares.
     pub fn saved(&self) -> String {
-        let computers = self.computers.iter().map(|(worker, computer)| {
+        let computers = self.computers.iter();
+        let computers = computers.filter(|(worker, _)| shared_by(worker).is_none());
+        let computers = computers.map(|(worker, computer)| {
             let mut computer = computer.clone();
             computer.unlisted();
             computer.held.retain(|_, held| !held.gone);
@@ -669,7 +679,11 @@ impl LogBook {
             ..args(worker)
         };
         if !self.listed {
-            wanted.push((About::Computers, LogArgs::default(), Vec::new()));
+            let asked = LogArgs {
+                people: true,
+                ..Default::default()
+            };
+            wanted.push((About::Computers, asked, Vec::new()));
         }
         for (worker, chat) in &self.deleting {
             let about = About::Delete(worker.clone(), chat.clone());
@@ -900,8 +914,12 @@ impl LogBook {
                 {
                     changed.list |= std::mem::take(&mut computer.failed);
                 }
-                let unread = |of: &Computer| of.failed && of.at.is_none();
-                if about == About::Computers && self.computers.values().any(unread) {
+                // Of a person who is away, their coming back tells.
+                let unread = |(worker, of): (&String, &Computer)| {
+                    of.failed && of.at.is_none() && shared_by(worker).is_none()
+                };
+                let partly = std::mem::take(&mut self.partly);
+                if about == About::Computers && (partly || self.computers.iter().any(unread)) {
                     self.listed = false;
                     changed.again_ms = Some(self.pause(&about));
                     self.failed.insert(about.clone());
@@ -936,7 +954,15 @@ impl LogBook {
     }
 
     fn take_computers(&mut self, answer: LogComputers) -> Changed {
+        self.partly = answer.partly;
+        let there = |worker: &str| answer.computers.iter().any(|of| of.worker == worker);
+        let known = self.computers.keys();
+        let ended = known.filter(|worker| shared_by(worker).is_some() && !there(worker));
+        let ended: Vec<_> = ended.filter(|_| !answer.partly).cloned().collect();
         let mut changed = Changed::default();
+        for person in ended {
+            self.end_share(&person, &mut changed);
+        }
         // One the server does not have keeps what is here: another may. Nothing says any more that
         // it can't be read.
         for (worker, computer) in &mut self.computers {
@@ -974,6 +1000,37 @@ impl LogBook {
             }
         }
         changed
+    }
+
+    /// A person shares nothing any more: all that is held of them goes, also what is on its way.
+    fn end_share(&mut self, person: &str, changed: &mut Changed) {
+        let is_theirs = |about: &About| about.worker() == Some(person);
+        self.under_way.retain(|_, (about, _)| !is_theirs(about));
+        self.failed.retain(|about| !is_theirs(about));
+        self.refused.retain(|about, _| !is_theirs(about));
+        let Some(mut computer) = self.computers.remove(person) else {
+            return;
+        };
+        changed.list |= !computer.chats.is_empty();
+        let chats: BTreeSet<_> = (computer.chats.keys().chain(computer.held.keys()))
+            .cloned()
+            .collect();
+        for chat in chats {
+            let named = (person.to_owned(), chat);
+            if computer.remove(&named.1).1 {
+                changed.chats.insert(named.clone());
+            }
+            changed.gone.insert(named);
+        }
+        // An open one says so for as long as it is.
+        if !computer.held.is_empty() {
+            let left = Computer {
+                name: computer.name,
+                held: computer.held,
+                ..Computer::default()
+            };
+            self.computers.insert(person.to_owned(), left);
+        }
     }
 
     fn take_chats(&mut self, worker: &str, answer: LogChats) -> Changed {
@@ -1225,9 +1282,12 @@ impl LogBook {
         self.computers.get(worker)?.name.as_deref()
     }
 
-    /// The names of the computers whose log can't be read now: what is new there is not here.
+    /// The names of the computers whose log can't be read now: what is new there is not here. No
+    /// person's, who may be away for long.
     pub fn unreadable(&self) -> Vec<&str> {
-        let failed = self.computers.values().filter(|of| of.failed);
+        let computers = self.computers.iter();
+        let computers = computers.filter(|(worker, _)| shared_by(worker).is_none());
+        let failed = computers.map(|(_, of)| of).filter(|of| of.failed);
         failed
             .map(|of| of.name.as_deref().unwrap_or("an unknown computer"))
             .collect()

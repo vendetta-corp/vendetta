@@ -4,7 +4,7 @@
 //! chats the old way still: [`compare`] says where the two part, by counts and ids, never by words.
 
 use super::{CALL_TIMEOUT, Lane, Shared, run_time, spawn_reply, spawn_request};
-use crate::app::{log_anchor, sent_as};
+use crate::app::{log_anchor, log_is_shared as is_shared, sent_as};
 use crate::app_wire as wire;
 use crate::media_store::FilesOf;
 use anyhow::{Context, Result, bail};
@@ -16,10 +16,12 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Event, Topic, rpc::chat_log as rpc};
-use vendetta_protocol_rt::{Client, deadline};
+use vendetta_protocol_rt::{Answered, Client, deadline};
 
 /// The control connections' name: the coordinator reads the copies for it, and passes on nothing.
 const NAME: &str = "message-log";
+/// That of the ones for what people share: the coordinator has no copy of it, and passes these on.
+const PEOPLES: &str = "messaging";
 /// How often one chat is compared, at most.
 const COMPARE: Duration = Duration::from_secs(60);
 /// How long the news of a row waits for the message it is to name it, and how often that is looked at.
@@ -31,8 +33,8 @@ const SETTLED: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(super) struct Log {
-    /// One request at a time uses it.
-    client: Mutex<Option<Arc<Client>>>,
+    /// For computers' logs, and for people's: nobody's being away holds up a computer's.
+    clients: [Mutex<Option<Arc<Client>>>; 2],
     followers: Mutex<Followers>,
     compared: Mutex<HashMap<String, (Instant, Parted)>>,
     /// Chats' conversations, by computer and the log's own ID: a row names its chat alone.
@@ -46,8 +48,8 @@ struct Followers {
     told: HashMap<u64, HashSet<String>>,
     /// The messages with files noted late whose rows each was sent again, by their counts.
     filed: HashMap<u64, HashSet<u64>>,
-    /// A thread listens for them.
-    listening: bool,
+    /// A thread listens for them, one for computers and one for people.
+    listening: [bool; 2],
 }
 
 /// How many replies are in one of the two alone.
@@ -86,14 +88,14 @@ fn answer(shared: &Shared, connection: u64, action: &str, args: wire::LogArgs) -
     let worker = args.worker.clone().unwrap_or_default();
     let chat = || args.chat.clone().context("Missing chat");
     let value = match action {
-        "computers" => serde_json::to_value(computers(shared)?),
+        "computers" => serde_json::to_value(computers(shared, args.people)?),
         "chats" => {
             let asked = rpc::ChatLogChats {
                 worker: worker.clone(),
                 after: args.after,
                 limit: args.limit.map(|limit| limit as usize),
             };
-            let listed: rpc::LogChats = call(shared, &asked)?;
+            let listed: rpc::LogChats = call(shared, is_shared(&worker), &asked)?;
             serde_json::to_value(wire::LogChats {
                 chats: chats(shared, &worker, listed.chats),
                 more: listed.more,
@@ -106,7 +108,7 @@ fn answer(shared: &Shared, connection: u64, action: &str, args: wire::LogArgs) -
                 before: args.before.map(u64::cast_signed),
                 limit: args.limit.map(|limit| limit as usize),
             };
-            let page: rpc::LogPage = call(shared, &asked)?;
+            let page: rpc::LogPage = call(shared, is_shared(&worker), &asked)?;
             if let Some(missing) = args.missing {
                 tell_missing(&asked, missing, &page);
             }
@@ -122,7 +124,7 @@ fn answer(shared: &Shared, connection: u64, action: &str, args: wire::LogArgs) -
                 after: given(args.at.context("Missing place")?),
                 open: args.open,
             };
-            let mut changes: rpc::LogChanges = call(shared, &asked)?;
+            let mut changes: rpc::LogChanges = call(shared, is_shared(&worker), &asked)?;
             if !changes.behind && !changes.anew {
                 filed(shared, connection, &asked, &mut changes.rows);
             }
@@ -139,12 +141,12 @@ fn answer(shared: &Shared, connection: u64, action: &str, args: wire::LogArgs) -
         }
         "file" => {
             let asked = rpc::ChatLogFile {
-                worker,
-                chat: None,
+                chat: args.chat.filter(|_| is_shared(&worker)),
+                worker: worker.clone(),
                 hash: args.hash.context("Missing file")?,
                 offset: args.offset.unwrap_or_default(),
             };
-            let part: rpc::LogFilePart = call(shared, &asked)?;
+            let part: rpc::LogFilePart = call(shared, is_shared(&worker), &asked)?;
             serde_json::to_value(wire::LogFilePart { data: part.data })
         }
         "delete" => return delete(shared, &worker, &chat()?),
@@ -177,6 +179,7 @@ fn lacking(page: &rpc::LogPage, before: Option<i64>) -> i64 {
 
 /// Deletes the chat everywhere, as Delete does, whether or not an agent of it is listed.
 fn delete(shared: &Shared, worker: &str, chat: &str) -> Result<Value> {
+    anyhow::ensure!(!is_shared(worker), "Only who shares it can delete it");
     let kept = kept(shared, worker, |kept| kept.id == chat)?.context("That chat is not kept")?;
     let conversation = kept.conversation.context("That chat has no conversation")?;
     let agent = match shared.coordinator {
@@ -184,8 +187,11 @@ fn delete(shared: &Shared, worker: &str, chat: &str) -> Result<Value> {
         false => conversation,
     };
     // It may take a while, and other reads go on.
-    let deleted: Value =
-        connect(shared)?.call_timeout("delete_agent", json!({"agent": agent}), run_time())?;
+    let deleted: Value = connect(shared, false)?.call_timeout(
+        "delete_agent",
+        json!({"agent": agent}),
+        run_time(),
+    )?;
     if deleted["rejected"] == true {
         let reason = deleted["reason"].as_str().unwrap_or("It was refused");
         bail!("{reason}. Nothing was deleted.");
@@ -210,7 +216,7 @@ fn kept(
             after,
             limit: None,
         };
-        let listed: rpc::LogChats = call(shared, &asked)?;
+        let listed: rpc::LogChats = call(shared, is_shared(worker), &asked)?;
         after = listed
             .chats
             .last()
@@ -224,21 +230,37 @@ fn kept(
     }
 }
 
-fn computers(shared: &Shared) -> Result<wire::LogComputers> {
-    let listed: rpc::ChatLogs = call(shared, &rpc::ChatLog::default())?;
+/// Whose logs can be read: the computers', or those of who shares with the owner.
+pub(super) fn listed(shared: &Shared, people: bool) -> Result<Vec<rpc::LogComputer>> {
+    let mut listed: rpc::ChatLogs = call(shared, people, &rpc::ChatLog { people })?;
+    (listed.computers).retain(|computer| is_shared(&computer.worker) == people);
+    Ok(listed.computers)
+}
+
+fn computers(shared: &Shared, people: bool) -> Result<wire::LogComputers> {
+    let mut all = listed(shared, false)?;
+    let mut partly = false;
+    if people {
+        match listed(shared, true) {
+            Ok(mut listed) => all.append(&mut listed),
+            // A worker that refuses has none; one that does not answer may.
+            Err(error) => partly = !error.is::<Answered>(),
+        }
+    }
     let state = shared.hub.lock();
-    let computers = listed
-        .computers
-        .into_iter()
-        .map(|computer| wire::LogComputer {
-            name: state.worker_name(&computer.worker).map(str::to_owned),
+    let computers = all.into_iter().map(|computer| {
+        let name = wire::shared_by(&computer.worker);
+        wire::LogComputer {
+            name: (name.or_else(|| state.worker_name(&computer.worker))).map(str::to_owned),
             worker: computer.worker,
             at: computer.at.map(place),
             as_of: computer.as_of_ms,
             failed: computer.failed,
             earlier: computer.earlier,
-        });
+        }
+    });
     Ok(wire::LogComputers {
+        partly,
         computers: computers.collect(),
     })
 }
@@ -250,10 +272,13 @@ fn chats(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::L
         known.insert(named, chat.conversation.clone());
     }
     drop(known);
-    let own = (!worker.is_empty()).then_some(worker);
+    let own = match is_shared(worker) {
+        true => shared.hub.lock().own_id().map(str::to_owned),
+        false => (!worker.is_empty()).then(|| worker.to_owned()),
+    };
     let chats = chats.into_iter().map(|chat| wire::LogChat {
         fleet_key: (chat.conversation.as_ref())
-            .map(|key| vendetta_protocol::reference::place_hash(key, own)),
+            .map(|key| vendetta_protocol::reference::place_hash(key, own.as_deref())),
         id: chat.id,
         harness: chat.harness,
         project: chat.project,
@@ -381,8 +406,10 @@ fn noted_row(
     said_ms: i64,
     of: &FilesOf,
 ) -> Result<Option<rpc::LogRow>> {
+    let people = is_shared(&log.worker);
     let last: rpc::OneLogRow = call(
         shared,
+        people,
         &rpc::ChatLogRow {
             worker: log.worker.clone(),
             chat: log.chat.clone(),
@@ -396,6 +423,7 @@ fn noted_row(
     // Others may have been said at the same time.
     let page: rpc::LogPage = call(
         shared,
+        people,
         &rpc::ChatLogPage {
             worker: log.worker,
             chat: log.chat,
@@ -438,22 +466,25 @@ fn given(place: wire::LogPlace) -> rpc::LogPlace {
     }
 }
 
-pub(super) fn connect(shared: &Shared) -> Result<Client> {
+/// Connects for computers' logs, or for people's.
+pub(super) fn connect(shared: &Shared, people: bool) -> Result<Client> {
+    let name = if people { PEOPLES } else { NAME };
     deadline::by(Instant::now() + CALL_TIMEOUT, || {
-        Client::connect(&shared.control, NAME)
+        Client::connect(&shared.control, name)
     })
 }
 
-/// Asks on the log's own connection, made anew once it closed.
+/// Asks on the connection for computers' logs, or that for people's, made anew once it closed.
 pub(super) fn call<R: vendetta_protocol::rpc::Request>(
     shared: &Shared,
+    people: bool,
     asked: &R,
 ) -> Result<R::Reply> {
     let client = {
-        let mut held = lock(&shared.log.client);
+        let mut held = lock(&shared.log.clients[usize::from(people)]);
         match &*held {
             Some(client) if !client.closed() && !client.behind() => client.clone(),
-            _ => held.insert(Arc::new(connect(shared)?)).clone(),
+            _ => held.insert(Arc::new(connect(shared, people)?)).clone(),
         }
     };
     client.request_timeout(asked, CALL_TIMEOUT)
@@ -469,12 +500,14 @@ fn follow(shared: &Arc<Shared>, connection: u64, action: &str, args: &wire::LogA
     }
     told.remove("");
     told.remove(args.worker.as_deref().unwrap_or_default());
-    if !followers.listening {
-        let of = shared.clone();
-        thread::Builder::new()
-            .name("app-log".into())
-            .spawn(move || listen(&of))?;
-        followers.listening = true;
+    for people in [false, true] {
+        if !followers.listening[usize::from(people)] {
+            let of = shared.clone();
+            thread::Builder::new()
+                .name("app-log".into())
+                .spawn(move || listen(&of, people))?;
+            followers.listening[usize::from(people)] = true;
+        }
     }
     Ok(())
 }
@@ -485,13 +518,14 @@ pub(super) fn forget(shared: &Shared, connection: u64) {
     followers.filed.remove(&connection);
 }
 
-/// Passes on which computers have something new, while a connection asks for it.
-fn listen(shared: &Shared) {
+/// Passes on which computers have something new, or which people, while a connection asks for it.
+fn listen(shared: &Shared, people: bool) {
     let mut events = None;
     let mut noted = u64::MAX;
     loop {
         let files = shared.hub.media().noted();
-        for (_, files) in files.iter().filter(|(count, _)| *count > noted) {
+        let new = |(count, _): &&(u64, _)| *count > noted && !people;
+        for (_, files) in files.iter().filter(new) {
             let row = shared.hub.lock().row_of_noted(files);
             if let Some((log, _)) = row {
                 tell(shared, &log.worker);
@@ -501,14 +535,14 @@ fn listen(shared: &Shared) {
         {
             let mut followers = lock(&shared.log.followers);
             if followers.told.is_empty() || shared.stop.load(Ordering::Acquire) {
-                followers.listening = false;
+                followers.listening[usize::from(people)] = false;
                 return;
             }
         }
         let client = match &events {
             Some(client) => client,
             None => {
-                let subscribed = connect(shared).and_then(|client| {
+                let subscribed = connect(shared, people).and_then(|client| {
                     client.subscribe(&[Topic::ChatLog])?;
                     Ok(client)
                 });
@@ -522,8 +556,8 @@ fn listen(shared: &Shared) {
             }
         };
         match client.next_event(Duration::from_secs(1)) {
-            // The apps list no person's log yet.
-            Ok(Some(Event::ChatLog { worker })) if rpc::log_person(&worker).is_some() => {}
+            // The other thread tells of those.
+            Ok(Some(Event::ChatLog { worker })) if is_shared(&worker) != people => {}
             Ok(Some(Event::ChatLog { worker })) => {
                 rows_named(shared, &worker);
                 tell(shared, &worker);
@@ -613,6 +647,7 @@ fn parted(shared: &Shared, topic: &str) -> Result<Option<Parted>> {
     };
     let page: rpc::LogPage = call(
         shared,
+        is_shared(&worker),
         &rpc::ChatLogPage {
             worker,
             chat: chat.id,

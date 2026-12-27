@@ -10,6 +10,7 @@ use super::{
 use crate::people::sandboxes::chats;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{cell::OnceCell, sync::Arc, time::Duration};
 use vendetta_agents::agents::message_log::{
     reading::{self, Position},
@@ -57,7 +58,28 @@ pub(super) fn serve(person: &str, method: &str, mut params: Value) -> Result<Val
     if method == "chat_log" && !has_shares(person) {
         return Ok(serde_json::to_value(ChatLogs::default())?);
     }
-    reading::shared(method, params, &may(person))
+    // Taken first: with a share that ends meanwhile, the next answer has another.
+    let given = given(person);
+    let mut answer = reading::shared(method, params, &may(person))?;
+    match method {
+        "chat_log" => answer["computers"][0]["earlier"] = given.into(),
+        "chat_log_changes" if answer["earlier"].is_number() => answer["earlier"] = given.into(),
+        _ => {}
+    }
+    Ok(answer)
+}
+
+/// A number for what is shared with `person`, another once that is: who reads this log lists its
+/// chats again, as after one that was lost.
+fn given(person: &str) -> u32 {
+    let shares = shares::current();
+    let projects = shares.shares.iter().filter(|share| share.person == person);
+    let mut projects: Vec<_> = projects
+        .map(|share| (&share.project, chats::todays(&share.project)))
+        .collect();
+    projects.sort_unstable();
+    let hash = Sha256::digest(format!("{projects:?}"));
+    u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]])
 }
 
 /// Whether `person` is to hear that this worker's log has something new: a chat shared with them
@@ -144,11 +166,15 @@ fn listed() -> ChatLogs {
         let answer = link.call(&peers, "chat_log", json!({}), CALL);
         let answer = answer.and_then(|answer| Ok(serde_json::from_value::<ChatLogs>(answer)?));
         match answer {
-            Ok(answer) => Some(LogComputer {
-                at: answer.computers.into_iter().next()?.at,
-                worker: away.worker,
-                ..LogComputer::default()
-            }),
+            Ok(answer) => {
+                let log = answer.computers.into_iter().next()?;
+                Some(LogComputer {
+                    at: log.at,
+                    earlier: log.earlier,
+                    worker: away.worker,
+                    ..LogComputer::default()
+                })
+            }
             Err(_) => Some(away),
         }
     };

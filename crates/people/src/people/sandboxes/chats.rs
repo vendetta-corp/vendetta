@@ -319,12 +319,18 @@ fn chats(link: &Link, made: &str) -> Vec<(Found, String)> {
     link.with_history(|entries| entries.iter().filter_map(found).collect())
 }
 
+/// Tells the sandbox named `name` now from the earlier ones of its name; none for one there is not,
+/// or that is attached.
+pub(crate) fn todays(name: &str) -> Option<String> {
+    let link = super::link::links()?.get(name)?;
+    let made = || projects::made(&link.sandbox.directory).ok();
+    (!link.sandbox.attached).then(made)?
+}
+
 /// Whether what the message log has of the conversation `key` is of the sandbox that has its name
 /// now: not of an earlier one, nor of one attached, whose own host has it.
 pub(crate) fn is_of_todays(key: &str) -> bool {
-    let link = sandbox_identity(key).and_then(|(name, _)| super::link::links()?.get(name));
-    let link = link.filter(|link| !link.sandbox.attached);
-    let now = link.and_then(|link| projects::made(&link.sandbox.directory).ok());
+    let now = sandbox_identity(key).and_then(|(name, _)| todays(name));
     now.is_some_and(|now| copies::made(key).is_ok_and(|made| made == Some(now)))
 }
 
