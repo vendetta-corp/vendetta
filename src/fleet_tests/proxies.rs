@@ -559,3 +559,110 @@ fn sharing_that_cannot_be_read_serves_no_login_it_may_have_taken_away() {
     share(&worker.state(), ANAS);
     serving(&worker, &sockets, [true; 4]);
 }
+
+const ROUTED: &str = "[harnesses.routed]\ncommand = [\"/usr/bin/true\"]\n";
+
+/// Worker `w` with `config`, joined to a coordinator whose proxy serves its logins.
+fn routing(config: &str) -> (Coordinator, Worker) {
+    timers(&[("COORDINATOR_POLL", "50"), ("CLAUDE_SOURCES", "50")]);
+    let coordinator = Coordinator::start(SILENT);
+    let worker = Worker::start("w", config);
+    worker.join(&coordinator, "w");
+    wait(
+        || format!("its logins are not served: {}", worker.status()),
+        || (worker.status()["proxies"]["claude"] == true).then_some(()),
+    );
+    (coordinator, worker)
+}
+
+/// The coordinator's Claude proxy says which logins it has.
+fn says(worker: &Worker, source: Value) {
+    let report = serde_json::from_value(json!({"source": source, "targets": []})).unwrap();
+    worker
+        .0
+        .run(|| vendetta_people::claude_proxy::report(&report, None))
+        .unwrap();
+}
+
+/// The login the menu starts [`ROUTED`]'s agents on, and those it offers.
+fn menu(worker: &Worker) -> (String, Vec<String>) {
+    let options = worker.call("launch_options", json!({}));
+    let providers = options["providers"].as_array().unwrap();
+    let entry = providers
+        .iter()
+        .find(|entry| entry["provider"] == vendetta_layers_testing::ROUTED)
+        .unwrap_or_else(|| panic!("not launchable: {options}"));
+    let name = |login: &Value| {
+        let part = |key: &str| login[key].as_str().unwrap().to_owned();
+        format!("{}/{}", part("provider"), part("source"))
+    };
+    let logins = entry["logins"].as_array().unwrap();
+    (
+        name(&entry["default_login"]),
+        logins.iter().map(name).collect(),
+    )
+}
+
+/// #736: `auto` takes from the coordinator only a login it has, or may have.
+#[test]
+fn a_login_the_coordinator_says_it_lacks_is_this_workers_own() {
+    let (_coordinator, worker) = routing(ROUTED);
+    let all = [
+        "codex/own",
+        "codex/coordinator",
+        "google/own",
+        "google/coordinator",
+    ];
+    let whole = |default: &str| (default.to_owned(), all.map(str::to_owned).to_vec());
+    // Not looked for yet, it may have them.
+    says(
+        &worker,
+        json!({"present": true, "codex": null, "agy": null}),
+    );
+    assert_eq!(menu(&worker), whole("codex/coordinator"));
+
+    let has = |codex: bool| json!({"present": true, "codex": {"present": codex}, "agy": {"present": true}});
+    says(&worker, has(false));
+    let (default, offered) = menu(&worker);
+    assert_eq!(default, "codex/own");
+    assert_eq!(offered, ["codex/own", "google/own", "google/coordinator"]);
+    let refused = worker
+        .try_call(
+            "create_agent",
+            json!({"cwd": worker.state(), "provider": "routed",
+                "login": {"provider": "codex", "source": "coordinator"}}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("login_unavailable: the coordinator has no Codex login"),
+        "{refused}"
+    );
+
+    // Signed in there since.
+    says(&worker, has(true));
+    assert_eq!(menu(&worker), whole("codex/coordinator"));
+
+    // Sharing says where this worker's own agents take Claude's.
+    let claude = || {
+        let overview = worker.owner("people_overview", json!({}));
+        overview["host"]["sharing"][0]["login"]["uses"].clone()
+    };
+    assert_eq!(claude(), "coordinator");
+    says(&worker, json!({"present": false}));
+    assert_eq!(claude(), "own");
+}
+
+/// A source the config names is never swapped.
+#[test]
+fn a_named_coordinators_login_stays_where_the_coordinator_lacks_it() {
+    let (_coordinator, worker) =
+        routing(&format!("{ROUTED}logins = {{ codex = \"coordinator\" }}\n"));
+    says(
+        &worker,
+        json!({"present": true, "codex": {"present": false}, "agy": null}),
+    );
+    let (default, offered) = menu(&worker);
+    assert_eq!(default, "codex/coordinator");
+    assert!(offered.contains(&default), "{offered:?}");
+}

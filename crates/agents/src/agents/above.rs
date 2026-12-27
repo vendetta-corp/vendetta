@@ -32,8 +32,10 @@ pub trait Above: Send + Sync {
         provider: &str,
         logins: &vendetta_base::logins::Logins,
     ) -> Vec<String>;
-    /// Where the agents this worker starts on its host take their Claude login.
-    fn host_login(&self) -> vendetta_base::logins::Login;
+    /// Where the agents this worker starts on its host take `login`.
+    fn host_login(&self, login: vendetta_protocol::LoginProvider) -> vendetta_base::logins::Login;
+    /// Whether the coordinator said it has no `login`.
+    fn coordinator_lacks(&self, login: vendetta_protocol::LoginProvider) -> bool;
     /// Whether the coordinator's proxy serves its logins now.
     fn coordinator_login(&self) -> bool;
     /// What an agent `provider` starts here with takes of `launch_environment`
@@ -114,8 +116,11 @@ pub fn stand_in() {
         fn models_environment(&self, _: &str, _: &vendetta_base::logins::Logins) -> Vec<String> {
             Vec::new()
         }
-        fn host_login(&self) -> vendetta_base::logins::Login {
+        fn host_login(&self, _: vendetta_protocol::LoginProvider) -> vendetta_base::logins::Login {
             vendetta_base::logins::Login::Own
+        }
+        fn coordinator_lacks(&self, _: vendetta_protocol::LoginProvider) -> bool {
+            false
         }
         fn coordinator_login(&self) -> bool {
             false

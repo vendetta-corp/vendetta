@@ -1,7 +1,7 @@
 //! Where an agent takes each provider's login it runs on (#370): its
 //! harness's own, or the coordinator's through its proxy. A harness declares
 //! the providers it uses; `[harnesses.ID] logins` sets its agents' default,
-//! one left out following the host's Claude login; a create may name
+//! one left out following the host's source; a create may name
 //! another, kept with its launch so a resume takes the same. A sandbox's
 //! agents take what its Sharing grants.
 use anyhow::{Result, ensure};
@@ -42,15 +42,15 @@ fn in_sandbox(provider: LoginProvider) -> Login {
 pub fn defaults(provider: &str) -> Logins {
     let inside = vendetta_base::settings::sandboxes::inside();
     let configured = crate::agents::harnesses::configured_logins(provider);
-    let host = (!inside).then(|| crate::agents::above::above().host_login());
     uses(provider)
         .into_iter()
         .map(|login| {
-            let source = match host {
+            let source = match configured.get(&login) {
                 // The harness's own login is never routed.
                 _ if login == LoginProvider::Native => Login::Own,
-                None => in_sandbox(login),
-                Some(host) => configured.get(&login).copied().unwrap_or(host),
+                _ if inside => in_sandbox(login),
+                Some(source) => *source,
+                None => crate::agents::above::above().host_login(login),
             };
             (login, source)
         })
@@ -103,7 +103,7 @@ pub fn default_taken(provider: &str) -> Taken {
 
 /// The sources a start of `provider` may take for `login` here: native's
 /// and a sandbox's only their default; else its own, and the
-/// coordinator's while it serves them.
+/// coordinator's while it serves one, or where the config names it.
 pub fn sources(provider: &str, login: LoginProvider) -> Vec<Login> {
     let default = defaults(provider)
         .get(&login)
@@ -113,7 +113,8 @@ pub fn sources(provider: &str, login: LoginProvider) -> Vec<Login> {
         return vec![default];
     }
     let mut sources = vec![Login::Own];
-    if choosable() {
+    let lacks = crate::agents::above::above().coordinator_lacks(login);
+    if choosable() && (!lacks || default == Login::Coordinator) {
         sources.push(Login::Coordinator);
     }
     sources
@@ -191,6 +192,12 @@ pub fn resolve(
         "{}: the coordinator does not serve its {} login now",
         vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
         asked.provider.name()
+    );
+    ensure!(
+        source == Login::Own || !crate::agents::above::above().coordinator_lacks(asked.provider),
+        "{}: the coordinator has no {} login",
+        vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
+        asked.provider.label()
     );
     taken.logins.insert(asked.provider, source);
     Ok(taken)

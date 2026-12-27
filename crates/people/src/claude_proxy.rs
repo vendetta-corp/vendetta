@@ -120,6 +120,15 @@ pub(crate) fn default_login() -> Login {
     }
 }
 
+/// [`default_login`] for `login` of the agents this worker starts on its host:
+/// `auto` takes none the coordinator said it lacks.
+pub(crate) fn host_default(login: vendetta_protocol::LoginProvider) -> Login {
+    match default_setting() {
+        Default::Auto if coordinator_lacks(login) => Login::Own,
+        _ => default_login(),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Target {
     pub id: String,
@@ -510,6 +519,23 @@ pub fn report(report: &ProxyReport, from: Option<u64>) -> Result<bool> {
     let mut reporter = REPORTER.lock().unwrap();
     *reporter = Some(from);
     Ok(REPORT.keep(report))
+}
+
+/// Whether the coordinator's proxy last said that it has no `login`; not
+/// before it said, nor of one it has not looked for.
+pub fn coordinator_lacks(login: vendetta_protocol::LoginProvider) -> bool {
+    use vendetta_protocol::LoginProvider::{Claude, Codex, Google, Native};
+    let Some(report) = COORDINATOR.get() else {
+        return false;
+    };
+    let source = &report["source"];
+    let said = match login {
+        Claude => source,
+        Codex => &source["codex"],
+        Google => &source["agy"],
+        Native => return false,
+    };
+    said["present"] == false
 }
 
 /// A kept report, as it was given.
