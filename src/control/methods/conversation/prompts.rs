@@ -18,16 +18,29 @@ use vendetta_protocol::rpc::conversation::{
 /// and to an agent stopped with Escape there, it is entered at its prompt,
 /// which only the owner's input goes on from.
 pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    // However often it is given here, or tried again under its sender's id, it is one message.
+    let request = arguments["request"].as_str().map(str::to_owned);
+    ensure!(
+        request.as_deref().is_none_or(SendMessage::is_request),
+        "request is 1 to 64 letters, digits, - or _"
+    );
+    let mut message = Sending::of(request);
+    let sent = send_or_enter(control, name, arguments, &mut message)?;
+    let reason = serde_json::from_value::<Option<InputBlockReason>>(sent["reason"].clone());
+    if sent["rejected"] == true && matches!(reason, Ok(Some(reason)) if reason.may_pass()) {
+        message.waits();
+    }
+    Ok(sent)
+}
+
+fn send_or_enter(
+    control: &mut Control,
+    name: &str,
+    arguments: Value,
+    message: &mut Sending,
+) -> Result<Value> {
     let mut typing_lock = None;
-    // However often it is given here, it is one message.
-    let mut message = Sending::default();
-    let mut sent = send_once(
-        control,
-        name,
-        arguments.clone(),
-        &mut typing_lock,
-        &mut message,
-    )?;
+    let mut sent = send_once(control, name, arguments.clone(), &mut typing_lock, message)?;
     let refused =
         |sent: &Value, reason: InputBlockReason| sent["reason"] == serde_json::json!(reason);
     if refused(&sent, InputBlockReason::TerminalPrompt)
@@ -42,18 +55,12 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
             Some(&mut typing_lock),
         )?
     {
-        sent = send_once(
-            control,
-            name,
-            arguments.clone(),
-            &mut typing_lock,
-            &mut message,
-        )?;
+        sent = send_once(control, name, arguments.clone(), &mut typing_lock, message)?;
         sent["closed_panel"] = serde_json::json!(panel);
     }
     if refused(&sent, InputBlockReason::Stopped) {
         let args = serde_json::from_value(arguments)?;
-        if let Some(entered) = enter_stopped(control, name, args, &mut typing_lock, &mut message)? {
+        if let Some(entered) = enter_stopped(control, name, args, &mut typing_lock, message)? {
             return Ok(entered);
         }
     }

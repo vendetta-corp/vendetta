@@ -189,7 +189,20 @@ impl Router {
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
         if !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
-            let receipt = self.call("send_message", json!({"id": current.id, "text": prompt}));
+            // Kept with it if it has to wait, so the worker's log has it once
+            // however often it is tried.
+            let request = match &update.request {
+                Some(request) => request.clone(),
+                None => vendetta_protocol_rt::process::uuid()?,
+            };
+            let receipt = self.call(
+                "send_message",
+                json!({"id": current.id, "text": prompt, "request": request}),
+            );
+            let update = &Incoming {
+                request: Some(request),
+                ..update.clone()
+            };
             return self.finish_send_message(
                 SendTarget {
                     update,
