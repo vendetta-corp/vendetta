@@ -8,6 +8,7 @@ use super::app_delete::{
 };
 use super::*;
 use crate::world::Agent;
+use vendetta_agents::agents::deletion::Deleting;
 use vendetta_protocol_rt::Client;
 
 /// A deletion the owner confirmed, as it is sent.
@@ -210,20 +211,20 @@ fn two_selections_that_share_a_conversation_each_delete_the_rest() {
     }
 }
 
-/// Auto-delete leaves one that another Delete takes at that time, and takes the
-/// others that are due.
+/// Auto-delete leaves one whose turn another Delete has, and takes it at a later
+/// pass; the others that are due go meanwhile.
 #[test]
 fn auto_delete_leaves_what_is_being_deleted() {
     // The worker's own passes never come: the test runs them.
     let never = "3600000";
     timers(&[("AUTO_DELETE_FIRST", never), ("AUTO_DELETE_CHECK", never)]);
     let all = Chatty::start();
-    let [alone, held, other] = ["alone", "held", "other"].map(|name| all.exited(name));
-    let (_, questions) = all.answering(|| all.sent(0, &("delete_agent", json!({"agent": alone}))));
+    let [held, other] = ["held", "other"].map(|name| all.exited(name));
     let due = json!({"agents": [held, other], "ephemeral": true});
     all.sent(0, &("ephemeral_agents", due)).unwrap();
     // Some hours ago, as the history has it.
-    for file in std::fs::read_dir(all.worker.state().join("history")).unwrap() {
+    let journals = all.worker.state().join("history");
+    for file in std::fs::read_dir(&journals).unwrap() {
         let path = file.unwrap().path();
         if path.extension().is_none_or(|end| end != "json") || path.ends_with("deleted.json") {
             continue;
@@ -234,6 +235,10 @@ fn auto_delete_leaves_what_is_being_deleted() {
         }
         std::fs::write(&path, entries.to_string()).unwrap();
     }
+    // The folder changed, so no listing of it before is reused.
+    let touched = journals.join("touched");
+    std::fs::write(&touched, "").unwrap();
+    std::fs::remove_file(&touched).unwrap();
     let pass = || {
         all.worker.0.run(|| {
             use vendetta_agents::{agents, terminals::terminal};
@@ -247,11 +252,11 @@ fn auto_delete_leaves_what_is_being_deleted() {
             agents::auto_delete::tick(&mut *control, &beat, false).unwrap()
         })
     };
-    let first = ("delete_agent", json!({"agent": held}));
-    all.held(&first, questions, |_| {
-        assert_eq!(all.answering(pass).0, [other.clone()]);
-    });
-    assert!(all.answering(pass).0.is_empty());
+    let turn = all.worker.0.run(|| Deleting::now(&held)).unwrap();
+    assert_eq!(all.answering(pass).0, [other.clone()]);
+    assert!(deletions_of(&all.service, &held).is_empty());
+    all.worker.0.run(|| drop(turn));
+    assert_eq!(all.answering(pass).0, [held.clone()]);
     all.one_ready(&held);
     all.one_ready(&other);
 }
