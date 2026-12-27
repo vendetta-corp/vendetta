@@ -3733,6 +3733,14 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "web": {
+              "default": null,
+              "description": "The Service name of this host's `vendetta-web`, the web app at an address of its\nown (port 8742), served only while this is set; empty serves it by port only.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "type": "object",

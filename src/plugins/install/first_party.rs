@@ -417,12 +417,18 @@ pub fn install(groups: &[Group], source: &Path, quiet: bool) -> Result<Vec<Strin
         None => None,
     };
     if downloaded.is_none() && !packages.is_empty() {
-        let mut argv = vec![
+        let mut argv = Vec::new();
+        if packages.iter().any(|package| package == "vendetta-web") {
+            // It holds the web client, built first.
+            let script = "source ./install.sh; web_to_pack vendetta-web && \"$@\"";
+            argv.extend(["bash".to_owned(), "-c".into(), script.into(), "bash".into()]);
+        }
+        argv.extend([
             "cargo".to_owned(),
             "build".into(),
             "--release".into(),
             "--locked".into(),
-        ];
+        ]);
         for package in &packages {
             argv.extend(["-p".to_owned(), package.clone()]);
         }

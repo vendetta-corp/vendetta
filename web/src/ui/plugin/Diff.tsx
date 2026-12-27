@@ -34,7 +34,7 @@ import {
   treeEntries,
   treeFiles,
 } from "../../kit/ui";
-import { readLocal, writeLocal } from "../../model/storage";
+import { readHere, writeHere } from "../../model/storage";
 import { store } from "../../model/store";
 import { Button, CodeLine, FilePath, cx } from "../common";
 import { Age } from "./motion";
@@ -136,7 +136,7 @@ interface Kept {
 }
 
 const readKept = (key: string): Kept => {
-  const raw = readLocal<{ marks?: unknown; text?: unknown } | null>(key, null);
+  const raw = readHere<{ marks?: unknown; text?: unknown } | null>(key, null);
   return { marks: keptPageMarks(raw?.marks), text: typeof raw?.text === "string" ? raw.text : "" };
 };
 
@@ -159,7 +159,7 @@ export function PageMarks({ plugin, pageId, page, children }: { plugin: string; 
   const drag = useRef<{ node: string; from: number } | undefined>(undefined);
   const mounted = useRef(true);
   useEffect(() => () => void (mounted.current = false), []);
-  useEffect(() => writeLocal(key, kept.marks.length || kept.text.trim() ? kept : null), [key, kept]);
+  useEffect(() => writeHere(key, kept.marks.length || kept.text.trim() ? kept : null), [key, kept]);
   useEffect(() => {
     const up = () => (drag.current = undefined);
     window.addEventListener("pointerup", up);
@@ -249,7 +249,7 @@ export function PageMarks({ plugin, pageId, page, children }: { plugin: string; 
     void store.sendPageMarks(topic, kept.text, wire, shown).then((outcome) => {
       // Sent: the drafts go. Refused or failed: they stay here to send again.
       if (outcome.kind !== "done") return;
-      writeLocal(key, null);
+      writeHere(key, null);
       if (mounted.current) setKept({ marks: [], text: "" });
     });
     store.show({ kind: "topic", topic });

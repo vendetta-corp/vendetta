@@ -45,6 +45,9 @@ bin vendetta-pictures
 data web
 runs ffmpeg dnf=ffmpeg-free
 
+group web off The web app at an address of its own, for one host (vendetta web setup)
+bin vendetta-web
+
 group telegram on Telegram: a topic for each conversation
 bin vendetta-telegram
 runs ffmpeg dnf=ffmpeg-free
