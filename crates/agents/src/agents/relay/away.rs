@@ -106,6 +106,9 @@ pub(super) struct Updates {
     /// The questions and errors, by process and time, that kept their member
     /// for [`STANDS`] no longer: it was answered, and went on.
     went_on: HashSet<(String, i64)>,
+    /// Events for the owner that a restart left without their alert, and when
+    /// each came to be: kept until the owner's alerts go out, for [`KEEP`].
+    owner: Vec<(Event<()>, i64)>,
     /// What the last worker kept could not be read.
     pub(super) unread: bool,
 }
@@ -122,6 +125,14 @@ impl Updates {
                 Vec::new()
             });
         for lines in kept {
+            if lines.manager.is_empty() {
+                let events = lines.events.into_iter();
+                updates.owner.extend(events.map(|line| {
+                    let at_ms = line.kept_ms;
+                    (line.event(), at_ms)
+                }));
+                continue;
+            }
             let kept_ms = lines.events.iter().map(|line| line.kept_ms).min();
             let events: Vec<Share> = lines
                 .events
@@ -149,6 +160,24 @@ impl Updates {
             });
         }
         updates
+    }
+
+    /// Keeps `event` for the owner until [`Self::for_owner`].
+    pub(super) fn owe(&mut self, event: Event<()>, now_ms: i64) {
+        self.owner.push((event, now_ms));
+    }
+
+    pub(super) fn owes(&self) -> bool {
+        !self.owner.is_empty()
+    }
+
+    /// The events kept for the owner, taken; one kept too long says nothing any more.
+    pub(super) fn for_owner(&mut self, now_ms: i64) -> impl Iterator<Item = Event<()>> + use<> {
+        let keep = i64::try_from(KEEP.as_millis()).unwrap_or(i64::MAX);
+        let events = std::mem::take(&mut self.owner).into_iter();
+        events
+            .filter(move |(_, at_ms)| now_ms.saturating_sub(*at_ms) < keep)
+            .map(|(event, _)| event)
     }
 
     /// Whether the last worker kept `event` for `manager`. Two turns may end
@@ -294,6 +323,14 @@ impl Updates {
 
     /// Writes what is kept, and of which events another manager took each.
     pub(super) fn save(&self, dir: &Path, taken: impl Fn(u64) -> bool) {
+        // The owner's name no manager.
+        let owed = (!self.owner.is_empty()).then(|| Lines {
+            manager: String::new(),
+            id: String::new(),
+            events: (self.owner.iter())
+                .map(|(event, at_ms)| Line::of(event, *at_ms, false))
+                .collect(),
+        });
         let lines: Vec<Lines> = self
             .list
             .iter()
@@ -306,6 +343,7 @@ impl Updates {
                     .map(|told| Line::of(&told.event, update.kept_ms, taken(told.id)))
                     .collect(),
             })
+            .chain(owed)
             .collect();
         let written = serde_json::to_vec(&lines)
             .map_err(anyhow::Error::from)
@@ -357,6 +395,11 @@ impl Line {
     }
 }
 
+/// Whether `event`'s reply, left out by a restart, is still to be read again.
+pub(super) fn unread_reply(event: &Event<()>) -> bool {
+    event.kind == Kind::Finished && event.text.is_empty() && !event.anchor.is_empty()
+}
+
 /// Reads again what a restart left out of `events`: their members' titles, as
 /// `titles` lists them, and finished turns' replies, for at most [`READ`].
 pub(super) fn reread(events: &mut [Share], titles: &HashMap<String, String>) {
@@ -368,7 +411,7 @@ pub(super) fn reread(events: &mut [Share], titles: &HashMap<String, String>) {
         {
             event.title.clone_from(title);
         }
-        if event.kind != Kind::Finished || !event.text.is_empty() || event.anchor.is_empty() {
+        if !unread_reply(event) {
             continue;
         }
         let Some((provider, session)) = vendetta_protocol::conversation_identity(&event.member)
@@ -534,6 +577,32 @@ mod tests {
         assert_eq!(looked, 1, "asked once, at the hour");
         let keep = i64::try_from(KEEP.as_millis()).unwrap();
         assert_eq!(updates.expired(keep, |_| true).len(), 1);
+    }
+
+    /// No plugin takes the owner's alerts yet, and the worker may restart again.
+    #[test]
+    fn what_the_owner_is_owed_is_kept_across_a_restart_until_it_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut updates = Updates::default();
+        updates.keep("m".into(), vec![share(1, "a", 10)], 5);
+        updates.owe(share(2, "b", 20).event, 7);
+        updates.save(dir.path(), |_| false);
+        let raw = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(!raw.to_lowercase().contains("private"), "{raw}");
+        let mut managers = 0;
+        let mut left = Updates::load(dir.path(), |_, _| {
+            managers += 1;
+            1
+        });
+        assert_eq!((managers, left.list.len()), (1, 1), "no manager's");
+        assert!(left.owes());
+        let owed: Vec<_> = left.for_owner(8).collect();
+        assert_eq!(owed.len(), 1);
+        assert_eq!((&*owed[0].member, owed[0].at_ms), ("b", 20));
+        assert!(!left.owes(), "told once");
+        left.owe(event("b", 20), 7);
+        let keep = i64::try_from(KEEP.as_millis()).unwrap();
+        assert_eq!(left.for_owner(7 + keep).count(), 0, "nobody listened");
     }
 
     #[test]

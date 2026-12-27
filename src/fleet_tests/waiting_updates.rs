@@ -83,6 +83,7 @@ fn pair() -> Pair {
         ("AGENT_SCAN", "100"),
         ("RELAY_WINDOW", "200"),
         ("RELAY_AGAIN", "200"),
+        ("ALERTS_GO_OUT", "100"),
         ("ALERT_REPEAT", "100"),
         ("ALERT_HOLD", "100"),
     ]);
@@ -171,6 +172,36 @@ fn a_manager_the_member_left_meanwhile_is_told_nothing() {
     drop(b);
     let heard = lead.received().join("\n");
     assert!(!heard.contains("REPLY_"), "{heard}");
+}
+
+/// It ran out while its own worker was off. The plugin that pushes alerts
+/// listens only a while after the start, and the worker may stop before that.
+#[test]
+fn what_ran_out_while_its_worker_was_off_is_alerted_once_somebody_listens() {
+    let pair = pair();
+    pair.b.0.stop_now().unwrap();
+    turn(&pair.a, &pair.member, "REPLY_RAN_OUT");
+    keeps(&pair.a, 1);
+    pair.a.0.seen_told(&pair.member);
+    let mut a = pair.a;
+    a.0.stop_now().unwrap();
+    a.0.instance.set_var("VENDETTA_TEST_RELAY_KEEP_MS", "0");
+    let owed = |worker: &Worker| kept(worker).contains("\"manager\":\"\"");
+    for _ in 0..2 {
+        a = a.restart();
+        wait(
+            || format!("it is kept for the owner: {}", kept(&a)),
+            || owed(&a).then_some(()),
+        );
+        a.0.linked_to(&pair.coordinator.world, "a");
+        assert!(owed(&a) && events(&kept(&a)) == 1, "{}", kept(&a));
+    }
+    let _listener = a.0.subscribed(&[Topic::Notifications]);
+    wait(
+        || format!("the owner hears: {}", kept(&a)),
+        || (alerts(&a) == 1).then_some(()),
+    );
+    keeps(&a, 0);
 }
 
 #[test]

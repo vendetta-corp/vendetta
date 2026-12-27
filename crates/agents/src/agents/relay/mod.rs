@@ -26,7 +26,7 @@ pub use quiet::{
 };
 pub use reminders::{acted, configure, hold_ms, names};
 
-use away::{Update, Updates, reread};
+use away::{Update, Updates, reread, unread_reply};
 use notice::{notice as build_notice, reach, reminder};
 use reminders::{arm, take_due, waiting};
 use std::{
@@ -34,6 +34,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
     },
     time::{Duration, Instant},
@@ -108,6 +109,8 @@ pub struct Relay<T> {
     events: SyncSender<Event<T>>,
     returned: Receiver<Returned<T>>,
     open: Arc<Mutex<Open>>,
+    /// Whether an alert of the owner's goes anywhere now.
+    owner_hears: Arc<AtomicBool>,
 }
 
 /// The processes whose event no manager was told of yet, which a restart
@@ -171,13 +174,16 @@ impl<T: Send + 'static> Relay<T> {
         let (giveback, returned) = mpsc::channel();
         let open = Arc::<Mutex<Open>>::default();
         let kept = open.clone();
+        let owner_hears = Arc::<AtomicBool>::default();
+        let hears = owner_hears.clone();
         vendetta_instance::Builder::new()
             .name("manager-relay".into())
-            .spawn(move || run(&tmux_socket, &incoming, &giveback, &kept))?;
+            .spawn(move || run(&tmux_socket, &incoming, &giveback, &kept, &hears))?;
         Ok(Self {
             events,
             returned,
             open,
+            owner_hears,
         })
     }
 
@@ -231,6 +237,12 @@ impl<T: Send + 'static> Relay<T> {
             .is_some_and(|owed| owed.approval_ms.abs_diff(at_ms) < SAME_EVENT_MS)
     }
 
+    /// Says whether an alert of the owner's goes anywhere now. What a restart
+    /// left without its alert is kept until then.
+    pub fn owner_hears(&self, hears: bool) {
+        self.owner_hears.store(hears, Ordering::Relaxed);
+    }
+
     /// The owner's alerts for events no manager took, since the last call.
     pub fn returned(&self) -> impl Iterator<Item = Returned<T>> + '_ {
         self.returned.try_iter()
@@ -263,6 +275,7 @@ fn run<T>(
     incoming: &Receiver<Event<T>>,
     giveback: &mpsc::Sender<Returned<T>>,
     open: &Mutex<Open>,
+    owner_hears: &AtomicBool,
 ) {
     let heartbeat = vendetta_protocol_rt::Heartbeat::new("Manager relay", Duration::from_secs(120));
     let mut control: Option<Box<dyn crate::agents::handle::Handle>> = None;
@@ -288,9 +301,6 @@ fn run<T>(
         id
     });
     drop(placed);
-    if away.unread {
-        let _ = giveback.send(Returned::Unread);
-    }
     // Events taken since `open` was last told of them.
     let mut received = 0;
     let window = vendetta_protocol::timer("RELAY_WINDOW", WINDOW);
@@ -315,8 +325,19 @@ fn run<T>(
         }
         // One at a time: the heartbeat and the other notices go between.
         for (events, taken) in tell_away(tmux_socket, &mut control, &mut away) {
-            settle(&mut pending, giveback, &events, &taken);
+            settle(&mut pending, giveback, &mut away, &events, &taken);
             save(&away, &state, &pending);
+        }
+        if owner_hears.load(Ordering::Relaxed) {
+            if std::mem::take(&mut away.unread) {
+                let _ = giveback.send(Returned::Unread);
+            }
+            if away.owes() {
+                for event in away.for_owner(chrono::Utc::now().timestamp_millis()) {
+                    let _ = giveback.send(Returned::Kept(Box::new(event)));
+                }
+                save(&away, &state, &pending);
+            }
         }
         let now = Instant::now();
         let wait = batches
@@ -443,14 +464,14 @@ fn run<T>(
             if vendetta_protocol::worker_identity(&batch.manager).is_some() {
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 for over in away.keep(batch.manager, batch.events, now_ms) {
-                    settle(&mut pending, giveback, &ids(&over.events), &[]);
+                    settle(&mut pending, giveback, &mut away, &ids(&over.events), &[]);
                 }
                 save(&away, &state, &pending);
                 continue;
             }
             let ids = ids(&batch.events);
             let taken = deliver(tmux_socket, &mut control, batch);
-            settle(&mut pending, giveback, &ids, &taken);
+            settle(&mut pending, giveback, &mut away, &ids, &taken);
         }
     }
 }
@@ -466,10 +487,12 @@ fn save<T>(away: &Updates, state: &std::path::Path, pending: &HashMap<u64, Pendi
 }
 
 /// One manager's notice of the events `ids` is done with, of which it took
-/// `taken`: the owner hears of each that was the last of and none took.
+/// `taken`: the owner hears of each that was the last of and none took, of one
+/// kept before a restart once their alerts go out.
 fn settle<T>(
     pending: &mut HashMap<u64, Pending<T>>,
     giveback: &mpsc::Sender<Returned<T>>,
+    away: &mut Updates,
     ids: &[u64],
     taken: &[u64],
 ) {
@@ -481,10 +504,14 @@ fn settle<T>(
         entry.waiting = entry.waiting.saturating_sub(1);
         if entry.waiting == 0 {
             let entry = pending.remove(id).expect("listed");
-            if !entry.taken
-                && let Some(fallback) = entry.fallback
-            {
-                let _ = giveback.send(fallback);
+            match entry.fallback.filter(|_| !entry.taken) {
+                Some(Returned::Kept(event)) => {
+                    away.owe(*event, chrono::Utc::now().timestamp_millis());
+                }
+                Some(fallback) => {
+                    let _ = giveback.send(fallback);
+                }
+                None => {}
             }
         }
     }
@@ -583,6 +610,14 @@ fn tell_away(
     let Some(mut update) = away.due(Instant::now()) else {
         return done;
     };
+    // As an earlier link left them, they may name a manager it has no more.
+    if !crate::agents::shared::is_current(crate::agents::shared::TEAMS) {
+        let events = update.events.len();
+        if away.back(update) {
+            eprintln!("Manager relay: {events} events wait for the coordinator's teams");
+        }
+        return done;
+    }
     // Each time, as its manager may have changed while it waited. One that may
     // have been told keeps its request ID: only that worker knows.
     let all = ids(&update.events);
@@ -599,7 +634,7 @@ fn tell_away(
     if update
         .events
         .iter()
-        .any(|share| share.event.title.is_empty())
+        .any(|share| share.event.title.is_empty() || unread_reply(&share.event))
     {
         let listed = match open(tmux_socket, control) {
             Some(control) => titles(control),
