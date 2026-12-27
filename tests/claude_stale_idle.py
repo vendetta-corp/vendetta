@@ -211,7 +211,7 @@ listen = "{root / 'relay.sock'}"
 
             found = wait(lambda: (f := ours()) and f['agents'] and f, f'The project file was not found: {ours()}',
                          timeout=90)
-            owner.call('trust_project', {'folder': str(project), 'trusted': True, 'hash': found['hash']})
+            owned_worker.Control(env).call('trust_project', {'folder': str(project), 'trusted': True, 'hash': found['hash']})
             listed = wait(agent, 'The declared Claude was never listed', timeout=120)
 
             def screen():

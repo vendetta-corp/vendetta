@@ -757,6 +757,61 @@ fn what_a_client_just_read_is_read_into_the_log_at_once() {
     }
 }
 
+/// The worker just started: what a client reads from is a row at once, all else waits, at rest.
+#[test]
+fn before_the_first_listing_only_what_a_client_read_from_is_read() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-early");
+    let _entered = desk.instance.enter();
+    let transcript = desk.listed();
+    let journal = history::directory().join("journal.json");
+    let mut entries: Vec<Value> = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    let other = desk.folder.path().join("other.jsonl");
+    let words = fs::read_to_string(&transcript).unwrap();
+    fs::write(&other, words.replace("listed", "other")).unwrap();
+    let mut entry = entries[0].clone();
+    (entry["session_id"], entry["session_file"]) = (json!("other"), json!(other));
+    (entry["pid"], entry["pane"]) = (json!(u32::MAX - 1), json!("%2"));
+    entries.push(entry);
+    fs::write(&journal, json!(entries).to_string()).unwrap();
+
+    let mut keeper = desk.keeper();
+    keeper.targets.clear();
+    keeper.early = Some(Instant::now() + LIST);
+    let rests = |keeper: &mut Keeper| {
+        assert!(keeper.step().unwrap() > LIST / 2 && keeper.idle);
+        let began = Instant::now();
+        rest(Duration::from_millis(50), keeper.idle);
+        assert!(began.elapsed() >= Duration::from_millis(50), "it rests");
+    };
+    rests(&mut keeper);
+    assert!(keeper.targets.is_empty() && keeper.chats.is_empty());
+
+    said("fixture", "listed");
+    let began = Instant::now();
+    rest(LIST, keeper.idle);
+    assert!(began.elapsed() < LIST, "it ends the rest");
+    keeper.step().unwrap();
+    let key = |session: &str| ("fixture".to_owned(), session.to_owned());
+    let chat = keeper.chats[&key("listed")].clone();
+    assert_eq!(chat.title.as_deref(), Some("Listed"));
+    let page = keeper.log().page(&chat.id, None, 9).unwrap();
+    assert_eq!(kinds(&page.rows), [Kind::Message, Kind::Reply]);
+    assert_eq!(keeper.targets.len(), 1);
+
+    // A deletion noted meanwhile waits too, and is not forgotten.
+    let conversation = vendetta_protocol::conversation_key("", "fixture", 1, "", "listed");
+    entries.remove(0);
+    fs::write(&journal, json!(entries).to_string()).unwrap();
+    forget(&[conversation]).unwrap();
+    rests(&mut keeper);
+    assert!(keeper.log().chat(&chat.id).is_ok());
+    keeper.early = None;
+    Desk::until_idle(&mut keeper);
+    assert!(matches!(keeper.log().chat(&chat.id), Err(Error::Gone)));
+    assert!(keeper.chats.contains_key(&key("other")));
+}
+
 #[test]
 fn a_listing_with_a_journal_unread_deletes_no_chat() {
     vendetta_layers_testing::serve();

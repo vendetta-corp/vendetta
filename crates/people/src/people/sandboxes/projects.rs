@@ -63,6 +63,26 @@ pub struct Entry {
 
 pub type Projects = BTreeMap<String, Entry>;
 
+/// Tells the sandbox whose folder is `directory` from the earlier ones of its name, which were
+/// removed with all they had: empty for the first.
+pub(super) fn made(directory: &Path) -> std::io::Result<String> {
+    match std::fs::read_to_string(made_file(directory)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        read => read,
+    }
+}
+
+/// The next sandbox of this name is another.
+pub(super) fn unmade(directory: &Path) -> std::io::Result<()> {
+    let now = chrono::Utc::now().timestamp_millis().to_string();
+    vendetta_safe_fs::write_private(&made_file(directory), now.as_bytes())
+}
+
+fn made_file(directory: &Path) -> PathBuf {
+    let name = directory.file_name().unwrap_or_default().to_string_lossy();
+    directory.with_file_name(format!(".{name}.made"))
+}
+
 /// The folder sandboxes' files live in, made private: one made before it was
 /// is closed again, when it is this user's own folder.
 pub fn directory(state: &Path) -> Result<PathBuf> {

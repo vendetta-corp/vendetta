@@ -159,7 +159,8 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
     let dir = tempfile::tempdir().unwrap();
     let mut sandbox = super::tests::sandbox("m");
     sandbox.attached = attached;
-    sandbox.directory = dir.path().into();
+    sandbox.directory = dir.path().join("m");
+    std::fs::create_dir(&sandbox.directory).unwrap();
     let published = Arc::new(Mutex::new(Vec::new()));
     let links = Arc::new(Links {
         links: Mutex::default(),

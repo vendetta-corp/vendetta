@@ -1025,3 +1025,30 @@ fn what_a_replaced_helper_left_unanswered_is_asked_again() {
     server.join().unwrap();
     fixture.no_dispatch();
 }
+
+/// Its helper went before it answered, or an earlier worker asked: the Mod says what it took back.
+#[test]
+fn a_prompt_was_withdrawn_when_its_mod_says_so_whatever_the_answer() {
+    vendetta_layers_testing::serve();
+    for (state, id, withdrawn) in [
+        ("cancelled", NONCE, true),
+        ("read", NONCE, false),
+        ("cancelled", OTHER_NONCE, false),
+    ] {
+        let fixture = Fixture::new();
+        let mut refused = fixture.response(None, None);
+        refused["ok"] = json!(false);
+        refused["error"] = json!("unavailable");
+        refused["rejected"] = json!(true);
+        let mut told = fixture.response(None, None);
+        told["deliveries"] = json!([{"id": id, "state": state}]);
+        let server = fixture.serve(vec![refused, told]);
+        let done = fixture.client.withdraw(NONCE);
+        assert_eq!(done.is_ok(), withdrawn, "{state} {id}");
+        assert!(done.err().is_none_or(|error| rejected(&error)));
+        // Asked to once.
+        let ops: Vec<Value> = server.join().unwrap();
+        assert_eq!(ops[0]["op"], "withdraw");
+        assert_eq!(ops[1]["op"], "inspect");
+    }
+}

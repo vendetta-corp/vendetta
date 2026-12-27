@@ -5,7 +5,7 @@
 //! slow reader holds up. Relayed plugins' connections are `plugins.rs`'s.
 
 use super::serve::Coordinator;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -22,6 +22,7 @@ use vendetta_base::{
     conduit::{Conduit, Outgoing, Reply, respond},
     park::{self, Frames, Park},
 };
+use vendetta_plugins::Supervision;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{
@@ -299,21 +300,21 @@ fn control(
             Ok(serde_json::to_value(ListWorkersReply { workers })?)
         }
         "coordinator_invite" => {
-            owner(gate, method)?;
+            owner(&coordinator.supervision, gate, pid, method)?;
             let invite: CoordinatorInvite = serde_json::from_value(params)?;
             Ok(serde_json::to_value(
                 coordinator.invites.invite(invite.name)?,
             )?)
         }
         "list_releases" => {
-            owner(gate, method)?;
+            owner(&coordinator.supervision, gate, pid, method)?;
             let _: ListReleases = serde_json::from_value(params)?;
             Ok(serde_json::to_value(ListReleasesReply {
                 releases: coordinator.rollouts.list(),
             })?)
         }
         "rollout_start" => {
-            owner(gate, method)?;
+            owner(&coordinator.supervision, gate, pid, method)?;
             let start: RolloutStart = serde_json::from_value(params)?;
             Ok(serde_json::to_value(
                 coordinator
@@ -322,7 +323,7 @@ fn control(
             )?)
         }
         "coordinator_compare" => {
-            owner(gate, method)?;
+            owner(&coordinator.supervision, gate, pid, method)?;
             let _: CoordinatorCompare = serde_json::from_value(params)?;
             Ok(serde_json::to_value(super::compare::run(coordinator)?)?)
         }
@@ -333,13 +334,13 @@ fn control(
             })?)
         }
         "worker_set_icon" => {
-            owner(gate, method)?;
+            owner(&coordinator.supervision, gate, pid, method)?;
             let set: WorkerSetIcon = serde_json::from_value(params)?;
             coordinator.registry.set_icon(&set.id, set.icon)?;
             Ok(json!({}))
         }
         "coordinator_remove" => {
-            owner(gate, method)?;
+            owner(&coordinator.supervision, gate, pid, method)?;
             let remove: CoordinatorRemove = serde_json::from_value(params)?;
             super::serve::remove_worker(coordinator, &remove.id, true)?;
             Ok(serde_json::to_value(
@@ -352,8 +353,47 @@ fn control(
     }
 }
 
-/// The owner, on a coordinator: a caller no agent runs (docs/dev/coordinator.md).
-fn owner(gate: &Gate, method: &str) -> Result<()> {
+/// The owner, on a coordinator: a caller no agent runs (docs/dev/coordinator.md), and of its
+/// plugins only one that speaks for them.
+fn owner(supervision: &Supervision, gate: &Gate, pid: u32, method: &str) -> Result<()> {
+    if let Some((plugin, manifest)) = supervision.supervised(pid) {
+        ensure!(
+            manifest.approves_secrets,
+            "owner_only: {method} is the owner's, not the plugin {plugin}'s"
+        );
+    }
     gate.not_agent()
         .map_err(|refusal| anyhow::anyhow!("{method} is the owner's: {refusal}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn of_its_plugins_only_one_that_speaks_for_the_owner_is_taken_for_them() {
+        let pid = std::process::id();
+        let asked = |plugin: Option<&str>| {
+            let supervision = Supervision::default();
+            if let Some(name) = plugin {
+                let manifest = vendetta_plugins::shipped_manifest(name).unwrap();
+                let start = vendetta_protocol_rt::process::process_start(pid);
+                supervision.trust(name, manifest, pid, start);
+            }
+            // Whether an agent runs this test is the gate's to say, in other words.
+            let answer = owner(&supervision, &Gate::new(pid), pid, "coordinator_remove");
+            answer.is_err_and(|error| error.to_string().starts_with("owner_only: "))
+        };
+        for (plugin, refused) in [
+            (None, false),
+            (Some("app"), false),
+            (Some("telegram"), false),
+            (Some("discord"), false),
+            (Some("ntfy"), true),
+            (Some("tools"), true),
+            (Some("git-proxy"), true),
+        ] {
+            assert_eq!(asked(plugin), refused, "{plugin:?}");
+        }
+    }
 }
