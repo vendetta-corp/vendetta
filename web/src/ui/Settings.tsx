@@ -2,8 +2,8 @@
 import { Check, Pipette, Volume2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
-import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
-import { apart, inPolicy } from "../model/apart";
+import { type PairingLink, enteredPairing, parsePairingLink } from "../kit/support";
+import { inPolicy } from "../model/hosts";
 import { choose, lastPlace, linked, nextPairing, pairNext, placeHere, pushPlace, pushesFor } from "../model/servers";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { AllowPage } from "./Bars";
@@ -21,32 +21,30 @@ export function Pairing() {
   const error = useApp((s) => s.pairingError);
   const link = useApp((s) => s.link);
   const shutOut = useApp((s) => s.shutOut);
-  const here = sameOriginServer(location);
-  // Served from a Vendetta endpoint, the page is its own server: only the code is asked.
-  const servedHere = !apart && /^https?:$/.test(location.protocol);
   // A link about a server not paired with yet fills it in; Pair is pressed.
-  const [server, setServer] = useState(linked?.host ?? "");
+  const [server, setServer] = useState(linked?.url ?? "");
   const [code, setCode] = useState(linked?.code ?? "");
   const [busy, setBusy] = useState(false);
-  const [otherServer, setOtherServer] = useState(!servedHere);
   useEffect(() => {
     if (error) setBusy(false);
   }, [error]);
   const pair = (target: PairingLink | undefined) => {
     if (!target) {
-      store.pairingError = "That isn't a Vendetta pairing code.";
+      // A code alone doesn't say whose it is.
+      const bare = !server.trim() && enteredPairing(code, "a.example");
+      store.pairingError = bare ? "Enter the server too, or paste the whole link." : "That isn't a Vendetta pairing code.";
       store.changed();
       return;
     }
     // The page's policy names the servers it holds tokens of: it loads again with this one too, and pairs.
-    if (apart && !inPolicy(target.url) && pairNext(target)) return setBusy(true);
+    if (!inPolicy(target.url) && pairNext(target)) return setBusy(true);
     setBusy(store.pair(target.url, target.code, deviceName()));
   };
   useEffect(() => {
-    // A pairing link opened in the browser (?pair=vendetta://pair?…) pairs at once, as on iOS, on the
-    // page of the server itself. At an address of its own any server can be named: Pair is pressed.
-    // The address drops it first, so a second render or a reload never spends the code again.
-    const next = apart ? nextPairing(true) : undefined;
+    // A pairing link opened in the browser (?pair=vendetta://pair?…) fills the page in: any server can
+    // be named, so Pair is pressed. The address drops it first, so a second render or a reload never
+    // spends the code again.
+    const next = nextPairing(true);
     if (next) {
       setCode(next.code);
       setServer(next.url);
@@ -59,18 +57,14 @@ export function Pairing() {
     const rest = params.toString();
     history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
     const parsed = parsePairingLink(fromUrl);
-    if (!parsed) setCode(fromUrl);
-    else if (apart) {
-      setCode(parsed.code);
-      setServer(parsed.url);
-    } else pair(parsed);
+    setCode(parsed?.code ?? fromUrl);
+    if (parsed) setServer(parsed.url);
   }, []);
-  const entered = enteredPairing(code, otherServer ? server : "", servedHere ? here : undefined);
+  const entered = enteredPairing(code, server);
   // What Pair would do, wherever the code came from.
-  const named = apart && entered ? new URL(entered.url).host : undefined;
+  const named = entered ? new URL(entered.url).host : undefined;
   // Pairing with one more: the way back to the server left for it.
-  const [last] = useState(() => (apart ? lastPlace() : undefined));
-  const hostHere = servedHere ? location.host : undefined;
+  const [last] = useState(lastPlace);
   return (
     <main className="pairing">
       <div className="pairing__card">
@@ -98,12 +92,10 @@ export function Pairing() {
             <span className="field__label">Pairing code or link</span>
             <input className="mono" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCDE-FGHJK-LMNPQ-RSTUV" spellCheck={false} autoComplete="one-time-code" aria-invalid={!!error} />
           </label>
-          {otherServer && (
-            <label className="field">
-              <span className="field__label">Server</span>
-              <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="Server, e.g. vendetta.tailnet.ts.net" spellCheck={false} autoComplete="url" inputMode="url" />
-            </label>
-          )}
+          <label className="field">
+            <span className="field__label">Server</span>
+            <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="Server, e.g. vendetta.tailnet.ts.net" spellCheck={false} autoComplete="url" inputMode="url" />
+          </label>
           {error && (
             <p className="pairing__error" role="alert">
               {error}
@@ -122,11 +114,6 @@ export function Pairing() {
           <Button type="submit" variant="primary" disabled={!code.trim() || busy} busy={busy && link.kind !== "refused"}>
             Pair
           </Button>
-          {!otherServer && (
-            <Button size="sm" variant="ghost" className="pairing__other" onClick={() => setOtherServer(true)}>
-              {hostHere ? `Another server… (now ${hostHere})` : "Another server…"}
-            </Button>
-          )}
           {last && (
             <Button size="sm" variant="ghost" onClick={() => choose(last)}>
               Back to {last.name}

@@ -17,7 +17,7 @@ import "./styles/phone.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { keepCopy, narrow } from "./model/apart";
+import { keepCopy, narrow } from "./model/hosts";
 import { reach } from "./model/servers";
 import { Recover } from "./ui/Recover";
 import { trackVisualViewport } from "./ui/viewport";

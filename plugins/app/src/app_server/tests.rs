@@ -68,19 +68,11 @@ fn fixture_in(control: Option<&str>, with: impl FnOnce(Options) -> Options) -> F
     let state = directory.path().to_path_buf();
     let hub = Arc::new(Hub::open(state.clone()).unwrap());
     let stop = Arc::new(AtomicBool::new(false));
-    let web = state.join("web");
-    std::fs::create_dir_all(&web).unwrap();
-    std::fs::write(
-        web.join("index.html"),
-        "<!doctype html><title>Vendetta</title>",
-    )
-    .unwrap();
     let settings = crate::AppSettings {
         listen: ([127, 0, 0, 1], 0).into(),
         public_url: "wss://example.invalid/v1".into(),
         apns: None,
         web_push: Default::default(),
-        web: Some(web),
         web_address: Some("https://web.example.invalid".into()),
     };
     let options = Options {

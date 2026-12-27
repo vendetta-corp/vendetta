@@ -89,6 +89,7 @@ extension ChatState {
         if awaitingCopies != Int(s.awaitingCopies) { awaitingCopies = Int(s.awaitingCopies) }
         for topic in report.topics {
             topics[topic.id] = Topic(kit: topic)
+            active[topic.id] = topic.active
             changes.topics.insert(topic.id)
         }
         for id in report.removedTopics {
@@ -342,6 +343,7 @@ extension Topic {
             shared: decoded(t.shared), shares: decoded(t.shares) ?? [], start: decoded(t.start),
             conversation: t.conversation, fleetKey: t.fleetKey, provider: t.provider,
             snoozedUntilMs: t.snoozedUntilMs, settled: decoded(t.settled), git: decoded(t.git))
+        log = t.log.map { LogName(worker: $0.worker, chat: $0.chat) }
         menu = t.menu
     }
 }
@@ -529,6 +531,8 @@ struct Pack {
         message.isThinking = bool() ? true : nil
         message.step = bool() ? true : nil
         message.isBlank = bool()
+        message.row = ostr()
+        message.unlogged = bool()
         return message
     }
 }

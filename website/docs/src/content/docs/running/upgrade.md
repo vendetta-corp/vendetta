@@ -15,7 +15,7 @@ git pull
 bash install.sh
 ```
 
-`install.sh` rebuilds and replaces the binaries in `~/.local/bin`, rebuilds the web client, reinstalls the agent skills and each provider's integration, and restarts the scheduler. On macOS it restarts the worker too. Your `config.toml` and prompt files are left as they are.
+`install.sh` rebuilds and replaces the binaries in `~/.local/bin`, reinstalls the agent skills and each provider's integration, and restarts the scheduler. On macOS it restarts the worker too. Your `config.toml` and prompt files are left as they are.
 
 ### Restart the worker on Linux
 
@@ -107,7 +107,7 @@ vendetta update apply ~/releases/REVISION-PLATFORM
 vendetta update rollback   # back to what the last apply replaced
 ```
 
-`update apply` refuses a release whose key is not trusted, whose signature does not check, or whose files differ from what was signed, before changing anything. It replaces what `install.sh` installed (the binaries, the web client, the apps), runs the harness installs, and restarts the scheduler and the worker, through their systemd or launchd units when they have one. If they do not run healthy within a minute, it puts the previous install back, restarts them again, and fails with `update_failed`. Once they run healthy, the host's sandboxes move to the new image, as [`sandbox update-all`](/running/sandboxes/#updates) does.
+`update apply` refuses a release whose key is not trusted, whose signature does not check, or whose files differ from what was signed, before changing anything. It replaces what `install.sh` installed (the binaries and the apps), runs the harness installs, and restarts the scheduler and the worker, through their systemd or launchd units when they have one. If they do not run healthy within a minute, it puts the previous install back, restarts them again, and fails with `update_failed`. Once they run healthy, the host's sandboxes move to the new image, as [`sandbox update-all`](/running/sandboxes/#updates) does.
 
 :::note
 Vendetta makes no compatibility promises between versions: after an upgrade, update the iPhone app and reload open web clients too.

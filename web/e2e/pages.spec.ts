@@ -350,6 +350,7 @@ test("a page link waits through pairing, and a page without a chat keeps its sta
   await fetch(`${MOCK}/reset`);
   await page.goto("/?page=2026-10-31-stretches");
   await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
+  await page.getByLabel("Server", { exact: true }).fill(`ws://${new URL(page.url()).host}`);
   await page.getByRole("button", { name: "Pair", exact: true }).last().click();
   const viewer = page.getByRole("dialog", { name: "Stretches" });
   const frame = viewer.frameLocator("iframe");

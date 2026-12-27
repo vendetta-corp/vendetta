@@ -1,7 +1,7 @@
 ---
 title: "Notifications"
 description: "The worker alerts you when an agent finishes a turn, asks a question, requests approval, or fails."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -91,7 +91,7 @@ unread. Telegram and Discord send it silently.
 
 A chat counts unread replies until you open it, or mark it read: **Mark as read** in its
 menu (a manager's whole team with it), a project's menu, **Alt+r** in the chooser, or
-**Shift+R** in the web client for every chat. Every device follows. A chat
+**Shift+R** in the web app for every chat. Every device follows. A chat
 left open counts as read only while you look at it: on screen, its window or terminal focused,
 and used in the last two minutes. The chooser goes by its keys alone in a terminal that reports
 no focus, such as tmux without `focus-events on`. The app badge, project

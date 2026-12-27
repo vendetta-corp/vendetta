@@ -63,9 +63,9 @@ the same name and `.state.json` in place of `.html`.
 
 ## Open it at the desk
 
-In a terminal the agent's link opens the page in the web client, where ticking and
-sending work the same. The link looks like
-`https://workstation.example.ts.net:8743/?page=2026-11-17-release-checklist`.
+In a terminal the agent's link opens the page in the
+[web client](/running/publish/#the-web-app), where ticking and sending work the same. The link looks like
+`https://workstation.example.ts.net/#/at/workstation.example.ts.net:8743/view/2026-11-17-release-checklist`.
 
 ## When a page doesn't work
 

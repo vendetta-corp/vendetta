@@ -127,7 +127,6 @@ if [ "\$busy" != 0 ]; then
   exit 14
 fi
 ( cd "\$W" && ./install.sh 9>&- ) </dev/null > "\$LOG" 2>&1 || { tail -20 "\$LOG"; exit 13; }
-grep -A5 "web client was not built" "\$LOG" && exit 16
 $launchd_check
 sleep 10
 vendetta notify status | head -1

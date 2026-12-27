@@ -792,24 +792,37 @@ pub fn connect(name: &str) -> Result<wire::Connect> {
             target,
             true,
         );
-        answer.qr = format!("{}#pair={}", address.url, answer.code);
-        answer.invite = format!("Open {} and enter {}.", address.url, answer.code);
         answer.url = address.url;
         answer.fallback_url = address.fallback;
+        (answer.qr, answer.invite) = in_the_app(&answer.url, &answer.code);
     }
     Ok(in_web_app(answer, paired["web_address"].as_str()))
+}
+
+/// Without a web app an invite is for the iPhone app: the QR's text and the words.
+fn in_the_app(url: &str, code: &str) -> (String, String) {
+    let host = url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    let socket = url.replacen("http", "ws", 1);
+    (
+        format!("vendetta://pair?url={socket}v1&code={code}"),
+        format!("In the Vendetta app on your iPhone, enter {host} and {code}."),
+    )
 }
 
 /// Their worker's pairing code as the apps hand it over.
 pub(crate) fn connect_answer(paired: &Value) -> wire::Connect {
     let url = paired["web_url"].as_str().unwrap_or_default();
     let code = paired["code"].as_str().unwrap_or_default();
+    let (qr, invite) = in_the_app(url, code);
     wire::Connect {
         url: url.to_owned(),
         code: code.to_owned(),
-        qr: paired["qr"].as_str().unwrap_or_default().to_owned(),
+        qr,
         expires_ms: paired["expires_ms"].as_i64().unwrap_or_default(),
-        invite: format!("Open {url} and enter {code}."),
+        invite,
         fallback_url: None,
     }
 }
@@ -830,12 +843,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_invite_is_one_link_in_the_web_app_and_else_an_address_and_a_code() {
-        let paired = json!({"code": "CODE", "qr": "vendetta://pair?url=x&code=CODE",
-            "web_url": "https://ana.ts.net/", "expires_ms": 7});
+    fn an_invite_is_one_link_in_the_web_app_and_else_an_address_and_a_code_for_the_iphones() {
+        let paired = json!({"code": "CODE", "web_url": "https://ana.ts.net/", "expires_ms": 7});
         let mut answer = connect_answer(&paired);
         answer.fallback_url = Some("https://host.ts.net:8744/".into());
-        assert_eq!(answer.invite, "Open https://ana.ts.net/ and enter CODE.");
+        assert_eq!(
+            answer.invite,
+            "In the Vendetta app on your iPhone, enter ana.ts.net and CODE."
+        );
+        assert_eq!(
+            answer.qr,
+            "vendetta://pair?url=wss://ana.ts.net/v1&code=CODE"
+        );
         assert_eq!(in_web_app(answer.clone(), None), answer);
         let web = in_web_app(answer, Some("https://web.ts.net"));
         let link = "https://web.ts.net/#/at/ana.ts.net/pair/CODE";

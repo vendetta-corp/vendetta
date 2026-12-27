@@ -1,10 +1,8 @@
-// The servers this browser is paired with, and the one this page is on. A page at an address of its
-// own (./apart.ts) keeps several, each with its own chats, drafts and unsent files; the owner chooses,
-// and choosing loads the page again on that one's. A page a host serves has that host alone.
+// The servers this browser is paired with, and the one this page is on, each with its own chats, drafts
+// and unsent files; the owner chooses, and choosing loads the page again on that one's.
 import { type UseStore, createStore } from "idb-keyval";
 import type { PairingLink } from "../kit/support";
 import { type ServerLink, hostOf, serverLink } from "../kit/serverLink";
-import { apart } from "./apart";
 import { dropLocal, hasRoom, readLocal, writeEntry, writeLocal } from "./local";
 
 export interface StoredCredentials {
@@ -60,7 +58,7 @@ const CHOSEN = "server";
 const VISIT = "visit";
 export type Visit = "notification" | "link";
 
-const named = (key: string, name: string) => (key ? `${key}.${name}` : name);
+const named = (key: string, name: string) => `${key}.${name}`;
 const pairings = () => readLocal<Pairing[]>("servers", []);
 
 function tabs(): Storage | undefined {
@@ -134,14 +132,14 @@ function start(link: ServerLink | undefined): string {
   return place?.key ?? key;
 }
 
-const link = apart ? serverLink(location.hash) : undefined;
-/** The key of the server this page is on; empty on a page a host serves. */
-export const here = apart ? start(link) : "";
-if (here && here !== NEW) setTab(CHOSEN, here);
+const link = serverLink(globalThis.location?.hash ?? "");
+/** The key of the server this page is on. */
+export const here = start(link);
+if (here !== NEW) setTab(CHOSEN, here);
 /** The server a link asks this pairing page to pair with; its code is no longer in the address. */
 export const linked = here === NEW ? link : undefined;
 
-/** The server this page is on; none while it pairs, nor on a page a host serves. */
+/** The server this page is on; none while it pairs. */
 export const placeHere = () => places().find((place) => place.key === here);
 
 /** The pairing whose token this page holds: its computer may be another coordinator's by now. */
@@ -153,7 +151,7 @@ export const writeHere = (name: string, value: unknown) => writeLocal(named(here
 export const writeEntryHere = (name: string, key: string, value: unknown) => writeEntry(named(here, name), key, value);
 
 /** The IndexedDB store `name` of this page's server. */
-export const openStore = (name: (typeof STORES)[number], table: string): UseStore => createStore(here ? `${name}.${here}` : name, table);
+export const openStore = (name: (typeof STORES)[number], table: string): UseStore => createStore(`${name}.${here}`, table);
 
 /** Sets a value of this tab alone; false where the browser keeps none. */
 function setTab(name: string, value: string): boolean {
@@ -236,22 +234,20 @@ export const pushPlace = (): Place | undefined => places().find((place) => place
 export const pushesFor = (): Place | undefined => places().find((place) => place.key === pairedBy);
 
 /** Whether this browser takes the pushes of this page's server, or of its coordinator. */
-export const pushesOn = (): boolean => (apart ? !!placeHere() && pushPlace()?.key === pushesFor()?.key : readLocal<unknown>("webPush", false) === true);
+export const pushesOn = (): boolean => !!placeHere() && pushPlace()?.key === pushesFor()?.key;
 
 /** Whether this page is on the server the pushes come from: elsewhere the same ids name other chats. */
-export const pushesFromHere = (): boolean => !apart || pushPlace()?.key === here;
+export const pushesFromHere = (): boolean => pushPlace()?.key === here;
 
 export const credentials = {
   load(): StoredCredentials | null {
-    if (!apart) return readLocal<StoredCredentials | null>("credentials", null);
     const place = placeHere();
     return place ? { server: place.url, token: place.pairing.token, device: place.pairing.device } : null;
   },
   /** Whether this browser has room for one more pairing. */
-  room: () => !apart || hasRoom(),
+  room: hasRoom,
   /** Keeps a new pairing, and chooses it. One with a server known here goes on with what was kept of it. */
   save(value: StoredCredentials) {
-    if (!apart) return writeLocal("credentials", value);
     const key = places().find((place) => hrefOf(place.url) === hrefOf(value.server))?.key ?? placeAt(hostOf(value.server) ?? "")?.key ?? crypto.randomUUID();
     const used = pairings().find((pairing) => pairing.key === key)?.used;
     writeLocal("servers", [...pairings().filter((pairing) => pairing.key !== key), { key, ...value, ...(used ? { used } : {}) }]);
@@ -259,7 +255,6 @@ export const credentials = {
   },
   /** Ends this page's pairing, and forgets all that was kept with it. */
   clear() {
-    if (!apart) return writeLocal("credentials", null);
     dropLocal(named(NEW, ""));
     tabs()?.removeItem(NEXT);
     const pairing = pairings().find((pairing) => pairing.key === pairedBy);

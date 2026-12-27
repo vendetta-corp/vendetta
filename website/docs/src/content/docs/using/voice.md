@@ -1,7 +1,7 @@
 ---
 title: "Voice"
 description: "The speech plugin transcribes voice notes and dictation and reads replies aloud."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -117,7 +117,7 @@ effort = "low"        # minimal | low | medium | high
 
 ## Voice calls
 
-A voice call is a spoken conversation, in the iPhone app or the web client, about one
+A voice call is a spoken conversation, in the iPhone app or the web app, about one
 agent's work. The voice knows the agent's recent prompts and replies, its plan, its
 progress, and any open question, and answers from that only; it reads no files. It sends
 the agent work only when you ask or agree, and never gives an approval. How a call goes:

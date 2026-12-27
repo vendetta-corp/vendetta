@@ -19,7 +19,6 @@ import { type UiContribution } from "../kit/ui";
 import { type KeptVoice } from "../kit/voice";
 import type * as Wire from "../kit/wire";
 import { AlertPlayer } from "./alerts";
-import { apart } from "./apart";
 import { CommandLine } from "./commandLine";
 import { LogReader } from "./log";
 import { MarkStore } from "./marks";
@@ -485,7 +484,7 @@ export class AppStore {
     }
     // Another tab ended this pairing: what this one shows goes with it, and is not kept again.
     window.addEventListener("storage", ({ key }) => {
-      const named = key === null || key === (apart ? "vendetta.servers" : "vendetta.credentials");
+      const named = key === null || key === "vendetta.servers";
       if (!named || this.over || !this.hasCredentials || credentials.load()) return;
       this.over = true;
       location.reload();

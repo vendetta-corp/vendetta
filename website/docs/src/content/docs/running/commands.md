@@ -4425,7 +4425,7 @@ vendetta release key [OPTIONS]
 
 ## `vendetta app`
 
-The Vendetta app and web client's endpoint; started by the notification worker
+The Vendetta apps' endpoint; started by the notification worker
 
 ```text
 vendetta app [OPTIONS] [COMMAND]

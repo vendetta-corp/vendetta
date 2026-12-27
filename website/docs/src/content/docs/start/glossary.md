@@ -110,7 +110,7 @@ into it.
 **Overview.** The dashboard of four lanes: Needs you, Working, Ready, and Ended today. Each agent
 is a card in one lane. It is in the chooser (:kbd[w]), the web client, and the iPhone app.
 
-**Web client.** The browser app, served by your own host on the app port.
+**Web client.** The browser app, also called the web app: a program one of your hosts serves for all of them.
 
 **App endpoint.** The private address your devices connect to. It listens on loopback until you
 publish it. The pages for developers also call it the app transport.

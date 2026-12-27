@@ -143,7 +143,7 @@ for (const size of [
     });
 
     test(`Send to agent picks a live chat, which opens with the draft after its own (${size.name})`, async () => {
-      const { user } = await openItem({ drafts: JSON.stringify({ t1: "Also look at this:" }) });
+      const { user } = await openItem({ "mock.drafts": JSON.stringify({ t1: "Also look at this:" }) });
       await user.click(item().getByRole("button", { name: "Send to agent" }));
       const dialog = () => within(screen.getByRole("dialog", { name: "Send to agent" }));
       const chats = () => within(dialog().getByRole("list", { name: "Live chats" }));
@@ -158,7 +158,7 @@ for (const size of [
       await waitFor(() => expect(fieldText(field())).toContain("Also look at this:"));
       expect(fieldText(field())).toContain(DRAFT_HEAD);
       await poll(
-        () => JSON.parse(localStorage.getItem("vendetta.drafts") ?? "{}").t1 as string | undefined,
+        () => JSON.parse(localStorage.getItem("vendetta.mock.drafts") ?? "{}").t1 as string | undefined,
         (draft) => {
           expect(draft?.indexOf("Also look at this:")).toBe(0);
           expect(draft).toContain(`\n\n${DRAFT_HEAD}\n${URL_412}`);

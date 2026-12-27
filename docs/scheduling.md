@@ -1,6 +1,6 @@
 # Scheduling
 
-![The web client's schedules: a schedule's timing, agent, prompt, and run history](images/web-schedules.png)
+![The web app's schedules: a schedule's timing, agent, prompt, and run history](images/web-schedules.png)
 
 Vendetta can send a prompt on a cron schedule, once at a set time, or on demand, when
 you run it or a [webhook](webhooks.md) does, without crontab or systemd timers. Each occurrence starts **a new agent**, goes to **the

@@ -45,7 +45,7 @@ test("the page's filter and search narrow every lane and its count, and the nav 
   // The header stays while searching.
   expect(dash().getByRole("heading", { name: "Overview" })).toBeInTheDocument();
   // Kept for this page on this device.
-  await waitFor(() => expect(JSON.parse(localStorage.getItem("vendetta.ui:dashboard:overview")!)).toEqual({ facets: { project: ["vendetta"] }, query: "parity" }));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem("vendetta.mock.ui:dashboard:overview")!)).toEqual({ facets: { project: ["vendetta"] }, query: "parity" }));
 });
 
 test("a chat menu contribution calls its plugin with the chat and shows its notice", async () => {

@@ -4,21 +4,20 @@ The `app` messaging transport serves one WebSocket endpoint, `/v1`, on a
 loopback address. A private proxy (for example `tailscale serve`) provides TLS.
 Every frame is a JSON text message. IDs are decimal strings. The message,
 topic, and other payload types are defined in
-`crates/app-wire/src/lib.rs`, which generates the web client's
+`crates/app-wire/src/lib.rs`, which generates the web app's
 `web/src/kit/wire.ts` and the iOS kit's `Wire.swift`.
 
-Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
-client from `[plugins.app] web` (by default
-`~/.local/share/vendetta/web` when it holds `index.html`), so the page and its
-WebSocket share an origin. Only regular files inside that folder are served.
-`/media/…` on the same port streams [photos, videos, and audio](#photos-videos-and-audio), with
-or without a web folder.
+On the same port, plain HTTP `GET` and `HEAD` requests to `/` get a page that leads a browser, and
+an old web link, to the [web app](apps.md#web-app) at `web_address`, or says how to run one;
+`/icon-180.png` is its icon, by which the web app tells a server that refuses it from one that is off.
+`/media/…` streams [photos, videos, and audio](#photos-videos-and-audio).
 
 A browser names the page a request comes from in `Origin`. `/v1` and `/media/…` take the page of:
 
 - the address the request came to: over `https` when the proxy says so (`X-Forwarded-Proto: https`,
   as Tailscale does), over `http` only at `localhost` or an IP address;
-- `public_url`, `[plugins.app] web_address`, or the coordinator's app.
+- `[plugins.app] web_address`, or `vendetta-web` on the same computer, `http://127.0.0.1:8742` or
+  `http://localhost:8742`.
 
 Any other, `null` too, gets `403` before the WebSocket opens, and counts as no failed attempt. A client that
 is no browser sends no `Origin` and needs none. An allowed page reads `/media/…` across addresses
@@ -1567,7 +1566,9 @@ than the topic's now is not drawn, but an open card.
   goes once a row has it.
 - **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
   `history` messages are never drawn: they have rows. What was sent live by a server that named no
-  rows comes as `history` too. Nothing is drawn before the chat's newest page is read, but open cards;
+  rows comes as `history` too; one held from before the chat first got its `log`, with neither `sources` nor
+  `call`, is left out like it if it is of a kind that gets a row: the agent's `markdown`, `progress` and closed
+  cards, and the owner's messages but notes and those that wait, were dropped, cancelled or refused. Nothing is drawn before the chat's newest page is read, but open cards;
   a chat that showed its `messages` as it got its `log` goes on with those until then.
 - **What is further up.** While there are older rows to load, a piece `said` no later than the `ts` of
   the oldest row held is not drawn. `said` has a time for each of `sources`: the row's `ts`, so both
@@ -1578,7 +1579,7 @@ than the topic's now is not drawn, but an open card.
   agent said, and from a final reply on also of what the owner sent. With nothing
   after it, it is passed once it has been here, and the chat not running, for a minute by the client's
   own clock, with its rows read to the newest. The minute starts again with each connection, once its
-  first `changes` are answered, and after the client slept. What was passed stays so. Passed, a running turn's text or line goes. A final reply or the
+  first `changes` are answered, and after the client slept; none passes while offline. What was passed stays so. Passed, a running turn's text or line goes. A final reply or the
   owner's message stays where it was, marked "Not in the message log". A row that comes after all
   takes its place.
 - **Cards.** A question's or permission dialog's message has `call`, the key of the call that asks, where
@@ -1597,7 +1598,7 @@ than the topic's now is not drawn, but an open card.
   newest_n, log_chat}`, whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
   words and open cards come live for every chat, and show in place of `preview`.
 - **Reading.** `read` takes `n` and `log_chat`, the place of the newest row read, beside `upto`, the
-  newest live message that is no row. "Mark as read" from a list sends the line's `newest_n` as `n`, also
+  newest live message that is no row, once the chat's newest page is read and drawn. "Mark as read" from a list sends the line's `newest_n` as `n`, also
   for a chat this device never opened, without `upto` where it holds no message. The `read` event has all three. An `n` of another `log_chat` than
   the chat has now moves nothing. Whichever a device sends, the server moves both marks: a live message
   that was read is not unread again as a row, nor a row's live message.
@@ -2140,8 +2141,8 @@ A reference link names an agent's chat or one final reply in it:
 - `vendetta://conversation/HASH/reply/ANCHOR`, one final reply: `ANCHOR` is
   the first 16 lowercase hex digits of SHA-256 over `agent`, a newline, and
   the reply's trimmed text as `vendetta agent messages` returns it.
-- `<web base>/?conversation=HASH&reply=ANCHOR` (`reply` optional), the same in
-  the web client, `<web base>` as for [pages](#pages); with a `web_address`,
+- `<web base>/?conversation=HASH&reply=ANCHOR` (`reply` optional), the same as a
+  web link, `<web base>` as for [pages](#pages); with a `web_address`,
   `<web address>/#/at/HOST/conversation/HASH[/reply/ANCHOR]`.
 
 Agents write them as Markdown links, `[Login fix is done](vendetta://…)`, and
@@ -2186,7 +2187,8 @@ With `[plugins.app] web_address`, web links open in the web app there:
 `<web address>/#/at/HOST/ROUTE`, `HOST` the base's host and port, `ROUTE`
 `view/<name>` for a page, `conversation/…` for a chat, `p/diff/<change>` for a
 change, `pair/<code>` to pair, and empty for the server itself. The base is then
-what `HOST` names. A server at plain `ws://` keeps its own links.
+what `HOST` names. A server at plain `ws://` keeps its own links, unless it and the web app
+are both on `127.0.0.1` or `localhost`: such a `HOST` is read as `ws://`.
 
 In a final reply, a web link with exactly that base, or the base of the agent's own
 worker, written as a Markdown link or bare, attaches its page as a `file://` link

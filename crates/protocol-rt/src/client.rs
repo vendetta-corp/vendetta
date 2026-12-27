@@ -280,10 +280,16 @@ impl Client {
         self.call_inner(method, params, Some(timeout))
     }
 
-    /// The web link of a page in this worker's pages folder: in the
+    /// The web link of a page in this worker's pages folder; see [`Self::page_web`].
+    pub fn page_link(&self, page: &str) -> Option<String> {
+        let (web, page) = self.page_web(page)?;
+        Some(web.page(&page))
+    }
+
+    /// Where a page in this worker's pages folder is linked, and its name there: in the
     /// coordinator's app when it has one, which knows the page by this
     /// worker's name too, else in the worker's own app; none without either.
-    pub fn page_link(&self, page: &str) -> Option<String> {
+    pub fn page_web(&self, page: &str) -> Option<(vendetta_protocol::WebClient, String)> {
         let ask = |method| {
             self.call_timeout(method, serde_json::json!({}), Duration::from_secs(5))
                 .unwrap_or_default()
@@ -295,10 +301,10 @@ impl Client {
         if let Some(worker) = fleet["worker_name"].as_str()
             && let Some(web) = web(&fleet["app_url"], &fleet["web_address"])
         {
-            return Some(web.page(&vendetta_protocol::fleet_page(worker, page)));
+            return Some((web, vendetta_protocol::fleet_page(worker, page)));
         }
         let own = ask("app_address");
-        Some(web(&own["url"], &own["web_address"])?.page(page))
+        Some((web(&own["url"], &own["web_address"])?, page.to_owned()))
     }
 
     /// Calls a typed worker method ([`vendetta_protocol::rpc`]).

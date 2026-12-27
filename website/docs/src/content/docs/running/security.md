@@ -53,7 +53,7 @@ With a new install's config, Vendetta itself connects to nothing. Each row below
 
 Also true:
 
-- The web client and the iPhone app connect only to the address you publish.
+- The iPhone app and the web client connect only to the hosts you pair them with, and a host refuses any web page but the web client's.
 - Your providers talk to their own services as they always do, with their own logins. Two things differ: Claude's Mod names a new session started by a Vendetta prompt with a short title from Claude's small model, and Claude inside a sandbox sends no credential and reaches Anthropic only through the proxy.
 - A sandbox's network reaches the internet.
 - Telegram and Discord chats are not end-to-end encrypted.

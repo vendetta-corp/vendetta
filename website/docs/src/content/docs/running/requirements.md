@@ -21,7 +21,7 @@ Then follow [Install](/start/install/).
 | --- | --- |
 | Panes, live previews, and agents Vendetta starts in tmux | tmux 3.3 or newer; 3.5 or newer for `extended-keys-format`. Tested with 3.5a and 3.8. On macOS, tmux from Homebrew. |
 | Kitty as the terminal | Kitty with a remote-control socket (`listen_on` in `kitty.conf`). See [Terminals](/running/terminals/). |
-| The web client | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time. `wasm-opt` from binaryen makes it smaller. Without Bun or `wasm-bindgen`, `install.sh` skips the web client and says so. |
+| The web client | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, when you build the **web** plugin from source. `wasm-opt` from binaryen makes it smaller. A release has it built. |
 | Reaching the apps away from the host | A private address for the app port: a tailnet or your own reverse proxy. See [Publish the apps privately](/running/publish/). |
 | A QR code when pairing | `qrencode`. Without it, pairing prints a link and a code. |
 | iPhone push and Live Activities | An app build signed by your own team, its APNs key in `[plugins.app.apns]`, and `curl` with HTTP/2. See [The iPhone app](/running/iphone-app/#push-notifications). |

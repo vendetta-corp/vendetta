@@ -101,6 +101,7 @@ struct ChatPreview: View {
 
     var body: some View {
         let feed = model.feed(topic)
+        let _ = feed.isLogged ? feed.drawings : 0
         // Worked out once its messages change, kept with the chat's own rows.
         let drawn = feed.rows(RowsOptions(rows: Self.count, showThinking: true, showToolCalls: true)) {
             model.rows(topic, $0)
@@ -114,7 +115,9 @@ struct ChatPreview: View {
                 .padding(.vertical, 10)
                 .background(.bar)
             Group {
-                if messages.isEmpty, let history = feed.topic?.history {
+                if messages.isEmpty, !feed.isRead {
+                    if let instead = feed.log?.live?.says.instead { EmptyState(instead.title) }
+                } else if messages.isEmpty, !feed.isLogged, let history = feed.topic?.history {
                     EmptyState(history == .retrying ? "Loading history" : history.lacks ?? ChatHistoryRow.failed)
                 } else if messages.isEmpty {
                     EmptyState("No messages yet")
@@ -141,6 +144,7 @@ struct ChatPreview: View {
         }
         .frame(width: 360, height: 520)
         .background(Quiet.paper)
+        .modifier(FollowsLog(topic: topic))
     }
 }
 

@@ -163,13 +163,12 @@ struct Shared {
     control: PathBuf,
     /// A plugin serves tasks, as `services` last said.
     tasks: AtomicBool,
-    /// The pages allowed beside this endpoint's own: at its public address,
-    /// and the web app's.
+    /// The web app's pages, which may use this endpoint.
     pages: crate::origin::Pages,
     /// The addresses whose pages were refused, and when each was last logged.
     refused_said: Mutex<std::collections::HashMap<String, Instant>>,
-    /// The web client's canonical folder, when one is served.
-    web: Option<PathBuf>,
+    /// What a browser gets at this endpoint's own address.
+    door: crate::door::Door,
     connections: Connections,
     log: log::Log,
     page_saves: fleet_pages::Saves,
@@ -180,7 +179,7 @@ struct Shared {
     failures: Mutex<VecDeque<Instant>>,
     /// Every connection thread, app and media.
     active: AtomicUsize,
-    /// WebSocket and web client connections, up to `MAX_CONNECTIONS`.
+    /// WebSocket and page connections, up to `MAX_CONNECTIONS`.
     app_active: AtomicUsize,
     /// Media streams, up to `app_media::CONNECTIONS`.
     media_active: AtomicUsize,
@@ -309,7 +308,6 @@ pub(crate) fn start(
             piece_chars,
         ))
     });
-    let web = crate::app_web::root(settings.web.as_deref())?;
     {
         let mut state = hub.lock();
         state.has_master = options.has_master;
@@ -329,14 +327,9 @@ pub(crate) fn start(
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
         tasks: AtomicBool::new(tasks_served(&options.control)),
-        pages: crate::origin::Pages::at(
-            [Some(&settings.public_url), settings.web_address.as_ref()]
-                .into_iter()
-                .flatten()
-                .map(String::as_str),
-        ),
+        pages: crate::origin::Pages::new(settings.web_address.as_deref()),
         refused_said: Mutex::default(),
-        web,
+        door: crate::door::Door::new(&settings.public_url, settings.web_address.as_deref()),
         connections: Connections::new(options.control.clone()),
         log: log::Log::default(),
         page_saves: fleet_pages::Saves::default(),

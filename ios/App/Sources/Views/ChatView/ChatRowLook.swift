@@ -27,6 +27,8 @@ extension ChatView {
         var highlighted: String?
         /// Where an app interrupted the turn.
         var marked = false
+        /// It never got its row in the message log.
+        var unlogged = false
         /// Read aloud now.
         var speaking: String?
         /// Its plan's items still in the chat's current plan: they take a reply.
@@ -108,6 +110,7 @@ extension ChatView {
         hasher.combine(look.shared?.state)
         hasher.combine(look.readOnly)
         hasher.combine(look.marked)
+        hasher.combine(look.unlogged)
         hasher.combine(look.speaking != nil)
         hasher.combine(look.tools)
         hasher.combine(look.routine?.messages.map(\.revision))

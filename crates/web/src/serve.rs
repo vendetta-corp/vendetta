@@ -22,7 +22,7 @@ const CHUNK: usize = 64 * 1024;
 /// The page's policy, as the app plugin serves it, `{workers}` being where its hosts are.
 const POLICY: &str = include_str!("../../../web/policy.txt");
 /// Any host over TLS, and this device's own ports. The page narrows it to the hosts it is
-/// paired with (web/src/model/apart.ts).
+/// paired with (web/src/model/hosts.ts).
 const HOSTS: &str =
     " https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*";
 /// The service worker's own: it reads this address's files, and nothing else.
@@ -216,10 +216,7 @@ mod tests {
 
     fn site() -> Site {
         Site::new(&[
-            (
-                "/index.html",
-                b"<!doctype html><html data-apart lang=\"en\">",
-            ),
+            ("/index.html", b"<!doctype html><html lang=\"en\">"),
             ("/sw.js", b"self"),
             ("/manifest.webmanifest", b"{}"),
             ("/icon-192.png", b"png"),

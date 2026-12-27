@@ -1,7 +1,7 @@
-// Which server the page is on, and choosing another: on a page at an address of its own.
+// Which server the page is on, and choosing another.
 import { Check, ChevronDown, Plus, Server } from "lucide-react";
 import { useEffect, useState } from "react";
-import { answers, apart, inPolicy } from "../model/apart";
+import { answers, inPolicy } from "../model/hosts";
 import { type Place, here, placeHere, places } from "../model/servers";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner, cx } from "./common";
@@ -13,7 +13,7 @@ export function ServerLine() {
   // Its name comes with its first answer.
   useApp((s) => s.workerList);
   const place = placeHere();
-  if (!apart || !place) return null;
+  if (!place) return null;
   return (
     <button type="button" className="server-line" aria-haspopup="dialog" title={new URL(place.url).host} onClick={() => store.showServers(true)}>
       <Server size={13} aria-hidden />

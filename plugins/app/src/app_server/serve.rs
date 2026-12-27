@@ -260,12 +260,9 @@ pub(super) fn first_said(
     first
 }
 
-/// The page a request comes from, judged by every address allowed now.
+/// The page a request comes from.
 fn page(shared: &Shared, sent: &Sent) -> Asker {
-    let judged = match shared.pages.judge(sent) {
-        Asker::Refused => shared.hub.lock().coordinator_page.judge(sent),
-        judged => judged,
-    };
+    let judged = shared.pages.judge(sent);
     if judged == Asker::Refused {
         let origin = sent.origin.first().copied().unwrap_or_default();
         let origin = String::from_utf8_lossy(&origin[..origin.len().min(200)]);
@@ -359,14 +356,10 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     let Some(_slot) = Slot::take(&shared.app_active, MAX_CONNECTIONS) else {
         return Ok(());
     };
-    // A plain page request gets the web client's files; it still holds one of the
+    // A plain page request gets the way to the web app; it still holds one of the
     // connection slots, and both its head and its response are time-bounded.
-    if let Some(head) = crate::app_web::page_request(&stream)? {
-        let Some(root) = &shared.web else {
-            return crate::app_web::none_installed(stream, head);
-        };
-        let policy = crate::app_web::page_policy(&shared.hub.lock().workers);
-        return crate::app_web::serve(stream, root, head, &policy);
+    if let Some(head) = crate::door::page_request(&stream)? {
+        return shared.door.answer(stream, head);
     }
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))

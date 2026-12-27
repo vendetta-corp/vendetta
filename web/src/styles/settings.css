@@ -161,12 +161,6 @@
 .pairing .form .btn--primary {
   min-height: 38px;
 }
-.pairing__other {
-  justify-self: center;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .pairing__more {
   display: grid;
   gap: var(--space-xs);
