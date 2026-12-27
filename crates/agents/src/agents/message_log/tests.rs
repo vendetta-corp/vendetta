@@ -1,5 +1,7 @@
 //! Tests for reading Claude's transcripts into the message log, deleting, and the comparison.
 
+mod given;
+
 use super::*;
 use serde_json::{Value, json};
 use std::{io::Write, sync::Arc};
@@ -148,6 +150,7 @@ impl Desk {
             title: "Title".into(),
             updated_ms: 1,
             live,
+            process: None,
         };
         BTreeMap::from([(key(), target)])
     }
@@ -217,7 +220,7 @@ fn a_transcript_is_read_on_after_a_restart_and_written_once() {
         mark: 0,
     };
     let part = desk.claude.log_part(&whole).unwrap().unwrap();
-    part::keep(&mut keeper.log, &chat.id, &desk.transcript(), part).unwrap();
+    part::keep(&mut keeper.log, &chat.id, &desk.transcript(), part, &[]).unwrap();
     assert_eq!(rows(&keeper).len(), both.len());
     assert_eq!(kinds(&rows(&keeper)), kinds(&both));
     assert!(fs::read(desk.transcript()).unwrap().starts_with(&before));
