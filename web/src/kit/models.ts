@@ -132,6 +132,8 @@ export interface Topic {
   ended?: string;
   /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */
   conversation?: string;
+  /** Its chat in the message log, which it is drawn from. */
+  log?: Wire.ChatInLog;
   /** Its conversation as every endpoint of the fleet names it, by which a switch of endpoints finds it again. */
   fleetKey?: string;
   /** Its harness provider ID (`claude`, `codex`, `omp`, …). */
@@ -391,6 +393,10 @@ export interface Message {
   transcript?: string;
   /** The owner interrupted the turn after this message, from any device. */
   interrupted?: boolean;
+  /** Drawn from the message log: what a reply names, `CHAT.KEY`. */
+  row?: string;
+  /** Said in a chat of the message log, which never got it. */
+  unlogged?: boolean;
   /** Web links in the text. */
   links?: string[];
   /** The server's revision of the message, which `progress` events build on. */

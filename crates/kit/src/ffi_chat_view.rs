@@ -349,7 +349,7 @@ impl ChatEngine {
 
     /// The message a reply's anchor names in a chat (`references::reply`).
     pub fn reference_reply(&self, topic: Option<String>, anchor: String) -> Option<String> {
-        self.with(|chat| crate::references::reply(&chat.state, topic.as_deref(), &anchor))
+        self.with(|chat| chat.reference_reply(topic.as_deref(), &anchor))
     }
 
     /// A shown message's one-line preview, as a quote or a notification shows it.

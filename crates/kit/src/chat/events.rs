@@ -136,7 +136,17 @@ impl Chat {
                 moved.extend(retopic(held, to));
             }
         }
+        self.unswitched.retain(|k| topics.contains_key(k));
+        for topic in topics.values() {
+            self.switches(topic);
+        }
         self.state.topics = topics;
+        let topics = &self.state.topics;
+        (self.logged).retain(|k, _| topics.get(k).is_some_and(|topic| topic.log.is_some()));
+        self.state.lines = each::<wire::ChatLine>(frame.get("lines"))
+            .into_iter()
+            .map(|line| (line.topic.clone(), line))
+            .collect();
         self.upsert_all(moved);
         let root_read = text(frame, "root_read")
             .and_then(|r| r.parse().ok())
@@ -539,7 +549,8 @@ impl Chat {
 
     /// Asks for the messages of a gap in chat `k` down to `boundary`.
     pub(super) fn fill_gap(&mut self, k: &str, boundary: u64) -> Vec<Effect> {
-        if self.state.fetching.contains(k) {
+        // What this app draws from the log lacks nothing.
+        if self.state.fetching.contains(k) || self.logged(Some(k)).is_some() {
             return vec![];
         }
         let Some(before) = self.gap_end(k, boundary) else {
@@ -715,7 +726,11 @@ impl Chat {
                         .as_deref()
                         .and_then(|fleet_key| self.state.unclaimed.remove(fleet_key))
                         .map(|held| retopic(held, &topic.id).collect::<Vec<_>>());
+                    let is_logged = topic.log.is_some();
+                    self.switches(&topic);
                     self.state.topics.insert(topic.id.clone(), topic);
+                    // Drawn from its messages again: what was missing among them is wanted.
+                    let unlogged = !is_logged && self.logged.remove(&k).is_some();
                     if let Some(held) = held {
                         self.upsert_all(held);
                     }
@@ -725,7 +740,9 @@ impl Chat {
                         self.state.early.remove(&k);
                     }
                     // Its history is read: what was missing here before can be had again.
-                    if read && let Some(&boundary) = self.state.gaps.get(&k) {
+                    if (read || unlogged)
+                        && let Some(&boundary) = self.state.gaps.get(&k)
+                    {
                         return self.fill_gap(&k, boundary);
                     }
                 }
@@ -744,6 +761,9 @@ impl Chat {
                     return vec![];
                 };
                 let gone = self.state.topics.remove(&id);
+                self.state.lines.remove(&id);
+                self.logged.remove(&id);
+                self.unswitched.remove(&id);
                 self.changes.topics.insert(id.clone());
                 if self.state.progress.remove(&id).is_some() {
                     self.changes.progress = true;
@@ -891,7 +911,20 @@ impl Chat {
                     }
                 }
             }
+            "chat_line" => {
+                if let Ok(line) = wire::ChatLine::deserialize(frame) {
+                    self.changes.topics.insert(line.topic.clone());
+                    self.state.lines.insert(line.topic.clone(), line);
+                }
+            }
             "read" => {
+                if let (Some(topic), Some(n)) = (text(frame, "topic"), frame["n"].as_u64())
+                    && let Some(line) = self.state.lines.get_mut(&topic)
+                    && text(frame, "log_chat").as_ref() == Some(&line.log_chat)
+                {
+                    line.read_n = line.read_n.max(n);
+                    self.changes.topics.insert(topic);
+                }
                 if let Some(upto) = id(frame, "upto").and_then(|u| u.parse().ok()) {
                     self.mark_read(text(frame, "topic").as_deref(), upto);
                 }

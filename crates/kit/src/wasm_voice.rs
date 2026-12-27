@@ -151,7 +151,8 @@ impl WebVoiceMode {
 #[wasm_bindgen(js_name = narrationText)]
 pub fn narration_text(chat: &WebChatEngine, topic: Option<String>, id: &str) -> String {
     chat.chat
-        .find(topic.as_deref(), id)
+        .shown(topic.as_deref(), id)
+        .as_ref()
         .map(read::narration_text)
         .unwrap_or_default()
 }
