@@ -782,6 +782,28 @@ both! {
     assert!(result.messages[0].image_refs.is_empty());
 }
 
+    fn history_names_a_prompt_by_the_row_the_log_would_have_of_it() {
+    use vendetta_harness::{testing::log_of, wire::{LogSaid, row_source}};
+    let dir = tempdir();
+    let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    write!(codex, "{}", codex_header("codex-rows", dir.path())).unwrap();
+    for text in ["Go on", "Go on", "Then stop"] {
+        let said = json!({"type":"user_message","message":text});
+        writeln!(codex, "{}", json!({"type":"event_msg","payload":said})).unwrap();
+    }
+    let log = log_of(&crate::Codex, "codex-rows", codex.path()).unwrap();
+    let rows = log.records.iter().filter_map(|record| match &record.said {
+        LogSaid::Prompt { text, .. } => {
+            Some((text.clone(), row_source(&record.source, record.part)))
+        }
+        _ => None,
+    });
+    let rows: Vec<_> = rows.collect();
+    let history = history("codex", "codex-rows", Some(codex.path()), 10, false).unwrap().unwrap();
+    let named = history.into_iter().map(|entry| (entry.text, entry.source.unwrap()));
+    assert_eq!((named.collect::<Vec<_>>(), rows.len()), (rows, 3));
+}
+
     fn history_carries_readable_thinking_only_when_asked() {
     let dir = tempdir();
     let shown = |entries: &[HistoryEntry]| {

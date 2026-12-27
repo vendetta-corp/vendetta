@@ -204,6 +204,7 @@ pub(super) fn subject(event: &Value) -> Option<String> {
         "group" => ("group", &event["group"]["id"]),
         "queue" => ("queue", &event["topic"]),
         "agent_progress" => ("agent_progress", &event["topic"]),
+        "chat_line" => ("chat_line", &event["topic"]),
         "read" => ("read", &event["topic"]),
         "tasks" => return Some("tasks".into()),
         "project_files" => return Some("project_files".into()),
@@ -372,7 +373,7 @@ impl State {
     ) -> wire::Snapshot {
         let (messages, joined) = self.snapshot_messages(known);
         wire::Snapshot {
-            lines: Vec::new(),
+            lines: self.chat_lines(),
             epoch: self.epoch.clone(),
             seq: self.seq,
             device: device.to_owned(),
@@ -426,6 +427,8 @@ impl State {
             #[serde(skip_serializing_if = "Vec::is_empty")]
             progress: Vec<wire::AgentProgress>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
+            lines: Vec<wire::ChatLine>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
             older: Vec<String>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             joined: Vec<String>,
@@ -458,6 +461,7 @@ impl State {
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
+            lines: self.chat_lines(),
             older: self.snapshot_older(),
             joined,
             waiting: self.snapshot_waiting(),
@@ -765,9 +769,11 @@ impl State {
         }
         crate::app_wire::derive(&mut message);
         self.link_refs(&mut message);
+        self.name_log(&mut message);
         self.push_quiet(message.clone());
         self.stand_for(&message.topic, &message.id);
         self.emit(json!({"type": "message", "message": message}));
+        self.said_in_list(&message);
     }
 
     /// Marks the chat's newest message as where the owner interrupted the
@@ -805,9 +811,11 @@ impl State {
     ) {
         // Revisions follow the clock, so they keep growing across restarts.
         let rev = self.next_id();
+        let log_chat = self.log_chat_of(topic);
         let Some(message) = self.message_mut(topic, id) else {
             return;
         };
+        super::live_log::name_log(message, log_chat);
         crate::app_wire::derive(message);
         message.rev = rev;
         let mut message = message.clone();
@@ -821,6 +829,7 @@ impl State {
             Some(delta) => self.emit(wire::frame("progress", &delta)),
             None => self.emit(json!({"type": "edit", "message": message})),
         }
+        self.said_in_list(&message);
     }
 
     /// The current copy of messages a `progress` event in `events` changed,

@@ -480,6 +480,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "chat_log_chats",
             "chat_log_file",
             "chat_log_page",
+            "chat_log_row",
         ],
     ),
     (
@@ -669,6 +670,7 @@ mod tests {
         &[
             "approve_project_item",
             "cancel_alert",
+            "chat_log_row",
             "coordinator_remove",
             "create_schedule",
             "delete_schedule",

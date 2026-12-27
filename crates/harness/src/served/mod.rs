@@ -150,6 +150,11 @@ impl Served {
         );
         Ok(&self.kit)
     }
+
+    /// What the log would keep of a transcript, of a harness that keeps none too.
+    pub(crate) fn log_of(&self, read: &LogRead) -> Result<Option<LogPart>> {
+        transcripts::log_part(self.transcripts()?, read)
+    }
 }
 
 impl Harness for Served {
@@ -298,7 +303,7 @@ impl Harness for Served {
             "unsupported: {} has no message log yet",
             self.kit.id
         );
-        transcripts::log_part(self.transcripts()?, read)
+        self.log_of(read)
     }
 
     fn session_files(&self, session: &SessionRef) -> Result<Option<SessionFiles>> {

@@ -2096,7 +2096,7 @@ both! {
 
 both! {
     fn every_form_has_its_words_in_the_log_and_the_owners_in_history_too() {
-        use vendetta_harness::wire::{HistoryRead, LogRead, LogSaid, Noted, SessionRef};
+        use vendetta_harness::wire::{HistoryRead, LogRead, LogSaid, Noted, SessionRef, row_source};
         let steered = |text: &str| json!([
             {"type": "tool_result", "tool_use_id": "t", "content": "ok"},
             {"type": "text", "text": format!("The user sent a new message while you were working:\n{text}")},
@@ -2182,6 +2182,16 @@ both! {
             assert_eq!(prompts[1..], Vec::from_iter(shown), "{what}, in history");
             let part = harness().log_part(&LogRead { session, offset: 0, mark: 0 }).unwrap().unwrap();
             assert_eq!((part.from, part.to > offset), (0, true));
+            // History names each by the row the log has of it.
+            let rows = part.records.iter().filter_map(|record| match &record.said {
+                LogSaid::Prompt { text, unshown: false, .. } if !text.is_empty() => {
+                    Some((text.as_str(), row_source(&record.source, record.part)))
+                }
+                _ => None,
+            });
+            let named = history.iter().filter(|entry| entry.owner && !entry.hidden);
+            let named = named.map(|entry| (entry.text.as_str(), entry.source.clone().unwrap()));
+            assert_eq!(Vec::from_iter(named), Vec::from_iter(rows), "{what}, by its row");
             let said = part.records.iter().filter(|record| record.source == "said");
             let said: Vec<_> = said.filter_map(|record| match &record.said {
                 LogSaid::Prompt { text, images, command: false, unshown, given } => Some(format!(
