@@ -1182,6 +1182,28 @@ describe("the owner's sends", () => {
     }
   });
 
+  it("still go when a snapshot sets their chat aside as their file goes up", async () => {
+    const { store, checked } = sending("written");
+    const [topic] = snapshot.topics;
+    receive(store, { ...snapshot, topics: [{ ...topic, fleet_key: "conversation-a" }] });
+    let uploaded = () => {};
+    vi.spyOn(store.videoUploads, "upload").mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
+    const clientId = store.send("Hi", "t1", undefined, [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }])!;
+    await settled();
+    // A just-started coordinator names the chat by another ID, and by no key yet.
+    receive(store, { ...snapshot, epoch: "f", topics: [{ ...topic, id: "t2" }] });
+    expect(Object.values(store.state.messages).flat()).toEqual([]);
+    uploaded();
+    await settled();
+    await settled();
+    expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId]);
+    // Its answer finds it, and it shows so once a chat has its key.
+    receive(store, { type: "sent", client_id: clientId, id: "m1" });
+    receive(store, { type: "topic", seq: 2, topic: { ...topic, id: "t2", fleet_key: "conversation-a" } });
+    expect(store.state.messages.t2).toMatchObject([{ id: "m1", clientId }]);
+    expect(store.state.messages.t2[0].delivery).not.toBe("sending");
+  });
+
   it("held for this server do not go by themselves to another that stands in for it", async () => {
     const { store, checked } = sending("written");
     const clientId = store.send("Hi", "t1")!;

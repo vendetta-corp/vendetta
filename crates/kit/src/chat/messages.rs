@@ -79,6 +79,14 @@ impl Chat {
             .find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
     }
 
+    /// [`Self::find_local`], or the owner's send in a chat set aside (`unclaimed`), which no chat shows.
+    pub fn find_send(&self, client_id: &str) -> Option<&Message> {
+        self.find_local(client_id).or_else(|| {
+            let mut aside = self.state.unclaimed.values().flatten();
+            aside.find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
+        })
+    }
+
     /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each
     /// chat before the rest, newest first, at most `limit`: a `hello` lists it as `known`, so the server sends only the transcript
     /// history missing here. A transcript's entry goes by its ID, `#ID`, `#ID+` where a reply is

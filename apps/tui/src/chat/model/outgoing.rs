@@ -18,7 +18,7 @@ pub(super) struct Sending {
     /// The server knew it for the one it may have as its uploads began.
     known: bool,
     /// A restart lost it, though the chat may show it taken.
-    lost: bool,
+    pub(super) lost: bool,
 }
 
 struct Upload {
@@ -437,7 +437,7 @@ impl Model {
     fn known_here(&self, client_id: &str) -> bool {
         let server = self.server();
         let server = server.as_deref().unwrap_or(vendetta_kit::chat::PAIRED);
-        let message = self.chat.find_local(client_id);
+        let message = self.chat.find_send(client_id);
         let elsewhere = message.is_some_and(|m| m.went_to.iter().any(|to| to != server));
         self.known_again(client_id) && !elsewhere
     }
@@ -481,10 +481,11 @@ impl Model {
         }) else {
             return Changed::default();
         };
+        // One found nowhere wasn't taken: it still goes.
         let going = self
             .chat
-            .find_local(&client_id)
-            .is_some_and(|m| m.delivery == Some(models::Delivery::Sending));
+            .find_send(&client_id)
+            .is_none_or(|m| m.delivery == Some(models::Delivery::Sending));
         let sending = self.sending.get_mut(&client_id).expect("found");
         if !going && !sending.lost {
             // Taken meanwhile, by its first attempt: it neither goes nor fails.

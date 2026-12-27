@@ -33,8 +33,9 @@ export class SendingSlice {
       else if (replyTo) frame.progress_item = { plan: replyTo.plan, item: replyTo.item };
       if (page) frame.page = page.blob;
       if (attachments.length) {
-        // Taken meanwhile, as the chat shows, it goes no more; one a restart lost does.
-        const going = () => chat.findLocal(this.state, clientId)?.delivery === "sending";
+        // Taken meanwhile, as the chat shows, it goes no more; one a restart lost does, and one
+        // no chat shows, as when a snapshot sets its chat aside.
+        const going = () => (chat.findLocal(this.state, clientId)?.delivery ?? "sending") === "sending";
         try {
           await this.uploadFiles(attachments, (fraction) => this.setUploading(clientId, fraction), clientId);
         } catch (error) {
