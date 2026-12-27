@@ -394,6 +394,8 @@ fn a_log_that_never_opens_is_waited_for_only_so_long() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(started.elapsed() >= limit);
+    // Nothing is saved there: words go as photos do.
+    assert!(inbox::never_opens() && !inbox::saves("claude"));
     // It would wait a minute for a log that may still open.
     let mut send = Sending::of(Some("photo".into()));
     assert!(send.give(&agent.0, &agent.1, "words").unwrap().is_none());
@@ -622,6 +624,7 @@ fn kept(command: bool) -> inbox::Kept {
         naming: None,
         to: None,
         given_ms: None,
+        files: Vec::new(),
     }
 }
 
@@ -896,6 +899,64 @@ fn a_message_of_the_inbox_is_shown_as_its_row_has_it() {
     assert!(given.settle(State::MayHaveArrived, None).unwrap());
     assert!(prompts.keep(&inbox::find("unsure").unwrap().unwrap(), 7));
     assert_eq!(prompts.still_waits("unsure"), None);
+}
+
+/// The files of a message are dated ahead while it waits, have their day once it is given, and go
+/// with one that never is, or whose chat is deleted. No other file is touched.
+#[test]
+fn a_messages_files_last_as_long_as_it_needs_them() {
+    use std::os::unix::fs::PermissionsExt;
+    let desk = Desk::new("log-inbox-files");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let folder = desk.folder.path().join("app.media");
+    fs::create_dir(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let day = Duration::from_secs(24 * 60 * 60);
+    let long_ago = std::time::SystemTime::now() - day * 2;
+    let photo = |name: &str| {
+        let path = folder.join(name);
+        fs::write(&path, "photo").unwrap();
+        let file = fs::File::open(&path).unwrap();
+        file.set_modified(long_ago).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let accept = |request: &str| {
+        let files = vec![photo(request)];
+        let kept = inbox::Kept {
+            files: files.clone(),
+            ..kept(false)
+        };
+        let taken = inbox::accept(&agent, request, "words", &kept).unwrap();
+        (taken, files)
+    };
+    let ahead = |files: &[String]| {
+        let at = fs::metadata(&files[0]).unwrap().modified().unwrap();
+        at.duration_since(std::time::SystemTime::now()).ok()
+    };
+    let (given, its) = accept("given");
+    assert!(ahead(&its).unwrap() > day);
+    Sending::kept(given, false)
+        .give(&agent, &start, "")
+        .unwrap();
+    attached::follow(State::Given, &its);
+    assert!(ahead(&its).is_none() && attached::are_kept(&its));
+
+    let (cancelled, its) = accept("cancelled");
+    assert!(cancelled.settle(State::Cancelled, None).unwrap());
+    assert!(!Path::new(&its[0]).exists() && !attached::are_kept(&its));
+
+    let (_, its) = accept("deleted");
+    keeper.delete(&key()).unwrap();
+    assert!(!Path::new(&its[0]).exists());
+
+    let other = desk.folder.path().join("own.png");
+    fs::write(&other, "own").unwrap();
+    let other = vec![other.to_str().unwrap().to_owned()];
+    assert!(!attached::are_kept(&other));
+    attached::follow(State::Cancelled, &other);
+    assert!(Path::new(&other[0]).exists());
 }
 
 #[test]

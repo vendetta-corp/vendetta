@@ -378,6 +378,8 @@ pub enum InputBlockReason {
     DiskFull,
     /// The agent isn't running; what waits for it goes once it runs again.
     Ended,
+    /// A file the message names is no longer there.
+    FilesGone,
 }
 
 impl InputBlockReason {
@@ -443,6 +445,9 @@ impl InputBlockReason {
                 "The disk of the agent's computer is full, so the message could not be saved there. Free some room, then send it again."
             }
             Self::Ended => "The agent isn't running; the message goes once it runs again.",
+            Self::FilesGone => {
+                "A file of the message is no longer on the agent's computer, so nothing was sent. Send the message again."
+            }
             Self::Busy => {
                 "Another key sequence is being typed into the agent's pane; try again shortly."
             }

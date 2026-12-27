@@ -7,6 +7,7 @@
 //! worked. How far a transcript was read is saved with its rows, so a restart goes on from there.
 //! Transcripts are only ever read. What it prints names chats by the log's own ids, never words.
 
+pub mod attached;
 mod check;
 mod constant;
 mod copier;
@@ -38,7 +39,7 @@ use vendetta_harness::{
     wire::{HistoryRead, LogRead, LogRecord, SessionRef},
 };
 use vendetta_message_log::{
-    Chat, Content, Entry, Error, Fill, Kind, Log, ReadTo, Room, Source, Watch,
+    Chat, Content, Entry, Error, Fill, Kind, Log, ReadTo, Room, Source, State, Watch,
 };
 use vendetta_protocol::{conversation_identity, logged_identity, sandbox_identity};
 
@@ -1104,6 +1105,15 @@ impl Keeper {
         self.wordless.remove(key);
         self.again.remove(key);
         self.given.remove(key);
+        let chat = self.log().chat_of(&key.0, &key.1)?;
+        let unsettled = self.log().unsettled()?;
+        for waits in unsettled {
+            if chat.as_ref().is_some_and(|chat| chat.id == waits.chat)
+                && let Some(kept) = inbox::kept_in(waits.data.as_deref())
+            {
+                attached::follow(State::Cancelled, &kept.files);
+            }
+        }
         // Also one the log has no chat of: a copy of an earlier log may.
         self.log().delete_conversation(&key.0, &key.1)?;
         if let Some(chat) = self.chats.remove(key) {

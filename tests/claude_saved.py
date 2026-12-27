@@ -6,7 +6,7 @@ the Mod installed, and a synthetic loopback model. First each kind of slash comm
 Claude with a text behind it, and all of them settle. Then numbered messages go to one Claude Code
 session, some of them commands or text that starts with a slash, each under a request id of its own:
 from a caller of the worker, which sends one again under the same id until it hears that it was
-accepted, and from a paired device of the app, which sends again what it is told was lost. Meanwhile
+accepted, some with a file that has to be there afterwards, and from a paired device of the app, which sends again what it is told was lost. Meanwhile
 the worker, the app plugin, the Mod's helper, its program, the Mod and Claude itself are killed or
 replaced at random moments, Claude resumed after. In the end every message is in Claude's transcript
 once and in the log as read; one that was on its way as Claude died may be told as "may have
@@ -42,6 +42,7 @@ from app_transport import Client, free_port  # noqa: E402
 
 BUILT = build.BIN
 KEY = 'sk-ant-api03-' + 'x' * 80
+DAY = 24 * 60 * 60
 COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10000)
 MARK = re.compile(r'SAVEDMSG (\d{4})')
@@ -281,6 +282,8 @@ def main():
         start_claude()
         start_worker()
         accepted, tries, failures = {}, collections.Counter(), []
+        media = state / 'claude-saved.media'
+        media.mkdir(mode=0o700)
 
         def send_all():
             control = owned_worker.Control(env, 'claude-saved-test')
@@ -292,6 +295,13 @@ def main():
                     device.send(request, text)
                     time.sleep(random.choice((0, 0, .1, .5)))
                     continue
+                files = {}
+                if number % 5 == 1 and text.startswith('SAVEDMSG'):
+                    file = media / f'{number}.txt'
+                    file.write_text('a file')
+                    # Older than its folder keeps one: only its message does.
+                    os.utime(file, (time.time() - 2 * DAY,) * 2)
+                    text, files = f'{text} {file}', {'files': [str(file)]}
                 deadline = time.monotonic() + 120
                 while True:
                     assert time.monotonic() < deadline, f'{text} was never accepted'
@@ -300,7 +310,8 @@ def main():
                                        if agent['provider'] == 'claude' and agent.get('saves_messages')), None)
                         if listed:
                             tries[number] += 1
-                            answer = control.call('send_message', {'id': listed['id'], 'text': text, 'request': request})
+                            answer = control.call('send_message', {'id': listed['id'], 'text': text, 'request': request,
+                                                                   **files})
                             if answer.get('submitted'):
                                 assert answer['prompt'] == request, answer
                                 accepted[request] = number
@@ -490,6 +501,11 @@ def main():
             keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
             shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
             raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}; kept in {keep}')
+        now = time.time()
+        dates = {file.name: file.stat().st_mtime for file in media.iterdir()}
+        expected = {f'{number}.txt' for number in range(COUNT)
+                    if number % 5 == 1 and number % 3 and words(number).startswith('SAVEDMSG')}
+        assert set(dates) == expected and all(now - DAY < at <= now for at in dates.values()), (dates, expected)
         # Only Claude's own end leaves it unsaid, and it was given to one at a time.
         assert states['may_have_arrived'] <= killed['claude'], (states, killed)
         print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile')

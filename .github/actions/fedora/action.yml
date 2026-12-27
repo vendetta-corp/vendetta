@@ -17,9 +17,12 @@ runs:
     - name: Build tools
       shell: bash
       run: |
-        .github/scripts/retry dnf -y -q install git gcc gcc-c++ clang pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel \
-          alsa-lib-devel pipewire-devel tmux bubblewrap python3 procps-ng util-linux util-linux-script which xz \
-          openssl e2fsprogs libarchive-devel make qemu-img nodejs
+        tools='git gcc gcc-c++ clang pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel
+          alsa-lib-devel pipewire-devel tmux bubblewrap python3 procps-ng util-linux util-linux-script which xz
+          openssl e2fsprogs libarchive-devel make qemu-img nodejs'
+        # Downloaded first: a slow mirror's time limit never stops an install halfway.
+        .github/scripts/retry dnf -y -q install --downloadonly $tools
+        .github/scripts/retry dnf -y -q install $tools
         # Every later curl retries a dropped or refused connection.
         printf 'retry = 5\nretry-connrefused\nconnect-timeout = 30\n' > "$HOME/.curlrc"
         git config --global --add safe.directory "$PWD"
