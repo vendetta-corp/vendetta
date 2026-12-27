@@ -504,8 +504,9 @@ def main():
         expected = {f'{number}.txt' for number in range(COUNT)
                     if number % 5 == 1 and number % 3 and words(number).startswith('SAVEDMSG')}
         assert set(dates) == expected and all(now - DAY < at <= now for at in dates.values()), (dates, expected)
-        # Only Claude's own end leaves it unsaid, and it was given to one at a time.
-        assert states['may_have_arrived'] <= killed['claude'], (states, killed)
+        # Only Claude's own end leaves it unsaid, of two at most: one it had read and not written yet,
+        # and the next, given to it since.
+        assert states['may_have_arrived'] <= 2 * killed['claude'], (states, killed)
         print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile')
     finally:
         if device:
