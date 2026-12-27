@@ -297,6 +297,19 @@ test("a chat read again keeps the reader's place, and one too far behind goes to
   measured.mockRestore();
 });
 
+test("a gap the app fills by itself is refused without a word, and filled later", async () => {
+  await openApp("#/log/w-desk/c-long");
+  await waitFor(() => expect(shown()).toHaveLength(50));
+  await mock("/fail?request=log.earlier&message=No");
+  await mock("/log/say?chat=c-long&text=More&times=80&anew=1");
+  const refused = () => asks("page").filter((frame) => (frame.args as { before?: number }).before !== undefined).length;
+  // Asked again by itself, so the first was refused.
+  await waitFor(() => expect(refused()).toBeGreaterThan(1), { timeout: 8000 });
+  expect(screen.queryByText("Earlier messages couldn't be read")).toBeNull();
+  await mock("/fail?request=log.earlier&clear");
+  await waitFor(() => expect(shown().filter((text) => text === "More")).toHaveLength(80), { timeout: 8000 });
+}, 30_000);
+
 test("names a computer whose chats can't be read, until they can", async () => {
   const { user } = await openApp("#/", { before: () => mock("/log/fail?worker=w-desk&on=1") });
   await openList(user);

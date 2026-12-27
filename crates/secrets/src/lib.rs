@@ -275,8 +275,8 @@ pub struct Secrets {
 /// `(title, detail)`.
 pub type Waiting = (String, Vec<(String, String)>);
 
-/// What the worker gives the card confirming `[owner] agents_may`
-/// (`secret_confirm` with subject `owner_agents`).
+/// What the worker gives the card confirming `[owner] agents_may` and the
+/// coordinator's shared launch settings (`secret_confirm` with subject `owner_agents`).
 pub trait OwnerAgents: Send + Sync {
     /// What waits for the owner: its hash and the card's lines, `None` when
     /// nothing does.
@@ -508,7 +508,8 @@ impl Secrets {
         }
     }
 
-    pub(crate) fn alert(&self, title: &str, text: &str) {
+    /// Alerts the owner.
+    pub fn alert(&self, title: &str, text: &str) {
         let alert = self.alert.lock().unwrap().clone();
         if let Some(alert) = alert {
             alert(title, text);

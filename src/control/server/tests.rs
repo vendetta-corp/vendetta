@@ -232,23 +232,15 @@ fn a_client_that_stops_reading_loses_its_connection_by_the_reply_deadline() {
         ));
     }
     let writer = stream.try_clone().unwrap();
+    let (sent, written) = std::sync::mpsc::channel();
     let flood = std::thread::spawn(move || {
-        let _ = (&writer).write_all(requests.as_bytes());
+        let _ = sent.send((&writer).write_all(requests.as_bytes()));
     });
-    // The worker shuts its end once a reply waited past the deadline.
-    let started = std::time::Instant::now();
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let ready = poll(
-        // No events asked: a hangup is always reported, and the worker shuts both ways.
-        &mut [PollFd::new(&stream, PollFlags::empty())],
-        Some(&Timespec {
-            tv_sec: 20,
-            tv_nsec: 0,
-        }),
-    )
-    .unwrap();
-    assert_eq!(ready, 1, "the connection outlived its reply deadline");
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    // The worker takes no more once its replies fill the socket, and shuts
+    // both ways once one waited past the deadline: the write ends there.
+    let written = written.recv_timeout(std::time::Duration::from_secs(10));
+    let error = written.expect("the connection outlived its reply deadline");
+    assert!(error.is_err(), "every request was taken");
     drop(stream);
     flood.join().unwrap();
 }
@@ -2265,7 +2257,8 @@ fn an_owner_call_from_a_tmux_pane_is_judged_by_its_configured_plugin() {
     fs::rename(&tmux_socket, &moved).unwrap();
     let (_, answer) = ask("socketless");
     // A tmux server on another socket meanwhile is not the configured one:
-    // its pane is judged by its holder, as before.
+    // its pane is judged by its holder, as before. A Mac does not say which
+    // path a server listens on, so there any may be the configured one.
     let other = TmuxServer("other.sock".into(), directory.path().to_owned());
     other.run(&[
         "-f",
@@ -2282,12 +2275,15 @@ fn an_owner_call_from_a_tmux_pane_is_judged_by_its_configured_plugin() {
     let (_, elsewhere) = caller(&other, "other-report.sock")("elsewhere");
     // Back, so the test's own server is killed at its end.
     fs::rename(&moved, &tmux_socket).unwrap();
-    assert!(
+    let refused = |answer: &str| {
         answer.contains("owner_only")
-            && answer.contains("no tmux server listens on the socket Vendetta is configured for"),
-        "{answer}"
-    );
-    assert!(elsewhere.starts_with("granted "), "{elsewhere}");
+            && answer.contains("no tmux server listens on the socket Vendetta is configured for")
+    };
+    assert!(refused(&answer), "{answer}");
+    match cfg!(target_os = "macos") {
+        true => assert!(refused(&elsewhere), "{elsewhere}"),
+        false => assert!(elsewhere.starts_with("granted "), "{elsewhere}"),
+    }
 }
 
 /// The coordinator's plugin that reads a `local://` reference on the

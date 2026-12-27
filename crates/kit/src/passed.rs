@@ -11,6 +11,11 @@ fn text(frame: &Value, field: &str) -> Option<String> {
     frame.get(field)?.as_str().map(str::to_owned)
 }
 
+/// What a frame tells the owner in its `field`, without a cut link's code.
+fn said(frame: &Value, field: &str) -> Option<String> {
+    text(frame, field).map(|text| crate::agent_toasts::without_cut_code(&text))
+}
+
 fn flag(frame: &Value, field: &str) -> bool {
     frame.get(field).and_then(Value::as_bool) == Some(true)
 }
@@ -52,7 +57,7 @@ pub fn read(kind: &str, frame: &Value, index: Option<usize>) -> Vec<Effect> {
     match kind {
         "error" => {
             let code = text(frame, "code").unwrap_or_else(|| "error".to_owned());
-            let message = text(frame, "message").unwrap_or_else(|| "Request failed".to_owned());
+            let message = said(frame, "message").unwrap_or_else(|| "Request failed".to_owned());
             match (code.as_str(), text(frame, "id")) {
                 // Refused before it ran: certainly not applied.
                 ("request" | "busy", Some(request)) => vec![Effect::Result(RequestResult {
@@ -72,7 +77,7 @@ pub fn read(kind: &str, frame: &Value, index: Option<usize>) -> Vec<Effect> {
             }
         }
         // A warning: the press it answers did nothing, or its outcome is unknown.
-        "toast" => text(frame, "text")
+        "toast" => said(frame, "text")
             .map(|text| Effect::Toast {
                 text,
                 warning: flag(frame, "warning"),
@@ -130,7 +135,11 @@ fn result(kind: &str, frame: &Value) -> Option<Effect> {
             | "transcribe_result"
     );
     let value = if whole {
-        frame.clone()
+        let mut frame = frame.clone();
+        if let Some(message) = said(&frame, "message") {
+            frame["message"] = message.into();
+        }
+        frame
     } else if kind == "page_result" {
         // A page's saved state, or a pin; absent when nothing was saved.
         frame.get("data").cloned().unwrap_or(Value::Null)
@@ -143,7 +152,7 @@ fn result(kind: &str, frame: &Value) -> Option<Effect> {
         request,
         ok,
         message: (!ok)
-            .then(|| text(frame, "message").unwrap_or_else(|| "Request failed".to_owned())),
+            .then(|| said(frame, "message").unwrap_or_else(|| "Request failed".to_owned())),
         uncertain: reason.is_none() && flag(frame, "uncertain"),
         busy: false,
         reason,
