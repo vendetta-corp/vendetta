@@ -82,6 +82,7 @@ impl Plugin for Omp {
                 RewritesTranscripts,
                 ConversationTitles,
                 SystemInstructions,
+                NamesMessages,
             ],
             detect: Detect {
                 names: owned(&["omp"]),

@@ -6,7 +6,7 @@ use super::{
     recent_read, serialized_key,
 };
 use serde_json::{Value, json};
-use vendetta_agents::agents::stopping;
+use vendetta_agents::agents::{message_log::Sending, stopping};
 use vendetta_harness::wire::Process;
 
 /// How long a stop waits for the signalled agent to exit before it reports an
@@ -835,10 +835,11 @@ impl Control {
         if agent.question_pending || text.len() > 64 * 1024 {
             return Ok(receipt(false)?);
         }
+        let origin = self.prompt_origin(None)?;
         let written = if self.already_written() {
             text.to_owned()
         } else {
-            vendetta_protocol::prompt_lines::written(&self.prompt_origin(None)?, text)
+            vendetta_protocol::prompt_lines::written(&origin, text)
         };
         let text = written.as_str();
         // A provider with no native images gets them as files written here,
@@ -863,14 +864,27 @@ impl Control {
             .get(id)
             .context("Agent identity unavailable")?
             .start;
-        match vendetta_agents::agents::interactive::send_image(&agent, start, images, text) {
+        let mut message = Sending::of(request.map(str::to_owned));
+        message.from(&origin);
+        let sent = vendetta_agents::agents::interactive::send_image(
+            &agent,
+            start,
+            images,
+            text,
+            &mut message,
+        );
+        match sent {
             Ok(()) => {
                 self.prompted(id, None);
                 if !text.trim().is_empty() {
                     let named = self.naming_for(id, text);
                     self.named(named, agent.provider.as_str());
                 }
-                Ok(receipt(true)?)
+                let mut sent = receipt(true)?;
+                if let Some(row) = message.row() {
+                    sent["row"] = serde_json::to_value(row)?;
+                }
+                Ok(sent)
             }
             Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
                 Ok(receipt(false)?)

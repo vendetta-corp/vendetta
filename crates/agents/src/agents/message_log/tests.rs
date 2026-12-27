@@ -2,6 +2,7 @@
 
 mod found;
 mod given;
+mod rewritten;
 mod sandboxes;
 
 use super::*;
