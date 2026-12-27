@@ -892,3 +892,67 @@ fn a_message_cancelled_as_its_last_try_was_refused_is_told_as_its_worker_says() 
         assert_eq!(went, ran, "{told:?}");
     }
 }
+
+/// Nor is one held for an approval sent again by its device, once it was cancelled or dropped by a
+/// /stop: the router died before anything else was saved.
+#[test]
+fn a_held_message_that_was_cancelled_or_stopped_is_not_asked_for_again() {
+    for stop in [false, true] {
+        let (directory, harness, mut router) = saving("approval", waits(None));
+        harness.lock().agents[0]["saves_messages"] = json!(false);
+        say(&harness, &router, 1, "held words");
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert!(!router.held_prompts.is_empty());
+        if stop {
+            say(&harness, &router, 2, "/stop");
+        } else {
+            press_cancel(&harness, &router, 2, "1");
+        }
+        router.tick().unwrap();
+        assert!(router.held_prompts.is_empty(), "{stop}");
+        drop(router);
+        harness.lock().rich_updates.clear();
+        assert_not_asked_again(reopen(&directory, &harness), &harness, "request-1");
+    }
+}
+
+/// The same of one behind a message that is still on its way.
+#[test]
+fn a_message_cancelled_behind_another_is_not_asked_for_again() {
+    let (directory, there, harness) = desk();
+    let mut router = at_desk(&directory, &harness);
+    there.lock().unwrap().saves = true;
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| !h.waits.is_empty());
+    say(&harness, &router, 2, "behind");
+    let end = Instant::now() + Duration::from_secs(20);
+    while router.sending.iter().all(|send| send.held.is_empty()) {
+        assert!(Instant::now() < end);
+        router.tick().unwrap();
+    }
+    press_cancel(&harness, &router, 3, "2");
+    router.tick().unwrap();
+    assert!(router.sending.iter().all(|send| send.held.is_empty()));
+    drop(router);
+    harness.lock().rich_updates.clear();
+    let router = at_desk(&directory, &harness);
+    is_back(&there);
+    assert_not_asked_again(router, &harness, "request-2");
+}
+
+/// Everything the router before `router` left is settled, and `request` was not told as lost.
+fn assert_not_asked_again(mut router: Router, harness: &Arc<Mutex<Harness>>, request: &str) {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        router.tick().unwrap();
+        if router.state.owed.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let lost = format!("{:?}", harness.lock().lost);
+    assert!(!lost.contains(request), "{lost}");
+}

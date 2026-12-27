@@ -143,7 +143,7 @@ impl Cache {
         let (count, bytes) = self.clean(&directory, SystemTime::now())?;
         ensure!(
             count < self.max_files && size <= self.max_bytes.saturating_sub(bytes),
-            "Photo cache is full; retained attachments cannot be evicted before 24 hours"
+            "Photo cache is full; attachments stay for 24 hours, or while their message waits"
         );
         for _ in 0..8 {
             let name = random_name(prefix, extension)?;

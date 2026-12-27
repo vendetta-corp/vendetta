@@ -111,7 +111,8 @@ impl Router {
         }
     }
 
-    /// The message `sequence` goes where no worker saves it: sent again, it could run twice.
+    /// The message `sequence` goes where no worker saves it, or was cancelled: it is not to be sent
+    /// again.
     pub(super) fn disown(&mut self, sequence: i64) {
         self.state
             .owed
