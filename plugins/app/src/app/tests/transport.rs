@@ -153,6 +153,7 @@ fn history_arrives_as_one_frame() {
         (state.epoch.clone(), state.seq)
     };
     let entry = |owner: bool, response: bool, text: &str, key: u64| crate::HistoryEntry {
+        source: None,
         owner,
         text: text.into(),
         ts_ms: 1_700_000_000_000 + key as i64,
