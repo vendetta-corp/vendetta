@@ -531,6 +531,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               pending={pending}
               clearPending={clearPending}
               onUsage={openUsage}
+              onDetails={openDetails}
             />
           )}
         </MessageBox>

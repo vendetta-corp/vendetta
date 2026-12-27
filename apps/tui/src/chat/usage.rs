@@ -15,6 +15,9 @@ use serde_json::Value;
 /// How often the open view reads its agent again.
 pub(crate) const REREAD_MS: i64 = 10_000;
 
+/// How often the message box reads its agent again while a turn runs on screen.
+pub(crate) const FIGURE_MS: i64 = 30_000;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Model {
     pub id: String,
@@ -181,11 +184,12 @@ pub(crate) fn tokens(n: u64) -> String {
     n.to_string()
 }
 
+/// At most 100: a switch to a smaller model may leave more than it holds.
 fn percent_of(used: u64, window: u64) -> u64 {
     if window == 0 {
         0
     } else {
-        ((used as f64 / window as f64) * 100.0).round() as u64
+        ((used as f64 / window as f64) * 100.0).round().min(100.0) as u64
     }
 }
 
@@ -201,6 +205,61 @@ pub(crate) fn context_line(context: Option<(u64, Option<u64>)>) -> String {
             percent_of(used, window)
         ),
     }
+}
+
+impl Info {
+    /// Whether its harness may say how full the context is: one that counts tokens and names no
+    /// window doesn't. After a compaction it has no count yet.
+    pub(crate) fn may_tell_figure(&self) -> bool {
+        self.supported && self.context.is_none_or(|(_, window)| window.is_some())
+    }
+}
+
+/// What an agent runs on and how full its context is, for its message box's rule: "Opus 5.6 ·
+/// high · 42%". In fewer cells than that takes the effort goes first, then the model.
+pub(crate) fn facts(info: &Info, room: usize) -> Option<Line<'static>> {
+    let muted = Style::default().fg(MUTED);
+    let model = info.model.as_ref().map(|model| {
+        let name = if model.name.is_empty() {
+            &model.id
+        } else {
+            &model.name
+        };
+        Span::styled(name.clone(), muted)
+    });
+    let effort = info.model.as_ref().and_then(|model| model.effort.clone());
+    let effort = effort.map(|effort| Span::styled(effort, muted));
+    let context = info
+        .context
+        .and_then(|(used, window)| Some(percent_of(used, window?) as u32));
+    let context = context.map(|percent| {
+        let tone = match vendetta_kit::live::usage_band(percent) {
+            0 => MUTED,
+            1 => YELLOW,
+            _ => RED,
+        };
+        let figure = vendetta_kit::live::context_figure(percent);
+        Span::styled(figure, Style::default().fg(tone))
+    });
+    [
+        vec![model.clone(), effort, context.clone()],
+        vec![model, context.clone()],
+        vec![context],
+    ]
+    .into_iter()
+    .map(|parts| {
+        let mut line = Line::default();
+        for part in parts.into_iter().flatten() {
+            line.push_span(Span::styled(
+                if line.spans.is_empty() { " " } else { " · " },
+                muted,
+            ));
+            line.push_span(part);
+        }
+        line.push_span(" ");
+        line
+    })
+    .find(|line| line.spans.len() > 1 && line.width() <= room)
 }
 
 /// How long ago something was recorded: "just now", "5 min ago", "3 hours ago".

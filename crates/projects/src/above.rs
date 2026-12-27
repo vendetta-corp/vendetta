@@ -73,6 +73,23 @@ impl vendetta_agents::agents::above::Above for Areas {
         vendetta_people::proxies::host_login()
     }
 
+    fn falls_back(&self, login: vendetta_protocol::LoginProvider) -> bool {
+        vendetta_people::proxies::falls_back(login)
+    }
+
+    fn unfallen(
+        &self,
+        provider: &str,
+        logins: vendetta_base::logins::Logins,
+        fallen: &[vendetta_protocol::LoginProvider],
+    ) -> vendetta_base::logins::Logins {
+        crate::rules::unfallen_here(provider, logins, fallen)
+    }
+
+    fn coordinator_lacks(&self, login: vendetta_protocol::LoginProvider) -> bool {
+        vendetta_people::claude_proxy::coordinator_lacks(login)
+    }
+
     fn coordinator_login(&self) -> bool {
         vendetta_people::claude_proxy::available(vendetta_base::logins::Login::Coordinator)
     }
