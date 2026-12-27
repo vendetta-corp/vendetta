@@ -1,6 +1,7 @@
 //! All chats: the chats read from the message log (docs/app-protocol.md, "The message log")
-//! through the kit's `LogBook`. It asks only while the owner sees them, and keeps them in memory
-//! alone.
+//! through the kit's `LogBook`, which the open chat of one draws from too (`live.rs`). It asks only
+//! while the owner sees them, and keeps them in memory alone.
+use super::live::Live;
 use super::{Arrived, Changed, Model};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -13,15 +14,18 @@ use vendetta_kit::models::{Message, Sender};
 /// A chat of the log: its computer's worker, and its ID there.
 pub(crate) type Name = (String, String);
 
-/// The most of a picture read for its preview.
+/// The most of a picture read for its preview, and of a file to open it.
 const PICTURE: usize = 32 * 1024 * 1024;
+const OPENED: usize = 256 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct Log {
     pub book: LogBook,
-    /// In place of the list, and drawn in the last frame.
+    /// All chats in place of the list.
     pub shown: bool,
+    /// The last frame drew those, or the open chat from here.
     pub seen: bool,
+    pub live: Live,
     pub query: String,
     pub selected: usize,
     /// The first chat of the list on screen.
@@ -37,8 +41,16 @@ pub(crate) struct Log {
     pub older: bool,
     /// When what was refused is asked for again.
     again: Option<Instant>,
-    /// Pictures being read, by request: the blob, and its bytes so far.
-    files: HashMap<String, (String, Vec<u8>)>,
+    /// Files being read, by request.
+    files: HashMap<String, Reading>,
+}
+
+/// A file of the log, read in parts.
+struct Reading {
+    blob: String,
+    bytes: Vec<u8>,
+    /// The name to open it under; none for a picture's preview.
+    opens: Option<String>,
 }
 
 impl Log {
@@ -68,10 +80,13 @@ impl Log {
 impl Model {
     /// Sends what the book asks for, while the owner sees it.
     pub(crate) fn log_ask(&mut self) {
-        if !self.log.shown || !self.log.seen || !self.online() {
+        let shows = self.log.shown || self.log.live.name.is_some();
+        if !shows || !self.log.seen || !self.online() {
             return;
         }
+        self.want_older();
         for ask in self.log.book.asks() {
+            self.live_asked(&ask);
             self.outbox.push(
                 json!({"type": "log", "request": ask.id, "action": ask.action, "args": ask.args}),
             );
@@ -94,8 +109,8 @@ impl Model {
         }
         log.older = false;
         log.list = None;
-        for (_, (blob, _)) in log.files.drain() {
-            self.previews_asked.remove(&blob);
+        for (_, file) in log.files.drain() {
+            self.previews_asked.remove(&file.blob);
         }
         log.shown
     }
@@ -135,18 +150,20 @@ impl Model {
         request: &str,
         answer: Result<&Value, &String>,
     ) -> Option<Changed> {
-        if let Some((blob, bytes)) = self.log.files.remove(request) {
-            self.logged_part(blob, bytes, answer.ok());
+        if let Some(file) = self.log.files.remove(request) {
+            self.logged_part(file, answer);
             return Some(Changed::default());
         }
         if !self.log.book.waits_for(request) {
             return None;
         }
         let title = self.log.title();
+        let live = self.live_before(request);
         let changed = match answer {
             Ok(value) => self.log.book.answered(request, &value.to_string()),
             Err(why) => self.log.book.failed(request, Some(why)),
         };
+        let live_changed = self.live_answered(live, &changed, answer.is_err());
         if let Some(say) = changed.say.filter(|_| self.log.shown) {
             self.toast = Some((say.to_owned(), true));
         }
@@ -162,6 +179,7 @@ impl Model {
             self.log_relist();
         }
         Some(Changed {
+            open: live_changed,
             log: changed.list,
             // It names its messages by its title.
             log_open: open || self.log.title() != title,
@@ -169,38 +187,68 @@ impl Model {
         })
     }
 
-    // MARK: Pictures
+    // MARK: Files
 
     /// Reads the log's picture `blob` for its preview; false for any other blob.
     pub(super) fn fetch_logged(&mut self, blob: &str) -> bool {
-        let logged = vendetta_kit::log_view::file_of(blob).is_some();
-        if logged {
-            self.ask_part(blob.to_owned(), Vec::new());
-        }
-        logged
+        self.read_logged(blob, None)
     }
 
-    fn ask_part(&mut self, blob: String, bytes: Vec<u8>) {
-        let Some([worker, hash, _]) = vendetta_kit::log_view::file_of(&blob) else {
+    /// Reads the log's file `blob`, to open it as `opens` or preview it; false for any other blob.
+    pub(super) fn read_logged(&mut self, blob: &str, opens: Option<String>) -> bool {
+        let is_logged = vendetta_kit::log_view::file_of(blob).is_some();
+        if is_logged {
+            self.ask_part(Reading {
+                blob: blob.to_owned(),
+                bytes: Vec::new(),
+                opens,
+            });
+        }
+        is_logged
+    }
+
+    fn ask_part(&mut self, file: Reading) {
+        let Some([worker, hash, _]) = vendetta_kit::log_view::file_of(&file.blob) else {
             return;
         };
-        let args = json!({"worker": worker, "hash": hash, "offset": bytes.len()});
+        let args = json!({"worker": worker, "hash": hash, "offset": file.bytes.len()});
         let request = self.next_id("picture");
         self.outbox
             .push(json!({"type": "log", "request": request, "action": "file", "args": args}));
-        self.log.files.insert(request, (blob, bytes));
+        self.log.files.insert(request, file);
     }
 
-    fn logged_part(&mut self, blob: String, mut bytes: Vec<u8>, value: Option<&Value>) {
-        let part = value.and_then(|value| STANDARD.decode(value["data"].as_str()?).ok());
-        match part {
-            Some(part) if part.is_empty() => self.arrived.push(Arrived::Preview { blob, bytes }),
-            Some(part) if bytes.len() + part.len() <= PICTURE => {
-                bytes.extend(part);
-                self.ask_part(blob, bytes);
+    fn logged_part(&mut self, mut file: Reading, answer: Result<&Value, &String>) {
+        let part = answer.map(|value| STANDARD.decode(value["data"].as_str().unwrap_or("")));
+        let most = if file.opens.is_some() {
+            OPENED
+        } else {
+            PICTURE
+        };
+        let why = match part {
+            Ok(Ok(part)) if part.is_empty() && !file.bytes.is_empty() => {
+                let Reading { blob, bytes, opens } = file;
+                match opens {
+                    Some(name) => {
+                        // Its hash tells it from another of the same name.
+                        let hash = vendetta_kit::log_view::file_of(&blob).map(|[_, hash, _]| hash);
+                        self.open_bytes(hash.unwrap_or_default(), &name, &bytes);
+                    }
+                    None => self.arrived.push(Arrived::Preview { blob, bytes }),
+                }
+                return;
             }
-            // Its line stays.
-            _ => {}
+            Ok(Ok(part)) if !part.is_empty() && file.bytes.len() + part.len() <= most => {
+                file.bytes.extend(part);
+                return self.ask_part(file);
+            }
+            Ok(Ok(part)) if !part.is_empty() => "It is too large to open here",
+            Ok(_) => "It can no longer be opened",
+            Err(why) => why,
+        };
+        // A preview stays its line.
+        if file.opens.is_some() {
+            self.toast = Some((why.to_owned(), true));
         }
     }
 }

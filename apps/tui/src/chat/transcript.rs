@@ -151,6 +151,7 @@ pub(crate) fn tool_part_key(id: &str) -> Option<&str> {
 
 /// `messages`, a chat's whole list as the engine holds it, drawn `width`
 /// columns wide at `now_ms`.
+#[cfg(test)]
 pub(crate) fn transcript(
     messages: &[Message],
     view: &TranscriptView,
@@ -241,6 +242,10 @@ pub(crate) fn drawn(
             .any(|&at| rows.interrupted.contains(&rows.shown[at].id))
         {
             out.lines.push(Line::styled("■ Interrupted", dim()));
+        }
+        if (row.messages.iter()).any(|&at| rows.shown[at].unlogged) {
+            out.lines
+                .push(Line::styled("Not in the message log", dim()));
         }
         if !row_spanned {
             out.spans.push((row.id.clone(), start..out.lines.len()));
