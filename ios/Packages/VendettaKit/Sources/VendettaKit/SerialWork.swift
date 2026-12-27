@@ -28,6 +28,9 @@ public final class SerialWork: @unchecked Sendable {
         }
     }
 
+    /// Does it in its turn, before returning.
+    public func now<T>(_ work: () -> T) -> T { queue.sync(execute: work) }
+
     private final class Flag: @unchecked Sendable {
         private let lock = NSLock()
         private var value = false
