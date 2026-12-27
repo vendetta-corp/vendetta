@@ -1293,6 +1293,20 @@ test('what Claude refuses after Escape, over a turn or a command, says so until 
     assert.equal(await send('hello', '8'), 'stopped');
     await harness.invoke('prompt.submit', { text: 'typed', origin: composer }, async e => ({ text: e.text }));
     assert.equal(await send('hello', '9'), 'rejected');
+    // What Claude takes from its own apps lifts it too; what nobody sent does not.
+    const enters = {
+      prompt: origin => harness.invoke('prompt.submit', { text: 'sent', origin }, async e => ({ text: e.text })),
+      command: origin => harness.invoke('command.run', { command: 'cost', args: '', origin }, async () => ({})),
+    };
+    let id = 10;
+    for (const [what, enter] of Object.entries(enters)) {
+      for (const [kind, status] of [['task-notification', 'stopped'], ['scheduled-trigger', 'stopped'], ['bridge', 'rejected']]) {
+        await escape();
+        await enter({ kind });
+        await harness.invoke('turn.complete', { turnId: 't', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+        assert.equal(await send('hello', (id++).toString(16)), status, `${what} ${kind}`);
+      }
+    }
   } finally { await harness.close(); }
 });
 
