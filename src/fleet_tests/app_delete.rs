@@ -151,14 +151,39 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
     let chats: Chats = Arc::default();
     let app = connect(&socket);
     let stop = Arc::new(AtomicBool::new(false));
+    // A chat bound once the plan of its deletion was read twice, before it is carried out.
+    let late: Chats = Arc::default();
+    // The process whose chat goes to another, `(from, to)`, once a plan read it.
+    let moving: Arc<Mutex<Option<(String, String)>>> = Arc::default();
     let answering = {
-        let (chats, stop) = (chats.clone(), stop.clone());
+        let (chats, late, stop) = (chats.clone(), late.clone(), stop.clone());
+        let moving = moving.clone();
         let socket = socket.clone();
         // Its own connection, as the router's service is apart from the router.
         let service = serve_bound_topics(&socket, APP);
         thread::spawn(move || {
+            let mut asked_of_late = 0;
             while !stop.load(Ordering::Acquire) {
-                answer_calls(&service, APP, &chats);
+                let Some(question) = asked(&service, APP, Duration::from_millis(100)) else {
+                    continue;
+                };
+                let mut late = late.lock().unwrap();
+                let process = question.1["process_key"].clone();
+                answer(&service, question, &chats);
+                if late.iter().any(|(_, its, _)| process == its.as_str()) {
+                    asked_of_late += 1;
+                    if asked_of_late == 2 {
+                        chats.lock().unwrap().append(&mut late);
+                    }
+                }
+                let mut moving = moving.lock().unwrap();
+                if let Some((_, to)) = moving.take_if(|(from, _)| process == from.as_str()) {
+                    for (_, its, _) in chats.lock().unwrap().iter_mut() {
+                        if process == its.as_str() {
+                            its.clone_from(&to);
+                        }
+                    }
+                }
             }
         })
     };
@@ -201,8 +226,8 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
     );
     // As the app has it.
     vendetta_protocol::computers::name(&a_id, &mut on_a);
-    for (agent, thread) in [(&on_b, "t1"), (&on_a, "t2")] {
-        chats.lock().unwrap().push((
+    for (agent, thread, bound) in [(&on_b, "t1", &chats), (&on_a, "t2", &late)] {
+        bound.lock().unwrap().push((
             agent["conversation_key"].as_str().unwrap().to_owned(),
             agent["process_key"].as_str().unwrap().to_owned(),
             thread.to_owned(),
@@ -233,6 +258,29 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
         assert_eq!(request["state"], "ready", "{request}");
     }
     assert!(!theirs.alive() && !ours.alive());
+
+    // Its chat goes to a process the conversation runs in again before the plan is carried out:
+    // nothing of it is deleted.
+    let again = a.0.start_agent(&a.0.dir, "app-delete-again");
+    let mut on_a = wait(
+        || "A lists its second agent idle".into(),
+        || listed(None, again.pid),
+    );
+    vendetta_protocol::computers::name(&a_id, &mut on_a);
+    let key = |name: &str| on_a[name].as_str().unwrap().to_owned();
+    let (conversation, from) = (key("conversation_key"), key("process_key"));
+    let to = on_b["process_key"].as_str().unwrap().to_owned();
+    (chats.lock().unwrap()).push((conversation.clone(), from.clone(), "t4".into()));
+    *moving.lock().unwrap() = Some((from, to));
+    let refused = app
+        .call("delete_agent", json!({"agent": conversation}))
+        .unwrap();
+    assert_ne!(refused["deleted"], true, "{refused}");
+    let told = "It was stopped but not deleted; delete it again";
+    assert!(refused.to_string().contains(told), "{refused}");
+    assert!(moving.lock().unwrap().is_none());
+    let requests = app.call("deletions_list", json!({})).unwrap();
+    assert!(!requests.to_string().contains(&conversation), "{requests}");
 
     // Deleted on B itself, as its chooser or auto-delete does: B tells the
     // coordinator, and A deletes the app's chat as well.
@@ -845,4 +893,114 @@ fn a_conversation_with_only_its_chats_left_goes_unless_kept() {
         assert_eq!(deleted["topics"], 1, "{deleted}");
     });
     assert_eq!(deletions_of(&service, &key).len(), 1);
+}
+
+/// A chat bound during the first try goes, before the next plan, with the process the
+/// conversation runs in again.
+#[test]
+fn a_chat_that_came_and_went_with_a_resumed_agent_stops_its_deletion() {
+    resumed_while_deleted(true);
+}
+
+/// The conversation runs again by the next plan, its new chat still with the process that ended.
+#[test]
+fn a_conversation_resumed_between_two_tries_is_not_deleted() {
+    resumed_while_deleted(false);
+}
+
+fn resumed_while_deleted(chat_moves: bool) {
+    const SESSION: &str = "app-delete-resumed";
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (bridge, socket) = (
+        scratch.path().join("bridge.py"),
+        scratch.path().join("app.sock"),
+    );
+    std::fs::write(&bridge, BRIDGE).unwrap();
+    let coordinator = Coordinator::start(&format!(
+        "[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        bridge.to_str().unwrap(),
+        socket.to_str().unwrap()
+    ));
+    let a = Worker::start("a", "");
+    let a_id = a.join(&coordinator, "a");
+    let app = connect(&socket);
+    let service = serve_bound_topics(&socket, APP);
+    wait(
+        || "A lists the coordinator's app's service".into(),
+        || {
+            a.call("services", json!({}))["services"]
+                .as_array()?
+                .iter()
+                .any(|service| service["name"] == APP)
+                .then_some(())
+        },
+    );
+    let listed = |pid: u32| {
+        a.call("list_agents", json!({}))["agents"]
+            .as_array()?
+            .iter()
+            .find(|listed| listed["pid"] == pid && listed["state"] == "idle")
+            .cloned()
+    };
+    let first = a.0.start_agent(&a.0.dir, SESSION);
+    let own = wait(|| "A lists its agent idle".into(), || listed(first.pid));
+    a.owner(
+        "mute_agents",
+        json!({"agents": [own["conversation_key"]], "muted": true}),
+    );
+    // As the app has it.
+    let mut on_a = own.clone();
+    vendetta_protocol::computers::name(&a_id, &mut on_a);
+    let key = |name: &str| on_a[name].as_str().unwrap().to_owned();
+    let (conversation, from) = (key("conversation_key"), key("process_key"));
+
+    let chats: Chats = Arc::default();
+    let (answered, second) = thread::scope(|scope| {
+        let deleting = scope.spawn(|| app.call("delete_agent", json!({"agent": conversation})));
+        let (mut asks, mut second) = (0, None);
+        while !deleting.is_finished() {
+            let Some(question) = asked(&service, APP, Duration::from_millis(50)) else {
+                continue;
+            };
+            if question.1["process_key"] != from.as_str() {
+                answer(&service, question, &chats);
+                continue;
+            }
+            asks += 1;
+            if asks == 3 {
+                // Asked last as the first try is carried out, with the chat there by now.
+                assert!(!first.alive());
+                chats
+                    .lock()
+                    .unwrap()
+                    .push((conversation.clone(), from.clone(), "t5".into()));
+                if !chat_moves {
+                    second = Some(a.0.start_agent(&a.0.dir, SESSION));
+                }
+            }
+            answer(&service, question, &chats);
+            if asks == 3 && chat_moves {
+                // The next try looked for a running agent before this one is up, and asks after.
+                let again = a.0.start_agent(&a.0.dir, SESSION);
+                let to = from
+                    .replace(&first.pid.to_string(), &again.pid.to_string())
+                    .replace(&first.start, &again.start);
+                chats.lock().unwrap()[0].1 = to;
+                second = Some(again);
+            }
+        }
+        (deleting.join().unwrap(), second.expect("asked thrice"))
+    });
+    if let Ok(answered) = answered {
+        assert_ne!(answered["deleted"], true, "{answered}");
+    }
+    assert!(second.alive());
+    let now = wait(
+        || "A lists the resumed agent idle".into(),
+        || listed(second.pid),
+    );
+    assert_eq!(now["conversation_key"], own["conversation_key"], "{now}");
+    assert_eq!(now["muted"], true, "{now}");
+    let requests = app.call("deletions_list", json!({})).unwrap();
+    assert!(!requests.to_string().contains(SESSION), "{requests}");
 }
