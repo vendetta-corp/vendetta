@@ -3471,13 +3471,17 @@ public struct WireLogComputer: Codable, Equatable, Sendable {
 	public let as_of: Int64?
 	/// Its log can't be read now; the others can.
 	public let failed: Bool?
+	/// How many logs it lost are read here with it: with another number than before its chats are
+	/// listed again.
+	public let earlier: UInt32?
 
-	public init(worker: String, name: String?, at: WireLogPlace?, as_of: Int64?, failed: Bool?) {
+	public init(worker: String, name: String?, at: WireLogPlace?, as_of: Int64?, failed: Bool?, earlier: UInt32?) {
 		self.worker = worker
 		self.name = name
 		self.at = at
 		self.as_of = as_of
 		self.failed = failed
+		self.earlier = earlier
 	}
 }
 

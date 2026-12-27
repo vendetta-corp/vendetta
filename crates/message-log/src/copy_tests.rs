@@ -118,6 +118,60 @@ fn a_copy_of_an_earlier_version_is_read_and_goes_on() {
     }
 }
 
+/// The coordinator, or the computer alone, goes back to a version whose places named no openings before
+/// them. Its statements are as they were there.
+#[test]
+fn a_copy_made_now_goes_on_in_an_earlier_version_and_back() {
+    let mut pair = pair();
+    pair.reopen_home();
+    say(&mut pair.home, "a", "one");
+    pair.copy(100, 1);
+    let named = |copy: &Copied| copy.stands().unwrap().unwrap().before.len();
+    assert!(named(&pair.copy) > 0);
+
+    // The coordinator: it opens, reads and writes the copy.
+    say(&mut pair.home, "a", "two");
+    let at = pair.copy.stands().unwrap().unwrap();
+    let old = &pair.copy.now.db;
+    old.execute_batch(
+        "CREATE TABLE IF NOT EXISTS copied (
+             epoch TEXT NOT NULL,
+             rev   INTEGER NOT NULL,
+             seen  INTEGER NOT NULL
+         );",
+    )
+    .unwrap();
+    let place: (String, i64, i64) = old
+        .query_row("SELECT epoch, rev, seen FROM copied", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(place, (at.epoch, at.rev, at.seen));
+    old.execute("DELETE FROM copied", []).unwrap();
+    old.execute(
+        "INSERT INTO copied (epoch, rev, seen) VALUES (?1, ?2, ?3)",
+        place,
+    )
+    .unwrap();
+    pair.reopen();
+    assert_eq!(named(&pair.copy), 0);
+    pair.copy(100, 1);
+    pair.same();
+    assert!(named(&pair.copy) > 0);
+
+    // The computer: its places come back without them.
+    say(&mut pair.home, "a", "three");
+    let at = pair.copy.stands().unwrap();
+    let mut changes = pair.home.changes(at.as_ref(), 100, 9000).unwrap();
+    changes.from.as_mut().unwrap().before.clear();
+    changes.to.before.clear();
+    pair.copy.take(&changes).unwrap();
+    pair.same();
+    assert_eq!(named(&pair.copy), 0);
+    // It is another place all the same when any of the rest differs.
+    assert!(matches!(pair.copy.take(&changes), Err(Error::NotNext)));
+}
+
 #[test]
 fn a_copy_goes_on_from_where_it_stands() {
     let mut pair = pair();

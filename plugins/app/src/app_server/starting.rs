@@ -363,7 +363,7 @@ struct Failure {
 
 fn failed(reason: impl Into<String>) -> Failure {
     Failure {
-        reason: reason.into(),
+        reason: vendetta_kit::agent_toasts::without_cut_code(&reason.into()),
         retry: true,
     }
 }

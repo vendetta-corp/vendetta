@@ -1023,10 +1023,12 @@ its own words, never the reason or command. `secret`:
 - `ask`, an ask's: `{label, origin?}`, `label` what the owner is asked to type, the
   agent's words; `origin` the page a browser tool types it into.
 - `confirm`, a confirmation's: `{title, changes: [{title, detail}]}`, `title` what it
-  confirms after "asks you to confirm" ("config's secrets", "what agents may do in your
-  place"), and `changes` everything confirming applies, in the server's words: config's
+  confirms after "asks you to confirm" ("config's secrets", "what agents may do"), and
+  `changes` everything confirming applies, in the server's words: config's
   secrets as `vendetta secret requests` lists them; `[owner] agents_may` a
   line per name saying what it lets agents do, new ones marked, and what agents never do;
+  the coordinator's changed launch settings a line per argument and variable, now and once
+  confirmed;
   an owner-only command an agent asked to run, a line for the method and one per argument
   ("running workflow_install"), run once as the owner when they allow it. A command's
   `confirm` has `command: true`: apps head it "Command", its yes reads "Allow" and settles
@@ -1488,8 +1490,9 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 
 `log {request, action, args}` replies `log_result {request, action, ok, value?, message?}`:
 
-- `computers` → `{computers: [{worker, name?, at?, as_of?, failed?}]}`: `as_of` is when one that can't be
-  reached was last there; one that `failed` can't be read now.
+- `computers` → `{computers: [{worker, name?, at?, as_of?, failed?, earlier}]}`: `as_of` is when one that can't be
+  reached was last there; one that `failed` can't be read now. `earlier` counts the logs it lost that are read
+  here with it: when it differs from before, read its `chats` again.
 - `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
   one's `[ts, id]`. A chat has `topic` when there is an app chat of it.
 - `page {worker, chat, before?, limit?}` → `{rows, more, at}`: the newest rows, or those before the
@@ -1499,7 +1502,7 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
   far. `anew`: read that computer's chats again.
 - `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
 - `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does;
-  refused while its computer is off.
+  refused, with why in `message`, while it works or its computer is off.
 
 A row has `key`, its name, which never changes; `n`, its place, absent while a message waits; and
 `rev`: a later one replaces the row with its `key`. Order is by `n`, then the waiting ones by `key`.

@@ -41,6 +41,10 @@ pub struct LogComputer {
     /// Its log can't be read now; the others can.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
+    /// How many logs it lost are read here with it: with another number than before its chats are
+    /// listed again.
+    #[serde(default)]
+    pub earlier: u32,
 }
 
 /// `computers`' answer.
