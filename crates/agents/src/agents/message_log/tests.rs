@@ -925,6 +925,45 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
     }
 }
 
+/// Whatever ran it again ended before the log looked, as while its worker was down.
+#[test]
+fn a_deleted_chat_that_ran_again_is_kept_again_with_its_receipt_there() {
+    use crate::agents::lifecycle::{self, State};
+    let desk = Desk::new("log-used-again");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("before"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let ran = |pid: u32, updated_ms: i64| {
+        json!({"boot": "earlier", "server": "", "pane": "", "tmux_session": "",
+            "provider": key().0, "pid": pid, "process_start": "99", "session_id": SESSION,
+            "state": "idle", "detail": "", "updated_ms": updated_ms, "title": "", "project": "",
+            "tab": "", "cwd": "", "session_file": desk.transcript()})
+    };
+    let folder = lifecycle::directory();
+    let first = serde_json::from_value(ran(4_190_000, 1)).unwrap();
+    let made = lifecycle::prepare(&folder, &[(first, Vec::new())]).unwrap();
+    keeper.delete(&key()).unwrap();
+    let mut kept = || {
+        keeper.targets = desk.targets_of(false);
+        keeper.read.clear();
+        desk.read(&mut keeper);
+        keeper.chats.contains_key(&key())
+    };
+    // Its rows alone went, or nothing ran it since.
+    assert!(!kept());
+    lifecycle::transition(&folder, &made[0].id, State::Prepared, State::Ready).unwrap();
+    assert!(!kept());
+    fs::create_dir_all(history::directory()).unwrap();
+    let journal = history::directory().join("journal.json");
+    // One that had left it before has a record of it too.
+    fs::write(&journal, json!([ran(4_190_001, 1)]).to_string()).unwrap();
+    assert!(!kept());
+    let later = chrono::Utc::now().timestamp_millis() + 1000;
+    fs::write(&journal, json!([ran(4_190_001, later)]).to_string()).unwrap();
+    assert!(kept());
+}
+
 /// Every transcript the history or the log names has to be there and be read to its end; one not
 /// written since the Delete is, whatever its harness.
 #[test]
