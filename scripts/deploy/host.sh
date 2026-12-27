@@ -173,6 +173,8 @@ take() {
     [[ ! -s repair ]] || ./repair --try || { echo "the repair for going back does not run here"; exit 1; }
     programs/vendetta --version
     [[ -n "$coordinator" ]] || programs/vendetta config check
+    # Before anything changes, as the install would read it.
+    [[ -n "$coordinator" ]] || (. kit/install.sh; record_value "$config/install.toml" plugins >/dev/null) || exit 1
 }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
