@@ -808,7 +808,13 @@ impl Message {
         self.format == Format::Progress && self.text.is_empty()
     }
 
-    fn thought(&self, index: usize) -> bool {
+    /// A status that has no responses either.
+    pub fn is_bare_status(&self) -> bool {
+        self.is_status() && self.responses.as_ref().is_none_or(Vec::is_empty)
+    }
+
+    /// Whether a response is the agent's thinking.
+    pub fn is_thought(&self, index: usize) -> bool {
         self.thinking
             .as_ref()
             .is_some_and(|list| list.contains(&(index as u32)))
@@ -820,7 +826,7 @@ impl Message {
             .iter()
             .flatten()
             .enumerate()
-            .filter(|(index, _)| !self.thought(*index))
+            .filter(|(index, _)| !self.is_thought(*index))
             .map(|(_, text)| text.as_str())
             .collect()
     }
@@ -1100,21 +1106,35 @@ impl Message {
             response.format = Format::Markdown;
             response.responses = None;
             response.thinking = None;
-            response.is_thinking = self.thought(index);
+            response.is_thinking = self.is_thought(index);
             response.buttons = Vec::new();
             response.step = true;
             // An interrupted turn is marked once, after its last response.
             response.interrupted = index == responses.len() - 1 && self.interrupted;
             shown.push(response);
         }
-        let mut status = self.clone();
-        status.text = String::new();
-        status.responses = None;
-        status.edits = Vec::new();
-        status.tool_keys = Vec::new();
-        status.interrupted = false;
-        shown.push(status);
+        shown.push(self.without_responses());
         shown
+    }
+
+    fn without_responses(&self) -> Message {
+        Message {
+            text: String::new(),
+            responses: None,
+            edits: Vec::new(),
+            tool_keys: Vec::new(),
+            interrupted: false,
+            ..self.clone()
+        }
+    }
+
+    /// The last of `displayed`, if that is a status.
+    pub fn status(&self) -> Option<Message> {
+        let has_responses = self.responses.as_ref().is_some_and(|all| !all.is_empty());
+        match has_responses {
+            true => Some(self.without_responses()),
+            false => self.is_status().then(|| self.clone()),
+        }
     }
 }
 

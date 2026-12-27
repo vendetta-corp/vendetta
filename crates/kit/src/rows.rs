@@ -486,6 +486,13 @@ fn shape(text: &str, cards: bool, options: &RowsOptions) -> Shape {
     }
 }
 
+/// Whether nothing follows a message; of a chat of the message log the running turn's status, which
+/// stands by itself there, does not count.
+fn is_newest(messages: &[Message], index: usize) -> bool {
+    let after = &messages[index + 1..];
+    after.is_empty() || (messages[index].step && after.iter().all(Message::is_bare_status))
+}
+
 /// Counts rows as the chat draws them, going forward: a status none; in
 /// Normal mode a response of tool lines alone joins the run before it.
 struct Counter {
@@ -516,7 +523,7 @@ pub fn window_start(messages: &[Message], options: &RowsOptions) -> usize {
     };
     for index in (0..messages.len()).rev() {
         let mut parts = Vec::new();
-        let newest = messages[index + 1..].iter().all(Message::is_status);
+        let newest = is_newest(messages, index);
         drawn(&messages[index], newest, options, |between, shape| {
             parts.push((between, shape))
         });
@@ -543,7 +550,7 @@ fn window_start_joining(messages: &[Message], options: &RowsOptions) -> usize {
     let mut safe = messages.len();
     for index in (0..messages.len()).rev() {
         let mut parts = Vec::new();
-        let newest = messages[index + 1..].iter().all(Message::is_status);
+        let newest = is_newest(messages, index);
         drawn(&messages[index], newest, options, |between, shape| {
             parts.push((between, shape))
         });
@@ -605,7 +612,7 @@ pub fn row_count(messages: &[Message], from: usize, options: &RowsOptions) -> us
         open: false,
     };
     for (index, message) in messages.iter().enumerate().skip(from) {
-        let newest = messages[index + 1..].iter().all(Message::is_status);
+        let newest = is_newest(messages, index);
         drawn(message, newest, options, |between, shape| {
             counter.add(between, shape)
         });

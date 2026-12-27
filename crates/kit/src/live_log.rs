@@ -3,26 +3,95 @@
 //! draws like any chat's. A piece goes when its row is here, by the row's `source`, never by its
 //! words, and the row keeps the ID the piece was first drawn under, so nothing moves.
 
+mod kept;
+
 use crate::{
-    live_edits,
     log::Stand,
     log_view::{self, LogLine},
     models::{Delivery, Format, Kind, Message, Sender},
     rows::ChatRows,
 };
-use std::collections::{HashMap, HashSet};
+use kept::{Kept, Live, Places, State, Stops};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+};
 use vendetta_app_wire::{self as wire, ChatInLog, LogRow};
 
-/// A chat that has not run for so long gets no more rows of what it said.
+/// How long a chat runs no turn until what it said gets no more rows.
 const SETTLED_MS: i64 = 60_000;
+/// Drawn so much later than asked for, the app slept meanwhile: nothing could come.
+const LATE_MS: i64 = 5_000;
+
+/// Another number each time, never 0.
+pub(crate) fn stamp() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Relaxed) + 1
+}
 
 /// What one chat's drawings remember of the last.
 #[derive(Clone, Debug, Default)]
 pub struct Memory {
-    /// The ID a piece was first drawn under, by its source.
+    /// Its own, once drawn from.
+    of: u64,
+    /// The ID a piece was first drawn under, by its source; and how many there were as those of
+    /// nothing held any more were last let go.
     ids: HashMap<String, String>,
-    /// Since when its agent runs no turn, by this device's clock.
-    stopped_ms: Option<i64>,
+    kept: usize,
+    /// Since when its agent runs no turn and the log could say all there is, by this device's clock.
+    quiet_ms: Option<i64>,
+    /// When it asked to be drawn again.
+    due_ms: Option<i64>,
+    waits: Waits,
+}
+
+/// What came live and has no row.
+#[derive(Clone, Debug, Default)]
+struct Waits {
+    /// By its source, else its ID.
+    all: HashMap<String, Waited>,
+    /// Counts the drawings.
+    drawing: u64,
+    now_ms: i64,
+    /// Since when no more rows are to be expected, if they all were read.
+    quiet_ms: Option<i64>,
+    /// How long until the next of it gets none.
+    again_ms: Option<i64>,
+}
+
+/// A piece without a row.
+#[derive(Clone, Debug)]
+struct Waited {
+    seen_ms: i64,
+    /// It gets none; and where it stays: under the row of this place.
+    passed: Option<u64>,
+    /// The last drawing that had it.
+    drawing: u64,
+}
+
+impl Waits {
+    /// Whether what is named `key`, here still, gets no row: surely, where one after it is here.
+    fn take(&mut self, key: &str, is_later_here: bool) -> (bool, &mut Waited) {
+        if !self.all.contains_key(key) {
+            let new = Waited {
+                seen_ms: self.now_ms,
+                passed: None,
+                drawing: 0,
+            };
+            self.all.insert(key.to_owned(), new);
+        }
+        let waited = self.all.get_mut(key).expect("just put there");
+        waited.drawing = self.drawing;
+        if is_later_here || waited.passed.is_some() {
+            return (true, waited);
+        }
+        let since = self.quiet_ms.map(|quiet| quiet.max(waited.seen_ms));
+        let left = since.map(|since| SETTLED_MS - (self.now_ms - since));
+        if let Some(left) = left.filter(|left| *left > 0) {
+            self.again_ms = Some(self.again_ms.map_or(left, |again| again.min(left)));
+        }
+        (left.is_some_and(|left| left <= 0), waited)
+    }
 }
 
 /// What a chat draws from.
@@ -30,9 +99,13 @@ pub struct Source<'a> {
     pub log: &'a ChatInLog,
     /// The app's chat.
     pub topic: &'a str,
-    /// In their order: `LogBook::rows`.
-    pub rows: &'a [&'a LogRow],
+    /// By their key.
+    pub rows: &'a BTreeMap<u64, LogRow>,
+    /// Another one each time they change; 0 where that is not known.
+    pub stamp: u64,
     pub stand: &'a Stand,
+    /// What is new in the log was read since the connection opened.
+    pub answered: bool,
     /// Its messages as they came.
     pub live: &'a [Message],
     pub running: bool,
@@ -40,16 +113,24 @@ pub struct Source<'a> {
 }
 
 /// What a chat draws.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Composed {
     pub messages: Vec<Message>,
     /// Lines between them, each by how many messages stand above it.
     lines: Vec<(usize, LogLine)>,
     /// It draws otherwise after so long, though nothing comes.
     pub again_ms: Option<i64>,
+    /// `compose` draws anew only from the first that changed.
+    kept: Kept,
 }
 
 impl Composed {
+    /// The place of the newest row.
+    pub fn newest(&self) -> Option<u64> {
+        let places = &self.kept.places;
+        places.all[..places.end].last()?.n
+    }
+
     /// The lines between the rows `drawn` of its messages.
     pub fn lines(&self, drawn: &ChatRows) -> Vec<LogLine> {
         let mut rows: HashMap<&str, &str> = HashMap::new();
@@ -75,7 +156,10 @@ impl Composed {
         }
         let mut lines = Vec::new();
         let mut after: Option<&str> = None;
-        let mut next = self.lines.iter().peekable();
+        let above = self
+            .lines
+            .partition_point(|(above, _)| *above < drawn.start);
+        let mut next = self.lines[above..].iter().peekable();
         for at in drawn.start..=self.messages.len() {
             while let Some((above, line)) = next.next_if(|(above, _)| *above <= at) {
                 // One above the window goes with what it stands under.
@@ -103,80 +187,6 @@ enum Unit {
     Interrupted,
 }
 
-/// A part of a live message that has a row of its own.
-struct Piece {
-    source: Option<String>,
-    said_ms: i64,
-    message: Message,
-    is_tool: bool,
-}
-
-fn named(source: Option<&String>) -> Option<&String> {
-    source.filter(|source| !source.is_empty())
-}
-
-/// What a live message becomes, in the order it was said.
-fn pieces(message: &Message) -> Vec<Piece> {
-    let responses = message.responses.as_ref().map_or(0, Vec::len);
-    if responses == 0 {
-        return vec![Piece {
-            source: named(message.sources.first()).cloned(),
-            said_ms: message.said_ms.first().copied().unwrap_or(0),
-            message: Message {
-                interrupted: false,
-                ..message.clone()
-            },
-            is_tool: false,
-        }];
-    }
-    let mut pieces = Vec::new();
-    for (index, shown) in message.displayed().into_iter().take(responses).enumerate() {
-        let source = named(message.sources.get(index)).cloned();
-        let said_ms = message.said_ms.get(index).copied().unwrap_or(0);
-        let shell = Message {
-            text: String::new(),
-            tool_keys: Vec::new(),
-            edits: Vec::new(),
-            edit_lines: Vec::new(),
-            edits_link: None,
-            interrupted: false,
-            ..shown.clone()
-        };
-        if shown.is_thinking {
-            pieces.push(Piece {
-                source,
-                said_ms,
-                message: Message {
-                    text: shown.text,
-                    ..shell
-                },
-                is_tool: false,
-            });
-            continue;
-        }
-        let parts = live_edits::parts(&shown.text, &shown.tool_keys, &[], true, false);
-        for (at, part) in parts.into_iter().enumerate() {
-            let is_tool = part.key.is_some();
-            let keys = part.key.iter().map(|key| (0, 0, key.clone())).collect();
-            pieces.push(Piece {
-                source: part.key.or_else(|| source.clone()),
-                said_ms,
-                message: Message {
-                    id: match at {
-                        0 => shown.id.clone(),
-                        _ => format!("{}.{at}", shown.id),
-                    },
-                    text: part.text,
-                    tool_keys: keys,
-                    ..shell.clone()
-                },
-                is_tool,
-            });
-        }
-    }
-    pieces
-}
-
 fn is_open(message: &Message) -> bool {
     let undecided = |secret: &wire::SecretCard| secret.decision.is_none();
     message.is_open_approval()
@@ -185,312 +195,499 @@ fn is_open(message: &Message) -> bool {
         || (message.secret.as_ref().is_some_and(undecided) && !message.buttons.is_empty())
 }
 
+fn is_card(message: &Message) -> bool {
+    message.question.is_some() || message.approval.is_some() || message.answered.is_some()
+}
+
 /// This device's own message, which the server has yet to take.
 fn is_local(message: &Message) -> bool {
     message.from == Sender::Owner && message.id.starts_with("local-")
 }
 
+/// What stands before a row, or after the last, of a live message (by where it is among them).
+#[derive(Clone, Copy)]
+enum Put {
+    Whole(usize),
+    Piece {
+        live: usize,
+        piece: usize,
+        unlogged: bool,
+    },
+    /// Its pictures, after those of the one drawn as the row.
+    Beside(usize),
+    Interrupted,
+}
+
+/// What a drawing took from the live messages for a row or before it, by their stamps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mark {
+    Whole(u64),
+    Piece(u64, usize, bool),
+    Beside(u64),
+    Interrupted,
+    /// The row has a part of this message, which a reply may name.
+    Named(u64),
+    /// The row is drawn with this message.
+    Filled(u64),
+    Edited(u64),
+    /// Its card is drawn.
+    Carded,
+}
+
+/// Where a piece's row is.
+#[derive(Clone, Copy, PartialEq)]
+enum Row {
+    None,
+    Waits,
+    At(usize),
+}
+
+impl Row {
+    fn at(self) -> Option<usize> {
+        match self {
+            Self::At(at) => Some(at),
+            _ => None,
+        }
+    }
+}
+
 struct Composer<'a> {
     of: &'a Source<'a>,
-    /// The rows that have a place, and those that wait for one.
-    placed: Vec<&'a LogRow>,
-    waiting: Vec<&'a LogRow>,
-    /// By `source`: a place among those, none for one that waits.
-    held: HashMap<&'a str, Option<usize>>,
+    places: &'a Places,
+    live: &'a [Live],
+    /// The rows that wait for a place, by `source`.
+    waiting: HashMap<&'a str, &'a LogRow>,
     /// Live messages of one row each, by its source.
-    whole: HashMap<&'a str, Vec<&'a Message>>,
-    edits: HashMap<&'a str, (&'a wire::LiveEdit, Option<&'a String>)>,
+    whole: HashMap<&'a str, Vec<usize>>,
+    /// The live message with a call's code change, and which of its own that is.
+    edits: HashMap<&'a str, (usize, usize)>,
     /// The calls whose card is drawn.
     carded: HashSet<&'a str>,
     /// What stands before each row, and after the last.
-    slots: Vec<Vec<Unit>>,
-    /// Other IDs of what is drawn: what a reply names.
-    aliases: HashMap<String, String>,
+    slots: BTreeMap<usize, Vec<Put>>,
+    /// After all those: cards with no row, then the waiting rows, then this device's own.
+    last: Vec<usize>,
+    own: Vec<usize>,
+    marks: Vec<(usize, Mark)>,
 }
 
-/// What a chat draws of its rows and what came live.
-pub fn compose(memory: &mut Memory, of: &Source) -> Composed {
-    let (placed, waiting): (Vec<&LogRow>, Vec<&LogRow>) =
-        of.rows.iter().partition(|row| row.n.is_some());
-    let mut held = HashMap::new();
-    for (at, row) in placed.iter().enumerate() {
-        held.extend(row.source.as_deref().map(|source| (source, Some(at))));
+/// Draws what a chat has in its rows and what came live, as `drawn` has it of the last time.
+pub fn compose(memory: &mut Memory, drawn: &mut Composed, of: &Source) {
+    if memory.of == 0 {
+        memory.of = stamp();
     }
-    for row in &waiting {
-        held.extend(row.source.as_deref().map(|source| (source, None)));
+    if drawn.kept.of.0 != memory.of || drawn.kept.of.1 != of.topic {
+        drawn.kept = Kept {
+            of: (memory.of, of.topic.to_owned()),
+            ..Kept::default()
+        };
     }
-    let slots = std::iter::repeat_with(Vec::new)
-        .take(placed.len() + 1)
-        .collect();
+    let kept = &mut drawn.kept;
+    let same = kept.places.take(of.rows, of.stamp);
+    let here = |message: &&Message| {
+        let is_of_it = message.log_chat_is(&of.log.chat);
+        !message.history && (is_open(message) || (is_of_it && of.stand.read) || is_local(message))
+    };
+    let live = of.live.iter().filter(here);
+    kept.live = kept::refreshed(std::mem::take(&mut kept.live), live, &mut kept.stamp);
+    let places = &kept.places;
+    let waiting = places.all[places.end..].iter();
+    let waiting = waiting.filter_map(|place| {
+        let row = &of.rows[&place.key];
+        Some((row.source.as_deref()?, row))
+    });
     let mut composer = Composer {
         of,
-        placed,
-        waiting,
-        held,
+        places,
+        live: &kept.live,
+        waiting: waiting.collect(),
         whole: HashMap::new(),
         edits: HashMap::new(),
         carded: HashSet::new(),
-        slots,
-        aliases: HashMap::new(),
+        slots: BTreeMap::new(),
+        last: Vec::new(),
+        own: Vec::new(),
+        marks: Vec::new(),
     };
-    let again_ms = composer.place(memory);
-    composer.drawn(memory, again_ms)
+    drawn.again_ms = composer.place(memory);
+    memory.due_ms = drawn.again_ms.map(|ms| of.now_ms + ms);
+    let mut marks = std::mem::take(&mut composer.marks);
+    marks.retain(|(at, _)| *at < places.end);
+    marks.sort_by_key(|(at, _)| *at);
+    let both = marks.iter().zip(&kept.marks);
+    let alike = both.take_while(|(is, was)| is == was).count();
+    let differ = [marks.get(alike), kept.marks.get(alike)];
+    let differ = differ.into_iter().flatten().map(|(at, _)| *at).min();
+    let from = differ.unwrap_or(same).min(same);
+    let (messages, lines) = (&mut drawn.messages, &mut drawn.lines);
+    let (from, state) = kept.stops.back(from, messages, lines);
+    let mut stops = std::mem::take(&mut kept.stops);
+    composer.draw(memory, from, state, &mut stops, messages, lines);
+    (kept.stops, kept.marks) = (stops, marks);
 }
 
 impl<'a> Composer<'a> {
+    fn row_of(&self, source: &str) -> Row {
+        if self.waiting.contains_key(source) {
+            return Row::Waits;
+        }
+        let at = self.places.by_source.get(source);
+        at.map_or(Row::None, |at| Row::At(*at))
+    }
+
+    fn placed(&self, at: usize) -> &'a LogRow {
+        &self.of.rows[&self.places.all[at].key]
+    }
+
+    fn put(&mut self, slot: usize, put: Put) {
+        let stamp = |live: usize| self.live[live].stamp;
+        self.marks.push((
+            slot,
+            match put {
+                Put::Whole(live) => Mark::Whole(stamp(live)),
+                Put::Piece {
+                    live,
+                    piece,
+                    unlogged,
+                } => Mark::Piece(stamp(live), piece, unlogged),
+                Put::Beside(live) => Mark::Beside(stamp(live)),
+                Put::Interrupted => Mark::Interrupted,
+            },
+        ));
+        self.slots.entry(slot).or_default().push(put);
+    }
+
     /// Puts what came live where it belongs among the rows; how long until some of it goes.
     fn place(&mut self, memory: &mut Memory) -> Option<i64> {
-        let of = self.of;
+        let (of, places, live) = (self.of, self.places, self.live);
+        let (stand, end, now) = (of.stand, places.end, of.now_ms);
+        let is_late = memory.due_ms.is_some_and(|due| now > due + LATE_MS);
         if of.running {
-            memory.stopped_ms = None;
-        } else {
-            memory.stopped_ms.get_or_insert(of.now_ms);
+            memory.quiet_ms = None;
+        } else if is_late || !of.answered {
+            memory.quiet_ms = Some(now);
         }
-        let stand = of.stand;
         let is_whole = stand.read && !stand.catching_up && !stand.failed && stand.as_of.is_none();
-        let quiet_ms = memory.stopped_ms.map_or(0, |since| of.now_ms - since);
-        let is_settled = is_whole && quiet_ms >= SETTLED_MS;
-        // What has a row further up is left out, not said to have none.
-        let further_up = (self.placed.first())
-            .filter(|_| stand.more)
-            .map(|row| row.ts);
-
-        let here = |message: &&Message| {
-            let log_chat = message.log_chat.as_ref();
-            let is_of_it = log_chat.is_none_or(|chat| *chat == of.log.chat);
-            !message.history && (is_open(message) || (is_of_it && stand.read) || is_local(message))
+        let quiet_ms = match of.running {
+            true => None,
+            false => {
+                let since = *memory.quiet_ms.get_or_insert(now);
+                (is_whole && of.answered).then_some(since)
+            }
         };
-        let live: Vec<&Message> = of.live.iter().filter(here).collect();
-        let live: Vec<(&Message, Vec<Piece>)> = live
-            .into_iter()
-            .map(|message| (message, pieces(message)))
-            .collect();
-        let sources = live.iter().flat_map(|(_, pieces)| pieces);
-        let sources: HashSet<&str> = sources
-            .filter_map(|piece| piece.source.as_deref())
-            .collect();
-        let held = &self.held;
-        (memory.ids).retain(|source, _| {
-            held.contains_key(source.as_str()) || sources.contains(source.as_str())
-        });
-        for (message, _) in &live {
-            if message.responses.is_none()
-                && let Some(source) = named(message.sources.first())
-            {
-                self.whole.entry(source).or_default().push(*message);
-            }
-            for edit in &message.edits {
-                let link = message.edits_link.as_ref();
-                self.edits.insert(&edit.key, (edit, link));
-            }
-        }
-        // The first row held of each message's own after it that the agent said.
-        let mut first_later = vec![None; live.len() + 1];
-        for (at, (message, pieces)) in live.iter().enumerate().rev() {
-            let own = pieces.iter().filter_map(|piece| self.row_at(piece)).min();
-            let own = own.filter(|_| message.from == Sender::Agent);
-            first_later[at] = own.or(first_later[at + 1]);
-        }
+        memory.waits = Waits {
+            all: std::mem::take(&mut memory.waits.all),
+            drawing: memory.waits.drawing + 1,
+            now_ms: now,
+            quiet_ms,
+            again_ms: None,
+        };
+        // What has a row further up is left out, not said to have none.
+        let further_up = places.all[..end].first().filter(|_| stand.more);
+        let further_up = further_up.map(|row| row.ts);
 
-        let end = self.placed.len();
+        for (at, one) in live.iter().enumerate() {
+            let source = one.pieces.first().and_then(|piece| piece.source.as_deref());
+            if one.message.responses.is_none()
+                && let Some(source) = source
+            {
+                let all = self.whole.entry(source).or_default();
+                all.push(at);
+                if let (1, Row::At(row)) = (all.len(), self.row_of(source)) {
+                    self.marks.push((row, Mark::Filled(one.stamp)));
+                }
+            }
+            for (index, edit) in one.message.edits.iter().enumerate() {
+                self.edits.insert(&edit.key, (at, index));
+                if let Row::At(row) = self.row_of(&edit.key) {
+                    self.marks.push((row, Mark::Edited(one.edits[index])));
+                }
+            }
+        }
+        let rows = live.iter().map(|one| {
+            let sources = one.pieces.iter().map(|piece| piece.source.as_deref());
+            sources
+                .map(|source| source.map_or(Row::None, |source| self.row_of(source)))
+                .collect()
+        });
+        let rows: Vec<Vec<Row>> = rows.collect();
+        let later = self.later(&rows);
+
         let mut last_held = None;
-        let mut is_waited_for = false;
-        let mut last = Vec::new();
-        let mut own = Vec::new();
-        for (at, (message, pieces)) in live.iter().enumerate() {
+        for (at, one) in live.iter().enumerate() {
+            let message = &one.message;
             if is_local(message) {
-                own.push(Unit::Message(Box::new((*message).clone())));
+                if !self.is_sent(message) {
+                    self.own.push(at);
+                }
                 continue;
             }
-            let is_card = message.question.is_some()
-                || message.approval.is_some()
-                || message.answered.is_some();
-            if is_card && (message.call.is_some() || is_open(message)) {
+            if is_card(message) && (message.call.is_some() || is_open(message)) {
                 let call = message.call.as_deref();
-                let row = call.and_then(|call| self.held.get(call).copied().flatten());
+                let row = call.and_then(|call| self.row_of(call).at());
+                let is_decided = call.is_some_and(|call| places.decided.contains_key(call));
                 if let (Some(row), true) = (row, message.log_chat_is(&of.log.chat)) {
-                    let has_ended = self.placed[row].failed.is_some() || self.is_decided(call);
+                    let has_ended = self.placed(row).failed.is_some() || is_decided;
                     if is_open(message) || !has_ended {
                         self.carded.extend(call);
-                        self.slots[row + 1].push(Unit::Message(Box::new((*message).clone())));
+                        self.marks.push((row, Mark::Carded));
+                        self.put(row + 1, Put::Whole(at));
                     }
                 } else if is_open(message) {
                     self.carded.extend(call);
-                    last.push(Unit::Message(Box::new((*message).clone())));
-                } else if !self.is_decided(call) && !stand.more {
+                    self.last.push(at);
+                } else if !is_decided && !stand.more {
                     // As a piece whose row never comes.
-                    if first_later[at + 1].is_none() && !is_settled {
-                        is_waited_for = true;
-                        self.slots[end].push(Unit::Message(Box::new((*message).clone())));
+                    let (is_passed, waited) = memory.waits.take(&message.id, later[at].is_some());
+                    match is_passed {
+                        true => waited.passed = Some(0),
+                        false => self.put(end, Put::Whole(at)),
                     }
                 }
                 continue;
             }
-            if message.is_status() && message.responses.is_none() {
+            if message.is_bare_status() {
                 continue;
             }
             let is_step = message.format == Format::Progress;
-            if pieces.iter().all(|piece| piece.source.is_none()) && !is_step {
+            if one.pieces.iter().all(|piece| piece.source.is_none()) && !is_step {
                 // It never has a row.
-                let row = self.placed.iter().rposition(|row| row.ts <= message.ts);
-                let slot = &mut self.slots[row.map_or(0, |row| row + 1)];
-                slot.push(Unit::Message(Box::new((*message).clone())));
+                let row = places.all[..end]
+                    .iter()
+                    .rposition(|row| row.ts <= message.ts);
+                self.put(row.map_or(0, |row| row + 1), Put::Whole(at));
                 continue;
             }
-            for (index, piece) in pieces.iter().enumerate() {
-                if let Some(source) = &piece.source
-                    && let Some(row) = self.held.get(source.as_str()).copied()
-                {
-                    last_held = row.or(last_held).max(last_held);
-                    self.beside(message, source, row);
-                    let drawn = memory.ids.get(source).cloned();
-                    let drawn = drawn.or_else(|| Some(self.name(source)?.to_owned()));
-                    if let Some(drawn) = drawn.filter(|drawn| *drawn != piece.message.id) {
-                        self.aliases.insert(piece.message.id.clone(), drawn);
+            if let Some(row) = rows[at].iter().filter_map(|row| row.at()).min() {
+                self.marks.push((row, Mark::Named(message.numeric_id())));
+            }
+            let mut own_later = vec![None; one.pieces.len()];
+            if message.from == Sender::Agent {
+                let mut next = None;
+                for (piece, row) in rows[at].iter().enumerate().rev() {
+                    own_later[piece] = next;
+                    next = row.at().or(next);
+                }
+            }
+            for (index, piece) in one.pieces.iter().enumerate() {
+                if let (Some(source), true) = (&piece.source, rows[at][index] != Row::None) {
+                    let row = rows[at][index].at();
+                    last_held = row.max(last_held);
+                    let is_other = |all: &Vec<usize>| all[0] != at;
+                    if let Some(row) = row
+                        && self.whole.get(source.as_str()).is_some_and(is_other)
+                        && !message.blobs.is_empty()
+                    {
+                        self.put(row + 1, Put::Beside(at));
                     }
                     continue;
                 }
                 if piece.said_ms != 0 && further_up.is_some_and(|oldest| piece.said_ms <= oldest) {
                     continue;
                 }
-                let own_later = pieces[index + 1..].iter().find_map(|p| self.row_at(p));
-                let own_later = own_later.filter(|_| message.from == Sender::Agent);
-                let later = own_later.or(first_later[at + 1]);
-                let mut shown = piece.message.clone();
-                let slot = if later.is_none() && !is_settled {
-                    is_waited_for = true;
-                    if let Some(source) = &piece.source {
-                        let id = shown.id.clone();
-                        memory.ids.entry(source.clone()).or_insert(id);
+                let later = own_later[index].or(later[at]);
+                let key = piece.source.as_ref().unwrap_or(&piece.id);
+                let (is_passed, waited) = memory.waits.take(key, later.is_some());
+                let mut unlogged = false;
+                let slot = if !is_passed {
+                    if let Some(source) = &piece.source
+                        && !memory.ids.contains_key(source)
+                    {
+                        memory.ids.insert(source.clone(), piece.id.clone());
                     }
                     end
                 } else if is_step {
+                    waited.passed = Some(0);
                     continue;
                 } else {
+                    let under = last_held.map(|row: usize| row + 1);
+                    let slot = match waited.passed {
+                        Some(above) => places.after(above).max(under.unwrap_or(0)),
+                        None => under.or(later).unwrap_or(end),
+                    };
                     let is_further_up = stand.more && piece.said_ms == 0;
-                    let waits = shown.receipt == Some(wire::Receipt::Waiting);
-                    shown.unlogged = !is_further_up && !waits;
-                    last_held.map(|row| row + 1).or(later).unwrap_or(end)
+                    let waits = message.receipt == Some(wire::Receipt::Waiting);
+                    unlogged = !is_further_up && !waits;
+                    if !waits {
+                        waited.passed = Some(places.above(slot));
+                    }
+                    slot
                 };
-                if piece.is_tool {
-                    self.edited(&mut shown);
-                }
-                self.slots[slot].push(match piece.is_tool {
-                    true => Unit::Tool(Box::new(shown)),
-                    false => Unit::Message(Box::new(shown)),
-                });
+                self.put(
+                    slot,
+                    Put::Piece {
+                        live: at,
+                        piece: index,
+                        unlogged,
+                    },
+                );
             }
             if message.interrupted {
-                let own = pieces.iter().filter_map(|piece| self.row_at(piece)).max();
-                let since = pieces.last().map_or(0, |piece| piece.said_ms);
-                let mut rows = self.placed.iter().enumerate();
-                let is_said = rows.any(|(at, row)| {
-                    let is_after = own.map_or(row.ts >= since, |own| at > own);
-                    is_after && row.kind == "notice" && row.name.as_deref() == Some("interrupted")
+                let own = rows[at].iter().filter_map(|row| row.at()).max();
+                let since = one.pieces.last().map_or(0, |piece| piece.said_ms);
+                let is_said = places.interrupted.iter().any(|&row| match own {
+                    Some(own) => row > own,
+                    None => places.all[row].ts >= since,
                 });
-                let is_all_held = pieces.iter().all(|piece| self.row_at(piece).is_some());
                 if !is_said {
+                    let is_all_held = rows[at].iter().all(|row| row.at().is_some());
                     let slot = own.filter(|_| is_all_held).map_or(end, |own| own + 1);
-                    self.slots[slot].push(Unit::Interrupted);
+                    self.put(slot, Put::Interrupted);
                 }
             }
         }
-        self.slots[end].extend(last);
-        let waiting = self.waiting.clone();
-        for row in waiting {
-            let units = self.waiting_row(row, memory);
-            self.slots[end].extend(units);
+        let drawing = memory.waits.drawing;
+        (memory.waits.all).retain(|_, waited| waited.drawing == drawing);
+        if memory.ids.len() > 2 * memory.kept + 64 {
+            let pieces = live.iter().flat_map(|one| &one.pieces);
+            let named: HashSet<&str> = pieces.filter_map(|p| p.source.as_deref()).collect();
+            let is_here = |source: &str| named.contains(source) || self.row_of(source) != Row::None;
+            memory.ids.retain(|source, _| is_here(source));
+            memory.kept = memory.ids.len();
         }
-        self.slots[end].extend(own);
-        let left = SETTLED_MS - quiet_ms;
-        (is_waited_for && !of.running && is_whole).then_some(left.max(1))
+        memory.waits.again_ms
     }
 
-    /// Where a piece's row stands among the placed ones, if it is here.
-    fn row_at(&self, piece: &Piece) -> Option<usize> {
-        self.held.get(piece.source.as_deref()?).copied().flatten()
-    }
-
-    fn row_of(&self, source: &str) -> Option<&'a LogRow> {
-        match self.held.get(source)? {
-            Some(at) => Some(self.placed[*at]),
-            None => {
-                (self.waiting.iter().copied()).find(|row| row.source.as_deref() == Some(source))
+    /// For each live message a row that comes later in the log, if one is here: of what the agent
+    /// said after it. The owner's messages count from a final reply on, and for what was said before
+    /// that: only after it are they in the order they were sent.
+    fn later(&self, rows: &[Vec<Row>]) -> Vec<Option<usize>> {
+        let mut later = vec![None; rows.len()];
+        let (mut of_agent, mut of_any) = (None, None);
+        for (at, one) in self.live.iter().enumerate().rev() {
+            let message = &one.message;
+            if message.is_final() && !is_card(message) && one.pieces[0].source.is_some() {
+                if rows[at][0] == Row::None {
+                    of_any = of_any.or_else(|| self.sent_after(one.pieces[0].said_ms));
+                }
+                of_agent = of_agent.min(of_any).or(of_agent).or(of_any);
+            }
+            later[at] = of_agent;
+            let own = rows[at].iter().filter_map(|row| row.at()).min();
+            of_any = own.or(of_any);
+            if message.from == Sender::Agent {
+                of_agent = own.or(of_agent);
             }
         }
+        later
     }
 
-    /// The ID of a source's row.
-    fn name(&self, source: &str) -> Option<String> {
-        self.row_of(source).map(log_view::id)
+    /// Whether the log has a row of what this device sent, before the server said so.
+    fn is_sent(&self, message: &Message) -> bool {
+        let waiting = &self.places.all[self.places.end..];
+        let mut waiting = waiting.iter().map(|place| &self.of.rows[&place.key]);
+        message.client_id.as_ref().is_some_and(|sent| {
+            self.places.by_request.contains_key(sent)
+                || waiting.any(|row| row.request.as_ref() == Some(sent))
+        })
     }
 
-    fn is_decided(&self, call: Option<&str>) -> bool {
-        let mut decided = self.placed.iter().filter_map(|row| row.decision.as_ref());
-        call.is_some() && decided.any(|decision| decision.call.as_deref() == call)
+    /// The first row the owner sent after `said_ms`, both by the clock of the chat's own computer:
+    /// one no live message names yet.
+    fn sent_after(&self, said_ms: i64) -> Option<usize> {
+        let rows = self.places.all[..self.places.end].iter().enumerate().rev();
+        let after = rows.take_while(|(_, row)| said_ms != 0 && row.ts > said_ms);
+        let sent = after.filter(|(at, _)| self.placed(*at).kind == "message");
+        sent.last().map(|(at, _)| at)
     }
 
-    /// Several live messages may be one row, as an album's: the first is drawn as the row, and the
-    /// pictures of the others after it.
-    fn beside(&mut self, message: &Message, source: &str, row: Option<usize>) {
-        let is_other = self
-            .whole
-            .get(source)
-            .is_some_and(|all| all[0].id != message.id);
-        if let Some(row) = row
-            && is_other
-            && !message.blobs.is_empty()
-        {
-            let other = Message {
-                text: String::new(),
-                interrupted: false,
-                row: self.name(source),
-                ..message.clone()
-            };
-            self.slots[row + 1].push(Unit::Message(Box::new(other)));
+    /// The live message a source is one row of, or the first of them.
+    fn filled(&self, source: Option<&str>) -> Option<&'a Message> {
+        let all = self.whole.get(source?)?;
+        Some(&self.live[*all.first()?].message)
+    }
+
+    /// The ID that is drawn of what a reply names by `id`.
+    fn drawn_as(&self, memory: &Memory, id: &str) -> Option<String> {
+        let key = id
+            .strip_prefix(&self.of.log.chat)
+            .and_then(|key| key.strip_prefix('.'));
+        let source = match key.and_then(|key| key.parse().ok()) {
+            Some(key) => self.of.rows.get::<u64>(&key)?.source.as_deref()?,
+            None => {
+                let mut pieces = self.live.iter().flat_map(|one| &one.pieces);
+                pieces.find(|piece| piece.id == id)?.source.as_deref()?
+            }
+        };
+        if let Some(drawn) = memory.ids.get(source) {
+            return Some(drawn.clone());
+        }
+        let row = match self.row_of(source) {
+            Row::None => return None,
+            Row::Waits => self.waiting[source],
+            Row::At(at) => self.placed(at),
+        };
+        Some(log_view::id(row))
+    }
+
+    /// What was put before a row, as it is drawn.
+    fn unit(&self, put: Put) -> Unit {
+        match put {
+            Put::Whole(live) => Unit::Message(Box::new(self.live[live].message.clone())),
+            Put::Piece {
+                live,
+                piece,
+                unlogged,
+            } => {
+                let mut message = self.live[live].drawn(piece);
+                message.unlogged = unlogged;
+                if !self.live[live].pieces[piece].is_tool {
+                    return Unit::Message(Box::new(message));
+                }
+                self.edited(&mut message);
+                Unit::Tool(Box::new(message))
+            }
+            Put::Beside(live) => {
+                let source = self.live[live].pieces[0].source.as_deref();
+                let row = source.and_then(|source| self.row_of(source).at());
+                Unit::Message(Box::new(Message {
+                    text: String::new(),
+                    row: row.map(|row| log_view::id(self.placed(row))),
+                    ..self.live[live].whole()
+                }))
+            }
+            Put::Interrupted => Unit::Interrupted,
         }
     }
 
     /// Gives a tool line its live code change.
     fn edited(&self, message: &mut Message) {
         let key = message.tool_keys.first().map(|(_, _, key)| key.as_str());
-        if let Some((edit, link)) = key.and_then(|key| self.edits.get(key)) {
-            message.edits = vec![(*edit).clone()];
+        if let Some((live, edit)) = key.and_then(|key| self.edits.get(key)) {
+            let live = &self.live[*live].message;
+            message.edits = vec![live.edits[*edit].clone()];
             message.edit_lines = vec![0];
-            message.edits_link = link.cloned();
+            message.edits_link.clone_from(&live.edits_link);
         }
     }
 
     /// A message that waits for its agent: as it came live, with what can be done about it.
-    fn waiting_row(&mut self, row: &LogRow, memory: &mut Memory) -> Vec<Unit> {
+    fn waiting_row(&self, row: &LogRow, memory: &mut Memory) -> Vec<Unit> {
         let source = row.source.as_deref().unwrap_or_default();
-        let Some(live) = self.whole.get(source).cloned() else {
+        let Some(live) = self.whole.get(source) else {
             return self.row(row, memory);
         };
-        memory
-            .ids
-            .entry(source.to_owned())
-            .or_insert(live[0].id.clone());
-        live.into_iter()
-            .map(|message| {
-                Unit::Message(Box::new(Message {
-                    row: Some(log_view::id(row)),
-                    interrupted: false,
-                    ..message.clone()
-                }))
-            })
-            .collect()
+        if !memory.ids.contains_key(source) {
+            let id = self.live[live[0]].message.id.clone();
+            memory.ids.insert(source.to_owned(), id);
+        }
+        let drawn = live.iter().map(|live| {
+            Unit::Message(Box::new(Message {
+                row: Some(log_view::id(row)),
+                ..self.live[*live].whole()
+            }))
+        });
+        drawn.collect()
     }
 
     /// What a row draws.
-    fn row(&mut self, row: &LogRow, memory: &Memory) -> Vec<Unit> {
+    fn row(&self, row: &LogRow, memory: &Memory) -> Vec<Unit> {
+        #[cfg(test)]
+        tests::DRAWN.with(|drawn| drawn.set(drawn.get() + 1));
         let name = log_view::id(row);
         let source = row.source.as_deref();
         let id = source.and_then(|source| memory.ids.get(source)).cloned();
         let id = id.unwrap_or_else(|| name.clone());
-        if id != name {
-            self.aliases.insert(name.clone(), id.clone());
-        }
         let own = |mut message: Message| {
             message.id = id.clone();
             message.topic = Some(self.of.topic.to_owned());
@@ -518,6 +715,10 @@ impl<'a> Composer<'a> {
             self.edited(&mut message);
             return vec![Unit::Tool(Box::new(message))];
         }
+        // Its card says what it asks.
+        if source.is_some_and(|source| self.carded.contains(source)) {
+            return Vec::new();
+        }
         if let Some(message) = log_view::message(&self.of.log.worker, row) {
             // One response of a turn, said between its calls.
             let mut message = match message
@@ -528,8 +729,7 @@ impl<'a> Composer<'a> {
                 true => message.displayed().swap_remove(0),
                 false => message,
             };
-            let live = source.and_then(|source| self.whole.get(source));
-            if let Some(live) = live.and_then(|all| all.first()) {
+            if let Some(live) = self.filled(source) {
                 fill(&mut message, live);
             } else if row.n.is_some() && message.receipt.is_none() {
                 message.delivery = None;
@@ -543,18 +743,11 @@ impl<'a> Composer<'a> {
         if row.kind == "notice" && row.name.as_deref() == Some("interrupted") {
             return vec![Unit::Interrupted];
         }
-        // Its card says it.
-        if source.is_some_and(|source| self.carded.contains(source)) {
-            return Vec::new();
-        }
         self.line(row).into_iter().collect()
     }
 
     fn line(&self, row: &LogRow) -> Option<Unit> {
-        let about = row.about.and_then(|key| {
-            let mut rows = self.of.rows.iter();
-            rows.find(|other| other.key == key).copied()
-        });
+        let about = row.about.and_then(|key| self.of.rows.get(&key));
         let (kind, lead, what) = log_view::noted_of(row, about)?;
         Some(Unit::Line(LogLine {
             id: log_view::id(row),
@@ -565,95 +758,115 @@ impl<'a> Composer<'a> {
         }))
     }
 
-    fn drawn(mut self, memory: &Memory, again_ms: Option<i64>) -> Composed {
-        let mut out = Composed {
-            again_ms,
-            ..Composed::default()
+    /// Draws all from row `from` on after what `messages` and `lines` have of those before it.
+    fn draw(
+        &self,
+        memory: &mut Memory,
+        from: usize,
+        state: State,
+        stops: &mut Stops,
+        messages: &mut Vec<Message>,
+        lines: &mut Vec<(usize, LogLine)>,
+    ) {
+        let end = self.places.end;
+        let mut out = Drawing {
+            composer: self,
+            state,
+            messages,
+            lines,
         };
-        let mut joins = false;
-        // Said once the agent does something: a command the owner ran starts the same way.
-        let mut woken: Option<LogLine> = None;
-        let slots = std::mem::take(&mut self.slots);
-        for (at, slot) in slots.into_iter().enumerate() {
-            let mut units = slot;
-            let next = self.placed.get(at).copied();
-            if let Some(row) = next {
-                let is_woken = row.kind == "notice" && row.name.as_deref() == Some("woken");
-                match self.row(row, memory) {
-                    lines if is_woken => {
-                        for line in lines {
-                            if let Unit::Line(line) = line {
-                                woken = Some(line);
-                            }
-                        }
-                    }
-                    more => units.extend(more),
-                }
+        for at in from..=end {
+            stops.note(at, at == end, &out.state, out.messages, out.lines.len());
+            for put in self.slots.get(&at).into_iter().flatten() {
+                out.add(self.unit(*put), memory);
             }
-            for unit in units {
+            if at == end {
+                break;
+            }
+            let row = self.placed(at);
+            let is_woken = row.kind == "notice" && row.name.as_deref() == Some("woken");
+            for unit in self.row(row, memory) {
                 match unit {
-                    Unit::Message(message) => {
-                        let woken = woken.take().filter(|_| message.from == Sender::Agent);
-                        out.lines
-                            .extend(woken.map(|line| (out.messages.len(), line)));
-                        joins = message.step && !message.is_thinking;
-                        out.messages.push(*message);
-                    }
-                    Unit::Tool(tool) => {
-                        if let Some(line) = woken.take() {
-                            out.lines.push((out.messages.len(), line));
-                            joins = false;
-                        }
-                        match out.messages.last_mut().filter(|_| joins) {
-                            Some(above) => join(above, *tool),
-                            None => out.messages.push(*tool),
-                        }
-                        joins = true;
-                    }
-                    Unit::Line(line) => {
-                        let above = out.messages.len();
-                        let is_deleted =
-                            |line: &LogLine| line.what.is_empty() && line.lead == log_view::DELETED;
-                        let said = out.lines.last().filter(|(at, _)| *at == above);
-                        // Several deleted in a row say so once.
-                        if !(is_deleted(&line) && said.is_some_and(|(_, last)| is_deleted(last))) {
-                            out.lines.push((above, line));
-                        }
-                        joins = false;
-                    }
-                    Unit::Interrupted => {
-                        if let Some(above) = out.messages.last_mut() {
-                            above.interrupted = true;
-                        }
-                        joins = false;
-                    }
+                    Unit::Line(line) if is_woken => out.state.woken = Some(line),
+                    _ if is_woken => {}
+                    unit => out.add(unit, memory),
                 }
             }
         }
-        for message in &mut out.messages {
-            let drawn = message
-                .reply_to
-                .as_ref()
-                .and_then(|id| self.aliases.get(id));
-            if let Some(drawn) = drawn {
-                message.reply_to = Some(drawn.clone());
+        for live in &self.last {
+            out.add(self.unit(Put::Whole(*live)), memory);
+        }
+        for place in &self.places.all[end..] {
+            for unit in self.waiting_row(&self.of.rows[&place.key], memory) {
+                out.add(unit, memory);
             }
+        }
+        for live in &self.own {
+            out.add(self.unit(Put::Whole(*live)), memory);
         }
         // A running turn's status, which lives in a bar of its own.
-        let turn = self
-            .of
-            .live
-            .iter()
-            .rev()
-            .find(|message| message.format == Format::Progress);
+        let mut live = self.of.live.iter().rev();
+        let turn = live.find(|message| message.format == Format::Progress);
         if self.of.running
-            && let Some(status) = turn.filter(|turn| !turn.history)
-            && let Some(status) = status.displayed().pop()
-            && status.is_status()
+            && let Some(turn) = turn.filter(|turn| !turn.history)
+            && let Some(status) = turn.status()
         {
             out.messages.push(status);
         }
-        out
+    }
+}
+
+/// A drawing under way.
+struct Drawing<'a> {
+    composer: &'a Composer<'a>,
+    state: State,
+    messages: &'a mut Vec<Message>,
+    lines: &'a mut Vec<(usize, LogLine)>,
+}
+
+impl Drawing<'_> {
+    fn add(&mut self, unit: Unit, memory: &Memory) {
+        let above = self.messages.len();
+        match unit {
+            Unit::Message(mut message) => {
+                let woken = self.state.woken.take();
+                let woken = woken.filter(|_| message.from == Sender::Agent);
+                self.lines.extend(woken.map(|line| (above, line)));
+                self.state.joins = message.step && !message.is_thinking;
+                let named = message.reply_to.as_deref();
+                if let Some(drawn) = named.and_then(|id| self.composer.drawn_as(memory, id)) {
+                    message.reply_to = Some(drawn);
+                }
+                self.messages.push(*message);
+            }
+            Unit::Tool(tool) => {
+                if let Some(line) = self.state.woken.take() {
+                    self.lines.push((above, line));
+                    self.state.joins = false;
+                }
+                match self.messages.last_mut().filter(|_| self.state.joins) {
+                    Some(above) => join(above, *tool),
+                    None => self.messages.push(*tool),
+                }
+                self.state.joins = true;
+            }
+            Unit::Line(line) => {
+                let is_deleted =
+                    |line: &LogLine| line.what.is_empty() && line.lead == log_view::DELETED;
+                let said = self.lines.last().filter(|(at, _)| *at == above);
+                // Several deleted in a row say so once.
+                if !(is_deleted(&line) && said.is_some_and(|(_, last)| is_deleted(last))) {
+                    self.lines.push((above, line));
+                }
+                self.state.joins = false;
+            }
+            Unit::Interrupted => {
+                if let Some(above) = self.messages.last_mut() {
+                    above.interrupted = true;
+                }
+                self.state.joins = false;
+            }
+        }
     }
 }
 
@@ -680,9 +893,6 @@ fn join(above: &mut Message, tool: Message) {
         above.edits.extend(tool.edits);
         above.edit_lines.push(line);
         above.edits_link = tool.edits_link.or(above.edits_link.take());
-    }
-    if tool.said_ms > above.said_ms {
-        above.said_ms = tool.said_ms;
     }
 }
 

@@ -75,9 +75,19 @@ fn turn(id: &str, responses: Value, sources: Value, said: Value) -> Message {
     )
 }
 
+thread_local! {
+    /// How many rows were drawn.
+    pub(super) static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// One chat, drawn again and again.
 struct Drawing {
     memory: Memory,
+    drawn: Composed,
+    /// As of the last drawing, each with a `rev` of its own.
+    rows: BTreeMap<u64, LogRow>,
+    rev: u64,
+    answered: bool,
     stand: Stand,
     running: bool,
     now_ms: i64,
@@ -87,6 +97,10 @@ impl Drawing {
     fn new() -> Self {
         Self {
             memory: Memory::default(),
+            drawn: Composed::default(),
+            rows: BTreeMap::new(),
+            rev: 0,
+            answered: true,
             stand: Stand {
                 read: true,
                 ..Stand::default()
@@ -96,25 +110,50 @@ impl Drawing {
         }
     }
 
+    /// Draws on from the last drawing, which gives what drawing all anew does.
     fn compose(&mut self, rows: &[LogRow], live: &[Message]) -> Composed {
         let log = ChatInLog {
             worker: "w".into(),
             chat: "c".into(),
         };
-        let mut rows: Vec<_> = rows.iter().collect();
-        rows.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
-        compose(
-            &mut self.memory,
-            &Source {
-                log: &log,
-                topic: "t",
-                rows: &rows,
-                stand: &self.stand,
-                live,
-                running: self.running,
-                now_ms: self.now_ms,
-            },
-        )
+        let mut now = BTreeMap::new();
+        for row in rows {
+            let rev = self.rows.get(&row.key).map_or(0, |was| was.rev);
+            let as_was = LogRow { rev, ..row.clone() };
+            if self.rows.get(&row.key) != Some(&as_was) {
+                self.rev += 1;
+                let rev = self.rev;
+                now.insert(row.key, LogRow { rev, ..as_was });
+            } else {
+                now.insert(row.key, as_was);
+            }
+        }
+        let stamp = match now == self.rows {
+            true => self.rev,
+            false => {
+                self.rev += 1;
+                self.rev
+            }
+        };
+        self.rows = now;
+        let source = Source {
+            log: &log,
+            topic: "t",
+            rows: &self.rows,
+            stamp,
+            stand: &self.stand,
+            answered: self.answered,
+            live,
+            running: self.running,
+            now_ms: self.now_ms,
+        };
+        let (mut memory, mut anew) = (self.memory.clone(), Composed::default());
+        compose(&mut self.memory, &mut self.drawn, &source);
+        compose(&mut memory, &mut anew, &source);
+        assert_eq!(self.drawn.messages, anew.messages);
+        assert_eq!(self.drawn.lines, anew.lines);
+        assert_eq!(self.drawn.again_ms, anew.again_ms);
+        self.drawn.clone()
     }
 
     /// Each message as `ID: text`, and each line under it as `- lead what`.
@@ -268,9 +307,221 @@ fn what_has_no_row_is_settled_once_the_chat_was_quiet_for_a_minute() {
     let settled = ["41: Reply. (no row)", "42: And? (no row)"];
     assert_eq!(chat.says(&[], &live), settled);
     assert_eq!(chat.compose(&[], &live).again_ms, None);
-    // It runs again: what it says from now on is waited for anew.
+    // Also when it runs again, and each for a minute from when it came.
     chat.running = true;
+    let next = self::live(json!({"id": "43", "text": "Next.", "sources": ["a/2"]}));
+    let live = [&live[..], &[next]].concat();
+    chat.says(&[], &live[..3]);
+    chat.running = false;
+    chat.says(&[], &live[..3]);
+    chat.now_ms += 60_000;
+    assert_eq!(chat.says(&[], &live)[2], "43: Next.");
+    chat.now_ms += 60_000;
+    assert_eq!(chat.says(&[], &live)[2], "43: Next. (no row)");
+}
+
+#[test]
+fn no_minute_passes_while_nothing_could_come() {
+    let mut chat = Drawing::new();
+    chat.running = false;
+    let live = [live(
+        json!({"id": "41", "text": "Reply.", "sources": ["a/1"]}),
+    )];
+    let shown = ["41: Reply."];
     assert_eq!(chat.says(&[], &live), shown);
+    // The app slept: it was to draw after a minute.
+    chat.now_ms += 3_600_000;
+    assert_eq!(chat.says(&[], &live), shown);
+    chat.now_ms += 59_000;
+    // A new connection, whose changes are not read yet.
+    chat.answered = false;
+    assert_eq!(chat.says(&[], &live), shown);
+    chat.now_ms += 60_000;
+    assert_eq!(chat.says(&[], &live), shown);
+    chat.answered = true;
+    assert_eq!(chat.compose(&[], &live).again_ms, Some(60_000));
+    chat.now_ms += 60_000;
+    assert_eq!(chat.says(&[], &live), ["41: Reply. (no row)"]);
+}
+
+#[test]
+fn a_reply_without_a_row_stays_above_the_next_question() {
+    let first = said(1, "message", "u1", "First?");
+    let second = said(3, "message", "u2", "Second?");
+    let reply = live(json!({"id": "41", "text": "One.", "sources": ["a/0"], "said": [2000]}));
+    let asked = live(
+        json!({"id": "42", "from": "owner", "format": "plain", "text": "Second?",
+        "sources": ["u2"], "said": [3000]}),
+    );
+    let after = ["c.1: First?", "41: One. (no row)", "42: Second?"];
+    // Marked after a minute, then the next is asked.
+    let mut chat = Drawing::new();
+    chat.running = false;
+    let rows = std::slice::from_ref(&first);
+    chat.says(rows, std::slice::from_ref(&reply));
+    chat.now_ms += 60_000;
+    let marked = chat.says(rows, std::slice::from_ref(&reply));
+    assert_eq!(marked, after[..2]);
+    chat.running = true;
+    let live = [reply, asked];
+    assert_eq!(chat.says(rows, &live), after);
+    let rows = [first, second];
+    assert_eq!(chat.says(&rows, &live), after);
+    // Asked at once: the question's row passes it, also before it came live.
+    let mut chat = Drawing::new();
+    chat.says(&rows[..1], &live);
+    assert_eq!(chat.says(&rows, &live), after);
+    let mut chat = Drawing::new();
+    let early = ["c.1: First?", "41: One. (no row)", "c.3: Second?"];
+    assert_eq!(chat.says(&rows, &live[..1]), early);
+}
+
+#[test]
+fn a_word_more_draws_no_row_again() {
+    let mut chat = Drawing::new();
+    let mut rows: Vec<_> = (1..=500)
+        .map(|n| match n % 10 {
+            0 => said(n, "message", &format!("u{n}"), "Go on"),
+            1 | 5 => said(n, "interim", &format!("a/{n}"), "Looking."),
+            _ => call(n, &format!("k{n}"), "⏺ Bash(x)"),
+        })
+        .collect();
+    let running = |words: &str| {
+        let responses = json!(["Looking.", format!("⏺ Bash(x){M}k499{M}"), words]);
+        let sources = json!(["a/495", "", "a/501"]);
+        [turn("40", responses, sources, json!([1, 1, 501_000]))]
+    };
+    chat.compose(&rows, &running("One"));
+    let drawn = |chat: &mut Drawing, rows: &[LogRow], words: &str| {
+        DRAWN.set(0);
+        chat.compose(rows, &running(words));
+        // All of them once by the drawing it is compared to.
+        DRAWN.get() - rows.len()
+    };
+    assert_eq!(drawn(&mut chat, &rows, "One more"), 0);
+    rows.push(said(502, "reply", "a/9", "Done."));
+    assert_eq!(drawn(&mut chat, &rows, "One more word"), 1);
+    // A changed row, and those after it.
+    rows[498].failed = Some(false);
+    let some = drawn(&mut chat, &rows, "One more word");
+    assert!((3..=20).contains(&some), "{some} rows");
+}
+
+#[test]
+fn what_this_device_sent_goes_with_its_row() {
+    let mut chat = Drawing::new();
+    let mut sent = said(1, "message", "u1", "Mine");
+    sent.request = Some("p".into());
+    let own = [live(json!({"id": "local-p", "client_id": "p",
+        "from": "owner", "format": "plain", "text": "Mine"}))];
+    let mut waiting = sent.clone();
+    (waiting.n, waiting.state) = (None, Some("waiting".into()));
+    assert_eq!(chat.says(&[], &own), ["local-p: Mine"]);
+    assert_eq!(chat.says(&[waiting], &own), ["c.1: Mine"]);
+    assert_eq!(chat.says(&[sent], &own), ["c.1: Mine"]);
+}
+
+/// Numbers that look random, the same each time.
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) % n
+    }
+}
+
+/// A chat of turns, each part of which comes live, and as a row soon after, if ever, over
+/// connections that end: `compose` compares each drawing with one made all anew.
+#[test]
+fn whatever_comes_or_never_does_all_stays_in_its_order() {
+    for seed in 1..=60 {
+        let mut dice = Dice(seed * 104_729);
+        let mut chat = Drawing::new();
+        let kinds: Vec<&str> = (0..3 + dice.below(3))
+            .flat_map(|_| {
+                let steps = (0..dice.below(5)).map(|_| ["tool", "interim"][dice.below(2) as usize]);
+                let steps: Vec<_> = steps.collect();
+                [&["message"], &steps[..], &["reply"]].concat()
+            })
+            .collect();
+        let has_row: Vec<bool> = kinds
+            .iter()
+            .map(|kind| *kind == "message" || dice.below(100) >= 15)
+            .collect();
+        let source = |at: usize| format!("k{at}");
+        let row = |at: usize| match kinds[at] {
+            "tool" => call(at as u64 + 1, &source(at), &format!("⏺ T{at}")),
+            kind => said(at as u64 + 1, kind, &source(at), &format!("T{at}")),
+        };
+        let (mut came, mut logged) = (0, 0);
+        for _ in 0..90 {
+            match dice.below(8) {
+                0..=2 if came < kinds.len() => came += 1,
+                3..=5 if chat.answered => logged = (logged + 1 + dice.below(3) as usize).min(came),
+                6 => chat.now_ms += [1_000, 30_000, 70_000][dice.below(3) as usize],
+                7 => chat.answered = !chat.answered,
+                _ => continue,
+            }
+            chat.running = came > 0 && came < kinds.len() && kinds[came - 1] != "reply";
+            chat.stand.catching_up = logged < came;
+            let rows: Vec<_> = (0..logged).filter(|at| has_row[*at]).map(row).collect();
+            let mut live: Vec<Message> = Vec::new();
+            let mut at = 0;
+            while at < came {
+                let kind = kinds[at];
+                let id = (100 + at).to_string();
+                let ms = |at: usize| (at as i64 + 1) * 1000;
+                if kind == "message" || kind == "reply" {
+                    let from = if kind == "message" { "owner" } else { "agent" };
+                    live.push(self::live(
+                        json!({"id": id, "from": from, "text": format!("T{at}"),
+                        "sources": [source(at)], "said": [ms(at)]}),
+                    ));
+                    at += 1;
+                    continue;
+                }
+                let steps = (at..came).take_while(|at| ["tool", "interim"].contains(&kinds[*at]));
+                let steps: Vec<usize> = steps.collect();
+                let text = |at: &usize| match kinds[*at] {
+                    "tool" => format!("⏺ T{at}{M}{}{M}", source(*at)),
+                    _ => format!("T{at}"),
+                };
+                let named = |at: &usize| match kinds[*at] {
+                    "tool" => String::new(),
+                    _ => source(*at),
+                };
+                let texts: Vec<_> = steps.iter().map(text).collect();
+                let sources: Vec<_> = steps.iter().map(named).collect();
+                let said: Vec<_> = steps.iter().map(|at| ms(*at)).collect();
+                live.push(turn(&id, json!(texts), json!(sources), json!(said)));
+                at += steps.len();
+            }
+            let drawn = chat.compose(&rows, &live).messages;
+            let words = drawn
+                .iter()
+                .flat_map(|message| message.text.split_whitespace());
+            let shown: Vec<usize> = words
+                .filter_map(|word| word.strip_prefix('T')?.parse().ok())
+                .collect();
+            assert!(
+                shown.is_sorted_by(|one, next| one < next),
+                "seed {seed}: {shown:?}"
+            );
+            let is_kept = |at: &usize| match *at < logged && has_row[*at] {
+                true => true,
+                false => *at < came && !["tool", "interim"].contains(&kinds[*at]),
+            };
+            let lost = (0..kinds.len()).find(|at| is_kept(at) && !shown.contains(at));
+            assert_eq!(lost, None, "seed {seed}: {shown:?}");
+            for message in drawn.iter().filter(|message| message.unlogged) {
+                let at: usize = message.text[1..].parse().unwrap();
+                assert!(!has_row[at], "seed {seed}: T{at} gets a row");
+            }
+        }
+    }
 }
 
 #[test]
