@@ -2583,7 +2583,9 @@ it; one not linked, or every one while this worker's link is down, is refused
 
 A call by such a handle, or by a wrapped `conversation_key`, goes through the
 coordinator to that worker, which runs it as its owner's call; the worker it came from
-checked its caller's rights first. `create_agent {place: "WORKER"}` (or
+checked its caller's rights first. `resume_agent` carries `for_agent: true` when its caller
+is not the owner: the worker that has the conversation then refuses a declared one as it
+does its own agents. `create_agent {place: "WORKER"}` (or
 `"WORKER/PLACE"`) starts the agent on that worker, its `cwd` that worker's own, the
 owner's only. Every call about one agent is routed so: `send_message`, `send_image`,
 `interrupt_agent`, `close_agent`, `close_idle_agent`, `kill_agent`, `restart_agent`,

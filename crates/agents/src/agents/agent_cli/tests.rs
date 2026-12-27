@@ -126,6 +126,22 @@ fn a_resumed_process_is_matched_as_the_app_matches_it() {
         "vendetta:conversation:v1/x",
         &in_sandbox
     ));
+    // Another worker's by the terminal it has there, as its listing names it.
+    let id = "0123456789abcdef";
+    let own = "vendetta:conversation:v1/6:claude/36:4b589e36-0000-4000-8000-000000000000";
+    let elsewhere = &vendetta_protocol::worker_key(id, own).unwrap();
+    let listed = |pane: &str| {
+        json!({"server_key": "S", "tmux_session_id": "", "window": "", "pane": "",
+            "worker": {"id": id, "session": "$1", "window": "@2", "pane": pane}})
+    };
+    assert!(resumed_by(&host, elsewhere, &listed("%3")));
+    assert!(!resumed_by(&host, elsewhere, &listed("%4")));
+    let elsewhere = &vendetta_protocol::worker_key(id, key).unwrap();
+    let mut there = json!({"sandbox": {"name": "test"}, "process_key": "P2",
+        "worker": {"id": id, "session": "", "window": "", "pane": ""}});
+    assert!(resumed_by(&receipt, elsewhere, &there));
+    there["process_key"] = json!("P3");
+    assert!(!resumed_by(&receipt, elsewhere, &there));
 }
 
 /// `fixtures/app/progress-plan.json`'s command sets its snapshot.

@@ -311,7 +311,14 @@ fn execute_deliver_prompt(
         };
         let _ = bot.send_chat_action(chat_id, thread_id, "typing");
         last_typing_at = Instant::now();
-        if let Err(err) = worker_request(actions, &ResumeAgent { id: entry.id }, RPC_TIMEOUT) {
+        if let Err(err) = worker_request(
+            actions,
+            &ResumeAgent {
+                id: entry.id,
+                for_agent: false,
+            },
+            RPC_TIMEOUT,
+        ) {
             return fail(format!("Could not resume agent: {err:#}"));
         }
         let deadline = Instant::now() + resume_wait;
