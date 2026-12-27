@@ -137,6 +137,8 @@ impl Chat {
             }
         }
         self.state.topics = topics;
+        let topics = &self.state.topics;
+        (self.logged).retain(|k, _| topics.get(k).is_some_and(|topic| topic.log.is_some()));
         self.state.lines = each::<wire::ChatLine>(frame.get("lines"))
             .into_iter()
             .map(|line| (line.topic.clone(), line))
@@ -543,8 +545,8 @@ impl Chat {
 
     /// Asks for the messages of a gap in chat `k` down to `boundary`.
     pub(super) fn fill_gap(&mut self, k: &str, boundary: u64) -> Vec<Effect> {
-        // The log has what one of its chats lacks.
-        if self.state.fetching.contains(k) || self.log_of(Some(k)).is_some() {
+        // What this app draws from the log lacks nothing.
+        if self.state.fetching.contains(k) || self.logged(Some(k)).is_some() {
             return vec![];
         }
         let Some(before) = self.gap_end(k, boundary) else {
@@ -720,7 +722,10 @@ impl Chat {
                         .as_deref()
                         .and_then(|fleet_key| self.state.unclaimed.remove(fleet_key))
                         .map(|held| retopic(held, &topic.id).collect::<Vec<_>>());
+                    let is_logged = topic.log.is_some();
                     self.state.topics.insert(topic.id.clone(), topic);
+                    // Drawn from its messages again: what was missing among them is wanted.
+                    let unlogged = !is_logged && self.logged.remove(&k).is_some();
                     if let Some(held) = held {
                         self.upsert_all(held);
                     }
@@ -730,7 +735,9 @@ impl Chat {
                         self.state.early.remove(&k);
                     }
                     // Its history is read: what was missing here before can be had again.
-                    if read && let Some(&boundary) = self.state.gaps.get(&k) {
+                    if (read || unlogged)
+                        && let Some(&boundary) = self.state.gaps.get(&k)
+                    {
                         return self.fill_gap(&k, boundary);
                     }
                 }

@@ -3,7 +3,11 @@
 mod common;
 
 use serde_json::{Value, json};
-use vendetta_kit::{chat::Chat, log::LogBook, models::AgentState};
+use vendetta_kit::{
+    chat::{Chat, Effect},
+    log::LogBook,
+    models::AgentState,
+};
 
 const TOPIC: Option<&str> = Some("t1");
 
@@ -195,4 +199,74 @@ fn reading_moves_the_rows_mark_of_the_chat_it_has_now() {
     assert_eq!(read_n(&chat), 3);
     chat.apply(&told(5, 5, "c"));
     assert_eq!(read_n(&chat), 5);
+}
+
+fn at(id: u64) -> Value {
+    json!({"id": id.to_string(), "topic": "t1", "from": "agent", "ts": id * 1000, "kind": "text",
+        "text": format!("m{id}"), "format": "markdown"})
+}
+
+/// A chat with what lies between messages 2 and 40 missing; what is asked for as that shows.
+fn with_a_gap(draws: Option<&mut LogBook>) -> (Chat, Vec<Effect>) {
+    let mut chat = Chat::new();
+    let mut first = snapshot(Some("c"), json!([]), json!([at(1), at(2)]));
+    first["older"] = json!(["t1"]);
+    chat.apply(&first);
+    if let Some(book) = draws {
+        chat.draw_logged("t1", book, 1);
+    }
+    let mut next = snapshot(Some("c"), json!([]), json!([at(40), at(41)]));
+    (next["seq"], next["older"]) = (50.into(), json!(["t1"]));
+    let asked = chat.apply(&next);
+    (chat, asked)
+}
+
+fn asks_older(effects: &[Effect]) -> bool {
+    let is_older =
+        |effect: &Effect| matches!(effect, Effect::Older { before, .. } if before == "40");
+    effects.iter().any(is_older)
+}
+
+#[test]
+fn what_is_missing_among_the_messages_is_asked_for_unless_the_log_is_drawn() {
+    // An app that draws none of the log.
+    assert!(asks_older(&with_a_gap(None).1));
+    let mut book = LogBook::default();
+    let (mut chat, asked) = with_a_gap(Some(&mut book));
+    assert!(!asks_older(&asked));
+    // The server can't answer for it any more.
+    let mut topic = snapshot(None, json!([]), json!([]))["topics"][0].clone();
+    topic["title"] = "u".into();
+    assert!(asks_older(&chat.apply(&event(
+        51,
+        "topic",
+        json!({"topic": topic})
+    ))));
+}
+
+#[test]
+fn a_page_read_again_keeps_the_ids_that_are_drawn() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let live = json!([turn(json!(["a/0", "a/1"]), json!([6000, 6500]))]);
+    chat.apply(&snapshot(Some("c"), json!([line(1, 1)]), live));
+    read(&mut book, &json!([row(2, "z", "Before")]));
+    chat.draw_logged("t1", &mut book, 1);
+    let ids = |chat: &Chat| {
+        let drawn = chat.drawn("t1").iter().filter(|m| !m.is_status());
+        drawn.map(|m| m.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&chat), ["c.2", "40~0", "40~1"]);
+    // The log is another one: its chats are read from their newest again.
+    book.told(Some("w"));
+    let ask = book.asks().remove(0);
+    book.answered(&ask.id, &json!({"anew": true}).to_string());
+    let rows = json!([
+        row(2, "z", "Before"),
+        row(6, "a/0", "One"),
+        row(7, "a/1", "Two")
+    ]);
+    read(&mut book, &rows);
+    chat.draw_logged("t1", &mut book, 2);
+    assert_eq!(ids(&chat), ["c.2", "40~0", "40~1"]);
 }

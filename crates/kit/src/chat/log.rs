@@ -30,11 +30,10 @@ impl Chat {
             return None;
         };
         let running = self.state.topics[topic].state == AgentState::Running;
-        let drawn = book.live(&log, topic, self.list(topic), running, now_ms);
+        let mut drawn = self.logged.remove(topic).unwrap_or_default().drawn;
+        book.live(&log, topic, self.list(topic), running, now_ms, &mut drawn);
         let again_ms = drawn.again_ms;
-        let rows = book.rows(&log.worker, &log.chat);
-        let newest = rows.iter().filter_map(|row| row.n).max();
-        let newest = newest.map(|n| (n, log.chat));
+        let newest = drawn.newest().map(|n| (n, log.chat));
         (self.logged).insert(topic.to_owned(), Logged { drawn, newest });
         again_ms
     }
