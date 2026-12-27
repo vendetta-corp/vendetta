@@ -1,7 +1,7 @@
-//! Web links to what a server has: a page an agent wrote, a chat, a change. They open in the server's
-//! own web client, `https://HOST/`, or with a `web_address` in the web app there, for every server:
-//! `<web address>/#/at/HOST/ROUTE`. What follows `#` stays in the browser, so no web server's log
-//! holds a pairing code.
+//! Web links to what a server has: a page an agent wrote, a chat, a change. With a `web_address` they
+//! open in the web app there: `<web address>/#/at/HOST/ROUTE`. What follows `#` stays in the browser,
+//! so no web server's log holds a pairing code. Without one they name the server's own address,
+//! `https://HOST/?page=NAME`: the apps open them, and a browser is told how to run the web app.
 use crate::pages::{encode, percent_decode, web_base};
 use crate::reference::Reference;
 
@@ -21,11 +21,14 @@ impl WebClient {
     /// `[plugins.app] web_address`. None when the server's is no address.
     pub fn new(public_url: &str, web_address: Option<&str>) -> Option<Self> {
         let own = web_base(public_url)?;
-        // The web app reaches no server over plain `ws://`.
-        let app = web_address
-            .filter(|_| own.starts_with("https://"))
-            .and_then(web_base)
-            .filter(|app| *app != own);
+        // The web app reaches a server over plain `ws://` on its own computer alone, and takes any
+        // server there for a plain one.
+        let app = web_address.and_then(web_base).filter(|app| {
+            *app != own
+                && (own
+                    .strip_prefix("https://")
+                    .map_or_else(|| local(&own) && local(app), |host| !on_loopback(host)))
+        });
         Some(Self { own, app })
     }
 
@@ -60,8 +63,12 @@ impl WebClient {
         self.link(&route, &format!("#/{route}"))
     }
 
-    /// Where a browser pairs with the server by `code`; none without a web app, as the server's own
-    /// client asks for the code.
+    /// Whether links open in the web app.
+    pub fn has_app(&self) -> bool {
+        self.app.is_some()
+    }
+
+    /// Where a browser pairs with the server by `code`; none without a web app.
     pub fn pair(&self, code: &str) -> Option<String> {
         self.app
             .as_ref()
@@ -81,21 +88,33 @@ impl WebClient {
     }
 
     fn at(&self, app: &str, route: &str) -> String {
-        let host = self.own.trim_start_matches("https://");
+        let (_, host) = self.own.split_once("://").unwrap_or_default();
         format!("{app}{AT}{host}{route}")
     }
 }
 
+/// Whether an address is plain `http://` on the computer that opens it.
+fn local(base: &str) -> bool {
+    base.strip_prefix("http://").is_some_and(on_loopback)
+}
+
+/// Whether `HOST[:PORT]/…` is the computer that opens it: a link's server there is at `ws://`.
+fn on_loopback(host: &str) -> bool {
+    let host = host.split([':', '/']).next().unwrap_or_default();
+    matches!(host, "127.0.0.1" | "localhost")
+}
+
 /// A page a web link names, and the address of the server that has it (`https://HOST/`): of
-/// `https://HOST/?page=NAME`, or of the web app's own, wherever that is served. The name is one file name.
+/// `https://HOST/?page=NAME`, or of the web app's, wherever that is served. The name is one file name.
 pub fn linked_page(link: &str) -> Option<(String, String)> {
     let base = web_base(link)?;
     let rest = link.get(base.len()..)?;
     let (server, name) = match rest.strip_prefix(AT) {
         Some(at) => {
             let (host, route) = at.split_once('/')?;
+            let scheme = if on_loopback(host) { "http" } else { "https" };
             (
-                web_base(&format!("https://{host}"))?,
+                web_base(&format!("{scheme}://{host}"))?,
                 route.strip_prefix("view/")?,
             )
         }
@@ -127,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn links_open_the_servers_own_client_without_a_web_address() {
+    fn links_name_the_servers_own_address_without_a_web_address() {
         let web = WebClient::new(HOST, None).unwrap();
         let own = "https://desk.example.ts.net:8743/";
         assert_eq!(web.home(), own);
@@ -141,7 +160,7 @@ mod tests {
         );
         assert_eq!(web.change("change-7"), format!("{own}#/p/diff/change-7"));
         assert_eq!(web.pair("CODE"), None);
-        // Nor when the web app is the server's own, or can't reach it.
+        // Nor when the web app's address is the server's own, or can't reach it.
         assert_eq!(
             WebClient::new(HOST, Some("https://desk.example.ts.net:8743")),
             Some(web)
@@ -149,6 +168,26 @@ mod tests {
         let plain = WebClient::new("ws://127.0.0.1:8743/v1?x#y", Some(APP)).unwrap();
         assert_eq!(plain.page("a"), "http://127.0.0.1:8743/?page=a");
         assert_eq!(WebClient::new("not a url", Some(APP)), None);
+    }
+
+    #[test]
+    fn a_server_and_a_web_app_on_one_computer_link_to_each_other() {
+        let server = "ws://127.0.0.1:8743/v1";
+        for app in ["http://127.0.0.1:8742", "http://localhost:8742/"] {
+            let link = WebClient::new(server, Some(app)).unwrap().page("plan b");
+            let app = app.trim_end_matches('/');
+            assert_eq!(link, format!("{app}/#/at/127.0.0.1:8743/view/plan%20b"));
+            let named = ("http://127.0.0.1:8743/".into(), "plan b".into());
+            assert_eq!(linked_page(&link), Some(named));
+        }
+        let elsewhere = WebClient::new("ws://desk.lan:8743/v1", Some("http://127.0.0.1:8742"));
+        assert!(!elsewhere.unwrap().has_app());
+        // One that speaks TLS there would be read back as a plain one.
+        assert!(
+            !WebClient::new("wss://localhost:8743/v1", Some(APP))
+                .unwrap()
+                .has_app()
+        );
     }
 
     #[test]

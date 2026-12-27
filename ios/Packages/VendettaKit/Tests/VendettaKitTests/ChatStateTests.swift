@@ -134,8 +134,8 @@ final class ChatStateTests: XCTestCase {
     func testExitedChatsCanBeLeftOut() {
         var state = loaded()
         // Read: an exited chat with unread replies stays listed until then.
-        XCTAssertNotNil(state.markAllRead("t3"))
-        XCTAssertNotNil(state.markAllRead("t1"))
+        XCTAssertNotNil(state.markAllRead("t3").mark)
+        XCTAssertNotNil(state.markAllRead("t1").mark)
         state.topics["t3"]?.state = .exited
         state.topics["t1"]?.state = .exited
         XCTAssertEqual(state.tree().sections.flatMap(\.topics).count, 3)
@@ -768,7 +768,7 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.totalUnread, 2)
         XCTAssertEqual(listed(state), ["t1", "t2", "t3"])
         XCTAssertEqual(Listing(state).tree(exited: false).sections.flatMap(\.topics).map(\.id).sorted(), ["t1", "t2", "t3"])
-        XCTAssertEqual(state.markAllRead("t1"), 100)
+        XCTAssertEqual(state.markAllRead("t1").mark, ReadMark(upto: 100))
         XCTAssertEqual(state.totalUnread, 1)
         XCTAssertEqual(listed(state), ["t2", "t3"])
         XCTAssertEqual(Listing(state).tree(exited: false).sections.flatMap(\.topics).map(\.id).sorted(), ["t2", "t3"])
@@ -778,8 +778,8 @@ final class ChatStateTests: XCTestCase {
         var state = loaded()
         XCTAssertEqual(state.unread("t1"), 1)
         XCTAssertEqual(state.totalUnread, 2)
-        XCTAssertEqual(state.markAllRead("t1"), 100)
-        XCTAssertNil(state.markAllRead("t1"))
+        XCTAssertEqual(state.markAllRead("t1").mark, ReadMark(upto: 100))
+        XCTAssertNil(state.markAllRead("t1").mark)
         XCTAssertEqual(state.unread("t1"), 0)
         _ = state.apply(frame(#"{"type":"read","seq":6,"topic":"t3","upto":"200"}"#))
         XCTAssertEqual(state.totalUnread, 0)

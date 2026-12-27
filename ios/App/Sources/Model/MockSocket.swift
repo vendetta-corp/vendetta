@@ -202,6 +202,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var deleted: Set<String> = []
     /// Chats deleted in this run.
     nonisolated(unsafe) static var deletedTopics: Set<String> = []
+    /// The chats deleted while their computer was off, each as its topic's `deletion`.
+    nonisolated(unsafe) static var deletions: [String: JSON] = [:]
     /// The `read` frames the app sent, for tests.
     nonisolated(unsafe) static var reads: [JSON] = []
     /// The owner's pinned chats and projects, as the worker keeps them (`MUX_PINS`, `MUX_PINNED`).
@@ -577,7 +579,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     func push(_ frame: JSON) {
         guard born == Self.generation else { return }
-        let frame = MockFleet.fields(frame, self)
+        let frame = MockLog.shared.fields(MockFleet.fields(frame, self))
         // The list a snapshot or welcome carries is the last sent: a `list` event follows only a change.
         let greets = ["snapshot", "welcome"].contains(frame["type"].string ?? "")
         if greets { MockList.sent = frame["list"] }

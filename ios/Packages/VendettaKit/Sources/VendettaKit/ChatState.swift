@@ -180,6 +180,21 @@ public struct SearchHit: Equatable, Sendable, Identifiable {
     }
 }
 
+/// How far a chat was read, as `read` says it: its newest live message, and the newest row of one of the message log.
+public struct ReadMark: Equatable, Sendable {
+    public var upto: UInt64?
+    public var n: UInt64?
+    public var logChat: String?
+
+    public var fields: [String: JSON] {
+        var fields: [String: JSON] = [:]
+        if let upto { fields["upto"] = .string(String(upto)) }
+        if let n { fields["n"] = .number(Double(n)) }
+        if let logChat { fields["log_chat"] = .string(logChat) }
+        return fields
+    }
+}
+
 /// The app's synchronized view of the server, merged into local history: a
 /// copy of what the app's one Rust chat engine (`ChatEngine`) holds. Every
 /// change goes through the engine, which says what it changed; only those
@@ -390,16 +405,13 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// The chat's older messages are on their way.
     public func loadingOlder(_ topic: String?) -> Bool { engine.engine.loadingOlder(topic: topic) }
 
+    /// Marks a chat read, and says how far, if that is further than before. `all`: one of the message log also past
+    /// what is drawn of it here.
     @discardableResult
-    public mutating func markRead(_ topic: String?, upto: UInt64) -> Changes {
-        take(own().markRead(topic: topic, upto: upto))
-    }
-
-    /// Mark everything read and return the server marker to send, if it advanced.
-    public mutating func markAllRead(_ topic: String?) -> UInt64? {
-        let marked = own().markAllRead(topic: topic)
-        take(marked.report)
-        return marked.upto
+    public mutating func markAllRead(_ topic: String?, all: Bool = false) -> (mark: ReadMark?, changes: Changes) {
+        let marked = own().markAllRead(topic: topic, all: all)
+        let mark = ReadMark(upto: marked.upto, n: marked.n, logChat: marked.logChat)
+        return (mark.upto == nil && mark.n == nil ? nil : mark, take(marked.report))
     }
 
     // MARK: Messages
@@ -430,6 +442,12 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     /// The marker that would mark everything read, if it is past the current one.
     public func unreadUpto(_ topic: String?) -> UInt64? { engine.engine.unreadUpto(topic: topic) }
+
+    /// Whether Mark as read would mark the chat.
+    public func isMarkable(_ topic: String?) -> Bool {
+        if let topic, topics[topic]?.log != nil { return !markable(among: [topic]).isEmpty }
+        return unreadUpto(topic) != nil
+    }
 
     /// The agent's live messages past the read marker, as the engine counts them.
     public func unread(_ topic: String?) -> Int { Int(engine.engine.unread(topic: topic)) }

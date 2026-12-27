@@ -237,6 +237,7 @@ impl Router {
             "progress" => "/progress",
             "stop" => "/stop",
             "delete" => "/delete",
+            "undelete" => "/undelete",
             "photo" => "/photo",
             "queue" => "/queue",
             "mute" => "/mute",
@@ -279,6 +280,10 @@ impl Router {
                 chats::Flag::Mute,
                 word == "/mute",
             ));
+        }
+        if command == Some("/undelete") {
+            ensure!(update.authorized, "Unauthorized undelete");
+            return done(self.undelete_command(&update.destination));
         }
         if let Some(word @ ("/keep" | "/unkeep")) = command {
             ensure!(update.authorized, "Unauthorized keep");

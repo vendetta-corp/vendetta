@@ -12,7 +12,7 @@ async function open(page: Page, route = "#/", prefs: Record<string, string> = {}
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   await page.evaluate((prefs) => {
-    localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }]));
     for (const [k, v] of Object.entries(prefs)) localStorage.setItem(`vendetta.${k}`, v);
   }, prefs);
   await page.goto("/" + route);

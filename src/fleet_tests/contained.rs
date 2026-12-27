@@ -140,6 +140,13 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
             "fleet_call",
             json!({"worker": a.id, "method": "run_schedule", "params": {"id": "x"}}),
         ),
+        // The owner's deletions, its own agents' too.
+        ("fleet_delete_later", json!({"agent": key(&a.id, "agent")})),
+        ("fleet_delete_later", json!({"agent": key(&lab.id, "own")})),
+        (
+            "fleet_take_back_deletion",
+            json!({"agent": key(&a.id, "agent")}),
+        ),
         // Another worker's hosts.
         (
             "fleet_call",

@@ -110,7 +110,12 @@
       "name": "no state known",
       "facts": {},
       "look": { "state": "unknown", "tone": "quiet", "ring": false, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Unknown" }
-    }
+    },
+    {"name": "a deletion that waits for its computer", "facts": {"state": "idle", "away": true, "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}}, "look": {"state": "unknown", "tone": "quiet", "ring": false, "dimmed": true, "unread": false, "count": null, "mark": {"kind": "deletes", "label": "Will be deleted when mini is back"}, "spoken": "Unknown"}},
+    {"name": "what is on its way comes before it", "facts": {"state": "idle", "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}, "busy": {"muting": true}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "busy", "label": "Muting"}, "spoken": "Ready"}},
+    {"name": "its computer is deleting it", "facts": {"state": "idle", "deletion": {"state": "sent", "text": "mini is deleting it", "instead": true}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "busy", "label": "mini is deleting it"}, "spoken": "Ready"}},
+    {"name": "its computer kept it", "facts": {"state": "idle", "deletion": {"state": "refused", "text": "Not deleted: it is working", "instead": false}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "failed", "label": "Not deleted: it is working"}, "spoken": "Ready"}},
+    {"name": "a header leaves it to the note at the message box", "facts": {"state": "idle", "header": true, "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Ready"}}
   ],
   "teams": [
     { "name": "open, one member", "members": ["running"], "folded": false, "summary": "1 member", "action": "Collapse team", "counts": [], "spoken": "1 working" },

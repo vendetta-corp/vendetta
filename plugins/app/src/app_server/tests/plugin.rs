@@ -195,16 +195,12 @@ impl Plugin {
         let hub = Arc::new(Hub::open(state.clone()).unwrap());
         hub.lock().pages = pages.clone();
         let stop = Arc::new(AtomicBool::new(false));
-        let web = state.join("web");
-        std::fs::create_dir_all(&web).unwrap();
-        std::fs::write(web.join("index.html"), "<title>Vendetta</title>").unwrap();
         let public_url = "wss://example.invalid/v1".to_owned();
         let settings = crate::AppSettings {
             listen: ([127, 0, 0, 1], 0).into(),
             public_url: public_url.clone(),
             apns,
             web_push: Default::default(),
-            web: Some(web),
             web_address: None,
         };
         let options = Options {

@@ -13,9 +13,39 @@ final class ChatFeed {
     /// The chat's messages, oldest first.
     private(set) var messages: [Message]
     /// Vendetta holds older messages of the chat than this device does.
-    private(set) var hasOlder: Bool
+    var hasOlder: Bool { isLogged ? log?.live?.more == true && !olderRefused : lacksOlder }
     /// They are on their way.
-    private(set) var loadingOlder: Bool
+    var loadingOlder: Bool { isLogged ? log?.loadingOlder == true : fetchesOlder }
+    /// They could not be read, and only the reader asks again.
+    var olderRefused: Bool { isLogged && log?.olderRefused == true }
+    private var lacksOlder: Bool
+    private var fetchesOlder: Bool
+
+    /// It is drawn from the message log, not from `messages` (`ChatState.drawsLog`).
+    private(set) var isLogged = false
+    /// Its chat in the log, while a screen shows it and its topic has one.
+    var log: LogView?
+    /// How often it was drawn from there: its rows are of the last drawing.
+    private(set) var drawings = 0
+    /// Its messages are here to look for one in.
+    var isRead: Bool { !isLogged || log?.live?.read == true }
+
+    /// It was drawn anew from the log, or goes over to it or back.
+    func drew(_ state: ChatState) {
+        let logged = state.drawsLog(id)
+        if isLogged != logged { isLogged = logged }
+        forgetDrawn()
+        quotedRevision = nil
+        requote(state)
+        drawings += 1
+    }
+
+    private func forgetDrawn() {
+        drawn = [:]
+        mediaItems = nil
+        prerendered = []
+    }
+
     /// The chat, without its tool calls; nil for the root chat or one that is gone.
     private(set) var topic: Topic?
     /// The tool calls the chat's running agent has in flight, as `Topic.tools`.
@@ -55,12 +85,15 @@ final class ChatFeed {
         var active: Int64?
         var state: AgentState
         var tool: CurrentTool?
+        /// What the server says of one of the message log: it changes apart from the messages here.
+        var said: String?
 
-        init(_ summary: ChatSummary) {
+        init(_ summary: ChatSummary, _ chat: ChatState) {
             latest = summary.latest
             active = summary.active
             state = summary.topic?.state ?? .unknown
             tool = summary.topic?.currentTool
+            if let topic = summary.topic, topic.log != nil { said = chat.rowPreview(topic.id, state: topic.state) }
         }
 
         func lines(_ chat: ChatState, _ id: String?) -> RowLines {
@@ -184,10 +217,10 @@ final class ChatFeed {
         return rows
     }
 
-    /// The chat's photos and videos, again only once its messages change.
-    var media: [MediaItem] {
+    /// The chat's photos and videos, again only once its messages change; `logged` gives those of one drawn from the log.
+    func media(_ logged: () -> [Message]) -> [MediaItem] {
         if let mediaItems { return mediaItems }
-        let items = MediaItem.list(messages)
+        let items = MediaItem.list(isLogged ? logged() : messages)
         mediaItems = items
         return items
     }
@@ -231,20 +264,21 @@ final class ChatFeed {
     init(topic id: String?, state: ChatState) {
         self.id = id
         messages = state.messages[ChatState.key(id)] ?? []
-        hasOlder = state.hasOlder(id)
-        loadingOlder = state.loadingOlder(id)
+        lacksOlder = state.hasOlder(id)
+        fetchesOlder = state.loadingOlder(id)
         let summary = ChatSummary(state, topic: id)
         (topic, tools, subagents) = Self.split(summary.topic)
         latest = summary.latest
-        let marks = state.unreadUpto(id) != nil
+        let marks = state.isMarkable(id)
         unread = summary.unread
         markable = marks
         homeUnread = summary.unread
         homeMarkable = marks
         look = RowLook(state: summary.topic?.state ?? .unknown)
-        let from = LinesFrom(summary)
+        let from = LinesFrom(summary, state)
         linesFrom = from
         lines = from.lines(state, id)
+        isLogged = state.drawsLog(id)
         refreshRight()
         queue = summary.queue
         dropped = summary.dropped
@@ -263,15 +297,17 @@ final class ChatFeed {
         // The engine says it changed: no list compare, which costs as much as the chat is long.
         if changed {
             messages = state.messages[ChatState.key(id)] ?? []
-            drawn = [:]
-            mediaItems = nil
             replied = nil
-            prerendered = []
+        }
+        if isLogged != state.drawsLog(id) {
+            drew(state)
+        } else if changed, !isLogged {
+            forgetDrawn()
             requote(state)
         }
         let (older, loading) = (state.hasOlder(id), state.loadingOlder(id))
-        if hasOlder != older { hasOlder = older }
-        if loadingOlder != loading { loadingOlder = loading }
+        if lacksOlder != older { lacksOlder = older }
+        if fetchesOlder != loading { fetchesOlder = loading }
         let summary = ChatSummary(state, topic: id)
         let (chat, calls, working) = Self.split(summary.topic)
         if topic != chat { topic = chat }
@@ -280,7 +316,7 @@ final class ChatFeed {
         if tools != calls { tools = calls }
         if subagents != working { subagents = working }
         if latest != summary.latest { latest = summary.latest }
-        let from = LinesFrom(summary)
+        let from = LinesFrom(summary, state)
         if linesFrom != from {
             linesFrom = from
             let next = from.lines(state, id)
@@ -288,7 +324,7 @@ final class ChatFeed {
         }
         refreshRight()
         if unread != summary.unread { unread = summary.unread }
-        let marks = state.unreadUpto(id) != nil
+        let marks = state.isMarkable(id)
         if markable != marks { markable = marks }
         if home { showHome() }
         if queue != summary.queue { queue = summary.queue }
@@ -416,6 +452,8 @@ struct RowMenu: Equatable {
         /// Mark as read has something to mark, its team's chats included.
         var marked: Bool
         var away: Bool
+        /// Its computer is what is out of reach.
+        var hostAway: Bool
         var pinned: Bool
         var voice: Bool
         var voiceMode: Bool
@@ -425,7 +463,7 @@ struct RowMenu: Equatable {
 
         var ask: KitRowMenuAsk {
             KitRowMenuAsk(
-                topic: topic.id, unread: unread, marked: marked, away: away, pinned: pinned, voice: voice, voiceMode: voiceMode,
+                topic: topic.id, unread: unread, marked: marked, away: away, hostAway: hostAway, pinned: pinned, voice: voice, voiceMode: voiceMode,
                 names: names, pending: pending.map(\.rawValue))
         }
     }

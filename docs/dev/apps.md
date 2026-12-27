@@ -1,6 +1,6 @@
 # Apps
 
-The app transport (`plugins/app`), app media, the web client (`web/`), and the iOS app (`ios/`). Routing and delivery rules: `crates/chat-router/AGENTS.md`. See [iOS checks](apps-ios-checks.md), [iOS builds and CI](apps-ios-build.md), [command mode](apps-command.md), [extensions and pins](apps-extensions.md), [transport tests](apps-transport-tests.md), [web e2e impact](web-impact.md). Live Activities: `docs/dev/plans/live-activities.md`; a new agent's chat: `docs/dev/plans/new-agent-chat.md`.
+The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS app (`ios/`). Routing and delivery rules: `crates/chat-router/AGENTS.md`. See [iOS checks](apps-ios-checks.md), [iOS builds and CI](apps-ios-build.md), [command mode](apps-command.md), [extensions and pins](apps-extensions.md), [transport tests](apps-transport-tests.md), [web e2e impact](web-impact.md). Live Activities: `docs/dev/plans/live-activities.md`; a new agent's chat: `docs/dev/plans/new-agent-chat.md`.
 
 ## Rules
 
@@ -27,7 +27,7 @@ The app transport (`plugins/app`), app media, the web client (`web/`), and the i
 - `page_state`: at most 16 followed pages per connection; inotify only while some page is followed; frames never go to the connection whose save it was.
 - Reply videos convert off the router thread, one at a time; a reply never waits for its conversion.
 - Foreground presence (`presence {foreground, topic?}`) expires on the server after 90 s unless renewed; active clients renew every 60 s. Web counts as foreground only while visible, focused, and active within 2 min (pointer, key, or scroll), reporting immediately on `visibilitychange`, `focus`, `blur`, and `pagehide`. iOS reports foreground only in `.active` (`.inactive`, `.background`, and locked screen report `false`).
-- Worker fallback: `connect.rs`, `session.ts`, `Session.swift`, never on a web page apart (`servers.ts`); what the web keeps of one server goes through `readHere`, `writeHere`, `openStore`, a write that must last through `keeping`. Worker icons are validated in `vendetta_app_wire::workers`, which the coordinator checks too.
+- Worker fallback: `connect.rs`, `Session.swift`; the web stays on the server the owner chose (`servers.ts`); what the web keeps of one server goes through `readHere`, `writeHere`, `openStore`, a write that must last through `keeping`. Worker icons are validated in `vendetta_app_wire::workers`, which the coordinator checks too.
 
 ### Clients
 

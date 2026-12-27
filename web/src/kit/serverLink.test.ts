@@ -8,6 +8,8 @@ it("reads which server a link is about and what it opens there, and never keeps 
   expect(link("/pair/ABCDE-FGHJK")).toEqual({ ...server, hash: "#/", at: "#/at/desk.example:8743/", code: "ABCDE-FGHJK" });
   for (const home of ["", "/", "/pair/", "/pair"]) expect(link(home)).toEqual({ ...server, hash: "#/", at: "#/at/desk.example:8743/" });
   expect(serverLink("#/at/Desk.example:443/")?.host).toBe("desk.example");
+  expect(serverLink("#/at/127.0.0.1:8743/view/plan")?.url).toBe("ws://127.0.0.1:8743/v1");
+  expect(serverLink("#/at/127.0.0.1.example/")?.url).toBe("wss://127.0.0.1.example/v1");
 });
 
 it("takes nothing else for a server", () => {

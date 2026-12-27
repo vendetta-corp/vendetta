@@ -154,8 +154,8 @@ An app connects to the host it was paired with; the [chooser](/using/chooser/#ch
 computer, or to the one you name. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
 returns once it answers; in the iPhone app you can
-[choose the computer](/using/apps/#which-computer-the-iphone-app-is-on) instead, and the web app
-[at an address of its own](/using/apps/#at-an-address-of-its-own) stays where you put it.
+[choose the computer](/using/apps/#which-computer-the-iphone-app-is-on) instead, and the
+[web app](/using/apps/#web-app) stays where you put it.
 Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
@@ -187,6 +187,9 @@ tells you to run `remove` on the coordinator, unless the worker joins again.
 `remove` is for a computer you no longer use here: its chats go from every other app, a chat with
 an unread reply once you read it, one with messages in its queue once you remove them. Its agents and conversations stay on it. A worker that left keeps
 its chats in the apps.
+
+`remove` also confirms the chats you deleted while that worker was off: the coordinator's copies of
+them go too.
 
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
 knows it by its identity key and gives it back its id and name, so the apps' chats of its
@@ -618,9 +621,8 @@ one of its workers directly once the coordinator has been silent for 10 seconds,
 the same pairing: the worker that served it last, else the first that answers. The app
 shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
 moves back once it answers. The iPhone app stays where it is once you
-[chose a computer](/using/apps/#which-computer-the-iphone-app-is-on) in it. The web app
-[at an address of its own](/using/apps/#at-an-address-of-its-own) says the coordinator can't be reached, and
-you choose a worker.
+[chose a computer](/using/apps/#which-computer-the-iphone-app-is-on) in it. The
+[web app](/using/apps/#web-app) says the coordinator can't be reached, and you choose a worker.
 
 Everything else keeps working on each worker:
 
@@ -739,8 +741,12 @@ with Claude, with their pictures, readable by the coordinator's user alone. Clau
 copied too, whole: the transcript, its subagents, large tool outputs, the task list, uploaded files, and the
 versions `/rewind` goes back to. They hold everything tools gave back. They stay when Claude has cleaned up
 its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
-delete the chat. While its computer is off a chat can't be deleted: delete it once the computer is
-back. Claude's own files are never touched. You are alerted once when a
+delete the chat. A chat you delete while its computer is off stays until the computer is back and
+confirms it; then the computer's own history and the copies all go. Until then the chat says which
+computer it waits for, and **Take back** keeps it. If the computer keeps it, as its
+agent is at work, the chat was used or started again since you deleted it, or you keep the chat there, nothing is
+deleted, and an alert tells you why. Anything said to it is use (by you, a schedule, another agent, or
+Vendetta going on after a usage limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.

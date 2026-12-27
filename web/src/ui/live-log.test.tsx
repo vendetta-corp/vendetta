@@ -1,7 +1,7 @@
 // A live chat drawn from the message log (docs/app-protocol.md, "A live chat from the log"), against the mock's
 // `/log/…`: its rows and what comes live as one chat, the list, reading and replying. What is drawn when is the kit's
 // (crates/kit/src/live_log_tests.rs).
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { all, mock, openApp, reloadApp, screen, sentFrames, waitFor, within } from "../test/app";
 
 const CHAT = "c-parity";
@@ -58,14 +58,23 @@ test("a chat that gets its log while it is open keeps its messages until its row
 test("opens from this browser while the server is slow, and says what it waits for with nothing kept", async () => {
   const { store } = await openApp("#/topic/t1", { before: async () => { await live(); await mock("/delay?request=log.page&ms=600000"); } });
   await within(main()).findByText("Loading the chat");
+  // Unread, and nothing of it seen: it stays unread, but for "Mark as read".
+  await mock("/log/line?topic=t1&unread=2");
+  await waitFor(() => expect(store.hasUnread({ chats: ["t1"] })).toBe(true));
+  store.markRead("t1");
+  expect(reads()).toEqual([]);
   expect(within(main()).queryByText("No messages yet")).toBeNull();
   await mock("/delay?request=log.page&ms=0");
   await mock("/fail?request=log.page&message=No");
-  await reloadApp();
+  const { store: failed } = await reloadApp();
   await screen.findByText("This chat couldn't be read");
+  expect(reads()).toEqual([]);
+  expect(failed.hasUnread({ chats: ["t1"] })).toBe(true);
   await mock("/fail?request=log.page&clear");
   const { store: next } = await reloadApp();
   await waitFor(() => expect(shown()).toHaveLength(3));
+  await waitFor(() => expect(reads().at(-1)).toMatchObject({ topic: "t1", n: 5, log_chat: CHAT }));
+  expect(reads()).toHaveLength(1);
   expect(store).not.toBe(next);
   next.flush();
   await mock("/delay?request=log.page&ms=600000");
@@ -101,6 +110,43 @@ test("marks what never got its row", async () => {
   expect(mark.closest(".chat__item")).toHaveTextContent("A lost reply.");
 });
 
+test("says of nothing that it has no row for the time offline, and has its minute anew once back", async () => {
+  const { store } = await open();
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  const mark = () => within(main()).queryByText("Not in the message log");
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+  onTestFinished(async () => {
+    vi.useRealTimers();
+    await mock("/link?clear");
+    await mock("/state?topic=t1&state=running");
+  });
+  // While it works, a row can still come.
+  await mock("/state?topic=t1&state=idle");
+  await waitFor(() => expect(store.state.topics.t1.state).toBe("idle"));
+  // In steps, each with a turn of the event loop to draw in: more at once is a device that slept.
+  const pass = async (seconds: number, until = () => false) => {
+    for (let at = 0; at < seconds && !until(); at += 2) {
+      await vi.advanceTimersByTimeAsync(2_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  await say({ text: "On its way.", sources: ["a/1"], said: [Date.now()] });
+  await waitFor(() => expect(shown()).toContain("On its way."));
+  await mock("/link?refuse&drop");
+  await waitFor(() => expect(store.isOnline).toBe(false));
+  await pass(130);
+  expect(shown()).toContain("On its way.");
+  expect(mark()).toBeNull();
+  await mock("/link?clear");
+  await pass(120, () => store.isOnline);
+  await waitFor(() => expect(store.isOnline).toBe(true));
+  expect(mark()).toBeNull();
+  await pass(40);
+  expect(mark()).toBeNull();
+  await pass(40);
+  await waitFor(() => expect(mark()).toBeInTheDocument());
+});
+
 test("reads up to the newest row, in the chat and from the list", async () => {
   const opened = await open();
   await waitFor(() => expect(shown()).toHaveLength(3));
@@ -116,6 +162,17 @@ test("reads up to the newest row, in the chat and from the list", async () => {
   const { store } = await reloadApp();
   store.markReadAll({ chats: ["t1"] });
   await waitFor(() => expect(reads().at(-1)).toMatchObject({ reads: [{ topic: "t1", n: 7, log_chat: CHAT }] }));
+});
+
+test("a row that comes later than its count is read too, once it is drawn", async () => {
+  await open();
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  onTestFinished(() => mock("/delay?request=log.changes&ms=0").then(() => {}));
+  await mock("/delay?request=log.changes&ms=300");
+  await row({ kind: "reply", text: "Unread.", source: "a/3" });
+  await mock("/log/line?topic=t1&unread=1");
+  await waitFor(() => expect(shown()).toContain("Unread."));
+  await waitFor(() => expect(reads().at(-1)).toMatchObject({ topic: "t1", n: 6, log_chat: CHAT }));
 });
 
 test("a reply names the row it replies to", async () => {

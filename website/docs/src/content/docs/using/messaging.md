@@ -123,6 +123,7 @@ Discord layout and behavior:
 | `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |
 | `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn; with the agent idle, drop what waits on its terminal or is being transcribed. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
+| `/undelete` | Take back a deletion that waits for the agent's computer |
 | `/photo <path>` | Send an image file from the agent's host or sandbox; a relative path starts at its directory |
 | `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. While its last answer is still on its way, nothing is reset and the chat asks to send it again. For Claude, use `/clear` locally. |
 | `/mute`, `/unmute` | Mute the topic's agent, or unmute it (see below) |
@@ -259,7 +260,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
 - **Links to other agents**: an agent can link another agent's chat, or one of its
   replies, as `vendetta://conversation/…` (the `vendetta` skill tells it how). The
   app opens them in place. Discord links to that channel or reply message; otherwise
-  the link goes to the web client ([Links](/using/apps/#links)) when `[plugins.app] public_url` is set,
+  the link goes to the web app ([Links](/using/apps/#links)) when `[plugins.app] public_url` is set,
   and is shown as its label alone without it.
 
 **Muted agents** keep their topics current, but Telegram delivers their messages

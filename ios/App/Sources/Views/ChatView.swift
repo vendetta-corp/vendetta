@@ -110,7 +110,7 @@ struct ChatView: View {
             running: info?.state == .running, mode: mode.kit)
     }
 
-    private var chatMedia: [MediaItem] { feed.media }
+    private var chatMedia: [MediaItem] { feed.media { topic.map(model.state.drawnMedia) ?? [] } }
 
     private static func marked(_ row: ChatRow, _ marks: Set<String>) -> Bool {
         row.messages.contains { marks.contains($0.id) }
@@ -122,8 +122,8 @@ struct ChatView: View {
     }
 
     var body: some View {
-        // The chat redraws as its messages change.
-        let _ = messages
+        // The chat redraws as its messages change, or as it is drawn anew from the message log.
+        let _ = feed.isLogged ? feed.drawings : messages.count
         // A tool call opening or answering changes its row's height.
         let _ = model.toolDetails.version
         // Out of reach: neither working nor taking input until it is back.
@@ -181,6 +181,9 @@ struct ChatView: View {
                 .modifier(GivesWay(part: .search, space: pickerSpace))
                 VStack(spacing: 0) {
                     ConnectionBanner()
+                    if feed.isLogged {
+                        ForEach(feed.log?.live?.says.above ?? [], id: \.self) { notice in LogNoticeBar(notice: notice, again: readAgain) }
+                    }
                     // Its card in the chat says it where there is one, and answers it or says that the terminal does.
                     // Out of reach, nobody knows what it waits on.
                     if let info, info.state == .approval, gone == nil,
@@ -236,7 +239,15 @@ struct ChatView: View {
                             .transition(.opacity)
                     } else {
                         MessageBox(topic: topic) {
-                            if let ended = info?.ended {
+                            if let topic, let note = info?.deletion {
+                                DeletionComposerNote(note: note, busy: model.takingBack.contains(topic)) {
+                                    Task { await model.takeBackDeletion(topic: topic) }
+                                }
+                            }
+                            if info?.deletion?.instead == true {
+                                // Anything said there would keep the chat.
+                                EmptyView()
+                            } else if let ended = info?.ended {
                                 // Its conversation can't continue: said before anything is written.
                                 EndedComposerNote(note: ended) { confirmDelete = true }
                             } else if let gone {
@@ -324,8 +335,10 @@ struct ChatView: View {
             model.sendPresence()
         }
         .onDisappear(perform: closed)
+        .modifier(FollowsLog(topic: topic))
         .environment(\.hidesToolCalls, !showToolCalls)
-        .sensoryFeedback(.impact(weight: .light), trigger: messages.last?.id)
+        // One of the message log has its rows a moment after it opens.
+        .sensoryFeedback(.impact(weight: .light), trigger: messages.last?.id) { before, _ in before != nil || !feed.isLogged }
         .tint(Quiet.ink)
     }
 
@@ -351,6 +364,9 @@ struct ChatView: View {
         model.sendPresence()
         model.toolDetails.clear(topic: topic)
     }
+
+    /// Reads a chat of the message log again that could not be read.
+    private func readAgain() { if let log = feed.log { model.log.retry(log) } }
 
     /// The list's insets, with the bottom raised by whatever of the bars the list reaches under.
     private func clearing(_ insets: EdgeInsets) -> EdgeInsets {
@@ -402,6 +418,7 @@ struct ChatView: View {
                 }
             }
             .onChange(of: model.referenceTarget?.id, initial: true) { _, _ in reveal() }
+            .onChange(of: feed.isRead) { reveal() }
             .onChange(of: rows.isEmpty, initial: true) { _, empty in puller.holdsRows = !empty }
             .onChange(of: pinsOpen, initial: true) { _, open in puller.covered = open }
             // Read in a view of its own: the chat's body never redraws as the reader scrolls.
@@ -418,6 +435,11 @@ struct ChatView: View {
                     if puller.nearTop { loadOlder() }
                 }
             }
+            // What was read is not here any more.
+            .onChange(of: feed.log?.live?.jumped ?? 0) { _, jumped in if jumped > 0 { puller.follow() } }
+            .onChange(of: model.isOnline) { _, online in if online, feed.isLogged, puller.nearTop { loadOlder() } }
+            // A row can take a message's place, and what is unread comes apart from both.
+            .onChange(of: feed.isLogged ? [feed.drawings, feed.unread] : []) { if model.isViewing(topic) { model.markRead(topic) } }
             .modifier(PullUpToRefresh(trigger: refreshes, tracker: puller) { await model.refreshAll() })
             .onChange(of: found) { _, found in
                 // A new search starts at the newest match.
@@ -450,11 +472,13 @@ struct ChatView: View {
         let rows = drawn.rows
         var items: [ChatItem] = []
         items.reserveCapacity(rows.count + 3)
-        if !messages.isEmpty, feed.hasOlder || drawn.earlier {
+        if !drawn.earlier, feed.olderRefused {
+            items.append(ChatItem(id: ChatScroll.older, look: .line("refused")))
+        } else if !messages.isEmpty, feed.hasOlder || drawn.earlier {
             // Earlier ones load as the reader reaches the top.
             items.append(ChatItem(id: ChatScroll.older, look: .line("older \(feed.loadingOlder || drawn.earlier)")))
         }
-        if messages.isEmpty, let empty = emptyKind(away: gone?.host, starting: starting) {
+        if messages.isEmpty, drawn.lines.isEmpty, let empty = emptyKind(away: gone?.host, starting: starting) {
             items.append(ChatItem(id: "~empty", look: .line(empty)))
         }
         let newest = messages.last?.id
@@ -465,6 +489,7 @@ struct ChatView: View {
         let plan = feed.progress
         // An ended agent hears no answer either while its sandbox is down.
         let readOnly = gone != nil || info?.sandbox?.stateLabel != nil
+        items += LogItems.lines(drawn.lines[""])
         for (index, row) in rows.enumerated() {
             let start = row.messages[0]
             var look = RowLook(row: Self.steady(row))
@@ -494,11 +519,13 @@ struct ChatView: View {
             look.shared = info?.shared
             look.readOnly = readOnly
             look.marked = Self.marked(row, drawn.interrupted)
+            look.unlogged = row.messages.contains(where: \.unlogged)
             look.tools = Self.toolState(row, topic: topic, details: model.toolDetails)
             let asks = row.messages.contains { message in
                 look.looks[message.id].map { message.takesAnswer($0, shared: look.shared, readOnly: look.readOnly) } ?? false
             }
             items.append(ChatItem(id: row.id, revision: Self.revision(row, look), look: .row(look), asks: asks))
+            items += LogItems.lines(drawn.lines[row.id])
         }
         // This device ended the turn: said under its last message, until a newer one
         // or until the server marks that message itself.
@@ -508,7 +535,7 @@ struct ChatView: View {
         }
         // Its history is not read yet, or could not be: said below what it has, where the chat
         // opens, as what it lacks is most often its newest.
-        if let history = info?.history, history != .missing, !messages.isEmpty {
+        if !feed.isLogged, let history = info?.history, history != .missing, !messages.isEmpty {
             items.append(ChatItem(id: "~history", look: .line("history \(history)")))
         }
         return items
@@ -516,10 +543,14 @@ struct ChatView: View {
 
     /// What an empty chat shows, by name; nil while its rows are on their way.
     private func emptyKind(away: WireTopicWorker?, starting: Bool) -> String? {
-        if let history = info?.history { return "history \(history)" }
-        if let topic, model.awaitingHistory.contains(topic) { return "loading history" }
+        if !feed.isLogged {
+            if let history = info?.history { return "history \(history)" }
+            if let topic, model.awaitingHistory.contains(topic) { return "loading history" }
+        }
         // Its start shows above the composer.
         if starting { return "starting" }
+        // Nothing yet while what this phone keeps of it is read.
+        if !feed.isRead { return feed.log?.live?.says.instead.map { "log \($0)" } }
         if let info, model.shownState(info) == .starting { return "starting state" }
         // Before the first sync, an empty chat is one not loaded yet; one with older messages asks for them.
         if (!model.isOnline && !model.synced) || feed.hasOlder { return "loading" }
@@ -550,12 +581,21 @@ struct ChatView: View {
             if let info, let history = info.history {
                 ChatHistoryRow(history: history) { model.retryHistory(info.id) }
             }
+        case ChatScroll.older where line == "refused":
+            Button("Earlier messages couldn't be read · Try again") { model.loadOlder(topic) }
+                .buttonStyle(ChatButtonStyle(fills: false))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .accessibilityIdentifier("log-older")
         case ChatScroll.older:
             OlderRow(loading: line.hasSuffix("true"))
         case "~interrupted":
             InterruptedMark()
         default:
-            emptyView(line)
+            if let line = LogItems.line(id, feed.rows(options(rows: window)) { model.rows(topic, $0) }.lines) {
+                LogItems.view(line)
+            } else {
+                emptyView(line)
+            }
         }
     }
 
@@ -563,6 +603,8 @@ struct ChatView: View {
         if kind.hasPrefix("history"), let info, let history = info.history {
             ChatHistoryUnavailable(history: history) { model.retryHistory(info.id) }
                 .padding(.top, 80)
+        } else if kind.hasPrefix("log"), let instead = feed.log?.live?.says.instead {
+            LogEmpty(notice: instead, again: readAgain).padding(.top, instead.loading ? 120 : 80)
         } else if kind == "loading history" {
             ProgressView("Loading history")
                 .padding(.top, 120)
@@ -600,6 +642,7 @@ struct ChatView: View {
                     messageRow(message, look, first: look.first)
                 }
             }
+            if look.unlogged { UnloggedMark() }
             // Where an app interrupted the turn, kept with the chat for every device.
             if look.marked { InterruptedMark() }
         }
@@ -648,7 +691,7 @@ struct ChatView: View {
     /// a reference, or the speaker, with no question thread around it.
     func native(_ item: ChatItem) -> ChatBubble.Row? {
         guard case .row(let look) = item.look, case .message(let message) = look.row, look.match != message.id,
-            look.highlighted != message.id, look.routine == nil, !look.marked, look.speaking != message.id, look.thread == nil,
+            look.highlighted != message.id, look.routine == nil, !look.marked, !look.unlogged, look.speaking != message.id, look.thread == nil,
             let drawn = look.looks[message.id]
         else { return nil }
         let sender = message.origin?.topic.flatMap { model.listing.topics[$0] != nil ? $0 : nil }
@@ -772,9 +815,13 @@ extension ChatView {
     /// older than the page shown, scrolled to the middle and lit up for a
     /// moment; with no reply to show, the chat's end.
     func reveal() {
-        guard let target = model.referenceTarget, target.topic == topic else { return }
+        guard let target = model.referenceTarget, target.topic == topic, feed.isRead else { return }
         model.reachedReference(target.id)
-        guard let id = target.message, let index = messages.lastIndex(where: { $0.id == id }) else {
+        let named = target.message ?? target.anchor.flatMap { model.reply(anchored: $0, in: target.topic) }
+        let held = { (id: String) in
+            feed.isLogged ? model.state.drawnIndex(target.topic, id: id) : messages.lastIndex { $0.id == id }
+        }
+        guard let id = named, let index = held(id) else {
             puller.follow()
             return
         }

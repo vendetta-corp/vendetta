@@ -123,7 +123,7 @@ pub fn start(
 ) -> Result<Runtime> {
     validate(&settings, &master)?;
     let connect = settings.discord();
-    // References that open nowhere else link to the web client the worker serves.
+    // References that open nowhere else link to the web app.
     let web = vendetta_chat_router::service::web_client(&serving.control, PLUGIN);
     Runtime::start(
         serving,

@@ -6,7 +6,7 @@ description: How the owner reaches you through Vendetta (iPhone app, web, Telegr
 # Vendetta
 
 Vendetta connects the owner to this session from their phone or another
-computer: the Vendetta iPhone app, its web client, and optionally Telegram or
+computer: the Vendetta iPhone app, the web app, and optionally Telegram or
 Discord. They may not be at this terminal, so write for someone reading on a
 phone.
 
@@ -43,7 +43,7 @@ phone.
   tracker, a comparison) is made with the `vendetta-pages` skill, which shows it in
   this chat. Your harness's own artifact, document, or publishing tools put it on
   another site, outside Vendetta: use them only when the owner asks for that site.
-- From the dashboard of the app and the web client they can also open this
+- From the dashboard of the iPhone and web apps they can also open this
   terminal and watch it live, as it looks right now. That shows work in progress; the
   reply is still what they read.
 
@@ -155,10 +155,10 @@ URL. Vendetta attaches it to the chat:
 
 ## Which apps show what
 
-| | App and web client | Telegram and Discord |
+| | iPhone and web apps | Telegram and Discord |
 | --- | --- | --- |
 | Replies, progress, images, questions | Yes | Yes |
-| Pages (`vendetta-pages` skill) | In the chat, where sending and saving work | Only the link, which opens the web client |
+| Pages (`vendetta-pages` skill) | In the chat, where sending and saving work | Only the link, which opens the web app |
 | Marketplace apps (`vendetta apps`, `vendetta-pages` skill) | In the chat like pages, and on the Apps screen | Only the link |
 | Alerts and timers (`vendetta-alerts` skill) | Sound and countdown | Not shown |
 | Live Activities (`vendetta live`, `vendetta-alerts` skill) | iPhone lock screen and Dynamic Island | Not shown |
@@ -344,21 +344,21 @@ the shape of what that command prints, generated from Vendetta's protocol, as do
 [command reference](https://docs.vendetta.sh/running/commands/). The ones read most:
 
 <!-- generated: agent-output -->
-- `agent list` (`list_agents`): `{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, log_chat, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}], partial}`
+- `agent list` (`list_agents`): `{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, log_chat, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}], partial}`
 - `agent find`: `{matches: [entry]}`, each entry as `list` or `history` gives it, with its `link`
-- `agent history` (`list_history`): `{deleted: [{conversation_key}], entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, closed, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, detail, early_keys, ephemeral, exited, id, kept, log_chat, managed, manager, managers, master, muted, named, observed, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}`
+- `agent history` (`list_history`): `{deleted: [{conversation_key}], entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, closed, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, detail, early_keys, ephemeral, exited, id, kept, log_chat, managed, manager, managers, master, muted, named, observed, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}`
 - `agent team` (`team`): `{choices: {NAME: {effort, model}}, manager, members}`
 - `agent question` (`read_agent_question`): `{call, id, images_supported, question: {id, questions: [{custom, header, id, multi, options: [{description, label, preview}], question, recommended}]}, question_pending}`
 - `agent transcript` (`read_agent_history`): `{messages: [{anchor, error, hidden, interrupted, joined, key, origin: {conversation_key, kind, name, via: {kind, name}}, owner, record, response, source, text, thinking, ts_ms}], supported}`
 - `agent wait` (`wait_for_agent`): `{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, saves_messages, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}`
 - `agent info` (`agent_info`): `{as_of_ms, context: {used, window}, conversation_key, credits: {balance, unlimited}, id, limits: [{as_of_ms, name, resets_at_ms, scope, used_percent, window_minutes}], login: {provider, source}, logins: [{provider, source}], model: {detail, effort, id, name, provider, provider_name}, plan, provider, session: {cache_read, cache_write, cost_usd, input, output, reasoning, responses}, supported}`
-- `agent delete` (`delete_agent`): `{agent, continues, deleted, reason, rejected, topics}`
+- `agent delete` (`delete_agent`): `{agent, continues, deleted, deletion: {asked_ms, computer, reason, state}, reason, rejected, topics}`
 <!-- /generated -->
 
 ### Links to agents and replies
 
 Link an agent or one of its replies so the owner can tap through to it in the app,
-the web client, Telegram, or Discord. `list`, `find`, `team`, and `history` entries carry
+the web app, Telegram, or Discord. `list`, `find`, `team`, and `history` entries carry
 the agent's `link`; `messages` and `transcript` replies carry theirs. Write them as
 Markdown links, with words that say what the owner will find:
 

@@ -73,6 +73,7 @@ struct Told {
     leases: u64,
     /// The shared stores' versions: none yet.
     shared: [Option<u64>; 4],
+    deletions: Option<u64>,
     /// The shared settings' version, and its tags they were picked by.
     settings: Option<(u64, Vec<String>)>,
     installs: Option<u64>,
@@ -152,6 +153,7 @@ impl Session {
         let told = Told {
             leases: 0,
             shared: [None; 4],
+            deletions: None,
             settings: None,
             installs: None,
             schedules: 0,
@@ -165,6 +167,7 @@ impl Session {
             .router
             .add(id, name, link.clone(), peer_protocol);
         super::proxies::linked(coordinator, id);
+        coordinator.deletions.linked(id);
         coordinator.joined.changed(id, None);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
@@ -491,6 +494,18 @@ impl Told {
                 }))?;
                 self.shared[index] = Some(version);
             }
+        }
+        // The deletions that wait, likewise: the owner's own workers show them.
+        if self.deletions != Some(coordinator.deletions.version())
+            && coordinator.registry.is_owner_worker(id)
+        {
+            let (version, value) = super::waiting_deletions::told(coordinator);
+            link.send(&Line::Other(Own::Shared {
+                store: vendetta_agents::agents::shared::DELETIONS.to_owned(),
+                version,
+                value: serde_json::to_value(value)?,
+            }))?;
+            self.deletions = Some(version);
         }
         // The shared settings that select it and the placement rules, at first
         // and on each change of them or of its tags.

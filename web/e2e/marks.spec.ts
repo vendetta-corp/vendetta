@@ -11,7 +11,7 @@ const SHOTS = process.env.MARKS_SHOTS;
 async function open(page: Page, route = "#/") {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/" + route);
   await page.reload();
   await online(page);
@@ -255,7 +255,7 @@ test("a marked send survives a reload before it is accepted", async ({ page }) =
         });
       // The chat engine's saved form: each chat's messages as JSON under `chat:<id>`.
       const chats = await new Promise<{ marks?: unknown[]; delivery?: string }[][]>((resolve) => {
-        const request = indexedDB.open("vendetta-state");
+        const request = indexedDB.open("vendetta-state.mock");
         request.onsuccess = () => {
           const store = request.result.transaction("kv").objectStore("kv");
           const keysReq = store.getAllKeys();
@@ -275,7 +275,7 @@ test("a marked send survives a reload before it is accepted", async ({ page }) =
         };
         request.onerror = () => resolve([]);
       });
-      const sends = await read("vendetta-marks", "kv", "sends");
+      const sends = await read("vendetta-marks.mock", "kv", "sends");
       return !!sends && chats.some((list) => list.some((m) => m.marks?.length && m.delivery === "failed"));
     });
   await expect.poll(saved).toBe(true);
@@ -313,7 +313,7 @@ test("zooms with the wheel and pinches, and a selected box moves and resizes", a
   await expect(stage).toHaveAttribute("data-zoom", "1.00");
   await editor.getByTestId("marks-close").click();
   const draft = await page.evaluate(async () => {
-    const request = indexedDB.open("vendetta-marks");
+    const request = indexedDB.open("vendetta-marks.mock");
     const db: IDBDatabase = await new Promise((resolve) => (request.onsuccess = () => resolve(request.result)));
     const get = db.transaction("kv").objectStore("kv").get("drafts");
     return new Promise<Record<string, { marks: { region: { rect: { x: number; y: number; w: number; h: number } } }[] }>>((resolve) => (get.onsuccess = () => resolve(get.result)));
@@ -475,7 +475,7 @@ test("a mark's note is spoken: held on the mic, sent as its voice, and shown wit
   await fetch(`${MOCK}/features?transcription=true`);
   const { chat } = await (async () => {
     await page.goto("/");
-    await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+    await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
     await page.goto("/#/topic/t4");
     await page.reload();
     await online(page);
@@ -515,7 +515,7 @@ test("without transcription the mic is dimmed and says why", async ({ page }) =>
   await fetch(`${MOCK}/reset`);
   await fetch(`${MOCK}/features?transcription=false`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/#/topic/t4");
   await page.reload();
   await online(page);
@@ -567,7 +567,7 @@ test("the whole reply is spoken in the send panel, in place of words", async ({ 
   await fetch(`${MOCK}/reset`);
   await fetch(`${MOCK}/features?transcription=true`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/#/topic/t4");
   await page.reload();
   await online(page);
@@ -629,7 +629,7 @@ test("a dropped marked prompt is resent whole, inline and from its menu: marks, 
   await fetch(`${MOCK}/reset`);
   await fetch(`${MOCK}/features?transcription=true`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/#/topic/t4");
   await page.reload();
   await online(page);
@@ -703,6 +703,7 @@ test("unpairing forgets the marked pictures: paired again, a reply reads its pho
   await expect(page.getByLabel("Pairing code")).toBeVisible();
   holdFetches = true;
   await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
+  await page.getByLabel("Server", { exact: true }).fill(`ws://${new URL(page.url()).host}`);
   await page.getByRole("button", { name: "Pair", exact: true }).last().click();
   await page.goto("/#/topic/t4");
   const marked = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Marks" }).last();

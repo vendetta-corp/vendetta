@@ -88,7 +88,7 @@ The page must be:
 
 ## The page API
 
-In the Vendetta app and web client, the page has `window.vendetta`:
+In the iPhone and web apps, the page has `window.vendetta`:
 
 - `await vendetta.send(text)` sends `text` to you as the owner's message. Call
   it right in a tap or key handler; it works only within five seconds of one.
@@ -134,7 +134,7 @@ FILE` prints it alone). End your reply with a Markdown link to it:
 [Arms + delts log](https://workstation.example.ts.net:8743/?page=2026-10-29-arms-delts)
 ```
 
-In a terminal the link opens the page in the Vendetta web client, sending and
+In a terminal the link opens the page in the Vendetta web app, sending and
 saving included; in the app the page appears right in the chat. If the link is
 a `file://` URL, link that. Do not open a browser yourself.
 

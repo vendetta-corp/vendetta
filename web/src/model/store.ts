@@ -19,7 +19,6 @@ import { type UiContribution } from "../kit/ui";
 import { type KeptVoice } from "../kit/voice";
 import type * as Wire from "../kit/wire";
 import { AlertPlayer } from "./alerts";
-import { apart } from "./apart";
 import { CommandLine } from "./commandLine";
 import { LogReader } from "./log";
 import { MarkStore } from "./marks";
@@ -228,6 +227,8 @@ export class AppStore {
   managerUpdates?: boolean;
   /** Chats, or history entries without one by conversation key, being kept or no longer, until Vendetta answers. */
   keeping: ReadonlySet<string> = new Set();
+  /** Chats whose waiting deletion is being taken back. */
+  takingBack: ReadonlySet<string> = new Set();
   /** Chats and history entries being deleted, by chat or, without one, by conversation key. */
   deleting: ReadonlySet<string> = new Set();
   pairingError?: string;
@@ -411,6 +412,8 @@ export class AppStore {
    * Vendetta runs at most once. `again` once it has. @internal
    */
   unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean; server?: string }>();
+  /** Sends with files no connection has carried yet, their files being read: one that drops takes none of them. @internal */
+  preparing = new Set<string>();
   /** Sends a restart lost that this browser could not send again, said once per page load. @internal */
   lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. @internal */
@@ -481,7 +484,7 @@ export class AppStore {
     }
     // Another tab ended this pairing: what this one shows goes with it, and is not kept again.
     window.addEventListener("storage", ({ key }) => {
-      const named = key === null || key === (apart ? "vendetta.servers" : "vendetta.credentials");
+      const named = key === null || key === "vendetta.servers";
       if (!named || this.over || !this.hasCredentials || credentials.load()) return;
       this.over = true;
       location.reload();

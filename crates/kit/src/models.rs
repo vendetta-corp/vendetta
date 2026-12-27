@@ -164,6 +164,10 @@ pub struct Topic {
     pub managers: Vec<String>,
     /// The newest message read on any device.
     pub read: u64,
+    /// The newest message held from before any here named its row in the message log, as the chat got
+    /// its `log`: up to it, one that names none has one all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<u64>,
     pub created_ms: i64,
     pub picture: Option<Picture>,
     pub tools: Vec<ToolCall>,
@@ -203,6 +207,9 @@ pub struct Topic {
     /// Its agent runs an older build of its harness: Restart moves it.
     #[serde(default)]
     pub stale_build: Option<wire::StaleBuild>,
+    /// The owner deleted it while its computer was off ([`Topic::deletion_note`]).
+    #[serde(default)]
+    pub deletion: Option<wire::TopicDeletion>,
     /// Its history could not be read (`failed`: "Couldn't load this chat's
     /// history" with Retry), or is not read yet.
     #[serde(default)]
@@ -249,6 +256,12 @@ pub struct Topic {
 }
 
 impl Topic {
+    /// What it says of its deletion that waits.
+    pub fn deletion_note(&self) -> Option<crate::deletion::Note> {
+        let deletion = self.deletion.as_ref()?;
+        Some(crate::deletion::note(deletion, self.kept))
+    }
+
     pub fn from_wire(topic: wire::Topic) -> Topic {
         let state = AgentState::from(topic.state);
         let picture = topic
@@ -271,6 +284,7 @@ impl Topic {
             team_updates: topic.team_updates,
             managers: topic.managers,
             read: topic.read.parse().unwrap_or(0),
+            unnamed: None,
             created_ms: topic.created_ms,
             picture,
             tools: topic.tools.into_iter().map(tool_call).collect(),
@@ -299,6 +313,7 @@ impl Topic {
             choice_ms: topic.choice_ms,
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
+            deletion: topic.deletion,
             history: topic.history,
             ended: topic.ended.filter(|_| state == AgentState::Exited),
             deletes_ms: topic
@@ -787,6 +802,11 @@ impl Message {
     pub fn counts_unread_muted(&self) -> bool {
         self.counts_unread()
             && (self.approval.is_some() || self.alert.is_some() || self.timer.is_some())
+    }
+
+    /// Whether it says which row of the message log it is, or its call's.
+    pub fn names_row(&self) -> bool {
+        self.call.is_some() || self.sources.iter().any(|source| !source.is_empty())
     }
 
     pub fn numeric_id(&self) -> u64 {

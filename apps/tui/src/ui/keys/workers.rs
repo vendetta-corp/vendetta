@@ -267,6 +267,7 @@ pub(super) fn delete_elsewhere(
     let socket = socket.to_path_buf();
     crate::background(move || {
         let (mut deleted, mut continues, mut kept) = (Vec::new(), String::new(), Vec::new());
+        let mut waiting = Vec::new();
         // Each worker takes its time, so on a connection of their own; one a
         // call failed on may still be busy with it, so the next gets another.
         let mut connection = None;
@@ -291,6 +292,14 @@ pub(super) fn delete_elsewhere(
                         continues.push_str(&format!(" {name}: {why}"));
                     }
                 }
+                // Its computer is off: nothing is deleted yet.
+                Ok(reply) if reply["deletion"].is_object() => {
+                    waiting.push(vendetta_kit::launch::WaitingChat {
+                        title: name.clone(),
+                        computer: (reply["deletion"]["computer"].as_str()).map(str::to_owned),
+                        kept: false,
+                    });
+                }
                 Ok(reply) => {
                     let why = refusal(reply["reason"].as_str().unwrap_or("it was refused"));
                     let why = why.trim_end_matches('.');
@@ -305,11 +314,19 @@ pub(super) fn delete_elsewhere(
                 }
             }
         }
+        let waits = (!waiting.is_empty()).then(|| {
+            let said = vendetta_kit::launch::deletion_outcome(&[], &waiting, &[]).text;
+            format!("{}. Its chat takes it back.", said.trim_end_matches('.'))
+        });
         if kept.is_empty() {
             let n = deleted.len();
             let s = if n == 1 { "" } else { "s" };
-            return Ok((format!("Deleted {n} agent{s}.{continues}"), None));
+            let gone =
+                (n > 0 || waits.is_none()).then(|| format!("Deleted {n} agent{s}.{continues}"));
+            let said: Vec<_> = gone.into_iter().chain(waits).collect();
+            return Ok((said.join(" "), None));
         }
+        kept.extend(waits);
         let mut said = kept.join(" ");
         if !deleted.is_empty() {
             said.push_str(&format!(" Deleted: {}.{continues}", deleted.join(", ")));

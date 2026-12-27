@@ -547,7 +547,11 @@
    "message": "",
    "subject": {},
    "toast": null
-  }
+  },
+  {"action": "take_back_deletion", "outcome": "done", "message": "", "subject": {"name": "Release"}, "toast": ["Release stays", "done"]},
+  {"action": "take_back_deletion", "outcome": "done", "message": "", "subject": {"name": "Release", "on": true}, "toast": null},
+  {"action": "take_back_deletion", "outcome": "failed", "message": "Its computer is deleting it now.", "subject": {"name": "Release"}, "toast": ["Its computer is deleting it now.", "error"]},
+  {"action": "take_back_deletion", "outcome": "uncertain", "message": "Vendetta did not reply in time.", "subject": {"name": "Release"}, "toast": ["Vendetta did not reply in time. It may have been taken back; the chat shows which.", "error"]}
  ],
  "cut": [
   [

@@ -747,7 +747,7 @@ describe("managers and their teams", () => {
   it("deletes a chat with the agents delete action, never /delete, and says how it went", async () => {
     const { store, sent, receive } = synced();
     const one = store.deleteAgents([{ topic: "a", title: "Alpha" }]);
-    expect(sent[0]).toMatchObject({ type: "agents", action: "delete", args: { topic: "a" } });
+    expect(sent[0]).toMatchObject({ type: "agents", action: "delete", args: { topic: "a", waits: true } });
     expect(store.deleting.has("a")).toBe(true);
     receive({ type: "agents_result", request: sent[0].request, action: "delete", ok: true, value: { conversation_key: "k-a" } });
     await one;

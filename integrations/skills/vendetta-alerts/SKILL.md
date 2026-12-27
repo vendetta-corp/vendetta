@@ -11,7 +11,7 @@ countdown the chat shows at once and rings when it ends. Both arrive in your
 own chat (the root chat when run outside an agent, shown as from the script's
 systemd unit or name).
 
-Only the Vendetta app and web client show them. Telegram and Discord show
+Only the iPhone and web apps show them. Telegram and Discord show
 neither, and the command still succeeds. If the owner follows you there, say
 it in your reply too.
 

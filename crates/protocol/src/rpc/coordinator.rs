@@ -18,17 +18,23 @@ use std::collections::BTreeMap;
 /// coordinator's `installs`. 7: resumable pipes across worker and
 /// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`). 8: a
 /// call about another worker's agent is one [`FleetCall`]. 9: a worker's
-/// live agents, only those that changed (`agents`).
+/// live agents, only those that changed (`agents`). 10: a deletion that waited
+/// for a worker, which it refuses of a chat started again since.
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 9;
+pub const LINK_PROTOCOL: u32 = 10;
 /// The oldest link protocol calls between workers go over: a worker that
 /// speaks an older one hears of the coordinator alone, its update first.
 pub const CALLS_PROTOCOL: u32 = 8;
+
+/// The oldest link protocol a waiting deletion goes over.
+pub const DELETIONS_PROTOCOL: u32 = 10;
 
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
 /// A call that reached another worker, whose answer did not come: it may have run.
 pub const WORKER_UNCERTAIN: &str = "worker_uncertain";
+/// Said of a call asked again under its request id while its first ask runs.
+pub const STILL_RUNS: &str = "is still running; ask again under the same ID for its result";
 /// Said of a call for a worker that was removed: it never comes back under its id.
 pub const WORKER_REMOVED: &str = "worker_unreachable: its worker is not one of the coordinator's";
 /// A coordinator's method called on a worker.
@@ -673,7 +679,7 @@ request!(ProjectsTrust = "projects_trust");
 // Releases and rollouts.
 
 /// One file of a release, installed at `path` under the install prefix
-/// (`bin/vendetta`, `share/vendetta/web/index.html`).
+/// (`bin/vendetta`, `share/vendetta/marketplace/vendetta/gym/app.json`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseFile {

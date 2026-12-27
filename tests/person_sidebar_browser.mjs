@@ -1,15 +1,15 @@
-// The real web client, as a person's browser runs it from their app endpoint, for
+// The real web app, as a person's browser runs it, for
 // tests/person_sidebar.py. One browser profile across calls, so what the page keeps
 // (IndexedDB, localStorage) carries from one step to the next as it does on a device.
-//   node tests/person_sidebar_browser.mjs URL TOKEN PROFILE start SECTION PROMPT
+//   node tests/person_sidebar_browser.mjs URL SERVER TOKEN PROFILE start SECTION PROMPT
 //     "+" on the section labelled SECTION, and in New agent if it opens the first message PROMPT
 //     and Start: prints {topic, dialog}, topic null when no chat opened within 90 s
-//   node tests/person_sidebar_browser.mjs URL TOKEN PROFILE read SHOT
+//   node tests/person_sidebar_browser.mjs URL SERVER TOKEN PROFILE read SHOT
 //     the rendered sidebar, saved to SHOT: prints {master, sections: [{label, rows}]}
 import { chromium } from "../web/node_modules/playwright-core/index.mjs";
 import { ADD, MESSAGE, ONLINE, PREFS, SCREEN, SECTION, SIDEBAR, START, drawn } from "../web/src/test/personSidebar.ts";
 
-const [url, token, profile, action, ...rest] = process.argv.slice(2);
+const [url, server, token, profile, action, ...rest] = process.argv.slice(2);
 const LINK_MS = Number(process.env.VENDETTA_TEST_LINK_MS) || 60_000;
 
 const context = await chromium.launchPersistentContext(profile, {
@@ -33,9 +33,8 @@ try {
     ws.on("framereceived", keep("<"));
   });
   await page.goto(url);
-  const server = url.replace(/^http/, "ws").replace(/\/?$/, "/v1");
   await page.evaluate(([server, token, prefs]) => {
-    localStorage.setItem("vendetta.credentials", JSON.stringify({ server, token }));
+    localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "sam", server, token }]));
     for (const [name, value] of Object.entries(prefs)) localStorage.setItem(`vendetta.${name}`, value);
   }, [server, token, PREFS]);
   await page.reload();

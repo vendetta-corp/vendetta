@@ -404,6 +404,7 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
             ("status", "vendetta"),
             ("stop", "vendetta"),
             ("todo", "builtin"),
+            ("undelete", "vendetta"),
             ("unkeep", "vendetta"),
             ("unmute", "vendetta"),
             ("usage", "vendetta"),
@@ -943,6 +944,16 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
             "agent": "conv-busy", "deleted": false, "rejected": true,
             "reason": "It is working, asking, or waiting on an approval; wait for it, or interrupt it first"
         }))),
+        "delete_agent" if params["agent"] == "conv-off" => Some(Ok(json!({
+            "agent": "conv-off", "deleted": false, "reason": "Its computer is off",
+            "deletion": {"asked_ms": 1, "state": "waits", "computer": "mini"}
+        }))),
+        "take_back_deletion" if params["agent"] == "conv-off" => {
+            Some(Ok(json!({"taken_back": true})))
+        }
+        "take_back_deletion" => Some(Ok(
+            json!({"taken_back": false, "reason": "Its computer is deleting it now"}),
+        )),
         "delete_agent" if params["agent"] == "conv-old" => Some(Ok(
             json!({"agent":"conv-old","deleted":true,"topics":1,"continues":"Its turn may go on."}),
         )),
@@ -989,6 +1000,44 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
         reply["message"],
         "It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted."
     );
+    // One of a computer that is off waits, and is taken back until that computer was asked.
+    for (action, key, ok, said) in [
+        (
+            "delete",
+            "conv-off",
+            true,
+            json!({"conversation_key": "conv-off", "waits": true, "computer": "mini"}),
+        ),
+        (
+            "take_back_deletion",
+            "conv-off",
+            true,
+            json!({"conversation_key": "conv-off"}),
+        ),
+        (
+            "take_back_deletion",
+            "conv-late",
+            false,
+            json!("Its computer is deleting it now."),
+        ),
+    ] {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":format!("{action} {key}"),"action":action,"args":{"conversation_key":key,"waits":true}}),
+        );
+        let reply = next_of(&mut socket, "agents_result");
+        assert_eq!(reply["ok"], ok, "{reply}");
+        assert_eq!(reply[if ok { "value" } else { "message" }], said, "{reply}");
+    }
+    // An app that does not say that it shows one hears that nothing was deleted yet.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"o","action":"delete","args":{"conversation_key":"conv-off"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["message"], "Its computer is off.");
+    calls.lock().unwrap().truncate(3);
     // Another person's agent, an unbound chat, and nothing named never reach the worker.
     let peer = vendetta_protocol::peer_key(
         "ana",

@@ -895,6 +895,10 @@ fn a_message_of_the_inbox_is_shown_as_its_row_has_it() {
     assert!(!prompts.keep(&waits, 2));
     assert!(prompts.is_kept("shown"));
     assert_eq!(prompts.still_waits("shown"), Some(true));
+    // Shown later than it was sent, as after a restart: its row alone says when that was.
+    assert!(!prompts.waits_since(&waits.conversation_key(), 0));
+    let key = (waits.harness.clone(), waits.session.clone());
+    assert!(used::told(&desk.claude, &key, waits.at_ms - 1).unwrap());
     Sending::kept(waits, false)
         .give(&agent, &start, "")
         .unwrap();

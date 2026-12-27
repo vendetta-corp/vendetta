@@ -8,6 +8,7 @@
 use crate::models::{AgentState, Topic};
 use crate::team;
 use serde::{Deserialize, Serialize};
+use vendetta_app_wire::DeletionState;
 
 /// Where the menu shows and what the app knows beyond the chat's topic.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -25,6 +26,8 @@ pub struct Context {
     pub unread: bool,
     /// Its agent is out of reach, by its worker, its sandbox or its sharer: the chat is read-only.
     pub unreachable: bool,
+    /// Its computer is what is out of reach: a Delete waits for it.
+    pub host_away: bool,
     /// The owner pinned its agent.
     pub pinned: bool,
     /// The row's manager, beneath whom it is drawn: Remove from manager leaves that one's team.
@@ -73,11 +76,16 @@ pub struct Chat {
     pub stopping: bool,
     /// It runs an older build of its harness than a launch starts now.
     pub update: bool,
+    /// Its deletion waits for its computer, and can be taken back.
+    pub delete_waits: bool,
+    /// Its computer is deleting it.
+    pub delete_sent: bool,
 }
 
 impl Chat {
     pub fn of(topic: &Topic) -> Chat {
         let declared = topic.declared.as_ref();
+        let deletion = topic.deletion.as_ref().map(|deletion| deletion.state);
         Chat {
             master: topic.master,
             manager: topic.manager,
@@ -101,6 +109,8 @@ impl Chat {
             shared: topic.linked(),
             stopping: topic.stopping_ms.is_some(),
             update: topic.stale_build.is_some(),
+            delete_waits: deletion == Some(DeletionState::Waits),
+            delete_sent: deletion == Some(DeletionState::Sent),
         }
     }
 }
@@ -113,7 +123,7 @@ pub struct Item {
     /// `mute`, `unmute`, `teamUpdatesOn`, `teamUpdatesOff`, `snooze`, `unsnooze`, `settle`, `unsettle`, `keep`, `unkeep`, `ephemeral`, `notEphemeral`,
     /// `usage`, `terminal`, `voiceMode`, `rename`, `picture`,
     /// `removeFromManager`, `managers`, `teamChoices`, `stopManaging`,
-    /// `start`, `retry`, `restart`, `pause`, `stop`, `delete`.
+    /// `start`, `retry`, `restart`, `pause`, `stop`, `delete`, `takeBack`.
     pub action: &'static str,
     pub title: String,
     /// Stopping and deleting end the agent; both ask first.
@@ -148,6 +158,7 @@ const UNREACHABLE_KEPT: &[&str] = &[
     "unsettle",
     "teamUpdatesOn",
     "teamUpdatesOff",
+    "takeBack",
 ];
 
 /// The base action a pending entry names for a toggled one.
@@ -201,6 +212,7 @@ pub fn title(action: &str) -> &'static str {
         "pause" => "Pause agent",
         "stop" => "Stop agent",
         "delete" => "Delete agent…",
+        "takeBack" => "Take back deletion",
         "photos" => "Photos and videos",
         "refresh" => "Refresh",
         "search" => "Search in chat",
@@ -240,6 +252,20 @@ fn lifecycle(topic: &Chat) -> Vec<&'static str> {
     ]
 }
 
+/// Delete, or while a deletion waits for the chat's computer what takes it back; none once that
+/// computer is deleting it.
+fn deletion(topic: &Chat) -> Option<&'static str> {
+    match topic {
+        Chat {
+            delete_waits: true, ..
+        } => Some("takeBack"),
+        Chat {
+            delete_sent: true, ..
+        } => None,
+        _ => Some("delete"),
+    }
+}
+
 /// The actions of a chat's menu in sections: Open chat and a voice note
 /// where nothing else opens it, Interrupt where the agent's terminal shows,
 /// then the rest. The Master is never renamed, kept, or deleted, and an
@@ -249,7 +275,7 @@ fn lifecycle(topic: &Chat) -> Vec<&'static str> {
 /// sharer answers, what drives it. While its agent starts it is neither
 /// interrupted, stopped, nor talked to; nor is one whose conversation can't go
 /// on. While its agent is out of reach it keeps only opening it, its mute, and
-/// its read marker.
+/// its read marker, and Delete while it is its computer that is away.
 pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
     let drives = topic.shared.unwrap_or(true);
     let manages = topic.shared.is_none();
@@ -321,7 +347,7 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
             rest.extend(["restart", if declared { "pause" } else { "stop" }]);
         }
         if !topic.master {
-            rest.push("delete");
+            rest.extend(deletion(topic));
         }
     }
     let first = if !c.window {
@@ -342,7 +368,7 @@ pub fn actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
             section.retain(|a| !STARTING_HIDDEN.contains(a));
         }
         if c.unreachable {
-            section.retain(|a| UNREACHABLE_KEPT.contains(a));
+            section.retain(|a| UNREACHABLE_KEPT.contains(a) || c.host_away && *a == "delete");
         }
     }
     sections.retain(|s| !s.is_empty());
@@ -499,7 +525,9 @@ pub fn bar_actions(topic: &Chat, c: &Context) -> Vec<Vec<&'static str>> {
             if !(topic.exited && declared) {
                 changes.push(if declared { "pause" } else { "stop" });
             }
-            changes.push("delete");
+            changes.extend(deletion(topic));
+        } else if manages && !topic.master && (c.host_away || topic.delete_waits) {
+            changes.extend(deletion(topic));
         }
     }
     let mut sections = vec![update, reads, own, changes];
@@ -536,7 +564,8 @@ pub fn bar(topic: &Chat, c: &Context) -> Vec<Vec<Item>> {
 /// A row's swipe actions: Read toward the leading edge while it has
 /// something unread; Delete first (a full swipe deletes), Stop or Pause, Pin or Unpin, Snooze,
 /// Settle and a voice note toward the trailing one. Snooze and Settle stay on any chat but the Master; a shared chat otherwise
-/// keeps only its voice note while the sharer answers; a read-only one, only Read. The apps word Stop by its
+/// keeps only its voice note while the sharer answers; a read-only one, only Read, and Delete
+/// while its computer is away. The apps word Stop by its
 /// stop control while a stop is on its way.
 pub fn swipes(topic: &Chat, c: &Context) -> [Vec<Item>; 2] {
     let drives = topic.shared.unwrap_or(true);
@@ -544,10 +573,10 @@ pub fn swipes(topic: &Chat, c: &Context) -> [Vec<Item>; 2] {
     let away = c.unreachable;
     let leading = if c.unread { vec!["read"] } else { vec![] };
     let mut trailing = vec![];
+    if manages && !topic.master && (!away || c.host_away || topic.delete_waits) {
+        trailing.extend(deletion(topic));
+    }
     if !away {
-        if manages && !topic.master {
-            trailing.push("delete");
-        }
         if manages && !topic.exited && !topic.starting {
             trailing.push(if topic.declared { "pause" } else { "stop" });
         }
@@ -570,6 +599,7 @@ pub fn swipes(topic: &Chat, c: &Context) -> [Vec<Item>; 2] {
                     "stop" => "Stop",
                     "pause" => "Pause",
                     "voiceNote" => "Voice note",
+                    "takeBack" => "Take back",
                     other => title(other),
                 }
                 .to_owned();

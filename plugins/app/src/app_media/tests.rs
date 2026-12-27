@@ -119,7 +119,7 @@ fn server_within(bytes: &'static [u8], bounds: Bounds) -> Server {
                         _ => Found::Missing,
                     },
                     |token| token == "good",
-                    |sent| crate::origin::Pages::at(["https://web.example"]).judge(sent),
+                    |sent| crate::origin::Pages::new(Some("https://web.example")).judge(sent),
                 );
                 let _ = ending.send(served);
             });

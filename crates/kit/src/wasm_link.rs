@@ -130,12 +130,14 @@ pub fn launch_deletion_words(titles: &str) -> String {
 }
 
 /// The toast once deletions are done, as JSON `{text, tone, stays}`; `deleted` is a
-/// JSON list of `{title, continues?}`, `stayed` of `{title, why, uncertain?}`.
+/// JSON list of `{title, continues?}`, `waiting` of `{title, computer?, kept?}`, `stayed` of `{title, why, uncertain?}`.
 #[wasm_bindgen(js_name = launchDeletionOutcome)]
-pub fn launch_deletion_outcome(deleted: &str, stayed: &str) -> String {
+pub fn launch_deletion_outcome(deleted: &str, waiting: &str, stayed: &str) -> String {
     let deleted: Vec<launch::DeletedChat> = serde_json::from_str(deleted).unwrap_or_default();
+    let waiting: Vec<launch::WaitingChat> = serde_json::from_str(waiting).unwrap_or_default();
     let stayed: Vec<launch::StayedChat> = serde_json::from_str(stayed).unwrap_or_default();
-    serde_json::to_string(&launch::deletion_outcome(&deleted, &stayed)).unwrap_or_default()
+    serde_json::to_string(&launch::deletion_outcome(&deleted, &waiting, &stayed))
+        .unwrap_or_default()
 }
 
 /// The toast after an `agents` action, as JSON `{text, tone, stays}`; `subject` is JSON.
@@ -339,11 +341,6 @@ impl KitLink {
     pub fn nudged(&mut self) {
         self.0.nudged();
     }
-
-    #[wasm_bindgen(js_name = trialHello)]
-    pub fn trial_hello(&self) -> Option<String> {
-        self.0.trial_hello()
-    }
 }
 
 /// The link's timings in ms, as JSON.
@@ -365,12 +362,6 @@ pub fn link_needs_check(last_frame_ms: f64, now_ms: f64, after_ms: f64) -> bool 
 #[wasm_bindgen(js_name = linkSilent)]
 pub fn link_silent(last_frame_ms: f64, now_ms: f64, interval_ms: f64) -> bool {
     crate::link::silent(last_frame_ms as i64, now_ms as i64, interval_ms as i64)
-}
-
-/// 1 the coordinator answered, 0 it refused, none to keep listening.
-#[wasm_bindgen(js_name = linkTrialAnswer)]
-pub fn link_trial_answer(kind: &str) -> Option<u8> {
-    crate::link::trial_answer(kind).map(u8::from)
 }
 
 /// `saved_token`, `pair` or `say`.

@@ -28,7 +28,7 @@ beforeEach(() => {
   Object.defineProperty(location, "reload", { configurable: true, value: reload });
 });
 
-const open = (route = "#/topic/t4", servers: object[] = SERVERS, options: Parameters<typeof openApp>[1] = {}) => openApp(route, { apart: true, ...options, prefs: { servers: JSON.stringify(servers), server: '"one"', ...options.prefs } });
+const open = (route = "#/topic/t4", servers: object[] = SERVERS, options: Parameters<typeof openApp>[1] = {}) => openApp(route, { ...options, prefs: { servers: JSON.stringify(servers), server: '"one"', ...options.prefs } });
 
 /** Chooses `name` in the list, and loads the page the browser would. */
 async function choose(user: User, name: string, options?: Parameters<typeof reloadApp>[0]) {
@@ -456,7 +456,7 @@ test("a notification of another server shows its chat there, says so, and leaves
 function pushService() {
   let key: ArrayBuffer | undefined;
   const subscription = () => key && { endpoint: "https://push.example/1", options: { applicationServerKey: key }, toJSON: () => ({ endpoint: "https://push.example/1", keys: { p256dh: "p", auth: "a" } }), unsubscribe: async () => !(key = undefined) };
-  const registration = { active: { scriptURL: new URL("./sw.js?keep", location.href).href }, pushManager: { getSubscription: async () => subscription() ?? null, subscribe: async (options: { applicationServerKey: Uint8Array<ArrayBuffer> }) => ((key = options.applicationServerKey.buffer), subscription()) }, getNotifications: async () => [] };
+  const registration = { active: { scriptURL: new URL("./sw.js", location.href).href }, pushManager: { getSubscription: async () => subscription() ?? null, subscribe: async (options: { applicationServerKey: Uint8Array<ArrayBuffer> }) => ((key = options.applicationServerKey.buffer), subscription()) }, getNotifications: async () => [] };
   vi.stubGlobal("PushManager", class {});
   vi.stubGlobal("Notification", Object.assign(class {}, { permission: "granted" }));
   Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => registration, addEventListener() {}, ready: Promise.resolve(registration) } });

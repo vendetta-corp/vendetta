@@ -81,9 +81,7 @@ impl Chat {
         let mut topics = BTreeMap::new();
         for wire in each::<wire::Topic>(frame.get("topics")) {
             let mut topic = Topic::from_wire(wire);
-            topic.read = topic
-                .read
-                .max(self.state.topics.get(&topic.id).map_or(0, |t| t.read));
+            self.carry(&mut topic);
             topics.insert(topic.id.clone(), topic);
         }
         self.changes
@@ -108,6 +106,7 @@ impl Chat {
             .cloned()
             .collect();
         let mut moved = Vec::new();
+        let mut joined_by = Vec::new();
         for k in gone {
             let to = self
                 .state
@@ -118,6 +117,7 @@ impl Chat {
                 .map(|to| (*to).to_owned());
             let held = self.state.messages.remove(&k).unwrap_or_default();
             if let Some(to) = to {
+                joined_by.push((to.clone(), self.unnamed_of(Some(&k), &held)));
                 moved.extend(retopic(held, &to));
             } else if let Some(fleet_key) =
                 self.state.topics.get(&k).and_then(|t| t.fleet_key.clone())
@@ -133,10 +133,11 @@ impl Chat {
         }
         for (fleet_key, to) in &by_fleet_key {
             if let Some(held) = self.state.unclaimed.remove(*fleet_key) {
+                joined_by.push(((*to).to_owned(), self.unnamed_of(None, &held)));
                 moved.extend(retopic(held, to));
             }
         }
-        self.unswitched.retain(|k| topics.contains_key(k));
+        (self.state.unswitched).retain(|k| topics.contains_key(k));
         for topic in topics.values() {
             self.switches(topic);
         }
@@ -148,6 +149,13 @@ impl Chat {
             .map(|line| (line.topic.clone(), line))
             .collect();
         self.upsert_all(moved);
+        for (to, unnamed) in joined_by {
+            self.joins(&to, unnamed);
+        }
+        let logged: Vec<String> = self.state.topics.keys().cloned().collect();
+        for k in logged {
+            self.names_rows_from_here(&k);
+        }
         let root_read = text(frame, "root_read")
             .and_then(|r| r.parse().ok())
             .unwrap_or(0);
@@ -714,9 +722,7 @@ impl Chat {
                     .and_then(|t| wire::Topic::deserialize(t).ok())
                 {
                     let mut topic = Topic::from_wire(wire);
-                    topic.read = topic
-                        .read
-                        .max(self.state.topics.get(&topic.id).map_or(0, |t| t.read));
+                    self.carry(&mut topic);
                     self.changes.topics.insert(topic.id.clone());
                     let k = topic.id.clone();
                     let waited = |topic: &Topic| topic.history.is_some();
@@ -732,8 +738,11 @@ impl Chat {
                     // Drawn from its messages again: what was missing among them is wanted.
                     let unlogged = !is_logged && self.logged.remove(&k).is_some();
                     if let Some(held) = held {
+                        let unnamed = self.unnamed_of(None, &held);
                         self.upsert_all(held);
+                        self.joins(&k, unnamed);
                     }
+                    self.names_rows_from_here(&k);
                     if read && self.state.early.get(&k).is_some_and(|(_, lost)| *lost) {
                         self.doubt(&k);
                     } else if read {
@@ -763,7 +772,7 @@ impl Chat {
                 let gone = self.state.topics.remove(&id);
                 self.state.lines.remove(&id);
                 self.logged.remove(&id);
-                self.unswitched.remove(&id);
+                self.state.unswitched.remove(&id);
                 self.changes.topics.insert(id.clone());
                 if self.state.progress.remove(&id).is_some() {
                     self.changes.progress = true;

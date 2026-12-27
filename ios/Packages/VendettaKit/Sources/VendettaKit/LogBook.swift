@@ -98,11 +98,10 @@ public struct LogChanged: Sendable {
     }
 }
 
-/// What a chat of the log draws.
-public struct LogDrawn: Sendable {
-    public var rows: ChatRows
-    /// The quiet lines between its rows, by the row each stands under; "" above the first.
-    public var lines: [String: [LogLine]]
+/// How a chat of the log stands, and what is said beside its messages.
+public struct LogStand: Equatable, Sendable {
+    /// Its newest rows are here.
+    public var read: Bool
     /// There are older messages.
     public var more: Bool
     /// So much was new that what was shown is let go: these are its newest rows. Another number each time, 0 while it is not so.
@@ -110,8 +109,16 @@ public struct LogDrawn: Sendable {
     /// When the oldest row here was said, drawn or not.
     public var oldest: Int64?
     public var says: LogSays
+}
 
-    public var isEmpty: Bool { rows.rows.isEmpty && lines.isEmpty }
+/// What a chat of the log draws.
+public struct LogDrawn: Sendable {
+    public var rows: ChatRows
+    public var stand: LogStand
+    public var more: Bool { stand.more }
+    public var jumped: UInt32 { stand.jumped }
+    public var oldest: Int64? { stand.oldest }
+    public var says: LogSays { stand.says }
 }
 
 /// The chats read from the message log, as the kit holds and draws them (`crates/kit/src/log.rs`): every call reads or
@@ -124,6 +131,7 @@ public final class LogBook: Sendable {
 
     public func saved() -> String { kit.saved() }
     public func connected() { kit.connected() }
+    public func disconnected() { kit.disconnected() }
     public func told(_ worker: String?) { kit.told(worker: worker) }
     public func refresh() { kit.refresh() }
     public func again() { kit.again() }
@@ -151,23 +159,52 @@ public final class LogBook: Sendable {
     /// What a chat draws of all its rows here; with `last`, only what it says is worked out again. `moment` writes a time.
     public func drawn(_ name: LogName, _ options: RowsOptions, online: Bool, last: LogDrawn?, moment: (Date) -> String) -> LogDrawn? {
         let (worker, chat) = (name.worker, name.chat)
-        let stand = kit.stand(worker: worker, chat: chat)
-        var rows = last?.rows
-        var (lines, oldest) = (last?.lines ?? [:], last?.oldest)
-        if rows == nil {
-            let span = kit.span(worker: worker, chat: chat)
-            oldest = span?.oldest
+        let span = kit.span(worker: worker, chat: chat)
+        let rows = last?.rows ?? {
             let days = span.map { DayStarts.shared.covering($0.oldest, $0.newest, zone: options.zone) }
-            let drawn = kit.draw(worker: worker, chat: chat, options: options.kit(dayStarts: days ?? []))
-            rows = ChatRows(kit: drawn.rows)
-            lines = Dictionary(grouping: drawn.lines) { $0.after ?? "" }
-        }
-        guard let rows else { return nil }
-        let asOf = stand.asOf.map { moment(Date(logMs: $0)) } ?? ""
-        let said = kit.says(worker: worker, chat: chat, online: online, empty: rows.rows.isEmpty && lines.isEmpty, moment: asOf)
-        guard let says = try? JSONDecoder().decode(LogSays.self, from: Data(said.utf8)) else { return nil }
-        return LogDrawn(rows: rows, lines: lines, more: stand.more, jumped: stand.jumped, oldest: oldest, says: says)
+            return ChatRows(kit: kit.draw(worker: worker, chat: chat, options: options.kit(dayStarts: days ?? [])))
+        }()
+        return stand(name, span, online: online, empty: rows.isEmpty, moment: moment).map { LogDrawn(rows: rows, stand: $0) }
     }
+
+    /// Draws a live chat anew in the engine `state` reads, from its rows here and what came live: what `state` reads of
+    /// it is of the last drawing. After `againMs` it draws otherwise, though nothing comes. Without `draws`, only what it says.
+    public func live(
+        _ name: LogName, topic: String, in state: ChatState, draws: Bool, online: Bool, now: Date, moment: (Date) -> String
+    ) -> (stand: LogStand, againMs: Int64?)? {
+        let engine = state.engine.engine
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
+        let againMs = draws ? engine.drawLogged(topic: topic, book: kit, nowMs: nowMs) : nil
+        let span = kit.span(worker: name.worker, chat: name.chat)
+        let empty = span == nil && engine.drawnSpan(topic: topic) == nil
+        return stand(name, span, online: online, empty: empty, moment: moment).map { ($0, againMs) }
+    }
+
+    private func stand(_ name: LogName, _ span: KitLogSpan?, online: Bool, empty: Bool, moment: (Date) -> String) -> LogStand? {
+        let (worker, chat) = (name.worker, name.chat)
+        let stand = kit.stand(worker: worker, chat: chat)
+        let asOf = stand.asOf.map { moment(Date(logMs: $0)) } ?? ""
+        let said = kit.says(worker: worker, chat: chat, online: online, empty: empty, moment: asOf)
+        guard let says = try? JSONDecoder().decode(LogSays.self, from: Data(said.utf8)) else { return nil }
+        return LogStand(read: stand.read, more: stand.more, jumped: stand.jumped, oldest: span?.oldest, says: says)
+    }
+}
+
+extension ChatState {
+    /// The chat is drawn from the message log: not one that goes on with its messages until its rows are read.
+    public func drawsLog(_ topic: String?) -> Bool {
+        guard let topic, topics[topic]?.log != nil else { return false }
+        return !engine.engine.drawsMessages(topic: topic)
+    }
+
+    /// Both read one engine: what was drawn in it is there for either.
+    public func reads(as other: ChatState) -> Bool { engine.engine === other.engine.engine }
+
+    /// Where a message a chat of the message log draws stands among them.
+    public func drawnIndex(_ topic: String, id: String) -> Int? { engine.engine.drawnAt(topic: topic, id: id).map(Int.init) }
+
+    /// The messages it draws that have attachments.
+    public func drawnMedia(_ topic: String) -> [Message] { Pack.messages(engine.engine.drawnMedia(topic: topic)) }
 }
 
 /// A stored file of the log, as an attachment's ID names it.

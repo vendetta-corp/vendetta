@@ -1,6 +1,6 @@
 ---
 title: "iOS and web apps"
-description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
+description: "The iPhone app and the web app show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio files,…"
 lastUpdated: 2026-12-27
 lead: false
 ---
@@ -11,9 +11,9 @@ lead: false
 ![iPhone chat with an agent's replies, its message box saying what it is at](../../../assets/product/ios-chat.png)
 ![iPhone question card with a recommended option](../../../assets/product/ios-question.png)
 
-![The web client: a running agent's chat between the list and its changes](../../../assets/product/web-chat.png)
+![The web app: a running agent's chat between the list and its changes](../../../assets/product/web-chat.png)
 
-The iPhone app and the web client show the Master and each project's agents as chats:
+The iPhone app and the web app show the Master and each project's agents as chats:
 live state, replies as they stream, questions and approvals as cards, voice notes,
 photos, videos, audio files, documents, and pages, along with the
 [overview](/using/overview/#in-the-apps), history, [schedules](/using/scheduling/),
@@ -88,11 +88,11 @@ words ("1 needs you"), on the web the one under its state. A search opens folded
 several managers shows beneath each.
 
 Pin or unpin a project or a chat from its menu; pins are the same on every device and in the
-chooser. **Edit pins**, in the web client's Ctrl+K, and **More → Pins** on the iPhone reorder pinned
+chooser. **Edit pins**, in the web app's Ctrl+K, and **More → Pins** on the iPhone reorder pinned
 projects. A dragged chat moves
 only among its group's rows, a dragged manager among its peers with its team folded.
 
-In the web client, a rail at the left holds every screen, the plugins' and the app's own, each with
+In the web app, a rail at the left holds every screen, the plugins' and the app's own, each with
 its count and its key (in the tooltip, and as a chip while Alt is held); your plan's usage and
 Settings are at its foot. With Settings → Projects follow the open chat on (the default), the open
 chat's project lists all its agents and the other projects fold to their headers; at home every
@@ -167,7 +167,9 @@ A chat's menu holds, among others:
   [keeping and deleting](/using/agents/#keeping-and-deleting).
 - **Delete**: asks right there, then stops the agent if it is idle and deletes its chat,
   history, Telegram topics, and Discord channels; its files stay. Refused for the Master, a
-  kept chat, a manager whose team has members, and an agent working or asking.
+  kept chat, a manager whose team has members, and an agent working or asking. While its
+  computer is off, the chat says "Will be deleted when mini is back", with **Take back**; if
+  that computer keeps it, the chat stays and says why.
 - **Managers…**: add and remove its managers. **Remove from manager** beneath a manager
   leaves that team.
 - **Restart agent**, **Usage & context**, **Team model & effort**, the chat's picture, and
@@ -175,8 +177,7 @@ A chat's menu holds, among others:
 
 Agents link other chats, or one reply in one, as `vendetta://conversation/…`. Tapping
 one opens that chat at the reply and highlights it, whether the agent that wrote it runs
-in a sandbox, on this worker or on another. A chat's address in the web client,
-`?conversation=HASH&reply=ANCHOR`, does the same, as does its link [with a `web_address`](#links).
+in a sandbox, on this worker or on another. A chat's [web link](#links) does the same.
 
 ## Sending
 
@@ -317,7 +318,7 @@ page you reuse: a chat keeps up to ten pinned pages above its messages, and a pa
 agent rewrites stays pinned. Ready-made pages are [apps](/using/marketplace/).
 
 Agents link a page by the web link `vendetta page link FILE` prints. In a terminal it
-opens the page in the web client; in the apps, in the chat. With a coordinator that
+opens the page in the web app, once [`web_address`](#web-app) is set; in the apps, in the chat. With a coordinator that
 runs an app, the link names it, whichever worker made the page. `vendetta page check FILE`
 reports what would keep a page from working: a file outside the pages folder or over
 1 MiB, network loads, browser storage, or a missing viewport, title, or dark colours.
@@ -327,25 +328,30 @@ reports what would keep a page from working: a file outside the pages folder or 
 The iPhone app gets pushes once `[plugins.app.apns]` is set up
 ([The iPhone app](https://docs.vendetta.sh/running/iphone-app/)). A browser shows desktop
 notifications while its tab is in the background, and with **Push notifications** on in
-Settings, with no tab open; on an iPhone the web client must be on the Home Screen
+Settings, with no tab open; on an iPhone the web app must be on the Home Screen
 first. Reading a chat, or answering its question, removes its notifications. While an
 app is open, a message for another chat shows as a banner for 5 seconds. On iPhone, tapping one,
 or a link to a chat, closes any sheet or picture over the chats; a form in it keeps what you typed for when you
 open it again. What alerts and
 what stays quiet: [Notifications](/using/notifications/).
 
-## Web client
+## Web app
 
-The app port serves the web client: open `https://HOST:8743/` and pair it
-([Connect](https://docs.vendetta.sh/start/connect/)). `install.sh` builds it into
-`~/.local/share/vendetta/web`; `[plugins.app] web` points elsewhere. Each browser is its
-own paired device. It keeps unsent attachments and voice notes, the most recently used
-256 MiB of downloaded files, and played videos and audio up to 1 GiB, and asks the
-browser not to evict them.
+The web app is a program of its own, `vendetta-web`. One computer runs it, and it works with all of
+them. It holds no login and no state, and needs no worker beside it:
 
-A computer takes browser pages from its own addresses, its coordinator's, and
-`[plugins.app] web_address`, and refuses any other website. For a web app served at an address of its
-own, set it in `coordinator.toml`, for the coordinator's app and for every worker's:
+```sh
+vendetta plugin install web    # from source, this needs the web app's build tools
+vendetta web setup             # runs it from login on, at 127.0.0.1:8742
+```
+
+On that computer, open `http://127.0.0.1:8742` and pair it with the link `vendetta app pair` prints. With
+one computer that is all, and no setting is needed.
+
+To open it from your other devices, publish that port over TLS with `[plugins.tailscale] web =
+"vendetta-web"` in that host's config ([Tailscale](/running/plugins/#tailscale)), or with your own proxy.
+Then name the address in `web_address`, on that computer, or in `coordinator.toml` for the coordinator's
+app and every worker's:
 
 ```toml
 # coordinator.toml
@@ -356,29 +362,21 @@ web_address = "https://vendetta.example.ts.net"
 settings.plugins.app.web_address = "https://vendetta.example.ts.net"
 ```
 
-`vendetta people update` gives it to each person too. Behind a proxy that sends no
-`X-Forwarded-Proto` (Tailscale and Caddy do), open the web client at `public_url`.
+`vendetta people update` gives it to each person too. Open the address, and pair each browser with your
+coordinator or a computer.
 
-### At an address of its own
-
-`vendetta-web` serves the web client from one host, for all of them. It holds no login and no state,
-and needs no worker there:
-
-```sh
-vendetta plugin install web    # from source, this needs the web client's build tools
-vendetta web setup             # runs it from login on, at 127.0.0.1:8742
-```
-
-Publish that port over TLS with `[plugins.tailscale] web = "vendetta-web"` in that host's config
-([Tailscale](/running/plugins/#tailscale)), or with your own proxy, and name the address in `web_address`, as
-above. Then open it and pair each browser with your coordinator or a computer.
+A computer takes the web app from `web_address` and from its own `http://127.0.0.1:8742`, and
+refuses any other website. In a browser, a computer's own address (`https://HOST:8743/`) leads to the
+web app at `web_address`, or says how to run one.
 
 - The browser's **Install**, or **Add to Home Screen**, makes it an app. On an iPhone, pair inside
   that app: it shares nothing with Safari.
 - The browser keeps a copy of it, so it opens while that host is off. Files for voice are kept once used.
 - Over the chats it says which server it is on; tap that to choose another, the coordinator first. A
   coordinator's computers take its pairing. **Pair another** adds one of its own.
-- Each keeps its own chats, drafts, and unsent files in the browser. A message still on its way, an
+- Each browser is its own paired device. It keeps the most recently used 256 MiB of downloaded files, and
+  played videos and audio up to 1 GiB, and asks the browser not to evict them.
+- Each server keeps its own chats, drafts, voice notes, and unsent files there. A message still on its way, an
   upload, or a failed message with its **Send again** waits there, and goes on when you choose that
   server again. A day after it first went, or once you paired with that server anew, a message on its
   way waits for **Send again** too.
@@ -393,7 +391,9 @@ above. Then open it and pair each browser with your coordinator or a computer.
 
 With `web_address` set, every web link opens there and says which server it is about: those agents and
 Vendetta write to pages, chats, and changes, those Telegram and Discord get, and those that pair a
-browser, other people's included. Without it, a link opens the server's own web client.
+browser, other people's included. Without it, a link opens in the iPhone app and in the web app's chats;
+a browser shows how to run the web app instead, so the terminal app opens a page's file, and
+`vendetta page link` prints that address too. With it, a link made before goes on to the web app too.
 
 ```
 https://vendetta.example.ts.net/#/at/HOST:8743/view/PAGE

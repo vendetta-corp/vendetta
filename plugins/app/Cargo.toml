@@ -2,7 +2,7 @@
 name = "vendetta-app"
 version = "0.3.0"
 edition = "2024"
-description = "The Vendetta app and web client's endpoint plugin"
+description = "The Vendetta apps' endpoint plugin"
 license = "AGPL-3.0-only"
 
 [lib]

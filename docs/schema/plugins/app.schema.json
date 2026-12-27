@@ -259,17 +259,9 @@
       "type": "object",
       "x-shared": true
     },
-    "web": {
-      "default": "~/.local/share/vendetta/web",
-      "description": "The built web client's folder, served on the same port. Without it, the\ndefault install location is served when it holds a built client.",
-      "type": [
-        "string",
-        "null"
-      ]
-    },
     "web_address": {
       "default": null,
-      "description": "The `https://` address of the web app when it is served apart from this\nendpoint. Its page may use this endpoint, beside the endpoint's own page and\nits coordinator's; browsers' pages from anywhere else are refused. Links to\nchats, pages, and changes, and those that pair a browser, open there.",
+      "description": "The `https://` address of the web app (`vendetta-web`). Its page may use this\nendpoint, as may one open at `http://127.0.0.1:8742`; other addresses' pages are\nrefused. Links to chats, pages, and changes, and those that pair a browser, open there.",
       "type": "string",
       "x-shared": true
     },

@@ -1,12 +1,9 @@
-// The page at an address of its own, served by no host (`vendetta-web`, crates/web): a kept copy of
-// the app opens while that server is off, and the page reaches only the hosts it is paired with.
+// The hosts the page reaches, only those it is paired with, and the copy of the app this browser keeps,
+// which opens while the server of the page (`vendetta-web`, crates/web) is off.
 import policyText from "../../policy.txt?raw";
 
-/** Whether the page has an address of its own; `vendetta-web` says so in the page it serves. */
-export const apart = globalThis.document?.documentElement?.dataset?.apart !== undefined;
-
-/** The service worker's script, beside the page; only a page apart has it keep a copy of the app. */
-export const WORKER = apart ? "./sw.js?keep" : "./sw.js";
+/** The service worker's script, beside the page. */
+export const WORKER = "./sw.js";
 
 /** A host's socket and web origins, as a policy names them; none for what is no plain host. */
 export function origins(server: string): string[] {
@@ -45,7 +42,7 @@ export function narrow(servers: readonly string[]) {
 }
 
 /**
- * Whether a host's app answers at `server`, by its icon: of a socket the host refused, the browser
+ * Whether a host answers at `server`, by the icon each has: of a socket the host refused, the browser
  * tells the page only that it failed, as for a host that is off.
  */
 export function answers(server: string): Promise<boolean> {
@@ -59,7 +56,7 @@ export function answers(server: string): Promise<boolean> {
   });
 }
 
-/** Has the service worker keep a copy of the app, and look for a newer one. */
+/** Has the service worker keep a copy of the app, and look for a newer one; vite's dev server has no build to keep. */
 export function keepCopy() {
-  if (apart) void navigator.serviceWorker?.register(WORKER, { scope: "./" }).catch((error) => console.warn("Vendetta: no copy of the app is kept", error));
+  if (import.meta.env.PROD) void navigator.serviceWorker?.register(WORKER, { scope: "./" }).catch((error) => console.warn("Vendetta: no copy of the app is kept", error));
 }

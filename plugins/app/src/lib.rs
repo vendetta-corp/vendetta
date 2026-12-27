@@ -1,5 +1,5 @@
 //! The native apps' endpoint for Vendetta agents: the iOS app and the web
-//! client, paired devices over a loopback WebSocket, push, and media, routed by
+//! app, paired devices over a loopback WebSocket, push, and media, routed by
 //! `vendetta-chat-router`. The plugin reaches the core only through its
 //! control socket.
 
@@ -9,7 +9,7 @@ mod app_devices;
 mod app_media;
 mod app_server;
 mod app_upload;
-mod app_web;
+mod door;
 mod live_activity;
 mod media_store;
 mod narration;
@@ -48,17 +48,12 @@ pub struct Settings {
     /// Web Push to browsers that subscribe from their Settings.
     #[serde(default)]
     pub web_push: web_push::WebPushSettings,
-    /// The `https://` address of the web app when it is served apart from this
-    /// endpoint. Its page may use this endpoint, beside the endpoint's own page and
-    /// its coordinator's; browsers' pages from anywhere else are refused. Links to
-    /// chats, pages, and changes, and those that pair a browser, open there.
+    /// The `https://` address of the web app (`vendetta-web`). Its page may use this
+    /// endpoint, as may one open at `http://127.0.0.1:8742`; other addresses' pages are
+    /// refused. Links to chats, pages, and changes, and those that pair a browser, open there.
     #[serde(default)]
     #[schemars(with = "String", extend("x-shared" = true))]
     pub web_address: Option<String>,
-    /// The built web client's folder, served on the same port. Without it, the
-    /// default install location is served when it holds a built client.
-    #[schemars(extend("default" = "~/.local/share/vendetta/web"))]
-    pub web: Option<std::path::PathBuf>,
     /// How replies are read aloud in the app's voice.
     #[serde(default)]
     pub(crate) narration: NarrationSettings,
@@ -152,7 +147,6 @@ pub struct AppSettings {
     pub public_url: String,
     pub apns: Option<apns::ApnsSettings>,
     pub web_push: web_push::WebPushSettings,
-    pub web: Option<std::path::PathBuf>,
     pub web_address: Option<String>,
 }
 
@@ -167,7 +161,6 @@ impl Settings {
             public_url: self.public_url.clone(),
             apns: self.apns.clone(),
             web_push: self.web_push.clone(),
-            web: self.web.clone(),
             web_address: self.web_address.clone(),
         }
     }
@@ -297,7 +290,7 @@ pub fn start(
         coordinator: app_server::coordinator::own_app(),
         chats_from_log: settings.chats_from_log,
     });
-    // References that open nowhere else link to the web client there.
+    // References that open nowhere else link to the web app.
     let web = settings.web_client();
     Runtime::start(
         serving,

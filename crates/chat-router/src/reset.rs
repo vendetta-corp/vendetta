@@ -742,6 +742,9 @@ impl Router {
             // A conversation its history no longer has, as one whose project
             // was removed: the core still has to prove its exact process gone.
             if !recorded && !self.control.process_gone(&process_key).gone {
+                if !stop && names::holder(&self.state.topics[index]).is_some() {
+                    return self.delete_there(&key);
+                }
                 return Ok(Err(format!(
                     "The agent is not listed now, and nothing confirms that it exited, so this chat was kept. Send {again} again shortly."
                 )));
@@ -803,6 +806,63 @@ impl Router {
         // Capture the live conversation's restorable metadata before exit.
         self.call("list_history", json!({}))?;
         Ok(Ok(Some(agent)))
+    }
+
+    /// Has another computer, which lists none of it now, delete its conversation `key`: at once, or
+    /// once it is back. What the chat is told when it is not gone.
+    fn delete_there(&mut self, key: &str) -> Result<std::result::Result<Option<Agent>, String>> {
+        let reply = match self.call("delete_agent", json!({"agent": key})) {
+            Ok(reply) => reply,
+            Err(error) => match sandboxes::refused(&error) {
+                Some(why) => return Ok(Err(why.to_string())),
+                None => return Err(error),
+            },
+        };
+        if reply["deleted"] == true {
+            return Ok(Ok(None));
+        }
+        if reply["deletion"].is_object() {
+            self.reread_waiting_deletions();
+            let waits = serde_json::from_value(reply["deletion"].clone())?;
+            let waits = crate::app_wire::deletion_from_info(waits);
+            let says = waits.says();
+            return Ok(Err(match waits.state {
+                crate::app_wire::DeletionState::Waits => {
+                    format!("{says}. Until then /undelete takes it back.")
+                }
+                _ => format!("{says}."),
+            }));
+        }
+        let why = reply["reason"].as_str().unwrap_or("It was refused");
+        Ok(Err(format!("{why}. Nothing was deleted.")))
+    }
+
+    /// `/undelete`: the owner keeps a chat after all whose deletion waits for its computer.
+    pub(super) fn undelete_command(&mut self, destination: &Destination) -> Result<()> {
+        let bound = |topic: &&Topic| {
+            topic.destination.as_ref() == Some(destination) && !topic.deleted && !topic.superseded
+        };
+        let key = self.state.topics.iter().find(bound);
+        let Some(key) = key.map(|topic| topic.conversation_key.clone()) else {
+            return self.notice(
+                destination,
+                "Use /undelete inside an agent's topic. Nothing was changed.",
+            );
+        };
+        self.reread_waiting_deletions();
+        if !self.waiting_deletions().contains_key(&key) {
+            return self.notice(destination, "No deletion of this chat waits.");
+        }
+        let said = match self.call("take_back_deletion", json!({"agent": key})) {
+            Ok(answer) if answer["taken_back"] == true => "This chat stays.".to_owned(),
+            Ok(answer) => {
+                let why = answer["reason"].as_str().unwrap_or("It was refused");
+                format!("{why}, so it can't be taken back.")
+            }
+            Err(error) => format!("It was not taken back ({}).", crate::diagnostic(&error)),
+        };
+        self.reread_waiting_deletions();
+        self.notice(destination, &said)
     }
 
     /// Whether the worker's history no longer holds the request's process
@@ -867,6 +927,12 @@ impl Router {
             Conversation::Deleted => Ok(()),
             Conversation::Runs => self.kept_running(index),
             Conversation::Refused(why) => self.not_deleted(index, &why),
+            Conversation::Waits(says) => {
+                self.reread_waiting_deletions();
+                let said =
+                    format!("The agent has stopped. {says}. Until then /undelete takes it back.");
+                self.kept(index, &said)
+            }
             Conversation::Unrecorded => self.delete_bound_topic(index, sequence),
         }
     }
@@ -988,6 +1054,13 @@ impl Router {
                     Conversation::Refused(why.to_owned())
                 })
             }
+            // Its computer went off meanwhile: nothing is deleted yet.
+            Ok(reply) if reply["deletion"].is_object() => {
+                let waits = serde_json::from_value(reply["deletion"].clone())?;
+                Ok(Conversation::Waits(
+                    crate::app_wire::deletion_from_info(waits).says(),
+                ))
+            }
             Ok(_) => Err(anyhow::anyhow!(UNCERTAIN)),
             Err(_) if matches!(self.resumed_meanwhile(&key, &process_key), Ok(true)) => {
                 Ok(Conversation::Runs)
@@ -1063,6 +1136,8 @@ enum Conversation {
     Runs,
     /// Its worker deleted nothing, and why.
     Refused(String),
+    /// Its computer went off: it waits for that, in the owner's words.
+    Waits(String),
     /// The history has no exit of it, or no plan to delete it: the topic
     /// goes alone.
     Unrecorded,

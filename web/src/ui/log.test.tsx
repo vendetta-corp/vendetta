@@ -213,13 +213,13 @@ test("a tab whose pairing another tab ended keeps nothing of the log again", asy
   const { store } = await openApp("#/log/w-desk/c-parity");
   await waitFor(() => expect(shown()).toHaveLength(3));
   const { keptLog } = await import("../model/storage");
-  // What the other tab does, on a page its host serves.
+  // What the other tab does.
   localStorage.setItem("vendetta.drafts", "{}");
   window.dispatchEvent(new StorageEvent("storage", { key: "vendetta.drafts" }));
   expect(reload).not.toHaveBeenCalled();
-  localStorage.removeItem("vendetta.credentials");
+  localStorage.removeItem("vendetta.servers");
   await keptLog.clear();
-  window.dispatchEvent(new StorageEvent("storage", { key: "vendetta.credentials" }));
+  window.dispatchEvent(new StorageEvent("storage", { key: "vendetta.servers" }));
   expect(reload).toHaveBeenCalledOnce();
   const save = vi.spyOn(keptLog, "save");
   store.flush();

@@ -291,7 +291,7 @@ final class BenchmarkTests: XCTestCase {
         Bench.time("totalUnread, nothing read") { _ = state.totalUnread }
         // As on a phone in use: all but every tenth chat read to its end.
         for (id, list) in state.messages where (Int(id.dropFirst()) ?? 0) % 10 != 0 {
-            state.markRead(id, upto: list.last?.numericId ?? 0)
+            state.markAllRead(id)
         }
         Bench.time("tree()") { _ = state.tree() }
         Bench.time("tree() x3 (one home redraw)") {

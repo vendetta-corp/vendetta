@@ -402,7 +402,7 @@ test("a declared manager no chat shows folds its team, and stays folded as anoth
 });
 
 test("a project's search opens the folded team that holds the match, with nothing to fold there", async () => {
-  const { user } = await open("#/project/billing", { foldedTeams: JSON.stringify(["t16"]) });
+  const { user } = await open("#/project/billing", { "mock.foldedTeams": JSON.stringify(["t16"]) });
   const main = within(screen.getByRole("main", { name: "billing" }));
   const agents = () => main.getByRole("region", { name: "Agents" });
   const found = () => all(".row", agents()).map((r) => r.dataset.declared ?? norm($(".row__title", r)));

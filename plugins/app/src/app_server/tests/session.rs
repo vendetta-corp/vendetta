@@ -36,7 +36,7 @@ fn unpaired_devices_see_nothing() {
             "{frame}: {said:?}"
         );
     }
-    // Nor does any path hold more than the web client's files.
+    // Nor does any path but the page's own answer.
     for path in ["/media/guess", "/v1", "/devices.json", "/state.json"] {
         use std::io::{Read, Write};
         let mut stream = TcpStream::connect(fixture.address).unwrap();
@@ -280,6 +280,7 @@ fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
         limit_resets_ms: None,
         stopping_ms: None,
         stale_build: None,
+        deletion: None,
         background: None,
         turn_started_ms: None,
         permission_mode: None,

@@ -27,7 +27,7 @@ pub struct ToastSubject {
     #[serde(default)]
     pub count: u32,
     /// Muted, kept, made ephemeral; for release, that a manager was named; for
-    /// set-choice, that the agent is still switching.
+    /// set-choice, that the agent is still switching; for a deletion taken back, that it was refused.
     #[serde(default)]
     pub on: bool,
     /// More words: why a stopped or restarted agent's work goes on, an ephemeral chat's idle time, a team's summary, a
@@ -149,6 +149,7 @@ fn uncertain_note(action: &str, subject: &ToastSubject) -> Option<String> {
         "keep" => format!("It may have changed; {} shows which.", subject.detail),
         "resume" => "It may have resumed; check before trying again.".into(),
         "delete" => "It may have been deleted; check before trying again.".into(),
+        "take_back_deletion" => "It may have been taken back; the chat shows which.".into(),
         _ => return None,
     })
 }
@@ -172,6 +173,9 @@ fn done(action: &str, s: &ToastSubject) -> Option<AgentToast> {
         "keep" => toast(format!("No longer keeping {name}"), "done"),
         "ephemeral" if s.on => toast(format!("{name} deletes after {} idle", s.detail), "done"),
         "ephemeral" => toast(format!("{name} is no longer ephemeral"), "done"),
+        // Put away after it was refused, there is nothing left to say.
+        "take_back_deletion" if s.on => None,
+        "take_back_deletion" => toast(format!("{name} stays"), "done"),
         "resume" => toast(format!("Resuming {name}"), "done"),
         "set_choice" if s.on => toast(
             "The agent is still switching; its details show the new model once it has.",

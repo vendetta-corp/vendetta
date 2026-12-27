@@ -822,6 +822,9 @@ pub struct HistoryListing {
     pub ephemeral: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<i64>,
+    /// The owner deleted it while its worker was off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion: Option<super::deletions::DeletionAsked>,
     /// When its conversation was created: the first time its worker saw it,
     /// its transcript's creation where it has one, else its process's start;
     /// the same across restarts and resumes. Absent when unknown.

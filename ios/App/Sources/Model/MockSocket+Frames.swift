@@ -489,6 +489,16 @@ extension MockSocket {
                 let chat = topic ?? entry?["topic"].string
                 let state = chat.flatMap { id in snapshot()["topics"].array?.first { $0["id"].string == id } }?["state"].string
                     ?? entry?["state"].string
+                // Its computer is off: only that computer knows whether it may go.
+                let off = topic.flatMap { id in
+                    MockFleet.on && !MockFleet.vmLinked && MockFleet.worker(of: ["id": .string(id)])["name"] == "vm" ? id : nil
+                }
+                if let off, frame["args"]["waits"].bool == true {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true,
+                          "value": ["conversation_key": .string(key), "waits": true, "computer": "vm"]])
+                    setDeletion(off, ["state": "waits", "computer": "vm"])
+                    return
+                }
                 let refusal: String? =
                     if chat == "t-master" { "The Master is never deleted; stop it instead" }
                     else if entry == nil && (chat.map { id in snapshot()["topics"].array?.contains { $0["id"].string == id } != true } ?? true) {
@@ -519,6 +529,12 @@ extension MockSocket {
                 var gone: [String: JSON] = ["conversation_key": .string(key)]
                 if let why = Self.continues[topic ?? key] { gone["continues"] = .string(why) }
                 value = .object(gone)
+            case "take_back_deletion":
+                let topic = frame["args"]["topic"].string ?? ""
+                push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true,
+                      "value": ["conversation_key": .string(Self.conversationKey(topic))]])
+                setDeletion(topic, nil)
+                return
             case "create", "assign", "release", "managers":
                 team(frame)
                 return
@@ -926,11 +942,18 @@ extension MockSocket {
             Self.presences.append(frame)
         case "read":
             Self.reads.append(frame)
+            MockLog.shared.read(frame)
         default:
             break
         }
     }
 
+    /// `topic`'s deletion as its devices hear of it from here on; nil when there is none.
+    func setDeletion(_ topic: String, _ deletion: JSON?) {
+        Self.deletions[topic] = deletion
+        guard let now = snapshot()["topics"].array?.first(where: { $0["id"].string == topic }) else { return }
+        event(["type": "topic", "topic": now])
+    }
 }
 
 #endif

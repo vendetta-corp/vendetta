@@ -912,12 +912,9 @@ def main():
         port = free_port()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         tmux = root / 'tmux.sock'
-        # A stand-in web client, so its pins' web apps are served.
-        (root / 'web').mkdir()
-        (root / 'web/index.html').write_text('<title>Vendetta</title>')
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.terminal-tmux]\nsocket = "{tmux}"\n'
-            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\nweb = "{root / "web"}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         command = [str(binary), '--socket', str(tmux), 'notify']
         log = (root / 'worker.log').open('w')

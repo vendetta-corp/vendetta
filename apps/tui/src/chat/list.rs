@@ -327,6 +327,7 @@ pub(crate) fn chat_line(
         unread: unread.try_into().unwrap_or(u32::MAX),
         starting: topic.start.is_some(),
         failed: topic.declared.as_ref().and_then(|d| d.failed.clone()),
+        deletion: topic.deletion_note(),
         busy: model.busy(&topic.id),
         ..chat_row::RowFacts::default()
     });
@@ -348,6 +349,12 @@ pub(crate) fn chat_line(
         flexible = Some(spans.len());
         spans.push(Span::styled(
             format!("  {label}…"),
+            Style::default().fg(MUTED),
+        ));
+    } else if let Some(chat_row::Mark::Deletes { label }) = &look.mark {
+        flexible = Some(spans.len());
+        spans.push(Span::styled(
+            format!("  {label}"),
             Style::default().fg(MUTED),
         ));
     } else if let Some(doing) = doing(topic, unreachable, now_ms) {

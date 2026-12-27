@@ -348,6 +348,8 @@ pub(crate) struct State {
     stopping: HashMap<String, i64>,
     /// Each chat's agent on an older build of its harness.
     stale_builds: HashMap<String, vendetta_protocol::StaleBuild>,
+    /// The chats the owner deleted while their computers were off.
+    waiting_deletions: HashMap<String, wire::TopicDeletion>,
     /// Each chat's harness provider ID (`claude`, `codex`, `omp`, …).
     providers: HashMap<String, String>,
     /// The owner's manual agent order, as canonical conversation keys.
@@ -450,8 +452,6 @@ pub(crate) struct State {
     /// This worker is linked to a coordinator, whose own app pushes for the
     /// fleet: this one sends no push (`app_server/coordinator.rs`).
     pub quiet: bool,
-    /// The coordinator's page, which uses this worker while the coordinator is down.
-    pub coordinator_page: crate::origin::Pages,
     /// The coordinator's workers and their app endpoints, for snapshots and
     /// welcomes; empty on a worker.
     pub workers: Vec<wire::WorkerAddress>,
@@ -498,6 +498,8 @@ pub(crate) struct BoundChat {
     pub turn_started_ms: Option<i64>,
     pub stopping_ms: Option<i64>,
     pub stale_build: Option<vendetta_protocol::StaleBuild>,
+    /// The owner deleted it while its computer was off.
+    pub deletion: Option<wire::TopicDeletion>,
     /// The worker marks its agent the Master.
     pub master: bool,
     /// Its managers' conversations, oldest first, as the worker lists them.
@@ -641,6 +643,7 @@ impl Hub {
                 turns: HashMap::new(),
                 stopping: HashMap::new(),
                 stale_builds: HashMap::new(),
+                waiting_deletions: HashMap::new(),
                 providers: HashMap::new(),
                 order_keys: Vec::new(),
                 shown_order: Vec::new(),
@@ -686,7 +689,6 @@ impl Hub {
                 harnesses: Vec::new(),
                 logos: HashMap::new(),
                 quiet: false,
-                coordinator_page: Default::default(),
                 workers: Vec::new(),
                 worker_names: Vec::new(),
                 worker_ids: Vec::new(),
