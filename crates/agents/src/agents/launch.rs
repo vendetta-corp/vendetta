@@ -535,14 +535,11 @@ impl ResumeGuard {
     }
 }
 
-/// Whether the last start of the conversation `session` is known, and what it started has ended.
-pub fn start_ended(provider: &str, session: &str) -> bool {
-    let last = resume_store().and_then(|dir| {
-        let key = launch_key(&[provider, session]);
-        read_private_json::<ResumeIntent>(&dir.join(format!("{key}.json")))
-    });
-    let receipt = last.ok().flatten().and_then(|last| last.receipt);
-    receipt.is_some_and(|receipt| receipt.exited())
+/// What the last start of the conversation `session` began, where that is known.
+pub fn last_start(provider: &str, session: &str) -> Option<crate::agents::master_start::Receipt> {
+    let key = launch_key(&[provider, session]);
+    let path = resume_store().ok()?.join(format!("{key}.json"));
+    read_private_json::<ResumeIntent>(&path).ok()??.receipt
 }
 
 /// Whether process `pid` was started for the chat `id`.

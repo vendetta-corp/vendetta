@@ -261,12 +261,14 @@ pub(super) struct Judge {
 /// The conversations with a message in the inbox their agents did not get.
 fn waited_for() -> Result<HashSet<String>, String> {
     use crate::agents::message_log::inbox;
+    if !inbox::is_kept() || inbox::never_opens() {
+        return Ok(HashSet::new());
+    }
     if inbox::hidden() {
         return Err("Waiting messages: the message log is not open".into());
     }
-    // None is kept here.
-    let messages = inbox::unsettled().unwrap_or_default().into_iter();
-    let waits = messages.filter(|message| message.state == inbox::State::Waiting);
+    let messages = inbox::unsettled().map_err(|error| format!("Waiting messages: {error}"))?;
+    let waits = { messages.into_iter() }.filter(|message| message.state == inbox::State::Waiting);
     Ok(waits.map(|message| message.conversation_key()).collect())
 }
 
@@ -1183,5 +1185,17 @@ mod tests {
             unreadable.verdict(&candidate("plain", "work", "s1")),
             Err(Reason::Unreadable(_))
         ));
+    }
+
+    #[test]
+    fn a_log_that_never_opens_holds_no_chat_and_one_not_open_yet_every() {
+        use crate::agents::message_log::{self, inbox};
+        let instance = vendetta_instance::Instance::new("waited-for");
+        let _entered = instance.enter();
+        assert_eq!(waited_for(), Ok(HashSet::new()), "none is kept here");
+        message_log::begin();
+        assert!(waited_for().is_err());
+        inbox::closed(&inbox::Error::Damaged);
+        assert_eq!(waited_for(), Ok(HashSet::new()));
     }
 }

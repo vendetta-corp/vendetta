@@ -122,6 +122,14 @@ pub fn host_saves(provider: &str) -> bool {
         && crate::agents::harness::capabilities(provider).has_mod
 }
 
+/// Whether this process keeps a log.
+pub fn is_kept() -> bool {
+    !matches!(
+        &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
+        Open::Nowhere
+    )
+}
+
 /// Whether nothing can be saved here, nor will be soon: messages go as they would without a log.
 pub fn never_opens() -> bool {
     if vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_some() {
@@ -397,20 +405,6 @@ pub fn has_others(provider: &str, chat: &str) -> Result<bool, Error> {
     Ok(rows.any(|row| row.request.as_deref() != Some(chat)))
 }
 
-/// Whether anything was said in the conversation `session` since `since_ms`, or a message given.
-pub fn went_since(provider: &str, session: &str, since_ms: i64) -> Result<bool, Error> {
-    let log = log()?;
-    let log = lock(&log);
-    let Some(kept) = log.chat_of(provider, session)? else {
-        return Ok(false);
-    };
-    let page = log.page(&kept.id, None, 20)?;
-    Ok(page.rows.iter().any(|row| {
-        let given = kept_in(row.data.as_deref()).and_then(|kept| kept.given_ms);
-        row.state != Some(State::Cancelled) && row.at_ms.max(given.unwrap_or_default()) >= since_ms
-    }))
-}
-
 /// The messages whose fate is still open, in the order they were taken.
 pub fn unsettled() -> Result<Vec<Message>, Error> {
     let log = log()?;
@@ -447,6 +441,14 @@ impl Message {
             session_id: self.session.clone(),
             conversation_key: self.conversation_key(),
         })
+    }
+
+    /// Whether the chat it was sent to was deleted, also where its conversation has another since.
+    pub fn chat_deleted(&self) -> Result<bool, Error> {
+        let log = log()?;
+        let log = lock(&log);
+        Ok(log.was_deleted(&self.harness, &self.session)?
+            && matches!(log.chat(&self.chat), Err(Error::Gone)))
     }
 
     /// Whether the process it was last given to still runs.
