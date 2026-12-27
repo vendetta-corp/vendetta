@@ -21,7 +21,7 @@ pub(crate) struct Live {
     /// The request its older rows come with.
     page: Option<String>,
     /// When it draws otherwise, though nothing comes.
-    due: Option<Instant>,
+    pub due: Option<Instant>,
 }
 
 /// How the open chat stood before an answer.
@@ -62,7 +62,7 @@ impl Model {
         let again = self.chat.draw_logged(&topic, &mut self.log.book, now);
         let after = again.map(|ms| Duration::from_millis(ms.max(0).unsigned_abs()));
         self.log.live.due = after.map(|after| Instant::now() + after);
-        // A page of steps alone draws no message.
+        // A page of notices alone draws no message.
         if self.is_logged(&topic)
             && self.log.live.older.is_none()
             && self.chat.drawn(&topic).is_empty()

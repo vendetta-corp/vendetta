@@ -30,3 +30,6 @@ impl ChatView {
         (instead, above.collect())
     }
 }
+
+#[cfg(test)]
+mod tests;
