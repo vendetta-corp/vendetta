@@ -127,8 +127,8 @@ export function handleVoice(ws: any, frame: J): boolean {
         thinking: false,
       };
       session = s;
-      const port = Number(process.argv[process.argv.indexOf("--port") + 1]) || 8797;
-      const url = `ws://127.0.0.1:${port}/elevenlabs/v1/convai/conversation?agent_id=seng_mock&conversation_signature=${s.conversation}`;
+      // On the host the page is paired with, which its policy lets it reach.
+      const url = `ws://${ws.data.host}/elevenlabs/v1/convai/conversation?agent_id=seng_mock&conversation_signature=${s.conversation}`;
       // The first event may come before the reply, and may already be live.
       if (script.first === "live") phase(s, "live");
       out(ws, JSON.stringify({ type: "voice_started", request: frame.request, ok: true, session: s.id, transport: { kind: "elevenlabs-websocket", url }, expires_ms: 120_000 }));
