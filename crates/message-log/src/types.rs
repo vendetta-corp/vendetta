@@ -427,3 +427,13 @@ impl From<std::io::Error> for Error {
         }
     }
 }
+
+/// How the row a given message was read as is known ([`Log::join`](crate::Log::join)).
+#[derive(Clone, Copy, Debug)]
+pub enum Read<'a> {
+    /// The harness names it.
+    As(&'a Source),
+    /// By its words alone, among what was said from this time on: the same words may have been typed
+    /// before it was given.
+    Since(i64),
+}

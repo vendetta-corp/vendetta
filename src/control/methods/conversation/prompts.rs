@@ -981,6 +981,22 @@ fn chosen(
     })?)
 }
 
+/// What an interrupt is for: Send now of a prompt (`held`) that its bridge has as `command`. One that
+/// `waits` in the inbox its bridge never had, and would tell as one the agent took: the turn just
+/// ends, and the message goes after it.
+fn send_now(
+    held: bool,
+    waits: bool,
+    command: Option<&str>,
+) -> vendetta_agents::agents::interactive::SendNow<'_> {
+    use vendetta_agents::agents::interactive::SendNow;
+    match command {
+        _ if !held || waits => SendNow::No,
+        Some(command) => SendNow::Prompt(command),
+        None => SendNow::Held,
+    }
+}
+
 pub(super) fn interrupt_agent(
     control: &mut Control,
     _name: &str,
@@ -1023,11 +1039,12 @@ pub(super) fn interrupt_agent(
             .get(&args.id)
             .context("Agent identity unavailable")?
             .start;
-        use vendetta_agents::agents::interactive::{self, SendNow};
+        use vendetta_agents::agents::{interactive, message_log::inbox};
         // Send now names its prompt to a Mod, which tells one still held
         // from one the turn took.
         let mut command = None;
-        if let Some(prompt) = &args.held {
+        let waits = args.held.as_deref().is_some_and(inbox::waits);
+        if let Some(prompt) = args.held.as_ref().filter(|_| !waits) {
             match control
                 .prompts
                 .as_ref()
@@ -1048,11 +1065,7 @@ pub(super) fn interrupt_agent(
                 _ => {}
             }
         }
-        let send_now = match (&args.held, &command) {
-            (None, _) => SendNow::No,
-            (Some(_), None) => SendNow::Held,
-            (Some(_), Some(command)) => SendNow::Prompt(command),
-        };
+        let send_now = send_now(args.held.is_some(), waits, command.as_deref());
         match interactive::interrupt(&agent, start, send_now) {
             Ok(()) => {}
             Err(error) if error.is::<interactive::Taken>() => {
@@ -1396,4 +1409,23 @@ pub(super) fn notify_reply(control: &mut Control, _name: &str, arguments: Value)
         }
     };
     Ok(serde_json::to_value(flagged)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::send_now;
+    use vendetta_agents::agents::interactive::SendNow;
+
+    #[test]
+    fn send_now_of_a_message_that_still_waits_here_just_ends_the_turn() {
+        assert!(matches!(send_now(true, true, None), SendNow::No));
+        // Given before, and waiting again.
+        assert!(matches!(send_now(true, true, Some("a")), SendNow::No));
+        assert!(matches!(
+            send_now(true, false, Some("a")),
+            SendNow::Prompt("a")
+        ));
+        assert!(matches!(send_now(true, false, None), SendNow::Held));
+        assert!(matches!(send_now(false, false, None), SendNow::No));
+    }
 }

@@ -22,10 +22,12 @@ use std::{
     time::Duration,
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
+use vendetta_coordinator::coordinator::joins;
+pub(crate) use vendetta_coordinator::coordinator::joins::Unanswered;
 use vendetta_people::people::remote::{
     SECTIONS, Sides, add_named, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
-use vendetta_protocol::project_file::{FileStatus, Listing};
+use vendetta_protocol::project_file::FileStatus;
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::coordinator::FleetCall;
 use vendetta_protocol::rpc::deletions::DeletedConversation;
@@ -102,7 +104,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         // can start, each unreachable.
         if name == "list_projects" && vendetta_projects::projects::registry::coordinated() {
             let mut listing = control.call_inner(name, args.clone())?;
-            missing_places(
+            joins::missing_places(
                 &mut listing,
                 &unlinked(),
                 &vendetta_projects::projects::registry::fleet_places(),
@@ -333,49 +335,7 @@ fn files_elsewhere(answered: Vec<(String, String, Value)>) -> Vec<FileStatus> {
     let known = super::coordinator::workers().workers;
     let names: Vec<String> = known.into_iter().map(|worker| worker.name).collect();
     let own_name = vendetta_projects::projects::registry::me();
-    let mut files = Vec::new();
-    for (_, worker, result) in answered {
-        let Ok(listed) = serde_json::from_value::<Listing>(result) else {
-            continue;
-        };
-        for mut file in listed.files {
-            let pending = file.pending.iter_mut();
-            let pending = pending.filter_map(|item| item.agent.as_mut());
-            for agent in file.agents.iter_mut().chain(pending) {
-                if let Some(key) = &mut agent.conversation_key
-                    && let Some((id, own)) = worker_identity(key)
-                    && Some(id) == me.as_deref()
-                {
-                    *key = own.to_owned();
-                }
-                if let Some(place) = &mut agent.place {
-                    *place = placed(place, &worker, &own_name, &names);
-                }
-            }
-            file.worker = Some(worker.clone());
-            files.push(file);
-        }
-    }
-    files
-}
-
-/// `place` as `by` names it, as the worker `me` does: `by`'s own host and
-/// sandboxes are on `by`, another worker's as they are, and `me`'s its own.
-fn placed(place: &str, by: &str, me: &str, workers: &[String]) -> String {
-    use vendetta_protocol::rpc::projects::HOST;
-    let (first, inside) = match place.split_once('/') {
-        Some((first, inside)) => (first, Some(inside)),
-        None => (place, None),
-    };
-    if place == HOST {
-        by.to_owned()
-    } else if first == me {
-        inside.unwrap_or(HOST).to_owned()
-    } else if workers.iter().any(|worker| worker == first) {
-        place.to_owned()
-    } else {
-        format!("{by}/{place}")
-    }
+    joins::files(answered, me.as_deref(), &own_name, &names)
 }
 
 /// The worker that gave the id of the prompt `args` name, when not this one.
@@ -502,7 +462,7 @@ fn own_key(key: &str) -> Option<&str> {
 /// so the one that listed it says which of its own that is. An agent cancels
 /// only its own.
 pub fn cancel_alert(control: &mut Control, args: &Value) -> Result<Option<Value>> {
-    let Some(id) = args["id"].as_u64().filter(|id| id & ELSEWHERE != 0) else {
+    let Some(id) = args["id"].as_u64().filter(|id| id & joins::ELSEWHERE != 0) else {
         return Ok(None);
     };
     let refused = may_ask(control, "cancel_alert", Asker::OwnerOrWorker).err();
@@ -515,8 +475,8 @@ pub fn cancel_alert(control: &mut Control, args: &Value) -> Result<Option<Value>
     let found = asked.answered.iter().find_map(|(worker, _, listed)| {
         let mut alerts = listed["alerts"].as_array()?.iter();
         let number = |alert: &Value| alert["id"].as_u64();
-        let alert =
-            alerts.find(|alert| number(alert).is_some_and(|own| alert_id(worker, own) == id))?;
+        let alert = alerts
+            .find(|alert| number(alert).is_some_and(|own| joins::alert_id(worker, own) == id))?;
         Some((worker, number(alert)?, alert["conversation_key"].as_str()))
     });
     if let Some(refused) = refused {
@@ -530,7 +490,7 @@ pub fn cancel_alert(control: &mut Control, args: &Value) -> Result<Option<Value>
         let known = super::coordinator::workers().workers;
         let mut silent = known
             .iter()
-            .filter(|worker| alert_id(&worker.id, id) == id && !answered(&worker.id));
+            .filter(|worker| joins::alert_id(&worker.id, id) == id && !answered(&worker.id));
         let Some(worker) = silent.next() else {
             bail!("No alert {id} is waiting");
         };
@@ -628,12 +588,7 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, method, &json!({})) {
-        for mut entry in result[list].as_array().cloned().unwrap_or_default() {
-            let Some(own) = entry["id"].as_u64() else {
-                continue;
-            };
-            entry["id"] = json!(alert_id(&id, own));
-            entry["worker"] = json!(id);
+        for mut entry in joins::numbered(&id, list, &result) {
             // Set there for an agent of this worker's.
             if let Some(own) = entry["conversation_key"].as_str().and_then(own_key) {
                 entry["conversation_key"] = json!(own);
@@ -645,13 +600,6 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
     local
 }
 
-/// The entries of `value`'s `list` that are objects: another worker writes them
-/// as it likes, and a field set on anything else panics.
-fn objects(value: &Value, list: &str) -> Vec<Value> {
-    let entries = value[list].as_array().cloned().unwrap_or_default();
-    entries.into_iter().filter(Value::is_object).collect()
-}
-
 /// This worker's Live Activities with every other linked worker's: an
 /// agent's named by its wrapped conversation, any other's by its worker too.
 pub fn live(mut local: Value) -> Value {
@@ -660,35 +608,10 @@ pub fn live(mut local: Value) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, "live", &json!({})) {
-        for mut activity in objects(&result, "activities") {
-            let own = text(&activity, "id").to_owned();
-            activity["id"] = json!(match activity["conversation_key"].as_str() {
-                Some(key) if own.starts_with("agent:") => format!("agent:{key}"),
-                _ => format!("{own}:{id}"),
-            });
-            activity["worker"] = json!(id);
-            added.push(activity);
-        }
+        added.extend(joins::activities(&id, &result));
     }
     extend(&mut local, "activities", added);
     local
-}
-
-/// Set in another worker's alert's number here, and in none of a worker's own,
-/// a clock's milliseconds times a thousand (`alerts.rs`), until 2112.
-const ELSEWHERE: u64 = 1 << 52;
-/// The low bits of its own number that one keeps: twelve days of them.
-const OWN_BITS: u32 = 40;
-
-/// Another worker's alert `id` in this worker's listing, below 2^53 as apps
-/// read ids as numbers: marked, its worker's range, and the end of its own
-/// number. That is not all of it, so the worker's listing gives it back.
-fn alert_id(worker: &str, id: u64) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in worker.bytes() {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    ELSEWHERE | (hash % 0x1000) << OWN_BITS | (id & ((1 << OWN_BITS) - 1))
 }
 
 /// The full text of another worker's reply, as the coordinator marked its
@@ -813,17 +736,6 @@ pub(crate) fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String
 pub(crate) struct Asked {
     pub answered: Vec<(String, String, Value)>,
     pub unanswered: Vec<Unanswered>,
-}
-
-/// An enrolled worker that gave no answer, and why, in the owner's words
-/// (a place row shows its name beside it).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Unanswered {
-    pub id: String,
-    pub name: String,
-    pub why: String,
-    /// Linked, though its listing failed: a call to it may still go through.
-    pub linked: bool,
 }
 
 /// Asks the fleet `method` as [`fleet`] does, keeping who did not answer:
@@ -1029,8 +941,10 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
     } else {
         "process_key"
     };
-    theirs(&mut entry, id, name);
-    managed(&mut entry);
+    // The coordinator says which worker runs the Master, never its own listing.
+    let master = vendetta_base::enrollment::told_master().is_some_and(|master| master.id == id);
+    joins::entry(&mut entry, id, name, master);
+    joins::managed(&mut entry, &vendetta_agents::agents::teams::current());
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {
         entry["id"] = if worker_identity(&key).is_some() {
@@ -1040,77 +954,6 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
         };
     }
     entry
-}
-
-/// Adds the managers this worker's own copy of the teams gives `entry`,
-/// another worker's: its listing names only those on that worker, since the
-/// coordinator passes no worker's word on another's agents.
-fn managed(entry: &mut Value) {
-    let keys = vendetta_agents::agents::joining::keys(
-        text(entry, "conversation_key"),
-        text(entry, "process_key"),
-    );
-    let teams = vendetta_agents::agents::teams::current();
-    let mut managers = teams.managers_of_any(&keys);
-    if managers.is_empty() {
-        return;
-    }
-    let named = entry["managers"].as_array().cloned().unwrap_or_default();
-    managers.extend(named.iter().filter_map(Value::as_str));
-    let mut seen = HashSet::new();
-    managers.retain(|manager| seen.insert(*manager));
-    entry["managers"] = json!(managers);
-}
-
-/// Another worker's entry as this worker lists it: nothing in it reads as
-/// this worker's own process or pane (docs/protocol.md, "Routing"). The
-/// other worker's `pid`, `pane`, `window`, and tmux session move to `worker`
-/// with its id and name, the top-level fields zeroed as a sandbox's and a
-/// person's are, and a sandbox's attach pane on that worker is none here.
-/// Its `picture` goes: that file is the other worker's, and this one draws
-/// its own, the same bytes, which its apps fetch from it.
-fn theirs(entry: &mut Value, id: &str, name: &str) {
-    let Some(map) = entry.as_object_mut() else {
-        return;
-    };
-    // A history entry has no window, and names its session `tmux_session`.
-    let theirs = |fields: &[&str], none: Value| {
-        fields
-            .iter()
-            .find_map(|field| map.get(*field).filter(|value| !value.is_null()).cloned())
-            .unwrap_or(none)
-    };
-    let worker = json!({"id": id, "name": name, "pid": theirs(&["pid"], json!(0)),
-        "pane": theirs(&["pane"], json!("")), "window": theirs(&["window"], json!("")),
-        "session": theirs(&["tmux_session_id", "tmux_session"], json!(""))});
-    for field in ["pid", "pane_index", "window_index"] {
-        if map.contains_key(field) {
-            map.insert(field.into(), json!(0));
-        }
-    }
-    for field in [
-        "pane",
-        "window",
-        "window_name",
-        "tmux_session_id",
-        "tmux_session",
-    ] {
-        if map.contains_key(field) {
-            map.insert(field.into(), json!(""));
-        }
-    }
-    if map.contains_key("sessions") {
-        map.insert("sessions".into(), json!([]));
-    }
-    if let Some(sandbox) = map.get_mut("sandbox").and_then(Value::as_object_mut) {
-        sandbox.insert("host_pane".into(), Value::Null);
-    }
-    map.remove("picture");
-    // The coordinator says which worker runs the Master, never its own listing.
-    if vendetta_base::enrollment::told_master().is_none_or(|master| master.id != id) {
-        map.remove("master");
-    }
-    map.insert("worker".into(), worker);
 }
 
 /// Other workers' conversations `list_history`'s `args` name by key.
@@ -1533,161 +1376,19 @@ fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> R
 fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_projects", args.clone())?;
     let asked = asked(link, "list_projects", args);
-    // A worker that answered but lacks a project (its copy of the records
-    // behind) is still a place of it, as one linked.
-    let mut missing: Vec<Unanswered> = asked
-        .answered
-        .iter()
-        .map(|(id, name, _)| Unanswered {
-            id: id.clone(),
-            name: name.clone(),
-            why: String::new(),
-            linked: true,
-        })
-        .collect();
-    missing.extend(asked.unanswered);
-    for (id, name, result) in asked.answered {
-        // A place as that worker names it, as this one does.
-        let theirs = |own: &str| {
-            if own == vendetta_protocol::rpc::projects::HOST {
-                name.clone()
-            } else {
-                format!("{name}/{own}")
-            }
-        };
-        for run in objects(&result, "runs") {
-            let listed = listing["runs"].as_array();
-            if !listed.is_some_and(|runs| runs.iter().any(|known| known["kind"] == run["kind"])) {
-                extend(&mut listing, "runs", vec![run]);
-            }
-        }
-        for mut project in objects(&result, "projects") {
-            let places: Vec<Value> = objects(&project, "places")
-                .into_iter()
-                .map(|mut place| {
-                    let own = text(&place, "place").to_owned();
-                    // Its sandboxes, and the runs it makes, are on it; its own host is a host.
-                    if own == vendetta_protocol::rpc::projects::HOST {
-                        place["kind"] = json!("host");
-                    } else if place["kind"] == "run" {
-                        place["on"] = json!(name);
-                    } else {
-                        place["kind"] = json!("sandbox");
-                        place["on"] = json!(name);
-                    }
-                    place["place"] = json!(theirs(&own));
-                    place["worker"] = json!(id);
-                    place
-                })
-                .collect();
-            let record = text(&project, "id").to_owned();
-            let known = listing["projects"]
-                .as_array_mut()
-                .and_then(|projects| projects.iter_mut().find(|p| text(p, "id") == record));
-            match known {
-                Some(known) => extend(known, "places", places),
-                None => {
-                    // A project only that worker has, before the coordinator's records
-                    // bring it here: its default place and checkouts named as this
-                    // worker names them, so a launch by it goes there.
-                    project["places"] = json!(places);
-                    project["default_place"] = json!(theirs(text(&project, "default_place")));
-                    project["checkouts"] = json!(objects(&project, "checkouts"));
-                    for checkout in project["checkouts"].as_array_mut().into_iter().flatten() {
-                        checkout["place"] = json!(theirs(text(checkout, "place")));
-                        checkout["worker"] = json!(id);
-                    }
-                    extend(&mut listing, "projects", vec![project]);
-                }
-            }
-        }
-    }
-    missing_places(
-        &mut listing,
-        &missing,
-        &vendetta_projects::projects::registry::fleet_places(),
-    );
     let workers = crate::worker::coordinator::workers().workers.into_iter();
     let runs: Vec<String> = workers
         .filter_map(|worker| worker.run.map(|_| worker.id))
         .collect();
-    leave_out_runs(&mut listing, &runs);
+    let known = vendetta_projects::projects::registry::fleet_places();
+    joins::projects(
+        &mut listing,
+        asked.answered,
+        asked.unanswered,
+        &known,
+        &runs,
+    );
     Ok(listing)
-}
-
-/// A run is of one project: `runs`, workers by id, are places of those they
-/// have a checkout of alone.
-fn leave_out_runs(listing: &mut Value, runs: &[String]) {
-    for project in listing["projects"].as_array_mut().into_iter().flatten() {
-        if let Some(places) = project["places"].as_array_mut() {
-            places.retain(|place| {
-                place["checkout"].is_string()
-                    || !runs.iter().any(|run| run == text(place, "worker"))
-            });
-        }
-    }
-}
-
-/// Each enrolled worker given, as a place of every project that lacks it,
-/// with its system and tags as the coordinator last said and its checkout
-/// there when the record knows one. One linked (its listing failed, or
-/// lacked the project) is offered as its own would be: a launch there asks
-/// it directly, and it refuses what it cannot start. One not linked is
-/// refused `worker_unreachable` with why.
-fn missing_places(
-    listing: &mut Value,
-    unanswered: &[Unanswered],
-    known: &[vendetta_protocol::rpc::coordinator::WorkerPlace],
-) {
-    use vendetta_protocol::rpc::projects::refusals::WORKER_UNREACHABLE;
-    for project in listing["projects"].as_array_mut().into_iter().flatten() {
-        let mut added = Vec::new();
-        for worker in unanswered {
-            let listed = project["places"].as_array().is_some_and(|places| {
-                places
-                    .iter()
-                    .any(|place| text(place, "place") == worker.name)
-            });
-            if listed {
-                continue;
-            }
-            let place = known
-                .iter()
-                .find(|place| place.worker == worker.id && place.place == worker.name);
-            let checkout = project["checkouts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|checkout| {
-                    text(checkout, "worker") == worker.id
-                        && text(checkout, "place") == worker.name
-                        && checkout["state"]
-                            .as_str()
-                            .is_none_or(|state| state == "present")
-                })
-                .filter_map(|checkout| checkout["path"].as_str())
-                .min_by_key(|path| path.len());
-            let chats = project["chats"] == true;
-            let mut choice = json!({
-                "place": worker.name,
-                "kind": "host",
-                "worker": worker.id,
-                "os": place.map(|place| place.os.as_str()).unwrap_or_default(),
-                "tags": place.map(|place| place.tags.clone()).unwrap_or_default(),
-                // Only a repository with a remote clones elsewhere.
-                "clonable": worker.linked && !chats && checkout.is_none()
-                    && (text(project, "id").starts_with("git:") || project["origin"].is_string()),
-            });
-            if !worker.linked {
-                choice["reason"] = json!(format!("{WORKER_UNREACHABLE}: {}", worker.why));
-            }
-            if let Some(path) = checkout {
-                choice["checkout"] = json!(path);
-            }
-            added.push(choice);
-        }
-        extend(project, "places", added);
-    }
 }
 
 /// What a launch takes, with every place it can name: this worker's own
@@ -2286,21 +1987,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn another_workers_alert_number_is_never_one_of_this_workers_own() {
-        // Alerts set now, and as this century ends.
-        let own = [1_798_189_819_152_000_u64, 4_102_444_800_000_000];
-        for own in own {
-            assert_eq!(own & ELSEWHERE, 0);
-            let there = alert_id("8ce1217ea890d002", own);
-            assert_ne!(there & ELSEWHERE, 0);
-            assert!(there < 1 << 53, "apps read numbers exactly below 2^53");
-            // Another's of one worker, or one of another worker, has another number.
-            assert_ne!(there, alert_id("8ce1217ea890d002", own + 1));
-            assert_ne!(there, alert_id("9810591106d197ad", own));
-        }
-    }
-
-    #[test]
     fn a_fleet_answer_is_kept_until_another_workers_event_changes_it() {
         let args = json!({"limit": 5});
         let answer: Listed = (
@@ -2330,18 +2016,6 @@ mod tests {
         forget_kept(None);
         assert!(kept("read_agent", &args).is_none());
     }
-    #[test]
-    fn a_declared_agents_place_is_named_as_this_worker_names_it() {
-        let workers = ["b".to_owned(), "c".to_owned()];
-        let at = |place| placed(place, "b", "a", &workers);
-        assert_eq!(at("host"), "b");
-        assert_eq!(at("shop"), "b/shop");
-        assert_eq!(at("a"), "host");
-        assert_eq!(at("a/shop"), "shop");
-        assert_eq!(at("c"), "c");
-        assert_eq!(at("c/shop"), "c/shop");
-    }
-    use vendetta_protocol::rpc::coordinator::WorkerPlace;
 
     fn worker(id: &str, name: &str, linked: bool) -> Unanswered {
         Unanswered {
@@ -2402,91 +2076,5 @@ mod tests {
         let pending = untold(|pending| pending.clone());
         assert_eq!(pending.len(), UNTOLD_MAX);
         assert_eq!(pending.front(), Some(&deleted("claude:5".into())));
-    }
-
-    #[test]
-    fn another_workers_entry_keeps_no_process_pane_or_picture_of_its() {
-        let mut entry = json!({"conversation_key": "claude:a", "pid": 7, "pane": "%1",
-            "window": "@2", "tmux_session_id": "$3", "picture": format!("gen-{}", "a".repeat(64))});
-        theirs(&mut entry, "w2", "studio");
-        assert_eq!(
-            entry,
-            json!({"conversation_key": "claude:a", "pid": 0, "pane": "", "window": "",
-                "tmux_session_id": "", "worker": {"id": "w2", "name": "studio", "pid": 7,
-                "pane": "%1", "window": "@2", "session": "$3"}})
-        );
-    }
-
-    #[test]
-    fn another_workers_history_entry_names_its_session_and_no_null() {
-        let mut entry = json!({"conversation_key": "claude:a", "pid": 7, "pane": "%1",
-            "tmux_session": "$3"});
-        theirs(&mut entry, "w2", "studio");
-        assert_eq!(
-            entry,
-            json!({"conversation_key": "claude:a", "pid": 0, "pane": "", "tmux_session": "",
-                "worker": {"id": "w2", "name": "studio", "pid": 7, "pane": "%1", "window": "",
-                "session": "$3"}})
-        );
-        // `vendetta agent find` decodes it as the protocol types it.
-        serde_json::from_value::<vendetta_protocol::AgentWorker>(entry["worker"].clone()).unwrap();
-    }
-
-    #[test]
-    fn a_worker_that_did_not_answer_is_still_a_place_of_every_project() {
-        let mut listing = json!({"projects": [
-            {"id": "git:example.dev/o/shop", "places": [{"place": "host"}], "checkouts": [
-                {"worker": "w2", "place": "studio", "path": "/home/u/shop/wt", "state": "present"},
-                {"worker": "w2", "place": "studio", "path": "/home/u/shop", "state": "present"}]},
-            {"id": "local:host:ab", "places": [{"place": "host"}], "checkouts": []},
-            {"id": "chats", "chats": true, "places": [{"place": "host"}], "checkouts": []},
-            {"id": "git:example.dev/o/app", "places": [{"place": "host"}, {"place": "mac"}], "checkouts": []},
-        ]});
-        let known = [
-            WorkerPlace {
-                place: "mac".into(),
-                worker: "w1".into(),
-                os: "macos".into(),
-                tags: vec!["m4".into()],
-            },
-            WorkerPlace {
-                place: "mac/box".into(),
-                worker: "w1".into(),
-                os: "linux".into(),
-                tags: Vec::new(),
-            },
-        ];
-        missing_places(
-            &mut listing,
-            &[worker("w1", "mac", true), worker("w2", "studio", false)],
-            &known,
-        );
-        let places = |index: usize| listing["projects"][index]["places"].clone();
-        // Linked though its listing failed: a clone there, as its own would say.
-        assert_eq!(
-            places(0)[1],
-            json!({"place": "mac", "kind": "host", "worker": "w1", "os": "macos", "tags": ["m4"], "clonable": true})
-        );
-        // Not linked: refused, its main checkout named.
-        assert_eq!(
-            places(0)[2],
-            json!({"place": "studio", "kind": "host", "worker": "w2", "os": "", "tags": [], "clonable": false,
-                   "checkout": "/home/u/shop",
-                   "reason": "worker_unreachable: Not linked to the coordinator now"})
-        );
-        // A repository with no remote never clones elsewhere; Chats never clones.
-        assert_eq!(places(1)[1]["clonable"], false);
-        assert_eq!(places(2)[1]["clonable"], false);
-        assert!(places(2)[1].get("reason").is_none());
-        // A worker already listed is not listed again.
-        assert_eq!(
-            places(3)
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|place| place["place"] == "mac")
-                .count(),
-            1
-        );
     }
 }

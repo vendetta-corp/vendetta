@@ -509,7 +509,7 @@ impl Router {
 /// the file), and one placed on another worker is that worker's already. A
 /// made host (none of the `owners`) runs no project file, so it lists none.
 /// An alert may be another worker's agent's, as an owner's worker says.
-fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -> Value {
+pub(super) fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -> Value {
     if method == "alerts" && owners {
         let chats: Vec<Value> = (listing["alerts"].as_array().into_iter().flatten())
             .map(|alert| alert["conversation_key"].clone())

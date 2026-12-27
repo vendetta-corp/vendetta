@@ -303,6 +303,16 @@ impl Projects {
         Ok((answer, changed))
     }
 
+    /// Every one of `workers`' places, by its name.
+    pub(super) fn places(&self, workers: &[Worker]) -> Vec<WorkerPlace> {
+        let view = View {
+            caller: "",
+            workers,
+            sandboxes: Vec::new(),
+        };
+        places(&self.file.lock().unwrap(), &view)
+    }
+
     /// The tags worker `id` last said it has; none before its first sync.
     pub(super) fn tags(&self, id: &str) -> Option<Vec<String>> {
         let file = self.file.lock().unwrap();
@@ -493,8 +503,26 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
     if !records.iter().any(|record| record.id == CHATS_ID) {
         records.push(chats_record());
     }
-    let places = file
-        .places
+    ProjectsSyncReply {
+        me: view.name(view.caller).unwrap_or_default().to_owned(),
+        records,
+        places: places(file, view),
+        trust: file.trust.clone(),
+        bindings: file.bindings.clone(),
+        workflows: file.workflows.clone(),
+        made: Vec::new(),
+        runs: view
+            .workers
+            .iter()
+            .filter(|worker| worker.run.is_some())
+            .map(|worker| worker.name.clone())
+            .collect(),
+    }
+}
+
+/// Every worker's places but the caller's own.
+fn places(file: &File, view: &View) -> Vec<WorkerPlace> {
+    file.places
         .iter()
         .filter(|(id, _)| id.as_str() != view.caller)
         .filter_map(|(id, places)| Some((id, view.name(id)?, places)))
@@ -509,22 +537,7 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
                 ..place.clone()
             })
         })
-        .collect();
-    ProjectsSyncReply {
-        me: view.name(view.caller).unwrap_or_default().to_owned(),
-        records,
-        places,
-        trust: file.trust.clone(),
-        bindings: file.bindings.clone(),
-        workflows: file.workflows.clone(),
-        made: Vec::new(),
-        runs: view
-            .workers
-            .iter()
-            .filter(|worker| worker.run.is_some())
-            .map(|worker| worker.name.clone())
-            .collect(),
-    }
+        .collect()
 }
 
 #[cfg(test)]

@@ -63,6 +63,7 @@ const HANDLES: &[&str] = &[
 /// coordinator's or a sandbox's link, an agent, or a coordinator), so running
 /// them as the owner on an ask never succeeds.
 const NOT_AS_OWNER: &[&str] = &[
+    "coordinator_compare",
     "coordinator_invite",
     "coordinator_remove",
     "delete_bound_chats",
@@ -596,6 +597,7 @@ mod tests {
             assert!(!askable(never), "{never}");
         }
         for not_owner in [
+            "coordinator_compare",
             "coordinator_invite",
             "coordinator_remove",
             "delete_bound_chats",

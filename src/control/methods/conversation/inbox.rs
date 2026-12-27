@@ -261,6 +261,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         schedule: control.schedule_sent(args),
         naming: control.naming.clone(),
         to: None,
+        given_ms: None,
     };
     let (conversation, _) = control.identity_keys(&args.id)?;
     let claim = Claim::take(&conversation);
@@ -463,8 +464,11 @@ fn came_of(
 }
 
 /// One more try no answer came to: past the last, it is told as one that may have arrived, and
-/// never sent again.
+/// never sent again. Its row says so when an older worker saw it read.
 fn unsure(message: &Message) {
+    if message.was_read().unwrap_or(false) {
+        return;
+    }
     let (tries, since) = {
         let asked = ASKED.lock().unwrap();
         match asked.get(&message.request) {
