@@ -63,8 +63,9 @@ ssh = "me@coordinator.example"
 scripts/deploy/iphone.py [COMMIT]      # to TestFlight; --dry-run says which commit, and whether GitHub built its app
 ```
 
-GitHub builds the app unsigned when asked, which can wait long for a Mac. The machine that holds the App Store files signs
-and uploads it; the files stay there.
+GitHub builds the app unsigned when asked, which can wait long for a Mac; when it finds none, run it again later. The
+machine that holds the App Store files signs and uploads it; the files stay there. An app built with another Xcode than
+`ios-app.yml` names is not signed.
 
 ```toml
 [deploy.testflight]
