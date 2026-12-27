@@ -11,7 +11,7 @@ export interface LogAsk {
   id: string;
   action: "computers" | "chats" | "changes" | "page";
   /** As they go in the request. */
-  args: object;
+  args: { worker?: string; chat?: string; before?: number };
 }
 
 /** A chat of any computer, whatever its age (`log_says::Listed`). */

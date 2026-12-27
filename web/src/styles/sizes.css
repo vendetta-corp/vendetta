@@ -64,7 +64,8 @@
 }
 
 /* A turn this device interrupted: said under it, quietly. */
-.interrupted-mark {
+.interrupted-mark,
+.row-mark {
   display: flex;
   align-items: center;
   gap: 6px;
