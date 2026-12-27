@@ -118,6 +118,7 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     if voice.is_none() && saves(&arguments, manager, &prepared) {
         check["save_first"] = json!({"files": prepared.written});
     }
+    let saves_first = check["save_first"].is_object();
     let checked = worker_call(shared, "create_agent", check, CALL_TIMEOUT).and_then(|checked| {
         match checked["refused"].as_str() {
             Some(refused) => bail!("{refused}"),
@@ -128,6 +129,13 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         Ok(checked) => checked,
         Err(error) => {
             forget_files(&prepared.written);
+            if saves_first && vendetta_protocol_rt::uncertain(&error) {
+                take_back(
+                    shared,
+                    arguments["place"].as_str().unwrap_or_default(),
+                    chat,
+                );
+            }
             return Err(older(shared, error));
         }
     };
@@ -197,6 +205,49 @@ fn saves(arguments: &Value, manager: bool, first: &Prepared) -> bool {
         && arguments["person"].is_null()
         && (first.prompt.is_some() || !first.images.is_empty())
         && (first.written.is_empty() || here)
+}
+
+/// Takes the first message of `chat` back, which its computer at `place` may have saved for a chat
+/// that is not made, or is deleted: asked until that answers.
+fn take_back(shared: &Arc<Shared>, place: &str, chat: String) {
+    let shared = shared.clone();
+    let at = place.split('/').next().unwrap_or_default().to_owned();
+    let named = move |shared: &Shared| -> Result<Value> {
+        let mut name = chat.clone();
+        if !["", vendetta_protocol::rpc::projects::HOST].contains(&at.as_str()) {
+            let listed = worker_call(shared, "list_workers", json!({}), CALL_TIMEOUT)?;
+            let mut workers = listed["workers"].as_array().into_iter().flatten();
+            if let Some(id) = workers
+                .find(|worker| worker["name"] == *at)
+                .and_then(|worker| worker["id"].as_str())
+            {
+                name = vendetta_protocol::worker_prompt(id, &chat);
+            }
+        }
+        worker_call(
+            shared,
+            "cancel_prompt",
+            json!({"prompt": name}),
+            CALL_TIMEOUT,
+        )
+    };
+    let taken = std::thread::Builder::new()
+        .name("app-take-back".into())
+        .spawn(move || {
+            let since = Instant::now();
+            while let Err(error) = named(&shared) {
+                if since.elapsed() >= WAITING_LIMIT || shared.stop.load(Ordering::Relaxed) {
+                    eprintln!(
+                        "app: the message of a chat that is no more was not cancelled: {error:#}"
+                    );
+                    return;
+                }
+                std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
+            }
+        });
+    if let Err(error) = taken {
+        eprintln!("app: the message of a chat that is no more was not cancelled: {error:#}");
+    }
 }
 
 /// Says which row of the message log a saved first message is.
@@ -831,6 +882,7 @@ fn deliver(
         (run.is_some_and(|run| run.saved), run.and_then(Run::unsaved))
     };
     let mut first = first.unwrap_or_default();
+    let mut launch = launch.clone();
     let mut agent = launch
         .process_key
         .clone()
@@ -849,12 +901,10 @@ fn deliver(
     phase(shared, topic, StartPhase::Waiting, None);
     // A manager's goes in its brief, and a command is no message of the log.
     let is_command = |text: &str| text.trim_start().starts_with('/');
-    let request = match saved {
-        true => shared.hub.lock().agent_chat(topic).ok(),
-        false => (!manager && !first.prompt.as_deref().is_some_and(is_command))
-            .then(|| vendetta_protocol_rt::process::uuid().ok())
-            .flatten(),
-    };
+    // One name for however often it is sent: its computer may have it from a try nobody answered.
+    let request = (saved || !manager && !first.prompt.as_deref().is_some_and(is_command))
+        .then(|| shared.hub.lock().agent_chat(topic).ok())
+        .flatten();
     match &request {
         Some(_) if saved => name_row(shared, topic),
         Some(request) => {
@@ -868,12 +918,12 @@ fn deliver(
     let mut current = StartPhase::Waiting;
     let mut since = Instant::now();
     // The start is over with its message still to go: the agent runs, and shows its own state.
-    let mut up = false;
-    let mut over = |why: Failure| {
+    let up = std::cell::Cell::new(false);
+    let over = |why: Failure| {
         if !saved {
             return Err(why);
         }
-        if !std::mem::replace(&mut up, true) {
+        if !up.replace(true) {
             let mut state = shared.hub.lock();
             let _ = state.end_start(topic);
             state.run_mut(topic).running = false;
@@ -942,7 +992,10 @@ fn deliver(
             }
         };
         if let Some(key) = &delivered.conversation_key {
-            agent = key.clone();
+            // Only of its process can the worker say that it is gone.
+            if launch.process_key.is_none() {
+                agent = key.clone();
+            }
             let mut state = shared.hub.lock();
             if let Some(mut launch) = state.launch_of(topic).cloned()
                 && launch.conversation_key.as_deref() != Some(key.as_str())
@@ -993,11 +1046,27 @@ fn deliver(
                 return Ok(());
             }
             FirstOutcome::Gone => {
-                return Err(failed(
-                    delivered
-                        .reason
-                        .unwrap_or_else(|| "The agent exited before it took input".into()),
-                ));
+                // Restarted meanwhile, it goes on in another process.
+                let before = launch.process_key.take();
+                if matches!(still_runs(shared, topic, &mut launch), Ok(true))
+                    && launch.process_key.is_some()
+                    && launch.process_key != before
+                {
+                    agent = launch.process_key.clone().unwrap_or(agent);
+                    continue;
+                }
+                let why = delivered
+                    .reason
+                    .unwrap_or_else(|| "The agent exited before it took input".into());
+                if !up.get() {
+                    return Err(failed(why));
+                }
+                // The start is over, and offers no Retry: its message says that it did not go.
+                if withdraw(shared, topic) {
+                    shared.hub.lock().first_outcome(topic, false, Some(why));
+                    shared.hub.changed.notify_all();
+                }
+                return Ok(());
             }
             FirstOutcome::NeedsYou => {
                 if current != StartPhase::NeedsYou {
@@ -1136,6 +1205,17 @@ pub(super) fn starting_chat(shared: &Shared, topic: &str) -> bool {
 pub(super) fn delete_starting(shared: &Arc<Shared>, topic: &str) -> Result<Value> {
     let running = {
         let mut state = shared.hub.lock();
+        // A launch whose answer did not come may have saved it, at the place that was asked for.
+        let launch = state.launch_of(topic);
+        if launch.is_some_and(|launch| launch.asked && launch.conversation_key.is_none())
+            && let Some(start) = state.start_of(topic)
+        {
+            let place = start.choices["place"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            take_back(shared, &place, state.agent_chat(topic)?);
+        }
         let run = state.run_mut(topic);
         run.cancelled = true;
         let running = run.running;
@@ -1145,14 +1225,22 @@ pub(super) fn delete_starting(shared: &Arc<Shared>, topic: &str) -> Result<Value
     shared.hub.changed.notify_all();
     match running {
         // Its thread does the rest once it stopped.
-        true => withdraw(shared, topic),
-        false => cancel_started(shared, topic),
+        true => {
+            withdraw(shared, topic);
+        }
+        false => {
+            let (shared, topic) = (shared.clone(), topic.to_owned());
+            std::thread::Builder::new()
+                .name("app-start-end".into())
+                .spawn(move || cancel_started(&shared, &topic))
+                .context("The agent's end could not be asked for")?;
+        }
     }
     Ok(json!({"topic": topic}))
 }
 
-/// The first message of a deleted chat goes no more, where its computer has it.
-fn withdraw(shared: &Shared, topic: &str) {
+/// The first message of a chat goes no more, where its computer has it: whether that took it back.
+fn withdraw(shared: &Shared, topic: &str) -> bool {
     let name = {
         let mut state = shared.hub.lock();
         let run = state.run(topic).is_some_and(|run| run.saved);
@@ -1160,15 +1248,20 @@ fn withdraw(shared: &Shared, topic: &str) {
         let saved = run || launch.is_some_and(|launch| launch.conversation_key.is_some());
         saved.then(|| saved_name(&mut state, topic))
     };
-    if let Some(Ok(name)) = name
-        && let Err(error) = worker_call(
-            shared,
-            "cancel_prompt",
-            json!({"prompt": name}),
-            CALL_TIMEOUT,
-        )
-    {
-        eprintln!("app: a deleted starting chat's message was not cancelled: {error:#}");
+    let Some(Ok(name)) = name else {
+        return false;
+    };
+    match worker_call(
+        shared,
+        "cancel_prompt",
+        json!({"prompt": name}),
+        CALL_TIMEOUT,
+    ) {
+        Ok(answer) => answer["cancelled"] == true,
+        Err(error) => {
+            eprintln!("app: a starting chat's message was not cancelled: {error:#}");
+            false
+        }
     }
 }
 
@@ -1176,9 +1269,24 @@ fn withdraw(shared: &Shared, topic: &str) {
 /// process the start began.
 fn cancel_started(shared: &Shared, topic: &str) {
     withdraw(shared, topic);
-    let (run, launch) = {
+    let mut launch = shared.hub.lock().launch_of(topic).cloned();
+    // Of a launch whose answer was lost, only the chat's id says which agent it began.
+    if let Some(launch) = &mut launch
+        && launch.asked
+        && launch.process_key.is_none()
+    {
+        let since = Instant::now();
+        while !matches!(still_runs(shared, topic, launch), Ok(true))
+            && since.elapsed() < LAUNCHED
+            && !shared.stop.load(Ordering::Relaxed)
+        {
+            std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
+        }
+    }
+    let run = {
         let mut state = shared.hub.lock();
-        (state.forget_run(topic), state.take_launch(topic))
+        state.take_launch(topic);
+        state.forget_run(topic)
     };
     if let Some(first) = run.and_then(|run| run.first) {
         forget_files(&first.written);

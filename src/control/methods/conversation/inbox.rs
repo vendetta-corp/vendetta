@@ -378,6 +378,25 @@ fn written(
     Ok(Ok((text, kept)))
 }
 
+const IN_USE: &str = "That chat's id is in use";
+
+/// Refuses a create with the id of a conversation there is, which would go on with that: one with a
+/// session file, or messages other than its own first. A chat starts again for its owner.
+pub(in crate::control::methods) fn refuse_used(
+    control: &mut Control,
+    provider: &str,
+    chat: &str,
+) -> Result<()> {
+    use vendetta_agents::agents::harness;
+    if !harness::capabilities(provider).session_at_launch || control.goes_on_with_a_chat()? {
+        return Ok(());
+    }
+    let begun = harness::capabilities(provider).transcripts
+        && harness::sessions::locate(provider, chat, None)?.is_some();
+    ensure!(!begun && !inbox::has_others(provider, chat)?, IN_USE);
+    Ok(())
+}
+
 /// Saves the first message of the conversation `chat` that `provider` is about to begin, under that
 /// id as its request, once: whether it is saved. False where no message to its agents is. `waits`
 /// for a chat that starts its agent later; else this call does.
@@ -398,7 +417,10 @@ pub(in crate::control::methods) fn save_first(
         error => anyhow::Error::from(error).context("The first message could not be saved"),
     };
     match inbox::find(chat) {
-        Ok(Some(_)) => return Ok(true),
+        Ok(Some(message)) => {
+            ensure!(message.session == chat, IN_USE);
+            return Ok(true);
+        }
         // Told of one saved before, whose row is gone.
         Ok(None) if text.is_empty() && images.is_empty() => return Ok(false),
         Ok(None) => {}
@@ -1271,6 +1293,33 @@ mod tests {
         drop_first(CHAT);
         let refused = (inbox::State::Refused, Some(InputBlockReason::NotStarted));
         assert_eq!(stands(CHAT), refused);
+    }
+
+    #[test]
+    fn a_create_with_an_id_in_use_is_refused() {
+        let desk = Desk::new("id-in-use");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        save(&mut owner, BRIDGED, true).unwrap();
+        // One that has its own first message alone was not begun yet, and is made again.
+        let used = "7b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c22";
+        let mut kept = inbox::find(CHAT).unwrap().unwrap().kept;
+        kept.starts_by = None;
+        let key = (BRIDGED.to_owned(), used.to_owned());
+        inbox::accept(&key, "device-1", "before", &kept).unwrap();
+        let mut agent = desk.owner();
+        agent.sending_as = Some(prompts::Origin::of(
+            vendetta_agents::agents::prompts::OriginKind::Agent,
+            Some("Other".into()),
+        ));
+        refuse_used(&mut agent, BRIDGED, CHAT).unwrap();
+        assert!(refuse_used(&mut agent, BRIDGED, used).is_err());
+        refuse_used(&mut owner, BRIDGED, used).unwrap();
+        // Nor is another message's name a chat's id.
+        let name = "8b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c33";
+        inbox::accept(&key, name, "after", &kept).unwrap();
+        let first = ("words", &[][..], &[][..]);
+        assert!(save_first(&mut owner, BRIDGED, name, first, true).is_err());
     }
 
     #[test]

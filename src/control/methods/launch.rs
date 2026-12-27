@@ -447,6 +447,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     // The first message is on the disk before anything starts, under its conversation's id: the
     // chat's, or one of its own when the call itself sends it.
+    if let Some(chat) = &args.chat {
+        super::conversation::inbox::refuse_used(control, provider, chat)?;
+    }
     let has_first = args.prompt.is_some() || !images.is_empty();
     let sends_first = has_first && !args.defer_prompt && !args.check_only;
     let saves_first = !args.manager
@@ -802,6 +805,7 @@ pub(super) fn save_before_clone(control: &mut Control, args: Value) -> Result<Op
     if args.prompt.is_none() && images.is_empty() {
         return Ok(None);
     }
+    super::conversation::inbox::refuse_used(control, &provider, chat)?;
     Ok(save_first(control, &provider, &args, &images)?
         .then(|| vendetta_protocol::conversation_key("", &provider, 0, "", chat)))
 }

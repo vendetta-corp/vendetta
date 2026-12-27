@@ -247,7 +247,7 @@ def main() -> None:
         log = lap / ".local/state/vendetta/log/log.db"
         log.parent.mkdir()
         with sqlite3.connect(log) as db:
-            db.executescript("CREATE TABLE row (text); INSERT INTO row VALUES ('kept')")
+            db.executescript("CREATE TABLE row (id, chat, state, request, data, text); INSERT INTO row (text) VALUES ('kept')")
         db.close()
         for commit in (OLD, NEW, BAD):
             archives(top, commit)
