@@ -1326,13 +1326,8 @@ fn own_session_file(
         .map(|entry| PathBuf::from(entry.session_file))
 }
 
-/// The sessions the journals named for this process record it in.
-pub(crate) fn sessions_of(
-    boot: &str,
-    provider: &str,
-    pid: u32,
-    process_start: &str,
-) -> std::collections::BTreeSet<String> {
+/// What the journals named for this process record of it.
+fn entries_of(boot: &str, provider: &str, pid: u32, process_start: &str) -> Vec<Entry> {
     let suffix = format!("-{provider}-{pid}-{process_start}.json");
     let named = |path: &Path| {
         path.file_name()
@@ -1346,8 +1341,29 @@ pub(crate) fn sessions_of(
         .filter_map(|(path, _)| read_journal(&path))
         .flatten()
         .filter(|entry| entry.boot == boot && !entry.session_id.is_empty())
-        .map(|entry| entry.session_id)
         .collect()
+}
+
+/// The sessions the journals named for this process record it in.
+pub(crate) fn sessions_of(
+    boot: &str,
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+) -> std::collections::BTreeSet<String> {
+    let entries = entries_of(boot, provider, pid, process_start).into_iter();
+    entries.map(|entry| entry.session_id).collect()
+}
+
+/// The conversation this worker's process `key` ran last, by its journals.
+pub fn last_conversation(key: &str) -> Option<String> {
+    let (boot, provider, pid, start) = vendetta_protocol::process_identity(key)?;
+    let entries = entries_of(boot, provider, pid, start).into_iter();
+    let last = entries.max_by_key(|entry| entry.updated_ms)?;
+    let session = &last.session_id;
+    Some(vendetta_protocol::conversation_key(
+        boot, provider, pid, start, session,
+    ))
 }
 
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {

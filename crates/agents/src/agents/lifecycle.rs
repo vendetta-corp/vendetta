@@ -567,11 +567,12 @@ pub fn binds_chats(plugin: &str) -> bool {
     binders().iter().any(|(_, binder)| binder == plugin)
 }
 
-/// The topics a deletion already on its way deletes; none does for one whose
-/// conversation ran again since.
-pub fn on_their_way() -> Result<Vec<TopicRef>> {
+/// The topics a deletion already on its way deletes, of conversation `of` alone
+/// when it is named; none does for one whose conversation ran again since.
+pub fn on_their_way(of: Option<&str>) -> Result<Vec<TopicRef>> {
     Ok(list(&directory())?
         .iter()
+        .filter(|request| of.is_none_or(|of| conversation(&request.entry) == of))
         .filter(|request| {
             !request.ran_again
                 && matches!(
@@ -1113,14 +1114,14 @@ mod tests {
         let made = prepare_from(&directory(), &plan, &bound).unwrap();
         let step = |from, to| transition(&directory(), &made[0].id, from, to);
         step(State::Prepared, State::Ready).unwrap();
-        assert_eq!(on_their_way().unwrap(), topics);
+        assert_eq!(on_their_way(None).unwrap(), topics);
         let mut again = first;
         again.process_start = "200".into();
         again.updated_ms = chrono::Utc::now().timestamp_millis() + 1000;
         ran_again(&directory(), &again).unwrap();
         assert!(step(State::Ready, State::Uncertain).is_err());
         // Deleted once more, its topic goes with that request, not with this one.
-        assert!(on_their_way().unwrap().is_empty());
+        assert!(on_their_way(None).unwrap().is_empty());
     }
 
     /// Sets `path`'s times `seconds` back, as a folder last changed then.

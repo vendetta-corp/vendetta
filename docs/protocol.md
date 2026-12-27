@@ -429,7 +429,7 @@ work, no question, not kept) past `[teams] idle_after`: when that idle stretch b
 managers are told once per stretch in a team update; `overview` gives it the detail "Idle
 member, nothing to do".
 
-`close_agent {id, guard_state?}` stops an agent with one SIGTERM to its exact process and
+`close_agent {id, guard_state?}` stops an agent with one SIGTERM to the process that runs it and
 waits up to 5 s for its exit: `{id, terminated: true}` once it exited, `{id, terminated:
 false, rejected: true}` when nothing was signaled, and `{id, terminated: false, stopping:
 true}` when the SIGTERM went and the process runs on. For a harness whose terminals share a
@@ -790,7 +790,9 @@ A row has `key`, its name in the chat, which never changes; `n`, its place, from
 holes, none while a message waits; and `rev`, its last change: of two, the higher is the row now. `source` names
 its record: a tool call's key, as `read_agent_tool` takes it; of a message given to its agent, the
 `source` the send's `row` has; of anything else, what `pieces` and `record` call it. A tool call's
-`data` has its whole `line`, as progress shows it but for the key. A
+`data` has its whole `line`, as progress shows it but for the key; a question's or plan's has
+`asked`, what it asks. A `decision` says how a permission dialog ended: its text the tool, `about` the
+call's row, its `data` `{call, allowed, by}` (`by` `owner`, `rule` or `unknown`), never what the call was given. A
 place (`at`) is given back as it came. A kept chat is deleted with `delete_agent` and its
 conversation key, also when no agent is listed for it.
 
@@ -2635,7 +2637,9 @@ and its [lease](#leases) and schedule calls.
 call: on this worker, for this agent, do this. It names one of:
 
 - `key`: an agent's process key or, with `history`, its conversation's, wrapped. An `id` in
-  `params` is found again by it on the worker that runs it.
+  `params` is found again by it on the worker that runs it. When that process has ended, the call,
+  a stop too, goes to the one that runs its conversation now; one that changes something waits up to
+  3 s for it. `restart_agent` goes to the named process alone.
 - `worker`: a worker by its id or name, for what that worker gave an id (above), a method that
   takes `at`, such as a [host](#hosts)'s, `create_agent`, `read_final`, and `run_schedule` and
   `trigger_schedule` of a [schedule](#schedules) that runs there.
