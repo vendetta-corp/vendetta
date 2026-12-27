@@ -216,6 +216,9 @@ pub enum LogSaid {
         images: Vec<MessageImage>,
         /// A slash command, as the harness logs it.
         command: bool,
+        /// History leaves it out, for the form it is stored in.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unshown: bool,
         /// Vendetta's Mod gave it, by the record's mark.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         given: bool,
@@ -250,6 +253,9 @@ pub enum LogSaid {
     },
     Notice {
         what: Noted,
+        /// Its words, where it has any.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
     },
 }
 
@@ -272,12 +278,15 @@ impl LogSaid {
                     answer: Some(_),
                     ..
                 }
-                | Self::Notice { what: Noted::Told }
+                | Self::Notice {
+                    what: Noted::Told,
+                    ..
+                }
         )
     }
 }
 
-/// What the log notes without words.
+/// What the log notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Noted {
@@ -297,6 +306,8 @@ pub enum Noted {
     /// A record longer than any reader takes.
     TooLong,
     Unreadable,
+    /// Something seems to be said in it, in a form not known here.
+    UnknownForm,
 }
 
 /// A conversation's newest few messages, as of its transcript's size and time.

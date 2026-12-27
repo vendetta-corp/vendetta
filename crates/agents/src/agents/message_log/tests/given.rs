@@ -327,9 +327,11 @@ fn a_joined_message_whose_agent_ended_untold_is_the_marked_part() {
     desk.write(&[record]);
     desk.read(&mut keeper);
     let all = messages(&keeper);
-    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all.len(), 3, "{all:?}");
     assert_eq!((&all[0].0, &all[0].1), (&Some(("result".into(), 0)), &None));
     assert_eq!(all[1], read("result", 1, &id));
+    // The tagged one, which history leaves out.
+    assert_eq!((&all[2].0, &all[2].1), (&Some(("result".into(), 2)), &None));
 }
 
 #[test]

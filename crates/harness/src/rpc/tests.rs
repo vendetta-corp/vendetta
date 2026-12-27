@@ -132,6 +132,7 @@ impl Harness for Echo {
                     text: "do it".into(),
                     images: Vec::new(),
                     command: false,
+                    unshown: true,
                     given: false,
                 }),
                 record(LogSaid::Call {
@@ -145,7 +146,8 @@ impl Harness for Echo {
                     answer: Some("yes".into()),
                 }),
                 record(LogSaid::Notice {
-                    what: Noted::SentBack,
+                    what: Noted::Told,
+                    text: "told".into(),
                 }),
             ],
         }))

@@ -72,6 +72,22 @@ impl Log {
         )
     }
 
+    /// How many rows of `chat` should have words and have none: messages and answers with neither
+    /// text nor files, and notices of the kinds `notices` (`what` in their data).
+    pub fn wordless(&self, chat: &str, notices: &[&str]) -> Result<i64> {
+        let no = chat_no(&self.db, chat)?;
+        let notices = notices.join(" ");
+        let mut count = self.db.prepare_cached(
+            "SELECT count(*) FROM row WHERE chat = ?1 AND NOT erased AND text = '' AND CASE kind
+                 WHEN 'notice' THEN
+                     instr(' ' || ?2 || ' ', ' ' || json_extract(data, '$.what') || ' ') > 0
+                 WHEN 'message' THEN NOT EXISTS
+                     (SELECT 1 FROM row_file WHERE chat = row.chat AND key = row.key)
+                 ELSE kind = 'answer' END",
+        )?;
+        Ok(count.query_row((no, notices), |row| row.get(0))?)
+    }
+
     /// The session files read into the chats of a conversation of `harness`, and how far.
     pub fn session_files(
         &self,

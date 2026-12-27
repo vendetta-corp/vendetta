@@ -220,7 +220,7 @@ fn a_transcript_is_read_on_after_a_restart_and_written_once() {
         mark: 0,
     };
     let part = desk.claude.log_part(&whole).unwrap().unwrap();
-    part::keep(&mut keeper.log(), &chat.id, &desk.transcript(), part, &[]).unwrap();
+    part::keep(&mut keeper.log(), &chat.id, part.records, &[], None).unwrap();
     assert_eq!(rows(&keeper).len(), both.len());
     assert_eq!(kinds(&rows(&keeper)), kinds(&both));
     assert!(fs::read(desk.transcript()).unwrap().starts_with(&before));
@@ -363,11 +363,140 @@ fn a_transcript_written_anew_is_read_from_its_start() {
     desk.write(&desk.turn("another"));
     desk.write(&desk.turn("one"));
     desk.read(&mut keeper);
-    // What it had stays in its place; what is new follows.
+    // Each has the place it has there.
     let texts: Vec<String> = rows(&keeper).into_iter().map(|row| row.text).collect();
     assert_eq!(texts.len(), 8);
-    assert_eq!(texts[0], format!("{MARK} do one"));
-    assert_eq!(texts[4], format!("{MARK} do another"));
+    assert_eq!(texts[0], format!("{MARK} do another"));
+    assert_eq!(texts[4], format!("{MARK} do one"));
+}
+
+/// What a reader before this one left out: a prompt typed while Claude worked, here in the first
+/// of several parts. Also where the history names no transcript, or one that is gone.
+#[test]
+fn a_chat_read_by_an_earlier_reader_gets_its_missing_words_in_their_place() {
+    let desk = Desk::new("log-again");
+    let _entered = desk.instance.enter();
+    let mut typed = desk.record("typed", "user", "", json!(""));
+    typed["type"] = json!("attachment");
+    typed["attachment"] = json!({"type": "queued_command", "commandMode": "prompt",
+        "origin": {"kind": "human"}, "prompt": format!("{MARK} typed")});
+    let long = desk.record(
+        "long",
+        "assistant",
+        "tool_use",
+        json!([{"type": "text", "text": "x".repeat(1_200_000)}]),
+    );
+    // A call that ends in a later part.
+    let call = json!([{"type": "tool_use", "id": "split", "name": "Bash", "input": {}}]);
+    let call = desk.record("split-call", "assistant", "tool_use", call);
+    let result = json!([{"type": "tool_result", "tool_use_id": "split", "content": "ok"}]);
+    let result = desk.record("split-result", "user", "", result);
+    desk.write(&[call]);
+    desk.write(&desk.turn("one"));
+    desk.write(&[typed, long, result]);
+    desk.write(&desk.turn("two"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let expected = rows(&keeper);
+    assert_eq!(expected.len(), 11);
+
+    // As the earlier reader left it: the prompt a notice with no words, or not there at all.
+    let path = desk.transcript();
+    let path = path.to_string_lossy();
+    let config = desk.folder.path().join("config");
+    let found = config.join("projects/-work");
+    fs::create_dir_all(&found).unwrap();
+    fs::copy(desk.transcript(), found.join(format!("{SESSION}.jsonl"))).unwrap();
+    // The tests run in a process each.
+    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", &config) };
+    let gone = desk.folder.path().join("gone.jsonl");
+    let named = Some(desk.transcript());
+    for (there, named) in [
+        (true, named.clone()),
+        (false, named),
+        (false, None),
+        (false, Some(gone)),
+    ] {
+        let targets = |keeper: &mut Keeper| {
+            keeper.targets.get_mut(&key()).unwrap().path = named.clone();
+        };
+        keeper.log().delete_conversation("claude", SESSION).unwrap();
+        keeper.chats.clear();
+        keeper.read.clear();
+        let target = keeper.targets[&key()].clone();
+        let chat = keeper.chat(&key(), &target, None).unwrap();
+        let old = |row: &Row| {
+            let mut entry = part::again(row.clone());
+            if entry.source.id == "typed" {
+                entry.kind = Kind::Notice;
+                entry.content.text.clear();
+                entry.content.data = Some(json!({"what": "told"}).to_string());
+            }
+            entry
+        };
+        let mut entries: Vec<_> = expected.iter().map(old).collect();
+        entries.retain(|entry| there || entry.source.id != "typed");
+        let whole = LogRead {
+            session: session(&key(), Some(&desk.transcript())),
+            offset: 0,
+            mark: 0,
+        };
+        let mut part = desk.claude.log_part(&whole).unwrap().unwrap();
+        while part.more {
+            let next = LogRead {
+                offset: part.to,
+                mark: part.mark,
+                ..whole.clone()
+            };
+            part = desk.claude.log_part(&next).unwrap().unwrap();
+        }
+        let to = ReadTo {
+            offset: part.to.cast_signed(),
+            mark: part.mark.wrapping_sub(1).cast_signed(),
+        };
+        keeper
+            .log()
+            .append(&chat, &entries, Some((&path, to)))
+            .unwrap();
+        let lacking = check::wordless(&keeper.log(), &chat).unwrap();
+        assert_eq!(lacking, i64::from(there));
+        let revs = |rows: &[Row]| -> Vec<_> {
+            let before = rows
+                .iter()
+                .take_while(|row| row.text != format!("{MARK} typed"));
+            before.map(|row| row.rev).take(5).collect()
+        };
+        let untouched = revs(&rows(&keeper));
+        targets(&mut keeper);
+
+        // Cut short, it starts over; what is saved is only the end.
+        assert!(keeper.read_on(&desk.claude, &key()).unwrap());
+        assert_eq!(keeper.log().read_to(&chat, &path).unwrap(), to);
+        drop(keeper);
+        keeper = desk.keeper();
+        targets(&mut keeper);
+        desk.read(&mut keeper);
+        assert_eq!(
+            revs(&rows(&keeper)),
+            untouched,
+            "what is there is not written again"
+        );
+        let told = |rows: &[Row]| -> Vec<_> {
+            rows.iter()
+                .map(|row| (row.n, row.kind, row.text.clone(), row.data.clone()))
+                .collect()
+        };
+        assert_eq!(told(&rows(&keeper)), told(&expected));
+        assert_eq!(check::wordless(&keeper.log(), &chat).unwrap(), 0);
+        assert!(keeper.again.is_empty());
+        let at = keeper.log().position().unwrap();
+        keeper.read.clear();
+        desk.read(&mut keeper);
+        assert_eq!(keeper.log().position().unwrap(), at, "read again only once");
+    }
+    keeper.check(&desk.claude, &key()).unwrap();
+    assert!(keeper.differing.is_empty());
+    assert_eq!(keeper.wordless[&key()], 0);
 }
 
 /// The keeper's own steps, over a harness's socket: what the history lists is read, a deleted

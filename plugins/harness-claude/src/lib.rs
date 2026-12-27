@@ -574,12 +574,8 @@ impl Plugin for Claude {
 
     fn prompt_images(&self, value: &Value) -> Vec<MessageImage> {
         reminder_content(value)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|block| block["type"] == "image")
-            .filter_map(|block| read_image(block).ok())
-            .collect()
+            .map(content_images)
+            .unwrap_or_default()
     }
 
     fn asks(&self, name: &str) -> Option<Asks> {
@@ -604,6 +600,10 @@ impl Plugin for Claude {
 
     fn log_only(&self, value: &Value) -> Option<LogOnly> {
         log_only(value)
+    }
+
+    fn holds_words(&self, value: &Value) -> bool {
+        holds_words(value)
     }
 
     fn steered_prompts(&self, value: &Value) -> Vec<(String, bool)> {
@@ -842,11 +842,15 @@ fn transient_error(value: &Value) -> bool {
 /// Whether a record is what the owner sent through Vendetta: the mod marks that, and its name
 /// alone is on its own prompts too.
 fn given(value: &Value) -> bool {
-    let origin = &value["origin"];
-    user(value)
-        && origin["kind"] == "plugin"
-        && origin["name"] == "vendetta"
-        && origin["asUser"] == true
+    let queued = &value["attachment"];
+    match root(value) && queued_prompt(queued) {
+        true => sent_for_owner(&queued["origin"]),
+        false => user(value) && sent_for_owner(&value["origin"]),
+    }
+}
+
+fn sent_for_owner(origin: &Value) -> bool {
+    origin["kind"] == "plugin" && origin["name"] == "vendetta" && origin["asUser"] == true
 }
 
 /// The mod's own prompt that continues such a turn; not the user's input, as the commands it
@@ -883,17 +887,19 @@ fn steered(value: &Value) -> Vec<(String, bool)> {
     if !tool_result(value) {
         return Vec::new();
     }
-    value["message"]["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|block| block["type"] == "text")
-        .filter_map(|block| block["text"].as_str()?.strip_prefix(STEERED))
-        .map(|text| (text.trim(), text.ends_with('\n')))
-        // Tagged input, such as another session's message, is not a prompt.
+    // Tagged input, such as another session's message, is not a prompt.
+    steered_texts(value)
         .filter(|(text, given)| !text.is_empty() && (*given || !text.starts_with('<')))
         .map(|(text, given)| (text.to_owned(), given))
         .collect()
+}
+
+fn steered_texts(value: &Value) -> impl Iterator<Item = (&str, bool)> {
+    let blocks = value["message"]["content"].as_array().into_iter().flatten();
+    blocks
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str()?.strip_prefix(STEERED))
+        .map(|text| (text.trim(), text.ends_with('\n')))
 }
 
 fn tool_block(block: &Value) -> bool {
@@ -1063,20 +1069,71 @@ fn own_command(value: &Value) -> bool {
         .is_some_and(|text| text.trim_start().starts_with("<command-name>"))
 }
 
-/// What Claude keeps of a shell line (`!ls`), of a command that needs no agent, and of messages
-/// that came while it worked; and the command Vendetta has it load its mod with.
+/// Tags of what Claude Code writes in a user's place, and nobody said.
+const UNSAID: &[&str] = &[
+    "<bash-stderr>",
+    "<bash-stdout>",
+    "<command-",
+    "<local-command-",
+    "<system-reminder>",
+    "<task-notification>",
+];
+
+/// Whether anybody said `text`.
+fn is_said(text: &str) -> bool {
+    let text = text.trim_start();
+    !text.is_empty() && !UNSAID.iter().any(|tag| text.starts_with(tag))
+}
+
+/// Tags of what others send the session: another session or teammate, or a channel.
+const OTHERS: &[&str] = &[
+    "<agent-message",
+    "<channel",
+    "<cross-session-message",
+    "<teammate-message",
+];
+
+/// Whose words an `origin` says a message has.
+#[derive(PartialEq, Eq)]
+enum By {
+    /// The owner's, also through Vendetta.
+    Owner,
+    Other,
+    /// A finished task's notice, which a subagent's report handed back is too.
+    Nobody,
+}
+
+fn by(origin: &Value) -> By {
+    match origin["kind"].as_str() {
+        _ if origin["handback"] == true => By::Nobody,
+        Some("task-notification") => By::Nobody,
+        None | Some("human") => By::Owner,
+        Some("plugin") if sent_for_owner(origin) => By::Owner,
+        Some(_) => By::Other,
+    }
+}
+
+/// What Claude keeps in forms history passes over: a shell line (`!ls`), a command that needs no
+/// agent, a prompt that begins with a tag or came while it worked, and another session's message;
+/// and the command Vendetta has it load its mod with.
 fn log_only(value: &Value) -> Option<LogOnly> {
     if !root(value) {
         return None;
     }
-    // A subagent hands its report back as a message: a finished task's notice.
-    let said = |origin: &Value| origin["handback"] != true;
     if value["type"] == "attachment" {
         let queued = &value["attachment"];
-        let told = queued["type"] == "queued_command"
-            && queued["commandMode"] == "prompt"
-            && said(&queued["origin"]);
-        return told.then_some(LogOnly::Told);
+        if !queued_prompt(queued) {
+            return None;
+        }
+        let text = content_text(&queued["prompt"]);
+        let images = content_images(&queued["prompt"]);
+        let meta = queued["isMeta"] == true || value["isMeta"] == true;
+        let said = is_said(&text) || text.is_empty() && !images.is_empty();
+        return match by(&queued["origin"]) {
+            By::Owner if said && !meta => Some(LogOnly::Prompt { text, images }),
+            By::Other if is_said(&text) => Some(LogOnly::Told(text)),
+            _ => None,
+        };
     }
     if value["type"] == "system" {
         let text = value["content"].as_str()?;
@@ -1085,16 +1142,119 @@ fn log_only(value: &Value) -> Option<LogOnly> {
     }
     let origin = &value["origin"];
     if value["type"] == "user" && origin["kind"] == "peer" {
-        return said(origin).then_some(LogOnly::Told);
+        let text = content_text(&value["message"]["content"]);
+        return (by(origin) == By::Other).then_some(LogOnly::Told(text));
     }
-    let text = reminder_content(value)?.as_str()?.trim_start();
-    if text.starts_with("<bash-input>") && !given(value) {
-        return Some(LogOnly::Command(text.to_owned()));
+    if tool_result(value) {
+        let tagged = steered_texts(value)
+            .filter(|(text, given)| !given && text.starts_with('<') && is_said(text));
+        let tagged: Vec<_> = tagged.map(|(text, _)| without_reminder(text)).collect();
+        let others = |text: &&str| OTHERS.iter().any(|tag| text.starts_with(tag));
+        let text = tagged.join("\n");
+        return if tagged.is_empty() {
+            None
+        } else if tagged.iter().all(others) {
+            Some(LogOnly::Told(text))
+        } else {
+            Some(LogOnly::Prompt {
+                text,
+                images: Vec::new(),
+            })
+        };
     }
-    let reload = origin["kind"] == "plugin"
+    let content = reminder_content(value)?;
+    let text = content_text(content);
+    if origin["kind"] == "plugin"
         && origin["name"] == "vendetta"
-        && text.starts_with("<command-name>/reload-plugins</command-name>");
-    reload.then_some(LogOnly::Reload)
+        && text.starts_with("<command-name>/reload-plugins</command-name>")
+    {
+        return Some(LogOnly::Reload);
+    }
+    // History shows that whatever it begins with.
+    if given(value) {
+        return None;
+    }
+    if text.starts_with("<bash-input>") {
+        return Some(LogOnly::Command(text));
+    }
+    if text.starts_with('<') && is_said(&text) {
+        return match by(origin) {
+            By::Owner => Some(LogOnly::Prompt {
+                text,
+                images: content_images(content),
+            }),
+            By::Other => Some(LogOnly::Told(text)),
+            By::Nobody => None,
+        };
+    }
+    None
+}
+
+/// A prompt that came while Claude worked.
+fn queued_prompt(attachment: &Value) -> bool {
+    attachment["type"] == "queued_command" && attachment["commandMode"] == "prompt"
+}
+
+/// `text` without the reminder Claude put behind it.
+fn without_reminder(text: &str) -> &str {
+    let reminder = (text.trim_end().ends_with("</system-reminder>"))
+        .then(|| text.rfind("\n<system-reminder>"))
+        .flatten();
+    text[..reminder.unwrap_or(text.len())].trim()
+}
+
+/// The words of a message's content, but for Claude's reminders.
+fn content_text(content: &Value) -> String {
+    let text = match content {
+        Value::String(text) => without_reminder(text).to_owned(),
+        content => (content.as_array().into_iter().flatten())
+            .filter_map(|block| block["text"].as_str())
+            .filter(|text| !text.trim_start().starts_with("<system-reminder>"))
+            .map(without_reminder)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    text.trim().to_owned()
+}
+
+fn content_images(content: &Value) -> Vec<MessageImage> {
+    (content.as_array().into_iter().flatten())
+        .filter(|block| block["type"] == "image")
+        .filter_map(|block| read_image(block).ok())
+        .collect()
+}
+
+/// Whether a record nothing was taken from looks like somebody's words: a user's text, or what
+/// has a sender.
+fn holds_words(value: &Value) -> bool {
+    if !root(value)
+        || value["isMeta"] == true
+        || value["isCompactSummary"] == true
+        || by(&value["origin"]) == By::Nobody
+        || queued_prompt(&value["attachment"])
+    {
+        return false;
+    }
+    let sent = |of: &Value| {
+        let origin = &of["origin"];
+        let mode = of["commandMode"].as_str();
+        by(origin) != By::Nobody
+            && (of["humanTurn"] == true
+                || mode.is_some_and(|mode| mode != "task-notification")
+                || matches!(origin["kind"].as_str(), Some("human" | "peer")))
+    };
+    let content = &value["message"]["content"];
+    // Also in blocks of a kind that is not known.
+    let user = value["type"] == "user"
+        && match content {
+            Value::Array(blocks) => blocks.iter().any(|block| {
+                let text = block["text"].as_str();
+                let text = text.map(|text| text.strip_prefix(STEERED).unwrap_or(text));
+                !tool_block(block) && text.is_none_or(is_said)
+            }),
+            content => content.as_str().is_some_and(is_said),
+        };
+    user || value["type"] != "assistant" && (sent(value) || sent(&value["attachment"]))
 }
 
 /// The line Claude writes where its turn was interrupted: a block, as typed text is not.
