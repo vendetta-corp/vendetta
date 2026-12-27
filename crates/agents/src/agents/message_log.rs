@@ -658,6 +658,15 @@ impl Keeper {
             mark: part.mark.cast_signed(),
         };
         let records = std::mem::take(&mut part.records);
+        let conversation = vendetta_protocol::conversation_key("", &key.0, 0, "", &key.1);
+        let told = part::Told {
+            tied: &tied,
+            dialog_ends: match records.is_empty() {
+                true => Vec::new(),
+                false => self.dialog_ends(key),
+            },
+            sender: &|text, at_ms| crate::agents::prompts::sender_of(&conversation, text, at_ms),
+        };
         if restarted || again.is_some() {
             let mut order = again.map(|again| again.order).unwrap_or_default();
             if part.from == 0 {
@@ -667,7 +676,7 @@ impl Keeper {
                 id: record.source.clone(),
                 part: record.part.into(),
             }));
-            part::keep(&mut self.log(), &chat, records, &tied, None)?;
+            part::keep(&mut self.log(), &chat, records, &told, None)?;
             if more {
                 let again = Again {
                     path: path.clone(),
@@ -681,7 +690,7 @@ impl Keeper {
             }
         } else {
             let read_to = (&*path.to_string_lossy(), read_to);
-            part::keep(&mut self.log(), &chat, records, &tied, Some(read_to))?;
+            part::keep(&mut self.log(), &chat, records, &told, Some(read_to))?;
         }
         self.given_read(key, &tied);
         if there.is_none()

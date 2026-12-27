@@ -79,6 +79,16 @@ pub fn waits_since(conversation: &str, at_ms: i64) -> bool {
     })
 }
 
+/// Who else than the owner sent `conversation` the prompt `text`, stored at `at_ms`, as far as this
+/// worker remembers; none outside it.
+pub fn sender_of(conversation: &str, text: &str, at_ms: i64) -> Option<Origin> {
+    let prompts = installed()?;
+    let prompts = prompts
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    prompts.sender_of(conversation, text, at_ms)
+}
+
 /// Tells the worker who sent a prompt this process submitted outside it
 /// (the scheduler's runs), by its text's hash. Shown only: never retried.
 pub fn record_elsewhere(conversation_key: &str, text: &str, origin: &Origin) {
@@ -401,6 +411,18 @@ impl Prompts {
             self.remembered.pop_front();
         }
         self.unsaved = true;
+    }
+
+    fn sender_of(&self, conversation: &str, text: &str, at_ms: i64) -> Option<Origin> {
+        let hash = vendetta_protocol::reference::prompt_hash(text);
+        // Noted once it was taken, a moment after its harness may have stored it.
+        let sent = |kept: &&Remembered| {
+            kept.conversation_key == conversation
+                && kept.text_hash == hash
+                && kept.changed_ms <= at_ms + 5_000
+        };
+        let kept = self.remembered.iter().rev().find(sent)?;
+        Some(kept.origin.clone())
     }
 
     /// Saves who sent the prompts others send in `directory`, and reads back

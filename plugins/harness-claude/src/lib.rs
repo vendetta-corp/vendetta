@@ -31,12 +31,17 @@ use vendetta_harness::{
     OtherForm, ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout,
     TurnEvent, Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
-    wire::{AccountLimits, Asks},
+    wire::{AccountLimits, Asks, Decided, DecidedBy},
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
     PaneTitle, ProviderId, Refusals, Runtime, Script, TitleStep,
 };
+
+/// How the Mod's refusals begin that say the owner's answer from Vendetta (`bridge.js`, `plans.js`).
+const APPROVED: &str = "The owner approved this call from Vendetta, but it has not run yet";
+const DECLINED: &str = "The owner declined this call from Vendetta.";
+const PLAN_REJECTED: &str = "The owner rejected this plan from Vendetta";
 
 /// Claude's native built-in tools, which a session profile may name.
 pub const PROFILE_TOOLS: &[&str] = &[

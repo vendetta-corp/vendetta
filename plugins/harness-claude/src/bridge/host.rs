@@ -742,7 +742,7 @@ impl Host {
                 Ok(json!({"v":1,"ok":true}))
             }
             "/decision" => {
-                let ended: Ended = serde_json::from_slice(bytes)?;
+                let ended: super::Ended = serde_json::from_slice(bytes)?;
                 ensure!(
                     ended.v == 1
                         && ended.session_id == self.identity.session_id

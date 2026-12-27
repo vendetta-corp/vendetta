@@ -3,22 +3,45 @@
 use super::given::split;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
-use vendetta_harness::native::StoredRow;
-use vendetta_harness::wire::{Asks, LogRecord, LogSaid};
+use vendetta_harness::native::{DialogEnd, StoredRow};
+use vendetta_harness::wire::{Asks, Decided, DecidedBy, LogRecord, LogSaid};
 use vendetta_message_log::{Content, Entry, Kind, Log, NewFile, ReadTo, Result, Row, Source};
 use vendetta_protocol::MessageImage;
+use vendetta_protocol::rpc::conversation::{Origin, OriginKind};
 
-/// Writes `records` into `chat`, and with them how far the transcript was read. `tied` are the
-/// messages given that they are.
+/// A notice's `what`: how a permission dialog ended. A kind of its own could be read by no worker
+/// before this one, nor by its copy.
+pub(super) const DECISION: &str = "decision";
+
+/// What is known of a part's records beside the transcript.
+pub(super) struct Told<'a> {
+    /// The messages given that some of them are.
+    pub(super) tied: &'a [StoredRow],
+    pub(super) dialog_ends: Vec<DialogEnd>,
+    /// Who sent a prompt that does not say it, by its words and time.
+    pub(super) sender: &'a dyn Fn(&str, i64) -> Option<Origin>,
+}
+
+impl Default for Told<'_> {
+    fn default() -> Self {
+        Self {
+            tied: &[],
+            dialog_ends: Vec::new(),
+            sender: &|_, _| None,
+        }
+    }
+}
+
+/// Writes `records` into `chat`, and with them how far the transcript was read.
 pub(super) fn keep(
     log: &mut Log,
     chat: &str,
     records: Vec<LogRecord>,
-    tied: &[StoredRow],
+    told: &Told,
     read_to: Option<(&str, ReadTo)>,
 ) -> Result<()> {
     let mut entries: Vec<Entry> = Vec::with_capacity(records.len());
-    for (record, request) in split(records, tied) {
+    for (record, request) in split(records, told.tied) {
         let source = Source {
             id: record.source,
             part: record.part.into(),
@@ -28,6 +51,7 @@ pub(super) fn keep(
                 call,
                 failed,
                 answer,
+                decided,
             } => {
                 let call = Source { id: call, part: 0 };
                 let ended = |entry: &mut Entry| end(&mut entry.content.data, failed, record.ts_ms);
@@ -57,6 +81,16 @@ pub(super) fn keep(
                         },
                     });
                 }
+                if let Some(decided) = decided {
+                    log.append(chat, &entries, None)?;
+                    entries.clear();
+                    let row = log.find(chat, &call)?;
+                    // A question that was turned away is no permission.
+                    if let Some(row) = row.filter(|row| row.kind != Kind::Question) {
+                        let end = (record.ts_ms, &*row.text, decided);
+                        entries.push(decision(&call.id, Some(row.key), end));
+                    }
+                }
             }
             said => {
                 let mut entry = Entry {
@@ -70,11 +104,93 @@ pub(super) fn keep(
                     let known = log.find(chat, &entry.source)?.and_then(|row| row.data);
                     keep_end(&mut entry.content.data, known.as_deref());
                 }
+                if entry.kind == Kind::Message && entry.request.is_none() {
+                    find_sender(log, chat, &mut entry, told.sender)?;
+                }
                 entries.push(entry);
             }
         }
     }
+    if !told.dialog_ends.is_empty() {
+        log.append(chat, &entries, None)?;
+        entries.clear();
+        for end in &told.dialog_ends {
+            let known = log.find(chat, &decision_source(&end.call))?.is_some();
+            let id = end.call.clone();
+            let row = log.find(chat, &Source { id, part: 0 })?;
+            // The call itself is read before it is told of.
+            if known || !end.subagent && row.is_none() {
+                continue;
+            }
+            let decided = Decided {
+                allowed: end.allowed,
+                by: DecidedBy::Owner,
+            };
+            let about = row.map(|row| row.key);
+            entries.push(decision(&end.call, about, (end.at_ms, &end.tool, decided)));
+        }
+    }
     log.append(chat, &entries, read_to)
+}
+
+fn decision_source(call: &str) -> Source {
+    Source {
+        id: format!("vendetta:{DECISION}:{call}"),
+        part: 0,
+    }
+}
+
+/// How the permission of `call`, the row `about`, was decided: when, of which tool, and how.
+fn decision(call: &str, about: Option<i64>, (at_ms, tool, decided): (i64, &str, Decided)) -> Entry {
+    let data = json!({
+        "what": DECISION, "call": vendetta_harness::edits::key_of(call),
+        "allowed": decided.allowed, "by": decided.by,
+    });
+    Entry {
+        source: decision_source(call),
+        kind: Kind::Notice,
+        request: None,
+        content: Content {
+            at_ms,
+            about,
+            text: tool.to_owned(),
+            data: Some(data.to_string()),
+            ..Content::default()
+        },
+    }
+}
+
+/// Whether `origin` is another than the owner, as far as anybody can say.
+pub(super) fn another(origin: &Origin) -> bool {
+    !matches!(origin.kind, OriginKind::Owner | OriginKind::Unconfirmed)
+}
+
+/// Who sent the prompt `entry`, where its words do not say it: as the worker remembers, else as
+/// its row had it.
+fn find_sender(
+    log: &Log,
+    chat: &str,
+    entry: &mut Entry,
+    sender: &dyn Fn(&str, i64) -> Option<Origin>,
+) -> Result<()> {
+    let content = &mut entry.content;
+    let mut data = told(content.data.take());
+    if content.sender.is_none() && data.get("command") != Some(&true.into()) {
+        let origin = match sender(&content.text, content.at_ms) {
+            Some(origin) => json!(origin),
+            None => {
+                let known = log.find(chat, &entry.source)?;
+                let mut known = told(known.and_then(|row| row.data));
+                known.remove("origin").unwrap_or_default()
+            }
+        };
+        content.sender = origin["kind"].as_str().map(str::to_owned);
+        if content.sender.is_some() {
+            data.insert("origin".into(), origin);
+        }
+    }
+    content.data = (!data.is_empty()).then(|| Value::Object(data).to_string());
+    Ok(())
 }
 
 /// The end that `known`, a call's data in the log, has.
@@ -116,9 +232,10 @@ pub(super) fn again(row: Row) -> Entry {
     }
 }
 
-/// A message to the agent, and who sent it as its first line says.
-pub(super) fn prompt(at_ms: i64, text: String) -> Content {
-    let origin = vendetta_protocol::prompt_lines::read(&text).map(|origin| json!(origin));
+/// A message to the agent, and who sent it, `origin` or as its first line says.
+pub(super) fn prompt(at_ms: i64, text: String, origin: Option<Origin>) -> Content {
+    let origin = origin.or_else(|| vendetta_protocol::prompt_lines::read(&text));
+    let origin = origin.map(|origin| json!(origin));
     Content {
         at_ms,
         sender: origin
@@ -149,7 +266,7 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
                 data.insert("command".into(), true.into());
                 content.text = text;
             } else {
-                content = prompt(at_ms, text);
+                content = prompt(at_ms, text, None);
                 data = told(content.data.take());
             }
             if unshown {
@@ -182,10 +299,14 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
             asks,
             input,
             line,
+            asked,
         } => {
             content.text = name;
             data.insert("input".into(), input);
             data.insert("line".into(), line.into());
+            if let Some(asked) = asked {
+                data.insert("asked".into(), asked.into());
+            }
             match asks {
                 Some(Asks::Question) => Kind::Question,
                 Some(Asks::Approval) => Kind::Approval,
