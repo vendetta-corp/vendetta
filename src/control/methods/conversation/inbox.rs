@@ -1002,18 +1002,24 @@ enum Next {
     GivesUp,
 }
 
-/// What to do now for a message that starts its agent, whose conversation history has as `entry`.
-/// Not once someone closed a run that began since, nor beside a start that may be on its way.
-fn next(starts: &Starts, entry: Option<&Value>, now: i64) -> Next {
+/// What to do now for a message of `sent_ms` that starts its agent, whose conversation history has
+/// as `entry`. Not once someone closed a run that began since, nor while a deletion waits that was
+/// asked for after it, nor beside a start that may be on its way.
+fn next(starts: &Starts, sent_ms: i64, entry: Option<&Value>, now: i64) -> Next {
     let ran = entry.and_then(|entry| entry["process_key"].as_str());
     let ran = ran.unwrap_or(&starts.after);
     let runs = entry.is_some_and(|entry| entry["exited"] != true);
     let closed = entry.is_some_and(|entry| entry["closed"] == true) && ran != starts.after;
+    let deletion = entry.map(|entry| &entry["deletion"]);
+    let deleted = deletion.is_some_and(|deletion| {
+        deletion["state"] != "refused"
+            && (deletion["asked_ms"].as_i64()).is_some_and(|asked| sent_ms <= asked)
+    });
     let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED).as_millis() as i64;
     let coming = starts.times > 0
         && ran == starts.after
         && (0..limit).contains(&now.saturating_sub(starts.at_ms));
-    if runs || closed || coming {
+    if runs || closed || deleted || coming {
         return Next::Waits;
     }
     if starts.times >= TRIES {
@@ -1048,7 +1054,7 @@ fn start_again(control: &mut Control, conversation: &str) {
     };
     let entries = listed["entries"].as_array().into_iter().flatten();
     let entry = { entries }.find(|entry| entry["conversation_key"] == conversation);
-    let started = match next(starts, entry, vendetta_protocol::now_ms_i64()) {
+    let started = match next(starts, last.at_ms, entry, vendetta_protocol::now_ms_i64()) {
         Next::Waits => return,
         Next::Starts(started) => started,
         Next::GivesUp => {
@@ -1449,8 +1455,12 @@ mod tests {
             at_ms: 1_000,
         };
         let entry = |process: &str, exited: bool, closed: bool| json!({"process_key": process, "exited": exited, "closed": closed});
-        let tried = |starts: Starts, entry: Value, now: i64| match next(&starts, Some(&entry), now)
-        {
+        let tried = |starts: Starts, entry: Value, now: i64| match next(
+            &starts,
+            1_000,
+            Some(&entry),
+            now,
+        ) {
             Next::Starts(started) => Some((started.after, started.times)),
             Next::Waits => None,
             Next::GivesUp => Some(("over".into(), 0)),
@@ -1478,6 +1488,19 @@ mod tests {
             tried(starts(TRIES), entry("next", true, false), 1_001),
             Some(("over".into(), 0))
         );
+        // Deleted while its computer was off: a message starts it only if it was sent after that,
+        // and once its computer kept the chat.
+        for (asked, state, starts_it) in [
+            (1_000, "waits", false),
+            (2_000, "sent", false),
+            (2_000, "refused", true),
+            (999, "waits", true),
+        ] {
+            let mut entry = entry("first", true, true);
+            entry["deletion"] = json!({"asked_ms": asked, "state": state});
+            let tried = tried(starts(0), entry, 3_000);
+            assert_eq!(tried.is_some(), starts_it, "{asked} {state}");
+        }
     }
 
     #[test]
