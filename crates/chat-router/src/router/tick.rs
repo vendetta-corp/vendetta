@@ -144,6 +144,7 @@ impl Router {
                 .sequence
                 .checked_add(1)
                 .context("Messaging update sequence exhausted")?;
+            let before = self.before(&update);
             if let Some(cursor) = &update.history {
                 ensure!(
                     cursor.destination == update.destination,
@@ -180,21 +181,43 @@ impl Router {
                     destination: update.destination.clone(),
                 });
             }
-            if owned_update {
+            if owned_update && !self.was_left(&update) {
                 delivery_event(DeliveryEvent::Received, &update, None);
             }
             // Album identity/deferred receipts and the consumed offset must
             // enter the same checkpoint; a crash must not expose partial siblings.
-            if owned_update && self.collect_album(&update)? {
-                self.state.update = None;
-                self.save()?;
-                continue;
+            let collected = if owned_update {
+                self.collect_album(&update)
+            } else {
+                Ok(false)
+            };
+            let handled = match collected {
+                Ok(true) => {
+                    self.taken(&update);
+                    self.state.update = None;
+                    self.save()?;
+                    continue;
+                }
+                Ok(false) => {
+                    self.save()?;
+                    if !owned_update {
+                        continue;
+                    }
+                    self.handle(&update)
+                }
+                Err(error) if unlisted::untaken(&error) => Err(error),
+                Err(error) => return Err(error),
+            };
+            // What came after it waits too: nothing overtakes it.
+            if let Err(error) = &handled
+                && unlisted::untaken(error)
+            {
+                self.leave(&update, before, error)?;
+                blocked.push(say("an update", error));
+                break;
             }
-            self.save()?;
-            if !owned_update {
-                continue;
-            }
-            if let Err(error) = self.handle(&update) {
+            self.taken(&update);
+            if let Err(error) = handled {
                 delivery_event(DeliveryEvent::HandlerFailed, &update, Some(&error));
                 self.active()?;
                 if self.release_known(&update, &error)? {

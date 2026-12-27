@@ -269,6 +269,10 @@ impl Router {
             self.rejected_input(update, Refusal::AlbumReceipts, "Album receipt capacity reached. Nothing was submitted; album input remains blocked until its durable receipts are administratively resolved.")?;
             return Ok(true);
         }
+        // Collected, it is only in memory: not before its agent can be looked for.
+        if let Err(error) = self.discover() {
+            return self.input_preflight(update, Err(error));
+        }
         let target = self.album_binding(&update.destination);
         let rejection = if update.album_invalid {
             Some(Rejection::Member)
@@ -449,7 +453,11 @@ impl Router {
         self.save()?;
         let followed = self.over_restart(update);
         let update = followed.as_ref().unwrap_or(update);
-        if let Err(error) = self.handle(update) {
+        let mut handled = self.handle(update);
+        if handled.as_ref().is_err_and(unlisted::untaken) {
+            handled = self.hold_unlisted(update);
+        }
+        if let Err(error) = handled {
             delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
             self.active()?;
             if self.release_known(update, &error)? {

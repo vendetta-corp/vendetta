@@ -604,3 +604,38 @@ fn a_press_on_a_card_from_before_a_restart_fails_saying_why() {
             .contains("no longer available")
     );
 }
+
+#[test]
+fn a_new_router_says_anew_what_waits_among_what_the_last_one_left() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let send = |client: &str| {
+        hub.submit(OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: client.into(),
+            device: None,
+            topic: destination.thread.clone(),
+            text: Some("synthetic".into()),
+            reply_to: None,
+            progress_item: None,
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .unwrap()
+    };
+    let (taken, left) = (send("a"), send("b"));
+    hub.lock().incoming.pop_front().unwrap();
+    for message in [&taken, &left] {
+        app.input_delivery(&destination, message, Some(wire::Receipt::Waiting))
+            .unwrap();
+    }
+    app.set_inbox(Arc::new(crate::inbox::Inbox::default()));
+    let state = hub.lock();
+    let receipt = |id: &str| state.message(&destination.thread, id).unwrap().receipt;
+    assert_eq!(receipt(&taken), Some(wire::Receipt::Waiting));
+    assert_eq!(receipt(&left), None);
+    assert_eq!(state.incoming.len(), 1);
+}

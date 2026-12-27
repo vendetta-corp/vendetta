@@ -21,6 +21,11 @@ impl Router {
     }
 
     pub(crate) fn discover(&mut self) -> Result<Vec<Agent>> {
+        self.list()
+            .map_err(|error| error.context(unlisted::Unlisted))
+    }
+
+    fn list(&mut self) -> Result<Vec<Agent>> {
         // Persisted older topics may not have project metadata. Resolve the
         // unique configured master from current discovery, never its topic name.
         self.personal_master = None;
@@ -510,7 +515,7 @@ impl Router {
             );
             ensure!(
                 !self.idle_stop_requested(&key, &agent.process_key),
-                "An inactivity stop was already requested for this exact process. Nothing was submitted. Wait for proven exit or inspect the terminal; the stop will not be repeated"
+                "An inactivity stop was already requested for this exact process. Send it again once the agent has ended"
             );
             self.adopt(&agent, false)?;
             if let Some(Pending::Resume {
@@ -520,7 +525,7 @@ impl Router {
             {
                 ensure!(
                     sequence > *previous && agent.process_key != *previous_process,
-                    "Resume outcome is unresolved; inspect the provider terminal"
+                    "The agent is still being restored. Send it again once it runs"
                 );
                 self.state.topics[index].pending = None;
                 self.save()?;
@@ -537,7 +542,7 @@ impl Router {
                 self.state.topics[index].pending,
                 None | Some(Pending::Input { .. })
             ),
-            "Resume outcome is unresolved; inspect the terminal, then send a new prompt only once the exact conversation is live"
+            "The agent was being restored, and it is not known whether it runs. Send it again once it does"
         );
         let history = self.call("list_history", json!({"conversation_key": key}))?;
         let entries = history["entries"]
@@ -643,7 +648,15 @@ impl Router {
         let deadline = Instant::now() + timeout;
         loop {
             self.active()?;
-            let agents = self.discover()?;
+            let agents = match self.discover() {
+                // The agent starts meanwhile.
+                Err(_) if Instant::now() < deadline && !self.control.closed() => {
+                    self.active()?;
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
+                listed => listed?,
+            };
             // A sandbox's listing can lag its receipt: wait for the very
             // process it names.
             if let Some(agent) = agents.iter().find(|agent| {
@@ -652,7 +665,7 @@ impl Router {
             }) {
                 ensure!(
                     unique(&agents, agent) && agent.provider == provider,
-                    "Resumed identity is ambiguous; inspect the terminal"
+                    "More than one agent runs this conversation"
                 );
                 ensure!(
                     resumed.matches(agent),
@@ -710,7 +723,7 @@ impl Router {
             }
             ensure!(
                 Instant::now() < deadline,
-                "Resume readiness deadline expired; inspect the terminal and send a new prompt once ready. This prompt will not be replayed"
+                "The restored agent was not ready in time. Send it again once it is"
             );
             std::thread::sleep(
                 Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),

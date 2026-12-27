@@ -26,6 +26,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | Code | Meaning |
 | --- | --- |
 | `received` | — |
+| `waits` | The agents could not be listed: it waits, and goes once they can be. |
 | `dispatching` | — |
 | `handled` | — |
 | `accepted` | — |
@@ -134,4 +135,9 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `invalid` | — |
 | `changed` | — |
 | `unknown_agent` | — |
-| `unclassified` | — |
+| `connection_closed` | The router's connection to its worker had ended: each call fails at once until the router connects again. |
+| `no_connection` | The worker took no new connection beside one a call holds up. |
+| `no_time` | The time for it was up before it was asked. |
+| `unanswered` | The worker answered that the place it asked was not reached or did not answer. |
+| `worker_error` | The worker answered with an error that has no code here. |
+| `router` | The router could not use the answer, or refused by itself. |

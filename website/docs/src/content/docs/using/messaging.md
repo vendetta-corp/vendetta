@@ -1,7 +1,7 @@
 ---
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -291,6 +291,12 @@ for it, up to 30 seconds.
 [plugins.telegram.voice]   # and the same in [plugins.discord] and [plugins.app]
 max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 ```
+
+## When the agents can't be reached
+
+A message sent while Vendetta can't reach its agents, as when a computer's connection just
+dropped, waits and says so. It goes by itself, once and in the order you sent it, also after
+the messaging service restarts. A message to a deleted chat is refused.
 
 ## Stopping and deleting
 
