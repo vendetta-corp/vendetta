@@ -316,9 +316,10 @@ def main():
         # Each session reloads its Mod at its turn's end and takes prompts.
         settled = {'idle': 'idle', 'model': 'idle', 'tool': 'idle'}
         listed = wait(reads(settled), f'The sessions did not read idle: {states()}', timeout=30)
-        def send(agent, text):
-            # As the app does: saved first, so a helper replaced meanwhile only has it wait.
-            return rpc.call('send_message', {'id': agent, 'text': text, 'request': str(uuid.uuid4())})
+        def send(agent, text, request=True):
+            # Saved first, so a helper replaced meanwhile only has it wait; the app names it a request.
+            named = {'request': str(uuid.uuid4())} if request else {}
+            return rpc.call('send_message', {'id': agent, 'text': text, **named})
 
         # Agent ids are the worker's own; this one names them anew.
         ids = {name: agent['id'] for name, agent in listed.items()}
@@ -345,7 +346,7 @@ def main():
         wait(lambda: own() - before, f'The Mod did not reload at the turn\'s end:\n{screen("idle")}', timeout=60)
         agent = wait(idle, f'Claude did not take input after the Mod reloaded mid-turn:\n{screen("idle")}',
                      timeout=30)
-        receipt = send(agent['id'], SECOND)
+        receipt = send(agent['id'], SECOND, request=False)
         assert receipt.get('submitted') is True, receipt
         wait(lambda: SECOND_REPLY in screen('idle'), f'The second prompt did not run:\n{screen("idle")}', timeout=60)
         print('PASS a Claude session takes Vendetta input again after its Mod reloads mid-turn, untouched')
@@ -432,7 +433,10 @@ def main():
             tmux_control.stop_tmux_terminal(env)
         tmux_end.kill_server(['tmux', '-S', socket])
         server.shutdown()
-        shutil.rmtree(root, ignore_errors=True)
+        # The tools' store is read-only, folders too, which keeps their files.
+        for folder, _, _ in os.walk(root):
+            os.chmod(folder, 0o700)
+        shutil.rmtree(root)
         shutil.rmtree(GO.parent, ignore_errors=True)
 
 

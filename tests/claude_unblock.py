@@ -198,8 +198,8 @@ def main():
 
             # A dialog of numbered options: mirrored, the message held for its answer.
             open_screen('/model', 'Select model')
-            refused = send('SENT AFTER THE PICK')
-            assert refused.get('rejected') is True and refused.get('reason') == 'terminal_prompt', refused
+            held = send('SENT AFTER THE PICK')
+            assert held.get('delivery') == 'waiting' and held.get('reason') == 'terminal_prompt', held
             shown = wait(dialog, lambda: f'No dialog read:\n{screen()}')
             labels = [o['label'] for o in shown['options']]
             assert shown['answer'] == {'kind': 'screen', 'picks': len(labels) - 2}, shown
@@ -219,24 +219,18 @@ def main():
             switched = answer(confirm, 'Yes, switch to Haiku 5.5')
             assert switched.get('answered') is True, (switched, screen())
             wait(lambda: 'Switch model?' not in screen(), lambda: f'The switch stayed open:\n{screen()}')
-            wait(idle, lambda: f'Claude did not take input after the pick:\n{screen()}')
-            receipt = send('SENT AFTER THE PICK')
-            assert receipt.get('submitted') is True, receipt
             reached('SENT AFTER THE PICK')
             print('choice: the /model picker mirrored, Haiku picked, its Switch model? answered, the message sent')
 
             # A screen Vendetta does not know: its text, Dismiss (Esc), Leave it.
             open_screen('/resume', 'Resume session')
-            refused = send('SENT AFTER THE DISMISS')
-            assert refused.get('rejected') is True and refused.get('reason') == 'terminal_prompt', refused
+            held = send('SENT AFTER THE DISMISS')
+            assert held.get('delivery') == 'waiting' and held.get('reason') == 'terminal_prompt', held
             shown = wait(dialog, lambda: f'No dialog read:\n{screen()}')
             assert [o['label'] for o in shown['options']] == ['Dismiss (Esc)', 'Leave it'], shown
             assert 'Resume session' in shown['question'], shown
             dismissed = answer(shown, 'Dismiss (Esc)')
             assert dismissed.get('answered') is True, (dismissed, screen())
-            wait(idle, lambda: f'Claude did not take input after the dismiss:\n{screen()}')
-            receipt = send('SENT AFTER THE DISMISS')
-            assert receipt.get('submitted') is True, receipt
             reached('SENT AFTER THE DISMISS')
             print('unknown: its text shown, dismissed with Esc, the message sent')
         print('PASS a panel is closed for the message, a choice dialog and an unknown screen are answered '
