@@ -67,7 +67,12 @@ pub(super) fn said(title: &str, link: &str, web: bool, opened: bool, chat: Optio
     match (opened, web) {
         (true, true) => format!("Opened {title} in the browser{then}"),
         (true, false) => format!("Opened {title}'s file in the browser{then}"),
-        (false, _) => format!("Open {title} in a browser: {link}{then}"),
+        (false, true) => format!("Open {title} in a browser: {link}{then}"),
+        // No desktop here, as over SSH: the owner's own computer can't open the link.
+        (false, false) => {
+            let file = link.trim_start_matches("file://").replace("%20", " ");
+            format!("{title} is on this computer, in {file}{then}")
+        }
     }
 }
 
@@ -107,5 +112,9 @@ mod tests {
         assert_eq!(link(None, &away), (own.into(), true));
         assert_eq!(choose(None, "a plan", &here), Ok((file, false)));
         assert!(choose(None, "a plan", &away).is_err());
+        assert_eq!(
+            said("Plan", "file:///a%20b/plan.html", false, false, None),
+            "Plan is on this computer, in /a b/plan.html"
+        );
     }
 }

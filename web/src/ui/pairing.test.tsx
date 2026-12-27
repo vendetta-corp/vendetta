@@ -53,6 +53,12 @@ it("a link of the web app says which server it is about, and waits for Pair", as
   expect(paired).toHaveBeenCalledExactlyOnceWith("wss://other.example/v1", CODE, expect.any(String));
 });
 
+it("a link of a web app on the server's own computer pairs without TLS, as that server speaks", async () => {
+  const { paired } = await open("", `#/at/127.0.0.1:8743/pair/${CODE}`);
+  await userEvent.click(await screen.findByRole("button", { name: "Pair" }));
+  expect(paired).toHaveBeenCalledExactlyOnceWith("ws://127.0.0.1:8743/v1", CODE, expect.any(String));
+});
+
 it("a link to a page names its server, for which the code alone is asked", async () => {
   const { paired } = await open("", "#/at/other.example/view/plan");
   await userEvent.type(await screen.findByLabelText("Pairing code or link"), CODE);

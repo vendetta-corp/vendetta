@@ -21,9 +21,13 @@ impl WebClient {
     /// `[plugins.app] web_address`. None when the server's is no address.
     pub fn new(public_url: &str, web_address: Option<&str>) -> Option<Self> {
         let own = web_base(public_url)?;
-        // The web app reaches a server over plain `ws://` on its own computer alone.
+        // The web app reaches a server over plain `ws://` on its own computer alone, and takes any
+        // server there for a plain one.
         let app = web_address.and_then(web_base).filter(|app| {
-            *app != own && (own.starts_with("https://") || local(&own) && local(app))
+            *app != own
+                && (own
+                    .strip_prefix("https://")
+                    .map_or_else(|| local(&own) && local(app), |host| !on_loopback(host)))
         });
         Some(Self { own, app })
     }
@@ -178,6 +182,12 @@ mod tests {
         }
         let elsewhere = WebClient::new("ws://desk.lan:8743/v1", Some("http://127.0.0.1:8742"));
         assert!(!elsewhere.unwrap().has_app());
+        // One that speaks TLS there would be read back as a plain one.
+        assert!(
+            !WebClient::new("wss://localhost:8743/v1", Some(APP))
+                .unwrap()
+                .has_app()
+        );
     }
 
     #[test]

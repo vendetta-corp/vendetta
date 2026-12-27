@@ -22,7 +22,7 @@ export function Pairing() {
   const link = useApp((s) => s.link);
   const shutOut = useApp((s) => s.shutOut);
   // A link about a server not paired with yet fills it in; Pair is pressed.
-  const [server, setServer] = useState(linked?.host ?? "");
+  const [server, setServer] = useState(linked?.url ?? "");
   const [code, setCode] = useState(linked?.code ?? "");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
