@@ -180,7 +180,10 @@ impl Runtime {
                                     eprintln!("{name} messaging available again after {}s", since.elapsed().as_secs());
                                 }
                                 // Core changes wake at once; local deadlines use the bound.
-                                if !inbox.has_events() {
+                                if router.leaves_input() {
+                                    // Its transport gives it again at once.
+                                    pause(&shutdown, TICK);
+                                } else if !inbox.has_events() {
                                     inbox.wait(seen, TICK);
                                 }
                             }
@@ -270,8 +273,12 @@ fn tell_owner_unreadable(control: &std::path::Path, name: &str, reason: &str) {
 }
 
 fn rest(shutdown: &AtomicBool) {
+    pause(shutdown, crate::timer("ROUTER_REST", REST));
+}
+
+fn pause(shutdown: &AtomicBool, time: Duration) {
     if !shutdown.load(Ordering::Acquire) {
-        thread::park_timeout(crate::timer("ROUTER_REST", REST));
+        thread::park_timeout(time);
     }
 }
 

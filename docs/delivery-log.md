@@ -27,6 +27,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | --- | --- |
 | `received` | — |
 | `waits` | The agents could not be listed: it waits, and goes once they can be. |
+| `taken_back` | A Stop came before it was sent: it is not sent. |
 | `dispatching` | — |
 | `handled` | — |
 | `accepted` | — |

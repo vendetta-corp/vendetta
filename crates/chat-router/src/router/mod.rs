@@ -342,7 +342,7 @@ pub struct Router {
     /// Each `/stop` sent while its agent's state was not known, by
     /// conversation: carried out once it is (`waiting.rs`).
     held_stops: HashMap<String, waiting::HeldStop>,
-    untaken: Option<unlisted::Left>,
+    untaken: std::collections::BTreeMap<i64, unlisted::Left>,
     /// How long that is waited for.
     pub(crate) stop_wait: std::time::Duration,
     /// How long held input waits for an agent nothing lists or proves gone.
@@ -600,7 +600,7 @@ impl Router {
             unread_wait: std::time::Duration::from_secs(15),
             passing_wait: std::time::Duration::from_secs(5),
             held_stops: HashMap::new(),
-            untaken: None,
+            untaken: Default::default(),
             stop_wait: std::time::Duration::from_secs(30),
             lost_wait: waiting::LOST_WAIT,
             outlived: HashSet::new(),

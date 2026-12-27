@@ -21,22 +21,20 @@ impl Router {
     }
 
     pub(crate) fn discover(&mut self) -> Result<Vec<Agent>> {
-        self.list()
-            .map_err(|error| error.context(unlisted::Unlisted))
-    }
-
-    fn list(&mut self) -> Result<Vec<Agent>> {
         // Persisted older topics may not have project metadata. Resolve the
         // unique configured master from current discovery, never its topic name.
         self.personal_master = None;
         // Without the worker's harnesses no agent is known: discovery fails,
         // as when the worker does not answer, rather than finding none.
         let harnesses = self.harnesses().clone();
-        ensure!(
-            !harnesses.is_empty(),
-            "The worker's harnesses are unavailable"
-        );
-        let result = self.call("list_agents", json!({}))?;
+        if harnesses.is_empty() {
+            return Err(anyhow::anyhow!("The worker's harnesses are unavailable")
+                .context(unlisted::Unlisted));
+        }
+        // Only a listing that did not come passes by itself: one that can't be read may stay so,
+        // and what waited for it would hold up every chat.
+        let listed = self.call("list_agents", json!({}));
+        let result = listed.map_err(|error| error.context(unlisted::Unlisted))?;
         // Asked only where a key of another place (a worker, a sandbox, a person)
         // is in play, listed or held.
         let wrapped = |key: &str| {

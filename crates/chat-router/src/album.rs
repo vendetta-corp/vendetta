@@ -118,6 +118,15 @@ impl Router {
             .chain(behind.map(|input| &mut input.update.album_target))
     }
 
+    /// Whether `update` belongs to an album whose first members were taken: it stays whole.
+    pub(super) fn collects(&self, update: &Incoming) -> bool {
+        self.albums.iter().any(|album| {
+            let receipt = &self.state.albums[album.receipt];
+            receipt.destination == update.destination
+                && Some(&receipt.group) == update.media_group_id.as_ref()
+        })
+    }
+
     fn album_binding(&mut self, destination: &Destination) -> Result<Option<(String, String)>> {
         if let Some(topic) = self
             .state
@@ -270,7 +279,9 @@ impl Router {
             return Ok(true);
         }
         // Collected, it is only in memory: not before its agent can be looked for.
-        if let Err(error) = self.discover() {
+        if let Err(error) = self.discover()
+            && self.unlisted(&error)
+        {
             return self.input_preflight(update, Err(error));
         }
         let target = self.album_binding(&update.destination);

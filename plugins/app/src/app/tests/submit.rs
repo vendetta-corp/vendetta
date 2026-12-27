@@ -224,6 +224,39 @@ fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
     assert!(!app.input_delivery(&destination, &mine, None).unwrap());
 }
 
+/// A Stop reaches what no router took yet, and queues nothing where nothing waits.
+#[test]
+fn a_stop_is_queued_behind_what_waits_in_its_chat() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    hub.stop_waiting(1, topic.as_deref().unwrap());
+    assert!(hub.lock().incoming.is_empty());
+    hub.submit(OwnerInput {
+        page_marks: None,
+        preamble: None,
+        postscript: None,
+        device: None,
+        client_id: "c".into(),
+        topic: topic.clone(),
+        text: Some("also check the logs".into()),
+        reply_to: None,
+        progress_item: None,
+        page: None,
+        attachments: Vec::new(),
+        marks: Vec::new(),
+    })
+    .unwrap();
+    hub.stop_waiting(1, "another");
+    assert_eq!(hub.lock().incoming.len(), 1);
+    hub.stop_waiting(1, topic.as_deref().unwrap());
+    let state = hub.lock();
+    let (sent, stop) = (&state.incoming[0], &state.incoming[1]);
+    assert_eq!(stop.callback.as_ref().unwrap().data, crate::STOP_WAITING);
+    assert_eq!(stop.destination, destination);
+    assert!(stop.sequence > sent.sequence && stop.authorized);
+}
+
 #[test]
 fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
     let (_directory, hub, mut app) = hub();

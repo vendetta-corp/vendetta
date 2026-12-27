@@ -123,6 +123,8 @@ pub(super) enum Event {
     Received,
     /// The agents could not be listed: it waits, and goes once they can be.
     Waits,
+    /// A Stop came before it was sent: it is not sent.
+    TakenBack,
     Dispatching,
     Handled,
     Accepted,

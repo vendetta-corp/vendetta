@@ -49,7 +49,7 @@ fn a_listing_that_fails_once_holds_the_message_and_what_came_after() {
             let what = format!("telegram {telegram}, after {after}");
             went_in_order(&harness, &["one sentinel", "two sentinel"], &what);
             assert!(!waits(&harness, "owner-message-1"), "{what}");
-            assert!(router.untaken.is_none() && router.held_prompts.is_empty());
+            assert!(!router.leaves_input() && router.held_prompts.is_empty());
         }
     }
 }
@@ -98,7 +98,12 @@ fn a_chat_without_marks_is_told_once_of_a_listing_that_keeps_failing() {
     for _ in 0..3 {
         let _ = router.tick();
     }
-    assert_eq!(told(&harness).matches("Your message goes once").count(), 1);
+    assert_eq!(
+        told(&harness)
+            .matches("What you sent goes once it can")
+            .count(),
+        1
+    );
     harness.lock().fail_discovery = false;
     ticks(&mut router);
     assert_eq!(sent_prompts(&harness).len(), 1);
@@ -112,7 +117,7 @@ fn a_deleted_chat_refuses_while_the_listing_fails() {
     router.state.topics[0].deleted = true;
     harness.lock().fail_discovery = true;
     let _ = router.tick();
-    assert!(router.untaken.is_none());
+    assert!(!router.leaves_input());
     harness.lock().fail_discovery = false;
     ticks(&mut router);
     assert!(sent_prompts(&harness).is_empty());
@@ -192,4 +197,137 @@ fn a_held_message_waits_on_when_the_listing_fails() {
         assert_eq!(sent.len(), 2, "after {after}: {sent:?} {}", told(&harness));
         assert!(sent[0].contains("one") && sent[1].contains("two"));
     }
+}
+
+#[test]
+fn a_photo_waits_for_the_listing() {
+    for after in 0..LISTINGS {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        let mut photo = rich_update(1, router.state.topics[0].destination.clone().unwrap());
+        photo.photo = Some(vendetta_media::RemotePhoto {
+            id: "photo".into(),
+            unique_id: "photo".into(),
+            size: None,
+        });
+        photo.text = Some("photo sentinel".into());
+        harness.lock().photos.insert("photo".into(), image_bytes());
+        harness.lock().native_images.insert("live-a".into());
+        harness.lock().rich_updates.push(photo);
+        harness.lock().fail_listing_after = Some(after);
+        ticks(&mut router);
+        let harness_now = harness.lock();
+        let calls = harness_now.calls.iter();
+        let sent: Vec<_> = calls.filter(|(name, _)| name == "send_image").collect();
+        let said = &harness_now.input_deliveries;
+        assert_eq!(sent.len(), 1, "after {after}: {said:?}");
+        assert!(sent[0].1.to_string().contains("photo sentinel"));
+    }
+}
+
+/// The Stop typed in the chat, and the one the apps queue: also for a router made anew.
+#[test]
+fn a_stop_takes_back_what_came_before_it_and_only_that() {
+    for (typed, anew) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (directory, harness, mut router) = platform_fixture("running", true);
+        harness.lock().holds_behind_questions = true;
+        router.tick().unwrap();
+        harness.lock().fail_discovery = true;
+        update(&mut router, &harness, 1, "one sentinel", false);
+        let _ = router.tick();
+        update(&mut router, &harness, 2, "two sentinel", false);
+        let _ = router.tick();
+        assert!(waits(&harness, "owner-message-1") && waits(&harness, "owner-message-2"));
+        if typed {
+            update(&mut router, &harness, 3, "/stop", false);
+        } else {
+            let mut stop = rich_update(3, router.state.topics[0].destination.clone().unwrap());
+            stop.message_id = None;
+            stop.callback = Some(crate::Callback {
+                id: "stop".into(),
+                data: crate::STOP_WAITING.into(),
+                message_id: String::new(),
+            });
+            harness.lock().rich_updates.push(stop);
+        }
+        update(&mut router, &harness, 4, "after sentinel", false);
+        if anew {
+            drop(router);
+            router = reopen(&directory, &harness);
+        }
+        // Before the agents can be listed again.
+        let _ = router.tick();
+        let what = format!("typed {typed}, anew {anew}: {}", told(&harness));
+        assert_eq!(
+            told(&harness).matches("Stopped before").count(),
+            1,
+            "{what}"
+        );
+        assert!(
+            told(&harness).contains("Stopped before they were sent."),
+            "{what}"
+        );
+        for message in ["owner-message-1", "owner-message-2"] {
+            let harness = harness.lock();
+            let mut shown = harness.input_deliveries.iter().rev();
+            let shown = shown.find(|(id, _)| id == message).unwrap();
+            assert_eq!(shown.1, Some(Receipt::Cancelled), "{what}");
+        }
+        harness.lock().fail_discovery = false;
+        ticks(&mut router);
+        let sent = sent_prompts(&harness).join(" ");
+        assert!(!sent.contains("one") && !sent.contains("two"), "{sent}");
+        assert!(sent.contains("after sentinel"), "{what}");
+    }
+}
+
+/// Each that waits says so, also behind another chat's.
+#[test]
+fn every_message_that_waits_shows_it() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    router.tick().unwrap();
+    harness.lock().holds_behind_questions = true;
+    let mut other = router.state.topics[0].destination.clone().unwrap();
+    other.thread = Some("999".into());
+    harness.lock().fail_discovery = true;
+    update(&mut router, &harness, 1, "one sentinel", false);
+    update(&mut router, &harness, 2, "two sentinel", false);
+    let mut elsewhere = rich_update(3, other);
+    elsewhere.text = Some("three sentinel".into());
+    elsewhere.message_id = Some("owner-message-3".into());
+    harness.lock().rich_updates.push(elsewhere);
+    for _ in 0..3 {
+        let _ = router.tick();
+    }
+    for message in ["owner-message-1", "owner-message-2", "owner-message-3"] {
+        assert!(waits(&harness, message), "{message}");
+        let harness = harness.lock();
+        let marks = harness.waits.iter().filter(|(id, _)| id == message);
+        assert_eq!(marks.count(), 1, "{message}");
+    }
+}
+
+/// It may never be read, so it holds up no other chat.
+#[test]
+fn a_listing_that_cannot_be_read_refuses_and_goes_on() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    router.tick().unwrap();
+    let mut odd = harness.lock().agents[0].clone();
+    odd["conversation_key"] = json!("");
+    harness.lock().agents.push(odd);
+    update(&mut router, &harness, 1, "one sentinel", false);
+    update(&mut router, &harness, 2, "/help", false);
+    let _ = router.tick();
+    assert!(!router.leaves_input());
+    assert!(
+        told(&harness).contains("Nothing was submitted"),
+        "{}",
+        told(&harness)
+    );
+    assert!(
+        told(&harness).contains("Unknown slash commands"),
+        "{}",
+        told(&harness)
+    );
+    assert!(mutations(&harness).is_empty());
 }

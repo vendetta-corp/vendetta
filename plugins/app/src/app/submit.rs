@@ -898,6 +898,33 @@ impl Hub {
     }
 }
 
+impl Hub {
+    /// The owner stops the agent of the chat `topic`: what waits there and no router took yet
+    /// is not sent.
+    pub(crate) fn stop_waiting(&self, connection: u64, topic: &str) {
+        let mut state = self.lock();
+        let mut waits = state.incoming.iter().rev();
+        let Some(destination) = waits
+            .find(|update| {
+                update.callback.is_none() && update.destination.thread.as_deref() == Some(topic)
+            })
+            .map(|update| update.destination.clone())
+        else {
+            return;
+        };
+        press_on(
+            &mut state,
+            connection,
+            destination,
+            "",
+            crate::STOP_WAITING,
+            None,
+        );
+        drop(state);
+        self.input_queued();
+    }
+}
+
 /// Queues a press for the router, answered on `connection`.
 fn press_on(
     state: &mut State,

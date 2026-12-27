@@ -4,6 +4,7 @@
 //! album, a voice note, what waited) is held as what else waits for its agent (`waiting.rs`).
 
 use super::*;
+use std::collections::BTreeMap;
 
 const WHY: &str = "Waiting: Vendetta can't reach its agents this moment";
 
@@ -37,11 +38,24 @@ pub(super) struct Before {
     history: Option<Vec<HistoryCursor>>,
 }
 
-/// The first input not taken yet.
+/// An input that was read and not taken yet.
 pub(super) struct Left {
-    sequence: i64,
+    destination: Destination,
     since: Instant,
+    /// Its message shows that it waits.
+    marked: bool,
+    /// Its chat was told.
     told: bool,
+}
+
+/// Whom an input is for.
+#[derive(PartialEq)]
+enum Asks {
+    Agent,
+    /// It stops the agent, and what was not sent yet.
+    Stop,
+    /// This chat itself.
+    Other,
 }
 
 impl Router {
@@ -65,18 +79,108 @@ impl Router {
         }
     }
 
-    /// Whether `update` was left before: the log and its chat have it.
-    pub(super) fn was_left(&self, update: &Incoming) -> bool {
-        let left = self.untaken.as_ref();
-        left.is_some_and(|left| left.sequence == update.sequence)
+    /// Whether `update` is the owner's, from a chat of this router's, and carries anything.
+    pub(super) fn owned(&self, update: &Incoming) -> bool {
+        update.authorized
+            && self.valid_incoming_destination(&update.destination)
+            && (update.photo.is_some()
+                || update.media_group_id.is_some()
+                || update.document.is_some()
+                || update.voice.is_some()
+                || update.callback.is_some()
+                || update.marks.is_some()
+                || update
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| !text.trim().is_empty()))
     }
 
-    /// Leaves `update`, and with it all that came after, for a later tick, shown as waiting.
+    /// Whether `update` was left before: the log and its chat have it.
+    pub(super) fn was_left(&self, update: &Incoming) -> bool {
+        self.untaken.contains_key(&update.sequence)
+    }
+
+    /// Whether input was read and left: it is there again at once.
+    pub(crate) fn leaves_input(&self) -> bool {
+        !self.untaken.is_empty()
+    }
+
+    /// Those of `updates` for an agent that a later Stop of the same chat takes back, by
+    /// sequence; the last before each Stop with what the chat is told.
+    pub(super) fn taken_back(&self, updates: &[Incoming]) -> BTreeMap<i64, Option<&'static str>> {
+        let mut taken_back = BTreeMap::new();
+        for (place, stop) in updates.iter().enumerate() {
+            if !self.owned(stop) || self.asks(stop) != Asks::Stop {
+                continue;
+            }
+            let before: Vec<i64> = updates[..place]
+                .iter()
+                .filter(|update| {
+                    update.destination == stop.destination
+                        && self.owned(update)
+                        && self.asks(update) == Asks::Agent
+                        && !self.collects(update)
+                        && !taken_back.contains_key(&update.sequence)
+                })
+                .map(|update| update.sequence)
+                .collect();
+            let said = match before.len() {
+                1 => "Stopped before it was sent.",
+                _ => "Stopped before they were sent.",
+            };
+            let last = before.last().copied();
+            taken_back.extend(
+                before
+                    .into_iter()
+                    .map(|sequence| (sequence, (Some(sequence) == last).then_some(said))),
+            );
+        }
+        taken_back
+    }
+
+    fn asks(&self, update: &Incoming) -> Asks {
+        if let Some(callback) = &update.callback {
+            return match callback.data == crate::STOP_WAITING {
+                true => Asks::Stop,
+                false => Asks::Other,
+            };
+        }
+        let text = update.text.as_deref().unwrap_or_default();
+        match commands::parse(text, self.transport.bot_username()) {
+            commands::Parsed::Plain => Asks::Agent,
+            commands::Parsed::Slash { local, .. } => match local {
+                None | Some("queue") => Asks::Agent,
+                Some("stop") => Asks::Stop,
+                Some(_) => Asks::Other,
+            },
+            _ => Asks::Other,
+        }
+    }
+
+    /// Ends `update`, which a later Stop took back: it is not sent.
+    pub(super) fn take_back(&mut self, update: &Incoming, said: Option<&str>) -> Result<()> {
+        if !self.was_left(update) {
+            delivery_event(DeliveryEvent::Received, update, None);
+        }
+        self.untaken.remove(&update.sequence);
+        self.state.update = None;
+        self.save()?;
+        delivery_event(DeliveryEvent::TakenBack, update, None);
+        if let Some(message) = update.message_id.as_deref() {
+            let fate = Some(crate::app_wire::Receipt::Cancelled);
+            self.end_held(&update.destination, message, fate);
+        }
+        said.map_or(Ok(()), |said| self.notice(&update.destination, said))
+    }
+
+    /// Leaves `update`, and with it `later`, all that came after, for a later tick, each shown
+    /// as waiting.
     pub(super) fn leave(
         &mut self,
         update: &Incoming,
         before: Before,
         error: &anyhow::Error,
+        later: &[Incoming],
     ) -> Result<()> {
         self.state.offset = before.offset;
         if let Some(history) = before.history {
@@ -84,42 +188,66 @@ impl Router {
         }
         self.state.update = None;
         self.save()?;
-        if !self.was_left(update) {
-            delivery_event(DeliveryEvent::Waits, update, Some(error));
-            self.untaken = Some(Left {
-                sequence: update.sequence,
-                since: Instant::now(),
-                told: false,
-            });
-        }
         self.active()?;
-        if let Some(message) = update.message_id.as_deref()
-            && self.shows_held(&update.destination, message)
-        {
+        self.waits(update, error)?;
+        for update in later {
+            if update.callback.is_none() && self.owned(update) && !self.was_left(update) {
+                delivery_event(DeliveryEvent::Received, update, None);
+                self.waits(update, error)?;
+            }
+        }
+        self.tell_left()
+    }
+
+    /// Shows, once, that `update` waits.
+    fn waits(&mut self, update: &Incoming, error: &anyhow::Error) -> Result<()> {
+        if self.was_left(update) {
             return Ok(());
         }
-        if self.show_unlisted(update)? || update.callback.is_some() {
-            return Ok(());
+        delivery_event(DeliveryEvent::Waits, update, Some(error));
+        let left = Left {
+            destination: update.destination.clone(),
+            since: Instant::now(),
+            marked: false,
+            told: update.callback.is_some(),
+        };
+        self.untaken.insert(update.sequence, left);
+        let marked = self.show_unlisted(update)?;
+        if let Some(left) = self.untaken.get_mut(&update.sequence) {
+            left.marked = marked;
         }
-        // A chat that marks no message is told once, of a wait that lasts.
+        Ok(())
+    }
+
+    /// Tells each chat that marks no message, once, of a wait that lasts.
+    fn tell_left(&mut self) -> Result<()> {
         let lasts = self.passing_wait;
-        let left = self.untaken.as_mut().context("No input was left")?;
-        if left.told || left.since.elapsed() < lasts {
-            return Ok(());
+        let due = |left: &Left| !left.marked && !left.told && left.since.elapsed() >= lasts;
+        let mut chats: Vec<Destination> = Vec::new();
+        for left in self.untaken.values().filter(|left| due(left)) {
+            if !chats.contains(&left.destination) {
+                chats.push(left.destination.clone());
+            }
         }
-        left.told = true;
-        self.notice(
-            &update.destination,
-            &format!("{WHY}. Your message goes once it can."),
-        )
+        for chat in chats {
+            let mut told = false;
+            for left in self.untaken.values_mut() {
+                if left.destination == chat {
+                    told |= std::mem::replace(&mut left.told, true) && !left.marked;
+                }
+            }
+            if !told {
+                self.notice(&chat, &format!("{WHY}. What you sent goes once it can."))?;
+            }
+        }
+        Ok(())
     }
 
     /// One left before was taken now: it waits no longer, unless for something else.
     pub(super) fn taken(&mut self, update: &Incoming) {
-        if !self.was_left(update) {
+        if self.untaken.remove(&update.sequence).is_none() {
             return;
         }
-        self.untaken = None;
         let mut topics = self.state.topics.iter();
         let topic = topics.find(|topic| topic.destination.as_ref() == Some(&update.destination));
         let key = topic.map(|topic| topic.conversation_key.clone());
