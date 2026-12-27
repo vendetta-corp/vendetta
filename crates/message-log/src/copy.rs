@@ -30,7 +30,8 @@ const COPIED: &str = "CREATE TABLE IF NOT EXISTS copied (
     epoch TEXT NOT NULL,
     rev   INTEGER NOT NULL,
     seen  INTEGER NOT NULL,
-    past  TEXT NOT NULL              -- the openings before it, as JSON
+    -- The openings before it, as JSON. A coordinator set back to a version that had none names none.
+    past  TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS told (rev INTEGER NOT NULL);
 INSERT INTO told SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM told);";
@@ -164,7 +165,10 @@ impl Copied {
     /// Takes the changes that follow on where it stands, all or none, but nothing of a chat that was
     /// deleted here. Others are [`Error::NotNext`], and with too little room it takes none.
     pub fn take(&mut self, changes: &Changes) -> Result<()> {
-        if self.stands()? != changes.from {
+        // A computer set back to a version that names no openings before its place gives none back.
+        let place =
+            |at: &Option<Position>| at.as_ref().map(|at| (at.epoch.clone(), at.rev, at.seen));
+        if place(&self.stands()?) != place(&changes.from) {
             return Err(Error::NotNext);
         }
         self.now.disk.accepts()?;
