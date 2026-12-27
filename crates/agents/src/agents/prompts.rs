@@ -79,14 +79,16 @@ pub fn waits_since(conversation: &str, at_ms: i64) -> bool {
     })
 }
 
-/// Who else than the owner sent `conversation` the prompt `text`, stored at `at_ms`, as far as this
-/// worker remembers; none outside it.
-pub fn sender_of(conversation: &str, text: &str, at_ms: i64) -> Option<Origin> {
-    let prompts = installed()?;
+/// Who else than the owner sent `conversation` the prompt `text` by `at_ms`, when it was stored, and
+/// when each last did, the last first, as far as this worker remembers; none outside it.
+pub fn senders_of(conversation: &str, text: &str, at_ms: i64) -> Vec<(Origin, i64)> {
+    let Some(prompts) = installed() else {
+        return Vec::new();
+    };
     let prompts = prompts
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    prompts.sender_of(conversation, text, at_ms)
+    prompts.senders_of(conversation, text, at_ms)
 }
 
 /// Tells the worker who sent a prompt this process submitted outside it
@@ -413,7 +415,7 @@ impl Prompts {
         self.unsaved = true;
     }
 
-    fn sender_of(&self, conversation: &str, text: &str, at_ms: i64) -> Option<Origin> {
+    fn senders_of(&self, conversation: &str, text: &str, at_ms: i64) -> Vec<(Origin, i64)> {
         let hash = vendetta_protocol::reference::prompt_hash(text);
         // Noted once it was taken, a moment after its harness may have stored it.
         let sent = |kept: &&Remembered| {
@@ -421,8 +423,11 @@ impl Prompts {
                 && kept.text_hash == hash
                 && kept.changed_ms <= at_ms + 5_000
         };
-        let kept = self.remembered.iter().rev().find(sent)?;
-        Some(kept.origin.clone())
+        let mut kept: Vec<&Remembered> = self.remembered.iter().filter(sent).collect();
+        kept.sort_by_key(|kept| std::cmp::Reverse(kept.changed_ms));
+        kept.into_iter()
+            .map(|kept| (kept.origin.clone(), kept.changed_ms))
+            .collect()
     }
 
     /// Saves who sent the prompts others send in `directory`, and reads back
@@ -1488,5 +1493,24 @@ mod tests {
             MAX_UNTRACKED
         );
         assert!(list.iter().any(|p| p["prompt"] == followed.as_str()));
+    }
+
+    #[test]
+    fn who_sent_the_same_words_are_told_with_the_last_first() {
+        let mut prompts = Prompts::default();
+        let one = Origin::of(OriginKind::Agent, Some("One".into()));
+        let two = Origin::of(OriginKind::Agent, Some("Two".into()));
+        for (origin, at_ms) in [(&two, 30_000), (&one, 10_000), (&Origin::owner(), 40_000)] {
+            prompts.record(
+                "chat".into(),
+                prompt_hash("continue"),
+                origin.clone(),
+                at_ms,
+            );
+        }
+        let sent = |at_ms| prompts.senders_of("chat", " continue\n", at_ms);
+        assert_eq!(sent(50_000), [(two, 30_000), (one.clone(), 10_000)]);
+        assert_eq!(sent(24_999), [(one, 10_000)]);
+        assert!(prompts.senders_of("other", "continue", 50_000).is_empty());
     }
 }

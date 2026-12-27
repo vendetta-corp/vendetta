@@ -84,6 +84,9 @@ pub struct DialogEnd {
     /// A subagent's call, which the session's transcript does not have.
     #[serde(default)]
     pub subagent: bool,
+    /// Whether it is known that the owner answered, not a rule beside another dialog.
+    #[serde(default)]
+    pub owner: bool,
 }
 
 /// The newest model switch a bridge ran for Vendetta, by the command id it was

@@ -433,7 +433,7 @@ export const register = on => {
       // dialog beneath as Escape does.
       try { result = await Promise.race([next(e), ended]); failed = false; return result; }
       finally {
-        await bridge.askEnds(api, e.tool_use_id, entry, result);
+        void bridge.askEnds(api, e.tool_use_id, entry, result);
         const changed = bridge.callEnded(e.tool_use_id);
         await bridge.answered(api, entry, failed);
         if (changed) void bridge.publish(api);

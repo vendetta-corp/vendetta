@@ -1626,7 +1626,7 @@ fn the_worker_names_a_prompt_and_reads_which_row_it_is() {
 fn a_dialog_the_mod_saw_answered_is_told_once_and_the_oldest_go() {
     let mut host = host();
     let ended = |call: &str, session: &str| {
-        json!({"v": 1, "session_id": session, "call": call, "tool": "Bash", "allowed": true, "subagent": false})
+        json!({"v": 1, "session_id": session, "call": call, "tool": "Bash", "allowed": true, "subagent": false, "owner": true})
             .to_string()
     };
     for refused in [

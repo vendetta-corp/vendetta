@@ -486,7 +486,7 @@ impl Keeper {
             Some((session_agent(&key.0, pid, &key.1)?, start))
         });
         let Some(Told { fates, rows, .. }) =
-            agent.and_then(|(agent, start)| (self.asks)(&agent, &start))
+            agent.and_then(|(agent, start)| self.tells(key, &agent, &start))
         else {
             return Ok(());
         };
@@ -518,12 +518,27 @@ impl Keeper {
 
     /// The permission dialogs the owner answered in the conversation, as its bridge remembers them.
     /// The transcript says nothing of most.
-    pub(super) fn dialog_ends(&self, key: &Key) -> Vec<DialogEnd> {
+    pub(super) fn dialog_ends(&mut self, key: &Key) -> Vec<DialogEnd> {
         let target = self.targets.get(key).filter(|target| target.live);
-        let running = target.and_then(|target| target.process.as_ref());
-        let told = running
-            .and_then(|(pid, start)| (self.asks)(&session_agent(&key.0, *pid, &key.1)?, start));
+        let running = target.and_then(|target| target.process.clone());
+        let told = running.and_then(|(pid, start)| {
+            let agent = session_agent(&key.0, pid, &key.1)?;
+            self.tells(key, &agent, &start)
+        });
         told.map(|told| told.dialog_ends).unwrap_or_default()
+    }
+
+    /// What the bridge of the conversation's agent tells. One that hangs is waited for once in a
+    /// transcript's reading, not at each of its parts: every chat waits with it.
+    fn tells(&mut self, key: &Key, agent: &Agent, start: &str) -> Option<Told> {
+        if self.silent.contains(key) {
+            return None;
+        }
+        let told = (self.asks)(agent, start);
+        if told.is_none() && self.queue.contains(key) {
+            self.silent.insert(key.clone());
+        }
+        told
     }
 
     /// Follows the messages no row was read for yet.

@@ -1144,17 +1144,18 @@ fn how_a_permission_was_decided_is_a_row_of_its_own() {
     let start = crate::agents::discovery::process_start(std::process::id());
     keeper.targets.get_mut(&key()).unwrap().process = Some((std::process::id(), start));
     keeper.asks = |_, _| {
-        let end = |call: &str, allowed, subagent| vendetta_harness::native::DialogEnd {
+        let end = |call: &str, allowed, subagent, owner| vendetta_harness::native::DialogEnd {
             call: call.into(),
             tool: "Bash".into(),
             allowed,
             at_ms: 7,
             subagent,
+            owner,
         };
         let dialog_ends = vec![
-            end("e", true, false),
-            end("not-read", true, false),
-            end("s", false, true),
+            end("e", true, false, true),
+            end("not-read", true, false, true),
+            end("s", false, true, false),
         ];
         Some(Told {
             fates: Vec::new(),
@@ -1196,7 +1197,7 @@ fn how_a_permission_was_decided_is_a_row_of_its_own() {
             row("b", false, "rule"),
             row("c", true, "owner"),
             row("e", true, "owner"),
-            (None, json!(false), json!("owner")),
+            (None, json!(false), json!("unknown")),
         ]
     );
 }
@@ -1236,7 +1237,7 @@ fn a_prompt_somebody_else_sent_names_its_sender_also_when_read_again() {
     let mut keeper = desk.keeper();
     desk.read(&mut keeper);
     let chat = keeper.chats[&key()].id.clone();
-    let read_again = |sender: &dyn Fn(&str, i64) -> Option<Origin>| {
+    let read_again = |senders: &part::Senders| {
         let whole = LogRead {
             session: session(&key(), Some(&desk.transcript())),
             offset: 0,
@@ -1244,18 +1245,100 @@ fn a_prompt_somebody_else_sent_names_its_sender_also_when_read_again() {
         };
         let part = desk.claude.log_part(&whole).unwrap().unwrap();
         let told = part::Told {
-            sender,
+            senders,
             ..Default::default()
         };
         part::keep(&mut keeper.log(), &chat, part.records, &told, None).unwrap();
         rows(&keeper)[0].clone()
     };
-    assert_eq!(read_again(&|_, _| None).sender, None);
+    assert_eq!(read_again(&|_, _| Vec::new()).sender, None);
     let origin = Origin::of(OriginKind::Agent, Some("Tester".into()));
-    for sender in [Some(origin), None] {
-        let row = read_again(&|_, _| sender.clone());
+    for sent in [vec![(origin, 0)], Vec::new()] {
+        let row = read_again(&|_, _| sent.clone());
         let data: Value = serde_json::from_str(row.data.as_deref().unwrap()).unwrap();
         assert_eq!(row.sender.as_deref(), Some("agent"));
         assert_eq!(data["origin"]["name"], "Tester");
+    }
+}
+
+/// A sending names one message: the owner's own with the same words is nobody else's, in the same
+/// part or a later one.
+#[test]
+fn the_same_words_again_are_not_the_one_s_who_sent_them_before() {
+    use crate::agents::prompts::{Origin, OriginKind};
+    let desk = Desk::new("log-same-words");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let chat = keeper.chats[&key()].id.clone();
+    let agent = |name: &str| Origin::of(OriginKind::Agent, Some(name.into()));
+    // Both noted a moment after the harness stored theirs.
+    let sent = [(agent("Second"), 200_100), (agent("First"), 100_100)];
+    let keep = |messages: &[(&str, i64)]| {
+        let records = messages
+            .iter()
+            .map(|(source, ts_ms)| vendetta_harness::wire::LogRecord {
+                source: (*source).into(),
+                part: 0,
+                ts_ms: *ts_ms,
+                said: vendetta_harness::wire::LogSaid::Prompt {
+                    text: "continue".into(),
+                    images: Vec::new(),
+                    command: false,
+                    unshown: false,
+                    given: false,
+                },
+            });
+        let told = part::Told {
+            senders: &|_, at_ms| {
+                let sent = sent.iter().filter(|(_, sent_ms)| *sent_ms <= at_ms + 5_000);
+                sent.cloned().collect()
+            },
+            ..Default::default()
+        };
+        part::keep(&mut keeper.log(), &chat, records.collect(), &told, None).unwrap();
+        let all = rows(&keeper);
+        let named = all.iter().filter(|row| row.text == "continue").map(|row| {
+            let data: Option<Value> =
+                (row.data.as_deref()).map(|it| serde_json::from_str(it).unwrap());
+            data.and_then(|data| Some(data["origin"]["name"].as_str()?.to_owned()))
+        });
+        named.collect::<Vec<_>>()
+    };
+    let names = [Some("First".to_owned()), Some("Second".to_owned()), None];
+    let messages = [("a", 100_000), ("b", 200_000), ("c", 900_000)];
+    assert_eq!(keep(&messages[..2]), names[..2]);
+    assert_eq!(keep(&messages[2..]), names);
+    // All read again at once, as after an update.
+    assert_eq!(keep(&messages), names);
+}
+
+/// A bridge that does not answer is waited for once in a reading, however many parts that has.
+#[test]
+fn a_bridge_that_does_not_answer_is_asked_once_in_a_reading() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let desk = Desk::new("log-silent");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let start = crate::agents::discovery::process_start(std::process::id());
+    keeper.targets.get_mut(&key()).unwrap().process = Some((std::process::id(), start));
+    keeper.asks = |_, _| {
+        ASKED.fetch_add(1, Ordering::Relaxed);
+        None
+    };
+    let long = |n: usize| {
+        let said = json!([{"type": "text", "text": "word ".repeat(150_000)}]);
+        desk.record(&format!("long-{n}"), "assistant", "end_turn", said)
+    };
+    for reading in 1..=2 {
+        desk.write(&(0..4).map(|n| long(reading * 10 + n)).collect::<Vec<_>>());
+        keeper.queue.push_back(key());
+        desk.read(&mut keeper);
+        keeper.leave_first();
+        assert_eq!(ASKED.load(Ordering::Relaxed), reading);
     }
 }

@@ -84,8 +84,9 @@ impl Hub {
             "anchor": log_anchor(row), "origin": origin,
         }))
         .ok()?;
-        let files = (entry.anchor.as_ref())
-            .map(|anchor| self.media().reply_files(topic.as_deref(), anchor))
+        // With no chat here none is known: no topic would be the root chat.
+        let files = (entry.anchor.as_ref().zip(topic.as_deref()))
+            .map(|(anchor, topic)| self.media().reply_files(Some(topic), anchor))
             .unwrap_or_default();
         let carried = (row.request.as_ref().filter(|_| owner))
             .and_then(|request| self.media().carried(request));

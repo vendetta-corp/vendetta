@@ -331,6 +331,8 @@ pub enum DecidedBy {
     Owner,
     /// One the owner or the harness set, with nobody asked.
     Rule,
+    /// Either of them: which is not known.
+    Unknown,
 }
 
 impl LogSaid {

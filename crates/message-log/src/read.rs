@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Params};
 use std::{
     fs,
     io::{self, Read as _, Seek as _, SeekFrom},
+    ops::RangeInclusive,
 };
 
 const CHAT: &str = "SELECT id, home, term, harness, conversation, project, title, created_ms, \
@@ -84,6 +85,16 @@ impl Log {
             "WHERE chat.harness = ?1 AND chat.conversation = ?2 AND row.at_ms > ?3
                  ORDER BY row.key",
             (harness, conversation, at_ms),
+        )
+    }
+
+    /// The messages of `chat` said within `at_ms`.
+    pub fn messages(&self, chat: &str, at_ms: RangeInclusive<i64>) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.kind = 'message' AND row.at_ms BETWEEN ?2 AND ?3
+                 ORDER BY row.key",
+            (chat_no(&self.db, chat)?, at_ms.start(), at_ms.end()),
         )
     }
 

@@ -314,6 +314,8 @@ struct Keeper {
     /// Messages given and not read yet, and how a harness's bridge is asked for them.
     given: BTreeMap<Key, given::Messages>,
     asks: fn(&Agent, &str) -> Option<Told>,
+    /// Those being read whose bridge did not answer: not asked again until they are read to the end.
+    silent: HashSet<Key>,
     /// Until every transcript was read to its end once; whether one could not be, and how much was.
     reading: bool,
     failed: bool,
@@ -354,6 +356,7 @@ impl Keeper {
             without: HashSet::new(),
             given: BTreeMap::new(),
             asks: |agent, start| interactive::told(agent, start).ok(),
+            silent: HashSet::new(),
             reading: true,
             failed: false,
             bytes: 0,
@@ -416,7 +419,7 @@ impl Keeper {
                 }
             };
             if !more {
-                self.queue.pop_front();
+                self.leave_first();
             }
         } else if let Some(key) = self.due_check(now) {
             match harness_link::link(&key.0) {
@@ -436,6 +439,13 @@ impl Keeper {
             return Ok(self.next_look.min(self.next_list).duration_since(now));
         }
         Ok((now.elapsed() * REST).min(LONGEST_REST))
+    }
+
+    /// The first of the queue is read as far as it goes for now.
+    fn leave_first(&mut self) {
+        if let Some(key) = self.queue.pop_front() {
+            self.silent.remove(&key);
+        }
     }
 
     /// Every transcript was read to its end once since the start.
@@ -665,7 +675,7 @@ impl Keeper {
                 true => Vec::new(),
                 false => self.dialog_ends(key),
             },
-            sender: &|text, at_ms| crate::agents::prompts::sender_of(&conversation, text, at_ms),
+            senders: &|text, at_ms| crate::agents::prompts::senders_of(&conversation, text, at_ms),
         };
         if restarted || again.is_some() {
             let mut order = again.map(|again| again.order).unwrap_or_default();

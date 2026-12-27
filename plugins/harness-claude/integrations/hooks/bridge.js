@@ -892,15 +892,16 @@ export class NativeBridge {
   async askEnds(api, id, entry, result) {
     const ask = this.asks.get(id);
     if (!ask?.shown) return;
-    if (entry.approval) await this.tellDecision(api, id, ask, entry.approval.command.allow);
+    if (entry.approval) await this.tellDecision(api, id, ask, entry.approval.command.allow, true);
     else if (result?.isError === true) await this.tellDecision(api, id, ask, false);
   }
   // For the message log: Claude's transcript has no word of a call allowed, nor
-  // of a subagent's. Never what the call was given.
-  async tellDecision(api, call, ask, allowed) {
+  // of a subagent's. Never what the call was given. With dialogs known by
+  // Claude's state alone, auto mode may have decided this one beside another's.
+  async tellDecision(api, call, ask, allowed, owner = !this.dialogsByState) {
     const { socket, session } = this;
     try {
-      if (socket) await this.post(api, socket, 'decision', { v: 1, session_id: session, call, tool: ask.tool, allowed, subagent: ask.agent !== null });
+      if (socket) await this.post(api, socket, 'decision', { v: 1, session_id: session, call, tool: ask.tool, allowed, subagent: ask.agent !== null, owner });
     } catch { /* Said nowhere, the log has no row of it. */ }
   }
   // A subagent's call ending closes its ask; true when what is shown changed.

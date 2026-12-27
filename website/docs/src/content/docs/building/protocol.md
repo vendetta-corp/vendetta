@@ -798,7 +798,7 @@ its record: a tool call's key, as `read_agent_tool` takes it; of a message given
 `source` the send's `row` has; of anything else, what `pieces` and `record` call it. A tool call's
 `data` has its whole `line`, as progress shows it but for the key; a question's or plan's has
 `asked`, what it asks. A `decision` says how a permission dialog ended: its text the tool, `about` the
-call's row, its `data` `{call, allowed, by}` (`by` `owner` or `rule`), never what the call was given. A
+call's row, its `data` `{call, allowed, by}` (`by` `owner`, `rule` or `unknown`), never what the call was given. A
 place (`at`) is given back as it came. A kept chat is deleted with `delete_agent` and its
 conversation key, also when no agent is listed for it.
 

@@ -742,7 +742,7 @@ impl Host {
                 Ok(json!({"v":1,"ok":true}))
             }
             "/decision" => {
-                let ended: super::Ended = serde_json::from_slice(bytes)?;
+                let ended: crate::bridge::wire::Ended = serde_json::from_slice(bytes)?;
                 ensure!(
                     ended.v == 1
                         && ended.session_id == self.identity.session_id
@@ -762,6 +762,7 @@ impl Host {
                         allowed: ended.allowed,
                         at_ms: chrono::Utc::now().timestamp_millis(),
                         subagent: ended.subagent,
+                        owner: ended.owner,
                     });
                 }
                 let old = self.dialog_ends.len().saturating_sub(MAX_FATES);

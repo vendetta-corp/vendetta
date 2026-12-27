@@ -114,6 +114,8 @@ fn a_reply_s_row_has_its_files_and_one_that_was_not_kept_none() {
         let path = PathBuf::from(format!("/work/{index}.png"));
         (media.record_export(topic.as_deref(), &anchor, &path, &id)).unwrap();
         ids.push(id);
+        // The root chat gave the same words with the same.
+        (media.record_export(None, &anchor, &path, ids.last().unwrap())).unwrap();
     }
     let draw = |topic: &Option<String>, text: &str| {
         let row = row("reply", text, json!({}));

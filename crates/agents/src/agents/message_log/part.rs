@@ -13,13 +13,19 @@ use vendetta_protocol::rpc::conversation::{Origin, OriginKind};
 /// before this one, nor by its copy.
 pub(super) const DECISION: &str = "decision";
 
+/// Who sent a message of these words up to a time, and when each did, the last first.
+pub(super) type Senders<'a> = dyn Fn(&str, i64) -> Vec<(Origin, i64)> + 'a;
+
+/// How much later a message is known to be sent than its harness may have stored it.
+pub(super) const NOTED_MS: i64 = 5_000;
+
 /// What is known of a part's records beside the transcript.
 pub(super) struct Told<'a> {
     /// The messages given that some of them are.
     pub(super) tied: &'a [StoredRow],
     pub(super) dialog_ends: Vec<DialogEnd>,
-    /// Who sent a prompt that does not say it, by its words and time.
-    pub(super) sender: &'a dyn Fn(&str, i64) -> Option<Origin>,
+    /// Who may have sent a prompt that does not say it, by its words and time.
+    pub(super) senders: &'a Senders<'a>,
 }
 
 impl Default for Told<'_> {
@@ -27,7 +33,7 @@ impl Default for Told<'_> {
         Self {
             tied: &[],
             dialog_ends: Vec::new(),
-            sender: &|_, _| None,
+            senders: &|_, _| Vec::new(),
         }
     }
 }
@@ -105,7 +111,7 @@ pub(super) fn keep(
                     keep_end(&mut entry.content.data, known.as_deref());
                 }
                 if entry.kind == Kind::Message && entry.request.is_none() {
-                    find_sender(log, chat, &mut entry, told.sender)?;
+                    find_sender(log, chat, &mut entry, &entries, told.senders)?;
                 }
                 entries.push(entry);
             }
@@ -124,7 +130,10 @@ pub(super) fn keep(
             }
             let decided = Decided {
                 allowed: end.allowed,
-                by: DecidedBy::Owner,
+                by: match end.owner {
+                    true => DecidedBy::Owner,
+                    false => DecidedBy::Unknown,
+                },
             };
             let about = row.map(|row| row.key);
             entries.push(decision(&end.call, about, (end.at_ms, &end.tool, decided)));
@@ -166,17 +175,38 @@ pub(super) fn another(origin: &Origin) -> bool {
 }
 
 /// Who sent the prompt `entry`, where its words do not say it: as the worker remembers, else as
-/// its row had it.
+/// its row had it. A sending names one message: with the same words said since, by one in the log
+/// or in `before`, that was it, and this may be the owner's.
 fn find_sender(
     log: &Log,
     chat: &str,
     entry: &mut Entry,
-    sender: &dyn Fn(&str, i64) -> Option<Origin>,
+    before: &[Entry],
+    senders: &Senders,
 ) -> Result<()> {
     let content = &mut entry.content;
     let mut data = told(content.data.take());
     if content.sender.is_none() && data.get("command") != Some(&true.into()) {
-        let origin = match sender(&content.text, content.at_ms) {
+        let (text, at_ms) = (content.text.trim(), content.at_ms);
+        let mut origin = None;
+        for (sender, sent_ms) in senders(text, at_ms) {
+            let since = sent_ms - NOTED_MS..=at_ms;
+            let is_it = |source: Option<&Source>, words: &str, said_ms: i64| {
+                source != Some(&entry.source) && since.contains(&said_ms) && words.trim() == text
+            };
+            let here = before.iter().any(|entry| {
+                let said = &entry.content;
+                entry.kind == Kind::Message && is_it(Some(&entry.source), &said.text, said.at_ms)
+            });
+            let spent = here
+                || (log.messages(chat, since.clone())?.iter())
+                    .any(|row| is_it(row.source.as_ref(), &row.text, row.at_ms));
+            if !spent {
+                origin = Some(sender);
+                break;
+            }
+        }
+        let origin = match origin {
             Some(origin) => json!(origin),
             None => {
                 let known = log.find(chat, &entry.source)?;
