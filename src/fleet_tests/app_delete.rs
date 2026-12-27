@@ -153,8 +153,11 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
     let stop = Arc::new(AtomicBool::new(false));
     // A chat bound once the plan of its deletion was read twice, before it is carried out.
     let late: Chats = Arc::default();
+    // The process whose chat goes to another, `(from, to)`, once a plan read it.
+    let moving: Arc<Mutex<Option<(String, String)>>> = Arc::default();
     let answering = {
         let (chats, late, stop) = (chats.clone(), late.clone(), stop.clone());
+        let moving = moving.clone();
         let socket = socket.clone();
         // Its own connection, as the router's service is apart from the router.
         let service = serve_bound_topics(&socket, APP);
@@ -171,6 +174,14 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
                     asked_of_late += 1;
                     if asked_of_late == 2 {
                         chats.lock().unwrap().append(&mut late);
+                    }
+                }
+                let mut moving = moving.lock().unwrap();
+                if let Some((_, to)) = moving.take_if(|(from, _)| process == from.as_str()) {
+                    for (_, its, _) in chats.lock().unwrap().iter_mut() {
+                        if process == its.as_str() {
+                            its.clone_from(&to);
+                        }
                     }
                 }
             }
@@ -247,6 +258,29 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
         assert_eq!(request["state"], "ready", "{request}");
     }
     assert!(!theirs.alive() && !ours.alive());
+
+    // Its chat goes to a process the conversation runs in again before the plan is carried out:
+    // nothing of it is deleted.
+    let again = a.0.start_agent(&a.0.dir, "app-delete-again");
+    let mut on_a = wait(
+        || "A lists its second agent idle".into(),
+        || listed(None, again.pid),
+    );
+    vendetta_protocol::computers::name(&a_id, &mut on_a);
+    let key = |name: &str| on_a[name].as_str().unwrap().to_owned();
+    let (conversation, from) = (key("conversation_key"), key("process_key"));
+    let to = on_b["process_key"].as_str().unwrap().to_owned();
+    (chats.lock().unwrap()).push((conversation.clone(), from.clone(), "t4".into()));
+    *moving.lock().unwrap() = Some((from, to));
+    let refused = app
+        .call("delete_agent", json!({"agent": conversation}))
+        .unwrap();
+    assert_ne!(refused["deleted"], true, "{refused}");
+    let told = "It was stopped but not deleted; delete it again";
+    assert!(refused.to_string().contains(told), "{refused}");
+    assert!(moving.lock().unwrap().is_none());
+    let requests = app.call("deletions_list", json!({})).unwrap();
+    assert!(!requests.to_string().contains(&conversation), "{requests}");
 
     // Deleted on B itself, as its chooser or auto-delete does: B tells the
     // coordinator, and A deletes the app's chat as well.

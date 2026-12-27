@@ -618,7 +618,10 @@ fn binders_running(serving: &[(String, String)]) -> Result<()> {
 
 /// Refused as other chats are bound to a conversation of the plan by now; nothing was written.
 #[derive(Debug)]
-pub struct ChatsChanged;
+pub struct ChatsChanged {
+    /// Every chat confirmed is still there, beside others.
+    pub added: bool,
+}
 
 impl std::fmt::Display for ChatsChanged {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -627,6 +630,20 @@ impl std::fmt::Display for ChatsChanged {
 }
 
 impl std::error::Error for ChatsChanged {}
+
+/// Whether the chats bound `now` are those `confirmed`, entry by entry.
+pub(super) fn chats_unchanged(
+    now: &[Vec<TopicRef>],
+    confirmed: &[(Entry, Vec<TopicRef>)],
+) -> std::result::Result<(), ChatsChanged> {
+    let mut pairs = now.iter().zip(confirmed.iter().map(|(_, bound)| bound));
+    if pairs.clone().all(|(now, confirmed)| now == confirmed) {
+        return Ok(());
+    }
+    // One gone from any of them may be with a process the conversation runs in again.
+    let added = pairs.all(|(now, confirmed)| confirmed.iter().all(|chat| now.contains(chat)));
+    Err(ChatsChanged { added })
+}
 
 pub fn prepare(directory: &Path, entries: &[(Entry, Vec<TopicRef>)]) -> Result<Vec<Request>> {
     prepare_from(directory, entries, &ask_services)
@@ -639,13 +656,15 @@ fn prepare_from(
 ) -> Result<Vec<Request>> {
     let _parent = private_directory(directory)?;
     // Validate the whole confirmation before writing any authority.
-    for (entry, confirmed) in entries {
+    let mut now = Vec::with_capacity(entries.len());
+    for (entry, _) in entries {
         ensure!(
             entry.pid > 0 && !entry.boot.is_empty() && !entry.process_start.is_empty(),
             "Conversation has incomplete process identity"
         );
-        ensure!(topics_from(entry, source)? == *confirmed, ChatsChanged);
+        now.push(topics_from(entry, source)?);
     }
+    chats_unchanged(&now, entries)?;
     let path = directory.join("lifecycle");
     let _lock = private_directory(&path)?;
     let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
@@ -1013,9 +1032,15 @@ mod tests {
         let rebound = binding(&resumed, "10");
         assert_eq!(topics_from(&resumed, &rebound).unwrap(), confirmed);
         assert!(topics_from(&original, &rebound).unwrap().is_empty());
-        let refused = prepare_from(root.path(), &[(original, confirmed)], &rebound).unwrap_err();
-        assert!(refused.is::<ChatsChanged>(), "{refused:#}");
-        assert!(list(root.path()).unwrap().is_empty());
+        let added = |entries: &[(Entry, Vec<TopicRef>)]| {
+            let refused = prepare_from(root.path(), entries, &rebound).unwrap_err();
+            assert!(list(root.path()).unwrap().is_empty());
+            refused.downcast::<ChatsChanged>().unwrap().added
+        };
+        assert!(!added(&[(original.clone(), confirmed.clone())]));
+        // One bound since is told apart, but never hides one that is gone.
+        assert!(added(&[(resumed.clone(), Vec::new())]));
+        assert!(!added(&[(resumed, Vec::new()), (original, confirmed)]));
     }
 
     #[test]

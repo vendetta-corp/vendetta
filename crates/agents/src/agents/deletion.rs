@@ -4,6 +4,7 @@
 use crate::{
     agents::discovery::{Monitor, State},
     agents::history::Recorded as _,
+    agents::lifecycle::{ChatsChanged, chats_unchanged},
     agents::stopping,
     terminals::terminal::{Terminal, Terminals},
 };
@@ -438,13 +439,16 @@ pub fn carry_out(
 }
 
 /// Runs `delete`, which plans and carries out what nobody was shown the chats of, again while a
-/// chat was bound or let go between the two, as one of an agent that just started is: nothing was
-/// deleted then, and the next plan has it.
+/// chat was bound between the two, as one of an agent that just started is: nothing was deleted
+/// then, and the next plan has it. One let go refuses: its conversation may run again.
 pub fn with_chats_of_now<T>(mut delete: impl FnMut() -> Result<T>) -> Result<T> {
     const TRIES: usize = 5;
     for _ in 1..TRIES {
         match delete() {
-            Err(error) if error.is::<crate::agents::lifecycle::ChatsChanged>() => {}
+            Err(error)
+                if error
+                    .downcast_ref()
+                    .is_some_and(|ChatsChanged { added }| *added) => {}
             done => return done,
         }
     }
@@ -507,16 +511,10 @@ pub fn carry_out_told(
     fresh.scoped_members = vendetta_protocol_rt::deletion::scope_members(&confirmed.scopes, &panes);
     fresh.scopes = confirmed.scopes.clone();
     if serde_json::to_value(&fresh)? != serde_json::to_value(confirmed)? {
-        let chats = |plan: &Deletion| -> Vec<_> {
-            plan.entries
-                .iter()
-                .map(|(_, bound)| bound.clone())
-                .collect()
-        };
-        anyhow::ensure!(
-            chats(&fresh) == chats(confirmed),
-            crate::agents::lifecycle::ChatsChanged
-        );
+        let now: Vec<_> = (fresh.entries.iter())
+            .map(|(_, bound)| bound.clone())
+            .collect();
+        chats_unchanged(&now, &confirmed.entries)?;
         anyhow::bail!("Selected panes changed; review a fresh confirmation");
     }
     vendetta_protocol_rt::deletion::validate_members(&fresh, &panes)?;

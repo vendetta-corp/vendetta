@@ -375,6 +375,12 @@ impl Control {
                     KEPT_MEANWHILE
                 }))
             }
+            Err(error)
+                if error.is::<vendetta_agents::agents::lifecycle::ChatsChanged>()
+                    && !running.is_empty() =>
+            {
+                Ok(Err("It was stopped but not deleted; delete it again"))
+            }
             Err(error) => Err(error),
         }
     }
