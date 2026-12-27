@@ -94,7 +94,7 @@ struct Noted {
 
 /// Deletes the rows of deleted conversations, soon. One that cannot be noted is said so here; the
 /// history knows it as deleted for a week still.
-pub(super) fn forget(gone: &[String]) -> std::io::Result<()> {
+pub fn forget(gone: &[String]) -> std::io::Result<()> {
     let mut done = Ok(());
     // No log was ever kept here.
     if !directory().is_dir() {

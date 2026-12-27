@@ -297,11 +297,20 @@ pub fn carry_out(
     Ok(continues)
 }
 
+/// [`carry_out`] of a removed sandbox's: what was said in it stays in the message log, until its
+/// owner deletes the chat.
+pub fn carry_out_removed(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> Result<()> {
+    let (_, gone, _) = carried_out(confirmed, terminals, chooser)?;
+    tell(&gone);
+    Ok(())
+}
+
 /// A conversation deleted that left no entry to plan with, only what Vendetta
 /// holds of it: forgotten, and told as [`carry_out`] tells its own.
 pub fn forgotten(conversation: &str, processes: Vec<String>) {
     let gone = [conversation.to_owned()];
     forget(&gone, &processes);
+    forget_log(&gone);
     let [conversation] = gone;
     tell(&[DeletedConversation {
         conversation,
@@ -322,6 +331,17 @@ pub fn carry_out_told(
     terminals: &Terminals,
     chooser: u32,
 ) -> Result<(Option<String>, Vec<DeletedConversation>)> {
+    let (continues, gone, conversations) = carried_out(confirmed, terminals, chooser)?;
+    forget_log(&conversations);
+    Ok((continues, gone))
+}
+
+/// Carries `confirmed` out, but for the log: also the conversations deleted, by their keys.
+fn carried_out(
+    confirmed: &Deletion,
+    terminals: &Terminals,
+    chooser: u32,
+) -> Result<(Option<String>, Vec<DeletedConversation>, Vec<String>)> {
     let server = terminals.server_key()?;
     let mut panes = terminals.panes()?;
     Monitor::default().refresh(&mut panes);
@@ -382,15 +402,14 @@ pub fn carry_out_told(
         .map(|(entry, _)| crate::agents::lifecycle::process(entry))
         .collect();
     forget(&gone, &processes);
-    let gone = gone
-        .into_iter()
+    let told = (gone.iter())
         .zip(processes)
         .map(|(conversation, process)| DeletedConversation {
-            conversation,
+            conversation: conversation.clone(),
             processes: vec![process],
         })
         .collect();
-    Ok((continues, gone))
+    Ok((continues, told, gone))
 }
 
 /// Forgets what Vendetta holds of deleted conversations `gone`, run by
@@ -437,12 +456,15 @@ fn forget(gone: &[String], processes: &[String]) {
     // starts fresh when they start it again.
     let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
     let _ = crate::agents::bindings::forget_conversations(&deleted);
-    // Their rows in the message log; the harness's own files stay.
-    let _ = crate::agents::message_log::forget(gone);
     // Their drawn pictures.
     crate::agents::pictures::forget(&deleted);
     // Notes, grants, and workflow roles, above agents.
     crate::agents::above::above().forget(gone, processes);
+}
+
+/// Their rows in the message log; the harness's own files stay.
+fn forget_log(gone: &[String]) {
+    let _ = crate::agents::message_log::forget(gone);
 }
 
 #[cfg(test)]

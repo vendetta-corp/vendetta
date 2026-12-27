@@ -78,6 +78,15 @@ impl Found {
         })
     }
 
+    pub fn is_live(&self) -> bool {
+        self.live
+    }
+
+    /// The greatest goes first: running ones, then the newest.
+    pub fn recency(&self) -> (bool, i64) {
+        (self.live, self.updated_ms)
+    }
+
     /// Its harness, and what it is called in the log.
     pub fn key(&self) -> (&str, &str) {
         logged_identity(&self.conversation).unwrap_or_default()
@@ -405,7 +414,10 @@ pub fn take(found: &Found, asked: &TranscriptPart, part: &TranscriptBytes) -> Re
         let of = |known: &&Copy| known.sandbox() == copy.sandbox();
         let sandbox: u64 = store.copies.values().filter(of).map(whole).sum();
         let name = copy.sandbox().to_owned();
-        let anew = asked.from > 0 && !is_same(copy, asked.from, part.size, &head, &before)?;
+        // One that is gone, or empty for now, is not another.
+        let anew = part.size > 0
+            && asked.from > 0
+            && !is_same(copy, asked.from, part.size, &head, &before)?;
         let new = data.len() as u64;
         let over = taken + new > CHAT_BYTES || sandbox + new > SANDBOX_BYTES;
         if over || anew && copies >= COPIES {
