@@ -1,0 +1,232 @@
+//! A conversation another worker has is resumed from this one by whoever may
+//! resume it there: a member by its manager, and by `vendetta agent send` to
+//! it. A declared one stays the owner's.
+
+use super::*;
+
+const TEXT: &str = "sent to the ended member";
+
+/// Its own live agent of `conversation`.
+fn live(worker: &Worker, conversation: &str) -> Option<Value> {
+    worker.call("list_agents", json!({}))["agents"]
+        .as_array()?
+        .iter()
+        .find(|agent| agent["worker"].is_null() && agent["conversation_key"] == conversation)
+        .cloned()
+}
+
+/// Agent `name` of `worker` in its tmux session, idle after a reply, and its conversation.
+fn agent(worker: &Worker, name: &str) -> (crate::world::Agent, String) {
+    let folder = worker.0.dir.join(name);
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+    let agent = worker
+        .0
+        .start_agent_in_tmux(worker.tmux_socket(), "Work", &folder, name);
+    worker.0.reply(&agent, "Done.");
+    worker.0.status(&agent, json!({"state": "idle"}));
+    let conversation = wait(
+        || format!("{name} listed idle"),
+        || {
+            worker.call("list_agents", json!({}))["agents"]
+                .as_array()?
+                .iter()
+                .find(|listed| listed["worker"].is_null() && listed["pid"] == agent.pid)
+                .filter(|listed| listed["state"] == "idle")?["conversation_key"]
+                .as_str()
+                .map(str::to_owned)
+        },
+    );
+    (agent, conversation)
+}
+
+/// Ends the agent of `conversation`, until each of `workers` lists it exited
+/// by the key it has there.
+fn end(agent: &crate::world::Agent, workers: &[(&Worker, &str)]) {
+    agent.kill();
+    gone(workers);
+}
+
+/// Waits until each of `workers` lists the conversation exited.
+fn gone(workers: &[(&Worker, &str)]) {
+    for (worker, key) in workers {
+        wait(
+            || format!("{key} listed exited"),
+            || {
+                let agents = worker.call("list_agents", json!({}));
+                let running = |agent: &Value| agent["conversation_key"] == *key;
+                if agents["agents"].as_array()?.iter().any(running) {
+                    return None;
+                }
+                worker.call("list_history", json!({"conversation_key": key}))["entries"]
+                    .as_array()?
+                    .iter()
+                    .any(|entry| entry["exited"] == true)
+                    .then_some(())
+            },
+        );
+    }
+}
+
+/// `vendetta agent ARGS` on `worker`, by a program that is not its owner.
+fn cli(worker: &Worker, args: &[&str]) -> Result<()> {
+    let words = ["vendetta", "agent"].iter().chain(args);
+    let cli = <crate::Cli as clap::Parser>::try_parse_from(words).unwrap();
+    let Some(crate::Action::Agent { command }) = cli.command else {
+        unreachable!()
+    };
+    worker
+        .0
+        .run(|| vendetta_agents::agents::agent_cli::command(*command))
+}
+
+/// The agent `writer` a trusted `vendetta.toml` of `worker`'s declares, as
+/// its project's listing has it once in `state`.
+fn writer(worker: &Worker, folder: &str, state: &str) -> Value {
+    let listed = || {
+        worker.call("project_files", json!({}))["files"]
+            .as_array()?
+            .iter()
+            .find(|file| file["folder"] == folder)?["agents"]
+            .as_array()?
+            .iter()
+            .find(|agent| agent["id"] == "writer")
+            .cloned()
+    };
+    wait(
+        || format!("the declared agent {state}: {:?}", listed()),
+        || listed().filter(|agent| agent["state"] == state),
+    )
+}
+
+#[test]
+fn an_ended_member_on_another_worker_is_resumed_as_one_here() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    let b = Worker::with_tmux("b", None, |_| String::new());
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let lead = a.0.start_agent(&a.0.dir, "a-lead");
+    let bystander = a.0.start_agent(&a.0.dir, "a-bystander");
+    let theirs = b.0.start_agent(&b.0.dir, "b-bystander");
+    let (first, member) = agent(&b, "member");
+    let known = vendetta_protocol::worker_key(&b_id, &member).unwrap();
+    wait(
+        || "A lists both".into(),
+        || {
+            let listed = a.call("list_agents", json!({}));
+            let lead = listed["agents"]
+                .as_array()?
+                .iter()
+                .find(|agent| agent["pid"] == lead.pid)?["conversation_key"]
+                .clone();
+            let args = json!({"manager": lead, "members": [known]});
+            a.try_owner("assign_agents", args).ok()
+        },
+    );
+    let mut process = live(&b, &member).unwrap()["process_key"].clone();
+    // Its new process on B, once it takes input.
+    let mut resumed = |by: &str| {
+        let agent = wait(
+            || format!("{by} resumes it on B"),
+            || {
+                live(&b, &member)
+                    .filter(|agent| agent["process_key"] != process && agent["state"] == "idle")
+            },
+        );
+        process = agent["process_key"].clone();
+        b.0.agent_at(agent["pid"].as_u64().unwrap() as u32)
+    };
+    let everywhere = [(&b, member.as_str()), (&a, known.as_str())];
+
+    end(&first, &everywhere);
+    let args = json!({"id": known});
+    let receipt = a.0.as_agent(&lead, "resume_agent", args.clone()).unwrap();
+    assert!(receipt["target"].is_string(), "{receipt}");
+    let again = resumed("its manager");
+
+    // One that does not manage it is answered as one of B's own is.
+    end(&again, &everywhere);
+    b.0.as_agent(&theirs, "resume_agent", json!({"id": member}))
+        .unwrap();
+    let again = resumed("an agent of B's");
+    end(&again, &everywhere);
+    a.0.as_agent(&bystander, "resume_agent", args.clone())
+        .unwrap();
+    let again = resumed("an agent of A's");
+
+    // `send` resumes it first, and sends once.
+    end(&again, &everywhere);
+    cli(&a, &["send", &known, TEXT]).unwrap();
+    let again = resumed("a send");
+    wait(
+        || "the prompt reaches it".into(),
+        || {
+            let received = again.received();
+            let sent = received.iter().filter(|text| text.contains(TEXT)).count();
+            assert!(sent < 2, "{received:?}");
+            (sent == 1).then_some(())
+        },
+    );
+}
+
+/// The worker that has it decides, by its own project file: its owner paused it.
+#[test]
+fn a_declared_agent_of_another_worker_is_resumed_by_the_owner_alone() {
+    timers(&[
+        ("AGENT_SCAN", "250"),
+        ("PROJECT_READ", "500"),
+        ("PROJECT_FETCH", "500"),
+    ]);
+    let forge = Forge::new();
+    let file = "[agents.writer]\nprovider = \"fixture\"\n";
+    let url = forge.repo("team/shop", &[("vendetta.toml", file)]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    let b = Worker::with_tmux("b", Some(&forge), |_| String::new());
+    let shop = b.0.dir.join("shop");
+    forge.clone(&url, &shop);
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let lead = a.0.start_agent(&a.0.dir, "a-lead");
+    let theirs = b.0.start_agent(&b.0.dir, "b-bystander");
+    // An agent in the checkout files its project.
+    b.owner("create_agent", json!({"provider": "fixture", "cwd": shop}));
+    let file = wait(
+        || "B reads the project file".into(),
+        || {
+            b.call("project_files", json!({}))["files"]
+                .as_array()?
+                .iter()
+                .find(|file| file["hash"].is_string())
+                .cloned()
+        },
+    );
+    let folder = file["folder"].as_str().unwrap();
+    b.owner(
+        "trust_project",
+        json!({"folder": folder, "trusted": true, "hash": file["hash"]}),
+    );
+    let key = wait(
+        || "the declared agent's conversation is known".into(),
+        || {
+            let bound = writer(&b, folder, "running");
+            bound["conversation_key"].as_str().map(str::to_owned)
+        },
+    );
+    b.owner("close_agent", json!({"id": key}));
+    writer(&b, folder, "paused");
+    let known = vendetta_protocol::worker_key(&b_id, &key).unwrap();
+    gone(&[(&b, &key), (&a, &known)]);
+
+    let refused = |answer: Result<Value>| {
+        let error = format!("{:#}", answer.unwrap_err());
+        assert!(error.contains("declared: its project's"), "{error}");
+    };
+    let args = json!({"id": known});
+    refused(b.0.as_agent(&theirs, "resume_agent", json!({"id": key})));
+    refused(a.0.as_agent(&lead, "resume_agent", args.clone()));
+    refused(cli(&a, &["send", &known, TEXT]).map(|()| Value::Null));
+    assert!(live(&b, &key).is_none(), "a refused resume started it");
+    a.owner("resume_agent", args);
+    writer(&b, folder, "running");
+}
