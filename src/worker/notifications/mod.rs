@@ -315,7 +315,11 @@ pub(crate) fn run(
             server.owner_alert(),
             Some(server.scans()),
         )?;
-        vendetta_people::secrets::start(server.owner_alert(), config.tmux_socket())?;
+        vendetta_people::secrets::start(
+            server.owner_alert(),
+            server.owner_notice(),
+            config.tmux_socket(),
+        )?;
         vendetta_agents::agents::annotations::publish_with(server.publisher());
         vendetta_agents::agents::pictures::publish_with(server.publisher());
         vendetta_agents::agents::message_log::publish_with(server.publisher());

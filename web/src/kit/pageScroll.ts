@@ -120,5 +120,5 @@ function pageTarget(hash: string): Element | null {
   return document.getElementById(written) ?? document.getElementById(id) ?? named() ?? (/^(top)?$/i.test(id) ? document.documentElement : null);
 }
 
-/** Runs in the first script, which has `port`. Leaves it `pageTarget` as `target`. */
-export const PAGE_SCROLL = `var target=${pageTarget};(${pageScroll})(function(word){port.postMessage({method:word})},${PAGE_SCROLL_WINDOW},${SMOOTH_FOR},target);`;
+/** Runs in the first script, which has `tell`. Leaves it `pageTarget` as `target`. */
+export const PAGE_SCROLL = `var target=${pageTarget};(${pageScroll})(function(word){tell({method:word})},${PAGE_SCROLL_WINDOW},${SMOOTH_FOR},target);`;

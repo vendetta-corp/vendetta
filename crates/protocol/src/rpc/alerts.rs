@@ -85,6 +85,9 @@ pub struct Alert {
     /// The linked worker that holds it, for another worker's alert.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
+    /// The worker's own word, which a chat platform that sounds no alerts posts in its root chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub posted: bool,
 }
 
 /// Set an alert that sounds on the owner's app devices at `at_ms`, now when

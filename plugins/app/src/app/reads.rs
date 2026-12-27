@@ -333,7 +333,10 @@ pub(super) fn notify_as(state: &mut State, message: &wire::Message, alerting: bo
 /// A secret request card's notice: "Agent “Release” asks for GitHub PAT",
 /// the title quoted as the agent's own words.
 fn secret_notice(card: &wire::SecretCard) -> String {
-    let who = if card.requester.name.is_empty() {
+    let raised = card.requester.computers.as_ref();
+    let who = if let Some(names) = raised {
+        vendetta_kit::secret_card::computers(names)
+    } else if card.requester.name.is_empty() {
         "An agent".to_owned()
     } else {
         format!("Agent “{}”", card.requester.name)
@@ -342,7 +345,9 @@ fn secret_notice(card: &wire::SecretCard) -> String {
         return format!("{who} asks you for “{}”", ask.label);
     }
     if let Some(confirm) = &card.confirm {
-        return format!("{who} asks you to confirm {}", confirm.title);
+        let several = raised.is_some_and(|names| names.len() > 1);
+        let asks = if several { "ask" } else { "asks" };
+        return format!("{who} {asks} you to confirm {}", confirm.title);
     }
     match &card.save {
         Some(save) => format!("{who} asks to save {}", save.title),
