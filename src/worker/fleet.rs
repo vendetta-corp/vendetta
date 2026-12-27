@@ -691,7 +691,6 @@ const ALONE_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 /// The listings whose fleet answers are kept until another worker's event
 /// says they changed, and the events that do.
 const KEPT: &[(&str, &[Event])] = &[
-    ("list_agents", &[Event::Agents]),
     ("list_history", &[Event::History]),
     (
         "overview",
@@ -842,6 +841,10 @@ pub(super) type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
 /// whose call failed. None while the coordinator last said this worker is
 /// alone.
 pub(super) fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
+    // Told as they change, so never asked for.
+    if method == "list_agents" {
+        return super::fleet_agents::listed();
+    }
     if ALONE
         .lock()
         .unwrap()
@@ -2013,10 +2016,11 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     )
 }
 
-/// Another worker deleted one of its agents at this worker's call: the
-/// fleet's kept listings name it still, and that worker's event saying so
-/// may come after the answer, so they are asked again.
-pub fn deleted_elsewhere() {
+/// Another worker deleted its agent `key` at this worker's call: the fleet's
+/// listings here name it still, and that worker's word of it may come after
+/// the answer, so they are asked again.
+pub fn deleted_elsewhere(key: &str) {
+    super::fleet_agents::deleted(key);
     forget_kept(None);
 }
 

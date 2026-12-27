@@ -172,6 +172,20 @@ pub enum Own {
     /// Coordinator to worker: `installs.json`, whole, at link and whenever it
     /// changes: what each worker installs without asking again.
     Installs(FleetInstalls),
+    /// A worker's live agents, only those that changed ([`super::agents`]):
+    /// its own to the coordinator, each other worker's back.
+    Agents(super::agents::Told),
+    /// Coordinator to worker: every other linked worker, at link and whenever
+    /// one links or leaves. One no longer named has no list.
+    AgentsFrom {
+        workers: Vec<super::agents::Lister>,
+    },
+    /// The next `agents` line is to be the whole list: this worker's, or from
+    /// a worker, `worker`'s.
+    AgentsAgain {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worker: Option<String>,
+    },
 }
 
 pub type Line = vendetta_link::Line<Own>;

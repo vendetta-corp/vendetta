@@ -136,7 +136,7 @@ impl Control {
                     })?,
                 )?)?;
             if deleted.deleted {
-                crate::worker::fleet::deleted_elsewhere();
+                crate::worker::fleet::deleted_elsewhere(key);
             }
             // Its conversation as this worker names it: one of that worker's.
             deleted.agent = match vendetta_protocol::worker_identity(&deleted.agent) {

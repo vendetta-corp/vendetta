@@ -539,7 +539,8 @@ fn a_call_passed_on_and_cut_off_may_have_run() {
         let (hears, reached) = std::sync::mpsc::channel();
         let gone = Arc::new(AtomicBool::new(false));
         let ended = gone.clone();
-        let link = other.link(
+        // Its agents untold: what it hears is the coordinator's asking alone.
+        let link = other.link_telling(
             &coordinator,
             Arc::new(move |method, _| {
                 let _ = hears.send(method.to_owned());
@@ -548,6 +549,7 @@ fn a_call_passed_on_and_cut_off_may_have_run() {
                 }
                 Ok(json!({}))
             }),
+            false,
         );
         thread::scope(|scope| {
             let asked = scope.spawn(|| asks.call(call, params));
@@ -628,7 +630,7 @@ fn a_call_to_a_worker_that_answers_no_hello_was_not_sent() {
     let asks = asker.link(&coordinator, refuse_all());
     coordinator.hold(true);
     let (listed, said) = thread::scope(|scope| {
-        let listed = json!({"method": "list_agents", "params": {}});
+        let listed = json!({"method": "list_sandboxes", "params": {}});
         let listed = scope.spawn(|| asks.call("fleet_list", listed).unwrap());
         let final_text = ("fleet_final", json!({"worker": b_id, "params": {}}));
         let calls: Vec<_> = (passed_on("b", &b_id).into_iter())

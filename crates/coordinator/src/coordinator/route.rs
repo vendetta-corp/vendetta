@@ -32,9 +32,8 @@ use vendetta_protocol::{
 };
 use vendetta_protocol_rt::deadline;
 
-/// The listings a worker may ask the fleet's of.
+/// The listings a worker may ask the fleet's of; live agents it is told (`agents.rs`).
 pub(crate) const LISTINGS: &[&str] = &[
-    "list_agents",
     "list_history",
     "list_sandboxes",
     "overview",
@@ -191,6 +190,8 @@ impl Router {
                 Some(process_key) => Event::Transcript { process_key },
                 None => return,
             },
+            // Told as the entries that changed (`agents.rs`).
+            Event::Agents => return,
             // The coordinator's proxies' own to hear (`proxies.rs`).
             Event::ProxyTargets => return,
             // Its open requests are the others' to show, and nothing else of its secrets.
@@ -687,7 +688,7 @@ mod tests {
         expected["files"][1]["pending"][0]["agent"]["conversation_key"] = json!(own);
         assert_eq!(wrapped(true, "project_files"), expected);
         // Any other listing names a worker's own alone.
-        let other = &wrapped(true, "list_agents")["files"][1]["agents"];
+        let other = &wrapped(true, "list_history")["files"][1]["agents"];
         assert!(other[1]["conversation_key"].is_null());
         // A made host runs no project file.
         assert_eq!(wrapped(false, "project_files"), json!({"files": []}));
