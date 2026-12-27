@@ -192,6 +192,51 @@ final class LogTests: XCTestCase {
         XCTAssertFalse(LogStore(beside: model.persistence).load().contains("It is **level** now."))
     }
 
+    func testCallsAChatBegunSinceDeletedOnlyWhenTheListSaysSo() async throws {
+        let first = await start()
+        first.log.showList()
+        await wait("listed") { first.log.list?.chats.count == 3 }
+        first.flush()
+        for action in ["computers", "changes", "page", "chats"] { log.refuse(action, "No") }
+        let model = await start()
+        let view = model.log.show(LogName(worker: MockLog.desk, chat: "c-new"), options)
+        await wait("unread") { view.drawn?.says.instead?.title == "This chat couldn't be read" }
+        for action in ["computers", "changes", "chats"] { log.refuse(action, nil) }
+        model.log.retry(view)
+        await wait("deleted") { view.drawn?.says.instead?.title == "This chat was deleted" }
+    }
+
+    func testADeletedChatsPicturesGoFromThisPhoneToo() async throws {
+        let first = await start()
+        let view = first.log.show(boiler, options)
+        await wait("read") { self.shown(view).count == 2 }
+        let blob = try XCTUnwrap(view.drawn?.rows.shown.first?.blobs.first)
+        _ = await first.blobURL(blob.id)
+        first.blobs.store(id: "m-1", data: Data([1]), mime: "image/png")
+        first.log.showList()
+        await wait("listed") { first.log.list?.chats.count == 3 }
+        first.flush()
+        first.log.hide(boiler)
+        first.log.hideList()
+        // Deleted while no app looked, in a log that tells of none, and not open as it learns of it.
+        log.delete("c-attic", anew: true)
+        let model = await start()
+        XCTAssertNotNil(model.blobs.url(blob.id))
+        model.log.showList()
+        await wait("gone") { model.blobs.url(blob.id) == nil }
+        XCTAssertNotNil(model.blobs.url("m-1"))
+    }
+
+    func testClosingAChatAndUnpairingAtOnceWritesNothingBack() async throws {
+        let model = await start()
+        let view = model.log.show(parity, options)
+        await wait("read") { self.shown(view) == self.paritySays }
+        model.log.hide(parity)
+        model.unpair()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: LogStore(beside: model.persistence).url.path))
+    }
+
     func testTellsAChatDeletedWhereTheLogIsReadAnew() async throws {
         let model = await start()
         let view = model.log.show(parity, options)

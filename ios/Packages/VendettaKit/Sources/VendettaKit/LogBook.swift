@@ -82,6 +82,8 @@ public struct LogAsk: Sendable {
 public struct LogChanged: Sendable {
     public var list: Bool
     public var chats: Set<LogName>
+    /// Deleted, held here or not: what the IDs of their attachments start with.
+    public var goneFiles: [String]
     /// Something was refused: call `again` after so long.
     public var againMs: UInt32?
     /// What the reader is told in passing.
@@ -90,6 +92,7 @@ public struct LogChanged: Sendable {
     init(_ kit: KitLogChanged) {
         list = kit.list
         chats = Set(kit.chats.map { LogName(worker: $0.worker, chat: $0.chat) })
+        goneFiles = kit.gone.map { logBlobsOf(worker: $0.worker, chat: $0.chat) }
         againMs = kit.againMs
         say = kit.say
     }

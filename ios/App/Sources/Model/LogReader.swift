@@ -184,6 +184,7 @@ final class LogReader {
             }
         }
         guard book === self.book, let changed else { return }
+        if !changed.goneFiles.isEmpty { forgetFiles(changed.goneFiles) }
         if let say = changed.say { app?.toast = .init(text: say, isError: true) }
         if let pause = changed.againMs { askAgain(TimeInterval(pause) / 1000) }
         if changed.list { relist() }
@@ -262,8 +263,17 @@ final class LogReader {
         let reading = Task { await read(id, file) }
         files[id] = reading
         let url = await reading.value
-        files[id] = nil
+        if files[id] == reading { files[id] = nil }
         return url
+    }
+
+    /// The pictures of deleted chats go from this phone too, also one still being read.
+    private func forgetFiles(_ starts: [String]) {
+        for (id, reading) in files where starts.contains(where: id.hasPrefix) {
+            reading.cancel()
+            files[id] = nil
+        }
+        app?.blobs.releaseAll(starts)
     }
 
     private func read(_ id: String, _ file: LogFile) async -> URL? {
@@ -271,7 +281,7 @@ final class LogReader {
         var data = Data()
         while true {
             let args: JSON = ["worker": .string(file.worker), "hash": .string(file.hash), "offset": .number(Double(data.count))]
-            guard case .done(let part) = await app?.request("log", "file", args), pairing == self.pairing,
+            guard case .done(let part) = await app?.request("log", "file", args), pairing == self.pairing, !Task.isCancelled,
                 let bytes = part["data"].string.flatMap({ Data(base64Encoded: $0) })
             else { return nil }
             if bytes.isEmpty { break }
@@ -288,6 +298,8 @@ final class LogReader {
         unsaved = false
         let (store, pairing) = (store, pairing)
         Task {
+            // Unpaired since: nothing is written after it was cleared.
+            guard pairing == self.pairing else { return }
             let kept = await work.run { store.save(book.saved()) }
             if kept == false, pairing == self.pairing { unsaved = true }
         }

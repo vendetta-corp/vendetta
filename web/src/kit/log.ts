@@ -98,6 +98,9 @@ export function logFile(blob: string): { worker: string; hash: string; mime: str
 
 export const logList = (book: LogBook, query: string, online: boolean): LogList => JSON.parse(book.list(query, online)) as LogList;
 
+/** What the IDs of a chat's attachments start with. */
+export const logBlobs = (worker: string, chat: string): string => kit.logBlobsOf(worker, chat);
+
 /** `empty`: the chat draws no message; `moment`: its `as_of` in words. */
 export const logSays = (book: LogBook, worker: string, chat: string, online: boolean, empty: boolean, moment: string): LogSays =>
   JSON.parse(book.says(worker, chat, online, empty, moment)) as LogSays;

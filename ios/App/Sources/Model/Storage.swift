@@ -332,6 +332,17 @@ final class BlobCache: @unchecked Sendable {
         }
     }
 
+    /// Forgets the blobs whose IDs start with one of `starts`.
+    func releaseAll(_ starts: [String]) {
+        lock.withLock {
+            let starts = starts.map(safe)
+            for (key, url) in indexed() where starts.contains(where: key.hasPrefix) {
+                try? FileManager.default.removeItem(at: url)
+                index?[key] = nil
+            }
+        }
+    }
+
     func clear() {
         lock.withLock {
             for folder in [directory] + (kept.map { [$0] } ?? []) {

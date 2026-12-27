@@ -56,18 +56,19 @@ struct LogRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: Quiet.Metrics.iconGap) {
             ProviderIcon(provider: chat.harness, size: 15).frame(width: Quiet.Metrics.icon).frame(minHeight: line)
-            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
-                HStack(spacing: 6) {
-                    Text(chat.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(1)
-                    Spacer(minLength: 4)
-                    TimelineView(.periodic(from: .now, by: 60)) { context in
+            // Both times are told from now: "today" too is another day's after midnight.
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                    HStack(spacing: 6) {
+                        Text(chat.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(1)
+                        Spacer(minLength: 4)
                         Text(Spans.ago(chat.active, now: context.date))
                             .font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).fixedSize()
                     }
-                }
-                PlaceLine(parts: chat.place, font: Quiet.Fonts.time)
-                if let asOf = chat.asOf {
-                    Text("as of \(LogReader.moment(asOf))").font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
+                    PlaceLine(parts: chat.place, font: Quiet.Fonts.time)
+                    if let asOf = chat.asOf {
+                        Text("as of \(LogReader.moment(asOf))").font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
+                    }
                 }
             }
         }

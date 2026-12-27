@@ -18,9 +18,9 @@ use vendetta_app_wire::{
 const OPEN: usize = 32;
 /// Rows a page asks for.
 const ROWS: u32 = 50;
-/// Closed chats whose rows are kept, the last ones, and how many of each go to the phone's disk.
+/// Closed chats whose rows are kept, the last ones, and how many of each, as of an open one on disk.
 const CLOSED: usize = 20;
-const SAVED: usize = 100;
+const KEPT: usize = 100;
 /// Further behind a log than this many changes, its chats are read from their newest again.
 const FAR: u64 = 500;
 /// How long after a refusal what the app follows is asked for again: twice as long each time.
@@ -147,6 +147,17 @@ struct Held {
 }
 
 impl Held {
+    /// Lets go of all but the newest rows, which can be read again.
+    fn trim(&mut self) {
+        let mut places: Vec<_> = self.rows.values().filter_map(|row| row.n).collect();
+        places.sort_unstable();
+        if places.len() > KEPT {
+            let from = places[places.len() - KEPT];
+            self.rows.retain(|_, row| row.n.is_none_or(|n| n >= from));
+            self.more = true;
+        }
+    }
+
     fn oldest(&self) -> Option<u64> {
         self.rows.values().filter_map(|row| row.n).min()
     }
@@ -212,6 +223,8 @@ pub struct Changed {
     pub list: bool,
     /// Chats held here whose rows or standing changed, as `[worker, chat]`.
     pub chats: BTreeSet<(String, String)>,
+    /// Chats deleted, held here or not: their files the app keeps go too.
+    pub gone: BTreeSet<(String, String)>,
     /// What the app follows was refused: call [`LogBook::again`] after so long.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub again_ms: Option<u32>,
@@ -260,13 +273,7 @@ impl LogBook {
             let mut computer = computer.clone();
             computer.unlisted();
             for held in computer.held.values_mut() {
-                let mut places: Vec<_> = held.rows.values().filter_map(|row| row.n).collect();
-                places.sort_unstable();
-                if places.len() > SAVED {
-                    let from = places[places.len() - SAVED];
-                    held.rows.retain(|_, row| row.n.is_none_or(|n| n >= from));
-                    held.more = true;
-                }
+                held.trim();
             }
             (worker.clone(), computer)
         });
@@ -339,7 +346,11 @@ impl LogBook {
         if let Some(held) = self.held_mut(worker, chat) {
             held.open = false;
             held.older = false;
+            held.trim();
         }
+        // Older rows on their way would leave a hole above the ones it keeps.
+        let above = About::Older(worker.into(), chat.into());
+        self.under_way.retain(|_, (about, _)| *about != above);
         let closed = self.computers.iter().flat_map(|(worker, computer)| {
             let closed = computer.held.iter().filter(|(_, held)| !held.open);
             closed.map(move |(chat, held)| (held.opened, worker.clone(), chat.clone()))
@@ -661,9 +672,16 @@ impl LogBook {
             let gone: Vec<_> = gone.map(|(id, _)| id.clone()).collect();
             for id in gone {
                 computer.held.remove(&id);
-                changed.chats.insert((worker.into(), id));
+                changed.chats.insert((worker.into(), id.clone()));
+                changed.gone.insert((worker.into(), id));
             }
-            computer.chats.retain(|id, _| named.contains(id));
+            computer.chats.retain(|id, _| {
+                let there = named.contains(id);
+                if !there {
+                    changed.gone.insert((worker.into(), id.clone()));
+                }
+                there
+            });
         }
         changed
     }
@@ -734,8 +752,9 @@ impl LogBook {
         }
         for id in answer.gone {
             if computer.remove(&id).1 {
-                changed.chats.insert((worker.into(), id));
+                changed.chats.insert((worker.into(), id.clone()));
             }
+            changed.gone.insert((worker.into(), id));
         }
         computer.at = Some(at);
         computer.news |= answer.more;
@@ -794,6 +813,7 @@ impl LogBook {
         {
             let (listed, held) = computer.remove(chat);
             changed.list = listed;
+            changed.gone.insert((worker.into(), chat.into()));
             if held {
                 changed.chats.insert((worker.into(), chat.into()));
             }
