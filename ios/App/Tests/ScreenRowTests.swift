@@ -740,6 +740,32 @@ final class ScreenRowTests: XCTestCase {
         try XCTUnwrap(Approvals.card(JSON.object(fields).decode(WireApproval.self)))
     }
 
+    /// A plan is drawn whole, and only its Reject asks for words, which may stay empty.
+    func testAPlanIsDrawnWholeAndItsRejectAsksWhatShouldChange() throws {
+        func plan(_ text: String) throws -> ApprovalCard {
+            try approval(["tool": "ExitPlanMode", "title": "Plan", "plan": true, "code": .string(text)])
+        }
+        func height(_ card: ApprovalCard) -> CGFloat {
+            let message = Message(id: "1", topic: "t", from: .agent, ts: 1, kind: .text, text: "")
+            return show(ApprovalCardView(card: card, message: message, buttons: false).environment(AppModel(factory: MockServer())), width: 320).height
+        }
+        let lines = { (count: Int) in (1...count).map { "\($0). Step \($0)" }.joined(separator: "\n") }
+        XCTAssertGreaterThan(height(try plan(lines(60))), height(try plan(lines(10))) + 50 * 14)
+
+        let (card, bash) = (try plan("# Ship"), try approval(["tool": "Bash", "code": "ls"]))
+        XCTAssertEqual(card.plan, "# Ship")
+        func button(_ json: JSON) throws -> Choice { try JSONDecoder().decode(Choice.self, from: JSONEncoder().encode(json)) }
+        let approve = try button(["text": "Approve", "data": "a:1:approve"])
+        let reject = try button(["text": "Reject", "data": "a:1:reject", "role": "cancel"])
+        XCTAssertTrue(ApprovalCardView.asksWhy(reject, card))
+        XCTAssertFalse(ApprovalCardView.asksWhy(approve, card))
+        XCTAssertFalse(ApprovalCardView.asksWhy(reject, bash))
+        XCTAssertNil(ApprovalCardView.words(" \n"))
+        XCTAssertEqual(ApprovalCardView.words(" Smaller steps\n"), "Smaller steps")
+        XCTAssertEqual(ApprovalCardView.words(String(repeating: "a", count: 5_000))?.count, 4_000)
+        XCTAssertEqual([ApprovalCardView.symbol("Approved"), ApprovalCardView.symbol("Rejected")], ["checkmark.circle", "xmark.circle"])
+    }
+
     /// A call's path, its command, an edit's lines and every other argument are all drawn: none ends in an ellipsis.
     func testACallIsDrawnWhole() throws {
         let long = "/home/me/" + String(repeating: "folder/", count: 20) + String(repeating: "x", count: 40)

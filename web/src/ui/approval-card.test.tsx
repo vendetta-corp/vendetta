@@ -177,7 +177,7 @@ test("a plan shows whole and formatted, and is approved with one press", async (
   expect(within(plan).getByText("The old mail templates")).toBeInTheDocument();
   expect(within(open).queryByRole("button", { name: /more/i })).toBeNull();
   await app.user.click(within(open).getByRole("button", { name: "Approve" }));
-  await poll(() => presses, (sent) => expect(sent).toEqual([expect.objectContaining({ data: expect.stringMatching(/:approve$/) })]));
+  await poll(() => presses.map((p) => String(p.data)), (data) => expect(data).toEqual([expect.stringMatching(/:approve$/)]));
   expect(presses[0]).not.toHaveProperty("value");
 });
 
@@ -195,7 +195,7 @@ test("Reject first asks what should change, which may stay empty, and Back sends
   await press("Reject");
   await app.user.type(within(open).getByRole("textbox", { name: /What should change/ }), " Smaller steps ");
   await press("Reject");
-  await poll(() => presses, (sent) => expect(sent).toEqual([expect.objectContaining({ data: expect.stringMatching(/:reject$/), value: "Smaller steps" })]));
+  await poll(() => presses.map((p) => `${p.data} ${p.value}`), (sent) => expect(sent).toEqual([expect.stringMatching(/:reject Smaller steps$/)]));
 });
 
 test("Home: a plan only opens its chat", async () => {
