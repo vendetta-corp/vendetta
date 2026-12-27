@@ -15,15 +15,9 @@ here stay on the device, per page, and never reach the plugin. The kit holds fil
 
 ## Data flow
 
-```
-plugin --ui_set_page--> worker --ui event--> messaging --ui_page/ui_patch--> app
-app --ui_action--> messaging --ui_call--> worker --ui_call event--> plugin
-```
-
 Methods and frames: [protocol](../protocol.md#plugin-ui), [app
 protocol](../app-protocol.md#plugin-ui).
 
-- **Plugin**: always sends the whole page; never diffs.
 - **Worker**: checks bounds and structure, never kinds; diffs by node key; keeps 64
   patches by `rev`. `ui_call` takes `on.action`/`on.args` from what the plugin published,
   so a caller names a node and can't forge an action or arguments. Calls share the

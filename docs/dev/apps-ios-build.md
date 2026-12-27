@@ -14,10 +14,7 @@ make mobile-build-ipa IPA_OUTPUT=$PWD/Vendetta.ipa
 
 ### TestFlight
 
-Each deploy whose changes touch `ios/` uploads one TestFlight build, split so the App Store keys stay on the deploy host:
-
-- The Mac builds the unsigned IPA in its own worktree: `scripts/kit.sh apple`, then `KIT_BUILT=1 scripts/build-ipa.sh OUT.ipa N`, with N one above App Store Connect's highest build number. It copies the IPA and its SHA-256 to the deploy host.
-- The deploy host checks the checksum, signs the IPA with `ios/scripts/sign-ipa.sh` (`SIGNING_DIR` holding the App Store identity: `adhoc.p12`, `adhoc.password`, and the app's, `share`, and `widget` profiles), uploads it with `ios/scripts/testflight-upload.py` (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_FILE`), and waits until App Store Connect reports the build `VALID`.
+By `scripts/deploy/iphone.py` ([deploy.md](deploy.md)). `round.sh` uploads a build when `ios/` changed: the Mac builds the unsigned IPA in its own worktree (`scripts/kit.sh apple`, then `KIT_BUILT=1 scripts/build-ipa.sh OUT.ipa N`, N one above App Store Connect's highest) and copies it with its SHA-256 to the deploy host, which holds the App Store keys. Both sign with `ios/scripts/sign-ipa.sh` (`SIGNING_DIR`: `adhoc.p12`, `adhoc.password`, the `share` and `widget` profiles and the app's) and upload with `ios/scripts/testflight-upload.py` (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_FILE`).
 
 Version is `VERSION`; Apple refuses a build number twice. The store app is "Vendetta Terminal"; the home screen shows "Vendetta".
 
