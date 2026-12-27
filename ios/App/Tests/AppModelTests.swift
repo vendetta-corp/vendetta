@@ -4130,13 +4130,6 @@ extension AppModelTests {
     /// other ids, or not at all. None goes by itself; each shows in its chat, or over the list, where the owner puts
     /// it in a chat or discards it.
     func testMessagesLeftForAnotherServersChatsShowAndGoOnlyWhereTheOwnerPutsThem() async throws {
-        let owned = { (client: String, text: String, topic: String) -> JSON in
-            [
-                "id": .string("local-\(client)"), "topic": .string(topic), "from": "owner", "ts": 1, "kind": "text", "format": "markdown",
-                "text": .string(text), "client_id": .string(client), "delivery": "failed", "error": .string(ChatState.unconfirmed),
-                "went_to": ["00112233aabbccdd"],
-            ]
-        }
         var left = ChatState()
         func desk(_ id: String, _ key: String) -> JSON {
             guard case .object(var topic) = MockSocket.topic(id, "Plan", "idle", group: "g-mux") else { return .null }
@@ -4146,12 +4139,23 @@ extension AppModelTests {
         _ = left.apply([
             "type": "snapshot", "epoch": "desk", "seq": 7, "groups": [],
             "topics": [desk("d1", "fleet-t-thinking"), desk("d2", "fleet-gone")],
-            "messages": [
-                owned("c-listed", "in a chat it lists", "d1"), owned("c-put", "to put in a chat", "d2"), owned("c-drop", "to discard", "d2"),
-            ],
+            "messages": [],
         ])
+        for (at, (client, text, topic)) in [
+            ("c-listed", "in a chat it lists", "d1"), ("c-put", "to put in a chat", "d2"), ("c-drop", "to discard", "d2"),
+        ].enumerated() {
+            left.addOutgoing(clientId: client, topic: topic, text: text, now: Date(timeIntervalSince1970: Double(1000 + at)))
+            left.wentTo(clientId: client)
+        }
+        left.failUnconfirmed()
+        // The earlier version wrote which server it had moved to.
+        let chats = Dictionary(uniqueKeysWithValues: left.messages.keys.map { key in
+            (key, left.savedChat(key).replacingOccurrences(of: #""went_to":[""]"#, with: #""went_to":["00112233aabbccdd"]"#))
+        })
+        XCTAssertEqual(chats.values.filter { $0.contains("00112233aabbccdd") }.count, 2)
+        let saved = try XCTUnwrap(ChatState(meta: left.savedMeta(), chats: chats))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        StatePersistence(url: directory.appendingPathComponent("state.json")).saveNow(left)
+        StatePersistence(url: directory.appendingPathComponent("state.json")).saveNow(saved)
         let model = await fleetModel()
         let shown = await wait { model.unplaced.count == 2 && !self.owned(model, "c-listed", in: "t-thinking").isEmpty }
         XCTAssertTrue(shown)
