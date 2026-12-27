@@ -1,5 +1,6 @@
 //! Tests for reading Claude's transcripts into the message log, deleting, and the comparison.
 
+mod found;
 mod given;
 mod sandboxes;
 
@@ -351,7 +352,7 @@ fn the_log_agrees_with_the_apps_and_a_difference_shows_no_words() {
     assert_eq!(apps.len(), 6);
     assert_eq!(check::compare(&keeper.log(), &chat, &apps).unwrap(), None);
     keeper.check(&desk.claude, &key()).unwrap();
-    assert!(keeper.differing.is_empty());
+    assert!(found::of(findings::Kind::History).is_empty());
 
     // One the log has otherwise.
     apps[4].text.push_str(" more");
@@ -523,7 +524,7 @@ fn a_chat_read_by_an_earlier_reader_gets_its_missing_words_in_their_place() {
         assert_eq!(keeper.log().position().unwrap(), at, "read again only once");
     }
     keeper.check(&desk.claude, &key()).unwrap();
-    assert!(keeper.differing.is_empty());
+    assert!(found::of(findings::Kind::History).is_empty());
     assert_eq!(keeper.wordless[&key()], 0);
 }
 
@@ -550,7 +551,8 @@ fn it_reads_what_the_history_lists_until_it_is_deleted() {
     assert_eq!(chat.title.as_deref(), Some("Listed"));
     let page = keeper.log().page(&chat.id, None, 9).unwrap();
     assert_eq!(kinds(&page.rows), [Kind::Message, Kind::Reply]);
-    assert!(keeper.checked.contains_key(&key) && keeper.differing.is_empty());
+    assert!(keeper.checked.contains_key(&key));
+    assert!(found::of(findings::Kind::History).is_empty());
     assert!(!found.exists());
 
     // As a deletion does: its entry goes, and then what Vendetta holds of it.

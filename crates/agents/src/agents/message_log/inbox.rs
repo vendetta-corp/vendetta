@@ -168,6 +168,9 @@ pub struct Kept {
     /// before is not it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given_ms: Option<i64>,
+    /// Its owner took it back from the harness it was given to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled: bool,
     /// The files its text names ([`attached`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
@@ -325,6 +328,15 @@ pub fn waits(request: &str) -> bool {
     peek(request).is_ok_and(|message| message.is_some_and(|sent| sent.state == State::Waiting))
 }
 
+/// What becomes of a message of the inbox that `row` has as given and its harness surely gave back
+/// unread, whoever hears of it first: it goes later, unless its owner took it back.
+pub(super) fn given_back(row: &Row) -> State {
+    match kept_in(row.data.as_deref()) {
+        Some(kept) if kept.cancelled => State::Cancelled,
+        _ => State::Waiting,
+    }
+}
+
 /// Whether a row has the words of the message sent under `request` since it was given: then that is
 /// its row.
 pub(super) fn was_read(log: &mut Log, request: &str) -> Result<bool, Error> {
@@ -400,6 +412,10 @@ impl Message {
         if row.state != Some(self.state) || attempt_of(row.data.as_deref()) != self.attempt {
             return Ok(false);
         }
+        let (to, why) = match to {
+            State::Waiting if given_back(&row) == State::Cancelled => (State::Cancelled, None),
+            to => (to, why),
+        };
         if self.state != to || self.why.as_deref() != why {
             log.settle(&self.chat, self.key, to, why)?;
             drop(log);
@@ -425,7 +441,35 @@ impl Message {
         Ok(read)
     }
 
-    /// It surely did not reach its agent, and goes once `why` is over.
+    /// Notes that its owner takes it back, before its harness is asked to: that says only that it
+    /// was taken back, and a restart does so too. Whether its row still stood as it was read.
+    pub fn cancels(&self) -> Result<bool, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let Some(row) = log.sent(&self.request)? else {
+            return Ok(false);
+        };
+        let data = row.data.as_deref();
+        if row.state != Some(State::Given) || attempt_of(data) != self.attempt {
+            return Ok(false);
+        }
+        let Some(kept) = kept_in(data) else {
+            return Ok(false);
+        };
+        let kept = Kept {
+            cancelled: true,
+            ..kept
+        };
+        log.give(
+            &self.chat,
+            self.key,
+            Some(&data_with(data, KEPT, json!(kept))),
+        )?;
+        Ok(true)
+    }
+
+    /// It surely did not reach its agent, and goes once `why` is over; not when its owner took it
+    /// back ([`given_back`]).
     pub fn wait(&self, why: InputBlockReason) -> Result<bool, Error> {
         self.settle(State::Waiting, Some(&code(why)))
     }
@@ -486,8 +530,14 @@ pub(super) fn give(
         return Err(Error::Settled(state));
     }
     let again = attempt_of(row.data.as_deref()).as_deref() == Some(attempt);
+    let cancelled = row.state == Some(State::Given) && given_back(&row) == State::Cancelled;
+    // Its owner took it back between two ways of one send.
+    if cancelled && !again {
+        return Err(Error::Settled(State::Cancelled));
+    }
     let before = kept_in(row.data.as_deref()).filter(|_| again);
     let kept = Kept {
+        cancelled,
         to: Some((pid, start.to_owned())),
         given_ms: match before {
             Some(before) => before.given_ms,

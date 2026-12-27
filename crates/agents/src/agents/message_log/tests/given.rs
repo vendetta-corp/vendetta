@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::agents::message_log::{Sending, give_up, given, inbox};
+use crate::agents::prompts::Delivery;
 use std::sync::Mutex;
 use vendetta_harness::native::StoredRow;
 use vendetta_message_log::State;
@@ -9,16 +10,13 @@ use vendetta_protocol::InputBlockReason;
 
 vendetta_instance::instance_local! {
     /// What the bridge says when it is asked; none while it does not answer.
-    static TOLD: Mutex<Option<(Vec<StoredRow>, Vec<String>)>> = const { Mutex::new(None) };
+    static TOLD: Mutex<Option<(Vec<StoredRow>, Vec<(String, Delivery)>)>> = const { Mutex::new(None) };
 }
 
 fn told(_: &Agent, _: &str) -> Option<Told> {
-    let (rows, dropped) = TOLD.lock().unwrap().clone()?;
-    let fates = dropped.into_iter();
+    let (rows, fates) = TOLD.lock().unwrap().clone()?;
     Some(Told {
-        fates: fates
-            .map(|id| (id, crate::agents::prompts::Delivery::Dropped))
-            .collect(),
+        fates,
         rows,
         dialog_ends: Vec::new(),
     })
@@ -30,8 +28,14 @@ fn tell(rows: &[(&str, &str, u32)], dropped: &[&str]) {
         row: (*row).into(),
         part: *part,
     });
-    let dropped = dropped.iter().map(|id| (*id).into());
+    let dropped = dropped.iter().map(|id| ((*id).into(), Delivery::Dropped));
     *TOLD.lock().unwrap() = Some((rows.collect(), dropped.collect()));
+}
+
+/// The bridge says of these alone that they were taken back.
+fn tell_taken_back(ids: &[String]) {
+    let fates = ids.iter().map(|id| (id.clone(), Delivery::Cancelled));
+    *TOLD.lock().unwrap() = Some((Vec::new(), fates.collect()));
 }
 
 /// A session's agent that runs as long as the test, or has ended.
@@ -624,6 +628,7 @@ fn kept(command: bool) -> inbox::Kept {
         naming: None,
         to: None,
         given_ms: None,
+        cancelled: false,
         files: Vec::new(),
     }
 }
@@ -1195,4 +1200,122 @@ fn words_typed_before_a_saved_message_was_given_are_not_it() {
     assert!(message.wait(InputBlockReason::Busy).unwrap());
     give("runs", true, false);
     assert!(given_ms("runs").unwrap() > first);
+}
+
+/// The Mod says of each message taken back only that it was. The log hears it before the restart
+/// marks its row, or the worker died before it could: it waits, and goes once more, as a new try.
+#[test]
+fn a_message_taken_back_waits_unless_its_owner_cancelled_it() {
+    for dies in [false, true] {
+        let desk = Desk::new("log-taken-back");
+        let _entered = desk.instance.enter();
+        let mut keeper = desk.giving();
+        let (agent, start) = agent(true);
+        let give = |request: &str| {
+            let message = inbox::find(request).unwrap().unwrap();
+            let mut send = Sending::kept(message, false);
+            send.give(&agent, &start, "").map(Option::unwrap)
+        };
+        let ids = ["restarted", "cancelled"].map(|request| {
+            inbox::accept(&agent, request, request, &kept(false)).unwrap();
+            give(request).unwrap()
+        });
+        let [restarted, cancelled] =
+            ["restarted", "cancelled"].map(|request| inbox::find(request).unwrap().unwrap());
+        assert!(cancelled.cancels().unwrap());
+        // Asked for again under its id, it is still its owner's to have cancelled; nor does it go
+        // another way.
+        let mut again = Sending::kept(cancelled.clone(), true);
+        assert_eq!(
+            again.give(&agent, &start, "").unwrap().as_ref(),
+            Some(&ids[1])
+        );
+        drop(again);
+        assert!(give("cancelled").is_err());
+        if dies {
+            drop(keeper);
+            keeper = desk.giving();
+        }
+        tell_taken_back(&ids);
+        keeper.take_given().unwrap();
+        keeper.follow_given().unwrap();
+        assert_eq!(state("restarted"), (State::Waiting, None));
+        assert_eq!(state("cancelled"), (State::Cancelled, None));
+        // What the one who took it back read before is no word on it now.
+        assert!(!restarted.wait(InputBlockReason::Ended).unwrap());
+        assert!(!restarted.cancels().unwrap());
+        // Given to the new process, the old try's fate is not its own.
+        let second = give("restarted").unwrap();
+        assert_ne!(second, ids[0]);
+        keeper.take_given().unwrap();
+        keeper.follow_given().unwrap();
+        assert_eq!(state("restarted").0, State::Given);
+        let open = inbox::unsettled().unwrap();
+        assert_eq!(open.len(), 1);
+    }
+}
+
+/// Whatever becomes of a saved message, the history and the log do not differ by it.
+#[test]
+fn no_saved_message_is_a_difference_while_it_waits_or_after() {
+    let desk = Desk::new("log-inbox-compared");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    desk.write(&[desk.prompt("typed", "typed", false)]);
+    desk.read(&mut keeper);
+    let same = |keeper: &mut Keeper, when: &str| {
+        keeper.check(&desk.claude, &key()).unwrap();
+        for kind in [findings::Kind::History, findings::Kind::Words] {
+            let found = constant::found(|found| found.of(kind));
+            assert!(found.is_empty(), "{when}: {kind:?}");
+        }
+    };
+    let requests = [
+        "read",
+        "/tmp is full",
+        "/mcp",
+        "edited",
+        "taken back",
+        "waits",
+    ];
+    for request in requests {
+        let command = kept(request.starts_with('/'));
+        inbox::accept(&agent, request, request, &command).unwrap();
+    }
+    same(&mut keeper, "they wait");
+    inbox::edit("edited", "other words").unwrap().unwrap();
+    let message = |request: &str| inbox::find(request).unwrap().unwrap();
+    assert!(
+        message("taken back")
+            .settle(State::Cancelled, None)
+            .unwrap()
+    );
+    let ids = ["read", "/tmp is full", "/mcp", "edited"].map(|request| {
+        let mut send = Sending::kept(message(request), false);
+        send.give(&agent, &start, "").unwrap().unwrap()
+    });
+    keeper.take_given().unwrap();
+    same(&mut keeper, "they are given");
+    tell(
+        &[
+            (&ids[0], "one", 0),
+            (&ids[1], "two", 0),
+            (&ids[3], "three", 0),
+        ],
+        &[],
+    );
+    desk.write(&[
+        desk.prompt("one", "read", true),
+        desk.prompt("two", "\u{2060}/tmp is full", true),
+        desk.prompt("three", "other words", true),
+    ]);
+    desk.read(&mut keeper);
+    message("/mcp").ran().unwrap();
+    for request in ["read", "/tmp is full", "/mcp", "edited"] {
+        assert_eq!(state(request).0, State::Read, "{request}");
+    }
+    assert_eq!(state("waits").0, State::Waiting);
+    assert_eq!(desk.apps().len(), 4);
+    same(&mut keeper, "they were read");
 }

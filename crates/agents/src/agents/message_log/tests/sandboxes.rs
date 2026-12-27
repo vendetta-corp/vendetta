@@ -308,6 +308,22 @@ fn a_new_sandbox_of_a_removed_ones_name_adds_nothing_to_its_chats() {
 }
 
 #[test]
+fn what_a_sandbox_says_that_cannot_be_read_is_nothing_missing_here() {
+    let desk = Desk::new("log-sandbox-checked");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    keeper.targets.clear();
+    Inside::new(lines(&desk.turn("one"))).copied(1 << 18);
+    keeper
+        .aim(copies::kept(Some(&boxed())).unwrap().remove(0))
+        .unwrap();
+    constant::look(&mut keeper, Instant::now());
+    let not_kept = findings::Kind::NotKept;
+    let known = constant::found(|found| (found.of(not_kept), found.missed_of(not_kept)));
+    assert!(known.0.is_empty() && known.1.is_empty());
+}
+
+#[test]
 fn a_part_on_its_way_when_its_chat_is_deleted_brings_nothing_back() {
     let desk = Desk::new("log-sandbox-late");
     let _entered = desk.instance.enter();
