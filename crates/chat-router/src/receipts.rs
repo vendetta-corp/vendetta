@@ -360,9 +360,12 @@ impl Router {
         let Some(topic) = topics.iter().find(|topic| topic.conversation_key == key) else {
             return Vec::new();
         };
+        // One that starts its agent again has no other reason to wait.
+        let ended = topic.closed || matches!(topic.pending, Some(Pending::Terminate { .. }));
         let tracked = self.receipts.tracked.iter();
         let waits = tracked.filter(|(_, tracked)| {
-            tracked.why.is_some() && topic.destination.as_ref() == Some(&tracked.destination)
+            (tracked.why.is_some() || ended)
+                && topic.destination.as_ref() == Some(&tracked.destination)
         });
         waits.map(|(prompt, _)| prompt.clone()).collect()
     }
