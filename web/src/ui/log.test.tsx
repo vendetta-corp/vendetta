@@ -63,8 +63,11 @@ test("shows a long chat's newest page, then the earlier ones", async () => {
   const main = await chat("Spring migration");
   await waitFor(() => expect(shown()).toHaveLength(50));
   expect(shown()[0]).toBe("Migration step 71");
+  const oldest = all(".log-chat .chat__item")[0];
   await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));
   await waitFor(() => expect(shown()).toHaveLength(100));
+  // The row the reader was at is the same element, which its place on screen is held by.
+  expect(all(".log-chat .chat__item")[50]).toBe(oldest);
   // One that is refused says so, and can be asked for again.
   await mock("/fail?request=log.page&message=No");
   await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));

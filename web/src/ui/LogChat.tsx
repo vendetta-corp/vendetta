@@ -1,6 +1,6 @@
 // One chat read from the message log: its messages as a chat draws them, to read only.
 import { CircleHelp, Info, MessageSquareText, ShieldQuestion, Wrench } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readerZone } from "../kit/chatState";
 import { type LogLine, logPlace, logTitle } from "../kit/log";
 import type { Message } from "../kit/models";
@@ -135,8 +135,10 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
           {drawn?.rows.map((row, index) => {
             const run = drawn.routine.get(row.id);
             const render = (message: Message, look = drawn.looks.get(message.id)) => look && <MessageRow key={message.id} message={message} look={look} gallery={gallery} onRead={onRead} onJump={onJump} />;
-            return [
-              <div key={row.id} className="chat__item">
+            return (
+              // A row keeps its element as older ones come above it, which its place is held by.
+              <Fragment key={row.id}>
+              <div className="chat__item">
                 {drawn.days[index] && (
                   <div className="day">
                     <span>{dayLabel(row.message.ts)}</span>
@@ -149,9 +151,10 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
                 ) : (
                   render(row.message)
                 )}
-              </div>,
-              quiet(row.id),
-            ];
+              </div>
+              {quiet(row.id)}
+              </Fragment>
+            );
           })}
         </div>
       </div>
@@ -164,20 +167,21 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
 function useHeldScroll(drawn: unknown) {
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const held = useRef<{ bottom: boolean; row?: Element; top: number }>({ bottom: true, top: 0 });
+  const held = useRef<{ bottom: boolean; row?: Element; end: number }>({ bottom: true, end: 0 });
   const onScroll = useCallback(() => {
     const box = scroller.current;
     if (!box) return;
     const from = box.getBoundingClientRect().top;
     const row = [...box.querySelectorAll(".chat__item")].find((el) => el.getBoundingClientRect().bottom > from);
-    held.current = { bottom: box.scrollHeight - box.scrollTop - box.clientHeight < 40, row, top: row?.getBoundingClientRect().top ?? 0 };
+    held.current = { bottom: box.scrollHeight - box.scrollTop - box.clientHeight < 40, row, end: row?.getBoundingClientRect().bottom ?? 0 };
   }, []);
   const settle = useCallback(() => {
     const box = scroller.current;
     if (!box) return;
-    const { bottom, row, top } = held.current;
+    const { bottom, row, end } = held.current;
     if (bottom) box.scrollTop = box.scrollHeight;
-    else if (row?.isConnected) box.scrollTop += row.getBoundingClientRect().top - top;
+    // By its end: the day above a row goes as older ones of that day come.
+    else if (row?.isConnected) box.scrollTop += row.getBoundingClientRect().bottom - end;
   }, []);
   useLayoutEffect(() => {
     settle();

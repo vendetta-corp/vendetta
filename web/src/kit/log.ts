@@ -1,6 +1,7 @@
 // Chats read from the message log, as the kit holds and draws them (crates/kit/src/log.rs, log_view.rs).
 import { type ChatRows, chatRows, dayStarts } from "./chatState/rows";
 import { type PlacePart, placeLine } from "./lists";
+import type { Message } from "./models";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 
@@ -55,8 +56,9 @@ export function drawLog(book: LogBook, worker: string, chat: string, options: { 
   const days = new Float64Array(dayStarts([...book.span(worker, chat)].map((ts) => ({ ts }))));
   const { drawn, lines } = JSON.parse(book.draw(worker, chat, options.showThinking, options.showToolCalls, options.mode, days)) as { drawn: Parameters<typeof chatRows>[0]; lines: LogLine[] };
   const rows = chatRows(drawn);
-  // Listen reads a chat the app follows, which this is not.
-  return { ...rows, shown: rows.shown.map((message) => ({ ...message, mayBeSpoken: false })), rows: rows.rows.map((row) => ({ ...row, message: { ...row.message, mayBeSpoken: false } })), lines };
+  // Listen reads a chat the app follows, which this is not; and all of it is from the log, so no message says so.
+  const own = (message: Message): Message => ({ ...message, mayBeSpoken: false, history: false });
+  return { ...rows, shown: rows.shown.map(own), rows: rows.rows.map((row) => ({ ...row, message: own(row.message) })), lines };
 }
 
 /** The computer and the stored file an attachment names; none for one of a followed chat. */

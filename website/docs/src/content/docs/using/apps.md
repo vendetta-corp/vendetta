@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -44,6 +44,12 @@ all as read (it asks first). **By state**, the list has Needs you, Review and Wo
 and Settled, folded; muted chats are left out, except one waiting on an approval. **By project**,
 Chats come first, then pinned projects, then the rest. The Master stays on top either way. Tap a
 section's name to fold it; on the web it stays folded until you open a chat inside it.
+
+On the web, **History → All chats** lists every chat with an agent on any of your computers, of any
+age, also one whose agent is gone or left with `/clear`; search it by title, project or computer. A
+chat opens to read, and new messages come in while it is open; **Open chat** goes to the live one.
+What you opened stays on this device. While a computer can't be reached, its chats say as of when they
+are shown.
 
 Within a project: pinned agents, then those its `vendetta.toml` declares, then other live agents,
 then exited ones; a new agent shows at the top of its group. Rows stay put as messages arrive and
