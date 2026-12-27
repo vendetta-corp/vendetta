@@ -144,8 +144,16 @@ async function setup(context: ServerContext) {
     try {
       const held = loaded;
       loaded = now();
-      if (loaded.skills !== held.skills) await context.skill.reload();
-      if (loaded.gateway !== held.gateway) await context.mcp.reload();
+      // A gateway's handshake may take 30 s: the prompt goes on, and the tools come once they are there.
+      let timer: NodeJS.Timeout;
+      await Promise.race([
+        Promise.allSettled([
+          loaded.skills !== held.skills && context.skill.reload(),
+          loaded.gateway !== held.gateway && context.mcp.reload(),
+        ]),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, 1000); }),
+      ]);
+      clearTimeout(timer!);
     } catch { /* Never hold the owner's prompt. */ }
   });
 

@@ -13,20 +13,31 @@ there:
 - A message goes past an open model picker; a slash command, which is typed, is refused until the
   picker is dismissed from the chat.
 - What a session runs ends with the last terminal that shows it; the server and the others stay.
+- An agent created in a fresh folder, whose plugin with its model is still being installed, has its
+  first prompt reach that model and no other, once; so does a large picture after it.
 - A closed agent is resumed with its conversation. A launch on a model is refused in words.
 
 After cargo build --profile itest --locked, with OpenCode 2 as `opencode` on PATH or named by
 VENDETTA_TEST_OPENCODE:
     python3 tests/opencode_terminals.py
 """
+import base64
+import hashlib
+import http.server
+import io
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import signal
+import struct
 import subprocess
+import tarfile
 import tempfile
+import threading
+import zlib
 
 import owned_worker
 from fixtures import build, openai_model, procs, tmux_end, waiting
@@ -47,11 +58,69 @@ def wait_for(predicate, description, timeout=30):
     return waiting.wait(predicate, description, timeout, every=.1)
 
 
+def photo(side=1500):
+    """A picture that compresses to nothing less: `side`² random pixels as a PNG."""
+    noise = random.Random(1)
+    rows = b''.join(b'\0' + noise.randbytes(side * 3) for _ in range(side))
+    chunk = lambda kind, data: struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', side, side, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows, 1)) + chunk(b'IEND', b''))
+
+
+class Registry:
+    """An npm registry on loopback with one package, a plugin that adds the model `late/chosen` at
+    `model_url`. It holds the package back until `released`; `asked` once it was asked for it."""
+
+    def __init__(self, model_url):
+        self.asked, self.released = threading.Event(), threading.Event()
+        code = '''export default { id: "late-model", setup: async context => {
+  await context.provider.transform(providers => {
+    providers.update("late", provider => Object.assign(provider, { name: "Late", activation: "enabled",
+      package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: %s, apiKey: "none" } }));
+    providers.models.set("late", [{ id: "chosen", modelID: "chosen", providerID: "late", name: "Chosen",
+      capabilities: { tools: true, input: ["text", "image"], output: ["text"] }, variants: [], time: { released: 0 },
+      cost: [], status: "active", enabled: true, limit: { context: 100000, output: 4000 } }]);
+  });
+} };''' % json.dumps(model_url)
+        manifest = {'name': 'late-model', 'version': '1.0.0', 'type': 'module', 'exports': {'./server': './index.js'}}
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode='w:gz') as archive:
+            for name, text in (('package.json', json.dumps(manifest)), ('index.js', code)):
+                entry = tarfile.TarInfo(f'package/{name}')
+                entry.size = len(text)
+                archive.addfile(entry, io.BytesIO(text.encode()))
+        packed = packed.getvalue()
+        registry = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                if self.path.endswith('.tgz'):
+                    registry.asked.set()
+                    registry.released.wait(120)
+                    body = packed
+                else:
+                    body = json.dumps({'name': 'late-model', 'dist-tags': {'latest': '1.0.0'}, 'versions': {'1.0.0': {
+                        **manifest, 'dist': {'tarball': f'{registry.url}/late-model.tgz',
+                                             'shasum': hashlib.sha1(packed).hexdigest()}}}}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
 class Model:
     """Replies by the last prompt: ASK asks a question, RUN runs the command after it."""
 
     def __init__(self):
         self.requests = []
+        self.models = []
         self.server = openai_model.serve(self.answer)
 
     def prompts(self):
@@ -68,6 +137,7 @@ class Model:
         if not request.get('tools'):
             return openai_model.text('Fixture title')
         self.requests.append((prompt, json.dumps(messages)))
+        self.models.append((prompt, request['model']))
         call = f'call_{len(self.requests)}'
         if messages[-1]['role'] == 'tool':
             return openai_model.text('Done')
@@ -92,6 +162,9 @@ def main():
             (directory / name).mkdir(parents=True)
         project = owned_worker.git_repo(directory / 'project')
         model = Model()
+        registry = Registry(model.server.base_url)
+        fresh = owned_worker.git_repo(directory / 'fresh')
+        (fresh / 'opencode.json').write_text(json.dumps({'model': 'late/chosen', 'plugins': ['late-model@1.0.0']}))
         (directory / 'config/opencode.json').write_text(json.dumps({
             'autoupdate': False, 'share': 'disabled', 'model': 'fixture/m', 'small_model': 'fixture/m',
             'permission': {'bash': 'allow'},
@@ -108,7 +181,7 @@ def main():
         env.update(OPENCODE_CONFIG_DIR=str(directory / 'config'), OPENCODE_TEST_HOME=str(directory / 'home'),
                    XDG_CONFIG_HOME=str(directory / 'xdg-config'), XDG_STATE_HOME=str(directory / 'state'),
                    XDG_DATA_HOME=str(directory / 'data'), XDG_CACHE_HOME=str(directory / 'cache'),
-                   HTTP_PROXY=NOWHERE, HTTPS_PROXY=NOWHERE, NO_PROXY='127.0.0.1,localhost',
+                   npm_config_registry=registry.url, HTTP_PROXY=NOWHERE, HTTPS_PROXY=NOWHERE, NO_PROXY='127.0.0.1,localhost',
                    OPENCODE_DISABLE_AUTOUPDATE='1', OPENCODE_DISABLE_MODELS_FETCH='1',
                    PATH=f'{directory / "bin"}{os.pathsep}{os.environ["PATH"]}', TERM='xterm-256color')
         (directory / 'rules/vendetta-workflow.toml').write_text(
@@ -271,6 +344,26 @@ def main():
             assert len(agents()) == 2, agents()
             print('PASS a launch on a model is refused in words')
 
+            call('create_agent', {'provider': 'opencode', 'cwd': str(fresh), 'prompt': 'FRESH in a new folder'})
+            made = wait_for(lambda: next((each for each in agents() if each['cwd'] == str(fresh)
+                                          and each['detail'] == 'OpenCode is still loading'), None),
+                            lambda: f'Its prompt does not wait: {agents()}', 60)
+            assert registry.asked.is_set() and 'FRESH in a new folder' not in model.prompts(), model.prompts()
+            registry.released.set()
+            wait_for(lambda: next(each for each in agents() if each['pid'] == made['pid'])['detail'].startswith('Turn complete'),
+                     lambda: f'Its turn did not end: {agents()}')
+            picture = base64.b64encode(photo()).decode()
+            receipt = call('send_image', {'id': next(each['id'] for each in agents() if each['pid'] == made['pid']),
+                                          'text': 'LOOK at this', 'images': [{'mime_type': 'image/png', 'data': picture}]})
+            assert receipt.get('submitted') is True, receipt
+            wait_for(lambda: 'LOOK at this' in model.prompts(), lambda: f'The picture did not arrive: {agents()}')
+            assert [each for each in model.models if each[0] in ('FRESH in a new folder', 'LOOK at this')] == [
+                ('FRESH in a new folder', 'chosen'), ('LOOK at this', 'chosen')], model.models
+            assert 'data:image/' in next(text for prompt, text in model.requests if prompt == 'LOOK at this')
+            call('close_agent', {'id': next(each['id'] for each in agents() if each['pid'] == made['pid'])})
+            wait_for(lambda: len(agents()) == 2, lambda: f'It is still listed: {agents()}')
+            print('PASS a first prompt waits for a fresh folder\'s plugins, and reaches the model chosen there, as a large picture does')
+
             for name, file in held.items():
                 file.unlink(missing_ok=True)
                 send(name, f'RUN echo $$ > {file}; exec sleep 600')
@@ -296,6 +389,8 @@ def main():
                 for pid in servers():
                     os.kill(pid, signal.SIGTERM)
             model.server.shutdown()
+            registry.released.set()
+            registry.server.shutdown()
 
 
 if __name__ == '__main__':

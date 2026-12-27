@@ -9,7 +9,7 @@ import terminalPlugin from "../plugins/harness-opencode/integrations/vendetta/tu
 import type { Identity } from "../crates/harness/integrations/interactive";
 import type { Message, Session, State } from "./fixtures/opencode_terminal";
 
-type Reply = { ok: boolean; error?: string; question?: any; subagents?: any[] };
+type Reply = { ok: boolean; error?: string; question?: any };
 type Signal = Identity & { state: string; activity: string; detail: string; question_pending: boolean; updated_ms: number; turn?: string; background?: object[] };
 type Call = { method: string; input: any };
 
@@ -29,13 +29,13 @@ const records = (dir: string): Record<string, Signal> => Object.fromEntries(
     .map(name => [name, JSON.parse(readFileSync(join(dir, "vendetta", name), "utf8"))]));
 
 /** A terminal, a process of its own, whose service has `state`. */
-async function terminal(dir: string, state: State, names: string[] = []) {
+async function terminal(dir: string, state: State, names: string[] = [], env: Record<string, string> = {}) {
   const waiting: (() => void)[] = [];
   const calls: Call[] = [], reads: Call[] = [], early: string[] = [];
   const child: Subprocess = Bun.spawn([process.execPath, "--preload", join(root, "tests/interactive-helper.ts"),
     join(root, "tests/fixtures/opencode_terminal.ts"), JSON.stringify(state), ...names], {
     cwd: dir, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, XDG_STATE_HOME: dir, TMUX: "", TMUX_PANE: "", VENDETTA_TEST_OPENCODE_NAME_MS: "20" },
+    env: { ...process.env, XDG_STATE_HOME: dir, TMUX: "", TMUX_PANE: "", VENDETTA_TEST_OPENCODE_NAME_MS: "20", ...env },
     ipc: (message: any) => { if (message.call) calls.push({ method: message.call, input: message.input });
       else if (message.read) reads.push({ method: message.read, input: message.input }); else { early.push(...message.early ?? []); waiting.shift()?.(); } },
   });
@@ -124,7 +124,7 @@ test("two terminals of one service in one folder keep their own session, state, 
   expect(a.calls).toEqual([]);
 
   expect(await a.ask("text", { text: "for a" })).toMatchObject({ ok: true });
-  expect(a.calls).toEqual([{ method: "prompt", input: { sessionID: "ses_a", text: "for a", files: [] } }]);
+  expect(a.calls).toMatchObject([{ method: "prompt", input: { sessionID: "ses_a", text: "for a", files: [] } }]);
   expect(await b.ask("answer", { question_id: asked.id, answers })).toMatchObject({ ok: true });
   expect(b.calls).toEqual([{ method: "form.reply",
     input: { sessionID: "ses_b", formID: "frm_b", answer: { q0: "Blue", q1: ["S", "L"] } } }]);
@@ -375,9 +375,11 @@ test("a message to a terminal that shows no session starts one there, which it s
   expect(one).toMatchObject({ ok: true });
   expect(two).toMatchObject({ ok: false, rejected: true });
   expect(at.calls).toEqual([
-    { method: "create", input: { location: { directory: "/w/app" }, model: { providerID: "p", id: "m", variant: "high" } } },
+    { method: "create", input: { location: { directory: "/w/app" } } },
     { method: "navigate", input: { type: "session", sessionID: "ses_new" } },
-    { method: "prompt", input: { sessionID: "ses_new", text: "first", files: [] } }]);
+    { method: "command", input: { sessionID: "ses_new", name: "vendetta.none", text: "" } },
+    { method: "switchModel", input: { sessionID: "ses_new", model: { providerID: "p", id: "m", variant: "high" } } },
+    { method: "prompt", input: { id: expect.any(String), sessionID: "ses_new", text: "first", files: [] } }]);
   expect(at.signal()).toMatchObject({ session_id: "ses_new" });
   // One the service cannot create was never sent, so it may be sent again.
   const refused = await terminal(folder("refused"), { route: { type: "home" }, sessions: {} });
@@ -388,6 +390,28 @@ test("a message to a terminal that shows no session starts one there, which it s
   // Stopped, it has nothing to end.
   expect(await refused.ask("end")).toMatchObject({ ok: true });
   expect(refused.calls).toEqual([]);
+});
+
+test("a first message waits for the service to load, and goes to the model chosen there", async () => {
+  const home = { route: { type: "home" }, sessions: {}, model: ["hosted", "free"], later: ["mine", "m"] };
+  const at = await terminal(folder("cold"), home, [], { VENDETTA_TEST_OPENCODE_ANSWER_MS: "150" });
+  await at.send({ hold: "command" });
+  // Whether it arrives is not known when its request is answered, so it is not sent again meanwhile.
+  expect(await at.ask("text", { text: "first" })).toMatchObject({ ok: false, error: "internal", rejected: false });
+  await at.send({});
+  expect(at.signal()).toMatchObject({ session_id: "ses_new", state: "running", detail: "OpenCode is still loading" });
+  expect(await at.ask("text", { text: "second" })).toMatchObject({ ok: false, rejected: true, error: "busy" });
+  expect(at.calls.map(({ method }) => method)).toEqual(["create", "navigate", "command"]);
+  await at.send({ hold: "" });
+  expect(at.calls.slice(3)).toEqual([
+    { method: "switchModel", input: { sessionID: "ses_new", model: { providerID: "mine", id: "m" } } },
+    { method: "prompt", input: { id: expect.any(String), sessionID: "ses_new", text: "first", files: [] } }]);
+  await at.send({});
+  expect(at.signal()).toMatchObject({ session_id: "ses_new", state: "idle" });
+  // One the service picks by itself is not switched to.
+  const own = await terminal(folder("own-model"), { ...home, own: ["mine", "m"] });
+  expect(await own.ask("text", { text: "first" })).toMatchObject({ ok: true });
+  expect(own.calls.map(({ method }) => method)).toEqual(["create", "navigate", "command", "prompt"]);
 });
 
 test("a message never takes the start screen away from text its owner has not sent", async () => {
@@ -422,23 +446,16 @@ test("images go with their prompt, an interrupt only to a running turn, and a lo
   const at = await terminal(folder("input"), showing("ses_a", { ses_a: {} }));
   expect(await at.ask("image", { text: "look", images: [{ mime_type: "image/png", data }] })).toMatchObject({ ok: true });
   expect(at.calls.splice(0)).toEqual([{ method: "prompt",
-    input: { sessionID: "ses_a", text: "look", files: [{ uri: `data:image/png;base64,${data}` }] } }]);
+    input: { id: expect.stringMatching(/^msg_[0-9a-f]{26}$/), sessionID: "ses_a", text: "look", files: [{ uri: `data:image/png;base64,${data}` }] } }]);
   expect(await at.ask("interrupt")).toMatchObject({ ok: false, error: "idle" });
   await at.show(showing("ses_a", { ses_a: { running: true } }));
   expect(await at.ask("interrupt")).toMatchObject({ ok: true });
   expect(at.calls.splice(0)).toEqual([{ method: "interrupt", input: { sessionID: "ses_a", resume: true } }]);
   await at.send({ fail: "prompt" });
   expect(await at.ask("text", { text: "maybe" })).toMatchObject({ ok: false, error: "internal", rejected: false });
-});
-
-test("the running subagents of its own session are listed", async () => {
-  const child = { parentID: "ses_a", title: "Find it", agent: "explore", model: { id: "m" } };
-  const at = await terminal(folder("subagents"), showing("ses_a", { ses_a: { running: true },
-    ses_run: { ...child, running: true }, ses_ask: { ...child, running: true, permissions: [{ id: "per" }] },
-    ses_done: child, ses_other: { running: true }, ses_theirs: { ...child, parentID: "ses_other", running: true } }));
-  const listed = (await at.ask("tools")).subagents!;
-  expect(listed.map(each => [each.id, each.status])).toEqual([["ses_run", "running"], ["ses_ask", "waiting"]]);
-  expect(listed[0]).toMatchObject({ description: "Find it", kind: "explore", model: "m", started_ms: 1 });
+  // Asked again under one id, which OpenCode takes once.
+  expect(at.calls.map(({ method }) => method)).toEqual(["prompt", "prompt", "prompt"]);
+  expect(new Set(at.calls.map(({ input }) => input.id)).size).toBe(1);
 });
 
 test("a terminal is told of only once it takes messages", async () => {
@@ -494,20 +511,22 @@ async function service(dir: string, sessions: Record<string, { parentID?: string
   mkdirSync(join(dir, "config/plugins/.vendetta"), { recursive: true });
   const hooks: Record<string, (event: any) => Promise<void>> = {};
   const reloads: string[] = [];
+  /** Those whose reload never ends. */
+  const slow: Record<string, boolean> = {};
   const keeps = (name: string, first: Record<string, any>) => {
     let edit = (_: any) => {};
     let held: Record<string, any> = {};
     const run = () => { held = { ...first }; edit({ get: (id: string) => held[id],
       add: (skill: any) => { held[skill.id] = skill; }, set: (id: string, value: any) => { held[id] = value; } }); };
     return { held: () => held, domain: { transform: async (next: typeof edit) => { edit = next; run(); },
-      reload: async () => { reloads.push(name); run(); } } };
+      reload: async () => { reloads.push(name); run(); if (slow[name]) await new Promise(() => {}); } } };
   };
   const skill = keeps("skill", owners.skill ? { [owners.skill.id]: owners.skill } : {});
   const mcp = keeps("mcp", owners.server ? { vendetta: owners.server } : {});
   await plugin.setup({ skill: skill.domain, mcp: mcp.domain, session: {
     get: async ({ sessionID }: { sessionID: string }) => sessions[sessionID],
     hook: (name: string, run: (event: any) => Promise<void>) => { hooks[name] = run; } } });
-  return { hooks, reloads, skills: skill.held, servers: mcp.held };
+  return { hooks, reloads, slow, skills: skill.held, servers: mcp.held };
 }
 
 test("the service adds an agent's own workflows to its root session, never a subagent's or another's", async () => {
@@ -538,7 +557,7 @@ test("the service adds the registered skills and gateway, reads a change before 
   };
   const register = () => writeFileSync(join(dir, "config/plugins/.vendetta/tools.json"), JSON.stringify({ dirs: [shared, "relative", 3] }));
   const own = { id: "mine", name: "mine", content: "The owner's" };
-  const { hooks, reloads, skills, servers } = await service(dir, {}, { skill: own });
+  const { hooks, reloads, slow, skills, servers } = await service(dir, {}, { skill: own });
   expect([Object.keys(skills()), servers()]).toEqual([["mine"], {}]);
   await hooks.prompt({});
   expect(reloads).toEqual([]);
@@ -563,6 +582,12 @@ test("the service adds the registered skills and gateway, reads a change before 
   writeFileSync(join(shared, ".mcp.json"), "{broken");
   await hooks.prompt({});
   expect(servers()).toEqual({});
+
+  // A gateway that takes long to answer holds no prompt.
+  writeFileSync(join(shared, ".mcp.json"), JSON.stringify({ mcpServers: { vendetta: { command: "/bin/slow" } } }));
+  slow.mcp = true;
+  await hooks.prompt({});
+  expect(servers()).toEqual({ vendetta: { type: "local", command: ["/bin/slow"] } });
 });
 
 test("the owner's own `vendetta` server stands in the service", async () => {

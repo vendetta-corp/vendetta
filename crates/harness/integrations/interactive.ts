@@ -415,6 +415,8 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
       const newline = chunk.indexOf(10);
       if (newline < 0) { chunks.push(chunk); return; }
       handled = true;
+      // Nothing more is read, and the answer may take longer: the lifetime bounds it.
+      socket.setTimeout(0);
       if (newline !== chunk.length - 1) { socket.destroy(); return; }
       chunks.push(chunk.subarray(0, newline));
       const body = Buffer.concat(chunks);

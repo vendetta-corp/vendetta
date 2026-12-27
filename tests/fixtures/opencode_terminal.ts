@@ -16,23 +16,27 @@ export type State = {
   route: { type: string; sessionID?: string }; sessions: Record<string, Session>;
   /** Whether the prompt holds text, and what it holds once a session was created. */
   draft?: boolean; typed?: boolean;
+  /** The model the start screen shows, `[provider, id, variant]`, and what it is once the service has loaded its
+   * plugins (it no longer holds `command`); the one the service would pick then. */
+  model?: string[]; later?: string[]; own?: string[];
   /** Without `jobs`, a version whose client has no such call. */
   jobs?: { id: string; sessionID: string; kind?: string; persistent?: boolean; childSessionID?: string; shellID?: string }[];
   shells?: { id: string; status: string; pid?: number; file?: string; metadata: { sessionID?: string } }[];
 };
 /** `created`: a subagent's session. */
-export type Message = { state?: State; started?: string; created?: { sessionID: string; parentID?: string }; fail?: string; stop?: true };
+export type Message = { state?: State; started?: string; created?: { sessionID: string; parentID?: string }; fail?: string; hold?: string; stop?: true };
 
 let state: State = JSON.parse(process.argv[2]);
 // As on a Mac, where this program names processes.
 if (process.argv[3]) Object.assign(kernel, { proc: "/nowhere", argv: [process.argv[3]] });
-let fail = "";
+let fail = "", hold = "", release = () => {}, fresh = new Set<string>();
 const heard: Record<string, Set<(event: object) => void>> = Object.fromEntries(
   ["session.execution.started", "session.created", "session.deleted"].map(type => [type, new Set()]));
 const tell = (type: string, data: object) => { for (const run of heard[type]) run({ data }); };
 const of = (id: string) => state.sessions[id];
 const call = (method: string) => async (input: any) => {
   process.send!({ call: method, input });
+  if (hold === method) await new Promise<void>(done => { release = done; });
   if (fail === method) throw new Error("The service refused");
   if (method.startsWith("form.")) {
     const session = of(input.sessionID);
@@ -46,13 +50,15 @@ const read = <T>(method: string, answer: (input: any) => T) => async (input: any
   return structuredClone(answer(input));
 };
 const location = { directory: "/w/app" };
+const catalog = (name: string) => ({ list: () => [{ id: "build", mode: "primary" }, { id: "title", mode: "primary", hidden: true, model: { id: "m" } }], invalidate: () => { fresh.delete(name); }, sync: async () => { fresh.add(name); } });
+const shown = () => (fresh.size === 3 && state.later || state.model) ?? ["p", "m", "high"];
 const context = {
   keymap: { commands: () => state.draft ? [{ id: "app.exit" }, { id: "prompt.stash" }] : [{ id: "app.exit" }] },
   location,
   ui: {
     router: { current: () => state.route,
       navigate: (route: State["route"]) => { process.send!({ call: "navigate", input: route }); state = { ...state, route }; changed(); } },
-    model: { current: () => ({ providerID: "p", modelID: "m", variant: "high" }) },
+    model: { current: () => ({ providerID: shown()[0], modelID: shown()[1], variant: shown()[2] }) },
   },
   data: {
     job: state.jobs && {
@@ -64,7 +70,7 @@ const context = {
       heard[type].add(run);
       return () => heard[type].delete(run);
     },
-    location: { default: () => location },
+    location: { default: () => location, config: catalog("config"), agent: catalog("agent"), model: catalog("model") },
     session: {
       root: (id: string) => { let at = id; while (of(at)?.parentID) at = of(at).parentID!; return at; },
       get: (id: string) => of(id) && { id, title: id, time: { created: 1 }, location, ...of(id) },
@@ -77,6 +83,7 @@ const context = {
   },
   client: { form: { list: read("form.list", input => ({ location: input.location,
     data: Object.values(state.sessions).flatMap(session => session.forms ?? []) })) },
+  model: { default: async () => ({ location, data: state.own && { providerID: state.own[0], id: state.own[1] } }) },
   shell: { list: read("shell.list", () => ({ location, data: state.shells ?? [] })), remove: call("shell.remove") },
   experimental: state.jobs && { job: { list: read("job.list", () => state.jobs), cancel: call("job.cancel") } },
   session: {
@@ -87,7 +94,9 @@ const context = {
       setImmediate(() => { state.sessions.ses_new = {}; changed(); });
       return { id: "ses_new" };
     },
-    remove: call("remove"), prompt: call("prompt"), interrupt: call("interrupt"),
+    // Answered once its plugins are loaded.
+    command: async (input: object) => { await call("command")(input); throw Object.assign(new Error("None"), { _tag: "CommandNotFoundError" }); },
+    switchModel: call("switchModel"), remove: call("remove"), prompt: call("prompt"), interrupt: call("interrupt"),
     form: { reply: call("form.reply"), cancel: call("form.cancel") },
   } },
 };
@@ -107,6 +116,7 @@ process.on("message", async (message: Message) => {
   if (message.started) tell("session.execution.started", { sessionID: message.started });
   if (message.created) tell("session.created", message.created);
   if (message.fail !== undefined) fail = message.fail;
+  if (message.hold !== undefined) { hold = message.hold; release(); }
   if (message.stop) { dispose(); process.disconnect!(); }
   else { await settled(); process.send!({ took: true }); }
 });

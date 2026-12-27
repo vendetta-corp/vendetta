@@ -7,11 +7,13 @@ import { createEffect, createRoot, createSignal } from "solid-js";
 import type { Plugin } from "@opencode/plugin/tui";
 import type { FormInfo } from "@opencode/client";
 import { createInteractiveBridge, preflightRejection, rejection } from "../.vendetta/interactive.ts";
-import type { Identity, InteractiveBridge, Question, Request, Subagent } from "../.vendetta/interactive.ts";
+import type { Identity, InteractiveBridge, Question, Request } from "../.vendetta/interactive.ts";
 import { createReporter } from "../.vendetta/reporter.ts";
 import type { Status } from "../.vendetta/reporter.ts";
 
 const READY = "Ready for a prompt";
+/** How long a message's request is answered within: the worker waits 10 s. */
+const ANSWERED = Number(process.env.VENDETTA_TEST_OPENCODE_ANSWER_MS) || 8500;
 
 /** Why a turn failed, by OpenCode 2's type of its error. In words of its own, as the error's may quote
  * the conversation. */
@@ -51,6 +53,9 @@ async function bounded<T>(run: (signal: AbortSignal) => Promise<T>, ms = 1500): 
   try { return await Promise.race([run(controller.signal), timeout]); }
   finally { clearTimeout(timer!); }
 }
+
+/** A new message's id, as OpenCode makes them: in the order of time. */
+const messageID = () => `msg_${(BigInt(Date.now()) << 12n).toString(16).slice(-12)}${randomBytes(7).toString("hex")}`;
 
 /** `asked` as Vendetta takes a question, or null when it cannot be shown whole. */
 function normalize(asked: { id: string; question: string; header: string; options: { label: string; description: string }[]; multi: boolean; custom: boolean }[]): Question | null {
@@ -107,6 +112,8 @@ function setup(context: Plugin.Context) {
   const retired = new Set<string>();
   let disposed = false;
   let mutating = false;
+  /** The session whose message OpenCode has not taken yet, though its request was answered. */
+  let waiting: string | undefined;
   let left: string | undefined;
   let bridge: InteractiveBridge | undefined;
   /** Its bridge takes requests, or never will. */
@@ -202,6 +209,7 @@ function setup(context: Plugin.Context) {
     if (approvals(session).length) return { state: "approval", activity: "approval", detail: "Permission requested", ...more };
     if (forms(session).length) return { state: "input", activity: "input", detail: "Question needs an answer", question_pending: true, ...more };
     if (active) return { state: "running", activity: "working", detail: retry ? "Retrying provider request" : tool ? "Tool running" : "Working", ...more };
+    if (waiting === session) return { state: "running", activity: "working", detail: "OpenCode is still loading", ...more };
     if (ended && outcome === "failed") {
       const cause = error !== undefined && Object.hasOwn(CAUSES, error) ? CAUSES[error] : undefined;
       return { state: "input", activity: "error", detail: `Agent error · ${cause ?? "needs attention"}`,
@@ -226,7 +234,7 @@ function setup(context: Plugin.Context) {
     if (session !== left) { pending = undefined; retired.clear(); }
     left = session;
     if (!bridge) {
-      bridge = createInteractiveBridge({ identity, inspect, answer, image: submit, text: submit, interrupt, end, subagents });
+      bridge = createInteractiveBridge({ identity, inspect, answer, image: submit, text: submit, interrupt, end });
       void bridge.ready.then(() => { listening = true; bear(count => count + 1); });
     }
     // Read as ready, it is sent messages at once.
@@ -340,12 +348,11 @@ function setup(context: Plugin.Context) {
     if (context.keymap.commands().some(({ id }) => id === "prompt.stash")) throw rejection("terminal_draft");
   }
 
-  /** Creates the session a first message starts and shows it, as the terminal's own prompt does. */
+  /** Creates the session a first message starts and shows it, as the terminal's own prompt does. It has no
+   * model yet: `choose` gives it one. */
   async function begin(): Promise<string> {
     unsent();
-    const model = ui.model.current();
-    const { id } = await bounded(signal => client.session.create({ location: here(),
-      ...(model ? { model: { providerID: model.providerID, id: model.modelID, variant: model.variant } } : {}) }, { signal }));
+    const { id } = await bounded(signal => client.session.create({ location: here() }, { signal }), 4000);
     try {
       // Another session may have come on screen meanwhile: the message was for this one.
       if (disposed || shown() !== "") throw rejection("stale_identity");
@@ -365,14 +372,60 @@ function setup(context: Plugin.Context) {
     return id;
   }
 
+  /** Gives a session begun here the start screen's model, which may be the owner's pick, once that is certain:
+   * while the server loads its plugins the terminal lists fewer models, and shows another in place of one not
+   * listed yet. Where this cannot tell, the server picks, by the config and only once they are loaded. */
+  async function choose(sessionID: string) {
+    // It answers about a command it does not have once its plugins are loaded.
+    const loaded = await client.session.command({ sessionID, name: "vendetta.none", text: "" })
+      .then(() => false, error => error?._tag === "CommandNotFoundError");
+    // The config's own list is there, and in no type.
+    const { agent, model, config } = data.location as typeof data.location & { config?: typeof data.location.model };
+    if (!loaded || !config) return;
+    await Promise.all([config, agent, model].map(list => { list.invalidate(here()); return list.sync(here()); }));
+    const chosen = ui.model.current();
+    const { data: own } = await client.model.default({ location: here() });
+    // Given one, the session says that it switched to it: not where the server picks the same.
+    if (!chosen || own?.providerID === chosen.providerID && own.id === chosen.modelID && !chosen.variant
+      && !agent.list(here())?.some(each => each.model && !each.hidden && each.mode !== "subagent")) return;
+    await client.session.switchModel({ sessionID,
+      model: { providerID: chosen.providerID, id: chosen.modelID, variant: chosen.variant } });
+  }
+
+  /** Has the session take a prompt. Never aborted, as OpenCode drops one it still prepares: that takes long while
+   * plugins load, or with large pictures. Its id makes asking again safe, as OpenCode takes each once. */
+  async function deliver(sessionID: string, begun: boolean, request: Request) {
+    const prompt = { id: messageID(), sessionID, text: request.text ?? "",
+      files: (request.images ?? []).map(image => ({ uri: `data:${image.mime_type};base64,${image.data}` })) };
+    for (let tries = 1; ; tries++) {
+      try {
+        if (begun) await choose(sessionID);
+        await client.session.prompt(prompt);
+        return;
+      } catch (error) {
+        if (disposed || tries === 3) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    }
+  }
+
   /** Queue a prompt natively: text alone, or text with its images. */
   const submit = (request: Request) => mutate(async dispatched => {
+    const by = Date.now() + ANSWERED;
     if (request.op === "image" ? !request.images : !request.text) throw rejection("stale_identity");
+    if (waiting) throw rejection("busy");
     const showing = await free(request);
     const sessionID = showing || await begin();
     dispatched();
-    await bounded(signal => client.session.prompt({ sessionID, text: request.text ?? "",
-      files: (request.images ?? []).map(image => ({ uri: `data:${image.mime_type};base64,${image.data}` })) }, { signal }));
+    const delivery = deliver(sessionID, !showing, request);
+    try { await bounded(() => delivery, by - Date.now()); }
+    catch (error) {
+      waiting = sessionID;
+      const tell = () => bear(count => count + 1);
+      void delivery.catch(() => { /* Its answer said that this is not known. */ }).finally(() => { waiting = undefined; tell(); });
+      setImmediate(tell);
+      throw error;
+    }
     return showing ? undefined : "moved";
   });
 
@@ -418,18 +471,6 @@ function setup(context: Plugin.Context) {
       await stop(session);
     });
   };
-
-  /** The subagents its session runs now. */
-  function subagents(): Subagent[] {
-    const session = shown();
-    return session ? family(session).filter(id => id !== session && data.session.status(id) === "running")
-      .flatMap(id => {
-        const info = data.session.get(id);
-        const waits = approvals(id).length + forms(id).length > 0;
-        return info ? [{ id, description: info.title ?? info.agent ?? "Subagent", kind: info.agent,
-          model: info.model?.id, started_ms: info.time.created, status: waits ? "waiting" as const : "running" as const }] : [];
-      }) : [];
-  }
 
   // A quick first turn may end before its session is on screen.
   const unlisten = [
