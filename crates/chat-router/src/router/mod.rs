@@ -32,12 +32,6 @@ const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TOPICS: usize = 4096;
 const MAX_PROJECTS: usize = 4096;
 pub(crate) const TOPICS_PER_TICK: usize = 8;
-/// Exited chats whose history a tick reads from their transcripts.
-const EXITED_HISTORY_PER_TICK: usize = 2;
-/// A chat whose history could not be read asks again after this, doubling
-/// with each failure up to `HISTORY_RETRY_MAX`.
-const HISTORY_RETRY: Duration = Duration::from_secs(30);
-const HISTORY_RETRY_MAX: Duration = Duration::from_secs(3600);
 const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
 /// Prompts and final replies read for a new turn's prompts: its own and the
@@ -105,12 +99,20 @@ mod delivery_timeout;
 mod events;
 #[path = "../fence_expiry.rs"]
 mod fence_expiry;
+#[path = "../histories.rs"]
+mod histories;
 #[path = "../idle_timeout.rs"]
 mod idle_timeout;
 #[path = "../input/mod.rs"]
 mod input;
 #[path = "../late_exit.rs"]
 mod late_exit;
+#[path = "../missed.rs"]
+mod missed;
+#[path = "../names.rs"]
+pub mod names;
+#[path = "../owed.rs"]
+mod owed;
 #[path = "../pages.rs"]
 mod pages;
 #[path = "../progress.rs"]
@@ -124,13 +126,15 @@ mod reset;
 #[path = "../running.rs"]
 mod running;
 #[path = "../sandboxes.rs"]
-mod sandboxes;
+pub(crate) mod sandboxes;
 #[path = "../secrets.rs"]
 mod secrets;
 #[path = "../session_wizard.rs"]
 mod session_wizard;
 #[path = "../shared.rs"]
 mod shared;
+#[path = "../silent.rs"]
+mod silent;
 #[path = "../staging.rs"]
 mod staging;
 #[path = "../status.rs"]
@@ -139,6 +143,10 @@ pub mod status;
 mod targets;
 #[path = "../topics.rs"]
 pub(crate) mod topics;
+#[path = "../unlisted.rs"]
+mod unlisted;
+#[path = "../unnamed.rs"]
+mod unnamed;
 #[path = "../usage.rs"]
 mod usage;
 #[path = "../voice.rs"]
@@ -263,13 +271,11 @@ pub struct Router {
     /// Chats told after a restart of input that was lost: kept while this
     /// process runs, so the notice is read.
     recovered: Vec<Destination>,
-    /// The coordinator's enrolled workers as last asked, and when.
-    enrolled: Option<(Instant, Option<HashSet<String>>)>,
-    /// Conversations whose transcript history this process already showed.
+    /// Conversations whose transcript history this process already showed, or reads now.
     history_shown: HashSet<String>,
-    /// Conversations whose history could not be read: when to ask again, and
-    /// how many reads failed in a row (`HistoryRetry`).
-    history_retry: HashMap<String, (Instant, u32)>,
+    histories: histories::Histories,
+    missed: missed::Missed,
+    unnamed: unnamed::Unnamed,
     /// The worker's harnesses, and whether they are current: an event says
     /// they changed.
     harnesses: vendetta_protocol::Harnesses,
@@ -279,6 +285,8 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) next_topic: usize,
     next_agent: usize,
+    /// Other places that leave the tick's reads unanswered.
+    silent: silent::Silent,
     /// The groups and the Master's conversation put in place this run, by
     /// id: each is arranged once, never retried until the next run.
     arranged: HashSet<String>,
@@ -295,6 +303,8 @@ pub struct Router {
     /// when it starts and once when it settles. Only that chat waits; messaging
     /// stays available.
     unconfirmed: HashSet<(String, &'static str)>,
+    /// Whether what an earlier process left in delivery was looked at.
+    earlier_settled: bool,
     questions: HashMap<String, Draft>,
     /// The dialog each conversation's terminal shows that the owner answers
     /// here as its question, by conversation key.
@@ -311,6 +321,15 @@ pub struct Router {
     /// The message each conversation last tried again after it waited, and how
     /// often in a row since a terminal refused it that then read as free.
     retried: HashMap<String, (i64, u32)>,
+    /// How the message being tried again waited, by conversation, for when it
+    /// has to wait on.
+    waited: Option<(String, waiting::Wait)>,
+    /// The pause after the first try that an agent refused though it read as
+    /// ready; it doubles with each.
+    pub(crate) retry_after: std::time::Duration,
+    /// The message that last restored each conversation whose agent had exited
+    /// by itself while it waited.
+    restored: HashMap<String, i64>,
     /// When each terminal was last read for its card or for what waits on it.
     terminal_read: HashMap<String, std::time::Instant>,
     /// How often that is while nothing waits behind a card, and while a
@@ -322,6 +341,15 @@ pub struct Router {
     unread_held: HashMap<String, Option<std::time::Instant>>,
     /// How long that lasts before the chat is told.
     pub(crate) unread_wait: std::time::Duration,
+    /// How long input waits, for what no card tells of, before a chat that
+    /// marks no message says so.
+    pub(crate) passing_wait: std::time::Duration,
+    /// Each `/stop` sent while its agent's state was not known, by
+    /// conversation: carried out once it is (`waiting.rs`).
+    held_stops: HashMap<String, waiting::HeldStop>,
+    untaken: std::collections::BTreeMap<i64, unlisted::Left>,
+    /// How long that is waited for.
+    pub(crate) stop_wait: std::time::Duration,
     /// How long held input waits for an agent nothing lists or proves gone.
     pub(crate) lost_wait: std::time::Duration,
     /// Processes that outlived a stop, listed as such lately (`waiting.rs`).
@@ -402,8 +430,11 @@ pub struct Router {
     /// Whether a plugin serves tasks, and when `services` last said so.
     tasks_served: std::cell::Cell<Option<(Instant, bool)>>,
     personal_master: Option<(String, String)>,
+    /// The last listing was of a worker that just started, and may lack agents that run.
+    partial_listing: bool,
     /// This endpoint's worker in its coordinator's fleet, as `coordinator_status`
-    /// last said; on the coordinator's app, the worker it is relayed through.
+    /// last said: links name its own agents by it. None in the coordinator's
+    /// app, where every key says its computer.
     fleet_id: Option<String>,
     // Immutable per-final projection across drain budgets; never persisted as task text.
     personal_finals: HashMap<(String, String), super::StyledText>,
@@ -421,6 +452,10 @@ pub struct Router {
     /// Processes whose permission dialog the owner answered from the app: the
     /// approval is over, whatever they report next; memory only.
     answered_approvals: HashSet<String>,
+    /// When each computer was last asked for what the process before left on its way.
+    owed_asked: HashMap<String, Instant>,
+    /// What each of them asked now is to answer.
+    owed_answers: HashMap<String, std::sync::mpsc::Receiver<owed::Answer>>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
     /// When each uncertain fence or notice intent was first seen.
@@ -440,8 +475,8 @@ pub struct Router {
     /// chat, the newest listing of each conversation reported shown.
     shown: Option<HashMap<String, i64>>,
     chats: chats::Chats,
-    /// The app endpoint's `public_url`, for web links to references.
-    web_url: Option<String>,
+    /// Where web links to the app endpoint open, for references and changes.
+    web: Option<vendetta_protocol::WebClient>,
 }
 
 impl Router {
@@ -457,6 +492,7 @@ impl Router {
         let media_path = vendetta_protocol::media_folder(&path);
         let (store, loaded) = StateFile::open(path)?;
         let media = Cache::new(media_path)?;
+        let missed = missed::Missed::of(&store, loaded.is_some());
         let state = loaded.unwrap_or_else(|| State {
             version: 1,
             platform: transport.platform().into(),
@@ -475,13 +511,16 @@ impl Router {
             albums: Vec::new(),
             idle_stops: Vec::new(),
             held_inputs: Vec::new(),
+            owed: Vec::new(),
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
+            waiting: Vec::new(),
             generation: 0,
         });
         let state = state.repaired(transport.as_ref())?;
         let mut state = state;
+        state.reclaim();
         // What an agent waits on whose card or notice the transport no longer
         // shows, as the app's after a restart, is shown again: its message is
         // forgotten, so the next look at it finds it new. Its answer, if any
@@ -513,6 +552,7 @@ impl Router {
         let mut transport = transport;
         transport.offer_transcription(transcriber.is_some());
         let service = transport.platform().to_owned();
+        let receipts = receipts::Receipts::restored(&state);
         Ok(Self {
             store,
             state,
@@ -523,6 +563,8 @@ impl Router {
             transcriber: transcriber.map(Arc::from),
             spoken: Vec::new(),
             sending: Vec::new(),
+            owed_asked: HashMap::new(),
+            owed_answers: HashMap::new(),
             #[cfg(any(test, feature = "testing"))]
             send_inline_wait: Duration::from_millis(500),
             #[cfg(not(any(test, feature = "testing")))]
@@ -545,16 +587,19 @@ impl Router {
             saved: HashMap::new(),
             undeletable: HashMap::new(),
             recovered: Vec::new(),
-            enrolled: None,
             history_shown: HashSet::new(),
-            history_retry: HashMap::new(),
+            histories: histories::Histories::default(),
+            missed,
+            unnamed: unnamed::Unnamed::default(),
             harnesses: Default::default(),
             harnesses_read: false,
             next_topic: 0,
             arranged: HashSet::new(),
             next_agent: 0,
+            silent: silent::Silent::default(),
             troubled: HashMap::new(),
             unconfirmed: HashSet::new(),
+            earlier_settled: false,
             unread: HashSet::new(),
             questions: HashMap::new(),
             dialogs: HashMap::new(),
@@ -562,11 +607,18 @@ impl Router {
             screen_held: HashSet::new(),
             uncarded: HashMap::new(),
             retried: HashMap::new(),
+            waited: None,
+            retry_after: std::time::Duration::from_secs(1),
+            restored: HashMap::new(),
             terminal_read: HashMap::new(),
             card_every: std::time::Duration::from_secs(5),
             uncarded_every: std::time::Duration::from_secs(1),
             unread_held: HashMap::new(),
             unread_wait: std::time::Duration::from_secs(15),
+            passing_wait: std::time::Duration::from_secs(5),
+            held_stops: HashMap::new(),
+            untaken: Default::default(),
+            stop_wait: std::time::Duration::from_secs(30),
             lost_wait: waiting::LOST_WAIT,
             outlived: HashSet::new(),
             last_master: None,
@@ -604,6 +656,7 @@ impl Router {
             deferred_inputs: Vec::new(),
             tasks_served: std::cell::Cell::new(None),
             personal_master: None,
+            partial_listing: false,
             fleet_id: None,
             personal_finals: HashMap::new(),
             outbound_finals: HashMap::new(),
@@ -620,18 +673,18 @@ impl Router {
             live: live::Live::default(),
             notes: notes::Notes::default(),
             person_notes: person_notes::PersonNotes::default(),
-            receipts: receipts::Receipts::default(),
+            receipts,
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),
-            web_url: None,
+            web: None,
         })
     }
 
-    /// The app endpoint's `public_url`: references that open nowhere else
+    /// Where the app endpoint's web links open: references that open nowhere else
     /// link to the web client there.
-    pub(crate) fn configure_web_links(&mut self, public_url: Option<String>) {
-        self.web_url = public_url;
+    pub(crate) fn configure_web_links(&mut self, web: Option<vendetta_protocol::WebClient>) {
+        self.web = web;
     }
 
     /// The worker holds agents' alerts until this transport reports their chat
@@ -748,6 +801,7 @@ impl Router {
     /// The router thread is making progress; it next waits on one bounded
     /// operation.
     pub(crate) fn configure_heartbeat(&mut self, heartbeat: Arc<vendetta_protocol_rt::Heartbeat>) {
+        self.control.watch(heartbeat.clone());
         self.heartbeat = Some(heartbeat);
     }
 
@@ -894,6 +948,17 @@ impl Router {
 
     #[track_caller]
     pub(crate) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
+        if let Some(refused) = self.unnamed_target(name, &args) {
+            return Err(refused);
+        }
+        self.asked(name, |router| {
+            router.heard(name, args, crate::backend::CALL)
+        })
+    }
+
+    /// The call `name`, which `ask` makes.
+    #[track_caller]
+    fn asked(&mut self, name: &str, ask: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
         self.active()?;
         // A call that may change the worker is an effect: what led to it is
         // written first. Reads skip the write, as does settling the Master's
@@ -901,11 +966,16 @@ impl Router {
         if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
-        match self.control.call(name, args) {
+        match ask(self) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
-                Some(refused) => refused.into(),
+                Some(refused) => {
+                    if let Some(line) = refused.log_line(self.transport.platform(), name) {
+                        eprintln!("{line}");
+                    }
+                    refused.into()
+                }
                 None => delivery_diagnostics::ControlFailure::new(&error).into(),
             }),
         }
@@ -920,7 +990,7 @@ impl Router {
     ) -> Result<Value> {
         debug_assert!(is_observation(name));
         self.active()?;
-        self.control.call_within(name, args, timeout)
+        self.heard(name, args, timeout)
     }
 
     fn notice_pending(&self, destination: &Destination) -> bool {
@@ -1196,7 +1266,7 @@ pub fn status(state: AgentState) -> &'static str {
             "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."
         }
         AgentState::Unknown => {
-            "Agent state is unknown. Inspect its provider terminal; messaging input and interrupts are blocked."
+            "What the agent is doing is not known this moment. Messages and /stop wait until it is."
         }
         AgentState::Running => "Agent is running.",
         AgentState::Input => "Agent is waiting for input. Reply in its topic to send a message.",
@@ -1245,7 +1315,7 @@ mod tests;
 
 /// Worker methods that change nothing the router's state records: reads, and
 /// `report_shown`, redone from memory. Any other call commits saves first.
-fn is_observation(method: &str) -> bool {
+pub(crate) fn is_observation(method: &str) -> bool {
     method.starts_with("read_")
         || method.starts_with("list_")
         || matches!(

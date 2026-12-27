@@ -9,10 +9,10 @@ image's environment and git config, instructions read-only, the link through the
 runtime with its image current, the runtime's stats, an agent on the image's Claude,
 root's programs and a reporter agents cannot write to, the memory limit, no host
 loopback port reachable, Ctrl+P through the attach pane's runtime, recreate checking
-the image first, refresh, and remove --purge. Everything it creates is removed by
-exact name; nothing is pruned. What sandboxes do with their link (agents, teams,
-schedules, history, project files, proxies) is tests/sandbox_logic.py's, on the fake
-provisioner.
+the image first, refresh, remove --purge, and the image of the proxy's token mode.
+Everything it creates is removed by exact name; nothing is pruned. What sandboxes do
+with their link (agents, teams, schedules, history, project files, proxies) is
+tests/sandbox_logic.py's, on the fake provisioner.
 
 With --people (Podman), two people instead, added by the real `vendetta people
 add` under the test's account (tests/people.py), each with a sandbox of the same
@@ -440,6 +440,12 @@ print(",".join(reached))
         assert not clone.exists() and run([runtime, 'volume', 'inspect', f'{container}-claude'],
                                           check=False).returncode != 0
         print('PASS remove --purge keeps unfetched work unless forced, then removes it all')
+
+        # Token mode's image: its check lets Claude send no credential but that mode's placeholder.
+        config.write_text(config.read_text().replace('[sandboxes]\n', '[sandboxes]\nclaude_proxy = "token"\n'))
+        built = run([*cli, 'image', 'build'], env=env, timeout=900)
+        assert "Checked the Claude proxy's token mode" in built.stdout, built.stdout[-2000:]
+        print('PASS an image for the Claude proxy\'s token mode builds, and its Claude answers through it')
     finally:
         model.terminate()
         model.wait()
@@ -447,7 +453,8 @@ print(",".join(reached))
         for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
             run([runtime, 'volume', 'rm', volume], check=False)
         if tag:
-            run([runtime, 'image', 'rm', tag], check=False)
+            for made in (tag, f'{tag}-token'):
+                run([runtime, 'image', 'rm', made], check=False)
         if not had_base:
             run([runtime, 'image', 'rm', base], check=False)
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
@@ -494,9 +501,6 @@ def people_main(options):
     # The admin reads sandboxes' and people's own names, which win over its shared ones, every 15 s.
     # The admin's worker reads its people every 5 s: a person just added links to it after that.
     env['VENDETTA_TEST_PEER_RELOAD_MS'] = '250'
-    # People's image's Claude, omp, and Codex checks are those of the image without --people,
-    # sandbox_omp.py's, and sandbox_codex_agy.py's.
-    env['VENDETTA_TEST_SKIP_IMAGE_CHECKS'] = '1'
     # The official apps as install.sh puts them, and one app of the admin's own, in the
     # test's marketplace: the data folder stays the user's, where rootless Podman keeps
     # every person's containers.
@@ -591,12 +595,15 @@ listen = "{relay_socket}"
         paths += [str(owned_worker.control_socket(e)) for e in (env, envs[ana], envs[bo])]
         paths += [str(theirs / 'claude.sock'), str(people.root(ana) / 'targets/sandboxes/chats/claude.sock')]
         assert len(paths) >= 9, paths
-        reached = json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
-                                  json.dumps(paths)]).stdout)
+
+        def inside(probed):
+            return json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
+                                   json.dumps(probed)]).stdout)
+
+        # The container serves its socket once the host has told it of the one above.
+        wait(lambda: inside(['/run/vendetta-link/claude/claude.sock']), 'her own Claude socket inside', timeout=60)
+        reached = inside(paths)
         assert reached == [], f'reached from inside: {reached}'
-        mine = json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
-                               json.dumps(['/run/vendetta-link/claude/claude.sock'])]).stdout)
-        assert mine == ['/run/vendetta-link/claude/claude.sock'], mine
         served = run([runtime, 'exec', f'vendetta.{ana}.demo', 'ls', '/run/vendetta-link/claude']).stdout.split()
         assert 'claude.sock' in served, served
         print('PASS inside a sandbox: its own proxy socket only; no link, control, or other person\'s socket')

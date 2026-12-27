@@ -230,19 +230,16 @@ fn a_message_the_agents_bridge_refuses_for_an_approval_waits() {
                 json!({"id": "live-a", "submitted": false, "rejected": true, "reason": reason}),
             );
         }
-        update(&mut router, &harness, 1, "refused sentinel", false);
-        router.tick().unwrap();
-        assert!(router.held_prompts.is_empty(), "no dialog: refused");
         harness.lock().agents_on_input = Some(vec![agent("approval")]);
-        update(&mut router, &harness, 2, "overtaken sentinel", false);
+        update(&mut router, &harness, 1, "overtaken sentinel", false);
         router.tick().unwrap();
         assert_eq!(router.held_prompts.len(), 1);
         harness.lock().input_receipt = None;
         set_state(&harness, "running");
         ticks(&mut router, 3);
         let sent = sent_prompts(&harness);
-        assert_eq!(sent.len(), 3, "{sent:?}");
-        assert!(sent[2].contains("overtaken sentinel"));
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(sent[1].contains("overtaken sentinel"));
     }
 }
 

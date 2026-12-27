@@ -12,6 +12,7 @@ import { takePageMarks } from "./diff";
 import { progressItemOf } from "./progress";
 import { hold } from "./ledger";
 import { custom } from "./custom";
+import { readLine } from "./log";
 
 /** Each chat's latest turn; an interrupted turn says nothing more. */
 export const turns: Record<string, number> = {};
@@ -392,7 +393,7 @@ export function handlePress(ws: any, frame: J) {
   if (frame.data.startsWith("s:")) return pressSecret(ws, message, frame.data, frame.vault, frame.value);
   if (frame.data.startsWith("a:")) {
     // A permission dialog's Allow once or Deny, answered once: its card says how it ended, in place of its buttons.
-    const allowed = frame.data.endsWith(":allow");
+    const allowed = /:(allow|approve)$/.test(frame.data);
     if (message.approval) change({ ...message, buttons: [], approval: { ...message.approval, decision: allowed ? "allowed" : "denied" } });
     else {
       message.buttons = [];
@@ -411,8 +412,9 @@ export function handlePress(ws: any, frame: J) {
 export function handleRead(frame: J) {
   const reads: J[] = Array.isArray(frame.reads) ? frame.reads : [frame];
   for (const read of reads) {
-    if (read.topic && topics[read.topic]) topics[read.topic].read = read.upto;
-    emit({ type: "read", topic: read.topic ?? null, upto: read.upto });
+    if (read.topic && topics[read.topic] && read.upto) topics[read.topic].read = read.upto;
+    emit({ type: "read", topic: read.topic ?? null, upto: read.upto, n: read.n, log_chat: read.log_chat });
+    readLine(read);
   }
   return;
 }

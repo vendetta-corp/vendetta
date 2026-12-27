@@ -176,6 +176,8 @@ install_launch_agent() (
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ThrottleInterval</key><integer>5</integer>
+    <!-- Its plugins have 20 s to end. -->
+    <key>ExitTimeOut</key><integer>35</integer>
     <!-- Agents and tmux servers the worker started outlive it. -->
     <key>AbandonProcessGroup</key><true/>
 </dict>
@@ -183,13 +185,15 @@ install_launch_agent() (
 PLIST
     "$binary" "$name" stop >/dev/null 2>&1 || true
     launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-    # bootout returns before the job is gone; a bootstrap then fails with 5 (Input/output error).
+    # bootout returns before the job is gone, which may take its ExitTimeOut; a bootstrap then
+    # fails with 5 (Input/output error).
     local tries
-    for tries in $(seq 50); do
+    for tries in $(seq 400); do
         launchctl print "$domain/$label" >/dev/null 2>&1 || break
         sleep 0.1
     done
-    launchctl bootstrap "$domain" "$plist" || { sleep 1; launchctl bootstrap "$domain" "$plist"; }
+    # `|| exit`: set -e does not count in a caller's && or || list, as host.sh's.
+    launchctl bootstrap "$domain" "$plist" || { sleep 1; launchctl bootstrap "$domain" "$plist" || exit 1; }
     printf 'Started %s on the installed binary.\n' "$label"
 )
 
@@ -292,41 +296,23 @@ web_missing() (
     fi
 )
 
-# Build the web client and swap it into the folder the app endpoint serves.
-# Without its tools it is skipped, said in NOTES (a file) when set; the native app and
-# Telegram still work.
-install_web() (
-    set -euo pipefail
-    local source="$1" destination="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta/web" staging missing
-    # A release kit holds the client built; a checkout builds it.
-    if [[ -f "$source/package.json" ]]; then
-    missing="$(web_missing "$source")"
-    if [[ -n "$missing" ]]; then
-        if [[ -n "${NOTES:-}" ]]; then
-            printf 'The web client was not built. Install, then rerun install.sh:\n%s\n' \
-                "$(sed 's/^/  - /' <<<"$missing")" >>"$NOTES"
-        else
-            printf 'Skipping the web client; it needs:\n%s\n' "$(sed 's/^/  - /' <<<"$missing")"
-        fi
-        return 0
-    fi
-    (cd -- "$source" && bun install --frozen-lockfile --ignore-scripts >/dev/null && bun run build >/dev/null)
-    fi
-    mkdir -p -- "$(dirname -- "$destination")"
-    staging="$(mktemp -d -- "${destination}.tmp.XXXXXXXX")"
-    trap 'rm -rf -- "$staging"' EXIT
-    cp -R -- "$source/dist/." "$staging/"
-    chmod -R u=rwX,go=rX "$staging"
-    # Each rename's target is gone first, so mv never moves into a directory.
-    rm -rf -- "${destination}.old"
-    if [[ -d "$destination" ]]; then
-        mv -- "$destination" "${destination}.old"
-        mv -- "$staging" "$destination"
-        rm -rf -- "${destination}.old"
-    else
-        mv -- "$staging" "$destination"
-    fi
+build_web() (
+    cd -- "$1" && bun install --frozen-lockfile --ignore-scripts >/dev/null && bun run build >/dev/null
 )
+
+# Before a cargo build of PACKAGES: with vendetta-web among them, builds the web client in this
+# checkout and names it for crates/web/build.rs to pack.
+web_to_pack() {
+    [[ " $* " == *" vendetta-web "* ]] || return 0
+    local missing
+    missing="$(web_missing web)"
+    if [[ -n "$missing" ]]; then
+        printf 'vendetta-web holds the web client, which needs:\n%s\n' "$(sed 's/^/  - /' <<<"$missing")" >&2
+        return 1
+    fi
+    build_web web || return 1
+    export VENDETTA_WEB_DIST="$PWD/web/dist"
+}
 
 # The official apps (docs/marketplace.md) beside the web client; the owner's own,
 # in `marketplace/local`, stay.
@@ -445,7 +431,7 @@ present_plugins() {
             fi
         done < <(group_lines "$list" "$name")
     done < <(plugin_groups "$list")
-    (IFS=,; printf '%s\n' "${chosen[*]}")
+    (IFS=,; printf '%s\n' "${chosen[*]-}")
 }
 
 # Every group but the core, comma-separated.
@@ -461,9 +447,10 @@ all_plugins() {
 # one of them needs added, each said on stderr. An unknown name fails.
 resolve_plugins() (
     set -euo pipefail
+    # ${list[@]+...}: macOS's bash 3.2 calls an empty list unset.
     local list="$1" chosen=() word group name default label kind needed added=1
     IFS=, read -r -a words <<<"${2// /}"
-    for word in "${words[@]}"; do
+    for word in ${words[@]+"${words[@]}"}; do
         [[ -z "$word" || "$word" == core || "$word" == none ]] && continue
         group="$(group_of "$list" "$word")"
         if [[ -z "$group" ]]; then
@@ -474,7 +461,7 @@ resolve_plugins() (
     done
     while [[ -n "$added" ]]; do
         added=""
-        for group in "${chosen[@]}"; do
+        for group in ${chosen[@]+"${chosen[@]}"}; do
             while read -r kind needed _; do
                 [[ "$kind" == needs ]] || continue
                 if [[ " ${chosen[*]} " != *" $needed "* ]]; then
@@ -541,6 +528,7 @@ pick_plugins() (
 # What GROUPS (comma-separated, the core always) put on this host, one per line: `bin NAME
 # PACKAGE` for each binary whose condition holds, `skip GROUP NAME` for one whose does not,
 # and `data PATH`.
+# Its loops read what has ended: a Mac's bash 3.2 loses a line it prints while a child ends.
 plugin_entries() {
     local list="$1" name default label kind entry rest package condition word
     while read -r name default label; do
@@ -563,8 +551,8 @@ plugin_entries() {
                     ;;
                 data) printf 'data %s\n' "$entry" ;;
             esac
-        done < <(group_lines "$list" "$name")
-    done < <(plugin_groups "$list")
+        done <<<"$(group_lines "$list" "$name")"
+    done <<<"$(plugin_groups "$list")"
 }
 
 # The programs the core and GROUPS (comma-separated) of LIST run, each once: `PROGRAM
@@ -575,8 +563,8 @@ runtime_programs() {
         [[ "$default" == always || ",$2," == *",$name,"* ]] || continue
         while read -r kind entry rest; do
             [[ "$kind" == runs ]] && printf '%s %s\n' "$entry" "$rest"
-        done < <(group_lines "$list" "$name")
-    done < <(plugin_groups "$list") | awk '!seen[$1]++'
+        done <<<"$(group_lines "$list" "$name")"
+    done <<<"$(plugin_groups "$list")" | awk '!seen[$1]++'
 }
 
 # What is wrong with PROGRAM here, if anything: missing, or ffmpeg without its fd protocol.
@@ -740,6 +728,7 @@ obtain_binaries() (
     for package in "$@"; do
         args+=(-p "$package")
     done
+    web_to_pack "$@"
     cargo build --release --locked "${args[@]}" >&2
     release_dir
 )
@@ -772,10 +761,19 @@ install_record() {
     printf '%s/vendetta/install.toml\n' "${XDG_CONFIG_HOME:-$HOME/.config}"
 }
 
-# KEY's string in the install record FILE; nothing when absent.
+# KEY's string in the install record FILE; nothing when absent. A line in another form fails: read as
+# nothing, `plugins` would remove them all.
 record_value() {
     [[ -f "$1" ]] || return 0
-    sed -n "s/^$2 = \"\\(.*\\)\"\$/\\1/p" "$1" | sed 's/\\"/"/g; s/\\\\/\\/g' | head -n 1
+    local line
+    line="$(grep -E "^[[:space:]]*$2[[:space:]]*=" "$1" | head -n 1)" || true
+    [[ -n "$line" ]] || return 0
+    if ! grep -qE "^$2 = \"([^\"\\]|\\\\.)*\"\$" <<<"$line"; then
+        printf '%s: cannot read "%s". Write it as %s = "...", with nothing after it.\n' "$1" "$line" "$2" >&2
+        return 1
+    fi
+    line="${line#*\"}"
+    sed 's/\\"/"/g; s/\\\\/\\/g' <<<"${line%\"}"
 }
 
 # Writes the install record FILE: the groups chosen, and the checkout and commit built from,
@@ -875,13 +873,13 @@ uninstall() (
     fi
     local name
     if [[ "$system" == Darwin ]]; then
-        for name in notify schedule coordinator auth-broker; do
+        for name in notify schedule coordinator web auth-broker; do
             launchctl bootout "gui/$(id -u)/dev.vendetta.$name" >/dev/null 2>&1 || true
             rm -f -- "$HOME/Library/LaunchAgents/dev.vendetta.$name.plist"
         done
     else
         local units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" reload=""
-        for name in notify schedule coordinator auth-broker; do
+        for name in notify schedule coordinator web auth-broker; do
             if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
                 systemctl --user disable --now "vendetta-$name.service" >/dev/null 2>&1 || true
                 reload=1
@@ -978,8 +976,8 @@ main() {
         chosen="$(all_plugins "$groups")"
     elif [[ -n "$asked" ]]; then
         chosen="$plugins"
-    elif [[ -f "$record" ]] && grep -q '^plugins = ' "$record"; then
-        chosen="$(record_value "$record" plugins)"
+    elif [[ -f "$record" ]] && grep -qE '^[[:space:]]*plugins[[:space:]]*=' "$record"; then
+        chosen="$(record_value "$record" plugins)" || return 1
     else
         chosen="$(default_plugins "$groups")"
         if [[ -e "$bin/vendetta" ]]; then
@@ -1008,7 +1006,7 @@ main() {
     if [[ -n "$head" && -z "$(git config core.hooksPath 2>/dev/null)" ]]; then
         git config core.hooksPath .githooks || true
     fi
-    local kind name package packages=() names=() data=() skipped_groups=()
+    local kind name package packages=() names=() skipped_groups=()
     while read -r kind name package; do
         case "$kind" in
             bin)
@@ -1016,7 +1014,6 @@ main() {
                 [[ "$package" == - ]] || [[ " ${packages[*]-} " == *" $package "* ]] || packages+=("$package")
                 ;;
             skip) skipped_groups+=("$name") ;;
-            data) data+=("$name") ;;
         esac
     done < <(plugin_entries "$groups" "$chosen")
     local release
@@ -1053,9 +1050,6 @@ main() {
         install_url_handler "$bin/vendetta"
     fi
     remove_old_skills
-    if [[ " ${data[*]-} " == *" web "* ]]; then
-        install_web web
-    fi
     install_marketplace marketplace
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/config.toml"
     if [ ! -e "$config_path" ]; then

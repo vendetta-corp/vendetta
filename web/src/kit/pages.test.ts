@@ -192,8 +192,9 @@ describe("page links", () => {
   });
 
   it("opens a page by name with its chat, or none", () => {
-    expect(parseOpened("2026-10-31-log", { blob: "b9", title: "Training log", topic: "t7" })).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7" });
-    expect(parseOpened("2026-10-31-stretches", { blob: "b2", title: "", topic: null })).toEqual({ name: "2026-10-31-stretches", blob: "b2", title: "Stretches", topic: null });
+    expect(parseOpened("2026-10-31-log", { blob: "b9", title: "Training log", topic: "t7" })).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7", note: null });
+    expect(parseOpened("2026-10-31-stretches", { blob: "b2", title: "", topic: null })).toEqual({ name: "2026-10-31-stretches", blob: "b2", title: "Stretches", topic: null, note: null });
+    expect(parseOpened("log", { blob: "b2", title: "Log", topic: null, copy: true })?.note).toMatch(/^A copy/);
     expect(parseOpened("x", { title: "No blob" })).toBeUndefined();
     expect(parseOpened("x", null)).toBeUndefined();
   });

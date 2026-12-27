@@ -6,6 +6,7 @@
 use super::*;
 use crate::app::{FirstMessage, LaunchRecord, Prepared, StartRecord};
 use vendetta_app_wire::StartPhase;
+use vendetta_protocol::rpc::conversation::GivenRow;
 use vendetta_protocol::rpc::projects::CHATS_ID;
 
 /// How long one `deliver_first` waits in the worker.
@@ -91,8 +92,11 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         });
     }
     // The worker checks everything a launch would; a refusal opens no chat.
+    let chat = vendetta_protocol_rt::process::uuid()?;
     let mut check = arguments.clone();
     check["check_only"] = json!(true);
+    // With the chat's id: a computer too old to take it says so now.
+    check["chat"] = json!(chat);
     if let Some(prompt) = &prepared.prompt {
         check[words] = json!(prompt);
     }
@@ -112,7 +116,7 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         Ok(checked) => checked,
         Err(error) => {
             forget_files(&prepared.written);
-            return Err(error);
+            return Err(older(shared, error));
         }
     };
     let (place, run) = shared.hub.lock().start_place(&checked);
@@ -136,13 +140,19 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     };
     let launch = LaunchRecord {
         provider,
-        project: project.clone(),
         managed_by: managed_by(&arguments),
         ..LaunchRecord::default()
     };
     let topic = {
         let mut state = shared.hub.lock();
-        let topic = state.open_chat(&project, project_name.as_deref(), &title, record, launch)?;
+        let topic = state.open_chat(
+            &project,
+            project_name.as_deref(),
+            &title,
+            record,
+            launch,
+            chat,
+        )?;
         let run = state.run_mut(&topic);
         run.first = Some(prepared);
         run.voice = voice;
@@ -157,6 +167,20 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     }
     spawn_start(shared, topic.clone());
     Ok(json!(wire::CreatedAgent { topic }))
+}
+
+/// A refusal of the chat's id by the app's own worker, too old to know it, in words: that
+/// worker says it of the others and the sandboxes itself.
+fn older(shared: &Shared, error: anyhow::Error) -> anyhow::Error {
+    use vendetta_protocol::rpc::launch::{refuses_chat, runs_older};
+    if !refuses_chat(&format!("{error:#}")) {
+        return error;
+    }
+    let name = shared.hub.lock().serving_worker();
+    anyhow::anyhow!(runs_older(&name.map_or_else(
+        || "computer it starts on".to_owned(),
+        |name| format!("computer {name}")
+    )))
 }
 
 /// The conversation of the manager whose team a new agent joins.
@@ -339,7 +363,7 @@ struct Failure {
 
 fn failed(reason: impl Into<String>) -> Failure {
     Failure {
-        reason: reason.into(),
+        reason: vendetta_kit::agent_toasts::without_cut_code(&reason.into()),
         retry: true,
     }
 }
@@ -380,11 +404,6 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
             .as_str()
             .unwrap_or_default()
             .to_owned(),
-        project: record.choices["project"]
-            .as_str()
-            .filter(|project| !project.is_empty())
-            .unwrap_or(vendetta_protocol::CHATS)
-            .to_owned(),
         managed_by: managed_by(&record.choices),
         ..LaunchRecord::default()
     });
@@ -394,15 +413,23 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
         phase(shared, topic, StartPhase::Launching, None);
         launch = self::launch(shared, topic, &record, launch)?;
     }
-    deliver(shared, topic, &launch, record.manager)?;
-    watch_unbound(shared, topic, &launch);
-    Ok(())
+    deliver(shared, topic, &launch, record.manager)
 }
 
-/// Whether the agent an earlier start began still runs: its process, or,
-/// where that was never read, the one agent of its harness listed in its
-/// pane, whose keys `launch` takes. Anything short of an answer ends the
-/// start: taken as no, it could start a second agent.
+/// When the process a key names began, by its computer's count; one that can't
+/// be read sorts last.
+fn process_start(key: &str) -> u64 {
+    let key = vendetta_protocol::worker_identity(key).map_or(key, |(_, inner)| inner);
+    let key = vendetta_protocol::sandbox_identity(key).map_or(key, |(_, inner)| inner);
+    vendetta_protocol::process_identity(key)
+        .and_then(|(.., start)| start.parse().ok())
+        .unwrap_or(u64::MAX)
+}
+
+/// Whether the agent an earlier start began still runs: its process, or, where
+/// that was never read, the agent listed with the chat's id, whose keys
+/// `launch` takes. Anything short of an answer ends the start: taken as no, it
+/// could start a second agent.
 fn still_runs(
     shared: &Shared,
     topic: &str,
@@ -418,25 +445,28 @@ fn still_runs(
     if let Some(key) = &launch.process_key {
         return Ok(ask("process_gone", json!({"process_key": key}))?["gone"] == false);
     }
-    let (Some(server), Some(pane)) = (&launch.server_key, &launch.pane) else {
+    if !launch.asked && launch.pane.is_none() {
         return Ok(false);
-    };
+    }
+    let chat = shared
+        .hub
+        .lock()
+        .agent_chat(topic)
+        .map_err(|error| failed(format!("{error:#}")))?;
     let listed = ask("list_agents", json!({}))?;
-    let mut here = listed["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|agent| {
-            agent["server_key"] == **server
-                && agent["pane"] == **pane
-                && agent["provider"] == *launch.provider
-        });
-    // Not listed proves nothing: it may still be booting.
-    let (Some(agent), None) = (here.next(), here.next()) else {
+    let agents = listed["agents"].as_array().into_iter().flatten();
+    // What the agent started carries its id too, and its process began after it,
+    // whatever the age of the conversation it runs.
+    let theirs = agents.filter(|agent| agent["chat"] == *chat);
+    let began = |agent: &&Value| process_start(agent["process_key"].as_str().unwrap_or_default());
+    let Some(agent) = theirs.min_by_key(began) else {
+        if launch.pane.is_none() {
+            return Ok(false);
+        }
+        // Not listed proves nothing: it may still be booting.
         return Err(failed(
-            "Vendetta cannot tell which agent in its terminal is this chat's, so nothing was \
-             started beside it. Check the terminal; if it is not running, delete this chat and \
-             start again.",
+            "Vendetta cannot see this chat's agent yet, so nothing was started beside it. Check \
+             its terminal; if it is not running, delete this chat and start again.",
         ));
     };
     let key = |field: &str| {
@@ -450,42 +480,6 @@ fn still_runs(
     let _ = shared.hub.lock().set_launch(topic, Some(launch.clone()));
     Ok(true)
 }
-
-/// After the first message, until the router binds the chat: an agent that
-/// exits first leaves its chat reading exited, never idle. Its process is
-/// asked after, a bounded call at a time, for at most [`UNBOUND_WATCH`].
-fn watch_unbound(shared: &Shared, topic: &str, launch: &LaunchRecord) {
-    let Some(key) = launch.process_key.as_deref() else {
-        return;
-    };
-    let every = vendetta_protocol::timer("UNBOUND_POLL", Duration::from_secs(2));
-    let began = Instant::now();
-    while began.elapsed() < UNBOUND_WATCH {
-        if cancelled(shared, topic) || shared.hub.lock().launch_of(topic).is_none() {
-            return;
-        }
-        let gone = worker_call(
-            shared,
-            "process_gone",
-            json!({"process_key": key}),
-            CALL_TIMEOUT,
-        )
-        .is_ok_and(|reply| reply["gone"] == true);
-        if gone {
-            let mut state = shared.hub.lock();
-            if state.launch_of(topic).is_some() {
-                let _ = state.launch_exited(topic);
-            }
-            drop(state);
-            shared.hub.changed.notify_all();
-            return;
-        }
-        std::thread::sleep(every);
-    }
-}
-
-/// How long a ready chat's agent is watched for the router to bind it.
-const UNBOUND_WATCH: Duration = Duration::from_secs(10 * 60);
 
 fn transcribe(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
     let Some(bytes) = shared
@@ -532,8 +526,7 @@ fn transcribe(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> 
 const PLACE_POLL: Duration = Duration::from_secs(1);
 
 /// The worker's `create_agent`, deferring the first message, a manager's
-/// brief included, once its place is made. The router holds new agents of its
-/// provider in its project until the receipt names this one.
+/// brief included, once its place is made. The agent carries the chat's id.
 fn launch(
     shared: &Shared,
     topic: &str,
@@ -557,26 +550,31 @@ fn launch(
         arguments["files"] = json!(true);
     }
     arguments["defer_prompt"] = json!(true);
+    arguments["chat"] = json!(
+        shared
+            .hub
+            .lock()
+            .agent_chat(topic)
+            .map_err(|error| failed(format!("{error:#}")))?
+    );
     let mut told = None;
     let created = vendetta_protocol::rpc::projects::create_after_job(
         |method, arguments| {
             ensure!(!cancelled(shared, topic), "The chat was deleted");
-            // Held for the launch alone, not while its place is made.
-            launch.in_flight = method == "create_agent";
-            {
+            let launches = method == "create_agent";
+            if launches {
                 let mut state = shared.hub.lock();
-                if launch.in_flight {
-                    launch.replaces = state.bound_conversation(topic);
-                }
+                launch.replaces = state.bound_conversation(topic);
+                launch.asked = true;
                 let _ = state.set_launch(topic, Some(launch.clone()));
             }
-            if launch.in_flight && arguments["place"] != record.choices["place"] {
+            if launches && arguments["place"] != record.choices["place"] {
                 // Its place is made: Retry starts the agent there.
                 let place = arguments["place"].clone();
                 let _ = shared.hub.lock().set_place(topic, place);
             }
             let asked = arguments["place"].clone();
-            let answer = worker_call(shared, method, arguments, RUN_TIMEOUT)?;
+            let answer = worker_call(shared, method, arguments, run_time())?;
             if answer["job"].is_object() {
                 let mut state = shared.hub.lock();
                 if let (true, Some(run)) = (answer["run"].is_object(), answer["place"].as_str()) {
@@ -607,17 +605,18 @@ fn launch(
             }
         },
     );
-    launch.in_flight = false;
     let receipt = match created {
         Ok(receipt) => receipt,
         Err(error) => {
+            let uncertain = vendetta_protocol_rt::uncertain(&error);
+            launch.asked &= uncertain;
             let _ = shared.hub.lock().set_launch(topic, Some(launch));
-            if vendetta_protocol_rt::uncertain(&error) {
+            if uncertain {
                 return Err(failed(
                     "Vendetta could not tell whether the agent started. Check its terminal before you retry.",
                 ));
             }
-            let text = error.to_string();
+            let text = older(shared, error).to_string();
             let sentence = wire::Refusal::parse(&text).map_or_else(
                 || vendetta_kit::agent_toasts::refusal_words(&text),
                 |(_, sentence)| sentence.to_owned(),
@@ -681,6 +680,17 @@ fn deliver(
             ))
         })?;
     phase(shared, topic, StartPhase::Waiting, None);
+    // A manager's goes in its brief, and a command is no message of the log.
+    let is_command = |text: &str| text.trim_start().starts_with('/');
+    let request = (!manager && !first.prompt.as_deref().is_some_and(is_command))
+        .then(|| vendetta_protocol_rt::process::uuid().ok())
+        .flatten();
+    if let Some(request) = &request {
+        let source = vendetta_protocol::given_source(request);
+        let row = GivenRow { source, ts_ms: 0 };
+        shared.hub.lock().first_row(&shared.hub, topic, Some(&row));
+        shared.hub.changed.notify_all();
+    }
     let mut current = StartPhase::Waiting;
     let mut since = Instant::now();
     loop {
@@ -700,6 +710,9 @@ fn deliver(
             }
             if !first.images.is_empty() {
                 arguments["images"] = json!(first.images);
+            }
+            if let Some(request) = &request {
+                arguments["request"] = json!(request);
             }
             if manager {
                 arguments["brief"] = json!(true);
@@ -760,6 +773,8 @@ fn deliver(
         };
         match delivered.outcome {
             FirstOutcome::Sent => {
+                let row = delivered.row.as_ref();
+                shared.hub.lock().first_row(&shared.hub, topic, row);
                 ready(Some((true, None)));
                 return Ok(());
             }
@@ -957,7 +972,9 @@ fn cancel_started(shared: &Shared, topic: &str) {
     let Some(key) = launch.and_then(|launch| launch.conversation_key.or(launch.process_key)) else {
         return;
     };
-    if let Err(error) = worker_call(shared, "delete_agent", json!({"agent": key}), RUN_TIMEOUT) {
+    let deleted = target(shared, &key)
+        .and_then(|key| worker_call(shared, "delete_agent", json!({"agent": key}), run_time()));
+    if let Err(error) = deleted {
         eprintln!("app: a deleted starting chat's agent was not deleted: {error:#}");
     }
 }

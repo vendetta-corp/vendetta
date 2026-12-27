@@ -1,6 +1,6 @@
 # Discord
 
-Rules for `plugins/discord`. Router rules for every platform: `crates/chat-router/AGENTS.md`. Status cards and dashboard: `src/presentation.rs`.
+Router rules for every platform: `crates/chat-router/AGENTS.md`. Status cards and dashboard: `src/presentation.rs`.
 
 ## Behavior to preserve
 

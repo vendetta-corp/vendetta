@@ -1,7 +1,7 @@
 // The keyboard: a chat's message box takes the caret when it opens, the chat switcher, rebinding
 // a shortcut in Settings and using it, and the cheat sheet.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, row, sentFrames, settled, test, showHistory } from "./helpers";
+import { MOCK, keyShown, open, row, sentFrames, settled, test, showHistory } from "./helpers";
 
 const field = (page: Page) => page.locator(".chat .composer__field");
 
@@ -45,7 +45,7 @@ test.describe("on a computer", () => {
     await open(page, "#/topic/t5");
     // The chat that spoke last comes first of those not visited here; the one shown is second.
     await fetch(`${MOCK}/say?topic=t3&text=${encodeURIComponent("Fresh news")}`);
-    await page.keyboard.press("Control+k");
+    await page.keyboard.press("ControlOrMeta+k");
     const switcher = page.getByRole("dialog", { name: "Search" });
     await expect(switcher).toBeVisible();
     const input = switcher.getByRole("combobox", { name: "Chat, project, or message" });
@@ -71,7 +71,7 @@ test.describe("on a computer", () => {
     await expect(page.getByRole("main", { name: second })).toBeVisible();
     await expect(field(page)).toBeFocused();
     // Escape closes it, and nothing opens.
-    await page.keyboard.press("Control+k");
+    await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.type("zzzz");
     await expect(page.getByRole("dialog", { name: "Search" })).toContainText("No matches");
     await page.keyboard.press("Escape");
@@ -88,7 +88,7 @@ test.describe("on a computer", () => {
     await expect(row(page, "Endpoint examples")).toHaveCount(0);
     await page.locator(".sidebar__list").evaluate((el) => (el.scrollTop = 0));
 
-    await page.keyboard.press("Control+k");
+    await page.keyboard.press("ControlOrMeta+k");
     const switcher = page.getByRole("dialog", { name: "Search" });
     await switcher.getByRole("combobox", { name: "Chat, project, or message" }).fill("Endpoint examples");
     await expect(switcher.getByRole("option").first()).toContainText("Endpoint examples");
@@ -112,7 +112,7 @@ test.describe("on a computer", () => {
   test("Cmd+K ranks non-muted agents above muted ones in empty-query and on equally good matches", async ({ page }) => {
     await open(page, "#/topic/t4");
     // Empty query: Resumed audit (t6, newest activity at now-1m) is muted so unmuted chats rank above it.
-    await page.keyboard.press("Control+k");
+    await page.keyboard.press("ControlOrMeta+k");
     const switcher = page.getByRole("dialog", { name: "Search" });
     const titles = () => switcher.getByRole("option").locator(".switcher__title").allTextContents();
     await expect.poll(async () => {
@@ -124,7 +124,7 @@ test.describe("on a computer", () => {
     // Equal-tier query ("lead"): muted API reference lead (t13) gets a fresh message yet ranks below unmuted Docs lead & Billing lead.
     await page.keyboard.press("Escape");
     await fetch(`${MOCK}/say?topic=t13&text=${encodeURIComponent("Ping")}`);
-    await page.keyboard.press("Control+k");
+    await page.keyboard.press("ControlOrMeta+k");
     await switcher.getByRole("combobox", { name: "Chat, project, or message" }).fill("lead");
     await expect.poll(async () => {
       const list = await titles();
@@ -157,7 +157,7 @@ test.describe("on a computer", () => {
     const master = page.getByRole("region", { name: "Shortcuts" }).locator('[data-action="master"]');
     await master.getByRole("button", { name: "Change Master" }).click();
     await page.keyboard.press("Alt+m");
-    await expect(master).toContainText("Alt M");
+    await expect(master).toContainText(keyShown("Alt M", "⌥M"));
     await expect.poll(taken).not.toContain("m");
     await master.getByRole("button", { name: "Reset Master" }).click();
     await expect.poll(taken).toContain("m");
@@ -167,29 +167,29 @@ test.describe("on a computer", () => {
     await open(page, "#/settings");
     const panel = page.getByRole("region", { name: "Shortcuts" });
     const switcherRow = panel.locator('[data-action="switcher"]');
-    await expect(switcherRow).toContainText("Ctrl K");
+    await expect(switcherRow).toContainText(keyShown("Ctrl K", "⌘K"));
     await switcherRow.getByRole("button", { name: "Change Jump to a chat by name" }).click();
     await expect(switcherRow).toContainText("Press the keys");
     await page.keyboard.press("Alt+p");
-    await expect(switcherRow).toContainText("Alt P");
+    await expect(switcherRow).toContainText(keyShown("Alt P", "⌥P"));
     await expect(switcherRow.getByRole("button", { name: "Reset Jump to a chat by name" })).toBeVisible();
     // A key another action has, or the browser's own, is said so.
     const overview = panel.locator('[data-action="markRead"]');
     await overview.getByRole("button", { name: "Change Mark as read" }).click();
     await page.keyboard.press("Alt+ArrowDown");
-    await expect(overview.getByRole("alert")).toHaveText("Alt ↓ is already Next chat.");
+    await expect(overview.getByRole("alert")).toHaveText(`${keyShown("Alt ↓", "⌥↓")} is already Next chat.`);
     await expect(overview).toContainText("Press the keys");
-    await page.keyboard.press("Control+l");
+    await page.keyboard.press("ControlOrMeta+l");
     await expect(overview).toContainText("It replaces the browser's own: it goes to the address bar.");
     await overview.getByRole("button", { name: "Reset Mark as read" }).click();
-    await expect(overview).toContainText("Alt R");
+    await expect(overview).toContainText(keyShown("Alt R", "⌥R"));
     await expect(overview.locator(".shortcut__note")).toHaveCount(0);
 
     await page.reload();
-    await expect(page.getByRole("region", { name: "Shortcuts" }).locator('[data-action="switcher"]')).toContainText("Alt P");
+    await expect(page.getByRole("region", { name: "Shortcuts" }).locator('[data-action="switcher"]')).toContainText(keyShown("Alt P", "⌥P"));
     await page.goto("/#/topic/t4");
     await expect(field(page)).toBeFocused();
-    await page.keyboard.press("Control+k");
+    await page.keyboard.press("ControlOrMeta+k");
     await settled(page);
     await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
     // From the message box too: the key has a modifier.
@@ -203,7 +203,7 @@ test.describe("on a computer", () => {
     await row2.getByRole("button", { name: "Clear Jump to a chat by name" }).click();
     await expect(row2).toContainText("None");
     await page.getByRole("region", { name: "Shortcuts" }).getByRole("button", { name: "Reset all" }).click();
-    await expect(row2).toContainText("Ctrl K");
+    await expect(row2).toContainText(keyShown("Ctrl K", "⌘K"));
   });
 
   test("? shows the cheat sheet of the keys as bound, but types into a text box", async ({ page }) => {
@@ -217,10 +217,10 @@ test.describe("on a computer", () => {
     await page.keyboard.press("?");
     const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(sheet).toBeVisible();
-    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Jump to a chat by name" })).toContainText("Ctrl K");
-    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Mark as read" })).toContainText("Alt Shift R");
+    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Jump to a chat by name" })).toContainText(keyShown("Ctrl K", "⌘K"));
+    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Mark as read" })).toContainText(keyShown("Alt Shift R", "⌥⇧R"));
     await expect(sheet.locator(".cheat-sheet__row", { hasText: "Overview" })).toContainText("O");
-    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Back" })).toContainText("Backspace");
+    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Back" })).toContainText(keyShown("Backspace", "⌫"));
     await expect(sheet.locator(".cheat-sheet__row", { hasText: /^Send\s*Enter$/ })).toContainText("Enter");
     await sheet.getByRole("button", { name: "Change shortcuts" }).click();
     await expect(page).toHaveURL(/#\/shortcuts$/);

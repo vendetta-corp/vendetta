@@ -243,9 +243,10 @@ master = false
 
         connect = owner.call('people_connect', {'name': 'ana'}, timeout=60)
         assert connect == {'url': 'https://vendetta-ana.example.ts.net/', 'code': 'K7Q-2MX',
-                           'qr': 'https://vendetta-ana.example.ts.net/#pair=K7Q-2MX',
+                           'qr': 'vendetta://pair?url=wss://vendetta-ana.example.ts.net/v1&code=K7Q-2MX',
                            'expires_ms': 1_795_000_600_000,
-                           'invite': 'Open https://vendetta-ana.example.ts.net/ and enter K7Q-2MX.'}, connect
+                           'invite': 'In the Vendetta app on your iPhone, enter '
+                                     'vendetta-ana.example.ts.net and K7Q-2MX.'}, connect
         connect = owner.call('people_connect', {'name': 'boris'}, timeout=60)
         assert connect['url'] == 'https://vendetta-boris.example.ts.net/', connect
         assert connect['fallback_url'] == f'https://host.example.ts.net:{ports["boris"]}/', connect

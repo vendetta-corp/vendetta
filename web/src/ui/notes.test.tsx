@@ -22,8 +22,9 @@ test("a shared chat's @ lists its people first; naming one sends a note, which s
   await user.click(field());
   await user.keyboard("@");
   // The chat's people come first, read as people, then what @ lists elsewhere.
-  await waitFor(() => expect(options()[0]).toHaveTextContent("Ana"));
-  expect(options()[0].querySelector(".mention__detail")).toHaveTextContent(/^Person$/);
+  // Until the people are read, an agent of Ana's is first.
+  await waitFor(() => expect(options()[0].querySelector(".mention__detail")).toHaveTextContent(/^Person$/));
+  expect(options()[0]).toHaveTextContent("Ana");
   expect(options()[1]).toHaveTextContent("Cara");
   expect(options()[2].querySelector(".mention__detail")?.textContent).not.toBe("Person");
   await user.keyboard("ca");

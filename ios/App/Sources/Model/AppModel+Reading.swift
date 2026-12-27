@@ -28,12 +28,12 @@ extension AppModel {
         guard let key = Self.visit(route) else { return }
         visits = Switcher.withVisit(visits, key, at: Int64(at.timeIntervalSince1970 * 1000))
         if let data = try? JSONEncoder().encode(visits) {
-            UserDefaults.standard.set(String(decoding: data, as: UTF8.self), forKey: Self.visitsKey)
+            defaults.set(String(decoding: data, as: UTF8.self), forKey: Self.visitsKey)
         }
     }
 
-    static func readVisits() -> [String: Int64] {
-        guard let text = UserDefaults.standard.string(forKey: visitsKey) else { return [:] }
+    static func readVisits(_ defaults: UserDefaults = .standard) -> [String: Int64] {
+        guard let text = defaults.string(forKey: visitsKey) else { return [:] }
         return (try? JSONDecoder().decode([String: Int64].self, from: Data(text.utf8))) ?? [:]
     }
 
@@ -92,7 +92,7 @@ extension AppModel {
             collapsed.append(id)
             if collapsed.count > Self.maxCollapsed { collapsed.removeFirst(collapsed.count - Self.maxCollapsed) }
         }
-        UserDefaults.standard.set(collapsed, forKey: Self.collapsedKey)
+        defaults.set(collapsed, forKey: Self.collapsedKey)
     }
 
     // MARK: Drafts
@@ -129,7 +129,7 @@ extension AppModel {
         let value = count == 0 ? nil : count
         guard draftAttached[key] != value else { return }
         draftAttached[key] = value
-        UserDefaults.standard.set(draftAttached, forKey: Self.draftAttachedKey)
+        defaults.set(draftAttached, forKey: Self.draftAttachedKey)
     }
 
     func setDraft(_ text: String, for topic: String?) {
@@ -137,7 +137,7 @@ extension AppModel {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         guard drafts[key] != value else { return }
         drafts[key] = value
-        UserDefaults.standard.set(drafts, forKey: Self.draftsKey)
+        defaults.set(drafts, forKey: Self.draftsKey)
     }
 
     // MARK: Reading and presence
@@ -151,9 +151,16 @@ extension AppModel {
 
     func markRead(_ topic: String?) {
         // Checked first: marking changes the state, which redraws every view.
-        guard let upto = state.unreadUpto(topic) else { return }
-        change { $0.markRead(topic, upto: upto) }
-        send(["type": "read", "topic": topic.map(JSON.string) ?? .null, "upto": .string(String(upto))])
+        guard state.isMarkable(topic) else { return }
+        var mark: ReadMark?
+        // One of the message log can have something unread that is not drawn here yet: nothing changes.
+        change(quiet: topic.flatMap { state.topics[$0]?.log } != nil) { state in
+            let marked = state.markAllRead(topic)
+            mark = marked.mark
+            return marked.changes
+        }
+        guard let mark else { return }
+        send(.object(mark.fields.merging(["type": "read", "topic": topic.map(JSON.string) ?? .null]) { $1 }))
         updateBadge()
         scheduleSave()
     }
@@ -186,17 +193,21 @@ extension AppModel {
     func markAllRead() -> Int { markRead(covering: state.readAll()) }
 
     private func markRead(covering topics: [String]) -> Int {
-        var reads: [(topic: String, upto: UInt64)] = []
-        for topic in topics {
-            if let upto = state.unreadUpto(topic) { reads.append((topic, upto)) }
-        }
-        if !reads.isEmpty {
+        var reads: [JSON] = []
+        let marked = topics.filter(state.isMarkable)
+        if !marked.isEmpty {
             change { state in
                 var changes = Changes()
-                for read in reads { changes.formUnion(state.markRead(read.topic, upto: read.upto)) }
+                for topic in marked {
+                    let read = state.markAllRead(topic, all: true)
+                    changes.formUnion(read.changes)
+                    if let mark = read.mark { reads.append(.object(mark.fields.merging(["topic": .string(topic)]) { $1 })) }
+                }
                 return changes
             }
-            send(["type": "read", "reads": .array(reads.map { ["topic": .string($0.topic), "upto": .string(String($0.upto))] })])
+        }
+        if !reads.isEmpty {
+            send(["type": "read", "reads": .array(reads)])
             updateBadge()
             scheduleSave()
         }
@@ -221,6 +232,8 @@ extension AppModel {
         presenceRenewal?.cancel()
         presenceRenewal = nil
         if value {
+            // What came to the open chat while away is seen now.
+            if case .topic(let open)? = current, isViewing(open) { markRead(open) }
             startPresenceRenewal()
             // Away long enough to be suspended, the link is likely dead without
             // knowing it: replace it at once instead of waiting for it to fail.
@@ -228,6 +241,7 @@ extension AppModel {
             backgrounded = nil
             takeShares()
             ensureLiveStatus()
+            computers?.report()
             if away > 5, let session {
                 let known = offersKnown
                 offersKnown = false
@@ -313,13 +327,15 @@ extension AppModel {
     /// already sounded and showed through the live connection, or, offline,
     /// shows in the app and plays its sound.
     func presentPush(
-        topic: String?, fleetKey: String? = nil, title: String, body: String, alert: Bool
+        topic: String?, fleetKey: String? = nil, sender: PushTarget.Sender = .here, title: String, body: String, alert: Bool
     ) -> UNNotificationPresentationOptions {
-        let target = PushTarget(topic: topic, fleetKey: fleetKey)
+        let target = PushTarget(topic: topic, fleetKey: fleetKey, sender: sender)
+        let foreign = computers?.sender(of: target) != nil
         // Its chat as listed here, when it is.
-        let topic: String? = if case .open(let id) = target.resolve(in: state) { id } else { topic }
-        if isViewing(topic) { return [] }
-        if alert && isOnline { return [] }
+        let topic: String? = if case .open(let id) = listed(target, foreign: foreign) { id } else { foreign ? nil : topic }
+        let elsewhere = foreign && topic == nil
+        if !elsewhere, isViewing(topic) { return [] }
+        if !elsewhere, alert && isOnline { return [] }
         if !alert, let topic, state.topics[topic]?.muted == true { return [] }
         let text = body.isEmpty ? title : body
         guard !text.isEmpty else { return alert ? [.sound] : [] }
@@ -337,12 +353,13 @@ extension AppModel {
     func registerPush(token: Data, sandbox: Bool) {
         let hex = token.map { String(format: "%02x", $0) }.joined()
         pushToken = (hex, sandbox)
-        if isOnline { send(["type": "push_token", "token": .string(hex), "sandbox": .bool(sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
+        if isOnline { send(Self.pushFrame((hex, sandbox))) }
+        if away { computers?.tokensChanged() }
     }
 
     /// The `live` frame, once the server says it takes it (`features.live_activities`).
     func sendLiveActivities() {
-        if isOnline, liveSupported, !VendettaApp.testing { send(liveActivities.frame) }
+        if isOnline, liveSupported, !away, !VendettaApp.testing { send(liveActivities.frame) }
     }
 
     #if DEBUG
@@ -364,7 +381,7 @@ extension AppModel {
     /// In the foreground, the status activity always shows: started here when
     /// none runs, with what the app holds, until the server updates it.
     func ensureLiveStatus() {
-        guard foreground, liveSupported, !VendettaApp.testing else { return }
+        guard foreground, liveSupported, !away, !VendettaApp.testing else { return }
         liveActivities.ensureStatus(
             LiveActivities.status(Array(chat.topics.values)) { chat.activity($0) })
     }
@@ -379,22 +396,40 @@ extension AppModel {
         openPush(PushTarget(info))
     }
 
+    /// The live chat of a saved one, by their conversation's name.
+    func liveChat(_ chat: LoggedChat) -> String? {
+        guard let key = chat.fleetKey else { return nil }
+        return listing.topics.first { $0.value.fleetKey == key }?.key
+    }
+
     /// Opens a push's chat, by its `fleet_key` first, since the push may come from
     /// another endpoint of the fleet. A chat not listed yet, as at launch or for a chat
     /// just started, opens once it is, unless the owner went elsewhere meanwhile.
     func openPush(_ target: PushTarget) {
+        // Another computer's: its chat as listed here, else there.
+        let sender = computers?.sender(of: target)
         pendingPush?.expiry.cancel()
         pendingPush = nil
-        if case .open(let topic) = target.resolve(in: state) {
+        if case .open(let topic) = listed(target, foreign: sender != nil) {
             show(.topic(topic))
             return
         }
+        // Its id is the sender's own: without a key it can never be listed here.
+        if let sender, target.fleetKey == nil { computers?.follow(target, to: sender); return }
         let from = here()
         let expiry = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.pushWaitLimit)
+            if sender == nil {
+                try? await Task.sleep(nanoseconds: Self.pushWaitLimit)
+            } else {
+                // A chat just started may be this computer's too, which lists it in a moment, once connected.
+                let limit = Date(timeIntervalSinceNow: Double(Self.pushWaitLimit) / 1_000_000_000)
+                while self?.isOnline == false, Date() < limit, !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
+                try? await Task.sleep(nanoseconds: Self.pushMoment)
+            }
             guard !Task.isCancelled, let self, self.pendingPush?.target == target else { return }
             self.pendingPush = nil
             guard self.stayed(from) else { return }
+            if let sender { self.computers?.follow(target, to: sender); return }
             self.toast = Toast(
                 text: self.isOnline ? "That chat is no longer in Vendetta" : "Couldn't reach Vendetta to open that chat",
                 isError: true)
@@ -402,10 +437,16 @@ extension AppModel {
         pendingPush = (target, from, expiry)
     }
 
+    /// Where a push leads among the chats here. Another computer's `topic` is no id of this one's: only its key finds it.
+    private func listed(_ target: PushTarget, foreign: Bool) -> PushTarget.Resolution {
+        guard foreign || computers?.unknown(target) == true else { return target.resolve(in: state) }
+        return target.fleetKey == nil ? .wait : PushTarget(topic: "", fleetKey: target.fleetKey).resolve(in: state)
+    }
+
     /// Opens a link's screen, a chat's as a push's: once it is listed.
-    func openLink(_ route: Route) {
+    func openLink(_ route: Route, sender: PushTarget.Sender = .here) {
         guard case .topic(let topic?) = route else { return show(route) }
-        openPush(PushTarget(topic: topic, fleetKey: nil))
+        openPush(PushTarget(topic: topic, fleetKey: nil, sender: sender))
     }
 
     /// A voice link: talks to an agent in its chat, to the Master from wherever you are. `input` as `startVoiceMode` takes it.
@@ -469,9 +510,13 @@ extension AppModel {
     /// How long a tapped push waits for its chat to be listed.
     static var pushWaitLimit: UInt64 = 30_000_000_000
 
+    /// How long the chosen computer has to list the chat of another's push before the app switches.
+    nonisolated(unsafe) static var pushMoment: UInt64 = 3_000_000_000
+
     /// A waiting push's chat is listed now.
     func openPendingPush() {
-        guard let pending = pendingPush, case .open(let topic) = pending.target.resolve(in: state) else { return }
+        guard let pending = pendingPush else { return }
+        guard case .open(let topic) = listed(pending.target, foreign: computers?.sender(of: pending.target) != nil) else { return }
         pending.expiry.cancel()
         pendingPush = nil
         if stayed(pending.from) { show(.topic(topic)) }

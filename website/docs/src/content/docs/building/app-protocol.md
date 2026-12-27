@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -11,15 +11,24 @@ The `app` messaging transport serves one WebSocket endpoint, `/v1`, on a
 loopback address. A private proxy (for example `tailscale serve`) provides TLS.
 Every frame is a JSON text message. IDs are decimal strings. The message,
 topic, and other payload types are defined in
-`crates/app-wire/src/lib.rs`, which generates the web client's
+`crates/app-wire/src/lib.rs`, which generates the web app's
 `web/src/kit/wire.ts` and the iOS kit's `Wire.swift`.
 
-Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
-client from `[plugins.app] web` (by default
-`~/.local/share/vendetta/web` when it holds `index.html`), so the page and its
-WebSocket share an origin. Only regular files inside that folder are served.
-`/media/…` on the same port streams [photos, videos, and audio](#photos-videos-and-audio), with
-or without a web folder.
+On the same port, plain HTTP `GET` and `HEAD` requests to `/` get a page that leads a browser, and
+an old web link, to the [web app](/using/apps/#web-app) at `web_address`, or says how to run one;
+`/icon-180.png` is its icon, by which the web app tells a server that refuses it from one that is off.
+`/media/…` streams [photos, videos, and audio](#photos-videos-and-audio).
+
+A browser names the page a request comes from in `Origin`. `/v1` and `/media/…` take the page of:
+
+- the address the request came to: over `https` when the proxy says so (`X-Forwarded-Proto: https`,
+  as Tailscale does), over `http` only at `localhost` or an IP address;
+- `[plugins.app] web_address`, or `vendetta-web` on the same computer, `http://127.0.0.1:8742` or
+  `http://localhost:8742`.
+
+Any other, `null` too, gets `403` before the WebSocket opens, and counts as no failed attempt. A client that
+is no browser sends no `Origin` and needs none. An allowed page reads `/media/…` across addresses
+(`Access-Control-Allow-Origin`).
 
 `vendetta api schema --app --json` prints the frames as JSON Schema, published at
 <https://docs.vendetta.sh/schema/app.schema.json>: what a client sends as `oneOf`, each
@@ -44,12 +53,15 @@ are disconnected within seconds.
 
 A `hello` with `live_diffs: false` gets no [live edits](#live-edits).
 
-A `hello` may list `known`, the content keys (`same`) of messages the client
-holds, each as `CONVERSATION/KEY`, where `CONVERSATION` is the chat's `fleet_key`,
-else its id (empty for the root chat), newest first, at most 10,000: a snapshot
-then leaves out transcript history whose keys it all knows in that conversation,
-since the client keeps its own copy; the same text in another chat still comes.
-After a plugin restart, or a refresh, that is most of a snapshot.
+A `hello` may list `known`, the messages the client holds, newest first, at most
+10,000, each as `CONVERSATION/MESSAGE`, where `CONVERSATION` is the chat's `fleet_key`,
+else its id (empty for the root chat). `MESSAGE` is `#ID` for a history message and for the
+entry a live one stands for (`#ID+` for an agent's, `#ID+LIVE` for the owner's message
+`LIVE`), and `KEY@MS` for another live one: a content key (`same`) and its time, `KEY@MS+`
+for an agent's; one still being sent isn't listed. The snapshot and the histories
+read after it then leave out the transcript entries it holds, since the client keeps its own
+copy; the same words said again are another entry and still come. After a plugin restart, or
+a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.
 
 The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
@@ -72,7 +84,7 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
-20 newest `messages`, `older`, `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
+20 newest `messages` (the root chat's from its oldest open [secret card](#secret-requests) on, when that is older), `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers` and `self_worker` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, and `list`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
@@ -81,26 +93,37 @@ Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
 message ID; the server keeps messages in memory only, and photos, videos, and voice
-recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
-history is read again from its conversation's transcript, an exited one's too, so a
-device paired later sees it; a read that fails, as while a sandbox restarts, is tried
-again after 30 s, then less often, up to hourly. Meanwhile the chat's topic carries
-`history: "failed"`: clients show "Couldn't load this chat's history" with Retry, above
-any messages it has, never an empty chat. Retry sends `retry_history {topic}`, which has
-no reply: the topic reads `retrying` while the server reads it again at once, then loses
-`history` and the messages arrive, or reads `failed` again.
+recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, histories
+are read again from the conversations' transcripts, a few at a time: the chats an app
+opens first (`presence`), then running agents' chats, then the exited ones that are unread
+or were active in the last day. The rest follow slowly, one at a time, and of these only the
+newest message comes until an app opens the chat or takes part in it. Until it is read, the
+chat's topic carries `history: "retrying"`; a read that fails makes it `failed` and is tried
+again after 30 s, then less often, up to hourly, or once its worker can be reached.
+Clients show "Loading history", or "Couldn't load this chat's history" with Retry, below
+any messages the chat has, and never call such a chat empty. A chat without messages whose
+conversation no worker has any more is `missing`, "History not found". One without an agent,
+because the agent Create started is gone or never joined it, is `unconnected`, "Not connected
+to its agent", and its state is `exited`. Retry sends
+`retry_history {topic}`, which has no reply: the topic reads `retrying` while the server
+reads it at once. Once read, it loses `history` and the messages arrive, without those
+the client's `known` said it holds.
 
-A snapshot's `older` lists the chats whose older messages the server holds
-past those 20, by topic, `""` for the root chat. `older {request, topic?, before,
+A snapshot's `older` lists the chats with older messages past those, in the server's memory
+or their transcript, by topic, `""` for the root chat, and `joined` those of them where nothing
+is missing between what the client holds and what the snapshot carries. `older {request, topic?, before,
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
 ordered before message ID `before`, whether the server still holds that one or
-not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more}`, oldest first, to
-that connection alone, after the events of what it holds; `more` says it holds older ones still. A client asks when the
+not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more, joined?}`, oldest first, to
+that connection alone, after the events of what it holds; `more` says there are older ones still, `joined`
+that the client lacks nothing before these. A client asks when the
 owner scrolls up past the oldest message it holds, or opens an `older` chat
-holding none of its messages, and when a snapshot's oldest
-message in an `older` chat is newer than the newest it held before: it asks
-before that message until it reaches what it held or `more` is false, so a
-reconnect leaves no gap.
+holding none of its messages, and when a chat a snapshot or `messages` event lists as
+`older` is not `joined`: it asks before the oldest message that came until it reaches what it
+held, or `joined` is true or `more` false, so a reconnect leaves no gap. A live message, the
+owner's too, says nothing of what is before it, so only a transcript entry counts as held. One with an
+older gap not filled yet, or that got messages while the chat's `history` was unread and lost its
+connection, goes on past `joined`: the server knows what is held, not what is missing between.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -129,7 +152,7 @@ Events (`type`):
   for Pin or Unpin and for moving a pinned project, never to sort: the `list` is in order.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,history?,ended?,deletes_ms?,sandbox?,worker?,checkout?,start?,conversation?,fleet_key?,provider?,snoozed_until_ms?,settled?,git?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,history?,ended?,deletes_ms?,deletion?,sandbox?,worker?,checkout?,start?,conversation?,fleet_key?,provider?,snoozed_until_ms?,settled?,git?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
   `{place, path, name, branch?, cwd?}` is the checkout or worktree its agent works in, `name` its folder's, `branch` the branch it has out (a detached one's short commit), `cwd` the agent's own folder with the home folder written `~`:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
@@ -228,9 +251,14 @@ Events (`type`):
   `stale_build` `{running?, installed?}`, live state, is present while the chat's agent runs
   an older build of its harness than a launch starts now: clients show "Claude 2.1.330 ·
   update available" (the kit's `update_label`) with Restart: see `restart`.
+  `deletion` `{state, computer?, reason?}` is present once the owner deleted the chat while its
+  computer was off: `waits` for that computer, `sent` while it deletes the chat, `refused` when
+  it kept it, `reason` saying why. The chat stays meanwhile; clients say what it waits for, by
+  the computer's name `computer`, and offer to take it back: see `take_back_deletion`.
   `history`, live state, is `failed` while the chat's history could not be read from its
-  transcript, and `retrying` once the owner pressed Retry, until it is read (absent) or
-  fails again: see [Synchronization](#synchronization).
+  transcript, and `retrying` while it is not read yet, as after a restart, until it is read
+  (absent) or fails; `missing` or `unconnected` when there is none to read: see
+  [Synchronization](#synchronization).
   `ended`, live state, only on an `exited` chat, is why its conversation can't continue
   (its saved conversation or its project is gone), the sentence a `send` to it would be
   refused with: clients show it with Delete in place of the composer. The server reads
@@ -269,7 +297,13 @@ Events (`type`):
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, links?, refs?,
   edited}`: a running turn's change at its end (see below).
 - `agent_progress` `{topic, progress?}`: a chat's [Progress](#progress) changed.
-- `messages` `{messages}`: a conversation's transcript history, added at once.
+- `messages` `{messages, topic?, catch_up?, older?, joined?, between?, copies?}`: a conversation's
+  transcript history, added at once. With `catch_up` it is what the client lacks of a history just
+  read, `older` and `joined` as in a snapshot. `between`: the server holds more after its first
+  message, so what the client lacks before its own comes by `older`. `copies` `{MESSAGE: ENTRY}`,
+  also in an `older_result`, says which entry each live message stands for.
+- `receipt` `{topic?,id,receipt?,cancellable?}`: what became of an owner message the server no
+  longer holds, as after its restart, on the devices that do.
 - `buttons_cleared` `{topic,id,answerable?}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
   a refused message's `reason` follows in a second `outcome`),
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
@@ -310,10 +344,18 @@ Send now: `press` with `data: "n:cancel"` takes it back, never sent, and its
 receipt becomes `cancelled`; a toast says how it went, or that it already went.
 Codex and omp take a mid-turn message into their own queue at once, so theirs
 are never cancellable. Each change comes as an `edit`; one without `receipt` is
-untracked or no longer known.
+untracked or no longer known. The server follows what waits over its restart by ID, though it
+forgets the message: a `receipt` event tells what it learns, and a snapshot's `waiting` lists
+`{topic?,id,receipt,cancellable?}` for every message that waits, and is sent even when empty. One a client holds as waiting
+that a snapshot neither carries as waiting nor lists waits no longer: it loses its receipt and
+Cancel, never to be shown as read or sent again by itself. So does one a `buttons_cleared`
+names, as when Cancel is pressed on one nobody follows. When the agent's worker no longer knows
+what became of one, the chat says that it may still be delivered.
 Photos and albums carry none, nor do history copies; a slash command only while the agent's harness holds it mid-turn, as Claude's does.
 `reason`, on a `rejected` owner message, says why the worker refused it; clients show
-it from the message's failure mark. The chat gets no notice for it, nor for a
+it from the message's failure mark. On a `waiting` one it says what it waits for
+("Waiting: Claude is between two steps"), where Vendetta knows; clients show it
+in place of "Queued". The chat gets no notice for it, nor for a
 change that only reports the agent's state (resumed, unknown, a question only its
 terminal can answer), which the topic state shows.
 `page` is the title of the page an owner message was sent from. `timer`
@@ -366,8 +408,8 @@ The server prepares what clients show:
 - `rev` is a message's revision: 0 (absent) when sent, greater with each change,
   and greater across server restarts. A change that keeps a running turn's
   responses up to some index comes as a `progress` event instead of an `edit`: on
-  a held copy whose `rev` is `base`, keep `responses` and `same` up to `from`,
-  append the event's (one key per response), take its `thinking` (all indices),
+  a held copy whose `rev` is `base`, keep `responses`, `same`, `sources` and `said` up to `from`,
+  append the event's (one each per response; `sources` and `said` may be absent on both sides), take its `thinking` (all indices),
   its `links` and `refs` (all, absent meaning none), then set `rev` and `edited`. An
   event whose `rev` the held copy already has (not above it) changes nothing. A
   client holding the message at another revision, or not at all, changes nothing,
@@ -422,8 +464,10 @@ joins the same way once the plugin sees its turn running or its reply. Their IDs
 restarts. They never count as unread and never trigger a push. Each message
 carries `same`, keys of its shown content (a voice note's transcript, each
 response of a running turn); a history message that shares a key with a live
-message is that message, so clients drop it, and a live message replaces history
-copies it shares a key with. `fixtures/app/` holds generated frame sequences
+message is that message, so clients drop it, and a live message replaces the history
+copy it shares a key with: one each, the nearest in time, since the same words said again are
+another message. `copy_of` on a live message names its entry; another one the client took for it
+shows again. `fixtures/app/` holds generated frame sequences
 with the state clients must reach, and for some, `progress` (the `rev` and
 `responses` chosen messages end with) and `requests` (the `get_message` requests
 the client sends).
@@ -453,8 +497,8 @@ In this order:
 - Projects with none: those shared with this person while the share is received, by name;
   this person's sandbox projects, in the sandbox list's order (`sandbox projects`); every
   other group of their own with no chats, by name; projects only the history knows (its
-  exited conversations), the newest updated first; then projects only a `vendetta.toml`
-  names, in `project_files` order.
+  exited conversations, less those another person shares), the newest updated first; then
+  projects only a `vendetta.toml` names, in `project_files` order.
 
 How a sandbox project's sandbox is (building, stopped, …) stays the clients' to show, from
 its group's `sandbox`, else the sandbox list and jobs, by the section's title.
@@ -552,7 +596,7 @@ paired with it never falls back from it, and reads its `workers` for showing and
 A topic carries `worker: {id, name}`, the worker its agent runs on. On a worker with a
 coordinator every chat names one, even while the link is down: its own chats `self_worker`
 by the name the coordinator last gave it, another worker's that worker. On the
-coordinator's app, its own chats name the worker it is relayed through. The endpoint keeps
+coordinator's app, each names the worker its key does. The endpoint keeps
 each chat's last `worker`, so a chat whose worker is gone from the listings, or a restart
 while the coordinator is down, still names it. Absent off a coordinator. A coordinator's app
 has the fleet's Master: its chat is `master`.
@@ -567,8 +611,8 @@ the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
 `apple` for `macos` and `linux` for any other. `run`, on a run's worker, is its kind as
 `projects` gives it: its chats carry its name and mark. `url` is its endpoint's `wss://…/v1`, only
-on the coordinator's app, absent for a worker with no app endpoint and for a
-[host](/running/hosts/) a worker made; `state` is `linked` or
+on the coordinator's app, absent for a worker with no app endpoint, or an address where the
+coordinator finds nothing serving, and for a [host](/running/hosts/) a worker made; `state` is `linked` or
 `unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
 heard from the coordinator: while its link is down, every worker reads `unreachable`, itself too.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
@@ -599,8 +643,7 @@ chat and its drafts to the topics with the same `fleet_key` through the kit's
 endpoint may name a conversation only after its snapshot, in a later `topic`: the open chat
 and its draft wait for that up to 60 s, then a chat with no counterpart closes, never
 swapped for another. The kit holds such a chat's messages by `fleet_key` until a `topic` or
-snapshot names that key, since the hello's `known` kept them out of the snapshot. The coordinator's app keeps one
-topic per conversation as the worker it is relayed through changes.
+snapshot names that key, since the hello's `known` kept them out of the snapshot.
 
 A worker's app takes everything for another worker's chat that the coordinator's app does: the
 worker passes it on through the coordinator to the one that runs the agent, which confirms it.
@@ -784,7 +827,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, text?, reply_to?, reply_entry?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
@@ -813,7 +856,8 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `tool_detail {request, topic?, key}` | `tool_detail_result {request, topic?, key, detail?}` ([Tool details](#tool-details)) |
-| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more}` ([Synchronization](#synchronization)) |
+| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more, joined?}` ([Synchronization](#synchronization)) |
+| `log {request, action, args}` | `log_result {request, ok, value?, message?}` ([The message log](#the-message-log)) |
 | `retry_history {topic}` | none; the topic's `history` ([Synchronization](#synchronization)) |
 | `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
@@ -829,6 +873,9 @@ run again: `agents` `projects`, `options`, `history`, `conversation`, `project_c
 `history`, and `preview`. One refused before it ran (`send_failed`, `error`) is
 not kept, so it may go again under the same ID. One still running when the
 server restarted answers `uncertain`. IDs are kept for a day.
+A text send whose `client_id` is a UUID (32 to 64 letters, digits, `-`, `_`) is also saved under
+it on the computer of an agent that saves its messages: sent again, it is that message for as long
+as its chat is kept.
 
 `sent` means the message is on its way to the agent, not that the agent has
 read it. Until the server has passed it on (`delivered`), it is held in memory
@@ -880,8 +927,9 @@ accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
 A reply to an open question card or prompt answers it, one to media sends that media along,
 and one to any other text gives the agent up to 2,000 characters of that text as
-quoted context. A `reply_to` the server no longer holds fails the send, except
-with [marks](#marks). Any other message sent while the agent waits on a question or an approval
+quoted context. A live message's ID is its own server's, so for an agent's final reply (`anchor`) `reply_entry` names the transcript
+entry it stands for as well, and the server looks for that when it holds no `reply_to`. A send that was lost in a restart and
+went again is found under its earlier IDs too. One it holds neither of fails the send, except with [marks](#marks). Any other message sent while the agent waits on a question or an approval
 is held with `receipt: waiting` and goes, in order, once the question is answered or
 cancelled, or the call that asked for approval has ended; a worker restart while it is held reports it unsent.
 
@@ -955,7 +1003,10 @@ A press answers it once (`answer_agent_approval`): its buttons go and its
 `approval` gains `decision`, `allowed` or `denied`. Allowed, the call ends unrun and the
 agent makes it again, which runs once; denied, it is refused. One only the agent's
 terminal can answer has `terminal: true` and no buttons. A subagent's has `agent`, its
-task. Several may be open in one chat. When the dialog closes in
+task. A plan has `plan: true` and its Markdown whole in `code`; its buttons are `Approve` and
+`Reject`, and it is answered only where it is shown. `Reject`'s `press` may carry `value`, what
+should change, up to 4,000 characters; its `decision` is `allowed` or `denied` too, and Claude
+goes on by itself. Several may be open in one chat. When the dialog closes in
 the terminal or changes, the buttons go with `decision: closed`; a `buttons_cleared`
 event for an approval a client holds means the same. Other dialogs appear only as
 topic state and a notice.
@@ -965,19 +1016,23 @@ topic state and a notice.
 When an agent asks for a password manager's secret (`vendetta secret request`, `exec`, or
 `save`), for a value only the owner has (`vendetta secret ask`, or a browser tool's
 `type_secret` with an ask), or to confirm config's secrets (`vendetta secret confirm`; see
-[Secrets](/building/protocol/#secrets)) or what agents may do in the owner's place (`vendetta owner
-confirm`), its chat gets a card: a message with
-`secret` and buttons. One from an agent with no chat here goes to the root chat. It
+[Secrets](/building/protocol/#secrets)), its chat gets a card: a message with
+`secret` and buttons. One from an agent with no chat here goes to the root chat, as does
+[the card a computer raises itself](/building/protocol/#a-workers-own-card) for what agents may do in the owner's place and
+what they launch with. Clients show that one, while open, at the top of Needs you, in their list where they have no home page beside it, and count it there
+(`crates/kit/src/secret_card.rs` `waiting`). Computers that wait for the same share one card; as one comes or goes the card is
+edited, its buttons new. A card
 pushes as an approval does, in a muted chat too; the push says only who asks and for
 what ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
 Cloudflare deploy", "Agent “Release” asks you for “GitHub 2FA code”", "Agent “Release”
-asks you to confirm config's secrets"), the agent's title and an ask's label quoted as
+asks you to confirm config's secrets", "mac and box ask you to confirm what agents may do"), the agent's title and an ask's label quoted as
 its own words, never the reason or command. `secret`:
 
-- `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms`,
-  when it expires undecided, 10 minutes after it was made.
-- `requester` `{name, provider?, project?, sandbox?, worker?, person?}`: the agent, `name` its
-  title, `worker` the name of another worker it runs on.
+- `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms?`,
+  when it expires undecided, 10 minutes after it was made; absent for one that waits until it is decided.
+- `requester` `{name, provider?, project?, sandbox?, worker?, person?, computers?}`: the agent, `name` its
+  title, `worker` the name of another worker it runs on; or `computers`, the names of those that raised
+  the card themselves, empty for one without a name.
 - `items`, a read's: `[{reference, provider, vault, title, kind, field}]`, `provider` the
   password manager as the owner knows it ("Proton Pass").
 - `save`, a save's: `{provider, title, fields, vault, vaults: [{id, name}]}`: the new
@@ -986,10 +1041,12 @@ its own words, never the reason or command. `secret`:
 - `ask`, an ask's: `{label, origin?}`, `label` what the owner is asked to type, the
   agent's words; `origin` the page a browser tool types it into.
 - `confirm`, a confirmation's: `{title, changes: [{title, detail}]}`, `title` what it
-  confirms after "asks you to confirm" ("config's secrets", "what agents may do in your
-  place"), and `changes` everything confirming applies, in the server's words: config's
+  confirms after "asks you to confirm" ("config's secrets", "what agents may do"), and
+  `changes` everything confirming applies, in the server's words: config's
   secrets as `vendetta secret requests` lists them; `[owner] agents_may` a
   line per name saying what it lets agents do, new ones marked, and what agents never do;
+  the coordinator's changed launch settings a line per argument and variable, now and once
+  confirmed;
   an owner-only command an agent asked to run, a line for the method and one per argument
   ("running workflow_install"), run once as the owner when they allow it. A command's
   `confirm` has `command: true`: apps head it "Command", its yes reads "Allow" and settles
@@ -1019,7 +1076,8 @@ checkpoint. Telegram and Discord never show asks or confirmations. A `press` of 
 buttons away, and drops `command`, from `text` too. When the request ends anywhere else
 (the owner's terminal, another device, Telegram, Discord, the chooser) or expires, an
 `edit` settles the card the same way, `allowed` with its scope when a grant shows it,
-else `closed`; a `buttons_cleared` event for a card a client holds means `closed`. A
+else `closed`; a `buttons_cleared` event for a card a client holds means `closed`, and so does a
+snapshot without an open card with `computers` that it holds. A
 request still open whose card the plugin lost to a restart comes again as a new card.
 The message's `text` is the card in plain words.
 
@@ -1381,10 +1439,14 @@ uncertain result means the request reached the core but its outcome is unknown;
 neither the server nor the app resends it.
 A request refused before it runs replies `error` with `code: "request"` and its `id`, and
 `reason` when the refusal has one (as `send_failed` does), `message` then its sentence alone.
-Requests run a few at a time across every device, the rest waiting their turn in order;
+Requests run a few at a time across every device, the rest waiting their turn in order, and
+changes never take every place, so reads go on;
 only when too many already wait (128 in all, 32 from one connection) is one refused with
 `code: "busy"`, having run nothing: clients ask a read again after a pause, and leave a
-change for the person to retry.
+change for the person to retry. One device's changes run one after another, in the order they
+came; a schedule's manual run goes after those before it, and those after it do not wait for
+it. What starts, stops, or interrupts an agent waits for none of them, and a restart, a
+deletion, or a new model only for those before it to the same agent.
 
 A request the worker refuses for a sandbox (see [Sandboxes](/running/sandboxes/))
 carries `reason` beside `message`, on `send_failed` and on any `*_result` or
@@ -1436,6 +1498,119 @@ mentions this person, by someone else, pushes to their devices with the chat's t
 "NAME: text" ("NAME mentioned you" without previews), as their own chats do: never while a
 device shows the chat, never in a muted chat. Telegram and Discord post a note written
 while they run as one plain message.
+
+### The message log
+
+Every chat kept, whatever its age, also one left by `/clear` or `/resume`: on a computer its own
+log's, on the coordinator every computer's, also while that is off. Beside the chats above, which
+the apps still draw. The kit's `LogBook` holds it all: it says which `log` requests to send, takes
+each answer and the `log` event, and gives the rows, the list and how a chat stands
+(`jumped`: over 2,000 rows were new, so it shows the newest and the reader's place is gone).
+
+`log {request, action, args}` replies `log_result {request, action, ok, value?, message?}`:
+
+- `computers` → `{computers: [{worker, name?, at?, as_of?, failed?, earlier}]}`: `as_of` is when one that can't be
+  reached was last there; one that `failed` can't be read now. `earlier` counts the logs it lost that are read
+  here with it: when it differs from before, here or in `changes`,
+  read its `chats` again.
+- `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
+  one's `[ts, id]`. `fleet_key` names a chat's conversation, as a live chat's does: of two with one, the
+  later told is it, the other from a log that was lost.
+- `page {worker, chat, before?, limit?, missing?}` → `{rows, more, at}`: the newest rows, or those before the
+  place `before`. `missing`: so many were missing between those the app had, and it reads the chat
+  again, once for the same gap; the server's log says so.
+- `changes {worker, at, open}` → `{rows, chats, gone, at, more, earlier}`: what is new after the place `at`,
+  with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
+  far. `anew`: read that computer's chats again.
+- `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
+- `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does;
+  refused, with why in `message`, while it works or its computer is off.
+
+A row has `key`, its name, which never changes; `n`, its place, absent while a message waits; and
+`rev`: a later one replaces the row with its `key`. Order is by `n`, then the waiting ones by `key`.
+`message` is what to draw, a [message](#synchronization) with the ID `CHAT.KEY`; a tool call,
+question, approval or notice has a `name`, and `failed` once it ended. A question's or plan's row has
+a `message` too, with what it asks, where the harness records it. The files, voice and recordings of a
+message come with it while the app's server keeps them; one kept later, as a converted video, brings
+the row again in `changes`, with the same `rev`.
+
+`log {worker?}` tells a connection that asked for the log that `worker`'s, or any, has something new:
+once, until it asks again.
+
+#### A live chat from the log
+
+A chat whose topic has `log` `{worker, chat}` is drawn from that
+chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
+leaves it out, the chat is drawn from `messages` as above. It is set only once the log, or its copy
+where the app asks, can answer for that chat, and never with `[plugins.app] chats_from_log` off. A chat can get another `log`: `log_chat` beside a place `n`,
+and on a live message beside `sources` or `call`, says which `chat` it is of; an empty one is of no chat kept. An `edit`
+that brings a message its first `sources` brings its `log_chat` too; no `progress` event does. A live message of another
+than the topic's now is not drawn, but an open card.
+
+- **What is said.** A row has a `source`, which never changes. A live message names in `sources` the
+  rows it becomes: one for each of `responses` (`""` for none), one for a final reply or an owner's
+  message. Several may name one row, as the parts of a long reply or an album do. A piece goes when a
+  row with that `source` is held, never by its words.
+- **A response is several rows:** its text, by `sources`, and each tool line, whose row has the line's
+  [key](#tool-details) as its `source`. Each part goes as its own row comes, and `n` alone orders them.
+  A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
+  `tool_detail` takes the `source`.
+- **The owner's message** names its row before the agent gets it where the harness's bridge tells the
+  log, as Claude Code's does: the two never both show, and the row stands with `state` `waiting` until
+  it is read. Elsewhere its row comes from the transcript, and an `edit` names it then: the `log` event of
+  that row waits up to 250 ms for it. Later than that, while the message waits, or when other news came
+  just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
+  `message` has the files of all. While a row has no `n`, the live message, if
+  held, is drawn in its place, with Cancel and Send now: last until its `receipt` is `read`, and from then on
+  above every piece without a row that came after that. A slash command that
+  is saved as a row names it like any message; one that is not names none.
+- **What the row draws** is its own `message`, whole. What that lacks it takes from the live messages
+  that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, a tool's
+  images, and, while a message waits, its files, marks and recordings. "Interrupted" is a row, the notice `interrupted`: with that row held, the
+  flag on a live message draws nothing.
+- **A reply's files** come live as messages of their own, with no `sources`, and on the reply's row, which
+  may come again with them under the `rev` it had. Both have the file's key in `same`: the live one
+  goes once a row has it.
+- **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
+  `history` messages are never drawn: they have rows. What was sent live by a server that named no
+  rows comes as `history` too; one held from before the chat first got its `log`, with neither `sources` nor
+  `call`, is left out like it if it is of a kind that gets a row: the agent's `markdown`, `progress` and closed
+  cards, and the owner's messages but notes and those that wait, were dropped, cancelled or refused. Nothing is drawn before the chat's newest page is read, but open cards;
+  a chat that showed its `messages` as it got its `log` goes on with those until then.
+- **What is further up.** While there are older rows to load, a piece `said` no later than the `ts` of
+  the oldest row held is not drawn. `said` has a time for each of `sources`: the row's `ts`, so both
+  are by the clock of the chat's own computer. A message's `ts` is by the server's, and is never
+  compared with a row's to leave anything out. A `said` of 0 is not known, and leaves nothing out.
+- **A row that never comes**, as of a record the harness dropped. Rows come in the order of the
+  records: a piece or tool line is passed once a row with an `n` is held of one after it: of what the
+  agent said, and from a final reply on also of what the owner sent. With nothing
+  after it, it is passed once it has been here, and the chat not running, for a minute by the client's
+  own clock, with its rows read to the newest. The minute starts again with each connection, once its
+  first `changes` are answered, and after the client slept; none passes while offline. What was passed stays so. Passed, a running turn's text or line goes. A final reply or the
+  owner's message stays where it was, marked "Not in the message log". A row that comes after all
+  takes its place.
+- **Cards.** A question's or permission dialog's message has `call`, the key of the call that asks, where
+  the harness tells it; so has the message with what was `answered`. It stands after that call's row,
+  or last while there is none, as for a subagent's, and always shows while open. Closed, it goes once
+  the call's row has `failed`, whatever it says, or a `decision` row has that `call`: the first covers
+  an answer nobody here knows of. With no row of the call held, a closed one does not show while there
+  are older rows to load, and else goes as a piece whose row never comes.
+- **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
+  `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
+  on its own row. Claude Code's have them; a call a rule allowed with no dialog has none.
+- **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
+  last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
+  some rows off, no more.
+- **The list.** `snapshot.lines` and the event `chat_line` `{topic, preview?, active_ms, unread, read_n,
+  newest_n, log_chat}`, whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
+  words and open cards come live for every chat, and show in place of `preview`.
+- **Reading.** `read` takes `n` and `log_chat`, the place of the newest row read, beside `upto`, the
+  newest live message that is no row, once the chat's newest page is read and drawn. "Mark as read" from a list sends the line's `newest_n` as `n`, also
+  for a chat this device never opened, without `upto` where it holds no message. The `read` event has all three. An `n` of another `log_chat` than
+  the chat has now moves nothing. Whichever a device sends, the server moves both marks: a live message
+  that was read is not unread again as a row, nor a row's live message.
+- **Naming a row.** `reply_to` takes `CHAT.KEY`. `agents conversation` answers a link with `log`,
+  also where no app chat has the conversation; then with `reason` too, for an app that shows no log.
 
 ### Providers
 
@@ -1766,8 +1941,9 @@ agent's input.
 `retry {topic}` runs a failed start again in the same chat and replies `RetriedStart`
 `{topic}`; it is refused unless `start` is `failed` with `retry`. The server picks what
 runs: a process of the start that still runs is waited on again, else the agent is
-started again with the same choices. A start that never read its process waits on the
-agent listed in its pane, and starts nothing unless exactly one is listed. A check the server
+started again with the same choices. A start that never read its process waits on the agent
+listed with the chat's id, which every agent carries from Create (`create_agent`'s `chat`), and
+starts nothing while its terminal shows no such agent. A check the server
 cannot make fails the start again. The first message goes with it. An agent Retry starts
 takes the chat over from the one before it, which exited. Failures that offer
 Retry: the launch was refused, the process exited before it took input, it took no input
@@ -1872,14 +2048,14 @@ first-hand (`live: true`) or from its provider's vendored list, with `source`
 `prompt`; names this router handles itself are replaced by its own that work
 from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/usage` (`/cost`, `/stats`, `/context` too), `/progress`,
 `/read`, `/photo <path>`, `/stop`, `/delete`, `/mute`,
-`/unmute`, `/keep`, `/unkeep`, `/queue <prompt>` when the chat's harness has `queues_prompts`, and `/new`
+`/unmute`, `/keep`, `/unkeep`, `/undelete`, `/queue <prompt>` when the chat's harness has `queues_prompts`, and `/new`
 when it has `resets_from_chat`. Nothing is kept;
 fetch it again after reconnecting. A `/read` and its answer, which starts `Terminal snapshot
 (untrusted; read-only`, arrive as `message` events only: no snapshot or history holds them, and
 clients show the screen apart from the chat.
 
 `stop {topic}` ends the live agent behind a chat with the core's guarded shutdown
-(`close_agent`): one SIGTERM to its exact process, refused while a question or
+(`close_agent`): one SIGTERM to the process that runs it now, refused while a question or
 approval is open, then a confirmed exit. Nothing is typed into its terminal or added
 to the chat. It replies `{continues?}` once the agent exited; the chat's `topic`
 event then shows `exited`, and a later prompt there resumes the conversation.
@@ -1934,8 +2110,15 @@ replies `{conversation_key, continues?}`, `continues` as `stop`'s; the entry lea
 follow once their routers run. It is refused, changing nothing, for the Master, a kept
 conversation, a manager whose team still has members, an agent working, asking, or
 awaiting an approval, and another person's agent; show the `message` where Delete was
-chosen. Typing `/delete` in a chat still asks there; apps never send it. Auto-delete
+chosen. When the chat's computer is off, an app that sent `waits: true` in the `args`, as it shows
+a chat's `deletion`, gets `{conversation_key, waits: true, computer?}`: the chat stays, with its
+`deletion`, until that computer is back; any other gets that as an error's `message`. Typing `/delete` in a chat still
+asks there; apps never send it. Auto-delete
 removes a conversation the same way, with the same `topic_deleted` event.
+
+`take_back_deletion {topic}` or `{conversation_key}` takes back a deletion that waits for a computer,
+or puts away one that was refused; the chat's `topic` event comes without its `deletion`. It is
+refused once that computer was asked to delete the chat, and when no deletion of it waits any more.
 
 `project_colors` (the core's `project_colors`) replies `{colors: [{project,person?,color}]}`,
 every project colour kept, each live project's among them (a live project gets one the first
@@ -1965,8 +2148,9 @@ A reference link names an agent's chat or one final reply in it:
 - `vendetta://conversation/HASH/reply/ANCHOR`, one final reply: `ANCHOR` is
   the first 16 lowercase hex digits of SHA-256 over `agent`, a newline, and
   the reply's trimmed text as `vendetta agent messages` returns it.
-- `<web base>/?conversation=HASH&reply=ANCHOR` (`reply` optional), the same in
-  the web client, `<web base>` as for [pages](#pages).
+- `<web base>/?conversation=HASH&reply=ANCHOR` (`reply` optional), the same as a
+  web link, `<web base>` as for [pages](#pages); with a `web_address`,
+  `<web address>/#/at/HOST/conversation/HASH[/reply/ANCHOR]`.
 
 Agents write them as Markdown links, `[Login fix is done](vendetta://…)`, and
 messages list them in `refs`. Tapping one, a client opens the chat it holds whose
@@ -1995,7 +2179,8 @@ the end of a reply. A final reply's links to `.html` files inside that folder
 folder as `NAME--<page>.html`, `NAME` the sandbox's; a page it links that the
 sandbox cannot give shows as the link's text alone. A page of another worker's
 agent comes from that worker, and is kept as `WORKER~<page>.html`, `WORKER` its
-name (`WORKER~NAME--<page>.html` from a sandbox there). A page's
+name (`WORKER~NAME--<page>.html` from a sandbox there). One not handed over in
+time stays a link, to the page's web link below. A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes.
 
@@ -2003,12 +2188,21 @@ A page's web link is `<web base>/?page=<name>`: `<web base>` is
 `[plugins.app] public_url` as an origin, `wss://` read as `https://`
 (`ws://` as `http://`) and its path dropped, and `<name>` the file name without
 `.html`, URL-encoded; `vendetta page link FILE` prints it. On a worker whose
-coordinator runs an app, the base is that app's and the name `WORKER~<page>`. In
-a final reply, a web link with exactly that base, or the base of the agent's own
+coordinator runs an app, the base is that app's and the name `WORKER~<page>`.
+
+With `[plugins.app] web_address`, web links open in the web app there:
+`<web address>/#/at/HOST/ROUTE`, `HOST` the base's host and port, `ROUTE`
+`view/<name>` for a page, `conversation/…` for a chat, `p/diff/<change>` for a
+change, `pair/<code>` to pair, and empty for the server itself. The base is then
+what `HOST` names. A server at plain `ws://` keeps its own links, unless it and the web app
+are both on `127.0.0.1` or `localhost`: such a `HOST` is read as `ws://`.
+
+In a final reply, a web link with exactly that base, or the base of the agent's own
 worker, written as a Markdown link or bare, attaches its page as a `file://` link
-does, with the same limits. The web client opens such a link with `open`, which
-reads a page of another worker there each time, and shows the copy kept here
-while that worker is out of reach.
+does, with the same limits. Clients open such a link to a page the message does
+not carry with `open`, which reads a page of another worker or of a sandbox
+there each time. While that one is out of reach or does not answer, it opens the
+copy kept here, and says that it is one.
 
 Clients render pages without network access or storage of their own, and give
 each page this script API:
@@ -2026,7 +2220,9 @@ each page this script API:
   device sees the same. A page of another worker or a sandbox has it there,
   beside the agent's own file: `save` answers once it is written there and is
   refused while that worker or sandbox is out of reach, when `load` answers with
-  the last value read from it.
+  the last value read from it. On the web a page that asked for its state stays
+  covered until it has it (at most 1.5 s), and its `save` is refused until a `load`
+  has answered, so an early press never replaces what was saved.
 - `vendetta.state.onchange(callback)` calls `callback(value)` with the page's new
   saved value each time it changes while the page is open: the agent rewrote the
   file, or another device saved. Never for this page's own `save`. It returns a
@@ -2058,9 +2254,11 @@ each page this script API:
   every 10 s while it is out of reach. A server
   without it answers `watch` with `ok: false`; clients then go without changes.
 - `open {page}` takes a page by its name and answers with `data` `{blob, title,
-  topic}`: its current content's blob ID, its title, and the chat it was last
+  topic, copy?}`: its current content's blob ID, its title, and the chat it was last
   delivered or pinned in, or `null` for the root chat or none. The server
-  remembers that chat for the newest 500 pages, across restarts.
+  remembers that chat for the newest 500 pages, across restarts. `copy` true says
+  that the content may be old, for clients to show: the page is another worker's
+  or a sandbox's, which could not be asked. One it says is gone is refused.
 
 ### Alerts
 
@@ -2106,7 +2304,7 @@ push-starts what should show and the device lacks, sends updates to each activit
 most every 20 s at priority 5, at once at priority 10 when something newly needs the
 owner; an agent's at most every 5 s at priority 10) with a `stale-date` 30 minutes out
 on the status one, ends what should no longer show, and restarts one after 7 h 45 min.
-Live pushes never sound. The status activity's `summary` carries the fleet (`needs`, `approvals` and `limited`, out of usage, among them, and `working`, as the Overview's lanes hold them, muted agents too, but for one out of usage and the chats the owner snoozed or settled), and `asks` the two longest waits, an approval always among them, with their `topic`, `message`, `host` (the machine's short name, where known), and up to two answers (`options`, each the `data` a `press` sends; none where this person can't answer it from here, as in a chat shared with them that asks an approval, or while its host, sandbox or share is out of reach); the lock screen's buttons send that `press`, an approval's behind Face ID. A push notice rings only for a question, an approval, a secret request, a mention, or an alert; a reply arrives silently. A token APNs disowns is dropped. The status
+Live pushes never sound. The status activity's `summary` carries the fleet (`needs`, `approvals` and `limited`, out of usage, among them, and `working`, as the Overview's lanes hold them, muted agents too, but for one out of usage and the chats the owner snoozed or settled), and `asks` the two longest waits, an approval always among them, with their `topic`, `message`, `host` (the machine's short name, where known), and up to two answers (`options`, each the `data` a `press` sends; none where this person can't answer it from here, as in a chat shared with them that asks an approval, or while its host, sandbox or share is out of reach); the lock screen's buttons send that `press`, an approval's behind Face ID. A push notice rings only for a question, an approval, a secret request, a mention, an alert, or a reply its agent flagged (`notify_reply`); any other reply arrives silently. A token APNs disowns is dropped. The status
 activity's `usage` is the percent used of one account's weekly and 5-hour limits, or each account's weekly (at most three), from `agent_info`, as the apps'
 usage strip reads it: harnesses whose model vendor and weekly reset match are one account, named by that vendor
 (with its plan, or a number, beside another account of the vendor), its freshest reading shown; a change to it alone
@@ -2125,7 +2323,8 @@ One rule makes them agree:
 
 - A notice is titled as the apps title the chat, its project beneath (APNs
   `alert.subtitle`), and names its chat and message (`topic`, `message`), and the chat's
-  `fleet_key` when its topic has one; a root-chat
+  `fleet_key` when its topic has one. A worker's APNs notices and clears also name it
+  (`worker`, its `self_worker`), as their ids are its own; a coordinator's name none. A root-chat
   alert or timer is titled "From NAME", `NAME` its `origin`'s `name`, instead.
 - A tapped notice opens its chat: the chat with its `fleet_key` first, since a coordinator
   pushes for the whole fleet with its own `topic` ids, else the chat with its `topic` when
@@ -2160,7 +2359,8 @@ to one paired device; subscribing again replaces it, `web_push_unsubscribe` and
 revoking the device remove it, and so does the push service answering 404 or 410.
 Each push is one `aes128gcm` record (RFC 8291) signed by the key (RFC 8292, `sub`
 from `subject` or the `public_url`'s origin), `TTL` a day, `Urgency: high` for
-questions and alerts. It is never retried. Its plaintext is JSON:
-`{title, subtitle, body, topic, message, question, alert, badge}`, `topic` the chat
-(`null` the root chat), `message` its message, and `alert` the alert's sound or
-`null`.
+questions, flagged replies and alerts. It is never retried. Its plaintext is JSON:
+`{title, subtitle, body, topic, message, question, alert, rings, badge}`, `topic` the chat
+(`null` the root chat), `message` its message, `alert` the alert's sound or
+`null`, and `rings` whether it makes a sound, by the rule APNs notices follow; the browser shows
+any other silently.

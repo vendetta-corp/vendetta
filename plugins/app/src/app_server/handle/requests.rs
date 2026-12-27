@@ -5,6 +5,7 @@ use super::{
     MAX_READS, TRANSCRIBE_BYTES, TRANSCRIBE_SECONDS, explain, read_frame, short_field,
     spawn_narration, spawn_reply, spawn_tool_detail,
 };
+use crate::app::live_log::ReadTo;
 
 pub(super) fn handle_get_message(shared: &Shared, value: &Value) -> Result<Option<Value>> {
     let request: wire::GetMessage = read_frame(value, "Invalid message request")?;
@@ -28,7 +29,8 @@ pub(super) fn handle_older(
         !request.request.is_empty() && request.request.len() <= 64 && request.before.len() <= 64,
         "Missing request ID, or a message ID too long"
     );
-    shared.hub.lock().reply(connection, value.clone());
+    let mut hub = shared.hub.lock();
+    hub.reply(connection, value.clone());
     Ok(None)
 }
 
@@ -135,7 +137,19 @@ pub(super) fn handle_send(
             "Send 1 to {} marks",
             crate::marks::MAX_MARKS
         );
-        shared.hub.submit(OwnerInput {
+        let row = (send.reply_to.as_deref())
+            .and_then(|target| target.rsplit_once('.'))
+            .map(|(chat, key)| live_log::replied_to(shared, topic.as_deref(), chat, key))
+            .transpose()?;
+        // One that names no row names a message.
+        let reply_to = match row {
+            Some(_) => send.reply_to,
+            None => send.reply_to.map(|id| {
+                let state = shared.hub.lock();
+                state.reply_target(&topic, id, send.reply_entry.as_deref())
+            }),
+        };
+        let input = OwnerInput {
             client_id: client_id.clone(),
             device: Some(device.to_owned()),
             topic,
@@ -145,7 +159,7 @@ pub(super) fn handle_send(
                 .filter(|text| !text.trim().is_empty())
                 .map(|text| with_references(shared, text, mentions, &kinds))
                 .transpose()?,
-            reply_to: send.reply_to,
+            reply_to,
             progress_item: send.progress_item,
             attachments,
             page: send.page,
@@ -153,7 +167,8 @@ pub(super) fn handle_send(
             page_marks: page_marks(shared, send.page_marks)?,
             preamble,
             postscript,
-        })
+        };
+        shared.hub.submit_reply(input, row)
     })();
     Ok(Some(match outcome {
         Ok(id) => wire::tagged("sent", &wire::Sent { client_id, id }),
@@ -244,14 +259,24 @@ pub(super) fn handle_press(
     Ok(None)
 }
 
-pub(super) fn handle_read(shared: &Shared, value: &Value) -> Result<Option<Value>> {
+pub(super) fn handle_read(
+    shared: &Arc<Shared>,
+    connection: u64,
+    value: &Value,
+) -> Result<Option<Value>> {
     let read: wire::ReadRequest = read_frame(value, "Invalid read marker")?;
-    let marker = |topic: &Option<String>, upto: &Option<String>| {
-        let upto = upto
-            .as_deref()
-            .and_then(|id| id.parse().ok())
-            .context("Invalid read marker")?;
-        anyhow::Ok((topic.clone(), upto))
+    let marker = |mark: &wire::ReadMark| {
+        let row = live_log::row_read(shared, mark);
+        let upto = match &mark.upto {
+            Some(id) => id.parse().ok(),
+            // A device that holds none of its messages.
+            None => mark.n.map(|_| 0),
+        };
+        anyhow::Ok(ReadTo {
+            topic: mark.topic.clone(),
+            upto: upto.context("Invalid read marker")?,
+            row,
+        })
     };
     // One chat, or `reads`: many at once, as a project's Mark as read.
     let reads = match &read.reads {
@@ -260,14 +285,22 @@ pub(super) fn handle_read(shared: &Shared, value: &Value) -> Result<Option<Value
                 list.len() <= MAX_READS,
                 "Too many chats to mark read at once"
             );
-            list.iter()
-                .map(|mark| marker(&mark.topic, &mark.upto))
-                .collect::<Result<Vec<_>>>()?
+            list.iter().map(marker).collect::<Result<Vec<_>>>()?
         }
-        None => vec![marker(&read.topic, &read.upto)?],
+        None => vec![marker(&wire::ReadMark {
+            topic: read.topic,
+            upto: read.upto,
+            n: read.n,
+            log_chat: read.log_chat,
+        })?],
     };
-    shared.hub.lock().mark_reads(&reads)?;
+    shared.hub.lock().read_to(&reads)?;
     shared.hub.changed.notify_all();
+    log::compare(
+        shared,
+        connection,
+        reads.into_iter().filter_map(|read| read.topic),
+    );
     Ok(None)
 }
 
@@ -332,7 +365,7 @@ pub(super) fn handle_fetch(shared: &Shared, value: &Value) -> Result<Option<Valu
     // A picture the worker drew, named by the SHA-256 of its bytes: any it
     // holds, as every device's rows name them; its bytes never change.
     if crate::app::is_picture(id) {
-        let png = agents::pictures_client(shared)?
+        let png = client(shared)?
             .request_timeout(
                 &vendetta_protocol::rpc::ui::PictureRead { id: id.to_owned() },
                 std::time::Duration::from_secs(10),
@@ -819,7 +852,11 @@ pub(super) fn handle_action(
             action: action.clone(),
         },
     )?;
-    let recorded = (device.to_owned(), request.clone());
+    let recorded = super::Recorded {
+        device: device.to_owned(),
+        id: request.clone(),
+        lane: super::commands::lane(device, kind, &action, args),
+    };
     let answer = command_request(
         shared,
         device,

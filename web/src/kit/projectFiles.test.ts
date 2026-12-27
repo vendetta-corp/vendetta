@@ -80,8 +80,9 @@ describe("project files", () => {
 
   it("says why an agent failed, and knows a changed file's refusal", () => {
     expect(reasonText("crash_loop")).toBe("kept exiting");
-    expect(reasonText("start_uncertain: the pane never showed")).toBe("start_uncertain: the pane never showed");
-    expect(reasonText("start_uncertain")).toBe("start uncertain");
+    expect(reasonText("start_uncertain: the pane never showed")).toBe("its start was not confirmed: the pane never showed");
+    expect(reasonText("other: the pane never showed")).toBe("other: the pane never showed");
+    expect(reasonText("start_uncertain")).toBe("its start was not confirmed");
     expect(reasonText(undefined)).toBeUndefined();
     expect(changedRefusal("changed: /home/demo/api's vendetta.toml changed since it was shown; look at it again")).toBe(true);
     expect(changedRefusal("That folder is not trusted")).toBe(false);

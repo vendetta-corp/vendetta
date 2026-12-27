@@ -117,7 +117,7 @@ extension AppModelTests {
         let page = try page(model)
         let head = try XCTUnwrap(page.layouts(UiFilter()).narrow.header.flatMap { page.nodes[$0] })
         XCTAssertNotNil(page.layouts(UiFilter()).wide.lanes)
-        XCTAssertEqual(PhoneHeader.buttons(page, head), ["projects_btn"])
+        XCTAssertEqual(PhoneHeader.buttons(page, head, page.layouts(UiFilter()).narrow), ["projects_btn"])
         model.follow(try XCTUnwrap(UiOn(page.nodes["projects_btn"]?["on"] ?? .null)), plugin: "dashboard")
         XCTAssertEqual(model.current, .plugin(plugin: "dashboard", page: "projects"))
     }

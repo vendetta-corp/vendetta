@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { HistoryEntry } from "../kit/support";
 
 // The store reads the page's address, focus, and events when it is made.
 const { winEmit, docEmit, clearListeners } = vi.hoisted(() => {
@@ -64,17 +65,22 @@ vi.mock("./storage", () => ({
     async unkeep() {}
   },
   persistStorage: async () => true,
+  heldSends: { load: async () => ({}), keep() {}, drop() {}, clear() {} },
   keptVoice: { load: async () => [], save: async (value: (typeof keptSaves)[number]) => void keptSaves.push(structuredClone(value)) },
   base64ToBlob: () => new Blob(),
   blobToBase64: async () => "",
   credentials: { load: () => null, save() {}, clear() {} },
   persistence: { load: async () => undefined, save: vi.fn(async () => {}), clear: async () => {} },
   readLocal: (_name: string, fallback: unknown) => fallback,
+  readHere: (_name: string, fallback: unknown) => fallback,
+  writeHere: vi.fn(),
+  refusedKept: { load: async () => [], save() {} },
   writeLocal: vi.fn(),
 }));
 
-import { persistence, writeLocal } from "./storage";
+import { persistence, writeHere } from "./storage";
 import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
+import { CHAT_AWAY } from "./store/types";
 import { uiBusyKey } from "./slices/ui";
 
 const made: AppStore[] = [];
@@ -307,6 +313,24 @@ describe("stopping an agent", () => {
     expect(store.stopping.size).toBe(0);
   });
 
+  it("waits as long as the server does for what stops or starts an agent", async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, sent, receive } = connected();
+      const entry = { id: "h1", title: "Shopping", conversationKey: "c1" } as HistoryEntry;
+      const asked = [() => store.stopAgent("t1"), () => store.forceStopAgent("t1"), () => store.restartAgent("t1"), () => store.resumeAgent(entry)];
+      for (const ask of asked) {
+        const done = ask();
+        const { request, action } = sent.at(-1)!;
+        await vi.advanceTimersByTimeAsync(185_000);
+        receive({ type: "agents_result", request, action, ok: true, value: {} });
+        expect(await done, String(action)).toMatchObject({ kind: "done" });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("takes a Stop the agent outlived as done: its topic shows it stopping, with no toast", async () => {
     const { store, sent, receive } = connected();
     const done = store.stopAgent("t1");
@@ -523,7 +547,7 @@ describe("pages", () => {
     expect(sent[0]).toMatchObject({ type: "page", action: "open", args: { page: "2026-10-31-log" } });
     receive({ type: "page_result", request: sent[0].request, ok: true, data: { blob: "b9", title: "Training log", topic: "t7" } });
     expect(await opening).toBe(true);
-    expect(store.linkedPage).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7" });
+    expect(store.linkedPage).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7", note: null });
     store.closeLinkedPage();
     const missing = store.openPageLink("gone");
     receive({ type: "page_result", request: sent[1].request, ok: false, message: "No page has that name" });
@@ -723,7 +747,7 @@ describe("managers and their teams", () => {
   it("deletes a chat with the agents delete action, never /delete, and says how it went", async () => {
     const { store, sent, receive } = synced();
     const one = store.deleteAgents([{ topic: "a", title: "Alpha" }]);
-    expect(sent[0]).toMatchObject({ type: "agents", action: "delete", args: { topic: "a" } });
+    expect(sent[0]).toMatchObject({ type: "agents", action: "delete", args: { topic: "a", waits: true } });
     expect(store.deleting.has("a")).toBe(true);
     receive({ type: "agents_result", request: sent[0].request, action: "delete", ok: true, value: { conversation_key: "k-a" } });
     await one;
@@ -777,7 +801,7 @@ describe("managers and their teams", () => {
       await vi.waitFor(() => expect(deletions().length).toBe(3));
       refuse(deletions()[2].request);
       await several;
-      expect(store.toast).toMatchObject({ text: "Deleted 1 of 2; It is kept. Alpha: Its turn may go on.", error: true });
+      expect(store.toast).toMatchObject({ text: "Deleted 1 of 2. Charlie was not deleted: It is kept. Alpha: Its turn may go on.", error: true });
       expect(store.toast?.warning).toBeUndefined();
       vi.advanceTimersByTime(8000);
       expect(store.toast).toBeDefined();
@@ -798,7 +822,7 @@ describe("managers and their teams", () => {
     await expect.poll(() => sent.length).toBe(2);
     receive({ type: "agents_result", request: sent[1].request, action: "delete", ok: false, uncertain: false, message: "It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted." });
     await done;
-    expect(store.toast).toMatchObject({ text: "Deleted 1 of 2; It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted.", error: true });
+    expect(store.toast).toMatchObject({ text: "Deleted 1 of 2. Charlie was not deleted: It is working, asking, or waiting on an approval; wait for it, or interrupt it first.", error: true });
   });
 
   it("takes chats out of their teams and dissolves teams", async () => {
@@ -890,12 +914,12 @@ describe("kept voice notes", () => {
 
   it("remembers the voice limit Vendetta last said, for every recording to read", async () => {
     const { receive } = await synced();
-    expect(writeLocal).toHaveBeenCalledWith("voiceMaxSeconds", 900);
-    vi.mocked(writeLocal).mockClear();
+    expect(writeHere).toHaveBeenCalledWith("voiceMaxSeconds", 900);
+    vi.mocked(writeHere).mockClear();
     receive({ type: "welcome", epoch: "e", seq: 1, device: "d", features: { ...features, voice_max_seconds: 900 } });
-    expect(writeLocal).not.toHaveBeenCalledWith("voiceMaxSeconds", expect.anything());
+    expect(writeHere).not.toHaveBeenCalledWith("voiceMaxSeconds", expect.anything());
     receive({ type: "welcome", epoch: "e", seq: 1, device: "d", features: { ...features, voice_max_seconds: 120 } });
-    expect(writeLocal).toHaveBeenCalledWith("voiceMaxSeconds", 120);
+    expect(writeHere).toHaveBeenCalledWith("voiceMaxSeconds", 120);
   });
 
   it("refuses voice mode without transcription", async () => {
@@ -1097,6 +1121,162 @@ describe("the owner's sends", () => {
     expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toHaveLength(1);
   });
 
+  /** The owner's Send again of a clip its server never confirmed, its upload ending as `uploaded` is called. */
+  async function clipAgain() {
+    const { store, checked } = sending("unconfirmed");
+    let uploaded = () => {};
+    const upload = vi.spyOn(store.videoUploads, "upload").mockResolvedValue();
+    const clientId = store.send("Hi", "t1", undefined, [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }])!;
+    await settled();
+    await settled();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    upload.mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
+    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), "written") } });
+    const again = async () => {
+      await store.resend(mine(store, clientId));
+      await settled();
+      expect(store.uploading.has(clientId)).toBe(true);
+    };
+    const ends = async () => {
+      uploaded();
+      await settled();
+      await settled();
+    };
+    return { store, checked, clientId, again, ends };
+  }
+
+  it("wait for the owner when another server serves once a file sent again is up", async () => {
+    const { store, checked, clientId, again, ends } = await clipAgain();
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(false);
+    await again();
+    store.direct = desk;
+    await ends();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    // Asked again, knowing that, it goes there.
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+    await again();
+    await ends();
+    expect(sends(checked)).toHaveLength(2);
+  });
+
+  it("wait for the owner when a file sent again outlasts the day", async () => {
+    const { store, checked, clientId, again, ends } = await clipAgain();
+    await again();
+    store.firstSent.get(clientId)!.at! -= 24 * 60 * 60 * 1000;
+    await ends();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+  });
+
+  it("go no more once the chat shows them taken as their file goes up again, unless a restart lost them", async () => {
+    for (const lost of [false, true]) {
+      const { store, checked, clientId, again, ends } = await clipAgain();
+      await again();
+      took(store, clientId, "m1");
+      if (lost) receive(store, { type: "lost", seq: 3, sends: [{ client_id: clientId, id: "m1", topic: "t1" }] });
+      store.direct = desk;
+      await ends();
+      expect(sends(checked)).toHaveLength(lost ? 2 : 1);
+      expect(mine(store, clientId).delivery).not.toBe("failed");
+    }
+  });
+
+  /** A just-started coordinator names the chat by another ID, which it alone takes, and by no key until `back`. */
+  function chatAway(store: AppStore) {
+    const [topic] = snapshot.topics;
+    receive(store, { ...snapshot, topics: [{ ...topic, fleet_key: "conversation-a" }] });
+    const session = (store as unknown as { session: { sendChecked: (frame: Record<string, unknown>) => Promise<string> } }).session;
+    const write = session.sendChecked;
+    session.sendChecked = async (frame) => {
+      const delivery = await write(frame);
+      if (!store.state.topics[String(frame.topic)]) receive(store, { type: "send_failed", client_id: frame.client_id, message: "That chat is gone" });
+      return delivery;
+    };
+    return {
+      leaves: () => {
+        receive(store, { ...snapshot, epoch: "f", topics: [{ ...topic, id: "t2" }] });
+        expect(Object.values(store.state.messages).flat()).toEqual([]);
+      },
+      back: () => receive(store, { type: "topic", seq: 2, topic: { ...topic, id: "t2", fleet_key: "conversation-a" } }),
+    };
+  }
+
+  it("go to their chat's new ID, or read Not sent, when a snapshot sets it aside as their file goes up", async () => {
+    for (const early of [true, false]) {
+      const { store, checked } = sending("written");
+      const { leaves, back } = chatAway(store);
+      let uploaded = () => {};
+      vi.spyOn(store.videoUploads, "upload").mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
+      const clientId = store.send("Hi", "t1", undefined, [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }])!;
+      await settled();
+      leaves();
+      if (early) back();
+      uploaded();
+      await settled();
+      await settled();
+      if (!early) {
+        expect(sends(checked)).toEqual([]);
+        back();
+        const [message] = store.state.messages.t2;
+        expect(message).toMatchObject({ clientId, delivery: "failed", error: CHAT_AWAY });
+        expect(store.mayRunTwice(message)).toBe(false);
+        void store.resend(message);
+        await settled();
+        uploaded();
+        await settled();
+        await settled();
+      }
+      expect(sends(checked)).toMatchObject([{ client_id: clientId, topic: "t2" }]);
+      expect(store.state.messages.t2).toMatchObject([{ clientId, delivery: "sending" }]);
+    }
+  });
+
+  it("as a reply with a file name the entry the message stands for, when its chat is back under another ID", async () => {
+    const { store, checked } = sending("written");
+    const { leaves, back } = chatAway(store);
+    receive(store, { type: "message", seq: 2, message: { id: "700", topic: "t1", from: "agent", ts: 5, kind: "text", text: "Done", format: "markdown", copy_of: "5500", anchor: "a1", blobs: [] } });
+    let uploaded = () => {};
+    vi.spyOn(store.videoUploads, "upload").mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
+    store.send("Hi", "t1", "700", [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }]);
+    await settled();
+    leaves();
+    back();
+    uploaded();
+    await settled();
+    await settled();
+    expect(sends(checked)).toMatchObject([{ topic: "t2", reply_to: "700", reply_entry: "5500" }]);
+  });
+
+  it("taken as their file goes up again go no more, and offer no Send again, when their chat is set aside and another server serves", async () => {
+    const { store, checked, clientId, again, ends } = await clipAgain();
+    const { leaves, back } = chatAway(store);
+    await again();
+    receive(store, { type: "sent", client_id: clientId, id: "m1" });
+    store.direct = desk;
+    leaves();
+    await ends();
+    expect(sends(checked)).toHaveLength(1);
+    back();
+    expect(store.state.messages.t2).toMatchObject([{ id: "m1", clientId }]);
+    expect(["failed", "sending"]).not.toContain(store.state.messages.t2[0].delivery);
+  });
+
+  it("held for this server do not go by themselves to another that stands in for it", async () => {
+    const { store, checked } = sending("written");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    store.unanswered.clear();
+    store.held.add(clientId);
+    store.direct = desk;
+    link(store, "online");
+    await store.sendHeld();
+    await settled();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+  });
+
   it("upload under IDs made from their client ID, so sending again finds what Vendetta holds", async () => {
     const store = newStore();
     const upload = vi.spyOn(store.videoUploads, "upload").mockResolvedValue();
@@ -1281,8 +1461,8 @@ describe("routes", () => {
   });
 
   it("takes vendetta:// links to this app's screens, and nothing else", () => {
-    expect(appLink("vendetta://voice")).toBe("#/voice");
-    expect(appLink("vendetta://voice/t4")).toBe("#/voice/t4");
+    expect(appLink("vendetta://voice")).toBeUndefined();
+    expect(appLink("vendetta://voice/t4")).toBeUndefined();
     expect(appLink("vendetta://topic/abc")).toBe("#/topic/abc");
     expect(appLink("vendetta://people/ana")).toBeUndefined();
     expect(appLink("vendetta://sharing")).toBeUndefined();

@@ -105,6 +105,8 @@ listen = "{relay_socket}"
         stack.enter_context(owned_worker.worker(
             BINARY, tmux_socket, config, env, scratch / 'worker.log'))
         owner = Owner(relay_socket)
+        # At their own terminal: what no plugin decides for them.
+        terminal = owned_worker.Control(env)
         people = people_fixture.People(scratch, BINARY, env, config)
         stack.callback(people.stop)
         envs = {}
@@ -241,7 +243,7 @@ listen = "{relay_socket}"
         her_file = owned_worker.Committed(her_repo)
         her_file.write_text('[agents.solo]\nprovider = "claude"\nbrief = "SOLO BRIEF"\n')
         folder = str(Path(clone).resolve())
-        hers = Owner(ana_relay)
+        hers, her_terminal = Owner(ana_relay), owned_worker.Control(envs[ana])
         file_of = lambda control: next((f for f in control.call('project_files')['files']
                                         if f['folder'] == folder), None)
         found = wait(lambda: file_of(hers), 'her project file', timeout=120)
@@ -251,14 +253,15 @@ listen = "{relay_socket}"
                              if (a.get('declared') or {}).get('id') == 'solo'), None)
         assert not solo(), 'her untrusted file started an agent'
         assert not file_of(owner), 'the admin was shown her project file'
-        hers.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
+        her_terminal.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
         started = wait(solo, 'her declared agent in her sandbox', timeout=240)
         assert started['sandbox']['name'] == 'demo', started
         assert not file_of(owner), 'the admin was shown her project file'
-        hers.call('trust_project', {'folder': folder, 'trusted': False})
+        her_terminal.call('trust_project', {'folder': folder, 'trusted': False})
         hers.call('close_agent', {'id': started['id']}, timeout=120)
         her_file.unlink()
         hers.close()
+        her_terminal.close()
         print('PASS her sandbox project\'s file: untrusted runs nothing, she trusts it, its agent starts in '
               'her sandbox, and the admin is never asked')
 
@@ -292,9 +295,9 @@ listen = "{relay_socket}"
         own_env = lambda sandbox: run([*boxes.enter(sandbox), 'printenv', 'VENDETTA_CLAUDE_PROXY'],
                                       check=False).stdout.strip()
         assert own_env(f'vendetta.{bo}.demo') != 'own', 'his demo had its own Claude while he has the admin\'s'
-        said = owner.call('sharing_set', {'to': f'person:{bo}', 'what': 'claude', 'on': False})
+        said = terminal.call('sharing_set', {'to': f'person:{bo}', 'what': 'claude', 'on': False})
         assert said['on'] is False, said
-        owner.call('sharing_set', {'to': f'project:{bo}/demo', 'what': 'claude', 'on': True})
+        terminal.call('sharing_set', {'to': f'project:{bo}/demo', 'what': 'claude', 'on': True})
         # Taken from him first, his demo's socket may go with his Master's, until the proxy
         # reads its project given it.
         wait(lambda: not (bo_master / 'claude.sock').exists(), 'his Master\'s Claude socket gone', timeout=30)
@@ -312,9 +315,9 @@ listen = "{relay_socket}"
                       '/run/vendetta-git'], check=False)
         assert mounts.returncode == 0, mounts.stderr
         # Taken from the project: its socket goes at once; no Git for him, no git socket.
-        owner.call('sharing_set', {'to': f'project:{bo}/demo', 'what': 'claude', 'on': False})
+        terminal.call('sharing_set', {'to': f'project:{bo}/demo', 'what': 'claude', 'on': False})
         wait(lambda: not (bo_demo / 'claude.sock').exists(), 'the project\'s Claude socket gone', timeout=30)
-        owner.call('sharing_set', {'to': f'person:{bo}', 'what': 'git', 'on': False})
+        terminal.call('sharing_set', {'to': f'person:{bo}', 'what': 'git', 'on': False})
         his = next(p for p in owner.call('people_overview', timeout=90)['people'] if p['name'] == bo)
         assert not any(i['what'] == 'git' for i in his['project_sharing']['demo']), his
         assert (people.root(bo) / 'targets/git/demo').is_dir(), 'his git folder went with Git'

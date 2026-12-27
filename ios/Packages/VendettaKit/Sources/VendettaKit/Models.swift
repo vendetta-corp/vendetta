@@ -321,6 +321,8 @@ public struct Topic: Equatable, Sendable, Identifiable {
     /// While its agent runs an older build of its harness than a launch starts
     /// now: `updateLabel` words it, beside Restart.
     public var staleBuild: WireStaleBuild?
+    /// The owner deleted it while its computer was off: what it says of that, as the kit words it.
+    public var deletion: KitDeletionNote?
     /// While its history could not be read (`failed`), or is read again at the
     /// owner's Retry (`retrying`): the chat says so above its messages.
     public var history: WireTopicHistory?
@@ -361,6 +363,8 @@ public struct Topic: Equatable, Sendable, Identifiable {
     public var settled: WireSettled?
     /// Its agent's change totals and pull request, where the worker knows them.
     public var git: WireTopicGit?
+    /// Its chat in the message log, which it is drawn from.
+    public var log: LogName?
     /// What its menus read of it, as the kit reads the engine's chat
     /// (`chat_menu::Chat::of`); nothing for a chat the engine does not hold.
     public internal(set) var menu: KitMenuChat = .unknown
@@ -369,7 +373,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], subagents: [Subagent] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, staleBuild: WireStaleBuild? = nil, history: WireTopicHistory? = nil, ended: String? = nil, limitResetsMs: Int64? = nil, background: WireTopicBackground? = nil, turnStartedMs: Int64? = nil, permissionMode: String? = nil, choiceMs: Int64? = nil, deletesMs: Int64? = nil, sandbox: WireAgentSandbox? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
+        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, staleBuild: WireStaleBuild? = nil, deletion: KitDeletionNote? = nil, history: WireTopicHistory? = nil, ended: String? = nil, limitResetsMs: Int64? = nil, background: WireTopicBackground? = nil, turnStartedMs: Int64? = nil, permissionMode: String? = nil, choiceMs: Int64? = nil, deletesMs: Int64? = nil, sandbox: WireAgentSandbox? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
         declared: WireDeclared? = nil, shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil,
         fleetKey: String? = nil, provider: String? = nil, snoozedUntilMs: Int64? = nil, settled: WireSettled? = nil,
         git: WireTopicGit? = nil
@@ -399,6 +403,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
         self.choiceMs = choiceMs
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
+        self.deletion = deletion
         self.history = history
         self.ended = state == .exited ? ended : nil
         self.deletesMs = (state == .exited || self.ephemeral) && !kept ? deletesMs : nil
@@ -433,7 +438,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             subagents: (wire.subagents ?? []).map(Subagent.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
-            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, staleBuild: wire.stale_build, history: wire.history, ended: wire.ended, limitResetsMs: wire.limit_resets_ms, background: wire.background, turnStartedMs: wire.turn_started_ms, permissionMode: wire.permission_mode, choiceMs: wire.choice_ms, deletesMs: wire.deletes_ms, sandbox: wire.sandbox, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
+            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, staleBuild: wire.stale_build, deletion: KitDeletionNote.of(wire.deletion, kept: wire.kept), history: wire.history, ended: wire.ended, limitResetsMs: wire.limit_resets_ms, background: wire.background, turnStartedMs: wire.turn_started_ms, permissionMode: wire.permission_mode, choiceMs: wire.choice_ms, deletesMs: wire.deletes_ms, sandbox: wire.sandbox, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation, fleetKey: wire.fleet_key, provider: wire.provider,
             snoozedUntilMs: wire.snoozed_until_ms, settled: wire.settled, git: wire.git)
     }
@@ -442,6 +447,13 @@ public struct Topic: Equatable, Sendable, Identifiable {
     /// the same page file.
     public func pin(for blob: Blob) -> PagePin? {
         pins.first { $0.blob == blob.id || (blob.pageName != nil && $0.page == blob.pageName) }
+    }
+}
+
+extension KitDeletionNote {
+    static func of(_ deletion: WireTopicDeletion?, kept: Bool) -> KitDeletionNote? {
+        guard let deletion, let json = try? JSONEncoder().encode(deletion) else { return nil }
+        return deletionNote(deletion: String(decoding: json, as: UTF8.self), kept: kept)
     }
 }
 
@@ -781,6 +793,12 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// A text message without text, media, or buttons; a timer or an alert
     /// shows without text.
     public var isBlank = false
+    /// Drawn from the message log: what a reply to it names, `CHAT.KEY`.
+    public var row: String?
+    /// Said in a chat of the message log, which never got it.
+    public var unlogged = false
+    /// What a reply to it names.
+    public var replyID: String { row ?? id }
     public var isHistory: Bool { history == true }
 
     /// The sound an agent's alert makes when it arrives live at `now`: within

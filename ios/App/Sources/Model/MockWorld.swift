@@ -198,6 +198,7 @@ extension MockSocket {
         }
         // Checklist's Claude runs an older build than a launch starts now, until restarted.
         if let build = staleBuilds[id], restarted[id] == nil, topic["state"] != "exited" { topic["stale_build"] = build }
+        if let deletion = deletions[id] { topic["deletion"] = deletion }
         if let changed = choiceMs[id], topic["state"] != "exited" { topic["choice_ms"] = .number(changed) }
         // This one asks before nothing.
         if id == "t-running" { topic["permission_mode"] = "bypassPermissions" }
@@ -224,7 +225,11 @@ extension MockSocket {
         if let git = MockSocket.gitTotals[id] { topic["git"] = git }
         topic["sandbox"] = Self.stoppedSandboxes.contains(id) ? ["name": "home", "state": "stopped"] : sandboxes[id]
         topic["checkout"] = checkout(id, group: group)
-        topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false] }
+        topic["declared"] = declaredChats[id].map {
+            var declared: [String: JSON] = ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false]
+            if startFailed.contains(id) { declared["failed"] = "crash_loop" }
+            return .object(declared)
+        }
         for (key, value) in MockSharing.shared.fields(id, group: group) { topic[key] = value }
         return withKeep(.object(topic))
     }
@@ -554,7 +559,7 @@ extension MockSocket {
         snapshot["progress"] = Self.progressSnapshot()
         snapshot["harnesses"] = Self.harnesses
         snapshot["features"] = [
-            "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
+            "personal_hub": true, "live_activities": .bool(MockSocket.showsLive), "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,
             // `-UITestVoiceLimit 8`: voice notes stop and send after 8 seconds.
             "voice_max_seconds": .number(Double(UITestScenario.argument("-UITestVoiceLimit").flatMap(Int.init) ?? 900)),

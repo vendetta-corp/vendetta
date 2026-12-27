@@ -10,11 +10,25 @@ fn page_name(file_name: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+/// What a link of the web app at an address of its own names,
+/// `https://WEB/#/at/HOST/ROUTE`: the server's host, and the app's route there.
+pub fn at_server(href: &str) -> Option<(&str, &str)> {
+    let (web, at) = href.trim().split_once("/#/at/")?;
+    let (scheme, web) = web.split_once("://")?;
+    let (host, route) = at.split_once('/')?;
+    let https = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
+    (https && !web.is_empty() && !web.contains('/') && !host.is_empty()).then_some((host, route))
+}
+
 /// The page a link in an agent's reply names: a `file://` path's `.html`
-/// file, or the web client's root with `?page=<name>` (`.html` dropped).
-/// Other paths are ordinary links.
+/// file, or the web client's root with `?page=<name>` (`.html` dropped), or
+/// the web app's `#/at/HOST/view/<name>`. Other paths are ordinary links.
 pub fn link_name(href: &str) -> Option<String> {
     let href = href.trim();
+    if let Some((_, route)) = at_server(href) {
+        let name = route.strip_prefix("view/")?;
+        return decode(name).filter(|name| !name.is_empty() && !name.contains('/'));
+    }
     let (scheme, rest) = href.split_once("://")?;
     let rest = rest.split('#').next().unwrap_or_default();
     let name = match scheme.to_ascii_lowercase().as_str() {
@@ -97,13 +111,18 @@ pub fn title(html: &str, file_name: &str) -> String {
     found.unwrap_or_else(|| readable(file_name))
 }
 
+/// What the viewer says of a page that `open` answers a copy of.
+const COPY: &str = "A copy from earlier: the page itself can't be reached now";
+
 /// What `open` answers for a page by name: its current blob, its title (else
-/// its name made readable), and its chat, when it has one.
+/// its name made readable), its chat, when it has one, and what the viewer
+/// says beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Opened {
     pub blob: String,
     pub title: String,
     pub topic: Option<String>,
+    pub note: Option<&'static str>,
 }
 
 pub fn opened(name: &str, value: &Value) -> Option<Opened> {
@@ -121,6 +140,7 @@ pub fn opened(name: &str, value: &Value) -> Option<Opened> {
             .to_owned(),
         title: text("title").unwrap_or_else(|| readable(name)),
         topic: text("topic"),
+        note: (value["copy"] == true).then_some(COPY),
     })
 }
 
@@ -152,7 +172,7 @@ pub fn page_title(html: &str, file_name: &str) -> String {
     title(html, file_name)
 }
 
-/// [`opened`] over JSON: `{blob, title, topic}`, or `null`.
+/// [`opened`] over JSON: `{blob, title, topic, note}`, or `null`.
 #[cfg_attr(feature = "ffi", uniffi::export)]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = pageOpened))]
 pub fn page_opened(name: &str, value: &str) -> String {

@@ -418,7 +418,7 @@ pub fn public_url(owner: Option<&str>, host: Option<&str>, port: u16) -> Result<
     Ok(format!("{scheme}://{host}:{port}/v1"))
 }
 
-/// The web client's address for a `public_url`.
+/// The page's address at a `public_url`.
 pub fn web_url(public_url: &str) -> String {
     vendetta_protocol::web_base(public_url).unwrap_or_else(|| public_url.to_owned())
 }

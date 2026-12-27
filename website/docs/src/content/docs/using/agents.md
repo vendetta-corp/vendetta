@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -88,8 +88,9 @@ args = []
 `args` and `env` are the harness's own flags and variables, passed as written. Every agent
 of that harness Vendetta starts on this host gets them: new, resumed, or restarted, from the
 chooser, the apps, or `vendetta agent create`, by a schedule or a project file, and the
-Master, whose own `[master.start] arguments` come after them. Sandboxes, people's agents, and
-your other hosts never take them.
+Master, whose own `[master.start] arguments` come after them. A running agent takes a change
+at its next restart. Sandboxes and people's agents never take them. To give them to all your
+workers, [share them from the coordinator](/running/coordinator/#shared-launch-arguments).
 
 **A harness missing from New agent.** The worker looks for its program on its own `PATH`,
 which launchd and systemd may keep shorter than your shell's. `vendetta status` names each
@@ -150,7 +151,7 @@ Claude's startup message says whether it is on.
   Claude's, Codex's and omp's lists are renewed when something asks for them and they are an
   hour old, without using a model: that ask gets the list as it was, and one after the renewal
   the new list. omp's renewal also runs the `!command`s its `models.yml` takes keys from. The
-  chooser asks every few seconds. The iPhone app and the web client ask each time you open a
+  chooser asks every few seconds. The iPhone app and the web app ask each time you open a
   new chat, and again when they reconnect, so after a quiet spell a new model may show only
   the second time. Codex's list waits while its login is within an hour of its expiry, until
   Codex refreshes it. Offline, the last lists stay. Any model may be typed.
@@ -170,11 +171,13 @@ Claude's own APIs, and bridges its questions and permission dialogs.
 - **Prompts.** A prompt sent mid-turn shows above Claude's prompt, marked sent from
   Vendetta, and joins the next tool result as a typed one does, or runs next if the turn
   ends first. A slash command runs as if typed; one sent mid-turn runs once the turn
-  ends. A command Claude doesn't know is refused.
+  ends. Only the first that waits shows there; one sent after a slash command goes once
+  that has ended. A command Claude doesn't know is refused.
 - **Approvals.** Each permission dialog reaches the iPhone and web apps and the chooser as
   a card with **Allow once** and **Deny**; a subagent's names the subagent. Several open at
   once are answered one by one, in any order. One that only the terminal can answer says so
-  and has no buttons. What you send while a dialog is open waits until its call is done.
+  and has no buttons. A [plan](/using/apps/#questions-and-approvals) shows whole, with **Approve**
+  and **Reject**. What you send while a dialog is open waits until its call is done.
 - **Titles.** A session started by a Vendetta prompt is titled at once with a short
   Haiku title, as is the first prompt after `/clear`, and a `/goal` session from its
   goal. A manager is titled from your request. A session started with `--name`, or
@@ -201,6 +204,11 @@ apps. The agent keeps its chat, team, and project.
 restart_stale_when_idle = true   # restart one on an older build once idle for 10 minutes
 ```
 
+A Claude agent whose state Vendetta has lost for two minutes is restarted by the worker, with a
+note in its chat, once its last turn is over, its background work has ended, and its prompt is
+empty; at most once in 30 minutes. Messages wait meanwhile. One you started by hand in a terminal
+is left alone: a note in its chat says so, and **Restart agent** brings it back.
+
 ## Usage limits
 
 An agent whose turn ended on its provider's usage limit reads *limited*, with when the
@@ -216,7 +224,8 @@ resume_after_limit = true   # prompt it to continue a minute after the reset, on
 
 A Claude agent whose login was refused reads *Login expired*. When another session has
 renewed the shared login since it started, the worker restarts it once and sends the
-refused message again, with a note in its chat; otherwise sign in with `/login`.
+refused message again, with a note in its chat; otherwise sign in with `/login`. One you started
+by hand in a terminal is yours to restart: a note in its chat says so.
 
 ## Waiting for the organization policy
 
@@ -255,7 +264,8 @@ not sent, and the chat says how many to send again.
 ## Keeping and deleting
 
 **Delete** stops an idle agent and removes it from Vendetta: its history entry, app chat,
-Telegram topics, and Discord channels. Its conversation files stay. It is **x** in the
+Telegram topics, and Discord channels. Its messages go from Vendetta's own log; the
+harness's conversation files stay. It is **x** in the
 chooser, **Delete** in the apps, and `/delete` in messaging. The Master, a kept
 conversation, a manager whose team has members, and an agent working or asking are
 refused. A deleted conversation you resume later gets new chats; the old ones never come
@@ -287,7 +297,9 @@ vendetta agent keep KEY...             # never auto-delete these; unkeep undoes 
 ```
 
 **P** in the chooser and **Keep** in the apps and `/keep` in messaging do the same. A kept
-conversation shows a bookmark.
+conversation shows a bookmark: in the apps, after its name (on a phone, under it) on its row and in
+its chat's header, where an ephemeral one shows a flame and an agent its `vendetta.toml` declares a
+file with a gear.
 
 ### Ephemeral chats
 

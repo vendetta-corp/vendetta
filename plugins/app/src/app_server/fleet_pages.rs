@@ -3,16 +3,30 @@
 //! with one is done there, off the connection's thread. What is here is a
 //! copy, by that same name.
 
+use super::handle::Lane;
 use super::page_state::{self, Read};
 use super::*;
 use crate::app::PageHome;
 use std::collections::HashMap;
+use vendetta_protocol_rt::deadline;
+
+/// How long one request of a device may ask a page's home, all it asks there
+/// together, past what the coordinator gives that worker: the apps wait 20 s,
+/// for the copy that shows then too. `VENDETTA_TEST_PAGE_HOME_MS` in a test.
+const HOME_TIME: Duration = Duration::from_secs(15);
 
 type Call = Box<dyn FnOnce(&Arc<Shared>) -> Result<Option<Value>> + Send>;
 
-/// How long a page's worker or sandbox has to answer for its state: within
-/// the 20 s a client waits.
-const STATE_WAIT: Duration = Duration::from_secs(15);
+/// Does `work`, asked for at `since`, within [`HOME_TIME`] of that.
+pub(super) fn in_time<T>(since: Instant, work: impl FnOnce() -> T) -> T {
+    let time = vendetta_protocol::deadline("PAGE_HOME", HOME_TIME);
+    deadline::by(since + time, work)
+}
+
+/// Whether that time is over: what failed since says nothing of the home.
+fn late() -> bool {
+    deadline::left().is_some_and(|left| left.is_zero())
+}
 
 /// How long a read waits for a save of its page that is on its way.
 const SAVE_WAIT: Duration = Duration::from_secs(5);
@@ -23,6 +37,16 @@ const SAVE_WAIT: Duration = Duration::from_secs(5);
 pub(super) struct Home {
     at: Option<String>,
     page: String,
+}
+
+/// Where pages are asked for one after another: a worker, or a sandbox of it.
+pub(super) type Place = (Option<String>, Option<String>);
+
+impl Home {
+    pub(super) fn place(&self) -> Place {
+        let sandbox = self.page.split_once("--").map(|(name, _)| name.to_owned());
+        (self.at.clone(), sandbox)
+    }
 }
 
 /// Where the state of the page `name` is, when that may not be this worker's
@@ -53,15 +77,26 @@ pub(super) fn call(
             let Some(name) = request.args.page.clone() else {
                 return Ok(None);
             };
-            let PageHome::On { worker, page } = shared.hub.lock().page_home(&name) else {
-                return Ok(None);
+            let (at, page, name) = {
+                let state = shared.hub.lock();
+                match state.page_home(&name) {
+                    PageHome::On { worker, page } => (Some(worker), page, name),
+                    PageHome::Here(page) if state.page_elsewhere(&page) => {
+                        (None, page.clone(), page)
+                    }
+                    PageHome::Here(_) => return Ok(None),
+                }
             };
             Box::new(move |shared| {
-                let copied = copy(shared, &worker, &page, &name);
-                // The copy here still opens while its worker cannot be asked.
-                let opened = shared.hub.lock().open_page(&name);
+                let (copy, silent) = match fetch(shared, at.as_deref(), &page, &name) {
+                    Ok(copy) => (copy, None),
+                    // The copy here opens while its worker cannot say how the page is.
+                    Err(error) if vendetta_protocol_rt::unanswered(&error) => (true, Some(error)),
+                    Err(answer) => return Err(answer),
+                };
+                let opened = shared.hub.lock().open_page(&name, copy);
                 opened
-                    .map_err(|missing| copied.err().unwrap_or(missing))
+                    .map_err(|missing| silent.unwrap_or(missing))
                     .map(Some)
             })
         }
@@ -93,18 +128,24 @@ pub(super) fn call(
         }
         _ => return Ok(None),
     };
-    Ok(Some(call))
+    let since = Instant::now();
+    Ok(Some(Box::new(move |shared| {
+        in_time(since, || call(shared))
+    })))
 }
 
-/// Copies the page as `worker` has it now, under the fleet's name for it.
-fn copy(shared: &Shared, worker: &str, page: &str, name: &str) -> Result<()> {
-    let reply = client(shared)?.call_timeout(
-        "read_page",
-        json!({"page": page, "at": worker}),
-        CALL_TIMEOUT,
-    )?;
+/// Copies the page as the worker `at` has it now, this one for a sandbox's here,
+/// as `name`: whether what it has is itself a copy, of a sandbox's it could not
+/// ask.
+fn fetch(shared: &Shared, at: Option<&str>, page: &str, name: &str) -> Result<bool> {
+    let mut args = json!({"page": page});
+    if let Some(at) = at {
+        args["at"] = json!(at);
+    }
+    let reply = client(shared)?.call("read_page", args)?;
     let pages = shared.hub.lock().pages.clone();
-    crate::router::keep_page(&pages, name, &reply).map(drop)
+    crate::router::keep_page(&pages, name, &reply)?;
+    Ok(reply["copy"] == true)
 }
 
 /// A page's state as its home has it now; none when it is still `etag`'s.
@@ -113,14 +154,11 @@ pub(super) fn read_there(
     home: &Home,
     etag: Option<String>,
 ) -> Result<Option<Read>> {
-    let reply = client.request_timeout(
-        &vendetta_protocol::rpc::people::ReadPageState {
-            page: home.page.clone(),
-            at: home.at.clone(),
-            etag: etag.filter(|etag| !etag.is_empty()),
-        },
-        STATE_WAIT,
-    )?;
+    let reply = client.request(&vendetta_protocol::rpc::people::ReadPageState {
+        page: home.page.clone(),
+        at: home.at.clone(),
+        etag: etag.filter(|etag| !etag.is_empty()),
+    })?;
     Ok((!reply.unchanged).then(|| Read {
         away: home.at.is_some() || reply.sandbox.is_some(),
         state: reply.state,
@@ -129,13 +167,16 @@ pub(super) fn read_there(
     }))
 }
 
-/// [`read_there`], or the copy here while its home cannot be asked.
+/// [`read_there`], or the copy here while its home cannot say.
 fn read(shared: &Shared, home: &Home, name: &str) -> Result<Read> {
     let there = client(shared).and_then(|client| read_there(&client, home, None));
     let error = match there {
         Ok(read) => return read.context("The page's worker sent no state"),
         Err(error) => error,
     };
+    if !late() && !vendetta_protocol_rt::unanswered(&error) {
+        return Err(error);
+    }
     let pages = shared.hub.lock().pages.clone();
     match vendetta_protocol_rt::page_state::load(&pages, name) {
         // `null` would say that nothing was saved, which is not known.
@@ -162,11 +203,13 @@ fn watch(shared: &Arc<Shared>, home: &Home, asked: (u64, &str, u64)) -> Result<V
     bail!("The page's state cannot be read")
 }
 
-/// By connection and page, the requests that wait and what each saves.
-type Waiting = HashMap<(u64, String), Vec<(String, Value)>>;
+/// By connection and page, the requests that wait, what each saves and when it
+/// was asked.
+type Waiting = HashMap<(u64, String), Vec<(String, Value, Instant)>>;
 
 /// Saves by one connection of one page kept elsewhere, in its order: one is on
-/// its way at a time, and those that came meanwhile wait.
+/// its way at a time, and those that came meanwhile wait. Another connection's,
+/// as of a device that connected again, go after them: a page is a lane.
 #[derive(Default)]
 pub(super) struct Saves(Mutex<Waiting>);
 
@@ -176,7 +219,7 @@ impl Saves {
     }
 }
 
-/// The call that sends them: dropped unrun with its connection's others.
+/// The call that sends them, whoever still listens: dropped unrun only when refused.
 struct Sending {
     shared: Arc<Shared>,
     key: (u64, String),
@@ -185,7 +228,7 @@ struct Sending {
 
 impl Sending {
     /// The saves that wait now; none ends this.
-    fn next(&mut self) -> Vec<(String, Value)> {
+    fn next(&mut self) -> Vec<(String, Value, Instant)> {
         let mut saves = self.shared.page_saves.lock();
         let waiting = saves.get_mut(&self.key).map(std::mem::take);
         let waiting = waiting.unwrap_or_default();
@@ -229,7 +272,7 @@ pub(super) fn save(
         return Ok(false);
     };
     let key = (connection, page);
-    let save = (request.to_owned(), data.clone());
+    let save = (request.to_owned(), data.clone(), Instant::now());
     {
         let mut saves = shared.page_saves.lock();
         if let Some(waiting) = saves.get_mut(&key) {
@@ -247,17 +290,19 @@ pub(super) fn save(
         key,
         ended: false,
     };
-    handle::spawn_reply(shared, connection, move |shared| {
+    let lane = Lane::of(format!("page {}", sending.key.1));
+    handle::spawn_in(shared, connection, Some(lane), true, move |shared| {
         loop {
             let mut waiting = sending.next();
             // Each replaces the whole state: the newest is what all leave.
-            let Some((_, data)) = waiting.last_mut() else {
+            let Some((_, data, asked)) = waiting.last_mut() else {
                 return Value::Null;
             };
             let data = std::mem::take(data);
-            let saved = save_there(shared, connection, &sending.key.1, &home, data);
+            let page = &sending.key.1;
+            let saved = in_time(*asked, || save_there(shared, connection, page, &home, data));
             let mut reply = handle::page_reply(String::new(), saved.map(|()| None));
-            for (request, _) in waiting {
+            for (request, ..) in waiting {
                 reply["request"] = json!(request);
                 shared.hub.lock().reply(connection, reply.clone());
             }
@@ -279,7 +324,7 @@ fn save_there(
         state,
         at: home.at.clone(),
     };
-    let reply = client(shared).and_then(|client| client.request_timeout(&asked, STATE_WAIT));
+    let reply = client(shared).and_then(|client| client.request(&asked));
     let error = match reply {
         Ok(reply) => {
             let read = Read {
@@ -293,7 +338,9 @@ fn save_there(
         }
         Err(error) => error,
     };
-    if vendetta_protocol_rt::uncertain(&error) || error.to_string().starts_with("worker_uncertain")
+    if late()
+        || vendetta_protocol_rt::uncertain(&error)
+        || error.to_string().starts_with("worker_uncertain")
     {
         let place = home.at.as_deref().unwrap_or("the page's sandbox");
         bail!("No answer from {place}: the change may not be saved");

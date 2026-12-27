@@ -20,7 +20,7 @@ pub(super) enum Kind {
     /// A channel the peer opened, which this end serves.
     Served { c: u32 },
     /// A channel this end opened as a stream ([`Link::open_stream`]).
-    Opened { c: u32, generation: u64 },
+    Opened { c: u32 },
 }
 
 struct Stream {
@@ -129,7 +129,7 @@ fn run(link: &Weak<Link>) {
 /// error that ended it.
 fn read(link: &Link, stream: &mut Stream, chunk: &mut [u8]) -> Result<bool, String> {
     let c = match stream.kind {
-        Kind::Served { c } | Kind::Opened { c, .. } => c,
+        Kind::Served { c } | Kind::Opened { c } => c,
     };
     let mut taken = 0;
     while taken < TURN {
@@ -152,6 +152,9 @@ fn read(link: &Link, stream: &mut Stream, chunk: &mut [u8]) -> Result<bool, Stri
         let bytes = &chunk[..read];
         while let Some(at) = bytes[start..].iter().position(|byte| *byte == b'\n') {
             let end = start + at;
+            if link.channels.is_closed(c) {
+                return Ok(false);
+            }
             let line = if stream.partial.is_empty() {
                 &bytes[start..end]
             } else {
@@ -187,16 +190,7 @@ impl Link {
                 }
                 let _ = self.send(&Line::Closed { c, error });
             }
-            Kind::Opened { c, generation } => {
-                // Still this stream's: this end ends it. Gone, or the number another
-                // stream's since: the peer or the link ended it first.
-                let mut streams = self.streams.lock().unwrap();
-                if streams.get(&c).is_some_and(|(at, _)| *at == generation) {
-                    streams.remove(&c);
-                    drop(streams);
-                    let _ = self.send(&Line::Close { c });
-                }
-            }
+            Kind::Opened { c } => self.stream_ended(c),
         }
     }
 }

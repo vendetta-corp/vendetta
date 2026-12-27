@@ -1,12 +1,12 @@
 //! Action, schedule, task, and page request dispatch and worker RPC calls.
 use super::super::*;
-use super::spawn_request_as;
+use super::{Lane, Recorded, spawn_request_as};
 use vendetta_protocol::rpc::schedules::ScheduleRuns;
 
 /// Identifies an action, schedule, or task request across dispatch and background execution.
 pub(super) struct ActionCall<'a> {
     pub(super) connection: u64,
-    pub(super) recorded: Option<(String, String)>,
+    pub(super) recorded: Option<Recorded>,
     pub(super) kind: &'a str,
     pub(super) request: String,
     pub(super) action: String,
@@ -32,6 +32,23 @@ pub(super) fn changes(kind: &str, action: &str) -> bool {
                 | "team_updates"
         ),
         _ => true,
+    }
+}
+
+/// Behind which of the `device`'s changes this one waits, so that the last of
+/// two is the one that stays. None behind one that takes long and concerns one
+/// agent alone, which only what else is done to that chat waits for.
+pub(super) fn lane(device: &str, kind: &str, action: &str, args: &Value) -> Option<Lane> {
+    match (kind, action) {
+        // Each is an agent's of its own, and a stop waits for nothing.
+        ("agents", "create" | "resume" | "stop" | "force_stop" | "interrupt") => None,
+        // With what the owner last wrote in it.
+        ("schedule", "run") => Some(Lane::behind(device)),
+        ("agents", "restart" | "delete" | "take_back_deletion" | "set_choice") => {
+            let chat = args["topic"].as_str().or(args["conversation_key"].as_str());
+            Some(Lane::of(format!("{device} {}", chat.unwrap_or_default())))
+        }
+        _ => Some(Lane::of(device)),
     }
 }
 
@@ -68,6 +85,12 @@ pub(super) fn command_request(
         let conversation = stop_args(shared, args, &action.replace('_', " "))?;
         let topic = args["topic"].as_str().map(str::to_owned);
         let action_name = action.clone();
+        // At once: the agent itself may be out of reach.
+        if action_name != "interrupt"
+            && let Some(topic) = &topic
+        {
+            shared.hub.stop_waiting(connection, topic);
+        }
         spawn_request_as(
             shared,
             connection,
@@ -201,7 +224,25 @@ pub(super) fn command_request(
         return Ok(Some(agents_answer(request, &action, json!(deleted))));
     }
     if kind == "agents" && action == "delete" {
-        let conversation = chat_or_key(shared, args, "delete")?;
+        let conversation = match chat_or_key(shared, args, "delete") {
+            Ok(conversation) => conversation,
+            Err(error) => {
+                // One that is over has no computer to ask: the router deletes it.
+                let topic = args["topic"].as_str();
+                let topic = topic.filter(|topic| unnamed_chat(shared, topic));
+                if let Some(topic) = topic
+                    && shared.hub.delete_over(connection, topic)?
+                {
+                    return Ok(Some(agents_answer(
+                        request,
+                        &action,
+                        json!({"topic": topic}),
+                    )));
+                }
+                return Err(error);
+            }
+        };
+        let shows_waiting = args["waits"] == true;
         spawn_request_as(
             shared,
             connection,
@@ -209,7 +250,20 @@ pub(super) fn command_request(
             kind,
             request,
             action,
-            move |worker| delete_agent(worker, &conversation),
+            move |worker| delete_agent(worker, &conversation, shows_waiting),
+        )?;
+        return Ok(None);
+    }
+    if kind == "agents" && action == "take_back_deletion" {
+        let conversation = chat_or_key(shared, args, "take back the deletion of")?;
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action,
+            move |worker| take_back_deletion(worker, &conversation),
         )?;
         return Ok(None);
     }
@@ -352,7 +406,7 @@ fn agents_answer(request: String, action: &str, value: Value) -> Value {
 
 /// One page action: `pin {topic, blob}` and `unpin {topic, page}` change a
 /// chat's pins, and every device gets its `topic` event; `open {page}`
-/// answers with the page's current blob, title, and chat; `load {blob}` and
+/// answers with the page's current blob, title, and chat, and whether it is a copy; `load {blob}` and
 /// `save {blob, data}` read and replace the page's saved JSON, `load`
 /// answering with the saved value or `null`; `watch {blob}` and `unwatch
 /// {page}` follow its changes (`page_state`).
@@ -384,7 +438,7 @@ pub(in super::super) fn page_request(
             shared.hub.changed.notify_all();
             Ok(None)
         }
-        Some("open") => shared.hub.lock().open_page(text("page")?).map(Some),
+        Some("open") => shared.hub.lock().open_page(text("page")?, false).map(Some),
         Some("load") => {
             let pages = shared.hub.lock().pages.clone();
             let page = crate::app::page_name(text("blob")?).context("That is not a page")?;
@@ -420,7 +474,7 @@ pub(in super::super) fn page_marks(
     if marks.is_empty() {
         return Ok(None);
     }
-    let client = agents::page_marks_client(shared)?;
+    let client = client(shared)?;
     crate::page_marks::resolve(&marks, |plugin, page| {
         let value = client.call_timeout(
             "ui_page",
@@ -482,20 +536,11 @@ pub(in super::super) fn spawn_call(
         request,
         action,
     } = call;
-    let timeout =
-        if method == "run_schedule" || (method == "create_agent" && arguments["manager"] == true) {
-            RUN_TIMEOUT
-        } else {
-            CALL_TIMEOUT
-        };
-    // Calls that wait on an agent's terminal, its first prompt, or every other
-    // worker run on their own connection, so the app's other calls do not wait
-    // behind them.
-    let alone = (method == "create_agent" && arguments["manager"] == true)
-        || matches!(
-            method,
-            "set_agent_choice" | "send_message" | "schedule_history"
-        );
+    let timeout = if matches!(method, "run_schedule" | "create_agent") {
+        run_time()
+    } else {
+        CALL_TIMEOUT
+    };
     spawn_request_as(
         shared,
         connection,
@@ -504,11 +549,10 @@ pub(in super::super) fn spawn_call(
         request,
         action,
         move |worker| {
-            let mut value = if alone {
-                vendetta_protocol_rt::Client::connect(&worker.control, "messaging")?
-                    .call_timeout(method, arguments, timeout)?
-            } else {
-                client(worker)?.call_timeout(method, arguments, timeout)?
+            let mut value = match method {
+                "list_history" => worker.connections.list_history(arguments)?,
+                "resume_agent" => worker.connections.resume(arguments)?,
+                _ => client(worker)?.call_timeout(method, arguments, timeout)?,
             };
             if method == "schedule_history" {
                 name_missing_runs(&mut value)?;

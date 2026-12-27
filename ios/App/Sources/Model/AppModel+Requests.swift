@@ -13,6 +13,7 @@ extension AppModel {
     func blobURL(_ id: String) async -> URL? {
         if let url = blobs.url(id) { return url }
         guard isOnline else { return nil }
+        if let file = LogFile(blob: id) { return await log.file(id, file) }
         return await withCheckedContinuation { continuation in
             let first = blobWaiters[id] == nil
             blobWaiters[id, default: []].append(continuation)
@@ -194,6 +195,10 @@ extension AppModel {
         return 45
     }()
 
+    /// As long as the server gives what stops or starts an agent, and past it: a sandbox
+    /// that starts for one takes minutes.
+    static let runTimeout: Double = 200
+
     /// Sends one request and waits for its own reply.
     func request(_ kind: String, _ action: String, _ args: JSON = .null, timeout: Double = AppModel.requestTimeout) async -> RequestOutcome {
         var frame: [String: JSON] = ["type": .string(kind), "action": .string(action)]
@@ -227,7 +232,7 @@ extension AppModel {
         frame["request"] = .string(id)
         return await withCheckedContinuation { continuation in
             requests[id] = continuation
-            if resent { unansweredRequests[id] = Unanswered(frame: .object(frame), server: directId, order: 0) }
+            if resent { unansweredRequests[id] = unansweredRequest(.object(frame)) }
             let sent = send(.object(frame))
             Task { [weak self] in
                 guard await sent.value else {

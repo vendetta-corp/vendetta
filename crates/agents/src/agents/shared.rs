@@ -33,6 +33,9 @@ pub const TEAMS: &str = "teams";
 pub const MUTES: &str = "mutes";
 pub const ORDER: &str = "order";
 pub const PINS: &str = "pins";
+/// The deletions that wait for a worker that is off, which only the coordinator changes
+/// (`waiting_deletions.rs`).
+pub const DELETIONS: &str = "deletions";
 
 /// How often a change made from a stale copy is made again.
 const TRIES: usize = 5;
@@ -470,6 +473,12 @@ fn heard(store: &'static str) -> Option<(u64, Value)> {
     HEARD.lock().unwrap().get(store).cloned()
 }
 
+/// Whether this worker's `store` is the coordinator's as it stands, not as an
+/// earlier link left it; always without a coordinator.
+pub fn is_current(store: &'static str) -> bool {
+    vendetta_base::enrollment::worker_id().is_none() || heard(store).is_some()
+}
+
 /// Changes `store` (`name` on the link): this worker's own file, or the
 /// coordinator's copy while it has joined one. `change` may run again, on a
 /// newer copy, when another worker's change came first. A made host's worker
@@ -551,6 +560,8 @@ pub fn received(name: &str, version: u64, value: &Value) {
             .map(|order| received_as(crate::agents::order::store(), ORDER, &id, version, &order)),
         PINS => serde_json::from_value::<Pins>(value.clone())
             .map(|pins| received_as(crate::agents::pins::store(), PINS, &id, version, &pins)),
+        DELETIONS => serde_json::from_value(value.clone())
+            .map(|told| crate::agents::waiting_deletions::received(&id, told)),
         _ => return,
     };
     if let Err(error) = parsed {

@@ -133,7 +133,7 @@ impl World {
                 self.asked.lock().unwrap().push(cancel);
                 json!({})
             }
-            "fleet_create" => json!({"checked": true, "checkout": "/work"}),
+            "fleet_call" => json!({"checked": true, "checkout": "/work"}),
             other => bail!("Not asked of a coordinator here: {other}"),
         })
     }
@@ -359,6 +359,8 @@ fn runs_are_made_at_once_each_with_its_own_code() {
         for spec in world.specs.lock().unwrap().iter() {
             assert_eq!(spec.enroll.code, format!("CODE-OF-{}", spec.name));
             assert_eq!(spec.version.as_deref(), RELEASE);
+            let commit = REVISION.filter(|_| RELEASE.is_none());
+            assert_eq!(spec.commit.as_deref(), commit);
         }
         let state = vendetta_protocol_rt::state_directory();
         let kept = std::fs::read_to_string(state.join("hosts/made.json")).unwrap();

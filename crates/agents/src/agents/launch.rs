@@ -552,6 +552,7 @@ fn remember_launch<H: Terminal + ?Sized>(
     // The coordinator's proxies, as they are now: never kept with the launch.
     let mut environment = crate::agents::above::above().launch_environment(provider, logins);
     environment.extend(crate::agents::logins::pick_marker(&taken));
+    environment.extend(crate::agents::session_profiles::chat_marker());
     let shared = crate::agents::above::above().launch_arguments(provider, logins);
     let mut launched = crate::agents::launch::launch_command(&environment, command);
     launched.extend(shared.iter().map(String::as_str));

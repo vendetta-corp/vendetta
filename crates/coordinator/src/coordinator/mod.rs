@@ -6,13 +6,18 @@
 //! which carries `crates/link`'s envelope; the worker's side is
 //! `src/worker/coordinator.rs`.
 
+mod agents;
 pub mod client;
 mod clients;
+pub mod compare;
 pub mod credentials;
 pub mod deleted_chats;
 pub mod enroll;
 pub mod installs;
+pub mod joined;
+pub mod joins;
 pub mod leases;
+pub mod message_logs;
 use vendetta_base::link;
 pub mod master;
 pub mod plugin_secrets;
@@ -31,6 +36,7 @@ pub mod setup;
 pub mod shared;
 pub mod status;
 pub mod tools;
+pub mod waiting_deletions;
 
 use anyhow::{Context, Result};
 use std::{net::SocketAddr, path::PathBuf};
@@ -111,10 +117,18 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Compare the lists this coordinator joins itself with today's answers,
+    /// which one worker gives for all: counts, keys, and the fields that differ.
+    Compare {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// The releases workers uploaded (`vendetta release publish`), newest first.
     Releases,
-    /// Update the coordinator, then every enrolled worker together, to REVISION,
-    /// all rolled back if any is not healthy; without REVISION, the last rollout.
+    /// Update the coordinator, then every worker but made hosts together, to
+    /// REVISION, all rolled back if any is not healthy; without REVISION, the
+    /// last rollout.
     Rollout {
         /// The release, as `coordinator releases` lists it.
         revision: Option<String>,
@@ -141,6 +155,7 @@ pub fn command(command: Command) -> Result<()> {
         Command::Invite { name } => enroll::invite_command(name),
         Command::Remove { name } => enroll::remove_command(&name),
         Command::Workers { json } => enroll::workers_command(json),
+        Command::Compare { json } => compare::command(json),
         Command::Releases => rollout::releases_command(),
         Command::Rollout { revision, json } => rollout::rollout_command(revision, json),
         // The worker's own: `main` runs them.
@@ -180,6 +195,13 @@ pub fn app_url(plugins: &toml::Table) -> Option<String> {
         return None;
     }
     app_endpoint(app.get("public_url")?.as_str()?)
+}
+
+/// The web app's address these `[plugins]` tables name, where links to that endpoint open.
+pub fn web_address(plugins: &toml::Table) -> Option<String> {
+    app_url(plugins)?;
+    let app = plugins.get(vendetta_plugins::APP)?;
+    Some(app.get("web_address")?.as_str()?.to_owned())
 }
 
 /// `https://host:port/` as `wss://host:port/v1`; `http` as `ws`.
@@ -230,6 +252,17 @@ mod tests {
             None
         );
         assert_eq!(app_url(&plugins("")), None);
+        let web = |raw: &str| web_address(&plugins(raw));
+        let address = "web_address = 'https://web.example'\n";
+        assert_eq!(
+            web(&format!(
+                "[plugins.app]\npublic_url = 'wss://fleet.example/v1'\n{address}"
+            ))
+            .as_deref(),
+            Some("https://web.example")
+        );
+        // Without the endpoint there is no server for its links to name.
+        assert_eq!(web(&format!("[plugins.app]\n{address}")), None);
     }
 
     #[test]

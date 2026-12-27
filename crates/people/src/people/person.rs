@@ -109,6 +109,12 @@ pub fn run(name: &str, command: &[String]) -> Result<()> {
         "{name}'s configuration {} is missing",
         config.display()
     );
+    // Without it their worker still runs, as it did.
+    if matches!(command, [notify, run, ..] if notify == "notify" && run == "run")
+        && let Err(error) = crate::people::members::follow_web_address(name)
+    {
+        eprintln!("{name}'s web_address is as it was: {error:#}");
+    }
     let runtime = runtime(&admin_runtime()?, name);
     vendetta_protocol_rt::private_state_directory(&runtime)?;
     // Their own `vendetta`, so their config's plugins register its commands.

@@ -66,6 +66,18 @@ final class PageTests: XCTestCase {
         XCTAssertNil(PageLink.page(try XCTUnwrap(URL(string: "https://desk:8743/?page=other")), in: blobs))
     }
 
+    func testAWebLinkIsToTheServerItNames() throws {
+        let server = try XCTUnwrap(URL(string: "wss://desk.example:8743/v1"))
+        func isTo(_ link: String) throws -> Bool { PageLink.isTo(server, try XCTUnwrap(URL(string: link))) }
+        XCTAssertTrue(try isTo("https://desk.example:8743/?page=log"))
+        XCTAssertTrue(try isTo("https://web.example/#/at/desk.example:8743/view/log"))
+        XCTAssertFalse(try isTo("https://web.example/#/at/other.example:8743/view/log"))
+        XCTAssertFalse(try isTo("https://desk.example:8743/#/at/other.example:8743/view/log"))
+        XCTAssertFalse(try isTo("https://desk.example/?page=log"))
+        XCTAssertFalse(try isTo("http://desk.example:8743/?page=log"))
+        XCTAssertFalse(try isTo("https://web.example/?page=log"))
+    }
+
     func testPageActionsBuildTheirRequests() {
         XCTAssertEqual(
             JSON.object(PageAction.pin(topic: "t1", blob: "b1").fields),
@@ -347,6 +359,7 @@ final class PageLinkFixtureTests: XCTestCase {
                 XCTAssertEqual(opened?.blob, out["blob"].string, why)
                 XCTAssertEqual(opened?.title, out["title"].string, why)
                 XCTAssertEqual(opened?.topic, out["topic"].string, why)
+                XCTAssertEqual(opened?.note, out["note"].string, why)
             case "pin":
                 let pins = (input["pins"].array ?? []).map { PagePin(page: $0["page"].string ?? "", title: "", blob: $0["blob"].string ?? "") }
                 let file = input["file_name"].string ?? ""

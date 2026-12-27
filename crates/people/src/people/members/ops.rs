@@ -158,11 +158,22 @@ pub(super) fn add(
         eprintln!("Rerun `vendetta people add {name}` to finish; done steps are skipped.");
         return Err(error);
     }
+    let web = vendetta_protocol::WebClient::new(&public_url, admin.web_address.as_deref());
+    // Without a web app their address opens nothing in a browser.
+    let start = web.filter(|web| web.has_app()).map_or_else(
+        || {
+            format!(
+                "{name} is ready. Their iPhone app pairs with the code `vendetta people connect {name}` \
+                 gives. For a browser, first set `web_address`: \
+                 https://docs.vendetta.sh/using/apps/#web-app"
+            )
+        },
+        |web| format!("{name} is ready: {}", web.home()),
+    );
     println!(
-        "\n{name} is ready: {}\n\
+        "\n{start}\n\
          Their agents run in their sandbox projects only.\n\
-         Their phone needs tailnet access to this host (invite them or share the machine).",
-        system::web_url(&public_url)
+         Their phone needs tailnet access to this host (invite them or share the machine)."
     );
     if tailnet.is_none() {
         println!(

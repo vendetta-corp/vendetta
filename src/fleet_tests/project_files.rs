@@ -20,9 +20,17 @@ fn listing(files: &[Value]) -> Value {
     json!({"files": files})
 }
 
+/// The files `worker`, "a", lists: the others', and its own in its test's
+/// folder. An agent another test runs in this checkout has its file listed too.
 fn files(worker: &Worker) -> Vec<Value> {
     let listing = worker.call("project_files", json!({}));
-    listing["files"].as_array().unwrap().clone()
+    let dir = worker.0.dir.canonicalize().unwrap();
+    let mut files = listing["files"].as_array().unwrap().clone();
+    files.retain(|file| {
+        let others = file["worker"].as_str().is_some_and(|name| name != "a");
+        others || std::path::Path::new(file["folder"].as_str().unwrap()).starts_with(&dir)
+    });
+    files
 }
 
 /// A trust dialog shows what will run, so nothing its worker says is lost on
@@ -280,8 +288,9 @@ fn the_overview_asks_of_boards_and_files_at_once() {
     );
     let board = a.call("overview", json!({}));
     assert_eq!(board["ready"][0]["title"], "THEIRS", "{board}");
-    assert_eq!(board["project_files"][0]["folder"], "/theirs", "{board}");
-    assert_eq!(board["project_files"][0]["worker"], "b", "{board}");
+    let files = board["project_files"].as_array().unwrap();
+    let theirs = files.iter().find(|file| file["folder"] == "/theirs");
+    assert_eq!(theirs.expect("b's file")["worker"], "b", "{board}");
 }
 
 /// The files of a worker that leaves go from the others' lists as it does,

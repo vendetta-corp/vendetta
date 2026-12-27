@@ -14,11 +14,11 @@ mod teams;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(super) use listings::prompts_of;
 pub(crate) use listings::save_history;
 pub use listings::{ENTRY_SERVER, last_reply, listed_as, prompts_by_id, sandbox_prompts, tags_of};
 pub(super) use listings::{sandbox_listing, sandbox_tags};
+#[cfg(test)]
+pub(super) use {lifecycle::takes_chat, listings::prompts_of};
 
 use super::link::{Link, Links};
 use crate::people::handle::write_words;
@@ -27,19 +27,18 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
-use vendetta_protocol::rpc::people as wire;
+use vendetta_protocol::rpc::{coordinator::WORKER_UNCERTAIN, people as wire};
 use vendetta_protocol::{
     SandboxState, process_identity, prompt_sandbox, sandbox_identity, sandbox_key, sandbox_prompt,
 };
-
-/// How long a sandbox has to read or keep a page's state.
-const PAGE_STATE_WAIT: Duration = Duration::from_secs(10);
 
 /// What the sandbox route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
     /// Runs `read` on one scan, taken now unless one is already in scope.
     fn one_moment(&mut self, read: &mut dyn FnMut(&mut dyn Handle));
     fn agent_caller(&mut self) -> Result<bool>;
+    /// Whether an owner's call is theirs to the letter, or a plugin's of its own accord.
+    fn decides_for_owner(&self) -> bool;
     fn worker_caller(&self) -> bool;
     fn carry_out_deletion(&self, plan: &vendetta_agents::agents::deletion::Deletion) -> Result<()>;
     fn create_manager(&mut self, args: &Value) -> Result<Option<String>>;
@@ -137,6 +136,51 @@ pub(super) fn timeout(method: &str, args: &Value) -> Duration {
     BOUNDS.timeout(method, args)
 }
 
+/// The page the host names `named`, read in its sandbox; the copy a reply left
+/// here, said to be one, while the sandbox cannot say how the page is.
+pub(super) fn read_page(
+    link: &Link,
+    named: String,
+    read: wire::ReadPage,
+) -> Result<wire::PageFile> {
+    let within = timeout("read_page", &Value::Null);
+    match link.call("read_page", serde_json::to_value(read)?, within) {
+        Ok(page) => Ok(wire::PageFile {
+            page: named,
+            ..serde_json::from_value(page)?
+        }),
+        Err(error) if vendetta_protocol_rt::unanswered(&error) => match super::inside::page(&named)
+        {
+            Ok(data) => Ok(wire::PageFile {
+                page: named,
+                data,
+                copy: true,
+            }),
+            Err(_) if vendetta_protocol_rt::uncertain(&error) => {
+                bail!("sandbox_unreachable: {} did not answer", link.sandbox.name)
+            }
+            Err(_) => Err(error),
+        },
+        Err(answer) => Err(answer),
+    }
+}
+
+/// Asks a page's sandbox for its state, or to replace it. That the sandbox did
+/// not answer is told as a code, which another worker or the app reads as that.
+pub(super) fn page_state<R: vendetta_protocol::rpc::Request>(
+    link: &Link,
+    asked: &R,
+) -> Result<R::Reply> {
+    let within = timeout(R::METHOD, &Value::Null);
+    match link.call(R::METHOD, asked.params()?, within) {
+        Ok(state) => Ok(serde_json::from_value(state)?),
+        Err(error) if vendetta_protocol_rt::uncertain(&error) => {
+            bail!("{WORKER_UNCERTAIN}: {} did not answer", link.sandbox.name)
+        }
+        Err(answer) => Err(answer),
+    }
+}
+
 /// Routes one call, or `None` for the host to answer alone.
 pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     let Some(links) = super::link::links() else {
@@ -190,34 +234,24 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             >(page)?)?)
         }
         "read_page" => {
+            control.require_owner(name)?;
             let mut read: wire::ReadPage = serde_json::from_value(args.clone())?;
-            let Some((link, page)) = links.page(&read.page) else {
+            let Some((link, page)) = links.page(&read.page)? else {
                 return Ok(None);
             };
-            control.require_owner(name)?;
             let named = std::mem::replace(&mut read.page, page);
             read.at = None;
-            match link.call(name, serde_json::to_value(read)?, Duration::from_secs(60)) {
-                Ok(page) => {
-                    let mut page: wire::PageFile = serde_json::from_value(page)?;
-                    page.page = named;
-                    Ok(serde_json::to_value(page)?)
-                }
-                // The copy a reply left here is still the host's to show.
-                Err(_) if super::inside::page(&named).is_ok() => return Ok(None),
-                Err(error) => Err(error),
-            }
+            Ok(serde_json::to_value(read_page(&link, named, read)?)?)
         }
         "page_state" => {
             let mut read: wire::ReadPageState = serde_json::from_value(args.clone())?;
-            let Some((link, page)) = links.page(&read.page) else {
+            let Some((link, page)) = links.page(&read.page)? else {
                 return Ok(None);
             };
             control.require_owner(name)?;
             let named = std::mem::replace(&mut read.page, page);
             read.at = None;
-            let state = link.call(name, serde_json::to_value(read)?, PAGE_STATE_WAIT)?;
-            let mut state: wire::PageState = serde_json::from_value(state)?;
+            let mut state = page_state(&link, &read)?;
             state.page = named;
             state.sandbox = Some(link.sandbox.name.clone());
             Ok(serde_json::to_value(state)?)
@@ -225,13 +259,13 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         // Never kept here instead: the page's agent would not see it.
         "save_page_state" => {
             let mut save: wire::SavePageState = serde_json::from_value(args.clone())?;
-            let Some((link, page)) = links.page(&save.page) else {
+            let Some((link, page)) = links.page(&save.page)? else {
                 return Ok(None);
             };
             control.require_owner(name)?;
             let named = std::mem::replace(&mut save.page, page);
             save.at = None;
-            link.call(name, serde_json::to_value(save)?, PAGE_STATE_WAIT)?;
+            page_state(&link, &save)?;
             Ok(serde_json::to_value(wire::SavedPageState {
                 page: named,
                 sandbox: Some(link.sandbox.name.clone()),
@@ -370,8 +404,6 @@ fn by_reach(
     let named = needs_sandbox(control, args);
     match reach(name) {
         Some(Reach::Agent(names, asker)) => {
-            // A resume is open as the host's own is, but a declared agent's
-            // (`forward::declared_guard`).
             if named && asker == Asker::Owner {
                 control.require_owner(name)?;
             }

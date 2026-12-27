@@ -17,9 +17,13 @@ use crate::people::handle::write_words;
 use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{Event, peer_identity, peer_key, sandbox_identity};
+use vendetta_protocol_rt::deadline;
 
 /// What the peer route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
@@ -235,13 +239,13 @@ fn own_notes(ask: &notes::Ask) -> Result<Value> {
 
 /// What another of the owner's workers is told of this one's people, over the
 /// coordinator's link: who sees each of this worker's own chats, and those
-/// chats' notes. The rest of its people stay here.
+/// chats' notes. The rest of its people stay here. Its live agents are told
+/// as they change, marked by [`mark_shared`].
 pub fn owners_worker(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     let sections: &[&str] = match name {
         "chat_people" | "person_notes" | "add_person_note" => {
             return own_notes(&notes::Ask::read(name, args)?).map(Some);
         }
-        "list_agents" => &["agents"],
         "list_history" => &["entries"],
         "overview" => &crate::people::remote::SECTIONS,
         _ => return Ok(None),
@@ -250,7 +254,7 @@ pub fn owners_worker(control: &mut dyn Handle, name: &str, args: &Value) -> Resu
         return Ok(None);
     }
     let mut listing = control.call_local(name, args.clone())?;
-    annotate_lists(&mut listing, sections);
+    mark_shared(&mut listing, sections);
     Ok(Some(listing))
 }
 
@@ -322,16 +326,7 @@ fn forward(
 ) -> Result<Value> {
     check_shared(peers, &target.person, &[&target.key], method)?;
     ensure!(
-        !target.history
-            || matches!(
-                method,
-                "resume_agent"
-                    | "agent_info"
-                    // What a chat still reads of an agent that has exited.
-                    | "read_agent_messages"
-                    | "read_agent_page"
-                    | "read_agent_file_image"
-            ),
+        !target.history || crate::people::remote::takes_history(method),
         "Unknown agent handle; call list_agents first"
     );
     let link = link_of(peers, &target.person)?;
@@ -349,9 +344,13 @@ fn forward(
         }
     }
     let host_id = args["id"].clone();
-    let mut result = link.with(peers, |client| {
-        forwarded["id"] = json!(link::handle(client, &target.key, target.history)?);
-        client.call_timeout(method, forwarded.clone(), timeout(method, &forwarded))
+    // Its handle there is part of the call's time.
+    let within = timeout(method, &forwarded);
+    let mut result = deadline::by(Instant::now() + within, || {
+        link.with(peers, |client| {
+            forwarded["id"] = json!(link::handle(client, &target.key, target.history)?);
+            client.call_timeout(method, forwarded.clone(), within)
+        })
     })?;
     wrap(&target.person, &mut result);
     crate::people::remote::restore_id(&mut result, host_id);
@@ -369,7 +368,7 @@ fn forward(
 /// sharer's sandbox refuses, and whether it is only a check, which starts
 /// nothing at the sharer's either.
 pub(super) fn shared_create(args: &Value, mut base: Value) -> Value {
-    for field in ["provider", "name", "model", "effort"] {
+    for field in ["provider", "name", "model", "effort", "chat"] {
         if let Some(value) = args.get(field).filter(|value| value.is_string()) {
             base[field] = value.clone();
         }
@@ -498,8 +497,9 @@ fn annotate_given(entries: &mut [Value]) {
     }
 }
 
-/// [`annotate_given`] on each of `listing`'s `lists`.
-fn annotate_lists(listing: &mut Value, lists: &[&str]) {
+/// Marks this worker's own chats in each of `listing`'s `lists` with who sees
+/// them.
+pub fn mark_shared(listing: &mut Value, lists: &[&str]) {
     for list in lists {
         if let Some(entries) = listing[*list].as_array_mut() {
             annotate_given(entries);
@@ -515,7 +515,7 @@ fn listing(
     history: bool,
 ) -> Result<Value> {
     let mut listing = control.call_local(name, args.clone())?;
-    annotate_lists(&mut listing, &[list]);
+    mark_shared(&mut listing, &[list]);
     let mut added = shared_entries(control, history);
     if let Some(key) = args["conversation_key"].as_str() {
         added.retain(|entry| entry["conversation_key"] == key);
@@ -609,7 +609,7 @@ fn merge_teams(listing: &mut Value, person: &str, theirs: &Value) {
 
 fn overview(control: &mut dyn Handle, args: &Value) -> Result<Value> {
     let mut board = control.call_local("overview", args.clone())?;
-    annotate_lists(&mut board, &crate::people::remote::SECTIONS);
+    mark_shared(&mut board, &crate::people::remote::SECTIONS);
     let Some(peers) = super::peers() else {
         return Ok(board);
     };

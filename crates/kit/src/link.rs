@@ -126,8 +126,15 @@ fn percent_decoded(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `vendetta://pair?url=wss://…&code=…`, as `vendetta app pair` prints it.
+/// `vendetta://pair?url=wss://…&code=…`, as `vendetta app pair` prints it, or
+/// the web app's `https://WEB/#/at/HOST/pair/CODE`.
 pub fn pairing_link(text: &str, loopback_plain: bool) -> Option<Pairing> {
+    if let Some((host, route)) = crate::page_links::at_server(text) {
+        let code = route.strip_prefix("pair/")?;
+        // Links name a server on this device's loopback only where it is a plain one.
+        let plain = pairing(&format!("ws://{host}"), code, loopback_plain);
+        return plain.or_else(|| pairing(host, code, loopback_plain));
+    }
     let query = text.trim().strip_prefix("vendetta://pair?")?;
     let query = query.split('#').next().unwrap_or_default();
     let field = |name: &str| {
@@ -452,6 +459,9 @@ mod tests {
         for (text, want) in fixture.links {
             assert_eq!(pair(pairing_link(&text, false)), want, "{text}");
         }
+        let local = "http://127.0.0.1:8742/#/at/127.0.0.1:8743/pair/ABCDEFGHJKLMNPQRSTUV";
+        let url = pairing_link(local, true).unwrap().url;
+        assert_eq!(url, "ws://127.0.0.1:8743/v1");
         for (code, server, last, want) in fixture.entered {
             assert_eq!(
                 pair(entered_pairing(&code, &server, last.as_deref(), false)),

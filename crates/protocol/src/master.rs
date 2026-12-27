@@ -76,7 +76,7 @@ impl Master {
 }
 
 /// A messaging destination: a Telegram topic or Discord text channel.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Destination {
     pub channel: String,

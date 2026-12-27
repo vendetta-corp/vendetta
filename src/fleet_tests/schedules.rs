@@ -155,10 +155,11 @@ fn past_runs_name_the_workers_that_did_not_answer() {
 
 /// What another worker ran of a schedule that prompts the Master is the owner's
 /// alone: while the schedule is there, once it is removed, and when another of
-/// its name is made. An agent reads the runs of the others.
+/// its name is made. An agent reads the runs of the others, from the minute after
+/// the one each was made in.
 #[test]
 fn an_agent_reads_no_run_another_worker_made_for_the_master() {
-    timers(&[("COORDINATOR_POLL", "100")]);
+    timers(&[("COORDINATOR_POLL", "100"), ("COORDINATOR_TICK", "50")]);
     let coordinator = Coordinator::start("");
     let a = Worker::start("a", "");
     a.join(&coordinator, "a");
@@ -206,8 +207,14 @@ fn an_agent_reads_no_run_another_worker_made_for_the_master() {
             || {
                 let kept = a.0.run(vendetta_scheduler::records).unwrap();
                 let kept = kept.iter().find(|record| record.schedule.id == id);
-                let master = after["schedule"]["master"].as_bool();
-                (kept.map(|record| record.schedule.master) == master).then_some(())
+                let as_left = match kept {
+                    Some(kept) => {
+                        after["schedule"]["master"] == kept.schedule.master
+                            && after["created_minute"] == kept.created_minute
+                    }
+                    None => after.is_null(),
+                };
+                as_left.then_some(())
             },
         );
     };
@@ -224,7 +231,10 @@ fn an_agent_reads_no_run_another_worker_made_for_the_master() {
     };
 
     let none = Value::Null;
-    let (tea, review) = (record("hub-tea", true, 0), record("review", false, 0));
+    let (tea, review) = (
+        record("hub-tea", true, 0),
+        record("review", false, now - 660_000),
+    );
     commit("review", &none, &review);
     commit("hub-tea", &none, &tea);
     the_owner_reads_both();
@@ -240,8 +250,59 @@ fn an_agent_reads_no_run_another_worker_made_for_the_master() {
     };
     commit("hub-tea", &tea, &none);
     unread();
-    commit("hub-tea", &none, &record("hub-tea", false, now));
-    unread();
+    for made_ms in [now, now - 600_000] {
+        let again = record("hub-tea", false, made_ms);
+        commit("hub-tea", &none, &again);
+        unread();
+        commit("hub-tea", &again, &none);
+    }
+}
+
+/// The worker dates a schedule recorded through its `schedule_sync`, and an
+/// edit keeps that date.
+#[test]
+fn a_schedule_recorded_through_the_worker_is_dated_by_it() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    wait(
+        || "a did not link".into(),
+        || (a.status()["state"] == "linked").then_some(()),
+    );
+    let agent = a.0.start_agent(&a.0.dir, "maker");
+    let sync = |before: &Value, after: &Value| {
+        let change = json!({"id": "review", "before": before, "after": after});
+        let params = json!({"method": "schedules_commit", "params": {"changes": [change]}});
+        let answer = a.0.as_agent(&agent, "schedule_sync", params).unwrap();
+        answer["records"][0].clone()
+    };
+    let minute = || chrono::Utc::now().timestamp().div_euclid(60);
+    let record = json!({
+        "schedule": {"id": "review", "enabled": true, "provider": "fixture", "cwd": "/tmp",
+            "tmux_session": "Work", "prompt": "Check it", "session_id": null},
+        "created_minute": 0, "last_claimed_minute": null, "last_outcome": null});
+
+    let from = minute();
+    let made = sync(&Value::Null, &record);
+    let dated = made["created_minute"].as_i64().unwrap();
+    assert!((from..=minute()).contains(&dated), "{made}");
+    // Changed, it is as old as it was.
+    let mut edited = made.clone();
+    edited["schedule"]["prompt"] = json!("Check it twice");
+    edited["created_minute"] = json!(0);
+    let kept = sync(&made, &edited);
+    assert_eq!(kept["schedule"]["prompt"], "Check it twice");
+    assert_eq!(kept["created_minute"], dated, "{kept}");
+    // What is no change is refused in words.
+    for params in [json!("x"), json!({"changes": "x"}), json!({"changes": [1]})] {
+        let odd = json!({"method": "schedules_commit", "params": params});
+        let refused = a.0.as_agent(&agent, "schedule_sync", odd).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("schedules_commit"),
+            "{refused:#}"
+        );
+    }
 }
 
 #[test]
@@ -338,6 +399,9 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
     by_folder["schedule"]["cwd"] = json!("/tmp");
     by_folder["schedule"]["tmux_session"] = json!("Work");
     by_folder["schedule"]["at"] = schedule("", 1, None).1["at"].clone();
+    let own = vendetta_protocol::conversation_key("", "fixture", 0, "", "on-b");
+    by_folder["conversation"] = json!({"provider": "fixture", "session_id": "on-b",
+        "conversation_key": own, "since_ms": 1});
     b_link
         .call(
             "schedules_commit",
@@ -353,6 +417,18 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
         },
         || listed(&a, "by-folder").filter(|record| record["target"]["worker"] == b.id.as_str()),
     );
+    // Its conversation is listed as b's, by the key b's chats have.
+    let theirs = vendetta_protocol::worker_key(&b.id, &own).unwrap();
+    for method in ["list_schedules", "scheduler_status"] {
+        let listed = a.call(method, json!({}));
+        let schedules = listed["schedules"].as_array().unwrap();
+        let of = |record: &&Value| record["schedule"]["id"] == "by-folder";
+        let record = schedules.iter().find(of).unwrap();
+        assert_eq!(
+            record["conversation"]["conversation_key"], theirs,
+            "{method}"
+        );
+    }
 
     // A claim from a worker that is not the target is refused lease_stale;
     // the target's own is recorded.

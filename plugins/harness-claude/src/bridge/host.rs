@@ -2,13 +2,14 @@
 
 use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
-    Call, CommandList, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS, Operation,
-    Pending, Poll, Queued, Settle, Settlement, Snapshot, SwitchLines, Switching,
+    Call, CommandList, Ended, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS,
+    Operation, Pending, Poll, Queued, Settle, Settlement, Snapshot, Stored, SwitchLines, Switching,
+    command_id,
 };
 use super::{
     BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
     background_shells, command_time, limit, login_renewed, nonce, parent, peer, store, uid,
-    valid_cwd, valid_session,
+    valid_cwd, valid_session, without_shells,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -20,7 +21,7 @@ use std::{
     time::Instant,
 };
 use vendetta_harness::Reported;
-use vendetta_harness::native::{self, Delivery, Known, Naming, NativeRecord, Usage};
+use vendetta_harness::native::{self, Delivery, Known, Naming, NativeRecord, StoredRow, Usage};
 use vendetta_harness::status::{Background, BackgroundKind, HookRecord, MAX_BACKGROUND};
 use vendetta_protocol::State;
 
@@ -43,10 +44,16 @@ pub(super) struct Host {
     pub(super) unwritten: bool,
     /// The persisted observation and when it last changed.
     pub(super) observed: Option<Observed>,
+    /// The session, and the work other than shells its Mod last named there.
+    pub(super) working: (String, Vec<Background>),
     /// The session's slash commands, as the Mod last sent them.
     pub(super) commands: Option<Vec<Reported>>,
     /// The newest fates the Mod reported of accepted prompts, by command id.
     pub(super) deliveries: VecDeque<(String, Delivery)>,
+    /// The newest accepted prompts the Mod saw stored, by command id.
+    pub(super) rows: VecDeque<StoredRow>,
+    /// The newest dialogs the Mod saw the owner answer.
+    pub(super) dialog_ends: VecDeque<native::DialogEnd>,
     /// Whether each background shell serves, by task id ([`Host::judge_servers`]).
     pub(super) serving: HashMap<String, vendetta_harness::serving::Judge>,
     /// The background shells running under Claude now, by task id, sorted: work
@@ -69,6 +76,15 @@ pub(super) struct Host {
 impl Host {
     pub(super) fn fresh(&self) -> bool {
         self.held.is_some() || self.healthy.is_some_and(|at| at.elapsed() < FRESH)
+    }
+    /// Whether the Mod can be asked about the prompt of command id `prompt` now.
+    fn names_prompt(&self, prompt: &str) -> bool {
+        self.fresh()
+            && self.pending.is_none()
+            && prompt.len() == 32
+            && prompt
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
     /// Whether the poll `bytes` answered with `reply` is left open instead.
     /// With no state known it is answered at once, which has the Mod send it.
@@ -157,14 +173,20 @@ impl Host {
                     Settlement::Invalid => "invalid_answer",
                     Settlement::Terminal => "terminal_prompt",
                     Settlement::Stopped => "stopped",
+                    Settlement::Busy => "typing",
                     Settlement::Taken => "taken",
                     Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
                 });
+                // Its own dialog: it ran.
+                if status == Settlement::Terminal && pending.submit && delivery.is_some() {
+                    response["submitted"] = json!(true);
+                }
                 response["rejected"] = json!(matches!(
                     status,
                     Settlement::Rejected
                         | Settlement::Stopped
+                        | Settlement::Busy
                         | Settlement::Invalid
                         | Settlement::Taken
                         | Settlement::AfterTurn
@@ -302,6 +324,19 @@ impl Host {
             Some(s) => (s.state, s.background.clone()),
             None => (State::Unknown, Vec::new()),
         };
+        // While the Mod can't say, what it last named still counts as working.
+        if state == State::Unknown && self.working.0 == self.identity.session_id {
+            for work in &self.working.1 {
+                if background.len() < MAX_BACKGROUND && !background.iter().any(|w| w.id == work.id)
+                {
+                    background.push(work.clone());
+                }
+            }
+        }
+        self.working = (
+            self.identity.session_id.clone(),
+            without_shells(&background),
+        );
         // A server is judged here, never by the Mod.
         let serves = |id: &str| self.serving.get(id).is_some_and(|judge| judge.serving());
         for work in &mut background {
@@ -311,7 +346,8 @@ impl Host {
         // background shell running under Claude is its work all the same, as a
         // Mod a deploy reloaded knows nothing of the turn that started it. While
         // a subagent works, the Mod's list stands: its own commands run there too.
-        if matches!(state, State::Idle | State::Input) && background.iter().all(|work| work.serving)
+        if matches!(state, State::Idle | State::Input | State::Unknown)
+            && background.iter().all(|work| work.serving)
         {
             for id in &self.shells {
                 if background.len() < MAX_BACKGROUND
@@ -660,6 +696,8 @@ impl Host {
                     && session == &settle.session_id
                     && *status == Settlement::Accepted
                     && settle.status == Settlement::Accepted
+                    // Asked again under its id, it settles again.
+                    && self.pending.as_ref().is_none_or(|p| p.id != settle.id)
                 {
                     return Ok(json!({"v":1,"ok":true}));
                 }
@@ -678,15 +716,63 @@ impl Host {
                 ensure!(
                     fate.v == 1
                         && fate.session_id == self.identity.session_id
-                        && fate.id.len() == 32
-                        && fate
-                            .id
-                            .bytes()
-                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                        && command_id(&fate.id)
                         && fate.state != Delivery::Waiting,
                     "Invalid prompt delivery"
                 );
                 self.report(fate.id, fate.state);
+                Ok(json!({"v":1,"ok":true}))
+            }
+            "/row" => {
+                let stored: Stored = serde_json::from_slice(bytes)?;
+                ensure!(
+                    stored.v == 1
+                        && stored.session_id == self.identity.session_id
+                        && !stored.row.is_empty()
+                        && stored.row.len() <= 128
+                        && stored.prompts.iter().all(|prompt| command_id(&prompt.id)),
+                    "Invalid stored row"
+                );
+                for prompt in stored.prompts {
+                    let row = StoredRow {
+                        id: prompt.id,
+                        row: stored.row.clone(),
+                        part: prompt.part,
+                    };
+                    if !self.rows.contains(&row) {
+                        self.rows.push_back(row);
+                    }
+                }
+                let old = self.rows.len().saturating_sub(MAX_FATES);
+                self.rows.drain(..old);
+                Ok(json!({"v":1,"ok":true}))
+            }
+            "/decision" => {
+                let ended: Ended = serde_json::from_slice(bytes)?;
+                ensure!(
+                    ended.v == 1
+                        && ended.session_id == self.identity.session_id
+                        && [(&ended.call, 128), (&ended.tool, 256)]
+                            .iter()
+                            .all(|(name, most)| !name.is_empty() && name.len() <= *most),
+                    "Invalid decision"
+                );
+                if self
+                    .dialog_ends
+                    .iter()
+                    .all(|known| known.call != ended.call)
+                {
+                    self.dialog_ends.push_back(native::DialogEnd {
+                        call: ended.call,
+                        tool: ended.tool,
+                        allowed: ended.allowed,
+                        at_ms: chrono::Utc::now().timestamp_millis(),
+                        subagent: ended.subagent,
+                        owner: ended.owner,
+                    });
+                }
+                let old = self.dialog_ends.len().saturating_sub(MAX_FATES);
+                self.dialog_ends.drain(..old);
                 Ok(json!({"v":1,"ok":true}))
             }
             _ => bail!("Invalid control route"),
@@ -712,8 +798,9 @@ impl Host {
         let result = self.operation(request, &mut response);
         match result {
             Ok(Some(command)) => {
-                let id = nonce()?;
                 let mut command = command;
+                let named = command["id"].as_str().map(str::to_owned);
+                let id = named.map_or_else(nonce, Ok)?;
                 command["id"] = json!(id);
                 command["session_id"] = json!(self.identity.session_id);
                 let running = self
@@ -732,6 +819,7 @@ impl Host {
                         .is_some_and(|text| text.trim_start().starts_with('/'));
                 let time = command_time(&command, slash);
                 let approval = command["approval_id"].as_str().map(str::to_owned);
+                let submit = submit || command["op"] == "type";
                 self.pending = Some(Pending {
                     id,
                     session_id: self.identity.session_id.clone(),
@@ -790,16 +878,24 @@ impl Host {
                         .map(|(id, state)| json!({"id": id, "state": state}))
                         .collect::<Vec<_>>()
                 );
+                response["rows"] = json!(self.rows);
+                response["dialog_ends"] = json!(self.dialog_ends);
                 response["question"] = if self.fresh() {
                     json!(self.snapshot.as_ref().and_then(|s| s.question.as_ref()))
                 } else {
                     Value::Null
                 };
+                if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.fresh())
+                    && let Some(call) = &snapshot.question_call
+                {
+                    response["question_call"] = json!(call);
+                }
                 response["approvals"] = match &self.snapshot {
                     Some(snapshot) if self.fresh() => json!(snapshot.approvals),
                     _ => json!([]),
                 };
                 if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.fresh()) {
+                    response["keeps_ids"] = json!(snapshot.keeps_ids);
                     if let Some(dialog) = &snapshot.dialog {
                         response["dialog"] = json!(dialog);
                     }
@@ -875,7 +971,12 @@ impl Host {
                 text,
                 require_idle,
                 naming,
+                request,
             } => {
+                ensure!(
+                    request.as_deref().is_none_or(command_id),
+                    "Invalid command id"
+                );
                 ensure!(
                     self.ready() && !text.trim().is_empty() && text.len() <= 64 * 1024,
                     "Submission unavailable"
@@ -889,6 +990,9 @@ impl Host {
                     "Submission requires idle"
                 );
                 let mut command = json!({"op":"submit","text":text,"require_idle":require_idle});
+                if let Some(request) = request {
+                    command["id"] = json!(request);
+                }
                 // A shared conversation's prompts start with their sender's
                 // line; the session is named from what follows it.
                 let naming = match naming {
@@ -958,7 +1062,11 @@ impl Host {
                 }
                 Ok(Some(command))
             }
-            Operation::Approve { approval_id, allow } => {
+            Operation::Approve {
+                approval_id,
+                allow,
+                words,
+            } => {
                 // The Mod repeats these guards against its own open dialog.
                 ensure!(
                     self.fresh() && self.pending.is_none(),
@@ -970,22 +1078,43 @@ impl Host {
                     .and_then(|s| s.approvals.iter().find(|open| open.id == approval_id))
                     .context("That permission dialog is not open")?;
                 ensure!(!approval.terminal, "The terminal's approval");
-                Ok(Some(
-                    json!({"op":"approve","approval_id":approval_id,"allow":allow}),
-                ))
+                ensure!(
+                    words.is_none() || approval.plan.is_some() && !allow,
+                    "Words for no rejected plan"
+                );
+                let mut command = json!({"op":"approve","approval_id":approval_id,"allow":allow});
+                if let Some(words) = words {
+                    command["words"] = json!(words);
+                }
+                Ok(Some(command))
             }
             Operation::Withdraw { prompt } => {
                 // The Mod takes it out only while it still holds it.
-                ensure!(
-                    self.fresh()
-                        && self.pending.is_none()
-                        && prompt.len() == 32
-                        && prompt
-                            .bytes()
-                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-                    "Withdraw unavailable"
-                );
+                ensure!(self.names_prompt(&prompt), "Withdraw unavailable");
                 Ok(Some(json!({"op":"withdraw","prompt":prompt})))
+            }
+            Operation::Alone { prompt } => {
+                ensure!(self.names_prompt(&prompt), "Typed message unavailable");
+                Ok(Some(json!({"op":"alone","prompt":prompt})))
+            }
+            Operation::Type { text, request } => {
+                // The Mod repeats these guards, and types only after Escape.
+                ensure!(
+                    self.ready()
+                        && !text.trim().is_empty()
+                        && text.len() <= 64 * 1024
+                        && request.as_deref().is_none_or(command_id)
+                        && self
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.state == State::Idle),
+                    "Typing unavailable"
+                );
+                let mut command = json!({"op":"type","text":text});
+                if let Some(request) = request {
+                    command["id"] = json!(request);
+                }
+                Ok(Some(command))
             }
         }
     }

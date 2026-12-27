@@ -3,19 +3,21 @@
 //! now; the prompts its bridge held, and after a refused login the prompt that
 //! failed, sent again once it takes input.
 
+use super::conversation::inbox;
 use super::*;
+use vendetta_agents::agents::handle::{BY_HAND, NO_LAUNCH, RestartBy};
 use vendetta_agents::agents::stopping;
 use vendetta_harness::wire::Process;
 use vendetta_protocol::rpc::agents::{EndedBy, RestartAgent, Restarted};
 
 pub(super) const METHODS: &[Method] = &[("restart_agent", restart_agent)];
 
-fn restart_agent(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+fn restart_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: RestartAgent = serde_json::from_value(arguments)?;
-    control.require_owner_or_worker(name)?;
-    Ok(serde_json::to_value(
-        control.restart(&args.id, args.force, None)?,
-    )?)
+    Ok(serde_json::to_value(control.restart(
+        &args.id,
+        RestartBy::Owner { force: args.force },
+    )?)?)
 }
 
 /// Why nothing was restarted, as a receipt: `reason` starts with a code.
@@ -29,20 +31,29 @@ fn refused(id: &str, reason: &str) -> Restarted {
     }
 }
 
+/// How long the newest turn of an agent of unknown state has been over before
+/// it counts as at rest; `VENDETTA_TEST_UNKNOWN_QUIET_MS` in a test.
+const UNKNOWN_QUIET: Duration = Duration::from_secs(60);
+
 pub(crate) const GONE: &str = "gone: It is no longer running; nothing was restarted.";
 pub(crate) const BUSY: &str = "busy: It is in a turn, or a question or approval is open; \
      nothing was restarted. Force restarts it anyway.";
+/// As [`BUSY`], of an agent whose state is unknown: the same code, so that Force
+/// is offered.
+const MAYBE_BUSY: &str = "busy: What it is doing is not known, so a turn, a question or an \
+     approval may be open; nothing was restarted. Force restarts it anyway.";
 
 impl Control {
-    /// Restarts agent `id`; with `force` mid-turn or with a question open.
-    /// `failed_since`: its last turn ended on a refused login, and the
-    /// newest prompt it read since then is sent again.
-    pub(crate) fn restart(
-        &mut self,
-        id: &str,
-        force: bool,
-        failed_since: Option<i64>,
-    ) -> Result<Restarted> {
+    /// Restarts agent `id` for who asks ([`RestartBy`]).
+    pub(crate) fn restart(&mut self, id: &str, by: RestartBy) -> Result<Restarted> {
+        let force = by == RestartBy::Owner { force: true };
+        let owners = matches!(by, RestartBy::Owner { .. });
+        let repairs = matches!(by, RestartBy::Repair { .. });
+        let failed_since = match by {
+            RestartBy::Repair { failed_since } => failed_since,
+            _ => None,
+        };
+        let stopped_first = || refused(id, "stopped: It is being stopped; nothing was restarted.");
         let Ok((pane, agent)) = self.controllable(id) else {
             return Ok(refused(id, GONE));
         };
@@ -73,14 +84,18 @@ impl Control {
                 "master: The Master is not restarted this way; nothing was restarted.",
             ));
         }
-        if !force {
-            let (state, question, _) = idle_state(&agent, &identity.start);
-            if !matches!(state, State::Idle | State::Input | State::Limited)
-                || question
-                || self.shutdown_target(id, true).is_err()
-            {
-                return Ok(refused(id, BUSY));
-            }
+        if repairs
+            && !pane
+                .as_ref()
+                .is_some_and(|pane| pane.managed_project.is_some())
+        {
+            return Ok(refused(
+                id,
+                &format!("{BY_HAND} Someone started it in a terminal; nothing was restarted."),
+            ));
+        }
+        if !force && let Some(why) = self.at_work(id, pane.as_ref(), &agent, &identity.start) {
+            return Ok(refused(id, why));
         }
         // What its resume reads: the exact conversation, durably recorded.
         let panes: Vec<Pane> = pane.iter().cloned().collect();
@@ -113,6 +128,7 @@ impl Control {
             ));
         };
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
+        vendetta_agents::agents::harness::at_home(&mut entry)?;
         if let Some(provider) = vendetta_base::harnesses::id_of(&entry.provider) {
             vendetta_agents::agents::harnesses::verify_resume(
                 provider,
@@ -136,27 +152,54 @@ impl Control {
         }
         // Vendetta's launch is kept for the resume; another resumes as its
         // harness's program resumes a conversation.
-        let _ = self.terminals.validate_idle_restore(
+        let launch = self.terminals.validate_idle_restore(
             &entry,
             identity.pane_pid,
             &identity.pane_start,
             true,
         );
+        if repairs && launch.is_err() {
+            return Ok(refused(
+                id,
+                &format!("{NO_LAUNCH} It can't be started as it was; nothing was restarted."),
+            ));
+        }
         history::save_before_idle_stop(&entry)?;
         let process = match AgentProcess::pin(agent.pid) {
             Ok(process) => process,
             Err(_) => return Ok(refused(id, GONE)),
         };
-        // The pidfd pins a process: check it is still the one listed.
-        if self.controllable(id).is_err() {
-            return Ok(refused(id, GONE));
-        }
-        let resend = self.withdraw_for_restart(id, failed_since);
         let (conversation, process_key) = self.identity_keys(id)?;
+        let _claim = inbox::Claim::of_restart(&conversation);
+        // The pidfd pins a process: check it is still the one listed, and that no message
+        // given until the claim began a turn.
+        let Ok((pane, agent)) = self.controllable(id) else {
+            return Ok(refused(id, GONE));
+        };
+        if !force && let Some(why) = self.at_work(id, pane.as_ref(), &agent, &identity.start) {
+            return Ok(refused(id, why));
+        }
+        if !owners
+            && (stopping::since(&process_key).is_some()
+                || stopping::ended(&process_key) == Some(EndedBy::Stopped))
+        {
+            return Ok(stopped_first());
+        }
+        let (resend, waiting) = match self.withdraw_for_restart(id, failed_since) {
+            Ok(withdrawn) => withdrawn,
+            Err(error) => {
+                return Ok(refused(
+                    id,
+                    &format!(
+                        "unsupported: A message it holds can't be saved, so nothing was restarted: {error:#}"
+                    ),
+                ));
+            }
+        };
         let keys = [conversation.as_str(), process_key.as_str()];
         // A declared agent is paused while it stops, so its project file's
         // reconciler starts none beside the resume.
-        let declared = vendetta_agents::agents::bindings::is_declared(keys[0], keys[1]);
+        let declared = vendetta_agents::agents::bindings::declared_here(keys[0], keys[1]);
         let paused = if declared {
             vendetta_agents::agents::bindings::pause(&keys)?
         } else {
@@ -171,7 +214,11 @@ impl Control {
         let ended = stopping::begin(keys[1], agent.provider.as_str(), &stopped, &*self.terminals);
         let continues = ended.and_then(|ended| ended.continues(idle));
         let before = stopping::ended(keys[1]);
-        stopping::set_ended(keys[1], Some(EndedBy::Restarted));
+        if owners {
+            stopping::set_ended(keys[1], Some(EndedBy::Restarted));
+        } else if !stopping::restarts(keys[1]) {
+            return Ok(stopped_first());
+        }
         if let Err(error) = process.terminate() {
             stopping::forget(keys[1]);
             stopping::set_ended(keys[1], before);
@@ -193,10 +240,16 @@ impl Control {
         }
         // Whatever failed, what waits for the agent waits for no new process.
         let target = self
-            .resume_ended(&process, &roots, entry, declared.then_some(&keys))
+            .resume_ended(&process, &roots, entry, declared.then_some(&keys), || {
+                !owners && stopping::ended(keys[1]) == Some(EndedBy::Stopped)
+            })
             .inspect_err(|_| stopping::set_ended(keys[1], Some(EndedBy::Unresumed)))?;
+        let Some(target) = target else {
+            return Ok(stopped_first());
+        };
         agents_launched();
-        let resent = resend.len();
+        inbox::soon(&conversation);
+        let resent = resend.len() + waiting;
         if !resend.is_empty() {
             vendetta_agents::agents::restarts::resend(
                 self.terminals.socket().to_owned(),
@@ -216,24 +269,75 @@ impl Control {
         })
     }
 
+    /// Why agent `id` is not restarted unless forced: it is, or may be, in a turn.
+    fn at_work(
+        &mut self,
+        id: &str,
+        pane: Option<&Pane>,
+        agent: &Agent,
+        start: &str,
+    ) -> Option<&'static str> {
+        // Unknown to its bridge, what else tells that nothing is open.
+        if agent.state == State::Unknown {
+            return (!self.settled_unseen(pane, agent, start)).then_some(MAYBE_BUSY);
+        }
+        let (state, question, _) = idle_state(agent, start);
+        let rests = matches!(state, State::Idle | State::Input | State::Limited)
+            && !question
+            && self.shutdown_target(id, true).is_ok();
+        (!rests).then_some(BUSY)
+    }
+
+    /// Whether an agent whose bridge no longer says what it does has nothing
+    /// open: its transcript's newest turn ended a while ago, and before it all
+    /// background work its bridge last named or it shows started since, no shell of it runs, and its
+    /// terminal shows its prompt, empty, which a turn's question, an approval,
+    /// and any other dialog cover.
+    fn settled_unseen(&self, pane: Option<&Pane>, agent: &Agent, start: &str) -> bool {
+        let quiet = vendetta_protocol::timer("UNKNOWN_QUIET", UNKNOWN_QUIET);
+        let hint = history::session_file(
+            vendetta_ui_common::process::boot_id(),
+            agent.provider.as_str(),
+            agent.pid,
+            start,
+            &agent.session_id,
+        );
+        let Some(work) =
+            vendetta_agents::agents::native::work_named(agent.provider.as_str(), agent.pid, start)
+        else {
+            return false;
+        };
+        let ended = vendetta_agents::agents::transcripts::turn_over(
+            agent.provider.as_str(),
+            &agent.session_id,
+            hint.as_deref(),
+            work,
+            vendetta_protocol_rt::process::started_ms(start),
+        );
+        !agent.question_pending
+            && ended.ok().flatten().is_some_and(|at| {
+                chrono::Utc::now().timestamp_millis().saturating_sub(at)
+                    >= i64::try_from(quiet.as_millis()).unwrap_or(i64::MAX)
+            })
+            && pane.is_some_and(|pane| self.composer_empty(agent, pane, true).is_ok())
+            && vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod
+    }
+
     /// Resumes the conversation of `entry` once its `process`, told to end, and
     /// the `roots` it ran in have: where it runs now. `declared`: the keys of a
-    /// declared agent.
+    /// declared agent. `None` when `stopped` says meanwhile that it stays ended.
     fn resume_ended(
         &self,
         process: &AgentProcess,
         roots: &[(u32, String)],
         mut entry: history::Entry,
         declared: Option<&[&str; 2]>,
-    ) -> Result<String> {
+        stopped: impl Fn() -> bool,
+    ) -> Result<Option<String>> {
         if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
             process.kill()?;
             process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
         }
-        let claim = match declared {
-            Some(keys) => vendetta_agents::agents::bindings::claim_owner_resume(keys)?,
-            None => None,
-        };
         // Its exit is seen before its parent reaps it: a resume, whose fence
         // counts a process until then, waits for that and for the roots.
         let deadline = std::time::Instant::now()
@@ -245,6 +349,13 @@ impl Control {
         {
             std::thread::sleep(Duration::from_millis(50));
         }
+        if stopped() {
+            return Ok(None);
+        }
+        let claim = match declared {
+            Some(keys) => vendetta_agents::agents::bindings::claim_resume(keys)?,
+            None => None,
+        };
         // Its exit is confirmed: the entry is the exited conversation's.
         entry.exited = true;
         let receipt = self.terminals.restore(&entry);
@@ -253,14 +364,14 @@ impl Control {
                 .as_ref()
                 .err()
                 .map(|error| format!("the restart's resume may have started it ({error:#})"));
-            let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
+            let _ = vendetta_agents::agents::bindings::settle_resume(claim, failed);
         }
         let receipt = receipt.map_err(|error| {
             error.context(
                 "It stopped, but its conversation did not resume: resume it from its chat or history",
             )
         })?;
-        Ok(receipt.target)
+        Ok(Some(receipt.target))
     }
 
     /// Whether agent `id`'s native bridge says its integration on disk was
@@ -290,14 +401,16 @@ impl Control {
     }
 
     /// The prompts a restart sends again: each its bridge still held,
-    /// withdrawn so it never runs twice, after the one a refused login failed.
+    /// withdrawn so it never runs twice, after the one a refused login failed;
+    /// and how many more wait in the inbox, which gives them itself. An error when
+    /// one of those could not be noted: it is given again where it was.
     fn withdraw_for_restart(
         &mut self,
         id: &str,
         failed_since: Option<i64>,
-    ) -> Vec<vendetta_agents::agents::prompts::Held> {
+    ) -> Result<(Vec<vendetta_agents::agents::prompts::Held>, usize)> {
         let (Some(prompts), Some(target)) = (self.prompts.clone(), self.prompt_target(id)) else {
-            return Vec::new();
+            return Ok((Vec::new(), 0));
         };
         let (held, failed) = {
             let prompts = prompts.lock().unwrap();
@@ -307,13 +420,24 @@ impl Control {
             )
         };
         let mut resend = Vec::new();
+        let mut waiting = 0;
+        // One the bridge no longer holds reached the agent, or is going.
+        let withdrawn = |held: &vendetta_agents::agents::prompts::Held| {
+            vendetta_agents::agents::prompts::withdraw(&target, &held.command).is_ok()
+        };
+        // First, as these can fail: nothing kept in memory alone is withdrawn yet.
+        let (kept, held): (Vec<_>, Vec<_>) = held.into_iter().partition(|held| held.kept);
+        for held in kept {
+            if withdrawn(&held) {
+                waiting += usize::from(inbox::waits_for_restart(self, &held.id)?);
+            }
+        }
         if let Some(failed) = failed {
             prompts.lock().unwrap().forget_text(&failed.id);
             resend.push(failed);
         }
         for held in held {
-            // One the bridge no longer holds reached the agent, or is going.
-            if vendetta_agents::agents::prompts::withdraw(&target, &held.command).is_ok() {
+            if withdrawn(&held) {
                 prompts
                     .lock()
                     .unwrap()
@@ -321,7 +445,7 @@ impl Control {
                 resend.push(held);
             }
         }
-        resend
+        Ok((resend, waiting))
     }
 
     /// Sends `text` to agent `id` as `origin` sent it first, through
@@ -341,5 +465,63 @@ impl Control {
         self.as_written = false;
         self.sending_as = None;
         sent
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{wait, worker::Worker};
+
+    /// A message is given as the restart, which saw its agent idle, waits for that: the turn it
+    /// began is not ended.
+    #[test]
+    fn a_turn_that_began_as_the_restart_waited_is_not_ended() {
+        let worker = Worker::start("restart-waits-turn", "");
+        // The wait ends when the test says so.
+        worker
+            .instance
+            .set_var("VENDETTA_TEST_INBOX_GIVES_MS", "60000");
+        // A program to resume on.
+        let command = worker.launcher(false);
+        worker
+            .configure(&format!("[harnesses.fixture]\ncommand = [{command:?}]\n"))
+            .unwrap();
+        let agent = worker.start_agent(&worker.dir, "given");
+        worker.reply(&agent, "Done");
+        worker.status(&agent, json!({"state": "idle"}));
+        let mut listed = Value::Null;
+        wait("the agent listed idle", || {
+            let agents = worker.call("list_agents", json!({})).unwrap()["agents"].take();
+            let found = agents.as_array().unwrap().iter();
+            let found = found.clone().find(|listed| listed["pid"] == agent.pid);
+            listed = found.cloned().unwrap_or_default();
+            listed["state"] == "idle"
+        });
+        let key = listed["conversation_key"].as_str().unwrap();
+        let giving = worker.run(|| inbox::Claim::of_restart(key).unwrap());
+        // Written once the agent was seen idle, right before the wait.
+        let checkpoint = worker.run(history::directory).join(format!(
+            "idle-{}-{}-{}.json",
+            listed["provider"].as_str().unwrap(),
+            agent.pid,
+            agent.start
+        ));
+        let restarted = std::thread::scope(|scope| {
+            let restart = scope.spawn(|| {
+                let ask = json!({"id": listed["id"], "force": false});
+                worker.call("restart_agent", ask).unwrap()
+            });
+            wait("the restart waits", || {
+                checkpoint.exists() || restart.is_finished()
+            });
+            worker.status(&agent, json!({"state": "running"}));
+            worker.run(|| drop(giving));
+            restart.join().unwrap()
+        });
+        assert_eq!(restarted["restarted"], false, "{restarted}");
+        assert_eq!(restarted["reason"], BUSY);
+        assert!(checkpoint.exists(), "it was seen idle before");
+        assert!(!worker.run(|| history::process_exited(agent.pid, &agent.start)));
     }
 }

@@ -16,6 +16,7 @@ use super::layout::Layout;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use vendetta_base::worker_state::RunningWorker;
 
 /// How long a restarted install has to become healthy.
 const HEALTH: Duration = Duration::from_secs(60);
@@ -383,24 +384,59 @@ fn unhealthy(before: &Before, expected: &str) -> Result<Option<String>> {
     if running.pid != pid || !running.ready {
         return Ok(Some("the worker is not ready".into()));
     }
-    let client =
-        vendetta_protocol_rt::Client::connect(&vendetta_protocol_rt::socket_path()?, "update")?;
+    let socket = vendetta_protocol_rt::socket_path()?;
+    let client = vendetta_protocol_rt::Client::connect(&socket, "update")?;
     client.call_timeout(
         "list_agents",
         serde_json::json!({}),
         Duration::from_secs(10),
     )?;
     for plugin in plugins {
-        if !running.plugins.get(plugin).is_some_and(|state| up(state)) {
-            return Ok(Some(format!("plugin {plugin} is not up")));
+        if let Some(reason) = down(&running, plugin) {
+            return Ok(Some(reason));
         }
     }
     Ok(None)
 }
 
+/// Why `plugin` is not up, or `None` once it is, with what the worker says of it: the owner may
+/// have no terminal to look in.
+fn down(running: &RunningWorker, plugin: &str) -> Option<String> {
+    match running.plugins.get(plugin) {
+        None => Some(format!("plugin {plugin} is not installed")),
+        Some(state) if up(state) => None,
+        Some(_) => Some(match running.reasons.get(plugin) {
+            Some(why) => format!("plugin {plugin} is not up: {why}"),
+            None => format!("plugin {plugin} is not up"),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_that_is_down_is_named_with_what_its_worker_says_of_it() {
+        let of = |pairs: &[(&str, &str)]| {
+            let owned = |(name, said): &(&str, &str)| (name.to_string(), said.to_string());
+            pairs.iter().map(owned).collect()
+        };
+        let running = RunningWorker {
+            pid: 7,
+            ready: true,
+            plugins: of(&[("app", "unavailable"), ("hud", "starting"), ("web", "ok")]),
+            reasons: of(&[("app", "unknown field `web`")]),
+        };
+        for (plugin, said) in [
+            ("app", Some("plugin app is not up: unknown field `web`")),
+            ("hud", Some("plugin hud is not up")),
+            ("web", None),
+            ("gone", Some("plugin gone is not installed")),
+        ] {
+            assert_eq!(down(&running, plugin).as_deref(), said);
+        }
+    }
 
     #[test]
     fn a_processs_config_and_socket_come_from_its_command_line() {

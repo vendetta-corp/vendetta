@@ -73,6 +73,18 @@ fn local_secrets_runs_with_no_table_only_where_it_is_the_coordinators_or_alone()
     assert!(!names(&none, true).contains(&"local-secrets".to_owned()));
     assert!(names(&none, true).contains(&"tools".to_owned()));
     assert!(names(&own, true).contains(&"local-secrets".to_owned()));
+    // The reserve for the coordinator's Claude login: only joined, unless its
+    // table says otherwise, and never by itself on the coordinator.
+    let reserve = "claude-proxy".to_owned();
+    assert!(names(&none, true).contains(&reserve) && !names(&none, false).contains(&reserve));
+    let mut off = Plugins::new();
+    let mut table = implicit();
+    table.enabled = false;
+    off.insert(reserve.clone(), table);
+    assert!(!names(&off, true).contains(&reserve));
+    let mut coordinator = Plugins::new();
+    with_defaults(&mut coordinator);
+    assert!(coordinator.contains_key("tools") && !coordinator.contains_key(&reserve));
 }
 
 fn load(source: &str) -> Result<Plugins> {
@@ -473,6 +485,48 @@ fn lease_jobs_come_from_the_manifest_or_a_plugins_own_table() {
     ] {
         assert!(load(bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn a_plugin_that_is_down_says_what_it_ended_on_until_it_starts_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("control.sock");
+    let again = directory.path().join("again");
+    // A program a plugin runs may write its file too: only the plugin's own word counts.
+    let config = load(&format!(
+        "[plugins.terminal-tmux]\nsocket = '{}'\n\
+         [plugins.says]\ncommand = ['/bin/sh', '-c', 'printf \"$$\\\\nno such key\" > $VENDETTA_LAST_ERROR; exit 1']\n\
+         [plugins.quiet]\ncommand = ['/bin/sh', '-c', 'exit 3']\n\
+         [plugins.child]\ncommand = ['/bin/sh', '-c', 'printf \"1\\\\nnot mine\" > $VENDETTA_LAST_ERROR; exit 4']\n\
+         [plugins.hangs]\ncommand = ['/bin/sh', '-c', 'test -e {again} && exec sleep 600; exit 5']\n",
+        directory.path().join("tmux.sock").display(),
+        again = again.display(),
+    ))
+    .unwrap();
+    let supervisor = Supervisor::start(
+        &config,
+        &toml::Table::new(),
+        &control,
+        None,
+        &Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let why = |name: &str| supervisor.reasons().remove(name);
+    for (name, reason) in [
+        ("says", "no such key"),
+        ("quiet", "it ended with exit status: 3"),
+        ("child", "it ended with exit status: 4"),
+        ("hangs", "it ended with exit status: 5"),
+    ] {
+        wait_for(name, || why(name).as_deref() == Some(reason));
+    }
+    // Up but not ready, it is down for another reason, which nobody knows.
+    fs::write(&again, "").unwrap();
+    supervisor.restart(&["hangs".to_owned()]);
+    wait_for("it still says why it ended before", || {
+        supervisor.states()["hangs"] == "starting" && why("hangs").is_none()
+    });
 }
 
 #[test]

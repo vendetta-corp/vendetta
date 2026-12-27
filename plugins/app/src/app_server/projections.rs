@@ -107,8 +107,10 @@ pub(super) fn linked_chat(shared: &Shared, hash: &str) -> Result<wire::LinkedCha
         named.sort_unstable();
         shared.hub.lock().opened(named, None).cloned()
     });
+    let log = shared.hub.lock().linked_log(hash);
     if topic.is_some() {
         return Ok(wire::LinkedChat {
+            log,
             topic,
             reason: None,
         });
@@ -127,7 +129,9 @@ pub(super) fn linked_chat(shared: &Shared, hash: &str) -> Result<wire::LinkedCha
     } else {
         "Vendetta can't find that conversation"
     };
+    // Said beside a `log` too: an app that knows of none shows it.
     Ok(wire::LinkedChat {
+        log,
         topic: None,
         reason: Some(reason.to_owned()),
     })
@@ -365,7 +369,7 @@ fn history_entries_with(
                 deletes_ms: entry["deletes_ms"].as_i64(),
                 sandbox: crate::app_wire::sandbox_from_entry(entry),
                 declared: crate::app_wire::declared_from_entry(entry),
-                shared: None,
+                shared: crate::app_wire::shared_from_entry(entry),
                 avatar,
             })
         })
@@ -443,7 +447,7 @@ pub(crate) fn overview_agent(agent: &Value) -> wire::OverviewAgent {
         deletes_ms: agent["deletes_ms"].as_i64(),
         sandbox: crate::app_wire::sandbox_from_entry(agent),
         declared: crate::app_wire::declared_from_entry(agent),
-        shared: None,
+        shared: crate::app_wire::shared_from_entry(agent),
         peek: peek(&agent["peek"]),
         todo: None,
         schedule: agent["schedule"].as_str().map(str::to_owned),

@@ -1,0 +1,19 @@
+#!/bin/bash
+# after-merge-plan: what after-merge.yml checks, to $GITHUB_OUTPUT. `base`: on main the last green
+# commit, else where the branch left main. `merges`: what came since. `macos`, `dictation`: whether a Mac job is needed.
+set -euo pipefail
+if [ "$GITHUB_REF" = refs/heads/main ]; then
+  base=$(.github/scripts/last-green after-merge.yml)
+else
+  base=$(git merge-base origin/main HEAD)
+fi
+touches() { [ -n "$(git diff --name-only "$base" HEAD -- "$@")" ] && echo true || echo false; }
+{
+  echo "base=$base"
+  echo "macos=$(touches '*.rs' '*Cargo.toml' Cargo.lock .github/workflows/after-merge.yml)"
+  echo "dictation=$(touches plugins/dictation-macos .github/workflows/after-merge.yml)"
+  echo "merges<<END-OF-MERGES"
+  # Each with its pull request's title.
+  git log --first-parent --format='%h %s%x09%b%x00' "$base..HEAD" | tr '\n' ' ' | tr '\0' '\n' | sed -E 's/^ +//; s/\t */: /; s/(.{200}).*/\1/' | grep . || true
+  echo "END-OF-MERGES"
+} | tee -a "$GITHUB_OUTPUT"

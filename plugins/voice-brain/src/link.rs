@@ -148,6 +148,7 @@ impl Link for Worker {
         let history = self
             .reads
             .request(&ReadAgentHistory {
+                before_ms: None,
                 id: id.clone(),
                 limit: Some(HISTORY),
                 ..ReadAgentHistory::default()

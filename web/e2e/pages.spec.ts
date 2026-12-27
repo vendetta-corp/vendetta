@@ -132,6 +132,84 @@ test("the viewer shows what a page sent, then the agent's work and reply, and op
   await expect(page.locator(".message--owner", { hasText: "1. Squat 8 × 80 kg" }).locator(".from-page")).toHaveText("from Training log");
 });
 
+test("a press right as a page shows is the page's, every time", async ({ page }) => {
+  await open(page, "#/topic/t7");
+  for (let n = 1; n <= 8; n++) {
+    await page.locator(".page-card", { hasText: "Training log" }).getByRole("button", { name: "Open full size" }).click();
+    const viewer = page.getByRole("dialog", { name: "Training log" });
+    const frame = viewer.frameLocator("iframe");
+    // What was logged is there again, so nothing moves under the pointer.
+    await expect(frame.getByRole("listitem")).toHaveCount(Math.max(1, n - 1));
+    const at = (await frame.getByRole("button", { name: "Log set" }).boundingBox())!;
+    await pageShown(viewer);
+    // At once and wherever it lands: Playwright's own click waits for more than a hand does.
+    await page.mouse.click(at.x + 20, at.y + 20);
+    await expect(frame.getByRole("status")).toHaveText("Saved");
+    await expect(frame.getByRole("listitem")).toHaveCount(n);
+    await viewer.getByRole("button", { name: "Close" }).click();
+    await expect(viewer).toHaveCount(0);
+  }
+});
+
+test.describe("under a finger", () => {
+  test.use({ hasTouch: true });
+
+  test("a page still covered takes no key, and no tap that began on its cover", async ({ page }) => {
+    // The cover stays until the test lets it go, whichever way it would: by the page's word or by the time.
+    await page.addInitScript(() => {
+      const held: (() => void)[] = [];
+      let holds = true;
+      Object.assign(window, { uncover: () => void ((holds = false), held.splice(0).forEach((go) => go())) });
+      const hold = (go: () => void) => void (holds ? held.push(go) : go());
+      const { setTimeout: later } = window;
+      window.setTimeout = ((go: () => void, ms?: number, ...rest: unknown[]) => later(ms === 1500 ? () => hold(go) : go, ms, ...rest)) as typeof setTimeout;
+      const { set } = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage")!;
+      Object.defineProperty(MessagePort.prototype, "onmessage", {
+        set(this: MessagePort, hear: (event: MessageEvent) => void) {
+          set!.call(this, (event: MessageEvent) => (event.data?.method === "shown" ? hold(() => hear(event)) : hear(event)));
+        },
+      });
+    });
+    await open(page, "#/topic/t4");
+    await postPage(`<title>Ask</title><body style="margin:0"><button style="width:100%;height:300px" onclick="this.textContent = 'Approved ' + ++n">Approve</button><script>let n = 0</script>`);
+    const card = page.locator(".page-card", { hasText: "Ask" });
+    const cover = card.locator(".page-frame__loading");
+    const button = card.frameLocator("iframe").getByRole("button");
+    await expect(button).toHaveText("Approve");
+    await chatAtRest(page);
+    const at = (await cover.boundingBox())!;
+    const point = { x: Math.round(at.x + at.width / 2), y: Math.round(at.y + at.height / 4) };
+
+    const tab = async () => {
+      await card.getByRole("button").last().focus();
+      await page.keyboard.press("Tab");
+      return page.evaluate(() => document.activeElement?.tagName);
+    };
+    const cdp = await page.context().newCDPSession(page);
+    expect(await tab()).not.toBe("IFRAME");
+    // Nor when the page's own code takes the focus.
+    await button.evaluate((el: HTMLElement) => el.focus());
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await page.keyboard.down("Enter");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await page.evaluate(() => (window as unknown as { uncover(): void }).uncover());
+    await expect(cover).toHaveCount(0);
+    // Held since, a key goes on repeating.
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+
+    // One that began on the page is the first it hears of.
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(button).toHaveText("Approved 1");
+    expect(await tab()).toBe("IFRAME");
+    await page.keyboard.press("Enter");
+    await expect(button).toHaveText("Approved 2");
+  });
+});
+
 test("a page's saved state comes back when it is opened again, here and after a reload", async ({ page }) => {
   await open(page, "#/topic/t7");
   const openLog = async () => {
@@ -272,6 +350,7 @@ test("a page link waits through pairing, and a page without a chat keeps its sta
   await fetch(`${MOCK}/reset`);
   await page.goto("/?page=2026-10-31-stretches");
   await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
+  await page.getByLabel("Server", { exact: true }).fill(`ws://${new URL(page.url()).host}`);
   await page.getByRole("button", { name: "Pair", exact: true }).last().click();
   const viewer = page.getByRole("dialog", { name: "Stretches" });
   const frame = viewer.frameLocator("iframe");
@@ -331,7 +410,10 @@ test("a link tapped in a page, or window.open from a tap, opens in a new tab, an
   await postPage(`<!doctype html><html><head><title>Link test</title></head><body>
 <a id="blank" href="https://example.com/a" target="_blank" rel="noopener">New tab</a>
 <a id="self" href="https://example.com/b">Same tab</a> <button id="script" onclick="window.open('https://example.com/c')">Script</button> <a id="local" href="other.html">Local</a> <a id="hash" href="#x">Hash</a> <a id="percent" href="#100%">Percent</a>
+<svg width="80" height="20"><a id="drawn" href="https://example.com/d" target="_blank"><text y="15">Drawn</text></a></svg>
 <p id="x">here</p></body></html>`, "t4", "2026-10-31-link-test.html");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   const card = page.locator(".page-card", { hasText: "Link test" });
   const frame = card.frameLocator("iframe");
   // The card shows at the page's own height, never at the placeholder's first; a
@@ -340,13 +422,14 @@ test("a link tapped in a page, or window.open from a tap, opens in a new tab, an
   await expect(card.locator(".page-frame__loading")).toHaveCount(0);
   const shown = await card.locator("iframe").evaluate((f) => [(window as unknown as { firstShown: (f: Element) => number }).firstShown(f), f.getBoundingClientRect().height]);
   expect(shown[0]).toBe(shown[1]);
-  for (const [id, path] of [["blank", "/a"], ["self", "/b"], ["script", "/c"]]) {
+  for (const [id, path] of [["blank", "/a"], ["self", "/b"], ["script", "/c"], ["drawn", "/d"]]) {
     const opened = context.waitForEvent("page");
     await frame.locator(`#${id}`).click();
     const tab = await opened;
     await expect(tab).toHaveURL(`https://example.com${path}`);
     await tab.close();
   }
+  expect(errors).toEqual([]);
   // A link that isn't to the web opens nothing, and none moves the page.
   await expect(frame.locator("#x")).toHaveText("here");
   await frame.locator("#local").click();

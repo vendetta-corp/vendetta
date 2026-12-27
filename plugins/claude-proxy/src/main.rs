@@ -111,7 +111,8 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    /// Your Claude's credentials file, which holds the login.
+    /// Your Claude's credentials file, which holds the login; by default, on a Mac, the
+    /// login keychain too, where Claude signed in at the desktop keeps it.
     #[schemars(extend("default" = "~/.claude/.credentials.json"))]
     credentials: Option<PathBuf>,
     /// Your Claude, run as one minimal `claude -p` request to refresh the login;
@@ -187,6 +188,10 @@ struct Target {
     codex: bool,
     #[serde(default)]
     agy: bool,
+    /// It takes the coordinator's login, and this one while that does not
+    /// answer: its worker hands its connections over then.
+    #[serde(default)]
+    reserve: bool,
 }
 
 impl Target {
@@ -202,6 +207,7 @@ impl Target {
             // SAFETY: getuid has no failure mode.
             uid: unsafe { libc::getuid() },
             owner: self.instance.clone().unwrap_or_default(),
+            handed: self.reserve,
         }
     }
 }
@@ -299,6 +305,8 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64, adopted: &mut Ado
             shared.draining.clone(),
             target.id.clone(),
         );
+        let reserve = target.reserve;
+        let single = reserve || vendetta_claude_proxy::on_coordinator();
         let handler: Handler = Arc::new(move |stream| {
             let context = forward::Connection {
                 id: id.clone(),
@@ -309,6 +317,8 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64, adopted: &mut Ado
                 stats: stats.clone(),
                 policy: policy.clone(),
                 draining: draining.clone(),
+                single,
+                reserve,
             };
             if let Err(error) = forward::serve(stream, &context) {
                 quiet_error(&context.id, &error);
@@ -404,8 +414,13 @@ fn serve_login<S: login_proxy::Service + Send + Sync + 'static>(
 
 /// Stops a target's socket.
 fn stop(live: Live) {
+    let reserve = live.target.reserve.then_some(live.target.dir);
     for listener in [live.claude, live.codex, live.agy].into_iter().flatten() {
         stop_listener(listener);
+    }
+    // Its folder is this plugin's alone.
+    if let Some(dir) = reserve {
+        let _ = std::fs::remove_dir(dir);
     }
 }
 
@@ -823,7 +838,14 @@ fn run() -> Result<()> {
         Some(claude) => expand(claude, &home),
         None => default_claude(std::env::var_os("PATH").as_deref(), &home),
     };
-    let login = Arc::new(token::Login::new(credentials.clone(), claude, Some(&home)));
+    // Another credentials file is another login, not the one in the keychain.
+    let keychain = match settings.credentials {
+        Some(_) => None,
+        None => token::Keychain::here(),
+    };
+    let login = Arc::new(
+        token::Login::new(credentials.clone(), claude, Some(&home)).with_keychain(keychain),
+    );
     let codex_upstream = vendetta_socket_proxy::http::Upstream::parse(
         settings
             .codex_upstream
@@ -994,6 +1016,9 @@ fn run() -> Result<()> {
                 codex_login.refresh_ahead(IN_USE);
                 agy_login.refresh_ahead(IN_USE);
             }
+            if targets.values().any(|live| live.target.reserve) {
+                login.keep_ready();
+            }
         }
         if report_at.elapsed() >= report_every {
             report_at = Instant::now();
@@ -1108,6 +1133,7 @@ mod tests {
             claude: true,
             codex: false,
             agy: false,
+            reserve: false,
         };
         let first = bind(&target.spot(), SOCKET).unwrap();
         drop(first);
@@ -1174,6 +1200,7 @@ mod tests {
             claude: true,
             codex: true,
             agy: true,
+            reserve: false,
         };
         let mut adopted = Adopted::new();
         let live = start(target.clone(), &shared, 0, &mut adopted);
@@ -1280,6 +1307,7 @@ mod tests {
             claude: true,
             codex: false,
             agy: false,
+            reserve: false,
         };
         let mut adopted = Adopted::new();
         let live = start(target.clone(), &shared, 0, &mut adopted);
@@ -1324,6 +1352,7 @@ mod tests {
             claude: true,
             codex: false,
             agy: false,
+            reserve: false,
         };
         let mut adopted = Adopted::new();
         let live = start(target.clone(), &shared, 0, &mut adopted);
@@ -1368,6 +1397,7 @@ mod tests {
             claude: true,
             codex: false,
             agy: false,
+            reserve: false,
         };
         let mut adopted = Adopted::new();
         let live = start(target.clone(), &shared, 0, &mut adopted);

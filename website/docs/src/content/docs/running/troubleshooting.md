@@ -79,7 +79,7 @@ A prompt sent to an agent that is still starting is held in the worker's memory 
 
 ### An agent shows "Login expired"
 
-Its last turn ended on its provider refusing the login. When another session has renewed the login since the agent started, the worker restarts it once and sends the refused prompt again, with a note in its chat. Otherwise sign in again (`/login` in Claude), then restart the agent from the apps, the chooser, or `vendetta agent restart KEY`.
+Its last turn ended on its provider refusing the login. When another session has renewed the login since the agent started, the worker restarts it once and sends the refused prompt again, with a note in its chat; one you started by hand in a terminal is yours to restart. Otherwise sign in again (`/login` in Claude), then restart the agent from the apps, the chooser, or `vendetta agent restart KEY`.
 
 ### A message reads "Offline. Not sent." or "Not confirmed"
 
@@ -142,7 +142,11 @@ For a person's device, the code comes from their Vendetta: `vendetta people conn
 
 ### The address shows no web client
 
-`install.sh` builds the web client only when Bun and `wasm-bindgen` are installed, and says "skipping the web client" otherwise. Install them and rerun `install.sh`. The iPhone app and the bots work without it.
+The web client is a program of its own. On the host that is to serve it, run `vendetta plugin install web` and `vendetta web setup`, and open `http://127.0.0.1:8742` there. To open it from other devices, publish it and set `web_address`: see [Publish](/running/publish/#the-web-app). A host's own address then leads there.
+
+### The web client says a server refuses its address
+
+That host takes pages only from its `[plugins.app] web_address` and from `http://127.0.0.1:8742` on itself. Set `web_address` there to the address you open the web client at.
 
 ### Voice mode is missing, or voice notes are refused
 

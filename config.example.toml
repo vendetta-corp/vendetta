@@ -294,7 +294,6 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Tool filtering is not an OS sandbox and never grants permission.
 # Uses per-run flags, not an OMP account profile.
 # [plugins.telegram]
-# command = ["/home/you/.local/bin/vendetta-telegram"]
 # enabled = true
 # owner_id = 123456789
 # token = { env = "VENDETTA_TELEGRAM_TOKEN" } # Export before starting the worker.
@@ -348,10 +347,12 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [plugins.app]
 # listen = "127.0.0.1:8743"
 # public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
-# The same port serves the web client; install.sh builds it into ~/.local/share/vendetta/web.
-# web = "~/.local/share/vendetta/web"
+# The web app's address (docs/apps.md#web-app); pages from any other address but this computer's own are refused.
+# web_address = "https://vendetta.your-tailnet.ts.net"
 # A chat that sits idle this long settles on its own and leaves the list's Review and Working sections; any new event brings it back. `off` settles only by hand and when work finishes.
 # settle_after = "7d"
+# Chats are drawn from the message log where it keeps them; off, from what the apps are sent.
+# chats_from_log = true
 # Optional push and Live Activities through APNs (requires curl with HTTP/2). The .p8 key is read once when the plugin starts, each try allowed 60 s, retried with growing waits until it loads.
 # [plugins.app.apns]
 # team_id = "ABCDE12345"
@@ -529,6 +530,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # admin = "vendetta-arch" # Default vendetta-HOST, this host's tailnet name; "" serves yours by port only.
 # prefix = "vendetta-arch-" # Default vendetta-HOST-; "" serves each person's by port only.
 # coordinator = "vendetta-coordinator" # Serves this host's coordinator (coordinator.toml's listen); "" by port only.
+# web = "vendetta-web" # Serves this host's vendetta-web (port 8742); "" by port only.
 # tailscale = ["tailscale"] # As its operator: `sudo tailscale set --operator=$USER`, once.
 # curl = "curl" # Checks that a name answers.
 # public = ["voice-elevenlabs"] # Plugins whose paths it publishes on the internet, with Funnel on 8443.
@@ -784,7 +786,8 @@ ephemeral_after = "30m" # 1m to 6d
 # "personal-hub", or "forges" (docs/plugins.md, Leases). When the coordinator runs the
 # Claude and git proxies, this worker's agents, sandboxes, and people's sandboxes use its
 # logins, and [plugins.git-proxy] here waits unused until it leaves; [plugins.claude-proxy]
-# runs only for targets that take this worker's own login ([claude] login, People);
+# runs, with or without a table, for targets that take this worker's own login ([claude]
+# login, People) and as the reserve while the coordinator does not answer;
 # [plugins.tools] keeps running (docs/coordinator.md, Claude and git from the coordinator).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"
@@ -937,4 +940,3 @@ previous_file = ["["] # the previous file of a diff
 # role = "local"
 # build = true
 # install = true
-# web = true

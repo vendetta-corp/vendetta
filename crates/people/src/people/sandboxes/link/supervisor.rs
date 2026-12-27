@@ -3,7 +3,7 @@
 
 use super::{Known, Link, POLL};
 use crate::people::sandboxes::provisioner::{Runtime, Status};
-use crate::people::sandboxes::{Sandbox, Settings, cli, configured, instance, settings};
+use crate::people::sandboxes::{Sandbox, Settings, chats, cli, configured, instance, settings};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +21,8 @@ pub struct Links {
     pub(super) links: Mutex<HashMap<String, Arc<Link>>>,
     pub(super) publish: Publish,
     pub(super) config: Option<PathBuf>,
+    /// What the copier of their chats is woken by.
+    pub(in crate::people::sandboxes) chats: chats::Heard,
 }
 
 vendetta_instance::instance_local! {
@@ -106,6 +108,7 @@ pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
         links: Mutex::default(),
         publish,
         config,
+        chats: Default::default(),
     });
     if LINKS.set(links.clone()).is_err() {
         return LINKS.get().cloned().unwrap();
@@ -119,6 +122,7 @@ pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
         .name("sandboxes".into())
         .spawn(move || supervisor.supervise())
         .expect("sandbox supervisor thread");
+    chats::start(links.clone());
     links
 }
 
@@ -127,17 +131,30 @@ impl Links {
         for event in events {
             (self.publish)(event);
         }
+        self.chats.events(events);
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<Link>> {
         self.links.lock().unwrap().get(name).cloned()
     }
 
-    /// The sandbox a page named `SANDBOX--PAGE` is of, and its name there.
-    pub(crate) fn page(&self, name: &str) -> Option<(Arc<Link>, String)> {
-        name.match_indices("--")
+    /// The sandbox a page named `SANDBOX--PAGE` is of, and its name there. A
+    /// name that fits two sandboxes is refused: `a--b--plan` is `b--plan` of
+    /// `a` as well as `plan` of `a--b`.
+    pub(crate) fn page(&self, name: &str) -> Result<Option<(Arc<Link>, String)>> {
+        let mut fits = name
+            .match_indices("--")
             .filter(|(at, _)| at + 2 < name.len())
-            .find_map(|(at, _)| Some((self.get(&name[..at])?, name[at + 2..].to_owned())))
+            .filter_map(|(at, _)| Some((self.get(&name[..at])?, name[at + 2..].to_owned())));
+        let first = fits.next();
+        if let (Some((one, _)), Some((other, _))) = (&first, fits.next()) {
+            bail!(
+                "Two sandboxes can have a page {name}: {} and {}",
+                one.sandbox.name,
+                other.sandbox.name
+            );
+        }
+        Ok(first)
     }
 
     /// The link of `name`, reading the projects again first when it has

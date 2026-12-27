@@ -1,6 +1,6 @@
 # Telegram
 
-Rules for `plugins/telegram`. Router rules for every platform: `crates/chat-router/AGENTS.md`.
+Router rules for every platform: `crates/chat-router/AGENTS.md`.
 
 ## Validation
 

@@ -1,11 +1,10 @@
 # Coordinator: projects, schedules, teams, mutes, and shared settings
 
-What the coordinator holds for every worker and how a joined worker keeps its copy. Read
-`coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agents.md`.
+Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agents.md`.
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked.
+The owner's rules: change only when asked.
 
 - Projects: the coordinator holds records, trust, and bindings; a worker's `projects.json`
   caches them, and what it finds while the coordinator is down merges on relink. Only a first

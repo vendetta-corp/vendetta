@@ -123,6 +123,10 @@ struct Cli {
     /// Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile).
     #[arg(long, global = true)]
     profile: Option<String>,
+    /// Open Chats connected to this computer of yours, by its name, or to
+    /// `coordinator`; without it, to this one.
+    #[arg(long, global = true, value_name = "NAME")]
+    host: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -159,7 +163,8 @@ fn main() -> Result<()> {
     if cli.picker {
         config.enter = config.picker_enter;
     }
-    let chats = cli.chats || config.start == config::Start::Chats;
+    let chats = cli.chats || cli.host.is_some() || config.start == config::Start::Chats;
+    config.host = cli.host;
     ui::run(terminals, cli.client, config, cli.overview, chats)
 }
 
@@ -186,6 +191,14 @@ fn popup(terminals: &terminal::Terminals, viewport: &str, cli: &Cli) -> Result<(
         Some(viewport),
         cli.config.as_deref().map(Path::to_string_lossy).as_deref(),
     ));
+    command.extend(passed_on(cli));
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
+    terminals.popup(viewport, view.title(), &command)
+}
+
+/// The options [`popup`]'s chooser is started with, beside its view's.
+fn passed_on(cli: &Cli) -> Vec<String> {
+    let mut command = Vec::new();
     // The tree asked for by name, over a config that opens on history.
     if cli.focus == Some(config::Focus::Tree) {
         command.extend(["--focus".to_owned(), "tree".to_owned()]);
@@ -196,8 +209,10 @@ fn popup(terminals: &terminal::Terminals, viewport: &str, cli: &Cli) -> Result<(
     if cli.chats {
         command.push("--chats".to_owned());
     }
-    let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    terminals.popup(viewport, view.title(), &command)
+    if let Some(host) = &cli.host {
+        command.extend(["--host".to_owned(), host.clone()]);
+    }
+    command
 }
 
 #[cfg(test)]
@@ -206,5 +221,15 @@ mod cli_tests {
     fn the_command_line_is_consistent() {
         use clap::CommandFactory;
         super::Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_named_computer_opens_chats_and_reaches_the_popup() {
+        use clap::Parser;
+        let cli = super::Cli::parse_from(["tui", "popup", "--client", "c", "--host", "pi"]);
+        let passed = super::passed_on(&cli);
+        assert_eq!(passed, ["--host", "pi"]);
+        let again = super::Cli::parse_from(["tui".to_owned()].into_iter().chain(passed));
+        assert_eq!(again.host.as_deref(), Some("pi"));
     }
 }

@@ -26,9 +26,45 @@ pub fn open_with(
     let worker = harness.clone();
     let script = move |name: &str, args: Value| -> Result<Value> {
         let mut harness = control_harness.lock();
-        harness.calls.push((name.into(), args.clone()));
+        let mut noted = args.clone();
+        if matches!(name, "send_message" | "send_image") {
+            let request = noted.as_object_mut().unwrap().remove("request");
+            let request = request.map(|request| request.as_str().unwrap().to_owned());
+            harness.sent_as.extend(request);
+        }
+        harness.calls.push((name.into(), noted));
         if !super::super::is_observation(name) {
             harness.record_effect(name);
+        }
+        let process = args["process_key"].as_str();
+        let conversation = args["conversation_key"].as_str();
+        let about = harness.agents.iter().find(|agent| {
+            process.is_some() && agent["process_key"].as_str() == process
+                || conversation.is_some() && agent["conversation_key"].as_str() == conversation
+                || args["id"].is_string() && agent["id"] == args["id"]
+        });
+        let id = about.map_or(&args["id"], |agent| &agent["id"]).clone();
+        let key = about.and_then(|agent| agent["process_key"].as_str());
+        // This worker's own answers of another person's agent: nobody asks that person's machine.
+        let own = key.and_then(vendetta_protocol::peer_identity).is_some()
+            && !vendetta_protocol::reach::SHARED.contains(&name);
+        if super::super::is_observation(name)
+            && !own
+            && id.as_str().is_some_and(|id| {
+                harness.silent.contains(id)
+                    || harness.silent_places && name == "process_gone"
+                    || harness.silent_reads.contains(id) && process.is_none()
+            })
+        {
+            let id = id.as_str().unwrap_or_default().to_owned();
+            harness.hung.push((name.to_owned(), id));
+            return Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into());
+        }
+        if own && args["id"].is_string() {
+            return Err(vendetta_protocol_rt::Answered(format!(
+                "peer_unsupported: {name} is not offered across a share"
+            ))
+            .into());
         }
         if let Some(refusal) = &harness.refuse_reads
             && name == "read_agent_messages"
@@ -50,6 +86,11 @@ pub fn open_with(
         }
         match name {
             "harnesses" => Ok(json!({"harnesses": fixture_harnesses_json()})),
+            "read_agent_page" | "read_page" if harness.silent_pages.is_some() => {
+                let left = vendetta_protocol_rt::deadline::left().context("No limit")?;
+                harness.silent_pages.as_mut().unwrap().push(left);
+                Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into())
+            }
             "read_agent_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness
@@ -261,6 +302,25 @@ pub fn open_with(
                 Ok(json!({}))
             }
             "secret_grants" => Ok(json!({"grants": harness.secret_grants})),
+            "waiting_deletions" => Ok(json!({"deletions": harness.waiting_deletions})),
+            "take_back_deletion" => {
+                let sent = |one: &Value| one["state"] == "sent";
+                let its = |one: &Value| one["conversation_key"] == args["agent"];
+                if !harness.waiting_deletions.iter().any(its) {
+                    let why = "No deletion of it waits any more";
+                    return Ok(json!({"taken_back": false, "reason": why}));
+                }
+                harness
+                    .waiting_deletions
+                    .retain(|one| !its(one) || sent(one));
+                let kept = harness.waiting_deletions.iter().any(its);
+                Ok(match kept {
+                    true => {
+                        json!({"taken_back": false, "reason": "Its computer is deleting it now"})
+                    }
+                    false => json!({"taken_back": true}),
+                })
+            }
             "deletions_list" => Ok(json!({"requests":harness.deletions})),
             "deletions_transition" => {
                 let expected: DeletionState = serde_json::from_value(args["expected"].clone())?;
@@ -346,6 +406,9 @@ pub fn open_with(
             }
             "list_agents" => {
                 ensure!(!harness.fail_discovery, "discovery unavailable");
+                let left = harness.fail_listing_after.take();
+                ensure!(left != Some(0), "Control connection is closed");
+                harness.fail_listing_after = left.map(|left| left - 1);
                 if let Some(listing) = harness.listings.pop_front() {
                     if harness.listings.is_empty()
                         && let Some(stop) = &harness.stop_after_listings
@@ -353,6 +416,9 @@ pub fn open_with(
                         stop.store(true, Ordering::Release);
                     }
                     return Ok(json!({"agents":listing}));
+                }
+                if harness.partial_listing {
+                    return Ok(json!({"agents":[],"partial":true}));
                 }
                 Ok(json!({"agents":harness.agents}))
             }
@@ -371,10 +437,12 @@ pub fn open_with(
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
                 }
+                let named = args["conversation_keys"].as_array().into_iter().flatten();
+                let mut named = named
+                    .chain([&args["conversation_key"]])
+                    .filter_map(Value::as_str);
                 if let Some(refusal) = &harness.history_refusal
-                    && args["conversation_key"]
-                        .as_str()
-                        .is_some_and(|key| vendetta_protocol::worker_identity(key).is_some())
+                    && named.any(|key| vendetta_protocol::worker_identity(key).is_some())
                 {
                     bail!("{refusal}");
                 }
@@ -387,6 +455,12 @@ pub fn open_with(
                     entries.retain(|entry| entry["conversation_key"] == key);
                 }
                 let mut listing = json!({"entries":entries});
+                if args["conversation_keys"].is_array() && !harness.deleted.is_empty() {
+                    let deleted = harness.deleted.iter();
+                    listing["deleted"] = deleted
+                        .map(|key| json!({"conversation_key": key}))
+                        .collect();
+                }
                 // A relay asked by a list says when a worker did not answer.
                 if args["conversation_keys"].is_array()
                     && harness
@@ -428,7 +502,8 @@ pub fn open_with(
                 let elsewhere = vendetta_protocol::worker_identity(key)
                     .is_some_and(|(worker, _)| harness.fleet_id.as_deref() != Some(worker));
                 let mut gone = json!({
-                    "gone": harness.gone.0 && !elsewhere,
+                    "gone": (harness.gone.0 || harness.gone_processes.iter().any(|gone| gone == key))
+                        && !elsewhere,
                     "project_removed": harness.gone.1 && !elsewhere,
                 });
                 if let Some(ended) = harness.ended.get(key) {
@@ -438,9 +513,30 @@ pub fn open_with(
             }
             // Another worker's conversation, deleted there.
             "delete_agent" => {
+                // The owner's of a chat whose computer lists none of it names no more.
+                if harness.away {
+                    let one = json!({"conversation_key": args["agent"], "asked_ms": 1,
+                        "state": "waits", "computer": "beta"});
+                    harness.waiting_deletions.push(one);
+                    return Ok(json!({"agent": args["agent"], "deleted": false,
+                        "deletion": {"asked_ms": 1, "state": "waits", "computer": "beta"}}));
+                }
                 assert_eq!(args["exited"], true, "one that runs again is left running");
                 if let Some(reply) = harness.delete_agent_reply.clone() {
                     return reply.map_err(anyhow::Error::msg);
+                }
+                let its = |entry: &&Value| entry["conversation_key"] == args["agent"];
+                if args["unless_kept"] == true
+                    && harness
+                        .history
+                        .iter()
+                        .find(its)
+                        .is_some_and(|its| its["kept"] == true)
+                {
+                    return Ok(
+                        json!({"agent": args["agent"], "deleted": false, "rejected": true,
+                        "reason": "It is kept; stop keeping it first"}),
+                    );
                 }
                 harness.lifecycle.push("conversation deleted");
                 harness
@@ -450,6 +546,9 @@ pub fn open_with(
             }
             "plan_history_deletion" => {
                 ensure!(!harness.refuse_history_plan, "Refuses a live agent");
+                if harness.history_taken {
+                    harness.history.clear();
+                }
                 let entry = harness
                     .history
                     .iter()
@@ -464,8 +563,18 @@ pub fn open_with(
                     harness.lifecycle.push("deletion failed");
                     anyhow::bail!("Deletion journal is full");
                 }
-                harness.lifecycle.push("conversation deleted");
                 let key = args["plan"]["conversation_key"].clone();
+                let its = |entry: &&Value| entry["conversation_key"] == key;
+                let kept = harness
+                    .history
+                    .iter()
+                    .find(its)
+                    .is_some_and(|its| its["kept"] == true);
+                ensure!(
+                    args["unless_kept"] != true || !kept,
+                    "owner_only: the owner keeps this conversation"
+                );
+                harness.lifecycle.push("conversation deleted");
                 harness
                     .history
                     .retain(|entry| entry["conversation_key"] != key);
@@ -652,7 +761,7 @@ pub fn open_with(
                 Ok(json!({"id":id,"answered":true,"allow":args["allow"]}))
             }
             "read_agent_question" => Ok(json!({
-                "id":args["id"],"question":harness.questions.get(args["id"].as_str().unwrap()),
+                "id":args["id"],"call":harness.question_call,"question":harness.questions.get(args["id"].as_str().unwrap()),
                 "images_supported":harness.native_images.contains(args["id"].as_str().unwrap()),
             })),
             "answer_agent_question" => {
@@ -724,7 +833,9 @@ pub fn open_with(
                     return Ok(receipt.clone());
                 }
                 if harness.reject_input {
-                    return Ok(json!({"id":args["id"],"submitted":false,"rejected":true}));
+                    return Ok(
+                        json!({"id":args["id"],"submitted":false,"rejected":true,"reason":"unavailable"}),
+                    );
                 }
                 if let Some(stop) = &harness.stop_after_input {
                     stop.store(true, Ordering::Release);

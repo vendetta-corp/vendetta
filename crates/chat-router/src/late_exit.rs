@@ -47,7 +47,10 @@ impl Router {
         restores: std::result::Result<(), &str>,
     ) -> Result<()> {
         let topic = &self.state.topics[index];
-        let Some(Pending::Terminate { sequence, delete }) = topic.pending else {
+        let Some(Pending::Terminate {
+            sequence, delete, ..
+        }) = topic.pending
+        else {
             anyhow::bail!("No stop is under way");
         };
         let (key, process) = (topic.conversation_key.clone(), topic.process_key.clone());
@@ -78,13 +81,18 @@ impl Router {
         let mut result = Ok(());
         for index in 0..self.state.topics.len() {
             let topic = &self.state.topics[index];
-            let Some(Pending::Terminate { sequence, delete }) = topic.pending else {
+            let Some(Pending::Terminate {
+                sequence,
+                delete,
+                kept,
+            }) = topic.pending
+            else {
                 continue;
             };
             let listed = agents
                 .iter()
                 .any(|agent| agent.process_key == topic.process_key);
-            if listed || topic.deleted || self.elsewhere(index) {
+            if listed || topic.deleted || self.unnamed(index) {
                 continue;
             }
             let recorded_run = match self.exited(index) {
@@ -105,7 +113,7 @@ impl Router {
             let running = agents.iter().find(|agent| agent.conversation_key == key);
             if delete {
                 let runs = recorded_run || running.is_some();
-                result = result.and(self.finish_deletion(index, sequence, runs));
+                result = result.and(self.finish_deletion(index, sequence, runs, !kept));
                 continue;
             }
             // Only a listed run can take what waited: the next look may list it.
@@ -203,7 +211,13 @@ impl Router {
 
     /// The deletion stays recorded until it is handed over: what fails before
     /// that is tried again at the next look, and what fails after is said.
-    fn finish_deletion(&mut self, index: usize, sequence: i64, runs: bool) -> Result<()> {
+    fn finish_deletion(
+        &mut self,
+        index: usize,
+        sequence: i64,
+        runs: bool,
+        unless_kept: bool,
+    ) -> Result<()> {
         // Deleted from elsewhere meanwhile: that request takes the topic.
         if self.deletion_asked(index) {
             self.state.topics[index].pending = None;
@@ -212,7 +226,7 @@ impl Router {
         let done = if runs {
             self.kept_running(index)
         } else {
-            self.delete_exited(index, sequence)
+            self.delete_exited(index, sequence, unless_kept)
         };
         let topic = &self.state.topics[index];
         let handed_over = !matches!(topic.pending, Some(Pending::Terminate { .. }));
@@ -249,7 +263,9 @@ impl Router {
             if let Some((_, process)) = &mut update.album_target {
                 process.clone_from(&self.state.topics[index].process_key);
             }
-            self.dispatch_collected_input(&update)?;
+            let sent = self.dispatch_collected_input(&update);
+            self.settle_held(&key, &update);
+            sent?;
             // It waits again, as for the restored terminal: so does the rest.
             if self.held_prompts.contains_key(&key) {
                 for update in held.updates {

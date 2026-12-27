@@ -1,6 +1,6 @@
 # Workflows
 
-Rules for `workflows`, `src/control/methods/workflows.rs`, and `crates/protocol/src/rpc/workflows.rs`. Guide: `docs/workflows.md`; design and decisions: `docs/dev/plans/workflows.md`; methods: docs/protocol.md, "Workflows".
+`workflows`, `src/control/methods/workflows.rs`, and `crates/protocol/src/rpc/workflows.rs`. Guide: `docs/workflows.md`; design and decisions: `docs/dev/plans/workflows.md`; methods: docs/protocol.md, "Workflows".
 
 ## Where things live
 
@@ -23,4 +23,4 @@ Rules for `workflows`, `src/control/methods/workflows.rs`, and `crates/protocol/
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it. Delivery changes also run the extensions' tests (`tests/omp.test.ts`, `tests/opencode.test.ts`, the Mod's `bridge.test.mjs`).
+Delivery changes run the extensions' tests (`tests/omp.test.ts`, `tests/opencode.test.ts`, the Mod's `bridge.test.mjs`).

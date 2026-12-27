@@ -1928,3 +1928,26 @@ fn a_restart_repeats_no_event_its_hook_told_though_the_listing_dates_it_later() 
         assert_eq!(next(state, &["a"], 10_040), 1, "its managers wait: {state}");
     }
 }
+
+#[test]
+fn a_state_folder_too_long_for_bridges_is_said_to_the_admin_and_never_to_a_person() {
+    // As deep as a person's is, under the admin's.
+    let unusable = |config: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("config/vendetta");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("config.toml"), config).unwrap();
+        let instance = vendetta_instance::Instance::new("bridges");
+        instance.remove_var("VENDETTA_CONFIG");
+        instance.set_var("XDG_CONFIG_HOME", temp.path().join("config"));
+        instance.set_var(
+            "XDG_STATE_HOME",
+            "/home/somebody/.local/state/vendetta/people/ana/state",
+        );
+        instance.run(|| bridges_unusable().unwrap().is_some())
+    };
+    assert!(unusable(""));
+    assert!(!unusable(
+        "[person]\nname = 'ana'\nadmin = 'admin'\nroot = '/r'\nlinks = '/l'\n"
+    ));
+}

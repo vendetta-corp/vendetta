@@ -11,6 +11,7 @@ import { type ProjectFile } from "../kit/projectFiles";
 import { linkedReference } from "../kit/references";
 import * as kit from "../kit/rust";
 import { type SchedulerStatus } from "../kit/schedules";
+import type { ServerLink } from "../kit/serverLink";
 import { type HistoryEntry, type ProjectSession, type Resuming } from "../kit/support";
 import { readVisits } from "../kit/switcher";
 import { type TaskList } from "../kit/tasks";
@@ -19,6 +20,7 @@ import { type KeptVoice } from "../kit/voice";
 import type * as Wire from "../kit/wire";
 import { AlertPlayer } from "./alerts";
 import { CommandLine } from "./commandLine";
+import { LogReader } from "./log";
 import { MarkStore } from "./marks";
 import { MediaGrants } from "./media";
 import * as webPush from "./push";
@@ -29,7 +31,8 @@ import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { Speaker, VoiceMode } from "./speech";
-import { BlobCache, credentials, keptVoice, persistStorage, persistence, readLocal } from "./storage";
+import { type Place, here, placeHere, pushesOn, visiting } from "./servers";
+import { BlobCache, type FirstSent, credentials, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { VideoUploads } from "./upload";
 import { type TransportModule, VoiceCall } from "./voice/call";
@@ -40,6 +43,7 @@ import { MediaAndVoiceSlice } from "./store/mediaAndVoice";
 import { NavigationSlice, wayBack } from "./store/navigation";
 import { PreferencesSlice } from "./store/preferences";
 import { PresenceSlice } from "./store/presence";
+import { ServersSlice } from "./store/servers";
 import { SendingSlice } from "./store/sending";
 import {
   ALERT_NOTICE_MS,
@@ -114,6 +118,33 @@ export {
 export class AppStore {
   state: chat.ChatState = chat.emptyState();
   link: LinkState = { kind: "idle" };
+  /** The host that answers but refuses this page's address, on a page at its own address. */
+  shutOut: string | undefined;
+  /** The link was online since it was made: a later failure is no refusal of this page. */
+  wasOnline = false;
+  /** How often in a row the server did not answer. */
+  misses = 0;
+  /** The list of servers is open. */
+  choosing = false;
+  /** A link about a server this page can't just open: one not paired with, or with a pairing code; `place` is it, once paired. */
+  asking?: ServerLink & { place?: Place };
+  /** Another server was chosen: what is unsent is being kept, then the page loads on it. */
+  leaving = false;
+  /** Sends on their way when this server was left, to go again once it answers. @internal */
+  held = new Set<string>();
+  /** When each send not yet confirmed first went, as this browser keeps it (`heldSends`). @internal */
+  firstSent = new Map<string, FirstSent>();
+  /** Tells the other tabs on this server which sends the owner discarded. @internal */
+  discards = "BroadcastChannel" in globalThis ? new BroadcastChannel(`vendetta-discards${here && `.${here}`}`) : undefined;
+  /** Sends going again that this server would know: whether it still does is asked once their files are up. @internal */
+  askAgain = new Set<string>();
+  /** Those a restart lost, though the chat may show them taken, until their files are up. @internal */
+  lostUploading = new Set<string>();
+  /** The device Vendetta knows this browser as: another pairing is another. @internal */
+  device: string | undefined;
+  /** This page's pairing ended, or it only made one: nothing more is saved here. @internal */
+  over = false;
+  /** @internal */ sendingHeld = false;
   /** The worker serving directly while the coordinator does not answer; null on the paired server. */
   direct: WorkerAddress | null = null;
   /** A coordinator pairing's endpoints: which worker serves, and which workers its chats can reach. */
@@ -151,6 +182,8 @@ export class AppStore {
   historyEtag?: string;
   historyError?: string;
   historyLoading = false;
+  /** The chats read from the message log. */
+  readonly log: LogReader = new LogReader(this);
   /** Every project colour the server keeps, as `project_colors` last said. */
   projectColors?: Wire.ProjectColor[];
   /** Every project's vendetta.toml, as the server last listed or pushed them. */
@@ -194,6 +227,8 @@ export class AppStore {
   managerUpdates?: boolean;
   /** Chats, or history entries without one by conversation key, being kept or no longer, until Vendetta answers. */
   keeping: ReadonlySet<string> = new Set();
+  /** Chats whose waiting deletion is being taken back. */
+  takingBack: ReadonlySet<string> = new Set();
   /** Chats and history entries being deleted, by chat or, without one, by conversation key. */
   deleting: ReadonlySet<string> = new Set();
   pairingError?: string;
@@ -261,16 +296,16 @@ export class AppStore {
     this.media.drop(id);
     return undefined;
   });
-  drafts: Record<string, string> = readLocal("drafts", {});
+  drafts: Record<string, string> = readHere("drafts", {});
   /** What each chat's draft has attached, as the chat list names it ("2 attachments"); the attachments are on this device. */
-  draftMedia: Record<string, string> = readLocal("draftMedia", {});
-  collapsed: string[] = readLocal("collapsed", []);
+  draftMedia: Record<string, string> = readHere("draftMedia", {});
+  collapsed: string[] = readHere("collapsed", []);
   /** The chat list's folded project sections, by group: two projects may share a name. */
-  collapsedProjects: string[] = readLocal("collapsedProjects", []);
+  collapsedProjects: string[] = readHere("collapsedProjects", []);
   /** Managers whose teams are folded beneath them on this device, by chat. */
-  foldedTeams: string[] = readLocal("foldedTeams", []);
+  foldedTeams: string[] = readHere("foldedTeams", []);
   /** When this device last showed each chat and project page, the newest few: the jump dialog's order. */
-  visits: Record<string, number> = readVisits(readLocal("visits", {}));
+  visits: Record<string, number> = readVisits(readHere("visits", {}));
   /** The agent's thinking shows in chats, styled apart; this device's choice. */
   showThinking: boolean = readLocal("showThinking", true);
   /** The tool calls agents made show in chats, between their responses; this device's choice. */
@@ -292,7 +327,7 @@ export class AppStore {
   projectOverride: { focus: string; open: Record<string, boolean> } = { focus: "", open: {} };
   notificationsEnabled: boolean = readLocal("notifications", false);
   /** Web Push is on for this browser: pushes reach it with no tab open. */
-  pushEnabled: boolean = readLocal("webPush", false);
+  pushEnabled: boolean = pushesOn();
   /** Why turning Web Push on did not work, as Settings says it. */
   pushProblem?: string;
   /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
@@ -314,7 +349,7 @@ export class AppStore {
   rowSize: RowSize = readLocal("rowSize", "regular");
   /** The coordinator's workers with their OS and icon, as its last `workers` named them, kept between
    *  runs so icons draw before the first snapshot; none without one. */
-  workerList: readonly WorkerAddress[] = readLocal<WorkerAddress[]>("workerList", []);
+  workerList: readonly WorkerAddress[] = readHere<WorkerAddress[]>("workerList", []);
   /** Plugin actions waiting on their plugin, by `uiBusyKey`. */
   uiBusy: ReadonlySet<string> = new Set();
 
@@ -377,6 +412,8 @@ export class AppStore {
    * Vendetta runs at most once. `again` once it has. @internal
    */
   unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean; server?: string }>();
+  /** Sends with files no connection has carried yet, their files being read: one that drops takes none of them. @internal */
+  preparing = new Set<string>();
   /** Sends a restart lost that this browser could not send again, said once per page load. @internal */
   lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. @internal */
@@ -396,7 +433,7 @@ export class AppStore {
   /** Kept notes are read from storage; until then nothing is written over them. @internal */
   keptReady = false;
   /** The voice limit last saved, so it is written only when it changes. @internal */
-  voiceLimit = readLocal<number | undefined>("voiceMaxSeconds", undefined);
+  voiceLimit = readHere<number | undefined>("voiceMaxSeconds", undefined);
   /** Failed messages being sent again, so a second click does not send them twice. @internal */
   retrying = new Set<string>();
   /** Callers waiting for the full state a refresh asked for. @internal */
@@ -435,6 +472,7 @@ export class AppStore {
       window.focus();
       this.openPush(target);
     });
+    webPush.onAsked((target) => this.showsPush(target));
     this.speaker.onChange = () => this.changed();
     this.alerts.listen();
     this.speaker.narrate = (text, part) => this.narrate(text, part);
@@ -442,7 +480,16 @@ export class AppStore {
     if (stored) {
       this.server = stored.server;
       this.hasCredentials = true;
+      this.device = stored.device;
     }
+    // Another tab ended this pairing: what this one shows goes with it, and is not kept again.
+    window.addEventListener("storage", ({ key }) => {
+      const named = key === null || key === "vendetta.servers";
+      if (!named || this.over || !this.hasCredentials || credentials.load()) return;
+      this.over = true;
+      location.reload();
+    });
+    if (this.discards) this.discards.onmessage = ({ data }) => this.discarded(String(data));
     void keptVoice.load().then((saved) => {
       const known = new Set(this.kept.map((k) => k.clientId));
       this.kept = [...saved.filter((k) => !known.has(k.clientId)), ...this.kept];
@@ -452,26 +499,35 @@ export class AppStore {
     // Unsent attachments and kept voice notes live only here: ask the browser not to evict them.
     void persistStorage();
     void this.blobs.prune();
-    persistence.load().then((saved) => {
-      if (saved && this.state.epoch === "") {
+    Promise.all([persistence.load(), heldSends.load()]).then(([saved, held]) => {
+      if ((saved || Object.keys(held).length) && this.state.epoch === "") {
         // A send the page ended before Vendetta answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
-        this.state = chat.failUnconfirmed(saved)[0];
+        // One held since the owner chose another server goes by itself.
+        this.state = this.takeHeld(saved ?? this.state, held);
+        const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.held]);
+        this.state = failed;
+        this.record(unconfirmed);
+        this.settleHeld();
       }
       this.loaded = true;
       this.changed();
       this.start();
+      this.brokenLink();
       this.voiceLink();
       this.conversationLink();
       this.pushLink();
       this.openLinkedReference();
+      if (this.hasCredentials) this.serverLink();
       if (this.route.kind === "command") this.enterCommand();
+      const visit = visiting();
+      if (visit) this.showToast(`Now on ${placeHere()?.name}, where the ${visit === "link" ? "link leads" : "notification came from"}`);
     });
     window.addEventListener("hashchange", () => {
       // A key took this address up already ([`catchUpRoute`]).
       const caught = this.caughtUp === location.hash;
       this.caughtUp = undefined;
-      if (!caught) this.followHash();
+      if (!caught && !this.leaving) this.followHash();
     });
     this.noteVisit();
     const updatePresence = () => this.setForeground(this.computeForeground());
@@ -530,6 +586,7 @@ export interface AppStore
     NavigationSlice,
     ConnectionSlice,
     SendingSlice,
+    ServersSlice,
     PreferencesSlice,
     PresenceSlice,
     MediaAndVoiceSlice {}
@@ -542,6 +599,7 @@ for (const slice of [
   NavigationSlice,
   ConnectionSlice,
   SendingSlice,
+  ServersSlice,
   PreferencesSlice,
   PresenceSlice,
   MediaAndVoiceSlice,

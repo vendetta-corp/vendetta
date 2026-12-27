@@ -26,6 +26,8 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | Code | Meaning |
 | --- | --- |
 | `received` | — |
+| `waits` | The agents could not be listed: it waits, and goes once they can be. |
+| `taken_back` | A Stop came before it was sent: it is not sent. |
 | `dispatching` | — |
 | `handled` | — |
 | `accepted` | — |
@@ -98,12 +100,12 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_own_terminal` | This agent shares the control process's own terminal. |
 | `worker_not_foreground` | This agent does not own the foreground terminal. |
 | `worker_approval` | A provider approval requires human interaction in the agent terminal. |
-| `worker_unknown_state` | The agent state does not allow this input; inspect its terminal. |
+| `worker_unknown_state` | What the agent is doing is not known this moment; send it again shortly. |
 | `worker_question_pending` | A pending question must be answered through its native dialog. |
-| `worker_native_inspection` | The native question state could not be safely inspected. |
+| `worker_native_inspection` | The agent could not take it this moment; send it again shortly. |
 | `worker_no_terminal` | This agent has no terminal that Vendetta can type into. |
 | `worker_not_running` | The agent isn't working on a turn. |
-| `worker_stopped` | A turn or command was stopped with Escape in this agent's terminal, so this was not sent. The agent takes messages from Vendetta again once something is typed there. |
+| `worker_stopped` | A turn or command was stopped with Escape in this agent's terminal, so this was not sent. The agent waits for its owner: a message typed there continues it. |
 | `worker_working` | The agent is working, and what was asked waits for it to be idle. |
 | `worker_terminal_prompt` | A dialog in the agent's terminal waits for an answer there. |
 | `worker_terminal_draft` | The message box of the agent's terminal has something else unsent in it. |
@@ -116,6 +118,9 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_after_turn` | Send now found the message still waiting, but the running turn already took an earlier one: it goes when that turn ends; nothing was interrupted. |
 | `worker_busy` | Another key sequence is already being typed into the agent's pane. |
 | `worker_conversation_unknown` | The agent's terminal may show another conversation than the one listed. |
+| `worker_disk_full` | The disk of the agent's computer has no room to save the message. |
+| `worker_ended` | The agent isn't running; what waits for it goes once it runs again. |
+| `worker_files_gone` | A file the message names is no longer there. |
 
 ## Causes
 
@@ -134,4 +139,9 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `invalid` | — |
 | `changed` | — |
 | `unknown_agent` | — |
-| `unclassified` | — |
+| `connection_closed` | The router's connection to its worker had ended: each call fails at once until the router connects again. |
+| `no_connection` | The worker took no new connection beside one a call holds up. |
+| `no_time` | The time for it was up before it was asked. |
+| `unanswered` | The worker answered that the place it asked was not reached or did not answer. |
+| `worker_error` | The worker answered with an error that has no code here. |
+| `router` | The router could not use the answer, or refused by itself. |

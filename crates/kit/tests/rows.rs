@@ -240,3 +240,25 @@ fn routine_team_updates_fold_into_runs_that_never_cut_at_the_window() {
         }
     }
 }
+
+/// A thought ends its message's row group while the agent runs only in the newest message.
+#[test]
+fn a_running_turn_after_a_thought_is_a_message_of_its_own() {
+    let turn = |id: &str, responses: Value, thinking: Value| {
+        json!({"id": id, "from": "agent", "ts": 1, "kind": "text", "text": "", "format": "progress",
+            "responses": responses, "thinking": thinking})
+    };
+    let messages = held(&json!([
+        turn("10", json!(["Words", "A thought"]), json!([1])),
+        turn("11", json!(["⏺ Bash(x)", "More"]), json!([])),
+    ]));
+    let options = RowsOptions {
+        rows: 60,
+        show_thinking: true,
+        show_tool_calls: true,
+        show_live_diffs: true,
+        running: true,
+        mode: vendetta_kit::transcript::ViewMode::Normal,
+    };
+    assert_eq!(rows::row_count(&messages, 0, &options), 3);
+}

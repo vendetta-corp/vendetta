@@ -157,6 +157,12 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "app_snapshot"
                 | "auto_delete_plan"
                 | "caller_identity"
+                | "chat_log"
+                | "chat_log_changes"
+                | "chat_log_chats"
+                | "chat_log_file"
+                | "chat_log_page"
+                | "chat_log_row"
                 | "check_links"
                 | "check_project_file"
                 | "conversation_unsaved"
@@ -173,6 +179,7 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "page_state"
                 | "picture_targets"
                 | "pins"
+                | "waiting_deletions"
                 | "preview_schedule"
                 | "read_page"
                 | "process_gone"
@@ -197,6 +204,29 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "ui_page"
                 | "ui_set_page"
                 | "worker_status"
+        )
+}
+
+/// Whether a call of another worker's changes nothing here, so that asking it
+/// twice is as good as once: the reads above, and those of its own machine.
+pub(crate) fn changes_nothing(method: &str) -> bool {
+    is_read_method(method)
+        || matches!(
+            method,
+            "agent_instructions"
+                | "agent_place"
+                | "chat_people"
+                | "host_list"
+                | "host_options"
+                | "jobs"
+                | "person_notes"
+                | "prepare_agent_messages"
+                | "read_agent_file"
+                | "read_agent_file_image"
+                | "read_final"
+                | "sandbox_project_remove_plan"
+                | "sandbox_runtimes"
+                | "wait_for_agent"
         )
 }
 
@@ -510,6 +540,9 @@ impl Control {
         {
             project = name.clone();
         }
+        let carried =
+            vendetta_agents::agents::session_profiles::carried(agent.pid, &identity.start)
+                .unwrap_or_default();
         let mut described = vendetta_protocol::rpc::agents::Described {
             id: id.to_owned(),
             provider: agent.provider.to_string(),
@@ -534,10 +567,8 @@ impl Control {
             tmux_session_id: String::new(),
             tmux_session_name: String::new(),
             managed: false,
-            launch_token: vendetta_agents::agents::session_profiles::process_marker(
-                agent.pid,
-                &identity.start,
-            ),
+            launch_token: carried.profile,
+            chat: carried.chat,
             server_key: identity.server.clone(),
             source: agent.source.clone(),
             question_pending: agent.question_pending,
@@ -557,6 +588,8 @@ impl Control {
             turn_started_ms: agent.turn_started_ms,
             permission_mode: agent.permission_mode.clone(),
             choice_ms: agent.choice_ms,
+            saves_messages: !agent.session_id.is_empty()
+                && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str()),
         };
         if let Some(pane) = pane {
             described.project = pane.project().to_owned();

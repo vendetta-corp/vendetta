@@ -34,6 +34,26 @@ pub struct Snapshot {
     pub agents: Option<Vec<Usage>>,
     pub processes: Vec<Usage>,
     pub sandboxes: Vec<SandboxUsage>,
+    /// Its own Claude login as the coordinator's stand-in; none where there is
+    /// no coordinator's to stand in for.
+    pub reserve: Option<Reserve>,
+}
+
+/// `claude_login`'s `reserve`, in its worker's words.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reserve {
+    /// `off`, `starting`, `missing`, `expired`, `ready`, `in_use`.
+    pub state: String,
+    pub label: String,
+    pub text: String,
+}
+
+impl Reserve {
+    /// The owner has to sign in there.
+    pub fn asks(&self) -> bool {
+        matches!(self.state.as_str(), "missing" | "expired")
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

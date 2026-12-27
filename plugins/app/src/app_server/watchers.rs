@@ -13,12 +13,12 @@ pub(super) fn resubscribe(
     if events.as_ref().is_some_and(|client| !client.closed()) {
         return Some(false);
     }
-    *events = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")
-        .and_then(|client| {
-            client.subscribe(topics)?;
-            Ok(client)
-        })
-        .ok();
+    *events = vendetta_protocol_rt::deadline::by(Instant::now() + CALL_TIMEOUT, || {
+        let client = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
+        client.subscribe(topics)?;
+        anyhow::Ok(client)
+    })
+    .ok();
     if events.is_none() {
         thread::sleep(Duration::from_secs(5));
         return None;
@@ -426,7 +426,6 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                 thread::sleep(FEATURES_TICK);
                 if checked.elapsed() >= recheck {
                     checked = Instant::now();
-                    // On the plugin's shared connection, not a new one each time.
                     let client = client(&shared).ok();
                     shared.tasks.store(
                         client.as_deref().is_some_and(tasks_served_by),
@@ -619,6 +618,25 @@ pub(super) fn watch_known_projects(shared: Arc<Shared>) -> Result<()> {
     Ok(())
 }
 
+/// The projects of this person's own ended conversations, the newest updated
+/// first. What another shares is listed as the share, never as one of theirs.
+pub(super) fn ended_projects(entries: &Value) -> Vec<String> {
+    let mut entries = super::projections::history_entries(entries);
+    entries.retain(|entry| {
+        entry.state == wire::TopicState::Exited
+            && !entry.project.is_empty()
+            && entry.shared.is_none()
+    });
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
+    let mut projects: Vec<String> = Vec::new();
+    for entry in entries {
+        if !projects.contains(&entry.project) {
+            projects.push(entry.project);
+        }
+    }
+    projects
+}
+
 /// The projects home lists with no chats, as the worker knows them: each
 /// part it answers replaces `known`'s.
 fn known_projects(
@@ -632,16 +650,7 @@ fn known_projects(
         known.sandboxes = crate::app::list::KnownProjects::sandboxes_of(listed);
     }
     if let Ok(listed) = client.call_timeout("list_history", json!({}), CALL_TIMEOUT) {
-        let mut entries = super::projections::history_entries(&listed["entries"]);
-        entries
-            .retain(|entry| entry.state == wire::TopicState::Exited && !entry.project.is_empty());
-        entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
-        known.history.clear();
-        for entry in entries {
-            if !known.history.contains(&entry.project) {
-                known.history.push(entry.project);
-            }
-        }
+        known.history = ended_projects(&listed["entries"]);
     }
     if let Ok(files) = client.call_timeout("project_files", json!({}), CALL_TIMEOUT) {
         known.files.clear();

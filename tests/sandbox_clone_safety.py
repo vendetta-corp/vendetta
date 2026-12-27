@@ -14,10 +14,12 @@ Usage: tests/sandbox_clone_safety.py [--keep] [CHECK...]
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -228,6 +230,17 @@ class Project:
 READS = 'for-each-ref'
 # A provisioner's calls, which name the command a pipe runs after: its faults leave them out.
 CALLS = ['"method":']
+
+
+def a_started_sandbox_can_be_entered(world):
+    """The runtime's start answers once a command can run inside, as every check here relies on."""
+    demo = Project(world, 'entered', host=None)
+    demo.add()
+    for _ in range(5):
+        for call in ('stop', 'start'):
+            answer = world.boxes.call(call, {'name': demo.container})
+            assert 'ok' in answer, answer
+        demo.inside('test -L ~/.gitconfig')
 
 
 def start_keeps_the_clone(world):
@@ -455,36 +468,53 @@ def a_fetch_keeps_what_only_it_has(world):
 
 
 def words_beside_the_runtimes_say_nothing(world):
-    """Four calls at a time over one ssh connection, in a shell that warns: what is not there is none."""
+    """Four calls at a time over ssh, which warns, as the host's shell does: what is not there is none."""
     folder = world.short / 'words'
     folder.mkdir()
     podman, ssh, log = folder / 'podman', folder / 'ssh', folder / 'ssh.log'
     warning = 'bash: warning: setlocale: LC_ALL: cannot change locale (x): No such file or directory'
     podman.write_text(f'#!/bin/sh\necho "{warning}" >&2\necho "Error: no such volume gone" >&2\nexit 125\n')
-    # What ssh itself says, kept to see that it said it.
-    log.touch()
-    ssh.write_text(f'#!/bin/bash\nexec 3>&2\nexec {shutil.which("ssh")} "$@" 2> >(tee -a {log} >&3)\n')
+    # What ssh says goes through a helper slower than ssh itself, and is kept to see that it said it.
+    ssh.write_text(f'#!/bin/bash\nexec 3>&2\n'
+                   f'exec {shutil.which("ssh")} "$@" 2> >(sleep 0.2; exec tee -a {log} >&3)\n')
     for program in (podman, ssh):
         program.chmod(0o755)
     settings = {'ssh': 'remote', 'ssh_config': str(world.remote.config), 'runtime': 'podman',
                 'runtime_path': str(podman)}
     call = json.dumps({'method': 'volume', 'params': {'name': 'gone'}, 'program': None, 'deadline_ms': 60000,
                        'settings': settings})
+    runtime = folder / 'run'
+    runtime.mkdir(mode=0o700)
+    env = dict(world.env, XDG_RUNTIME_DIR=str(runtime), PATH=f'{folder}:{world.env["PATH"]}')
 
-    def ask(folder):
-        env = dict(world.env, XDG_RUNTIME_DIR=str(folder), PATH=f'{ssh.parent}:{world.env["PATH"]}')
+    def ask(_):
         return run([str(build.BIN / 'vendetta-provision-ssh'), 'call', call], env=env, check=False).stdout.strip()
-    # Those that find no shared connection each open one; all but the first say so.
-    for turn in range(20):
-        runtime = folder / str(turn)
-        runtime.mkdir(mode=0o700)
+
+    def four_find_none():
+        log.write_text('')
         with ThreadPoolExecutor(4) as pool:
-            answers = list(pool.map(ask, [runtime] * 4))
-        reaper.end_ssh_masters(runtime)
-        assert [json.loads(answer) for answer in answers] == [{'ok': None}] * 4, (answers, log.read_text())
-        if 'disabling multiplexing' in log.read_text():
-            return
-    raise AssertionError(f'ssh never said that a connection was there: {log.read_text()}')
+            answers = list(pool.map(ask, range(4)))
+        said = log.read_text()
+        assert [json.loads(answer) for answer in answers] == [{'ok': None}] * 4, (answers, said)
+        assert said.count(warning) == 4, said
+        return said
+    # One opens the shared connection; the others go without until it is there.
+    four_find_none()
+    control = runtime / 'vendetta/ssh'
+    [shared] = [path for path in control.iterdir() if path.is_socket()]
+    reaper.end_ssh_masters(runtime)
+    # Killed, it leaves its socket: while another call opens a new one, ssh says so to each that goes without.
+    shared.unlink(missing_ok=True)
+    with socket.socket(socket.AF_UNIX) as left:
+        left.bind(str(shared))
+    opening = os.open(control, os.O_RDONLY)
+    try:
+        fcntl.flock(opening, fcntl.LOCK_EX)
+        said = four_find_none()
+    finally:
+        os.close(opening)
+    refused = [line for line in said.splitlines() if line.startswith('Control socket connect(')]
+    assert len(refused) == 4 and all('Connection refused' in line for line in refused), said
 
 
 def a_cut_fetch_is_an_error(world):
@@ -559,12 +589,57 @@ def a_local_sandboxes_changes_count(world):
     demo.assert_gone()
 
 
-CHECKS = [start_keeps_the_clone, a_cut_clone_is_finished, a_failed_create_leaves_no_container,
+def other_repositories_count_as_the_clone_does(world):
+    """What agents have beside the clone needs --force too, running, stopped or without a container;
+    files in no repository are only named."""
+    beside, chat = (f'/home/agent/.local/share/{folder}' for folder in ('projects', 'vendetta/chats/2026-12-01-a'))
+    said = ("'s clone/deps/lib, 1 commit not pushed would be lost",
+            "'s ~/projects/shop, 1 change not committed and 1 commit not pushed would be lost",
+            "'s chats/2026-12-01-a/shop, 2 commits not pushed would be lost")
+    files = ("'s ~/projects/notes, 1 file in no repository goes too", "'s chats, 1 file in no repository goes too")
+
+    def named(texts):
+        return [text for text in files if text in ' '.join(texts)]
+    for host in ('lab', None):
+        demo = Project(world, f'beside-{host or "here"}', host)
+        demo.add()
+        demo.inside(f'mkdir -p {beside}/notes && echo n > {beside}/notes/n && git init -q -b main {beside}/shop && '
+                    f'cd {beside}/shop && {COMMIT} -q --allow-empty -m shop && echo x > new && '
+                    f'git clone -q {beside}/shop {chat}/shop && echo n > {chat}/n && cd {chat}/shop && '
+                    f'{COMMIT} -q --allow-empty -m chat')
+        demo.inside('echo deps >> .git/info/exclude && git init -q deps/lib && cd deps/lib && '
+                    f'{COMMIT} -q --allow-empty -m lib')
+        demo.refused_purge(*said)
+        assert demo.running(), 'a refused purge stopped it'
+        world.sandbox('stop', demo.name)
+        demo.refused_purge(*said)
+        world.sandbox('remove', demo.name)
+        demo.refused_purge(*said)
+        world.sandbox('create', demo.name)
+        # Pushed, and a host's remotes have all of it.
+        demo.inside(f'git -C {beside}/shop remote add origin https://example.com/shop.git && '
+                    f'git -C {chat}/shop remote set-url origin https://example.com/shop.git')
+        demo.inside(f'rm -rf deps {beside}/shop/new && git -C {beside}/shop update-ref refs/remotes/origin/main main && '
+                    f'git -C {chat}/shop update-ref refs/remotes/origin/main main')
+        plan = demo.plan()
+        assert named(plan['lines']) == [*files] and not plan['warnings'], plan
+        # A file more is no other plan.
+        demo.inside(f'echo n > {beside}/notes/n2')
+        assert demo.plan()['plan'] == plan['plan']
+        demo.inside(f'rm {beside}/notes/n2')
+        purged = world.sandbox('remove', demo.name, '--purge').stdout
+        assert named([purged]) == [*files], purged
+        demo.assert_gone()
+
+
+CHECKS = [a_started_sandbox_can_be_entered, start_keeps_the_clone, a_cut_clone_is_finished,
+          a_failed_create_leaves_no_container,
           recreate_has_the_image_first, a_failed_recreate_is_finished, a_create_with_no_answer_is_not_called_gone,
           a_full_disk_keeps_the_container, unread_is_not_none, a_purge_takes_only_what_is_elsewhere,
           a_clean_one_is_purged_whatever_its_stop_says, work_done_until_it_stops_is_kept,
           a_fetch_keeps_what_only_it_has, a_cut_fetch_is_an_error, a_cut_copy_changes_nothing,
-          an_unfinished_project_moves, a_local_sandboxes_changes_count, words_beside_the_runtimes_say_nothing]
+          an_unfinished_project_moves, a_local_sandboxes_changes_count,
+          other_repositories_count_as_the_clone_does, words_beside_the_runtimes_say_nothing]
 
 
 def main():

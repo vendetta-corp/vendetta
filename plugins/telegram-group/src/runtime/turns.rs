@@ -169,8 +169,16 @@ pub(super) fn sync_persisted_turns(
     state.save_if_changed()
 }
 
-/// The conversation of an agent no longer listed, asked of the worker by its key.
-fn left_behind(feed: &dyn WorkerClient, key: &str) -> Result<Option<HistoryListing>> {
+/// What the worker has of the conversation of an agent no longer listed.
+enum Left {
+    Entry(Box<HistoryListing>),
+    /// It was deleted, or its worker removed.
+    Deleted,
+    /// Neither: the worker may only fail to list it.
+    Unlisted,
+}
+
+fn left_behind(feed: &dyn WorkerClient, key: &str) -> Result<Left> {
     let listed = worker_request(
         feed,
         &ListHistory {
@@ -181,11 +189,18 @@ fn left_behind(feed: &dyn WorkerClient, key: &str) -> Result<Option<HistoryListi
         RPC_TIMEOUT,
     )?;
     let mut entries = listed.entries.into_iter();
-    Ok(entries.find(|entry| entry.conversation_key == key))
+    if let Some(entry) = entries.find(|entry| entry.conversation_key == key) {
+        return Ok(Left::Entry(Box::new(entry)));
+    }
+    let mut deleted = listed.deleted.iter();
+    Ok(match deleted.any(|named| named.conversation_key == key) {
+        true => Left::Deleted,
+        false => Left::Unlisted,
+    })
 }
 
 /// Whether the owner took a conversation listed nowhere from its agent: its process runs another
-/// now, as after a clear, or it was deleted. One the worker only fails to list is neither.
+/// now, as after a clear, or its project was removed.
 fn was_left(feed: &dyn WorkerClient, agents: &[AgentInfo], process_key: &str) -> Result<bool> {
     // An agent whose conversation is not known goes by its process.
     let runs_another = |agent: &AgentInfo| {
@@ -198,7 +213,7 @@ fn was_left(feed: &dyn WorkerClient, agents: &[AgentInfo], process_key: &str) ->
     }
     let process_key = process_key.to_owned();
     let gone = worker_request(feed, &ProcessGone { process_key }, RPC_TIMEOUT)?;
-    Ok(gone.deleted || gone.project_removed)
+    Ok(gone.project_removed)
 }
 
 /// Reads each request whose agent is not at work on it, until it is settled. One that isn't by
@@ -263,9 +278,13 @@ pub(super) fn settle_turns(
         }
         let mut exited = None;
         if live.is_none() {
-            let left = left_behind(feed, &key).and_then(|found| {
-                exited = found;
-                Ok(exited.is_none() && was_left(feed, agents, &turn.process_key)?)
+            let left = left_behind(feed, &key).and_then(|left| match left {
+                Left::Entry(entry) => {
+                    exited = Some(entry);
+                    Ok(false)
+                }
+                Left::Deleted => Ok(true),
+                Left::Unlisted => was_left(feed, agents, &turn.process_key),
             });
             match left {
                 Ok(true) => {

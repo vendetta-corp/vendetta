@@ -3,8 +3,10 @@
 //! web client's `Message`, `Topic`, and `ProjectGroup` have
 //! (`web/src/kit/models.ts`), so the store takes it with `JSON.parse` alone.
 use crate::chat::{self, Chat, ChatReport, Effect};
+use crate::log_view::LogLine;
 use crate::models::{Delivery, Message, Picture, Topic};
 use crate::rows;
+use crate::wasm_log::KitLogBook;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use vendetta_app_wire as wire;
@@ -191,6 +193,12 @@ struct WebMessage<'a> {
     /// a resolved thread's carry every question's.
     #[serde(skip_serializing_if = "Option::is_none")]
     question_titles: Option<Vec<String>>,
+    /// Drawn from the message log: what a reply names, `CHAT.KEY`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    row: Option<&'a str>,
+    /// Said in a chat of the message log, which never got it.
+    #[serde(skip_serializing_if = "skip")]
+    unlogged: bool,
 }
 
 /// The media marks name, as the wire has them.
@@ -279,6 +287,8 @@ fn message(m: &Message) -> WebMessage<'_> {
             .as_ref()
             .map(crate::asked::title)
             .map(|t| if t.is_empty() { vec![] } else { vec![t] }),
+        row: m.row.as_deref(),
+        unlogged: m.unlogged,
     }
 }
 
@@ -313,6 +323,7 @@ fn topic(t: &Topic) -> Value {
     set("choiceMs", json!(t.choice_ms));
     set("stoppingMs", json!(t.stopping_ms));
     set("staleBuild", json!(t.stale_build));
+    set("deletion", json!(t.deletion_note()));
     set("history", json!(t.history));
     set("ended", json!(t.ended));
     set("sandbox", json!(t.sandbox));
@@ -322,6 +333,7 @@ fn topic(t: &Topic) -> Value {
     set("shared", json!(t.shared));
     set("start", json!(t.start));
     set("conversation", json!(t.conversation));
+    set("log", json!(t.log));
     set("fleetKey", json!(t.fleet_key));
     set("provider", json!(t.provider));
     set("snoozedUntilMs", json!(t.snoozed_until_ms));
@@ -533,11 +545,16 @@ struct WebRow<'a> {
     day: bool,
 }
 
-/// What a chat draws (`rows::ChatRows`), in the web's shapes.
-fn rows_json(list: &[Message], day_starts: &[i64], drawn: &rows::ChatRows) -> String {
+/// What a chat draws (`rows::ChatRows`), in the web's shapes, and the `lines` between its rows.
+pub(crate) fn rows_json(
+    list: &[Message],
+    day_starts: &[i64],
+    drawn: &rows::ChatRows,
+    lines: &[LogLine],
+) -> String {
     let day = crate::row_look::day_of(day_starts);
     let days = crate::row_look::days(drawn, &day);
-    let out = json!({
+    let mut out = json!({
         "start": drawn.start,
         "earlier": drawn.earlier,
         "shown": drawn.shown.iter().map(message).collect::<Vec<_>>(),
@@ -552,6 +569,9 @@ fn rows_json(list: &[Message], day_starts: &[i64], drawn: &rows::ChatRows) -> St
         })).collect::<Vec<_>>(),
         "interrupted": drawn.interrupted,
     });
+    if !lines.is_empty() {
+        out["lines"] = json!(lines);
+    }
     serde_json::to_string(&out).unwrap_or_default()
 }
 
@@ -618,6 +638,20 @@ impl WebChatEngine {
             .is_some_and(|m| m.may_run_twice(server.as_deref()))
     }
 
+    /// The transcript entry a reply to a message names beside its ID.
+    #[wasm_bindgen(js_name = replyEntry)]
+    pub fn reply_entry(&self, topic: Option<String>, id: &str) -> Option<String> {
+        let entry = self.chat.reply_entry(topic.as_deref(), id)?;
+        Some(entry.to_owned())
+    }
+
+    /// Whether a send in a chat set aside still waits for Vendetta; none when it is in none.
+    #[wasm_bindgen(js_name = asideSending)]
+    pub fn aside_sending(&self, client_id: &str) -> Option<bool> {
+        let message = self.chat.find_aside(client_id)?;
+        Some(message.delivery == Some(Delivery::Sending))
+    }
+
     /// Sends still unconfirmed fail; the report's `failed` lists their client IDs.
     #[wasm_bindgen(js_name = failUnconfirmed)]
     pub fn fail_unconfirmed(&mut self, keep: Vec<String>) -> String {
@@ -663,18 +697,30 @@ impl WebChatEngine {
         self.chat.loading_older(topic.as_deref())
     }
 
+    /// What is held, for a hello's `known` (`Chat::known_keys`).
+    #[wasm_bindgen(js_name = knownKeys)]
+    pub fn known_keys(&self) -> Vec<String> {
+        self.chat.known_keys(chat::KNOWN_KEYS)
+    }
+
     #[wasm_bindgen(js_name = markRead)]
     pub fn mark_read(&mut self, topic: Option<String>, upto: f64) -> String {
         self.chat.mark_read(topic.as_deref(), upto as u64);
         report(&mut self.chat, vec![], false, Map::new())
     }
 
-    /// Marks a chat read to its newest message; the report's `upto` is the marker to send, if it advanced.
+    /// Marks a chat read to its newest message; the report's `upto` is the marker to send, if it
+    /// advanced, and `n` and `logChat` those of a chat of the message log (`Chat::mark_rows_read`),
+    /// with `all` also past what is drawn of it.
     #[wasm_bindgen(js_name = markAllRead)]
-    pub fn mark_all_read(&mut self, topic: Option<String>) -> String {
-        let upto = self.chat.mark_all_read(topic.as_deref());
+    pub fn mark_all_read(&mut self, topic: Option<String>, all: bool) -> String {
+        let (upto, rows) = self.chat.mark_shown_read(topic.as_deref(), all);
         let mut extra = Map::new();
         extra.insert("upto".into(), json!(upto));
+        if let Some((n, log_chat)) = rows {
+            extra.insert("n".into(), json!(n));
+            extra.insert("logChat".into(), json!(log_chat));
+        }
         report(&mut self.chat, vec![], false, extra)
     }
 
@@ -761,7 +807,7 @@ impl WebChatEngine {
 
     /// What a chat draws of its messages, as JSON: `{start, earlier, shown,
     /// rows: [{id, folded, messages}], status, threads: [{id, run, ending}],
-    /// interrupted, working}`, as `rows::chat_rows` works it out; days by the
+    /// interrupted, working, lines?}`, as `rows::chat_rows` works it out; days by the
     /// reader's local `day_starts` (`row_look::day_of`).
     pub fn rows(
         &self,
@@ -782,9 +828,57 @@ impl WebChatEngine {
             running,
             mode: crate::transcript::ViewMode::parse(mode),
         };
-        let list = self.chat.list(&chat::key(topic.as_deref()));
+        let list = self.chat.drawn(&chat::key(topic.as_deref()));
         let starts: Vec<i64> = day_starts.into_iter().map(|start| start as i64).collect();
-        rows_json(list, &starts, &rows::chat_rows(list, &options))
+        let drawn = rows::chat_rows(list, &options);
+        let logged = self.chat.logged(topic.as_deref());
+        let lines = logged.map_or_else(Vec::new, |logged| logged.lines(&drawn));
+        rows_json(list, &starts, &drawn, &lines)
+    }
+
+    /// Draws a chat of the message log anew (`Chat::draw_logged`): its rows, what a reply quotes and
+    /// what is spoken are of the last drawing. How long until it is to be called again though nothing
+    /// changed.
+    #[wasm_bindgen(js_name = drawLogged)]
+    pub fn draw_logged(&mut self, topic: &str, book: &mut KitLogBook, now_ms: f64) -> Option<f64> {
+        let again_ms = self.chat.draw_logged(topic, &mut book.0, now_ms as i64);
+        again_ms.map(|ms| ms as f64)
+    }
+
+    /// Whether a chat is drawn from its messages, with a `log` or without (`Chat::draws_messages`).
+    #[wasm_bindgen(js_name = drawsMessages)]
+    pub fn draws_messages(&self, topic: &str) -> bool {
+        self.chat.draws_messages(topic)
+    }
+
+    /// How much text each message a chat draws has, oldest first.
+    #[wasm_bindgen(js_name = drawnSizes)]
+    pub fn drawn_sizes(&self, topic: Option<String>) -> Vec<u32> {
+        let list = self.chat.drawn(&chat::key(topic.as_deref()));
+        let units = |text: &str| text.encode_utf16().count() as u32;
+        list.iter().map(|m| units(&m.text)).collect()
+    }
+
+    /// When the oldest and the newest of them were said; empty without any.
+    #[wasm_bindgen(js_name = drawnSpan)]
+    pub fn drawn_span(&self, topic: Option<String>) -> Vec<f64> {
+        let span = self.chat.drawn_span(&chat::key(topic.as_deref()));
+        span.map_or_else(Vec::new, |(from, to)| vec![from as f64, to as f64])
+    }
+
+    /// Where a message a chat draws stands among them.
+    #[wasm_bindgen(js_name = drawnAt)]
+    pub fn drawn_at(&self, topic: Option<String>, id: &str) -> Option<u32> {
+        let at = self.chat.drawn_at(&chat::key(topic.as_deref()), id)?;
+        Some(at as u32)
+    }
+
+    /// The messages a chat draws that have attachments, as JSON.
+    #[wasm_bindgen(js_name = drawnMedia)]
+    pub fn drawn_media(&self, topic: Option<String>) -> String {
+        let list = self.chat.drawn(&chat::key(topic.as_deref())).iter();
+        let media: Vec<_> = list.filter(|m| !m.blobs.is_empty()).map(message).collect();
+        serde_json::to_string(&media).unwrap_or_default()
     }
 
     /// How many rows a chat's messages from `from` on draw.
@@ -806,14 +900,14 @@ impl WebChatEngine {
             running: false,
             mode: crate::transcript::ViewMode::parse(mode),
         };
-        let list = self.chat.list(&chat::key(topic.as_deref()));
+        let list = self.chat.drawn(&chat::key(topic.as_deref()));
         rows::row_count(list, from as usize, &options) as u32
     }
 
     /// A chat's newest `last` messages with each question's resolved menus
     /// as one thread, as JSON: `{shown, threads: [{id, run, ending}]}`.
     pub fn questions(&self, topic: Option<String>, last: u32) -> String {
-        let list = self.chat.list(&chat::key(topic.as_deref()));
+        let list = self.chat.drawn(&chat::key(topic.as_deref()));
         let tail = list[list.len().saturating_sub(last as usize)..].to_vec();
         let (shown, folded) = rows::question_threads(tail);
         let out = json!({

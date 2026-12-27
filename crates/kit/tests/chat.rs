@@ -470,7 +470,9 @@ fn an_endpoint_switch_reports_every_carried_message() {
 fn a_snapshot_after_a_gap_asks_for_older_pages_until_it_meets_what_was_held() {
     let mut chat = Chat::new();
     // Held from before: 100..110. The server restarted and sent 300..320.
-    chat.apply(&snapshot("e1", 100..110, false));
+    let mut held = snapshot("e1", 100..110, false);
+    held["messages"][9]["history"] = json!(true);
+    chat.apply(&held);
     let effects = chat.apply(&snapshot("e2", 300..320, true));
     assert_eq!(asks(&effects), ["300"]);
     assert!(chat.loading_older(Some("t1")));
@@ -489,6 +491,29 @@ fn a_snapshot_after_a_gap_asks_for_older_pages_until_it_meets_what_was_held() {
     assert!(!chat.loading_older(Some("t1")) && chat.has_older(Some("t1")));
     assert_eq!(ids(&chat), (100..320).collect::<Vec<_>>());
     assert!(chat.state.gaps.is_empty());
+}
+
+/// The server restarted and read the chat's history only after the app was back.
+#[test]
+fn history_read_after_the_snapshot_joins_what_the_chat_held() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot("e1", 100..110, false));
+    let mut back = snapshot("e2", 0..0, false);
+    back["topics"][0]["history"] = json!("retrying");
+    chat.apply(&back);
+    assert_eq!(ids(&chat), (100..110).collect::<Vec<_>>());
+    let history = |id: u64| {
+        let mut wire = message(id);
+        wire["history"] = json!(true);
+        wire
+    };
+    let newer = (110..130).map(history).collect::<Vec<_>>();
+    chat.apply(&json!({"type": "messages", "seq": 2, "messages": newer}));
+    let mut topic = back["topics"][0].clone();
+    topic.as_object_mut().unwrap().remove("history");
+    chat.apply(&json!({"type": "topic", "seq": 3, "topic": topic}));
+    assert_eq!(ids(&chat), (100..130).collect::<Vec<_>>());
+    assert!(chat.state.topics["t1"].history.is_none());
 }
 
 #[test]
@@ -688,8 +713,11 @@ fn known_keys_list_the_newest_messages_first_up_to_the_limit() {
             {"id": "3", "from": "agent", "ts": 20, "kind": "text", "text": "root", "format": "markdown", "same": ["k2"]}
         ]
     }));
-    assert_eq!(chat.known_keys(10), ["t1/k3", "t1/k4", "/k2", "t1/k1"]);
-    assert_eq!(chat.known_keys(3), ["t1/k3", "t1/k4", "/k2"]);
+    assert_eq!(
+        chat.known_keys(10),
+        ["t1/k3@30", "t1/k4@30", "/k2@20", "t1/k1@10"]
+    );
+    assert_eq!(chat.known_keys(3), ["t1/k3@30", "t1/k4@30", "/k2@20"]);
     assert_eq!(chat.activity(&chat.state.topics["t1"]), 30);
     let client = json!({"topic": "t1", "ts": 40, "text": "hi"});
     assert!(chat.add_outgoing("c1", &client));
@@ -798,4 +826,498 @@ fn a_gap_is_filled_from_messages_the_chat_does_not_hold() {
     );
     chat.apply(&older("200", 101..200, true));
     assert_eq!(ids(&chat).len(), 100);
+}
+
+/// A snapshot of a server started as `epoch`, holding `messages` of chat t1.
+fn restarted(epoch: &str, messages: &[Value]) -> Value {
+    let mut frame = snapshot(epoch, 0..0, false);
+    frame["messages"] = json!(messages);
+    frame
+}
+
+/// What `from` said in chat t1 at `at` seconds: live, its ID by the server's clock, or as the
+/// transcript has it.
+fn said(from: &str, text: &str, at: u64, history: bool) -> Value {
+    let id = at * 1_000_000 + if history { 500 } else { 0 };
+    json!({"id": id.to_string(), "topic": "t1", "from": from, "ts": at * 1000, "kind": "text",
+        "format": "plain", "text": text, "same": [text], "history": history})
+}
+
+/// The next event's number.
+fn next_seq() -> u64 {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(2);
+    SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn told(chat: &mut Chat, message: Value) {
+    chat.apply(&json!({"type": "message", "seq": next_seq(), "message": message}));
+}
+
+/// A chat's transcript as the server read it, `more` before it.
+fn caught_up(messages: &[Value], more: bool) -> Value {
+    json!({"type": "messages", "seq": next_seq(), "catch_up": true, "older": more, "messages": messages})
+}
+
+fn held(chat: &Chat) -> Vec<String> {
+    let list = chat.list("t1").iter();
+    list.map(|m| format!("{}@{}", m.text, m.ts / 1000))
+        .collect()
+}
+
+/// The same words said again are another message: each live one shows one entry alone.
+#[test]
+fn each_live_message_takes_the_place_of_its_own_entry_alone() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot("e1", 0..0, false));
+    told(&mut chat, said("owner", "continue", 100, false));
+    told(&mut chat, said("agent", "Done.", 131, false));
+    chat.apply(&caught_up(
+        &[
+            said("owner", "continue", 40, true),
+            said("agent", "Done.", 50, true),
+            said("owner", "continue", 101, true),
+            said("agent", "Done.", 130, true),
+            said("owner", "continue", 160, true),
+        ],
+        false,
+    ));
+    let whole = [
+        "continue@40",
+        "Done.@50",
+        "continue@100",
+        "Done.@131",
+        "continue@160",
+    ];
+    assert_eq!(held(&chat), whole);
+    // Sent again, nothing is there twice.
+    chat.apply(&caught_up(&[said("owner", "continue", 101, true)], false));
+    assert_eq!(held(&chat), whole);
+    // The hello names what it holds one by one, a reply's entry as shown by it.
+    let known = chat.known_keys(10);
+    let named = |id: &str| known.iter().any(|line| line == &format!("t1/#{id}"));
+    assert!(
+        named("40000500") && named("101000500+100000000") && named("130000500+"),
+        "{known:?}"
+    );
+}
+
+/// Its own prompt stands for the entry the server says, whichever is nearer.
+#[test]
+fn the_server_says_which_entry_an_owners_message_is() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot("e1", 0..0, false));
+    let own = said("owner", "continue", 100, false);
+    told(&mut chat, own.clone());
+    let mut frame = caught_up(&[said("owner", "continue", 99, true)], false);
+    frame["copies"] = json!({own["id"].as_str().unwrap(): "130000500"});
+    chat.apply(&frame);
+    assert_eq!(held(&chat), ["continue@99", "continue@100"]);
+    chat.apply(&caught_up(&[said("owner", "continue", 130, true)], false));
+    assert_eq!(held(&chat), ["continue@99", "continue@100"]);
+}
+
+/// Replies held without their prompts, as the connection was lost between, are inside the gap.
+#[test]
+fn a_gap_is_filled_around_the_replies_held_in_it() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot("e1", 0..0, false));
+    told(&mut chat, said("owner", "first", 100, true));
+    told(&mut chat, said("agent", "reply", 201, false));
+    let mut back = restarted("e2", &[said("owner", "last", 300, true)]);
+    back["older"] = json!(["t1"]);
+    assert_eq!(asks(&chat.apply(&back)), ["300000500"]);
+    let page = |before: &str, messages: &[Value], more: bool| {
+        json!({"type": "older_result", "request": "r", "topic": "t1", "before": before,
+            "messages": messages, "more": more})
+    };
+    let newer = [said("owner", "third", 250, true)];
+    assert_eq!(
+        asks(&chat.apply(&page("300000500", &newer, true))),
+        ["250000500"]
+    );
+    let older = [
+        said("owner", "first", 100, true),
+        said("owner", "second", 200, true),
+    ];
+    assert!(asks(&chat.apply(&page("250000500", &older, true))).is_empty());
+    let all = [
+        "first@100",
+        "second@200",
+        "reply@201",
+        "third@250",
+        "last@300",
+    ];
+    assert_eq!(held(&chat), all);
+}
+
+/// An entry the server sends by itself is shown by no prompt, whatever a frame before said: one
+/// that catches up gets the prompt as it is now before what was said of it then.
+#[test]
+fn an_entry_sent_by_itself_shows_beside_the_prompt_taken_for_it() {
+    let mut chat = Chat::new();
+    let typed = said("owner", "continue", 99, true);
+    chat.apply(&restarted("e1", std::slice::from_ref(&typed)));
+    let mut own = said("owner", "continue", 100, false);
+    own["copy_of"] = json!("101000500");
+    told(&mut chat, own.clone());
+    let mut frame = caught_up(&[said("owner", "continue", 40, true)], false);
+    frame["copies"] = json!({own["id"].as_str().unwrap(): typed["id"]});
+    chat.apply(&frame);
+    let mut again = typed;
+    again["same"] = json!([]);
+    chat.apply(&json!({"type": "edit", "seq": next_seq(), "message": again}));
+    assert_eq!(held(&chat), ["continue@40", "continue@99", "continue@100"]);
+}
+
+/// An edit of a message from before those held brings it, and what is between is asked for: the
+/// next page would begin before it.
+#[test]
+fn an_edit_of_a_message_from_before_those_held_leaves_no_gap() {
+    let mut chat = Chat::new();
+    let mut first = restarted("e1", &[said("agent", "last", 400, false)]);
+    first["older"] = json!(["t1"]);
+    assert!(asks(&chat.apply(&first)).is_empty());
+    let late = said("owner", "late", 200, false);
+    let edit = json!({"type": "edit", "seq": next_seq(), "message": late});
+    assert_eq!(asks(&chat.apply(&edit)), ["400000000"]);
+    let between = said("agent", "between", 300, false);
+    let page = json!({"type": "older_result", "request": "r", "topic": "t1",
+        "before": "400000000", "messages": [late, between], "more": true});
+    assert!(asks(&chat.apply(&page)).is_empty());
+    assert_eq!(held(&chat), ["late@200", "between@300", "last@400"]);
+    // One it holds is only edited.
+    assert!(asks(&chat.apply(&edit)).is_empty());
+}
+
+/// A chat once held whole misses what came between it and what the server reads later, however
+/// much of the end came live.
+#[test]
+fn a_chat_held_whole_before_asks_for_what_came_between() {
+    let mut chat = Chat::new();
+    let mut first = restarted("e1", &[said("owner", "two", 110, true)]);
+    first["older"] = json!(["t1"]);
+    chat.apply(&first);
+    chat.apply(&caught_up(&[said("owner", "one", 100, true)], false));
+    assert!(!chat.has_older(Some("t1")));
+    chat.apply(&restarted("e2", &[said("agent", "reply", 401, false)]));
+    let mut read = caught_up(&[said("owner", "last", 400, true)], true);
+    read["between"] = json!(true);
+    assert_eq!(asks(&chat.apply(&read)), ["400000500"]);
+}
+
+/// What the owner wrote before the chat's history was read says nothing of what is before it.
+#[test]
+fn a_message_from_before_the_history_was_read_leaves_no_silent_gap() {
+    let mut chat = Chat::new();
+    let mut first = restarted("e1", &[said("owner", "one", 100, true)]);
+    first["topics"][0]["history"] = json!("retrying");
+    chat.apply(&first);
+    told(&mut chat, said("owner", "mine", 300, false));
+    // Read once the connection was lost: the app holds the newest message, not all before it.
+    let mut back = restarted("e2", &[]);
+    back["older"] = json!(["t1"]);
+    back["joined"] = json!(["t1"]);
+    assert_eq!(asks(&chat.apply(&back)), ["300000000"]);
+    chat.apply(
+        &json!({"type": "older_result", "request": "r", "topic": "t1",
+        "before": "300000000", "more": false, "messages": [
+            said("owner", "one", 100, true), said("owner", "two", 200, true)]}),
+    );
+    assert_eq!(held(&chat), ["one@100", "two@200", "mine@300"]);
+    // Whole now, it asks for nothing more.
+    back["epoch"] = json!("e3");
+    assert!(asks(&chat.apply(&back)).is_empty());
+}
+
+/// Messages read while a page is on its way may be missing from it: it is asked for again.
+#[test]
+fn a_page_from_before_the_history_was_read_is_asked_for_again() {
+    let mut chat = Chat::new();
+    let mut first = restarted("e1", &[said("agent", "last", 300, false)]);
+    first["older"] = json!(["t1"]);
+    chat.apply(&first);
+    assert_eq!(chat.load_older(Some("t1")).as_deref(), Some("300000000"));
+    let mut read = caught_up(
+        &[
+            said("owner", "one", 100, true),
+            said("owner", "next", 301, true),
+        ],
+        false,
+    );
+    read["between"] = json!(true);
+    chat.apply(&read);
+    assert_eq!(held(&chat), ["last@300", "next@301"]);
+    let page = |messages: &[Value]| {
+        json!({"type": "older_result", "request": "r", "topic": "t1", "before": "300000000",
+            "messages": messages, "more": false})
+    };
+    let again = chat.apply(&page(&[said("agent", "two", 110, true)]));
+    assert_eq!(asks(&again), ["300000000"]);
+    chat.apply(&page(&[
+        said("owner", "one", 100, true),
+        said("agent", "two", 110, true),
+    ]));
+    assert_eq!(held(&chat), ["one@100", "two@110", "last@300", "next@301"]);
+    assert!(!chat.loading_older(Some("t1")));
+}
+
+/// A server that has yet to read a chat's history can't say it has no older messages.
+#[test]
+fn an_unread_history_says_nothing_of_older_messages() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot("e1", 100..103, true));
+    let mut back = snapshot("e2", 0..0, false);
+    back["topics"][0]["history"] = json!("retrying");
+    chat.apply(&back);
+    assert!(chat.has_older(Some("t1")));
+    chat.apply(&snapshot("e3", 0..0, false));
+    assert!(!chat.has_older(Some("t1")));
+}
+
+/// The owner's message as the server that took it shows it, waiting for its agent.
+fn waits(id: &str) -> Value {
+    json!({"id": id, "topic": "t1", "from": "owner", "ts": 1, "kind": "text",
+        "format": "plain", "text": format!("text {id}"), "outcome": "accepted",
+        "receipt": "waiting", "cancellable": true, "rev": 1})
+}
+
+fn cards(chat: &Chat) -> Vec<(String, usize)> {
+    let queued = chat.queued(Some("t1"), false, false);
+    let card = |c: &vendetta_kit::queued::Card| (c.id.clone(), c.actions.len());
+    queued.cards.iter().map(card).collect()
+}
+
+/// Issue 879: a restarted server forgot the message, so nothing would ever settle it.
+#[test]
+fn a_waiting_message_a_new_servers_snapshot_leaves_out_is_no_longer_queued() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101"), waits("102")]));
+    assert_eq!(cards(&chat).len(), 2);
+    chat.take_changes();
+    chat.apply(&restarted("e2", &[waits("102")]));
+    assert_eq!(
+        cards(&chat),
+        [("102".into(), 1)],
+        "one counts, as one waits"
+    );
+    // It stays in the chat, never as read, and the apps are told to draw it again.
+    let held = chat.find(Some("t1"), "101").unwrap();
+    assert_eq!((held.receipt, held.cancellable), (None, false));
+    assert_eq!(held.delivery, Some(Delivery::Accepted));
+    assert!(chat.take_changes().messages["t1"].updated.contains("101"));
+}
+
+#[test]
+fn buttons_cleared_ends_a_messages_wait() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101")]));
+    chat.apply(&json!({"type": "buttons_cleared", "seq": 2, "topic": "t1", "id": "101"}));
+    assert!(cards(&chat).is_empty());
+    let held = chat.find(Some("t1"), "101").unwrap();
+    assert_eq!((held.receipt, held.cancellable), (None, false));
+}
+
+/// A restarted server knows only the ID of a message its router still follows.
+#[test]
+fn a_message_the_server_follows_by_id_keeps_its_card_and_cancel() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101"), waits("102")]));
+    let mut again = restarted("e2", &[]);
+    again["waiting"] =
+        json!([{"topic": "t1", "id": "101", "receipt": "waiting", "cancellable": true}]);
+    chat.apply(&again);
+    assert_eq!(cards(&chat), [("101".into(), 1)]);
+    // The router learns of the other a moment later, first without Cancel.
+    chat.apply(
+        &json!({"type": "receipt", "seq": 2, "topic": "t1", "id": "102", "receipt": "waiting"}),
+    );
+    assert_eq!(cards(&chat), [("101".into(), 1), ("102".into(), 0)]);
+    chat.apply(
+        &json!({"type": "receipt", "seq": 3, "topic": "t1", "id": "101", "receipt": "cancelled"}),
+    );
+    chat.apply(&json!({"type": "receipt", "seq": 4, "topic": "t1", "id": "102"}));
+    assert!(cards(&chat).is_empty());
+}
+
+/// What a held message waits for comes in an edit, or by its id from a server that no longer holds
+/// it; it goes with the wait, and why one was refused stays.
+#[test]
+fn a_held_message_shows_what_it_waits_for() {
+    let reason = |chat: &Chat| chat.find(Some("t1"), "101").unwrap().reason.clone();
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101")]));
+    assert_eq!(reason(&chat), None);
+    let mut edited = waits("101");
+    edited["rev"] = json!(2);
+    edited["reason"] = json!("between two steps");
+    chat.apply(&json!({"type": "edit", "seq": 2, "topic": "t1", "message": edited}));
+    assert_eq!(reason(&chat).as_deref(), Some("between two steps"));
+    let mut again = restarted("e2", &[]);
+    again["waiting"] =
+        json!([{"topic": "t1", "id": "101", "receipt": "waiting", "reason": "away"}]);
+    chat.apply(&again);
+    assert_eq!(reason(&chat).as_deref(), Some("away"));
+    let told = |seq: u64, receipt: &str, why: Option<&str>| json!({"type": "receipt", "seq": seq, "topic": "t1", "id": "101", "receipt": receipt, "reason": why});
+    chat.apply(&told(2, "waiting", Some("still away")));
+    assert_eq!(reason(&chat).as_deref(), Some("still away"));
+    chat.apply(&told(3, "read", None));
+    assert_eq!(reason(&chat), None);
+    chat.apply(&told(4, "waiting", Some("away")));
+    chat.apply(&restarted("e3", &[]));
+    assert_eq!(reason(&chat), None);
+
+    let mut refused = waits("101");
+    let mut chat = Chat::new();
+    refused["outcome"] = json!("rejected");
+    refused["reason"] = json!("no room");
+    refused["receipt"] = Value::Null;
+    chat.apply(&restarted("e4", &[refused]));
+    chat.apply(&told(2, "read", None));
+    assert_eq!(reason(&chat).as_deref(), Some("no room"));
+}
+
+/// A server from before `waiting` says nothing of a message past those its snapshot carries:
+/// that one keeps its card, and one the snapshot leaves out from among them loses it.
+#[test]
+fn a_server_that_lists_no_waiting_messages_settles_only_what_its_snapshot_covers() {
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101"), waits("205")]));
+    let mut old = snapshot("e1", 200..205, true);
+    chat.apply(&old);
+    assert_eq!(cards(&chat), [("101".into(), 1)]);
+    // Listed, even with nothing in it, it speaks for the whole chat.
+    old["waiting"] = json!([]);
+    chat.apply(&old);
+    assert!(cards(&chat).is_empty());
+}
+
+/// Another endpoint, a worker in its coordinator's place, never had the message; back on the
+/// coordinator it waits again. A chat set aside meanwhile keeps no card either.
+#[test]
+fn a_waiting_message_waits_only_on_the_server_that_follows_it() {
+    let named = |epoch: &str, id: &str, key: Option<&str>, messages: &[Value]| {
+        let mut frame = restarted(epoch, messages);
+        frame["topics"][0]["id"] = json!(id);
+        if let Some(key) = key {
+            frame["topics"][0]["fleet_key"] = json!(key);
+        }
+        frame
+    };
+    let mut chat = Chat::new();
+    chat.apply(&named("coordinator", "t1", Some("a"), &[waits("101")]));
+    chat.apply(&named("desk", "t9", Some("a"), &[]));
+    assert!(chat.queued(Some("t9"), false, false).cards.is_empty());
+    assert_eq!(chat.find(Some("t9"), "101").unwrap().receipt, None);
+    chat.apply(&named("coordinator", "t1", Some("a"), &[waits("101")]));
+    assert_eq!(cards(&chat).len(), 1);
+    // Set aside by a server that names no key yet, then claimed.
+    chat.apply(&named("new", "t5", None, &[]));
+    let mut topic = named("new", "t5", Some("a"), &[])["topics"][0].clone();
+    topic["title"] = json!("t");
+    chat.apply(&json!({"type": "topic", "seq": 2, "topic": topic}));
+    assert_eq!(chat.find(Some("t5"), "101").unwrap().receipt, None);
+}
+
+/// What came of a chat before its history was read bounds no gap, whichever way it came: the
+/// messages before it are asked for down to the last one known to have its neighbours.
+#[test]
+fn what_came_of_an_unread_chat_bounds_no_gap() {
+    let unread = |mut frame: Value| {
+        frame["topics"][0]["history"] = json!("retrying");
+        frame["older"] = json!(["t1"]);
+        frame
+    };
+    let own = || said("owner", "Own", 500, false);
+    let prompt = || said("owner", "Prompt", 500, true);
+    type Came<'a> = &'a dyn Fn(&mut Chat);
+    let ways: [(&str, Came); 4] = [
+        ("snapshot", &|chat| {
+            let mut frame = unread(restarted("e2", &[own()]));
+            frame["joined"] = json!(["t1"]);
+            chat.apply(&frame);
+        }),
+        ("message", &|chat| told(chat, own())),
+        ("prompts", &|chat| {
+            let messages = [prompt()];
+            chat.apply(&json!({"type": "messages", "seq": next_seq(), "messages": messages}));
+        }),
+        ("sent", &|chat| {
+            chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 500_000, "text": "Own"}));
+            chat.apply(&json!({"type": "sent", "client_id": "c1", "id": "500000000"}));
+        }),
+    ];
+    for (way, came) in ways {
+        let mut chat = Chat::new();
+        chat.apply(&restarted("e1", &[said("owner", "First", 1, true)]));
+        chat.apply(&unread(restarted("e2", &[])));
+        came(&mut chat);
+        // Away as it is read.
+        let mut back = restarted("e2", &[said("agent", "Newest", 900, true)]);
+        back["older"] = json!(["t1"]);
+        let mut asked = asks(&chat.apply(&back));
+        asked.extend(asks(&chat.apply(&json!({"type": "resynced"}))));
+        asked.dedup();
+        assert_eq!(asked, ["900000500"], "{way}");
+        // A page that ends before the one that came early asks on, to the last known whole.
+        let page = |before: &str, at: u64| {
+            let messages = [said("agent", "Paged", at, true)];
+            json!({"type": "older_result", "request": "r", "topic": "t1", "before": before,
+                   "messages": messages, "more": true})
+        };
+        let on = asks(&chat.apply(&page("900000500", 400)));
+        assert_eq!(on, ["400000500"], "{way}");
+        assert!(asks(&chat.apply(&page("400000500", 1))).is_empty(), "{way}");
+    }
+}
+
+/// An app new to a chat still unread is shown the newest of a burst of prompts with a reply: what
+/// came between them, and before, is asked for once the rest is read.
+#[test]
+fn the_newest_prompts_of_an_unread_chat_hide_none_before_them() {
+    let mut chat = Chat::new();
+    let messages = [
+        said("agent", "First", 1, true),
+        said("owner", "Prompt 46", 546, true),
+        said("owner", "Prompt 47", 547, true),
+        said("agent", "Answer 3", 600, false),
+    ];
+    let mut frame = restarted("e1", &messages);
+    frame["topics"][0]["history"] = json!("retrying");
+    frame["older"] = json!(["t1"]);
+    chat.apply(&frame);
+    let mut back = restarted("e1", &[said("agent", "Answer 47", 900, false)]);
+    back["older"] = json!(["t1"]);
+    assert_eq!(asks(&chat.apply(&back)), ["900000000"]);
+    let page = json!({"type": "older_result", "request": "r", "topic": "t1",
+        "before": "900000000", "messages": [said("agent", "Answer 14", 514, true)], "more": true});
+    assert_eq!(asks(&chat.apply(&page)), ["514000500"]);
+}
+
+/// Where the server says that a page meets what is held (`joined`), a gap ends; not one that may
+/// hold several, as when an edit brought a message from before it.
+#[test]
+fn a_gap_ends_where_the_server_says_so_unless_it_may_hold_several() {
+    let page = |before: &str, at: u64| {
+        json!({"type": "older_result", "request": "r", "topic": "t1", "before": before,
+            "messages": [said("agent", "Paged", at, true)], "more": true, "joined": true})
+    };
+    let mut back = restarted("e1", &[said("agent", "Newest", 900, true)]);
+    back["older"] = json!(["t1"]);
+    let start = || {
+        let mut chat = Chat::new();
+        chat.apply(&restarted("e1", &[said("owner", "First", 100, true)]));
+        told(&mut chat, said("agent", "Live", 200, false));
+        assert_eq!(asks(&chat.apply(&back)), ["900000500"]);
+        chat
+    };
+    let mut chat = start();
+    // The same one, noted again on the next connection.
+    assert_eq!(asks(&chat.apply(&back)), ["900000500"]);
+    assert!(asks(&chat.apply(&page("900000500", 800))).is_empty());
+    assert!(chat.state.gaps.is_empty());
+    let mut chat = start();
+    let early = said("owner", "Edited", 50, true);
+    chat.apply(&json!({"type": "edit", "seq": next_seq(), "message": early}));
+    let on = asks(&chat.apply(&page("900000500", 800)));
+    assert_eq!(on, ["800000500"]);
 }

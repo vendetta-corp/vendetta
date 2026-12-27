@@ -155,6 +155,36 @@ pub enum HiddenInput {
     StepStop,
 }
 
+/// What a record says of [background work](Plugin::background).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Background<'v> {
+    /// The call of this ID asks for some: its result is to say what became of it.
+    Asked(&'v str),
+    /// It started, or was resumed.
+    Started(&'v str),
+    /// Some started whose end no record would tell.
+    Unknown,
+    /// The calls the record answers left none running.
+    Nothing,
+}
+
+/// What a record says in a form of its own. The log takes all of it, history the prompts shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OtherForm {
+    /// What the owner typed that the harness carried out itself, such as a shell line.
+    Command(String),
+    /// A prompt; not `shown` when its words may be the harness's own.
+    Prompt {
+        text: String,
+        images: Vec<vendetta_protocol::MessageImage>,
+        shown: bool,
+    },
+    /// Something said to the agent by no prompt, such as another session's message.
+    Told(String),
+    /// A command nobody gave: Vendetta's own.
+    Reload,
+}
+
 impl HiddenInput {
     /// Whether it may have stopped the turn.
     pub fn stops(&self) -> bool {
@@ -614,11 +644,28 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// The slash command a record is of, as it was typed; none where the record says it so itself.
+    fn command_typed(&self, _value: &Value) -> Option<String> {
+        None
+    }
+
     /// Input the agent works on by itself, even past its reply: a stop hook's block, another
     /// agent's message, a continuation. Not context for a prompt, nor a
     /// [follow-up](HiddenInput::FollowUp), which always is such input.
     fn goes_on(&self, _value: &Value) -> bool {
         false
+    }
+
+    /// The id of the background work, as the session's status names it, that a
+    /// record says has ended.
+    fn ended_work<'v>(&self, _value: &'v Value) -> Option<&'v str> {
+        None
+    }
+
+    /// What a record says of background work its calls start, resume or ask
+    /// for, by the ids [`ended_work`](Self::ended_work) tells their ends with.
+    fn background<'v>(&self, _value: &'v Value) -> Vec<Background<'v>> {
+        Vec::new()
     }
 
     /// The background jobs a record says its calls started, as a later
@@ -767,6 +814,50 @@ pub trait Plugin: Send + Sync {
             .collect()
     }
 
+    /// The message log is kept of its conversations, from its transcripts.
+    fn keeps_log(&self) -> bool {
+        false
+    }
+
+    /// The files and folders a conversation needs to go on elsewhere, besides its `transcript`, and
+    /// the folder their names are told from.
+    fn session_files(&self, transcript: &Path, _id: &str) -> (PathBuf, Vec<PathBuf>) {
+        let folder = transcript.parent().unwrap_or(transcript);
+        (folder.to_owned(), Vec::new())
+    }
+
+    /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes
+    /// only when all its later records are: one that may not be is not.
+    fn quiet(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// The pictures of a prompt's record.
+    fn prompt_images(&self, _value: &Value) -> Vec<vendetta_protocol::MessageImage> {
+        Vec::new()
+    }
+
+    /// What its tool `name` asks the owner, when it does nothing else.
+    fn asks(&self, _name: &str) -> Option<crate::wire::Asks> {
+        None
+    }
+
+    /// What such a call asks, in Markdown, as the owner reads it.
+    fn asked(&self, _name: &str, _input: &Value) -> Option<String> {
+        None
+    }
+
+    /// How the permission of call `id` was decided, in the record of its result.
+    fn decided(&self, _value: &Value, _id: &str) -> Option<crate::wire::Decided> {
+        None
+    }
+
+    /// What was answered to call `id`, in the record of its result, when the call
+    /// [asked](Self::asks) the owner.
+    fn answer(&self, _value: &Value, _id: &str) -> Option<String> {
+        None
+    }
+
     /// What the record, a tool's result, says call `id` returned, as text.
     fn result_text(&self, _value: &Value, _id: &str) -> Option<String> {
         None
@@ -805,8 +896,25 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
-    /// Prompts a record's tool result carries, delivered mid-turn.
-    fn steered_prompts(&self, _value: &Value) -> Vec<String> {
+    /// What a record says in a form that `reminder_content` alone does not tell.
+    fn other_forms(&self, _value: &Value) -> Vec<OtherForm> {
+        Vec::new()
+    }
+
+    /// Whether a record the log takes nothing from seems to hold what somebody said, in a form not
+    /// known here.
+    fn holds_words(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// Whether a record is a prompt Vendetta's Mod gave: by its mark, never its words.
+    fn is_given(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// Prompts a record's tool result carries, delivered mid-turn, and whether Vendetta's Mod
+    /// gave each, by its mark.
+    fn steered_prompts(&self, _value: &Value) -> Vec<(String, bool)> {
         Vec::new()
     }
 

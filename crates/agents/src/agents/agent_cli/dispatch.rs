@@ -187,6 +187,7 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             let (id, conversation) = resolve_entry(client, &agent, Scope::Conversation)?;
             replies = Some(conversation);
             typed(ReadAgentHistory {
+                before_ms: None,
                 id: handle(id)?,
                 limit,
                 responses,
@@ -586,7 +587,7 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                     Err(error) => return Err(error),
                 },
                 caller: super::named_agent(),
-                exited: false,
+                ..DeleteAgent::default()
             })?
         }
         Command::Options => typed(LaunchOptions {})?,

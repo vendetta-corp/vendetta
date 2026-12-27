@@ -40,7 +40,7 @@ use std::{
 };
 use transitions::{Awaiting, Kept, RUNNING_REFRESH, Transitions};
 use vendetta_agents::agents::history::{self, Activity};
-use vendetta_agents::agents::relay::Relay;
+use vendetta_agents::agents::relay::{Relay, Returned};
 use vendetta_base::worker_state::{Paths, WorkerState};
 use vendetta_plugins::Supervisor;
 pub(super) const POLL: Duration = Duration::from_secs(1);
@@ -56,6 +56,9 @@ pub(super) const SHOWN_WAIT: Duration = Duration::from_secs(12);
 pub(super) const SHOWN_POLL: Duration = Duration::from_millis(100);
 /// One alert per conversation within this window, whichever source saw it first.
 pub(super) const REPEAT: Duration = Duration::from_secs(20);
+/// How long after the worker's start what it was still to alert the owner of
+/// waits at least: one plugin may listen well before the one that pushes.
+const ALERTS_GO_OUT: Duration = Duration::from_secs(10);
 
 /// Whether `id` has the shape [`vendetta_protocol_rt::process::uuid`] gives:
 /// lowercase hex in groups of 8-4-4-4-12.
@@ -98,6 +101,17 @@ impl Drop for WorkerGuard<'_> {
     }
 }
 
+/// Why this host's agents could have no native bridge: its helper binds no
+/// socket under a longer state folder. A worker that never runs one, as most
+/// tests', still works; a person's never does, their agents being in sandboxes.
+fn bridges_unusable() -> Result<Option<anyhow::Error>> {
+    if vendetta_base::settings::person::is_person() {
+        return Ok(None);
+    }
+    let directory = vendetta_harness::native::directory()?;
+    Ok(vendetta_harness::native::check_directory(&directory).err())
+}
+
 /// Saves what the next worker goes on from, once it changed or grew old.
 fn keep<T: Send + 'static>(
     transitions: &Transitions,
@@ -131,11 +145,7 @@ pub(crate) fn run(
     config_path: Option<PathBuf>,
     startup_id: Option<String>,
 ) -> Result<()> {
-    // A native bridge's helper could bind no socket under a longer one; a
-    // worker that never runs one, as most tests', still works.
-    if let Err(error) =
-        vendetta_harness::native::check_directory(&vendetta_harness::native::directory()?)
-    {
+    if let Some(error) = bridges_unusable()? {
         eprintln!("{error:#}");
     }
     crate::plugins::install::first_party::warn_unusable_programs("the worker");
@@ -180,8 +190,9 @@ pub(crate) fn run(
         started_ms: chrono::Utc::now().timestamp_millis(),
         ready: false,
         plugins: BTreeMap::new(),
+        reasons: BTreeMap::new(),
     };
-    paths.save("status.json", &state)?;
+    paths.save_status(&state)?;
     let supervision = crate::plugins::supervision()
         .with_health_changed(std::sync::Arc::new(move || nudge.wake()));
     crate::tools::pipe::install(supervision.clone());
@@ -189,6 +200,7 @@ pub(crate) fn run(
         .next()
         .is_some();
     crate::control::server::begin_listing();
+    vendetta_agents::agents::message_log::begin();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);
@@ -259,6 +271,8 @@ pub(crate) fn run(
     let mut transitions = Transitions::resumed(kept, chrono::Utc::now().timestamp_millis());
     let mut kept: Option<(Kept, Instant)> = None;
     let mut awaiting = Awaiting::default();
+    let started = Instant::now();
+    let alerts_go_out = vendetta_protocol::timer("ALERTS_GO_OUT", ALERTS_GO_OUT);
     let listings = control.as_ref().map(Server::watch_agents);
     // A muted member's alerts go to its manager, through the control socket.
     let relay = match &control {
@@ -278,6 +292,8 @@ pub(crate) fn run(
     };
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
     vendetta_agents::agents::auto_delete::start(config.tmux_socket())?;
+    // The message log of this computer's conversations.
+    vendetta_agents::agents::message_log::start()?;
     // `[harnesses] resume_after_limit`, reread each check.
     vendetta_agents::agents::limit_resume::start(
         config.tmux_socket(),
@@ -285,6 +301,11 @@ pub(crate) fn run(
     )?;
     // A refused login renewed since, and `[harnesses] restart_stale_when_idle`.
     vendetta_agents::agents::restarts::start(
+        config.tmux_socket(),
+        control.as_ref().map(Server::scans),
+    )?;
+    // Messages saved before they are given.
+    crate::control::methods::start_inbox(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;
@@ -300,9 +321,14 @@ pub(crate) fn run(
             server.owner_alert(),
             Some(server.scans()),
         )?;
-        vendetta_people::secrets::start(server.owner_alert(), config.tmux_socket())?;
+        vendetta_people::secrets::start(
+            server.owner_alert(),
+            server.owner_notice(),
+            config.tmux_socket(),
+        )?;
         vendetta_agents::agents::annotations::publish_with(server.publisher());
         vendetta_agents::agents::pictures::publish_with(server.publisher());
+        vendetta_agents::agents::message_log::publish_with(server.publisher());
     }
     let directory = history::directory();
     // The loop wakes with every change in the state folder, many a second
@@ -514,8 +540,24 @@ pub(crate) fn run(
                 &mut awaiting,
             );
         }
-        for alert in relay.iter().flat_map(Relay::returned) {
-            router.alert_owner(alert, &mut awaiting);
+        if let Some(relay) = &relay {
+            let wanted = control.as_ref().is_some_and(Server::notifications_wanted);
+            relay.owner_hears(wanted && started.elapsed() >= alerts_go_out);
+        }
+        for returned in relay.iter().flat_map(Relay::returned) {
+            let alert = match returned {
+                Returned::Alert(alert) => Some(alert),
+                Returned::Kept(event) => router.kept_alert(&event, &transitions.listed),
+                Returned::Unread => {
+                    if let Some(tell) = &owner_alert {
+                        tell("Team updates", vendetta_agents::agents::relay::UNREAD);
+                    }
+                    None
+                }
+            };
+            if let Some(alert) = alert {
+                router.alert_owner(alert, &mut awaiting);
+            }
         }
         // Once this round's alerts went out: one told is never kept as owed.
         if transitions.states.is_some() {
@@ -531,14 +573,15 @@ pub(crate) fn run(
                 control.push(id, message.push(deadline));
             }
         }
-        let plugins = supervisor
+        let (plugins, reasons) = supervisor
             .as_ref()
-            .map(Supervisor::states)
+            .map(|supervisor| (supervisor.states(), supervisor.reasons()))
             .unwrap_or_default();
-        if !state.ready || state.plugins != plugins {
+        if !state.ready || state.plugins != plugins || state.reasons != reasons {
             state.plugins = plugins;
+            state.reasons = reasons;
             state.ready = true;
-            paths.save("status.json", &state)?;
+            paths.save_status(&state)?;
             drop(launch.take());
         }
         let poll = if awaiting.held.is_empty() {

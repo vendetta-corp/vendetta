@@ -33,7 +33,10 @@ impl State {
         self.save()?;
         let mut cleared = Vec::new();
         for (topic, upto) in moved {
-            self.emit(json!({"type": "read", "topic": topic, "upto": upto.to_string()}));
+            if let Some(topic) = topic {
+                self.place_all_read(topic);
+            }
+            self.emit_read(topic, upto);
             cleared.push(crate::apns::Cleared {
                 topic: topic.map(str::to_owned),
                 upto: Some(upto.to_string()),
@@ -150,7 +153,7 @@ impl State {
         if clear.is_empty() || self.push.is_empty() {
             return;
         }
-        let notice = crate::apns::Notice::clearing(clear, self.unread());
+        let notice = crate::apns::Notice::clearing(clear, self.unread(), self.worker_id.clone());
         for push in &self.push {
             let _ = push.try_send(notice.clone());
         }
@@ -222,11 +225,12 @@ pub(super) fn quiet_turn_skip(state: &State, message: &wire::Message) -> Option<
 
 /// Queue a push notification for an agent message when no device is looking.
 pub(super) fn notify(state: &mut State, message: &wire::Message) {
-    notify_alerting(state, message, false);
+    notify_as(state, message, false, false);
 }
 
-/// [`notify`], `alerting` for an approval, which sounds even in a muted chat.
-pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerting: bool) {
+/// [`notify`], `alerting` for an approval, which sounds even in a muted chat,
+/// and `flagged` for a reply its agent flagged for the owner, which rings.
+pub(super) fn notify_as(state: &mut State, message: &wire::Message, alerting: bool, flagged: bool) {
     if state.push.is_empty() {
         return;
     }
@@ -311,7 +315,9 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
         body,
         topic,
         fleet_key,
+        worker: state.worker_id.clone(),
         question,
+        flagged,
         badge,
         sound: message.alert,
         except,
@@ -330,7 +336,10 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
 /// A secret request card's notice: "Agent “Release” asks for GitHub PAT",
 /// the title quoted as the agent's own words.
 fn secret_notice(card: &wire::SecretCard) -> String {
-    let who = if card.requester.name.is_empty() {
+    let raised = card.requester.computers.as_ref();
+    let who = if let Some(names) = raised {
+        vendetta_kit::secret_card::computers(names)
+    } else if card.requester.name.is_empty() {
         "An agent".to_owned()
     } else {
         format!("Agent “{}”", card.requester.name)
@@ -339,7 +348,9 @@ fn secret_notice(card: &wire::SecretCard) -> String {
         return format!("{who} asks you for “{}”", ask.label);
     }
     if let Some(confirm) = &card.confirm {
-        return format!("{who} asks you to confirm {}", confirm.title);
+        let several = raised.is_some_and(|names| names.len() > 1);
+        let asks = if several { "ask" } else { "asks" };
+        return format!("{who} {asks} you to confirm {}", confirm.title);
     }
     match &card.save {
         Some(save) => format!("{who} asks to save {}", save.title),
@@ -380,7 +391,9 @@ pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &s
         body: format!("{author}: {}", message.text),
         topic,
         fleet_key,
+        worker: state.worker_id.clone(),
         question: false,
+        flagged: false,
         badge: state.unread(),
         sound: None,
         except,

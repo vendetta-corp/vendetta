@@ -222,6 +222,8 @@ fn a_client_that_stops_reading_loses_its_connection_by_the_reply_deadline() {
     let _entered = instance.enter();
     let (_directory, server) = server();
     let stream = UnixStream::connect(server.path()).unwrap();
+    let limit = std::time::Duration::from_secs(10);
+    stream.set_read_timeout(Some(limit)).unwrap();
     // Requests whose replies fill the socket, none of them read.
     let mut requests = format!(
         "{{\"type\":\"request\",\"id\":0,\"method\":\"hello\",\"params\":{{\"plugin\":\"test\",\"protocol\":{PROTOCOL}}}}}\n"
@@ -232,23 +234,20 @@ fn a_client_that_stops_reading_loses_its_connection_by_the_reply_deadline() {
         ));
     }
     let writer = stream.try_clone().unwrap();
+    let (sent, written) = std::sync::mpsc::channel();
     let flood = std::thread::spawn(move || {
-        let _ = (&writer).write_all(requests.as_bytes());
+        let _ = sent.send((&writer).write_all(requests.as_bytes()));
     });
-    // The worker shuts its end once a reply waited past the deadline.
-    let started = std::time::Instant::now();
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let ready = poll(
-        // No events asked: a hangup is always reported, and the worker shuts both ways.
-        &mut [PollFd::new(&stream, PollFlags::empty())],
-        Some(&Timespec {
-            tv_sec: 20,
-            tv_nsec: 0,
-        }),
-    )
-    .unwrap();
-    assert_eq!(ready, 1, "the connection outlived its reply deadline");
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    // The worker takes no more once its replies fill the socket, and shuts
+    // both ways once one waited past the deadline: the write ends there.
+    let written = written.recv_timeout(limit);
+    let error = written.expect("the connection outlived its reply deadline");
+    assert!(error.is_err(), "every request was taken");
+    // What was answered is there to read, and then the end: a reset where it
+    // closed with requests unread.
+    if let Err(error) = std::io::copy(&mut &stream, &mut std::io::sink()) {
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset, "{error}");
+    }
     drop(stream);
     flood.join().unwrap();
 }
@@ -1217,6 +1216,61 @@ fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
     assert!(report("tools_report").contains("tools_report takes"));
 }
 
+/// The plugins that relay the owner answer a permission dialog, as each one's
+/// table makes it; no other plugin, whatever its table says.
+#[test]
+fn a_permission_dialog_is_answered_by_the_owners_own_apps() {
+    vendetta_layers_testing::serve();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let supervision = Supervision::default();
+    let server = Server::bind(
+        directory.path().join("control/test.sock"),
+        directory.path().join("no-tmux"),
+        supervision.clone(),
+    )
+    .unwrap();
+    let pid = std::process::id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let calls = [
+        (
+            "answer_agent_approval",
+            json!({"id": "none", "approval_id": "a".repeat(32), "allow": true}),
+        ),
+        (
+            "answer_agent_dialog",
+            json!({"id": "none", "dialog_id": "d".repeat(32), "option": 0}),
+        ),
+    ];
+    for (name, table, answers) in [
+        ("app", "", true),
+        ("telegram", "", true),
+        ("discord", "", true),
+        ("telegram", "command = ['/bin/true']", false),
+        ("tailscale", "", false),
+        ("mine", "command = ['/bin/true']", false),
+        (
+            "mine",
+            "command = ['/bin/true']\napproves_secrets = true",
+            false,
+        ),
+    ] {
+        let plugin: vendetta_plugins::Plugin = toml::from_str(table).unwrap();
+        supervision.trust(name, plugin.manifest(name), pid, start.clone());
+        let client = Client::connect(server.path(), name).unwrap();
+        for (method, params) in &calls {
+            match client.call(method, params.clone()) {
+                // Past the check: that agent is not there.
+                Ok(answer) => assert!(answers && answer["rejected"] == true, "{name}: {answer}"),
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    assert!(!answers && error.contains("owner_only:"), "{name}: {error}");
+                }
+            }
+        }
+        supervision.revoke(pid, &start);
+    }
+}
+
 /// Set in the copy of this test binary the test below runs as the caller.
 const SECRETS_CLIENT: &str = "VENDETTA_TEST_SECRETS_CLIENT";
 /// The code that copy is refused with.
@@ -1821,10 +1875,13 @@ fn a_client_stopped_or_trickling_inside_a_frame_loses_its_connection_and_thread(
         })
     };
     let started = std::time::Instant::now();
-    for mut stream in [&half, &trickle] {
+    // Both before either is read: macOS refuses it once the other end closed.
+    for stream in [&half, &trickle] {
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
+    }
+    for mut stream in [&half, &trickle] {
         assert_eq!(stream.read(&mut [0; 64]).unwrap_or(0), 0);
     }
     assert!(
@@ -2265,7 +2322,8 @@ fn an_owner_call_from_a_tmux_pane_is_judged_by_its_configured_plugin() {
     fs::rename(&tmux_socket, &moved).unwrap();
     let (_, answer) = ask("socketless");
     // A tmux server on another socket meanwhile is not the configured one:
-    // its pane is judged by its holder, as before.
+    // its pane is judged by its holder, as before. A Mac does not say which
+    // path a server listens on, so there any may be the configured one.
     let other = TmuxServer("other.sock".into(), directory.path().to_owned());
     other.run(&[
         "-f",
@@ -2282,12 +2340,15 @@ fn an_owner_call_from_a_tmux_pane_is_judged_by_its_configured_plugin() {
     let (_, elsewhere) = caller(&other, "other-report.sock")("elsewhere");
     // Back, so the test's own server is killed at its end.
     fs::rename(&moved, &tmux_socket).unwrap();
-    assert!(
+    let refused = |answer: &str| {
         answer.contains("owner_only")
-            && answer.contains("no tmux server listens on the socket Vendetta is configured for"),
-        "{answer}"
-    );
-    assert!(elsewhere.starts_with("granted "), "{elsewhere}");
+            && answer.contains("no tmux server listens on the socket Vendetta is configured for")
+    };
+    assert!(refused(&answer), "{answer}");
+    match cfg!(target_os = "macos") {
+        true => assert!(refused(&elsewhere), "{elsewhere}"),
+        false => assert!(elsewhere.starts_with("granted "), "{elsewhere}"),
+    }
 }
 
 /// The coordinator's plugin that reads a `local://` reference on the
@@ -2417,4 +2478,119 @@ fn over_the_coordinators_link_no_secret_is_served_and_hosts_only_to_the_owners_w
     assert!(!refused(&link(false), "list_agents"));
     let own = Control::new(host.clone());
     assert!(!refused(&own, "secret_reveal") && !refused(&own, "host_list"));
+}
+
+/// The log of a full disk is closed, and may hold a message sent before: neither a later try of it
+/// nor the question how it stands is told that there is none.
+#[test]
+fn a_message_that_a_full_disk_hides_is_neither_refused_nor_unknown() {
+    use vendetta_agents::agents::message_log::inbox;
+    vendetta_layers_testing::serve();
+    inbox::closed(&inbox::Error::DiskFull);
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut owner = crate::control::methods::Control::new(host)
+        .owner(vendetta_agents::agents::owner::Owner::Always);
+    let again = json!({"id": "gone", "text": "words", "request": "device-1"});
+    let error = owner.call("send_message", again).unwrap_err();
+    assert_eq!(error.to_string(), "the disk is full");
+    // A photo's words and a first message are not saved, so they don't ask for it.
+    owner.past_inbox = true;
+    let past = json!({"id": "gone", "text": "words", "request": "device-1"});
+    let past = owner.call("send_message", past);
+    assert_ne!(
+        past.err().map(|error| error.to_string()),
+        Some("the disk is full".into())
+    );
+    let args = serde_json::from_value(json!({"prompts": ["device-1"]})).unwrap();
+    let stands = hub::prompts(&Mutex::new(Hub::default()), &args);
+    assert_eq!(stands.unanswered, ["device-1"]);
+    assert!(stands.disk_full);
+    let args = serde_json::from_value(json!({"conversation_key": "c1"})).unwrap();
+    let all = hub::prompts(&Mutex::new(Hub::default()), &args);
+    assert_eq!(all.unanswered, ["c1"]);
+    // Nor in the moment before a worker just started opens its log.
+    vendetta_agents::agents::message_log::begin();
+    let all = hub::prompts(&Mutex::new(Hub::default()), &args);
+    assert_eq!(all.unanswered, ["c1"]);
+}
+
+/// Cancelled too late, a message that may have arrived is not told as one that never came: that one
+/// is not taken any more, though its send is still on its way. By its request it is found whatever its conversation is named by now.
+#[test]
+fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
+    use vendetta_agents::agents::message_log::{self, inbox};
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("cancel-uncertain");
+    instance.set_var("XDG_STATE_HOME", dir.path().join("state"));
+    instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
+    let _entered = instance.enter();
+    let limit = "VENDETTA_TEST_MESSAGE_LOG_GIVEN_UP_MS";
+    let stands = || {
+        let args = json!({"prompts": ["waits", "sent"], "conversation_key": "another"});
+        let args = serde_json::from_value(args).unwrap();
+        hub::prompts(&Mutex::new(Hub::default()), &args)
+    };
+    // Its log may open in a moment; one that never does is not asked for ever.
+    message_log::begin();
+    assert_eq!(stands().unanswered, ["waits", "sent"]);
+    assert!(!stands().disk_full);
+    instance.set_var(limit, "0");
+    assert!(stands().unanswered.is_empty());
+    instance.remove_var(limit);
+    message_log::start().unwrap();
+    let pid = std::process::id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let agent = vendetta_agents::agents::prompts::session_agent("claude", pid, "session").unwrap();
+    vendetta_agents::agents::prompts::install(Default::default());
+    let kept = inbox::Kept {
+        origin: vendetta_agents::agents::prompts::Origin::owner(),
+        owners: true,
+        command: false,
+        naming: Default::default(),
+        schedule: Default::default(),
+        to: None,
+        given_ms: None,
+        cancelled: false,
+        files: Vec::new(),
+    };
+    let sent = inbox::accept(&agent, "sent", "words", &kept).unwrap();
+    inbox::accept(&agent, "waits", "words", &kept).unwrap();
+    let key = sent.conversation_key();
+    let mut send = message_log::Sending::kept(sent, false);
+    send.give(&agent, &start, "").unwrap();
+    drop(send);
+    let sent = inbox::find("sent").unwrap().unwrap();
+    assert!(sent.settle(inbox::State::MayHaveArrived, None).unwrap());
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut owner = crate::control::methods::Control::new(host)
+        .owner(vendetta_agents::agents::owner::Owner::Always);
+    let stands = stands();
+    assert_eq!(stands.prompts.len(), 1);
+    assert_eq!(stands.prompts[0].conversation_key, key);
+    for (prompt, reason) in [
+        ("sent", json!("uncertain")),
+        ("late", json!("never")),
+        ("waits", Value::Null),
+    ] {
+        let told = owner
+            .call("cancel_prompt", json!({"prompt": prompt}))
+            .unwrap();
+        assert_eq!(told["reason"], reason, "{prompt}");
+        assert_eq!(told["cancelled"], reason.is_null(), "{prompt}");
+    }
+    // One send of it was past the first look already, and another comes after.
+    let late = inbox::accept(&agent, "late", "words", &kept);
+    let refused = inbox::Error::Settled(inbox::State::Cancelled).to_string();
+    assert_eq!(late.err().map(|error| error.to_string()), Some(refused));
+    let late = json!({"id": "gone", "text": "words", "request": "late"});
+    assert_eq!(
+        owner.call("send_message", late).unwrap()["delivery"],
+        "cancelled"
+    );
+    assert!(inbox::find("late").unwrap().is_none());
+    inbox::accept(&agent, "another", "words", &kept).unwrap();
 }

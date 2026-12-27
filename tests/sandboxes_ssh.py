@@ -296,6 +296,12 @@ listen = "{relay_socket}"
             # its volumes, resuming the agent, and removing the old image on both sides.
             conversation = agent['conversation_key']
             run([*inside, 'sh', '-c', 'echo kept > /home/agent/.claude/kept'], env=boxed)
+            # Its history has to name its transcript, which then stays: the next step takes the folder from its
+            # worker, and an agent with none is not resumed.
+            def named():
+                entries = control.call('list_history', {'conversation_keys': [conversation]})['entries']
+                return any(entry.get('session_file') for entry in entries)
+            wait(named, "the agent's transcript in its history", timeout=60)
             # Volumes an earlier container wrote in another user mapping: the new
             # container's entrypoint writes Claude's settings as it starts.
             # Claude's lock and temporary files may go meanwhile: what stays is root's.
@@ -401,12 +407,15 @@ listen = "{relay_socket}"
         assert ssh_tree() == before, 'the test changed ~/.ssh'
         print('PASS nothing was written to ~/.ssh')
     finally:
+        left = {}
         reaper.end_ssh_masters(short)
         if remote is not None:
-            names = remote.podman('ps', '-a', '--format', '{{.Names}}', check=False).stdout.split()
-            for owned in names:
-                if owned.startswith(prefix):
-                    remote.podman('rm', '--force', owned, check=False)
+            # Its storage goes below, after which Podman no longer knows a container it left running.
+            store = remote.root / 'podman'
+            said = remote.podman('rm', '--all', '--force', '--time', '0', check=False)
+            left = podman_pause.outlasting(store)
+            if left:
+                remote.podman('unshare', 'kill', '-9', *[str(pid) for pids in left.values() for pid in pids], check=False)
             remote.podman('volume', 'prune', '--force', check=False)
             remote.podman('rmi', '--all', '--force', check=False)
             remote.stop()
@@ -425,6 +434,7 @@ listen = "{relay_socket}"
                 print(f'Kept {folder}')
             else:
                 shutil.rmtree(folder, ignore_errors=True)
+        assert not left, f'containers podman rm left running, now killed: {left}\n{said.stdout}{said.stderr}'
 
 
 if __name__ == '__main__':

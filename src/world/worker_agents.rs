@@ -339,6 +339,16 @@ impl Worker {
 
     /// Appends a user prompt record to `agent`'s transcript without an assistant reply.
     pub(crate) fn prompt_record(&self, agent: &Agent, text: &str) {
+        self.record(agent, "u", json!({"role": "user"}), text);
+    }
+
+    /// Appends the final reply of a turn whose prompt its transcript has.
+    pub(crate) fn answer_record(&self, agent: &Agent, text: &str) {
+        let answer = json!({"role": "assistant", "stopReason": "stop"});
+        self.record(agent, "a", answer, text);
+    }
+
+    fn record(&self, agent: &Agent, id: &str, mut message: Value, text: &str) {
         let folder = self.agents_dir().join("fixture-home/sessions/fixture");
         let suffix = format!("_{}.jsonl", agent.session);
         let path = std::fs::read_dir(&folder)
@@ -349,9 +359,9 @@ impl Worker {
             .unwrap_or_else(|| folder.join(format!("0{suffix}")));
         let turn = std::fs::read_to_string(&path).map_or(0, |text| text.lines().count());
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let record = json!({"type": "message", "id": format!("u{turn}"), "parentId": null,
-            "timestamp": now, "message": {"role": "user",
-            "content": [{"type": "text", "text": text}]}});
+        message["content"] = json!([{"type": "text", "text": text}]);
+        let record = json!({"type": "message", "id": format!("{id}{turn}"), "parentId": null,
+            "timestamp": now, "message": message});
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -471,8 +481,7 @@ pub(crate) fn launcher(
         ("launch-owner", "owner", " VENDETTA_WORLD_OWNER=1"),
         ("launch-plugin", "plugin", " VENDETTA_WORLD_PLUGIN=scripted"),
     ] {
-        let program = dir.join(name);
-        super::place_own_program(&program);
+        let program = super::own_program_named(&dir, name);
         let script = dir.join(script);
         std::fs::write(
                 &script,

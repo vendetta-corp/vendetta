@@ -148,12 +148,10 @@ def beside(root, call, tmux, slow, sonnet, sonnet_name):
     dialog = call('read_agent_dialog', key)['dialog']
     assert dialog and dialog['header'] == '/model' and 'The fixture asks before haiku' in dialog['question'], dialog
     held = call('send_message', {**key, 'text': 'while the dialog is open'})
-    assert held.get('rejected') is True and held.get('reason') == 'terminal_prompt', held
+    assert held.get('submitted') is True and held.get('delivery') == 'waiting' and held.get('reason') == 'terminal_prompt', held
     tmux('send-keys', '-t', target, 'Enter')
-    wait(lambda: call('send_message', {**key, 'text': 'SYNTHETIC AFTER THE DIALOG'}).get('submitted'),
-         lambda: f'Input did not open again:\n{screen()}', timeout=30)
-    model = wait(lambda: asked('SYNTHETIC AFTER THE DIALOG'),
-                 lambda: f'The message after the dialog never went:\n{screen()}', timeout=30)
+    model = wait(lambda: asked('while the dialog is open'),
+                 lambda: f'The message that waited for the dialog never went:\n{screen()}', timeout=30)
     assert 'haiku' in model, f'{model}\n{screen()}'
     print('PASS beside a background subagent a dialog the command opened is told, holds input, and frees it once answered')
 
@@ -248,9 +246,19 @@ def main():
             return next(a for a in call('list_agents')['agents'] if a['id'] == found['id']).get('choice_ms')
 
         def tells(since, expected, how):
-            # The apps read agent_info once when choice_ms moves: that one read has the new pair.
-            wait(lambda: told() != since, lambda: f'{how}: choice_ms never moved from {since}: {shown()}\n{screen()}', timeout=30)
-            assert pair() == expected, f'{how}: told before agent_info knew: {shown()}\n{screen()}'
+            # The apps read agent_info once each time choice_ms moves: the last read has the new pair.
+            # agent_info has a switch a moment before choice_ms tells of it, so a move after `since`
+            # may still be the switch's before this one.
+            read = None
+
+            def reads():
+                nonlocal since, read
+                now = told()
+                if now != since:
+                    since, read = now, pair()
+                return read == expected
+            wait(reads, lambda: f'{how}: choice_ms {since} last read {read}, agent_info now has {shown()}\n{screen()}',
+                 timeout=30, every=.02)
 
         def launches():
             # What a resume repeats, and what it started with where none is kept.
@@ -277,6 +285,10 @@ def main():
 
         # Slower than the worker waits: saved once Claude runs on it, never when it was refused.
         # A second one sent meanwhile and refused leaves the first's.
+        def delivery(receipt):
+            return next((entry['delivery'] for entry in call('prompts')['prompts']
+                         if entry['prompt'] == receipt['prompt']), None)
+
         refuse.touch()
         for denied in (True, False):
             slow.touch()
@@ -293,7 +305,9 @@ def main():
                 wait(lambda: 'The fixture refuses' in screen(), lambda: f'The switch was not refused:\n{screen()}')
                 deny.unlink()
                 # The next choice is sent once the refused one is over.
-                wait(lambda: call('send_message', {'id': found['id'], 'text': 'SYNTHETIC AFTER THE REFUSAL'}).get('delivery') == 'read',
+                after = call('send_message', {'id': found['id'], 'text': 'SYNTHETIC AFTER THE REFUSAL'})
+                assert after.get('submitted') is True, after
+                wait(lambda: delivery(after) == 'read',
                      lambda: f'The refused switch never ended:\n{screen()}')
                 wait(lambda: call('list_agents') and next(a for a in call('list_agents')['agents'] if a['id'] == found['id'])['state'] == 'idle',
                      lambda: f'The turn never ended:\n{screen()}')
@@ -345,17 +359,14 @@ def main():
         dialog = call('read_agent_dialog', {'id': waiting['id']})['dialog']
         assert dialog and dialog['header'] == '/model' and len(dialog['id']) == 32, dialog
         sent = call('send_message', {'id': idle['id'], 'text': 'while the dialog is open'})
-        assert sent.get('rejected') is True and sent.get('reason') == 'terminal_prompt', sent
+        assert sent.get('submitted') is True and sent.get('delivery') == 'waiting' and sent.get('reason') == 'terminal_prompt', sent
         again = call('set_agent_choice', {'id': idle['id'], 'model': 'sonnet'})
         assert again.get('rejected') is True and again['reason'] == 'terminal_prompt', again
         print('PASS a dialog the Mod cannot settle is told as one, named to the apps, and holds input until answered')
 
         tmux('send-keys', '-t', receipt['target'], 'Enter')
         wait(lambda: pair()[0] == 'Haiku', lambda: f'The answered switch did not show: {shown()}\n{screen()}')
-        def takes():
-            receipt = call('send_message', {'id': idle['id'], 'text': 'after the dialog'})
-            return receipt if receipt.get('submitted') else None
-        wait(takes, f'Input did not open again:\n{screen()}', timeout=30)
+        wait(lambda: delivery(sent) == 'read', lambda: f'The message that waited never went:\n{screen()}', timeout=30)
         assert call('read_agent_dialog', {'id': idle['id']})['dialog'] is None
         print('PASS once answered in the terminal the switch applies and the agent takes input again')
 

@@ -54,6 +54,11 @@ function step(state: chat.ChatState, frame: unknown): chat.ChatState {
 }
 
 describe("chat state", () => {
+  it("measures a chat's text as it reads, whatever its letters", () => {
+    const state = step(loaded(), { type: "message", seq: 6, message: wire({ id: "300", topic: "t3", from: "agent", ts: 4000, text: "Готово 👍" }) });
+    expect(Array.from(chat.drawnSizes(state, "t3"))).toEqual(["cart done".length, "Готово 👍".length]);
+  });
+
   it("shows the server's list, the Master above it", () => {
     const state = served(loaded());
     const tree = chat.tree(state);
@@ -223,9 +228,9 @@ describe("chat state", () => {
     let state = loaded();
     expect(chat.unread(state, "t1")).toBe(1);
     expect(chat.totalUnread(state)).toBe(2);
-    let marker: number | undefined;
+    let marker: chat.ReadMark | undefined;
     [state, marker] = chat.markAllRead(state, "t1");
-    expect(marker).toBe(100);
+    expect(marker).toEqual({ upto: "100" });
     expect(chat.markAllRead(state, "t1")[1]).toBeUndefined();
     state = step(state, { type: "read", seq: 6, topic: "t3", upto: "200" });
     expect(chat.totalUnread(state)).toBe(0);
@@ -399,12 +404,11 @@ describe("messages", () => {
 
   it("takes a pairing link or a code in one field, as iOS does", () => {
     const link = "vendetta://pair?url=wss://a.example.ts.net/v1&code=ABCDE-FGHJK-LMNPQ-RSTUV";
-    expect(enteredPairing(link, "", undefined)).toEqual({ url: "wss://a.example.ts.net/v1", code: "ABCDEFGHJKLMNPQRSTUV" });
-    expect(enteredPairing(link, "b.example.ts.net", "wss://c.example.ts.net/v1")?.url).toBe("wss://a.example.ts.net/v1");
-    expect(enteredPairing("abcde fghjk lmnpq rstuv", "b.example.ts.net", "wss://c.example.ts.net/v1")?.url).toBe("wss://b.example.ts.net/v1");
-    expect(enteredPairing("abcde fghjk lmnpq rstuv", "", "wss://c.example.ts.net/v1")?.url).toBe("wss://c.example.ts.net/v1");
-    expect(enteredPairing("abcde fghjk lmnpq rstuv", "", undefined)).toBeUndefined();
-    expect(enteredPairing("short", "", "wss://c.example.ts.net/v1")).toBeUndefined();
+    expect(enteredPairing(link, "")).toEqual({ url: "wss://a.example.ts.net/v1", code: "ABCDEFGHJKLMNPQRSTUV" });
+    expect(enteredPairing(link, "b.example.ts.net")?.url).toBe("wss://a.example.ts.net/v1");
+    expect(enteredPairing("abcde fghjk lmnpq rstuv", "b.example.ts.net")?.url).toBe("wss://b.example.ts.net/v1");
+    expect(enteredPairing("abcde fghjk lmnpq rstuv", "")).toBeUndefined();
+    expect(enteredPairing("short", "b.example.ts.net")).toBeUndefined();
   });
 
   it("parses pairing links", () => {

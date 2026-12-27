@@ -1,5 +1,6 @@
 // Attachments, RPC requests, tool call details, narration, voice mode, command mode, and queue actions.
 import * as chat from "../../kit/chatState";
+import { logFile } from "../../kit/log";
 import { type MentionRef } from "../../kit/mentions";
 import { type Ref } from "../../kit/references";
 import { outOfReach } from "../../kit/rowLook";
@@ -24,6 +25,8 @@ export class MediaAndVoiceSlice {
     const cached = this.blobs.url(id) ?? (await this.blobs.load(id));
     if (cached) return cached;
     if (!this.isOnline) return undefined;
+    const file = logFile(id);
+    if (file) return this.log.file(id, file);
     return new Promise((resolve) => {
       const waiting = this.blobWaiters.get(id);
       if (waiting) {

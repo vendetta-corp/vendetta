@@ -3,6 +3,9 @@
 //! chats, messages, and topics as records. Parts of a message few carry
 //! (a Progress card, a question, marks) travel as wire JSON, decoded only for those.
 use crate::chat::{self, Chat, ChatChange, Effect};
+use crate::ffi_chat_view::KitDeletionNote;
+use crate::ffi_log::{KitLogBook, KitLogName, KitLogSpan};
+use crate::log_view::LogLine;
 use crate::models::{Message, Picture, Topic};
 use crate::rows;
 use serde::Serialize;
@@ -131,7 +134,8 @@ pub struct KitMessage {
 /// `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON, then
 /// `edits` (JSON, a list of `LiveEdit`), `edits_link`, and `parts` (JSON, a list of `Part`). After `rev`, what the kit works
 /// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
-/// `may_be_spoken`, `is_thinking` and `step` (a shown response's), and `is_blank`.
+/// `may_be_spoken`, `is_thinking` and `step` (a shown response's), `is_blank`, and of one drawn
+/// from the message log `row` and `unlogged`.
 /// VendettaKit's `Pack` reads it.
 struct Pack(Vec<u8>);
 
@@ -274,6 +278,8 @@ impl Pack {
         self.bool(m.is_thinking);
         self.bool(m.step);
         self.bool(m.is_blank());
+        self.ostr(m.row.as_deref());
+        self.bool(m.unlogged);
     }
 }
 
@@ -336,7 +342,10 @@ pub struct KitTopic {
     pub stopping_ms: Option<i64>,
     /// `wire::StaleBuild` as JSON, while its agent runs an older build.
     pub stale_build: Option<String>,
-    /// "failed" while its history could not be read, "retrying" after Retry.
+    /// What it says of its deletion that waits for its computer.
+    pub deletion: Option<KitDeletionNote>,
+    /// "failed" while its history could not be read, "retrying" until it is read, "missing"
+    /// when it is found nowhere, "unconnected" when the chat has no agent.
     pub history: Option<String>,
     /// Why its exited conversation can't continue.
     pub ended: Option<String>,
@@ -360,11 +369,15 @@ pub struct KitTopic {
     pub settled: Option<String>,
     /// The wire `TopicGit`, as JSON, where the worker knows it.
     pub git: Option<String>,
+    /// The chat in the message log it is drawn from.
+    pub log: Option<KitLogName>,
+    /// When it was last active (`Chat::active`).
+    pub active: Option<i64>,
     /// What its menus read of it, as the kit reads it (`chat_menu::Chat::of`).
     pub menu: crate::ffi_chat_view::KitMenuChat,
 }
 
-fn topic(t: &Topic) -> KitTopic {
+fn topic(chat: &Chat, t: &Topic) -> KitTopic {
     let (emoji, image, generated) = match &t.picture {
         Some(Picture::Emoji(e)) => (Some(e.clone()), None, false),
         Some(Picture::Image(i)) => (None, Some(i.clone()), false),
@@ -416,9 +429,12 @@ fn topic(t: &Topic) -> KitTopic {
         choice_ms: t.choice_ms,
         stopping_ms: t.stopping_ms,
         stale_build: some_json(&t.stale_build),
+        deletion: t.deletion_note().map(Into::into),
         history: t.history.map(|history| match history {
             wire::TopicHistory::Failed => "failed".to_owned(),
             wire::TopicHistory::Retrying => "retrying".to_owned(),
+            wire::TopicHistory::Missing => "missing".to_owned(),
+            wire::TopicHistory::Unconnected => "unconnected".to_owned(),
         }),
         ended: t.ended.clone(),
         deletes_ms: t.deletes_ms,
@@ -436,6 +452,11 @@ fn topic(t: &Topic) -> KitTopic {
         snoozed_until_ms: t.snoozed_until_ms,
         settled: some_json(&t.settled),
         git: some_json(&t.git),
+        log: t.log.as_ref().map(|log| KitLogName {
+            worker: log.worker.clone(),
+            chat: log.chat.clone(),
+        }),
+        active: chat.active(&t.id),
         menu: crate::chat_menu::Chat::of(t).into(),
     }
 }
@@ -496,7 +517,7 @@ pub struct KitScalars {
 /// messages that are new or changed in `changed`; or else changed in place
 /// (`updated`, at their indexes) and added at the end (`appended`).
 /// `changed` holds them packed, in order (`Pack`); `active` is when the chat was
-/// last active by its messages (`chat::last_active`).
+/// last active (`Chat::active`).
 #[derive(uniffi::Record)]
 pub struct KitChatChange {
     pub key: String,
@@ -858,7 +879,8 @@ pub struct KitPinned {
     pub projects: Vec<String>,
 }
 
-fn chat_change(state: &chat::State, k: String, change: ChatChange) -> KitChatChange {
+fn chat_change(chat: &Chat, k: String, change: ChatChange) -> KitChatChange {
+    let state = &chat.state;
     let mut kit = KitChatChange {
         key: String::new(),
         gone: false,
@@ -866,7 +888,7 @@ fn chat_change(state: &chat::State, k: String, change: ChatChange) -> KitChatCha
         changed: Vec::new(),
         updated: vec![],
         appended: 0,
-        active: state.messages.get(&k).and_then(|l| chat::last_active(l)),
+        active: chat.active(&k),
     };
     match change.report(state, &k) {
         chat::ChatReport::Gone => kit.gone = true,
@@ -897,6 +919,7 @@ fn queues(map: &std::collections::BTreeMap<String, wire::Queue>) -> Vec<KitQueue
 
 fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport {
     let mut changes = chat.take_changes();
+    let chat = &*chat;
     let state = &chat.state;
     if everything {
         changes.topics = state.topics.keys().cloned().collect();
@@ -928,7 +951,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
             .iter()
             .fold((vec![], vec![]), |(mut set, mut gone), id| {
                 match state.topics.get(id) {
-                    Some(t) => set.push(topic(t)),
+                    Some(t) => set.push(topic(chat, t)),
                     None => gone.push(id.clone()),
                 }
                 (set, gone)
@@ -995,7 +1018,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
         chats: changes
             .messages
             .into_iter()
-            .map(|(k, change)| chat_change(state, k, change))
+            .map(|(k, change)| chat_change(chat, k, change))
             .collect(),
     }
 }
@@ -1011,6 +1034,9 @@ pub struct KitFailed {
 #[derive(uniffi::Record)]
 pub struct KitMarked {
     pub upto: Option<u64>,
+    /// Of a chat of the message log: the place of the newest row read, and the chat it is of.
+    pub n: Option<u64>,
+    pub log_chat: Option<String>,
     pub report: KitReport,
 }
 
@@ -1037,11 +1063,8 @@ impl ChatEngine {
 
     /// Another engine holding the same state, for a copy that goes its own way.
     pub fn copy(&self) -> Arc<ChatEngine> {
-        let state = self.with(|chat| chat.state.clone());
-        let mut chat = Chat::new();
-        chat.state = state;
         Arc::new(ChatEngine {
-            chat: Mutex::new(chat),
+            chat: Mutex::new(self.with(|chat| chat.copied())),
         })
     }
 
@@ -1090,6 +1113,14 @@ impl ChatEngine {
         self.with(|chat| {
             chat.find_local(&client_id)
                 .is_some_and(|m| m.may_run_twice(server.as_deref()))
+        })
+    }
+
+    /// Whether a send went to another server than `server` (`Message::went_elsewhere`).
+    pub fn went_elsewhere(&self, client_id: String, server: Option<String>) -> bool {
+        self.with(|chat| {
+            chat.find_local(&client_id)
+                .is_some_and(|m| m.went_elsewhere(server.as_deref()))
         })
     }
 
@@ -1143,6 +1174,11 @@ impl ChatEngine {
         self.with(|chat| chat.loading_older(topic.as_deref()))
     }
 
+    /// What is held, for a hello's `known` (`Chat::known_keys`).
+    pub fn known_keys(&self) -> Vec<String> {
+        self.with(|chat| chat.known_keys(chat::KNOWN_KEYS))
+    }
+
     pub fn mark_read(&self, topic: Option<String>, upto: u64) -> KitReport {
         self.with(|chat| {
             chat.mark_read(topic.as_deref(), upto);
@@ -1150,11 +1186,16 @@ impl ChatEngine {
         })
     }
 
-    pub fn mark_all_read(&self, topic: Option<String>) -> KitMarked {
+    /// Marks a chat read to its newest message, and one of the message log to its newest row drawn,
+    /// or with `all` to its newest.
+    pub fn mark_all_read(&self, topic: Option<String>, all: bool) -> KitMarked {
         self.with(|chat| {
-            let upto = chat.mark_all_read(topic.as_deref());
+            let (upto, rows) = chat.mark_shown_read(topic.as_deref(), all);
+            let (n, log_chat) = rows.unzip();
             KitMarked {
                 upto,
+                n,
+                log_chat,
                 report: report(chat, vec![], false),
             }
         })
@@ -1308,9 +1349,16 @@ pub struct KitChatRows {
     pub threads: Vec<KitQuestionThread>,
     pub routine: Vec<KitRoutineRun>,
     pub interrupted: Vec<String>,
+    /// The quiet lines between the rows of a chat of the message log.
+    pub lines: Vec<LogLine>,
 }
 
-fn kit_rows(list: &[Message], day_starts: &[i64], drawn: rows::ChatRows) -> KitChatRows {
+pub(crate) fn kit_rows(
+    list: &[Message],
+    day_starts: &[i64],
+    drawn: rows::ChatRows,
+    lines: Vec<LogLine>,
+) -> KitChatRows {
     let day = crate::row_look::day_of(day_starts);
     let days = crate::row_look::days(&drawn, &day);
     let looks = crate::row_look::looks(list, &drawn, &day);
@@ -1377,6 +1425,7 @@ fn kit_rows(list: &[Message], day_starts: &[i64], drawn: rows::ChatRows) -> KitC
             })
             .collect(),
         interrupted: drawn.interrupted,
+        lines,
     }
 }
 
@@ -1388,8 +1437,11 @@ impl ChatEngine {
         let starts = std::mem::take(&mut options.day_starts);
         let options = options.into();
         self.with(|chat| {
-            let list = chat.list(&chat::key(topic.as_deref()));
-            kit_rows(list, &starts, rows::chat_rows(list, &options))
+            let list = chat.drawn(&chat::key(topic.as_deref()));
+            let drawn = rows::chat_rows(list, &options);
+            let logged = chat.logged(topic.as_deref());
+            let lines = logged.map_or_else(Vec::new, |logged| logged.lines(&drawn));
+            kit_rows(list, &starts, drawn, lines)
         })
     }
 
@@ -1398,11 +1450,40 @@ impl ChatEngine {
         let options = options.into();
         self.with(|chat| {
             rows::row_count(
-                chat.list(&chat::key(topic.as_deref())),
+                chat.drawn(&chat::key(topic.as_deref())),
                 from as usize,
                 &options,
             ) as u32
         })
+    }
+
+    /// Draws a chat of the message log anew (`Chat::draw_logged`): its rows, what a reply quotes and
+    /// what is spoken are of the last drawing. How long until it is to be called again though nothing
+    /// changed.
+    pub fn draw_logged(&self, topic: &str, book: &KitLogBook, now_ms: i64) -> Option<i64> {
+        self.with(|chat| chat.draw_logged(topic, &mut book.book(), now_ms))
+    }
+
+    /// Whether a chat is drawn from its messages, with a `log` or without (`Chat::draws_messages`).
+    pub fn draws_messages(&self, topic: &str) -> bool {
+        self.with(|chat| chat.draws_messages(topic))
+    }
+
+    /// When the oldest and the newest message a chat draws were said.
+    pub fn drawn_span(&self, topic: &str) -> Option<KitLogSpan> {
+        let (oldest, newest) = self.with(|chat| chat.drawn_span(topic))?;
+        Some(KitLogSpan { oldest, newest })
+    }
+
+    /// Where a message a chat draws stands among them.
+    pub fn drawn_at(&self, topic: &str, id: &str) -> Option<u32> {
+        self.with(|chat| Some(chat.drawn_at(topic, id)? as u32))
+    }
+
+    /// The messages a chat draws that have attachments, packed.
+    pub fn drawn_media(&self, topic: &str) -> Vec<u8> {
+        let has_files = |message: &&Message| !message.blobs.is_empty();
+        self.with(|chat| pack(chat.drawn(topic).iter().filter(has_files)))
     }
 }
 
@@ -1450,7 +1531,8 @@ fn wire_blob(b: KitBlob) -> wire::BlobRef {
 }
 
 /// A message an app made, as the engine holds it; none when its kind,
-/// sender, or format is not one the kit knows.
+/// sender, or format is not one the kit knows. An app isn't told which transcript entries one
+/// stands for, so `upsert` fills those in.
 fn from_kit(m: KitMessage) -> Option<Message> {
     Some(Message {
         from: named(&m.from)?,
@@ -1526,7 +1608,16 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         is_thinking: false,
         links: m.links,
         same: m.same,
+        copy_of: None,
+        copies: Default::default(),
+        entry: None,
         step: false,
+        sources: Vec::new(),
+        said_ms: Vec::new(),
+        log_chat: None,
+        call: None,
+        row: None,
+        unlogged: false,
         page: m.page,
         anchor: m.anchor,
         rev: m.rev,
@@ -1537,8 +1628,21 @@ fn from_kit(m: KitMessage) -> Option<Message> {
 impl ChatEngine {
     /// Inserts or replaces messages an app made, as frames' messages are.
     pub fn upsert(&self, messages: Vec<KitMessage>) -> KitReport {
-        let messages: Vec<Message> = messages.into_iter().filter_map(from_kit).collect();
+        let mut messages: Vec<Message> = messages.into_iter().filter_map(from_kit).collect();
         self.with(|chat| {
+            // One held already goes on standing for the entries it stood for: they would show
+            // beside it.
+            for message in &mut messages {
+                if let Some(held) = chat.find(message.topic.as_deref(), &message.id) {
+                    message.copy_of = held.copy_of.clone();
+                    message.copies = held.copies.clone();
+                    message.entry = held.entry.clone();
+                    message.sources = held.sources.clone();
+                    message.said_ms = held.said_ms.clone();
+                    message.log_chat = held.log_chat.clone();
+                    message.call = held.call.clone();
+                }
+            }
             chat.upsert_all(messages);
             report(chat, vec![], false)
         })
@@ -1548,6 +1652,81 @@ impl ChatEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An owner's message the app hands back still stands for its transcript entry, whose words
+    /// may differ: the chat shows the two once.
+    #[test]
+    fn a_message_handed_back_stands_for_the_same_entry() {
+        let engine = ChatEngine::new();
+        let message = |id: &str, history: bool| {
+            serde_json::json!({"id": id, "topic": "42", "from": "owner", "ts": 1000, "kind": "text",
+                "format": "plain", "text": id, "same": [id], "history": history})
+        };
+        let mut own = message("1000000", false);
+        own["copy_of"] = "1000500".into();
+        engine.apply(json(
+            &serde_json::json!({"type": "message", "seq": 1, "message": own}),
+        ));
+        engine.upsert(vec![KitMessage {
+            id: "1000000".into(),
+            topic: Some("42".into()),
+            from: "owner".into(),
+            ts: 1000,
+            kind: "text".into(),
+            text: "1000000".into(),
+            format: "plain".into(),
+            bold: vec![],
+            buttons: vec![],
+            reply_prompt: false,
+            reply_to: None,
+            blobs: vec![],
+            client_id: None,
+            edited: None,
+            delivery: None,
+            receipt: None,
+            cancellable: false,
+            error: None,
+            reason: None,
+            refusal: None,
+            history: false,
+            quiet: false,
+            routine: false,
+            transcript: None,
+            interrupted: false,
+            responses: None,
+            thinking: None,
+            progress: None,
+            progress_update: None,
+            progress_item: None,
+            question: None,
+            answered: None,
+            approval: None,
+            secret: None,
+            links: None,
+            same: Some(vec!["1000000".into()]),
+            alert: None,
+            page: None,
+            timer: None,
+            anchor: None,
+            refs: None,
+            origin: None,
+            marks: None,
+            marked: None,
+            spoken: None,
+            page_marks: None,
+            mentions: None,
+            note: None,
+            rev: 0,
+        }]);
+        engine.with(|chat| {
+            let own = chat.find(Some("42"), "1000000").unwrap();
+            assert_eq!(own.copy_of.as_deref(), Some("1000500"));
+            assert!(own.copies.has("1000500"));
+        });
+        engine.apply(json(&serde_json::json!({"type": "messages", "seq": 2,
+            "messages": [message("1000500", true)]})));
+        engine.with(|chat| assert_eq!(chat.list("42").len(), 1));
+    }
 
     /// A message's page marks reach the app in the pack, as their JSON, after `spoken`.
     #[test]

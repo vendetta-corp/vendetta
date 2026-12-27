@@ -101,14 +101,15 @@ def wait_for(predicate, description, timeout=20):
 class Client:
     """A minimal RFC 6455 text client."""
 
-    def __init__(self, port):
+    def __init__(self, port, origin=None):
         self.sock = socket.create_connection(('127.0.0.1', port), timeout=10)
         # The deadline of the wait under way, which pings never extend.
         self.deadline = None
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f'GET /v1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n'
                            f'Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n'
-                           'Sec-WebSocket-Version: 13\r\n\r\n').encode())
+                           + (f'Origin: {origin}\r\n' if origin else '')
+                           + 'Sec-WebSocket-Version: 13\r\n\r\n').encode())
         response = b''
         while b'\r\n\r\n' not in response:
             chunk = self.sock.recv(4096)
@@ -219,6 +220,18 @@ class Client:
     def close(self):
         self.sock.close()
 
+    def leave(self):
+        """Closes as an app does that says so: its close frame, then the server's end."""
+        try:
+            self.sock.settimeout(5)
+            self.sock.sendall(bytes([0x88, 0x80]) + os.urandom(4))
+            while self.sock.recv(65536):
+                pass
+        except OSError:
+            pass
+        finally:
+            self.sock.close()
+
 
 def delete_history(client, env, root, binary):
     """An exited conversation is planned, deleted with its app chat, and gone from history."""
@@ -323,8 +336,11 @@ def delete_history(client, env, root, binary):
                         'the app router did not settle its deletion')
     assert receipts[0]['topics'][0]['destination']['thread'] == chat, receipts
     wait_for(lambda: not picture.exists(), "the deleted chat's picture file was kept")
+    # Asked again, it is gone, as its deletion's receipt says; one nobody ever had is refused.
     replayed = agents('delete', {'conversation_key': conversation})
-    assert not replayed['ok'], replayed
+    assert replayed['ok'] and replayed['value'] == {'conversation_key': conversation}, replayed
+    never = agents('delete', {'conversation_key': conversation.replace('app-delete-', 'app-nobody-')})
+    assert not never['ok'] and 'Unknown agent' in never['message'], never
     saved = json.loads((Path(env['XDG_STATE_HOME']) / 'vendetta/teams.json').read_text())
     assert all(conversation not in team['members'] for team in saved['managers'].values()), saved
     # A live idle agent is stopped first, then deleted with its chat.
@@ -896,12 +912,9 @@ def main():
         port = free_port()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         tmux = root / 'tmux.sock'
-        # A stand-in web client, so its pins' web apps are served.
-        (root / 'web').mkdir()
-        (root / 'web/index.html').write_text('<title>Vendetta</title>')
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.terminal-tmux]\nsocket = "{tmux}"\n'
-            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\nweb = "{root / "web"}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         command = [str(binary), '--socket', str(tmux), 'notify']
         log = (root / 'worker.log').open('w')

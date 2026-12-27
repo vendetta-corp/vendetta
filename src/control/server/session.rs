@@ -185,7 +185,26 @@ impl Session {
         } else {
             (method, params, None)
         };
-        if let Err(error) = super::auth::refuse_linked(control, &method) {
+        // Another worker's whole call is taken as the call it holds.
+        control.set_for_agent(false);
+        let (method, mut params, whole) = if method == "fleet_call" {
+            match crate::worker::one_call::arrived(coordinator, params) {
+                Ok(mut call) => {
+                    let mut params = call.params.take();
+                    control.set_for_agent(crate::worker::one_call::for_agent(&mut params));
+                    (call.method.clone(), params, Some(call))
+                }
+                Err(error) => {
+                    respond(writer, &mut *reply_buf, id, Err(error))?;
+                    return Ok(());
+                }
+            }
+        } else {
+            (method, params, None)
+        };
+        let allowed = super::auth::refuse_linked(control, &method)
+            .and_then(|()| super::auth::refuse_log(peer, &method));
+        if let Err(error) = allowed {
             respond(writer, &mut *reply_buf, id, Err(error))?;
             return Ok(());
         }
@@ -195,8 +214,8 @@ impl Session {
         ));
         // A state-changing command under a request ID asked before is
         // answered with its first result, and runs nothing.
-        let mut params = params;
-        let ticket = match crate::control::requests::begin(&method, &mut params) {
+        let under = whole.as_ref().and_then(|call| call.request_id.clone());
+        let ticket = match crate::control::requests::begin(&method, &mut params, under) {
             Ok(None) => None,
             Ok(Some(crate::control::requests::Begin::Run(ticket))) => Some(ticket),
             Ok(Some(crate::control::requests::Begin::Answer(answer))) => {
@@ -208,7 +227,18 @@ impl Session {
                 return Ok(());
             }
         };
+        // Found only now: a call asked before may have ended the agent it names.
+        let mut found = Ok(());
+        if let Some(mut call) = whole {
+            call.params = params.take();
+            let listed = |method: &str, args| control.read(|control| control.call(method, args));
+            match crate::worker::one_call::taken(call, listed) {
+                Ok(taken) => params = taken,
+                Err(error) => found = Err(error),
+            }
+        }
         let result = match method.as_str() {
+            _ if found.is_err() => found.map(|()| Value::Null),
             "hello" => Err(anyhow::anyhow!("hello was already sent")),
             "subscribe" if subscription.is_none() => {
                 let subscribe: Subscribe = serde_json::from_value(params)?;
@@ -467,7 +497,7 @@ impl Session {
         let connection = self.connection;
         // This worker's own Claude proxy ended: its report goes; the coordinator's stays.
         if self.registrations.proxy_reported {
-            vendetta_people::claude_proxy::forget();
+            vendetta_people::claude_proxy::forget(connection);
         }
         if self.registrations.git_reported
             && !crate::worker::proxies::elsewhere(vendetta_base::proxies::GIT_PLUGIN)
@@ -571,5 +601,10 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
     {
         return control.call("send_image", serde_json::to_value(&request)?);
     }
-    control.send_image(&request.id, &images, &request.text)
+    control.send_image(
+        &request.id,
+        &images,
+        &request.text,
+        request.request.as_deref(),
+    )
 }

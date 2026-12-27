@@ -31,6 +31,7 @@ pub(crate) fn view(frames: &[Value]) -> ChatView {
         None,
     );
     view.answer_guard = std::time::Duration::ZERO;
+    view.here = true;
     view.rebuild();
     view
 }
@@ -74,13 +75,10 @@ fn search_filters_by_title_and_enter_opens_the_first_match() {
     press(&mut view, KeyCode::Enter);
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.model.open.as_deref(), Some("t2"));
-    // Opening it read it.
-    assert!(
-        view.model
-            .outbox
-            .iter()
-            .any(|f| f["type"] == "read" && f["topic"] == "t2")
-    );
+    // Read as it shows, not before.
+    assert!(!reads(&view, "t2"));
+    drawn(&mut view, 120, 30);
+    assert!(reads(&view, "t2"));
 }
 
 #[test]
@@ -115,9 +113,17 @@ fn a_digit_opens_its_row_and_the_composer_sends_to_the_open_chat() {
 
 fn drawn(view: &mut ChatView, width: u16, height: u16) -> Vec<String> {
     let icons = IconSet::detect(vendetta_protocol::Icons::Text);
-    crate::test_support::rows(width, height, |frame| {
+    let rows = crate::test_support::rows(width, height, |frame| {
         view.draw(frame, frame.area(), &icons, false, None)
-    })
+    });
+    view.look(false);
+    rows
+}
+
+/// Whether the view asked to mark `topic` read.
+fn reads(view: &ChatView, topic: &str) -> bool {
+    let mut sent = view.model.outbox.iter();
+    sent.any(|f| f["type"] == "read" && f["topic"] == topic)
 }
 
 #[test]
@@ -143,6 +149,7 @@ fn a_reply_to_the_open_chat_is_read_while_the_owner_types() {
     press(&mut view, KeyCode::Char('2'));
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.focus, Focus::Composer);
+    drawn(&mut view, 120, 30);
     view.model.outbox.clear();
     let reply = frames
         .iter()
@@ -151,14 +158,57 @@ fn a_reply_to_the_open_chat_is_read_while_the_owner_types() {
     let mut changed = model::Changed::default();
     view.absorb(Incoming::Frame(reply.clone()), &mut changed);
     view.settle(changed);
-    assert!(
-        view.model
-            .outbox
-            .iter()
-            .any(|f| f["type"] == "read" && f["topic"] == "t1"),
-        "{:?}",
-        view.model.outbox
-    );
+    assert!(reads(&view, "t1"), "{:?}", view.model.outbox);
+}
+
+#[test]
+fn a_reply_to_an_open_chat_nobody_looks_at_stays_unread_until_they_do() {
+    let frames = fixture("sync.json");
+    let reply = frames
+        .iter()
+        .find(|f| f["type"] == "message" && f["message"]["topic"] == "t1")
+        .unwrap();
+    // The chat is open behind another screen, or its owner is away.
+    for away in [(|view| view.off_screen()) as fn(&mut ChatView), |view| {
+        view.set_here(false)
+    }] {
+        let mut view = view(&frames[..1]);
+        press(&mut view, KeyCode::Char('2'));
+        drawn(&mut view, 120, 30);
+        assert!(reads(&view, "t1"), "opened and seen");
+        view.model.outbox.clear();
+        away(&mut view);
+        let mut changed = model::Changed::default();
+        view.absorb(Incoming::Frame(reply.clone()), &mut changed);
+        view.settle(changed);
+        view.look(false);
+        assert!(!reads(&view, "t1"), "{:?}", view.model.outbox);
+        assert!(view.model.unread("t1") > 0);
+        // Back: read at once.
+        view.set_here(true);
+        drawn(&mut view, 120, 30);
+        assert!(reads(&view, "t1"), "{:?}", view.model.outbox);
+        assert_eq!(view.model.unread("t1"), 0);
+    }
+}
+
+#[test]
+fn a_window_enlarged_until_all_shows_reads_the_chat() {
+    let frames = fixture("sync.json");
+    let mut view = view(&frames[..1]);
+    press(&mut view, KeyCode::Char('2'));
+    drawn(&mut view, 120, 12);
+    view.model.chats.get_mut("t1").unwrap().view.scroll = 1;
+    view.model.outbox.clear();
+    let is_reply = |f: &&Value| f["type"] == "message" && f["message"]["topic"] == "t1";
+    let reply = frames.iter().find(is_reply).unwrap();
+    let mut changed = model::Changed::default();
+    view.absorb(Incoming::Frame(reply.clone()), &mut changed);
+    view.settle(changed);
+    drawn(&mut view, 120, 12);
+    assert!(!reads(&view, "t1"), "scrolled up, it stays unread");
+    drawn(&mut view, 120, 200);
+    assert!(reads(&view, "t1"), "{:?}", view.model.outbox);
 }
 
 #[test]
@@ -182,6 +232,7 @@ fn ctrl_x_interrupts_a_running_turn_and_asks_before_stopping_an_idle_agent() {
     view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     assert_eq!(view.model.outbox[0]["action"], "interrupt");
     view.open_chat("t2");
+    drawn(&mut view, 120, 30);
     view.model.outbox.clear();
     view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     assert!(view.model.outbox.is_empty());
@@ -210,6 +261,7 @@ fn rows_wrap_at_words() {
 fn an_unanswered_interrupt_reads_stopping_and_goes_once() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.open_chat("t1");
+    drawn(&mut view, 120, 30);
     view.model.outbox.clear();
     view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     let request = view.model.outbox[0]["request"].clone();
@@ -246,6 +298,7 @@ fn rename_and_delete_go_through_agents_requests_after_asking() {
     assert!(matches!(view.dialog, Some(Dialog::Delete { .. })));
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.model.outbox[1]["action"], "delete");
+    assert_eq!(view.model.outbox[1]["args"]["waits"], true);
 }
 
 #[test]
@@ -478,9 +531,11 @@ fn the_link_says_hello_inflates_frames_and_carries_requests() {
             local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
+            device: String::new(),
             keep: false,
             timers: Default::default(),
             live_diffs: true,
+            host: None,
         },
         None,
     );
@@ -574,12 +629,14 @@ fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
                 code: "ABCDE".into(),
                 device_name: "Terminal on test".into(),
             },
+            device: String::new(),
             keep: false,
             timers: vendetta_kit::connect::Timers {
                 fallback_ms: 10,
                 retry_ms: 10,
             },
             live_diffs: true,
+            host: None,
         },
         None,
     );
@@ -690,12 +747,14 @@ fn a_coordinator_pairing_falls_back_to_a_worker_and_returns_once_it_answers() {
             local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
+            device: String::new(),
             keep: false,
             timers: vendetta_kit::connect::Timers {
                 fallback_ms: 100,
                 retry_ms: 300,
             },
             live_diffs: true,
+            host: None,
         },
         None,
     );
@@ -750,10 +809,15 @@ fn chords_act_from_the_message_box_and_plain_keys_type() {
 /// The sync fixture's snapshot with t1's history `failed`; `messages` false
 /// drops t1's messages, as a chat whose read failed before any arrived.
 fn failed_history(messages: bool) -> ChatView {
+    with_history("failed", messages)
+}
+
+/// The sync fixture's snapshot with t1's `history`, as [`failed_history`] has it.
+fn with_history(history: &str, messages: bool) -> ChatView {
     let mut snapshot = fixture("sync.json")[0].clone();
     for topic in snapshot["topics"].as_array_mut().unwrap() {
         if topic["id"] == "t1" {
-            topic["history"] = json!("failed");
+            topic["history"] = json!(history);
         }
     }
     if !messages {
@@ -790,6 +854,19 @@ fn a_chat_whose_history_failed_says_so_with_retry_never_empty() {
         .position(|l| l.contains("Looking"))
         .expect("a message");
     assert!(note < message, "{lines:#?}");
+}
+
+#[test]
+fn a_chat_without_its_agent_or_history_says_which_never_empty() {
+    for (history, words) in [
+        ("missing", "History not found"),
+        ("unconnected", "Not connected to its agent"),
+    ] {
+        let screen = drawn(&mut with_history(history, false), 120, 30).join("\n");
+        assert!(screen.contains(words), "{screen}");
+        assert!(!screen.contains("No messages"), "{screen}");
+        assert!(!screen.contains("Retry"), "{screen}");
+    }
 }
 
 #[test]
@@ -2032,9 +2109,11 @@ fn tab_opens_the_next_chat_needing_the_owner_and_says_when_none_does() {
     view.rebuild();
     view.focus = Focus::List;
     press(&mut view, KeyCode::Tab);
+    drawn(&mut view, 120, 30);
     assert_eq!(view.model.open.as_deref(), Some(first.as_str()));
     assert!(view.filter.query.is_empty());
     press(&mut view, KeyCode::Tab);
+    drawn(&mut view, 120, 30);
     assert_eq!(view.model.open.as_deref(), Some(second.as_str()));
     view.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
     assert_eq!(view.model.open.as_deref(), Some(first.as_str()));
@@ -2092,19 +2171,251 @@ fn a_chat_asked_for_while_the_link_is_planned_still_opens() {
     view.start = Start::Planning(receiver);
     assert!(!view.open_conversation("conversation-key"));
     sender
-        .send(Plan::Ready(Settings {
+        .send(Plan::Ready(Box::new(Settings {
             url: "ws://127.0.0.1:9/v1".into(),
             local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
+            device: String::new(),
             keep: false,
             timers: Default::default(),
             live_diffs: true,
-        }))
+            host: None,
+        })))
         .unwrap();
     assert!(view.poll());
     let wanted = view.model.wanted.as_ref().map(|(names, _)| names);
     assert_eq!(wanted, Some(&view.names("conversation-key")));
+}
+
+/// A view whose owner chose `pi`, as a plan and its link leave it.
+fn on_pi() -> ChatView {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.chosen = Some("pi".into());
+    view.host = Some(hosts::Host {
+        id: "w3".into(),
+        name: "pi".into(),
+        url: Some("wss://pi.example/v1".into()),
+        here: false,
+        linked: true,
+        needs_update: false,
+    });
+    view
+}
+
+#[test]
+fn chats_always_says_where_it_is() {
+    let mut here = view(&fixture("sync.json")[..1]);
+    assert!(drawn(&mut here, 100, 20)[0].starts_with("Chats  on this computer"));
+    assert_eq!(here.elsewhere(), None);
+    let mut view = on_pi();
+    assert!(drawn(&mut view, 100, 20)[0].starts_with("Chats  on pi"));
+    // An agent of the computer Chats is on has no pane here.
+    view.open_chat("t1");
+    let Outcome::Terminal { worker, .. } = view.terminal() else {
+        panic!("no terminal");
+    };
+    assert_eq!(worker.as_deref(), Some("pi"));
+    // Named, not found yet.
+    view.host = None;
+    view.start = Start::Off(Off::new("No computer is named pi.".into()));
+    assert!(drawn(&mut view, 100, 20)[0].starts_with("Chats  on pi"));
+}
+
+#[test]
+fn a_chosen_computer_out_of_reach_offers_the_others_once_and_stays_chosen() {
+    let mut view = on_pi();
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    let top = drawn(&mut view, 100, 24).join("\n");
+    assert!(
+        top.contains("can't reach pi, trying again in 2s · Ctrl+T the others"),
+        "{top}"
+    );
+    let Some(Dialog::Hosts(picker)) = &mut view.dialog else {
+        panic!("nothing offered");
+    };
+    assert_eq!(picker.why.as_deref(), Some("Can't connect to pi."));
+    // As its read answers: none is chosen for the owner.
+    let (sender, receiver) = mpsc::channel();
+    view.hosts_read = Some(receiver);
+    let coordinator = hosts::Host {
+        id: hosts::COORDINATOR.into(),
+        name: "Coordinator".into(),
+        url: Some("wss://hub.example/v1".into()),
+        here: false,
+        linked: true,
+        needs_update: false,
+    };
+    let pi = view.host.clone().unwrap();
+    sender.send(Ok(vec![coordinator.clone(), pi])).unwrap();
+    assert!(view.poll());
+    let screen = drawn(&mut view, 100, 24).join("\n");
+    assert!(screen.contains("1. the coordinator"), "{screen}");
+    assert!(screen.contains("› 2. pi · chosen"), "{screen}");
+    // Declined, it isn't offered again while the same one is tried.
+    press(&mut view, KeyCode::Esc);
+    view.model.apply(Incoming::Link(Link::Waiting(4.0)));
+    view.poll();
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_none());
+    assert_eq!(view.place(), "pi");
+    // The owner's own pick is what moves it.
+    view.dialog = Some(Dialog::Hosts(hosts::Picker {
+        hosts: Some(Ok(vec![coordinator.clone()])),
+        ..Default::default()
+    }));
+    assert_eq!(
+        press(&mut view, KeyCode::Char('1')),
+        Outcome::Connect(coordinator)
+    );
+}
+
+/// Links `view` to a server of its own until `until` finds what it waits for
+/// in the frames that server got, or a moment passes; those frames.
+fn linked(view: &mut ChatView, until: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}/v1", listener.local_addr().unwrap());
+    let (frames, got) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        read_json(&mut socket);
+        let _ = socket.send(tungstenite::Message::text(snapshot_with(json!({}))));
+        while let Ok(message) = socket.read() {
+            if let Ok(frame) = serde_json::from_str(message.to_text().unwrap_or_default()) {
+                let _ = frames.send(frame);
+            }
+        }
+    });
+    let (sender, receiver) = mpsc::channel();
+    view.start = Start::Planning(receiver);
+    sender
+        .send(Plan::Ready(Box::new(Settings {
+            url,
+            local: None,
+            own_worker: None,
+            credentials: Credentials::Token("secret".into()),
+            device: String::new(),
+            keep: false,
+            timers: Default::default(),
+            live_diffs: true,
+            host: view.host.clone(),
+        })))
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut heard = Vec::new();
+    while std::time::Instant::now() < deadline {
+        view.poll();
+        if let Ok(frame) = got.recv_timeout(std::time::Duration::from_millis(5)) {
+            let last = until(&frame);
+            heard.push(frame);
+            if last {
+                return heard;
+            }
+        }
+    }
+    panic!("never came: {heard:?}");
+}
+
+#[test]
+fn leaving_a_computer_holds_its_messages_until_it_is_chosen_again() {
+    use crate::chat::attach::Attachment;
+    use vendetta_kit::models::Delivery;
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, "kale").unwrap();
+        Attachment::from_path(&path).unwrap()
+    };
+    let mut view = on_pi();
+    view.open_chat("t1");
+    // One written and not answered, one whose file is still going, one
+    // refused, and a file in the box.
+    let asked = view.model.send("t1", "hi", None, &[], &[]).unwrap();
+    let files = [file("clip.mp4")];
+    let going = view.model.send("t1", "see", None, &files, &[]).unwrap();
+    let refused = view.model.send("t1", "no", None, &[], &[]).unwrap();
+    view.model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": refused, "message": "No."}),
+    ));
+    view.model.stop("t1");
+    view.composer.attach(vec![file("next.txt")]).unwrap();
+    assert_eq!(view.leave(), Some(Some("w3".into())));
+    // Left again before it linked, it holds them still.
+    view.come_back(Some("w3".into()));
+    assert_eq!(view.leave(), Some(Some("w3".into())));
+    view.come_back(Some("w3".into()));
+
+    let is = |frame: &Value, kind: &str| frame["type"] == kind;
+    let heard = linked(&mut view, |frame| is(frame, "upload_start"));
+    let sends: Vec<_> = heard.iter().filter(|frame| is(frame, "send")).collect();
+    assert_eq!(sends.len(), 1, "{heard:?}");
+    assert_eq!(sends[0]["client_id"], json!(asked));
+    assert!(
+        heard.iter().all(|frame| frame["action"] != "stop"),
+        "a stop comes too late: {heard:?}"
+    );
+    let delivery = |view: &ChatView, id: &str| view.model.chat.find_local(id).unwrap().delivery;
+    assert_eq!(delivery(&view, &going), Some(Delivery::Sending));
+    assert_eq!(delivery(&view, &refused), Some(Delivery::Failed));
+    assert_eq!(view.composer.attachments().len(), 1);
+
+    // Left once more without an answer: not a third time, and it says so.
+    assert!(view.leave().is_some());
+    view.come_back(Some("w3".into()));
+    let heard = linked(&mut view, |frame| is(frame, "upload_start"));
+    assert!(!heard.iter().any(|frame| is(frame, "send")), "{heard:?}");
+    assert_eq!(delivery(&view, &asked), Some(Delivery::Failed));
+}
+
+#[test]
+fn a_message_held_longer_than_the_server_knows_its_id_is_not_sent_by_itself() {
+    let mut view = on_pi();
+    let id = view.model.send("t1", "hi", None, &[], &[]).unwrap();
+    view.leave();
+    // Away for a moment only: the day is from when it first went.
+    view.model.attempts.get_mut(&id).unwrap().at_ms -= 24 * 60 * 60 * 1000;
+    view.come_back(Some("w3".into()));
+    view.model.open = Some("t1".into());
+    let heard = linked(&mut view, |frame| frame["type"] == "agents");
+    assert!(
+        heard.iter().all(|frame| frame["type"] != "send"),
+        "{heard:?}"
+    );
+    let message = view.model.chat.find_local(&id).unwrap();
+    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
+}
+
+#[test]
+fn an_offer_waits_while_text_is_typed() {
+    let mut view = on_pi();
+    view.focus = Focus::Search;
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_none(), "its keys would pick a computer");
+    view.focus = Focus::List;
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_some());
+}
+
+#[test]
+fn an_offer_goes_once_the_chosen_computer_answers() {
+    let mut view = on_pi();
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_some());
+    view.model.apply(Incoming::Link(Link::Online));
+    assert!(view.poll());
+    assert!(view.dialog.is_none(), "Enter would leave pi");
+    // A later drop says so without taking the keys.
+    view.model.apply(Incoming::Link(Link::Waiting(1.0)));
+    view.poll();
+    let screen = drawn(&mut view, 100, 24).join("\n");
+    assert!(screen.contains("can't reach pi"), "{screen}");
+    assert!(view.dialog.is_none());
 }
 
 #[test]
@@ -2125,6 +2436,7 @@ fn rows_say_a_chats_last_words_beneath_it_and_beside_it_when_crowded() {
     assert!(row.contains("· Reviewed"), "{row}");
     // A draft left there shows on its line in their place.
     view.open_chat("t2");
+    drawn(&mut view, 120, 30);
     press(&mut view, KeyCode::Enter);
     typed(&mut view, "check the tests");
     press(&mut view, KeyCode::Esc);
@@ -2189,6 +2501,7 @@ fn alt_period_lists_the_chats_actions_and_each_acts_as_in_the_apps() {
         ]}),
     ));
     view.open_chat("t2");
+    drawn(&mut view, 120, 30);
     view.key(alt_period);
     let labels: Vec<String> = view
         .chat_menu
@@ -2829,7 +3142,13 @@ fn a_chat_of_a_worker_out_of_reach_is_read_only() {
     assert!(
         acts.iter().all(|act| matches!(
             act,
-            Act::Find | Act::Mute(_) | Act::Read | Act::Usage | Act::Snooze(_) | Act::Settle(_)
+            Act::Find
+                | Act::Mute(_)
+                | Act::Read
+                | Act::Usage
+                | Act::Snooze(_)
+                | Act::Settle(_)
+                | Act::Delete
         )),
         "{acts:?}"
     );
@@ -2842,6 +3161,72 @@ fn a_chat_of_a_worker_out_of_reach_is_read_only() {
     );
     assert!(view.dialog.is_none());
     assert!(view.model.outbox.is_empty());
+}
+
+#[test]
+fn a_deletion_waits_for_its_computer_is_taken_back_and_says_why_it_was_refused() {
+    use chat_actions::Act;
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t2");
+    view.model.outbox.clear();
+    view.model.delete("t2");
+    let request = view.model.outbox[0]["request"].clone();
+    view.model.apply(Incoming::Frame(
+        json!({"type": "agents_result", "request": request, "ok": true,
+               "value": {"waits": true, "computer": "mini"}}),
+    ));
+    // Nothing is deleted yet: the chat stays open.
+    let (said, _) = view.model.toast.take().unwrap();
+    assert!(
+        said.ends_with(" will be deleted when mini is back"),
+        "{said}"
+    );
+    assert_eq!(view.model.open.as_deref(), Some("t2"));
+
+    let now = |view: &mut ChatView, state, reason: Option<&str>| {
+        view.model.chat.state.topics.get_mut("t2").unwrap().deletion =
+            Some(vendetta_app_wire::TopicDeletion {
+                state,
+                computer: Some("mini".into()),
+                reason: reason.map(str::to_owned),
+            });
+        view.model.outbox.clear();
+        let lines = drawn(view, 120, 30).join("\n");
+        view.open_chat_menu();
+        let menu = view.chat_menu.take().unwrap();
+        let acts: Vec<_> = menu.entries.into_iter().map(|entry| entry.act).collect();
+        (lines, acts)
+    };
+    let (lines, acts) = now(&mut view, vendetta_app_wire::DeletionState::Waits, None);
+    assert!(
+        lines.contains("Will be deleted when mini is back. "),
+        "{lines}"
+    );
+    assert!(lines.contains("takes it back."), "{lines}");
+    assert!(acts.contains(&Act::TakeBack { refused: false }), "{acts:?}");
+    assert!(!acts.contains(&Act::Delete), "{acts:?}");
+    // Nothing goes to it meanwhile: anything said there would keep it.
+    typed(&mut view, "hello");
+    press(&mut view, KeyCode::Enter);
+    let read = |frame: &serde_json::Value| frame["type"] == "read";
+    assert!(
+        view.model.outbox.iter().all(read),
+        "{:?}",
+        view.model.outbox
+    );
+    view.run_chat_act("t2", Act::TakeBack { refused: false });
+    let asked = view.model.outbox.last().unwrap();
+    assert_eq!(asked["action"], "take_back_deletion");
+    assert_eq!(asked["args"], json!({"topic": "t2"}));
+
+    let why = Some("It is kept; stop keeping it first");
+    let (lines, acts) = now(&mut view, vendetta_app_wire::DeletionState::Refused, why);
+    assert!(
+        lines.contains("Not deleted: it is kept; stop keeping it first"),
+        "{lines}"
+    );
+    assert!(acts.contains(&Act::TakeBack { refused: true }), "{acts:?}");
+    assert!(acts.contains(&Act::Delete), "{acts:?}");
 }
 
 #[test]
@@ -3415,9 +3800,11 @@ fn show_live_diffs_false_hides_cards_and_tells_server_in_hello() {
             local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
+            device: String::new(),
             keep: false,
             timers: Default::default(),
             live_diffs: false,
+            host: None,
         },
         None,
     );

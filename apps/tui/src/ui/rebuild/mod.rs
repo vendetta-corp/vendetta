@@ -430,23 +430,8 @@ impl App {
                     }
                 }
                 for agent in self.placeholders(file) {
-                    let searchable = format!(
-                        "{} {} {} {}",
-                        agent.shown_name(),
-                        agent.id,
-                        agent.state,
-                        agent.reason.as_deref().unwrap_or_default()
-                    )
-                    .folded();
-                    let shown = if agent.provider.is_empty() {
-                        self.agent_filter == View::All
-                    } else {
-                        self.agent_filter.matches_provider(&agent.provider)
-                    };
-                    if !shown
-                        || (self.attention_only
-                            && !matches!(agent.state, "failed" | "awaiting_approval"))
-                        || !passes(&file.project, &searchable)
+                    if !self.placeholder_listed(agent)
+                        || !passes(&file.project, &Self::placeholder_text(agent))
                     {
                         continue;
                     }

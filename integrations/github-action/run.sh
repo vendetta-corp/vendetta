@@ -12,6 +12,8 @@ set -euo pipefail
 EVERY="${VENDETTA_TEST_RUN_EVERY_S:-2}"
 IDLE="${VENDETTA_TEST_RUN_IDLE_S:-10}"
 FIRST="${VENDETTA_TEST_RUN_FIRST_S:-300}"
+# And how long a worker that joined has to link.
+LINK="${VENDETTA_TEST_RUN_LINK_S:-90}"
 
 fail() {
     printf '::error::%s\n' "$1"
@@ -76,12 +78,43 @@ install_claude() {
     command -v claude || curl -fsSL --retry 3 https://claude.ai/install.sh | bash
 }
 
+# The folder of GitHub's build of COMMIT, or of its newest green one of main, found, downloaded and checked as
+# a deploy does; else why not.
+build_of() {
+    local said
+    said="$(GH_REPO=vendetta-corp/vendetta python3 "$(dirname "$0")/../../scripts/deploy/deploy.py" "$@" --download 2>&1)" && {
+        printf '%s' "${said##*$'\n'}"
+        return
+    }
+    said="${said##*$'\n'}"
+    said="${said#deploy: }"
+    said="${said##*gh: }"      # GitHub's own words, not what was asked,
+    printf '%s' "${said##*'": '}"  # nor the address a request that got no answer names first
+    return 1
+}
+
 install_all() {
-    local version claude
+    local version commit build="" why todo claude
     version="$(spec '.version // ""')" || true
-    version="${version:-${ACTION_REF:-}}"
-    [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]] \
-        || fail 'The worker that asked is no release of Vendetta: name one after @ where the workflow uses this action'
+    if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+        commit="$(spec '.commit // ""')" || true
+        if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            why='the Vendetta that started this run names neither a release nor a commit'
+        elif build="$(build_of "$commit")"; then
+            why='the Vendetta that started this run runs it'
+        else
+            why="this run could not get the build of ${commit:0:9}, which the Vendetta that started it runs (${build:0:120})"
+            build=""
+        fi
+        [[ -n "$build" ]] || build="$(build_of)" || {
+            todo='install a release of Vendetta on the computer that started it'
+            # GitHub is down, limits the rate or cut the download short: another version would not help.
+            [[ ! "$build" =~ HTTP\ (429|5[0-9][0-9])|rate\ limit|connect|time(d\ )?out|EOF|SHA256SUMS ]] || todo='start it again in a while'
+            fail "This run could not get a build of Vendetta's main from GitHub (${build:0:120}): $todo"
+        }
+        version="main-$(basename "$build" | cut -c1-9)"
+        printf "Taking GitHub's build %s: %s.\n" "$version" "$why"
+    fi
     export PATH="$HOME/.local/bin:$PATH"
     printf '%s\n' "$HOME/.local/bin" >>"$GITHUB_PATH"
     quietly 'Claude Code' install_claude &
@@ -89,6 +122,7 @@ install_all() {
     quietly tmux install_tmux
     wait "$claude"
     # After Claude Code, which it finds on PATH and sets up.
+    [[ -z "$build" ]] || export VENDETTA_RELEASE_URL="file://$build"
     VENDETTA_VERSION="$version" quietly "Vendetta $version" \
         bash "$(dirname "$0")/../get.sh" --plugins tmux --yes
     # It starts the worker, which may run only once it joined.
@@ -127,6 +161,16 @@ join() {
     [[ "$said" != *'coordinator refused'* ]] \
         || fail "The coordinator refused this run: its code is over after 10 minutes, or once used"
     fail "This run did not reach the coordinator: does the workflow join its network first, and may it reach it there?"
+}
+
+# Joining needs no common link protocol, linking does. A worker steps down to an older coordinator's by itself.
+linked() {
+    local began=$SECONDS
+    until [[ "$(vendetta coordinator status --json 2>/dev/null | jq -r .state 2>/dev/null)" == linked ]]; do
+        ((SECONDS - began < LINK)) \
+            || fail "The coordinator let this run join, but did not link it within $LINK seconds: it was away, or may be too old for the Vendetta installed here. Start the agent again in a while; if that fails too, update the computer the coordinator runs on"
+        sleep "$EVERY"
+    done
 }
 
 # This machine's own agents: the fleet's have a `worker`. Fails while the worker does not
@@ -185,6 +229,7 @@ agents() {
     done
     join
     start_worker || fail 'The worker did not start'
+    linked
     printf 'Joined: waiting for an agent.\n'
     began=$SECONDS
     while :; do

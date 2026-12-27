@@ -4,7 +4,7 @@ use super::*;
 
 /// An agent in the project sandbox `groceries`, as the host worker lists
 /// it: wrapped keys, pid 0, no host tmux fields, and `sandbox`.
-fn sandbox_agent(state: &str, pid: u32) -> Value {
+pub(super) fn sandbox_agent(state: &str, pid: u32) -> Value {
     let process = vendetta_protocol::process_key("boot", "claude", pid, "9");
     let conversation = vendetta_protocol::conversation_key("boot", "claude", 170, "9", "session-m");
     json!({"id":format!("sandbox-{pid}"),"provider":"claude",

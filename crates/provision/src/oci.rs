@@ -164,8 +164,8 @@ fn parse_description(text: &str) -> Option<Description> {
 }
 
 /// Whether an `inspect` that failed only found nothing of the name: the
-/// runtime says that, and no other failure. Over SSH, ssh's own lines (another
-/// call has the shared connection) and the host's shell's (a locale it lacks)
+/// runtime says that, and no other failure. Over SSH, ssh's own lines (the
+/// shared connection was killed) and the host's shell's (a locale it lacks)
 /// come among the runtime's, and say nothing of the name.
 fn all_missing(ran: &Ran) -> bool {
     // 255 is ssh's own, its connection lost: the rest of what the runtime said with it.

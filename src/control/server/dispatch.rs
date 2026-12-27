@@ -286,6 +286,13 @@ pub(super) fn try_handle(
                 },
             )?)
         })(),
+        "transcript_part" => (|| -> Result<Value> {
+            ensure!(reporter, "{method} is only for this sandbox's host");
+            let args: vendetta_protocol::rpc::ui::TranscriptPart = serde_json::from_value(params)?;
+            answer(vendetta_agents::agents::message_log::sandboxes::part(
+                &args,
+            )?)
+        })(),
         "ui_take" => (|| -> Result<Value> {
             supervised("ui_take")?;
             let args: vendetta_protocol::rpc::ui::UiTake = serde_json::from_value(params)?;
@@ -407,6 +414,16 @@ pub(super) fn try_handle(
             let who = secrets_caller(&mut *control, peer, reporter)?;
             let secrets = vendetta_people::secrets::worker();
             let request = params["request"].as_str().map(str::to_owned);
+            let several = params["also"]
+                .as_array()
+                .is_some_and(|also| !also.is_empty());
+            if method == SECRET_DECIDE && several {
+                let who = methods::decider(secrets, method, &who)?;
+                let over_ssh = || control.over_ssh();
+                return cards::decide_each(arguments(params)?, &who, over_ssh, |args| {
+                    methods::serve_as(secrets, SECRET_DECIDE, json!(args), &who, stop)
+                });
+            }
             if method == SECRET_DECIDE && request.as_deref().is_some_and(cards::elsewhere) {
                 let who = methods::decider(secrets, method, &who)?;
                 return cards::decide(arguments(params)?, &who, || control.over_ssh());
@@ -631,7 +648,7 @@ pub(super) fn try_handle(
             if !crate::worker::proxies::counts(as_proxy, vendetta_base::proxies::CLAUDE_PLUGIN) {
                 return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
             }
-            vendetta_people::claude_proxy::report(&args, as_proxy.is_some())?;
+            vendetta_people::claude_proxy::report(&args, as_proxy.is_none().then_some(connection))?;
             *proxy_reported = as_proxy.is_none();
             Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
         })(),

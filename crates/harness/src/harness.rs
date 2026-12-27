@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 15;
+pub const CONTRACT: u32 = 19;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {
@@ -57,6 +57,25 @@ pub trait Harness: Send + Sync {
     /// The newest prompts and replies, oldest first; `None` without a transcript.
     fn history(&self, _read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {
         unsupported("history")
+    }
+    /// When the transcript was last written, if its newest turn is over and
+    /// nothing it was given since goes on, nor any of `read.work`; `None` when that is not certain.
+    fn turn_over(&self, _read: &TurnOverRead) -> Result<Option<i64>> {
+        unsupported("turn_over")
+    }
+    /// The next part of the transcript as the message log keeps it; `None` without a transcript.
+    fn log_part(&self, _read: &LogRead) -> Result<Option<LogPart>> {
+        unsupported("log_part")
+    }
+    /// The files a conversation needs to go on elsewhere, as they are now; `None` without a
+    /// transcript.
+    fn session_files(&self, _session: &SessionRef) -> Result<Option<SessionFiles>> {
+        unsupported("session_files")
+    }
+    /// Whether anybody said anything to the conversation after a time, whoever: false only when
+    /// every record since is known to be nobody's words, an error when that can't be told.
+    fn said_since(&self, _since: &SaidSince) -> Result<bool> {
+        unsupported("said_since")
     }
     /// The newest few messages; `None` without a transcript.
     fn peek(&self, _session: &SessionRef) -> Result<Option<Peek>> {

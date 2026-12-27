@@ -214,7 +214,19 @@ pub(super) fn stale_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<S
     }
     let record = newest?;
     let known = match record.hook.state {
-        State::Unknown => record.known?,
+        // As shown too: work it last named, or a shell, may still run.
+        State::Unknown => {
+            let known = record.known?;
+            native::Known {
+                state: vendetta_harness::status::shown_state(
+                    known.state,
+                    known.question,
+                    "",
+                    &record.hook.background,
+                ),
+                ..known
+            }
+        }
         _ => {
             // As shown: background work keeps an ended turn running.
             let shown = record.hook.clone().background_shown();
@@ -229,6 +241,34 @@ pub(super) fn stale_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<S
         state: known.state,
         question: known.question,
     })
+}
+
+/// The background work the native records of harness `id`'s root `root`, started
+/// at `start`, name as running, by its ids, whatever their state reads; `None`
+/// while a shell runs, whose end its harness need not record.
+pub fn work_named(id: &str, root: u32, start: &str) -> Option<Vec<String>> {
+    work_in(&vendetta_protocol_rt::records_directory(), id, root, start)
+}
+
+fn work_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<Vec<String>> {
+    use vendetta_harness::status::BackgroundKind;
+    let mut ids = Vec::new();
+    for work in native::earlier_records(dir, id, root, start, Path::new(""))
+        .iter()
+        .filter_map(|(path, _)| fs::read(path).ok())
+        .filter_map(|raw| serde_json::from_slice::<NativeRecord>(&raw).ok())
+        .filter(|record| record.hook.process_start == start)
+        .flat_map(|record| record.hook.background)
+        .filter(|work| !work.serving)
+    {
+        if work.kind == BackgroundKind::Shell {
+            return None;
+        }
+        if !ids.contains(&work.id) {
+            ids.push(work.id);
+        }
+    }
+    Some(ids)
 }
 
 #[cfg(test)]

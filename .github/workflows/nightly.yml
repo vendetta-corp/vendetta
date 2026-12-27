@@ -1,4 +1,6 @@
-# Every check in tests/map.toml, nightly, on main: `run.py --tier nightly --hosted`, the integration
+# Every check in tests/map.toml, nightly, on main; or, with `since` or `paths`, those a change needs and the
+# gate left (run.py --after-gate): after merges (after-merge.yml), and by hand for a branch:
+# `gh workflow run nightly.yml --ref BRANCH -f since=main`. `run.py --tier nightly --hosted`: the integration
 # tests, the web e2e, real harnesses on loopback models, containers, VMs, Kitty under Xvfb and
 # PipeWire, and the whole workspace's Rust tests. Each job runs one group of checks (run.py --group,
 # --shard), and `ios` runs the iOS app's tests on a simulator (ios/scripts/ci.sh, unsigned). Nothing
@@ -13,15 +15,29 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Jobs to run, by name ("rust", "ios", "other 2/4", "web"), comma-separated; empty runs all'
+        description: 'Jobs to run, by name ("rust", "ios", "other 2/4", "web", "e2e"), comma-separated; empty runs all'
         required: false
         default: ''
+      since:
+        description: 'Only the checks for what changed since this commit or branch ("main")'
+        required: false
+        default: ''
+      paths:
+        description: 'Only the checks for these files, space-separated'
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      only: {type: string, default: ''}
+      since: {type: string, default: ''}
+      paths: {type: string, default: ''}
 permissions:
   contents: read
-# One run per branch: a group holds one waiting run, so a shared one let each branch's dispatch
-# cancel another branch's waiting run.
+  actions: read  # the programs one job builds, for the others
+# One run per branch, apart from after-merge.yml's: a group holds one waiting run, so a shared one let each
+# branch's dispatch cancel another branch's waiting run.
 concurrency:
-  group: nightly-${{ github.ref }}
+  group: nightly-${{ github.workflow }}-${{ github.ref }}${{ github.run_attempt > 1 && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: always
@@ -35,60 +51,131 @@ env:
   # A runner's steps have no terminal type; tmux clients the tests attach need one, as a desktop's has.
   TERM: xterm-256color
 jobs:
-  # The whole workspace, the HUD's GTK 4.20 included: Fedora 43, as release.yml builds the HUD.
+  # The jobs with a check to run, less those a dispatch's `only` leaves out. `change` is what the checks'
+  # own run.py is given, too.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      change: ${{ steps.plan.outputs.change }}
+      rust: ${{ steps.plan.outputs.rust }}
+      ios: ${{ steps.plan.outputs.ios }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      programs: ${{ steps.plan.outputs.programs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # For the web e2e's choice of specs.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: inputs.since || inputs.paths
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
+      - id: plan
+        env:
+          ONLY: ${{ inputs.only }}
+          SINCE: ${{ inputs.since }}
+          PATHS: ${{ inputs.paths }}
+        run: .github/scripts/nightly-plan
+
+  # The whole workspace, the HUD's GTK 4.20 included: Fedora 43, as build.yml builds the HUD.
   rust:
-    if: inputs.only == '' || inputs.only == null || contains(inputs.only, 'rust')
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     container:
       image: fedora:43
       # An init reaps the agents the tests orphan, as on a host: a zombie still reads as running.
       options: --init
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
-      - run: dnf -y -q install git
+      # Twice, each with a limit: a stuck mirror. The checkout that brings `retry` needs git.
+      - run: timeout -k 10 120 dnf -y -q install git || timeout -k 10 120 dnf -y -q install git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/fedora
+        timeout-minutes: 12
         with:
           cache: gate-rust  # ci.yml's, which main keeps filled
       - name: Checks
-        run: python3 tests/run.py --tier nightly --hosted --group lint --group rust --run
-
-  # The integration jobs a dispatch's `only` names, or all of them.
-  plan:
-    runs-on: ubuntu-24.04
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-    steps:
-      - id: plan
+        shell: bash
         env:
-          ONLY: ${{ inputs.only }}
+          CHANGE: ${{ needs.plan.outputs.change }}
         run: |
-          all='[{"group":"other","shard":"1/4"},{"group":"other","shard":"2/4"},{"group":"other","shard":"3/4"},
-            {"group":"other","shard":"4/4"},{"group":"web","shard":"1/2"},{"group":"web","shard":"2/2"},{"group":"containers","shard":"1/1"},
-            {"group":"vm","shard":"1/2"},{"group":"vm","shard":"2/2"},{"group":"desktop","shard":"1/1"}]'
-          pick='($only | split(",") | map(gsub("^ +| +$"; "")) | map(select(. != ""))) as $names
-            | [.[] | select(($names | length) == 0
-                or (.group as $g | "\(.group) \(.shard)" as $n | $names | any(. == $g or . == $n)))]'
-          echo "matrix=$(jq -c --arg only "$ONLY" "$pick" <<< "$all")" >> "$GITHUB_OUTPUT"
+          eval "change=($CHANGE)"
+          python3 tests/run.py --tier nightly --hosted --group lint --group rust --run "${change[@]}"
+
+  # The tests' programs, built once, in two parts side by side. The jobs below do not wait for this one: they set
+  # up meanwhile, take the programs when they are there, and build them themselves when none come.
+  programs:
+    needs: plan
+    if: needs.plan.outputs.programs == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    name: programs ${{ matrix.part }}/2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/packages
+        timeout-minutes: 12
+        with:
+          name: build
+          packages: clang pkg-config libasound2-dev libpipewire-0.3-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: nightly-itest
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 1 }}
+      - run: tests/slot python3 tests/fixtures/itest_build.py --part ${{ matrix.part }} --pack "$RUNNER_TEMP/programs-${{ matrix.part }}.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-${{ matrix.part }}
+          path: ${{ runner.temp }}/programs-${{ matrix.part }}.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true  # all jobs run again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timings-itest-${{ matrix.part }}
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 5
+          overwrite: true
 
   integration:
     needs: plan
     if: needs.plan.outputs.matrix != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    # Near twice what each takes: a job that hangs costs minutes, not the run. A part of the web e2e takes 12
+    # minutes, all of it (at 01:00) 40. A job may wait twelve minutes for programs that do not come, then build
+    # them in up to ten: desktop's 30 hold that. The build from source in a VM is in the whole nightly alone.
+    timeout-minutes: >-
+      ${{ matrix.group == 'e2e' && endsWith(matrix.shard, '/4') && 30
+      || matrix.group == 'vm' && (inputs.since || inputs.paths) && 45
+      || fromJSON('{"web": 40, "desktop": 30, "other": 40, "e2e": 80, "containers": 80, "vm": 180}')[matrix.group] }}
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.group }} ${{ matrix.shard }}
     steps:
-      # The itest build, images, and VM disks outgrow the runner's free space.
+      # The itest build, images, and VM disks need some 60 GB, which a runner mostly has: deleting takes a minute or three.
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 60 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+            df -h /
+          fi
           # Every later curl retries a dropped or refused connection.
           printf 'retry = 5\nretry-connrefused\nconnect-timeout = 30\n' > "$HOME/.curlrc"
       # Whole history: an install's commit, and a sandbox image built from it, are checked out again.
@@ -96,9 +183,24 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Beside the rest of the set-up; only this step has the token.
+      - name: Programs
+        if: needs.plan.outputs.programs == 'true' && matrix.group != 'web' && matrix.group != 'e2e'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/programs"
+          nohup .github/scripts/fetch-programs "$RUNNER_TEMP/programs" > "$RUNNER_TEMP/programs/log" 2>&1 < /dev/null &
+          echo "VENDETTA_ITEST_PARTS=$RUNNER_TEMP/programs" >> "$GITHUB_ENV"
+      # The web's checks run bun, node and Chrome, which the runner or a later step has.
       - uses: ./.github/actions/ubuntu
+        if: matrix.group != 'web' && matrix.group != 'e2e'
+        timeout-minutes: 12
+        with:
+          group: ${{ matrix.group }}
       - name: KVM
         if: matrix.group == 'vm'
+        timeout-minutes: 12
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -127,22 +229,27 @@ jobs:
             -p cloud-hypervisor-static -p ch-remote-static
           chmod 755 "$HOME/.local/bin/cloud-hypervisor-static" "$HOME/.local/bin/ch-remote-static"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          # mke2fs 1.47.1+ makes a VM's disk from its image's tar (libarchive); Ubuntu 24.04 has 1.47.0.
-          sudo apt-get install -yq libarchive-dev
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.group == 'vm'
+        id: e2fsprogs
         with:
           path: ~/e2fsprogs
           key: ubuntu24.04 ${{ hashFiles('.github/scripts/mke2fs.sh') }}
+      # mke2fs 1.47.1+ makes a VM's disk from its image's tar (libarchive); Ubuntu 24.04 has 1.47.0.
       - name: mke2fs
         if: matrix.group == 'vm'
         run: .github/scripts/mke2fs.sh ~/e2fsprogs
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.group == 'vm' && github.ref == 'refs/heads/main' && steps.e2fsprogs.outputs.cache-hit != 'true'
+        with:
+          path: ~/e2fsprogs
+          key: ${{ steps.e2fsprogs.outputs.cache-primary-key }}
       - name: Kitty and PipeWire
         if: matrix.group == 'desktop'
+        timeout-minutes: 12
         run: |
-          # Kitty's X11 libraries, which its bundle leaves to the system.
-          sudo apt-get install -yq libxcb-xkb1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libxinerama1
-          .github/scripts/retry sh -c 'curl -fsSL https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin launch=n'
+          .github/scripts/retry curl -fsSL -o /tmp/kitty.sh https://sw.kovidgoyal.net/kitty/installer.sh
+          .github/scripts/retry sh /tmp/kitty.sh launch=n
           mkdir -p "$HOME/.local/bin"
           ln -sf "$HOME/.local/kitty.app/bin/kitty" "$HOME/.local/kitty.app/bin/kitten" "$HOME/.local/bin/"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -152,17 +259,20 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          no-cache: ${{ github.ref != 'refs/heads/main' }}
       # The real harnesses as a host installs them, each its own binary (a sandbox image the tests
       # build copies this host's), at the sandbox image's versions; Claude Code and OpenCode at the owner's. They run
       # on loopback models and synthetic logins in the tests; never signed in.
       - name: Harnesses
+        timeout-minutes: 12
         run: |
           pin() { sed -n "s/^ARG $1=//p" integrations/sandbox/Dockerfile; }
           bin="$HOME/.local/bin"
           mkdir -p "$bin"
           echo "$bin" >> "$GITHUB_PATH"
-          .github/scripts/retry sh -c 'curl -fsSL https://claude.ai/install.sh | bash -s 2.1.346'  # the owner's; the image pins its own
           retry=.github/scripts/retry
+          $retry curl -fsSL -o /tmp/claude.sh https://claude.ai/install.sh
+          $retry bash /tmp/claude.sh 2.1.356  # the owner's; the image pins its own
           $retry curl -fsSL -o "$bin/omp" "https://github.com/can1357/oh-my-pi/releases/download/v$(pin OMP_VERSION)/omp-linux-x64"
           echo "$(pin OMP_SHA256_AMD64)  $bin/omp" | sha256sum -c
           chmod 755 "$bin/omp"
@@ -185,43 +295,50 @@ jobs:
           # agy is not run here: a background agy would be every test worker's agent. Its folders
           # exist, empty, as after a first run: coordinator_logins binds stand-ins over them.
           test -x "$bin/agy" && mkdir -p "$HOME/.gemini" "$HOME/.config/antigravity"
-      # containers too: person_sidebar builds the web client its person's endpoint serves.
+      # containers too: person_sidebar builds the web app its person opens.
       - uses: ./.github/actions/web
-        if: matrix.group == 'web' || matrix.group == 'containers'
+        if: matrix.group == 'web' || matrix.group == 'e2e' || matrix.group == 'containers'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: nightly-itest
+          shared-key: ${{ matrix.group == 'other' && 'nightly-other' || 'nightly-itest' }}
           cache-on-failure: true
-          save-if: ${{ matrix.group == 'other' && matrix.shard == '1/4' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'other' && startsWith(matrix.shard, '1/') }}
       - name: Checks
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           # One container or web check at a time: on a runner's disk Podman's lock holds one for
           # minutes, and the web's suites take every core (the e2e in two Playwright shards).
-          VENDETTA_INTEGRATION_SLOTS: ${{ (matrix.group == 'containers' || matrix.group == 'web') && '1' || '3' }}
+          VENDETTA_INTEGRATION_SLOTS: ${{ (matrix.group == 'containers' || matrix.group == 'web' || matrix.group == 'e2e') && '1' || '3' }}
           E2E_SHARDS: '2'
+          CHANGE: ${{ needs.plan.outputs.change }}
         run: |
+          eval "change=($CHANGE)"
           xvfb-run -a -s '-screen 0 1920x1080x24' \
-            python3 tests/run.py --tier nightly --hosted --group "${{ matrix.group }}" --shard "${{ matrix.shard }}" --run
+            python3 tests/run.py --tier nightly --hosted --group "${{ matrix.group }}" --shard "${{ matrix.shard }}" --run "${change[@]}"
+      - name: How the programs came
+        if: always() && env.VENDETTA_ITEST_PARTS
+        run: cat "$VENDETTA_ITEST_PARTS/log"; ls -l --time-style=full-iso "$VENDETTA_ITEST_PARTS"
       - name: VM journals
         if: failure() && matrix.group == 'vm'
         run: journalctl --user --no-pager -n 300 -u 'vendetta-microvm@*' -u 'vendetta-vm*' || true
 
   # The iOS app: VendettaKit's tests, the unsigned IPA, and the unit and UI tests on a simulator.
   ios:
-    if: inputs.only == '' || inputs.only == null || contains(inputs.only, 'ios')
+    needs: plan
+    if: needs.plan.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 120
-    defaults: &ios-defaults
+    defaults:
       run:
         working-directory: ios
-    steps: &ios-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: nightly-ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: Simulator
         run: scripts/ci-simulator.sh
@@ -239,13 +356,3 @@ jobs:
             ios/ci-out/*.log
             ios/ci-out/screens
           if-no-files-found: ignore
-
-  # Its simulator needs Apple silicon, which GitHub is often short of: a job no runner takes within 15
-  # minutes ends cancelled. It asks once more.
-  ios-again:
-    needs: ios
-    if: ${{ !cancelled() && needs.ios.result == 'cancelled' }}
-    runs-on: macos-26
-    timeout-minutes: 120
-    defaults: *ios-defaults
-    steps: *ios-steps

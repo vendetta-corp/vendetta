@@ -7,7 +7,7 @@ const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 async function open(page: Page, route: string) {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/" + route);
   await page.reload();
   await online(page);
@@ -61,7 +61,7 @@ test("an album mixes photos and videos as tiles, never a document row", async ({
 
 test("a history reply shows its photo and video under its text, and a removed copy reads No longer kept", async ({ page }) => {
   const chat = await videoChat(page);
-  const reply = chat.locator(".content", { hasText: "Here are the cuts: clip and the album." });
+  const reply = chat.locator(".content", { hasText: "Here are the cuts: clip (/w/out/clip.mp4) and the album." });
   await expect(reply.locator(".images")).toBeVisible();
   await expect(reply.getByRole("button", { name: "Open photo" })).toHaveCount(1);
   await expect(reply.locator(".video-tile")).toHaveCount(2);
@@ -271,10 +271,10 @@ const keptIds = (page: Page) =>
   page.evaluate(
     async () =>
       // Opened only once the page made it: opening it first would make it empty, without its store.
-      !(await indexedDB.databases()).some((d) => d.name === "vendetta-kept-media-index")
+      !(await indexedDB.databases()).some((d) => d.name === "vendetta-kept-media-index.mock")
         ? []
         : new Promise<string[]>((resolve) => {
-        const open = indexedDB.open("vendetta-kept-media-index");
+        const open = indexedDB.open("vendetta-kept-media-index.mock");
         open.onsuccess = () => {
           const db = open.result;
           if (!db.objectStoreNames.contains("index")) return resolve([]);

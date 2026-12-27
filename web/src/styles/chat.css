@@ -1033,8 +1033,8 @@ button.thinking__label {
   }
 }
 
-/* A chat whose history could not be read: above its messages, closer to them than the empty chat's. */
-.chat__history.is-above .empty {
+/* A chat whose history is not read: below its messages, closer to them than the empty chat's. */
+.chat__history.is-below .empty {
   padding: var(--space-md) var(--space-lg);
 }
 
@@ -1058,4 +1058,19 @@ button.thinking__label {
   line-height: 14px;
   text-align: center;
   pointer-events: none;
+}
+
+/* MARK: A chat read from the message log */
+
+/* Its place holds by its rows' real heights, which it only has a page at a time of. */
+.log-chat .chat__item {
+  content-visibility: visible;
+}
+.log-list__error {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-md);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
 }

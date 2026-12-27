@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -18,7 +18,7 @@ rest depends on how you install and the plugins you pick:
 | Dictation and speech, on Linux | ALSA and PipeWire: their libraries for a release, their development files from source |
 | tmux panes, previews, and managed agents | tmux 3.3+; 3.5+ for `extended-keys-format`. Tested with 3.5a and 3.8. On macOS, tmux from Homebrew |
 | Building from source | A stable Rust toolchain; on Linux, a C toolchain, pkg-config, and clang |
-| The web client, from source | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time; binaryen's `wasm-opt` makes it smaller. A release has it built |
+| The web app, from source | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time; binaryen's `wasm-opt` makes it smaller. A release has it built |
 | The Hyprland HUD and dictation frontend | GTK 4.20+ and gtk4-layer-shell 1.3+: their libraries for a release, which also needs glibc 2.42+ (Fedora 43, Ubuntu 26.04, Arch); their development files from source |
 | Icons | A Nerd Font, optional; every glyph has a text fallback |
 
@@ -64,8 +64,8 @@ git clone https://github.com/vendetta-corp/vendetta
 cd vendetta
 ```
 
-For the web client, which comes with the **app** plugin, add its build tools; without them
-the install skips it and says so. Install [Bun](https://bun.sh) (with Homebrew,
+For the [web app](/using/apps/#web-app), the **web** plugin, add its build tools; without them it does not
+build. Install [Bun](https://bun.sh) (with Homebrew,
 `brew install oven-sh/bun/bun`), then:
 
 ```sh
@@ -86,7 +86,7 @@ The Hyprland HUD and dictation frontend come only this way.
 
 At a terminal, `install.sh` lists the plugins, with these on:
 
-- **app**: the iPhone and web apps
+- **app**: what the iPhone and web apps connect to
 - **telegram**
 - **tui**: the chooser
 - **overview**: the apps' Overview
@@ -95,7 +95,7 @@ At a terminal, `install.sh` lists the plugins, with these on:
 - **tmux**, when tmux is installed, and **kitty**, when you run the installer in Kitty
 
 Press Enter to install those, or type names or numbers to switch some first. The rest
-(Discord, the HUD, voice calls, sandboxes and people, Tailscale, GitHub, forges, Proton
+(the web app, Discord, the HUD, voice calls, sandboxes and people, Tailscale, GitHub, forges, Proton
 Pass, ntfy, webhooks, Personal Hub) stay off until you pick them. A group that needs
 another adds it and says so. The core always comes: the worker, every agent harness,
 desktop alerts, scopes, changes, the marketplace, resources, and usage.
@@ -126,9 +126,7 @@ chose run, builds them, then:
   ([Configuration](/running/configuration/));
 - installs each provider's integration, keeping your settings and backing up any provider
   file it replaces; a provider that is missing or too old is skipped with a note;
-- builds the web client with the app plugin, when Bun and `wasm-bindgen` are installed
-  (otherwise it says what to install at the end), and installs the official
-  [apps](/using/marketplace/);
+- installs the official [apps](/using/marketplace/);
 - takes out the links earlier installs made in `~/.claude/skills` and `~/.codex/skills` for the
   `vendetta`, `vendetta-teams`, `vendetta-pages`, and `vendetta-alerts` skills (which the
   [library](/using/skills-and-tools/) delivers now), never anything under `~/.agents` or in a git checkout;
@@ -217,7 +215,7 @@ bash install.sh --uninstall --purge                       # from a checkout; als
 ```
 
 It stops the worker and scheduler, removes their services, the `vendetta://` handler, the
-skills, every binary, the web client, and each provider's integration, leaving the
+skills, every binary, and each provider's integration, leaving the
 provider's other hooks and settings. Without `--purge`, `~/.config/vendetta`,
 `~/.local/share/vendetta`, and `~/.local/state/vendetta` stay, so a later install picks up
 your config and chats. Agents that are running keep running until you stop them.

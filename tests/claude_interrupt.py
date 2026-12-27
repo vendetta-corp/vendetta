@@ -8,16 +8,19 @@ for at once runs: the second never starts; and one whose tool runs while the mod
 still streams its reply. An idle session refuses the interrupt, and
 the next prompt runs as usual. Then Escape typed in the session's own terminal
 stops a running tool: Claude drops prompts from Mods until someone types there,
-so Vendetta's next prompt is refused with that reason, and once a prompt is
-typed in the terminal, Vendetta's runs again. A prompt held when Escape stops
+so an agent's next prompt is refused with that reason, and the owner's is entered
+in the terminal and runs, what stood unsent in its message box still there after. A prompt held when Escape stops
 the tool joins its result and reads read; one held when Escape stops an answer
 reads dropped and never runs. Escape over a /compact, sent by Vendetta or typed
-there, has the next prompt refused with the same reason.
+there, has the next one from an agent refused with the same reason, and the owner's
+/compact and prompt run.
 """
+import contextlib
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -42,6 +45,8 @@ ESCAPED = 'SYNTHETIC SLOW TOOL PROMPT the owner stops with Escape'
 ESCAPED_ID = 'toolu_owned_escaped'
 LATER = 'SYNTHETIC PROMPT after the Escape'
 LATER_REPLY = 'SYNTHETIC REPLY after the Escape'
+DRAFT = 'half a thought the owner left there'
+MANY_LINES = '\n'.join([LATER, *(f'line {n} with @src' for n in range(60))])
 TYPED = 'SYNTHETIC PROMPT typed after the Escape'
 HELD = 'SYNTHETIC PROMPT held when the owner presses Escape'
 STREAMED = 'SYNTHETIC SLOW ANSWER PROMPT the owner stops with Escape'
@@ -143,13 +148,25 @@ def reply(text, request):
     return anthropic_model.tool(*tool) if tool else answer
 
 
+def running(marker):
+    """The processes whose command line has `marker`."""
+    return [int(pid) for pid in subprocess.run(['pgrep', '-f', marker], capture_output=True, text=True).stdout.split()]
+
+
 def slow_tool_running():
-    return subprocess.run(['pgrep', '-f', MARKER], capture_output=True).returncode == 0
+    return bool(running(MARKER))
+
+
+def slow_tool_started():
+    """The tool's program itself runs, not only the shell, whose command line has it quoted: a program
+    the shell is just starting outlives Claude's own stop, a fault of Claude's (#1001)."""
+    return bool(running(rf'sleep\(120\) {MARKER}'))
 
 
 def assert_stopped(receipt):
     """The refusal says Escape stopped the agent, and that nothing was sent."""
     message = receipt.pop('message', '')
+    receipt.pop('row', None)
     assert receipt == {'id': receipt['id'], 'submitted': False, 'rejected': True, 'reason': 'stopped'}, receipt
     assert 'command was stopped with Escape' in message and 'was not sent' in message, message
 
@@ -195,7 +212,8 @@ def main():
 
         tmux('new-session', '-d', '-s', 'interrupt', '-x', '160', '-y', '40', '-c', str(project),
              'claude', '--permission-mode', 'default')
-        screen = lambda: tmux('capture-pane', '-p', '-t', 'interrupt')
+        # Claude's message box has a no-break space after its mark.
+        screen = lambda: tmux('capture-pane', '-p', '-t', 'interrupt').replace('\u00a0', ' ')
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
         rpc = tmux_control.Worker(socket, env)
 
@@ -223,7 +241,7 @@ def main():
 
         receipt = call('send_message', {'id': agent['id'], 'text': WORKING})
         assert receipt.get('submitted') is True, receipt
-        wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
+        wait(slow_tool_started, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
         agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
         started = time.monotonic()
         receipt = call('interrupt_agent', {'id': agent['id']})
@@ -238,7 +256,7 @@ def main():
         # next one Claude had queued ran, and the turn went on to the model.
         receipt = call('send_message', {'id': agent['id'], 'text': PAIR})
         assert receipt.get('submitted') is True, receipt
-        wait(slow_tool_running, lambda: f'The first tool never started:\n{screen()}\n{kinds}', timeout=60)
+        wait(slow_tool_started, lambda: f'The first tool never started:\n{screen()}\n{kinds}', timeout=60)
         agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
         started = time.monotonic()
         receipt = call('interrupt_agent', {'id': agent['id']})
@@ -252,7 +270,7 @@ def main():
 
         receipt = call('send_message', {'id': agent['id'], 'text': STREAMING})
         assert receipt.get('submitted') is True, receipt
-        wait(slow_tool_running, lambda: f'The streamed tool never started:\n{screen()}\n{kinds}', timeout=60)
+        wait(slow_tool_started, lambda: f'The streamed tool never started:\n{screen()}\n{kinds}', timeout=60)
         agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
         started = time.monotonic()
         receipt = call('interrupt_agent', {'id': agent['id']})
@@ -269,7 +287,7 @@ def main():
 
         receipt = call('send_message', {'id': agent['id'], 'text': ESCAPED})
         assert receipt.get('submitted') is True, receipt
-        wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
+        wait(slow_tool_started, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
         wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
         # A prompt Vendetta sent meanwhile is held for the tool's result.
         held = call('send_message', {'id': agent['id'], 'text': HELD})
@@ -288,19 +306,46 @@ def main():
                     lambda: f'The held prompt stayed waiting after Escape:\n{screen()}', timeout=10)
         # Escape stopped the tool, whose result keeps the held prompt for the next turn.
         assert fate == 'read', fate
-        # Claude's own rule: a person's Stop stands until they type.
-        receipt = call('send_message', {'id': agent['id'], 'text': LATER})
-        assert_stopped(receipt)
+        # Claude's own rule: a person's Stop stands until they type. A schedule is not them.
+        def others(text):
+            return call('send_message', {'id': agent['id'], 'text': text, 'origin': {'kind': 'schedule', 'name': 'owned'}})
+
+        def box():
+            """What stands unsent in Claude's message box."""
+            lines = screen().split('\n')
+            at = max((i for i, line in enumerate(lines) if line.startswith('❯')), default=None)
+            return None if at is None else '\n'.join(lines[at:]).split('\n──')[0].removeprefix('❯').strip()
+
+        assert_stopped(others(LATER))
         assert 'later' not in kinds, kinds
-        tmux('send-keys', '-t', 'interrupt', '-l', TYPED)
-        wait(lambda: TYPED in screen(), lambda: f'The typed prompt did not show:\n{screen()}')
-        tmux('send-keys', '-t', 'interrupt', 'Enter')
-        wait(lambda: TYPED_REPLY in screen(), lambda: f'The typed prompt did not run:\n{screen()}\n{kinds}', timeout=60)
-        agent = wait(lambda: claude('idle'), lambda: f'After the typed prompt the session never read idle:\n{screen()}')
-        receipt = call('send_message', {'id': agent['id'], 'text': LATER})
-        assert receipt.get('submitted') is True, f'After typing, Vendetta\'s prompt was refused: {receipt}\n{screen()}'
-        wait(lambda: LATER_REPLY in screen(), lambda: f'Vendetta\'s prompt after typing did not run:\n{screen()}\n{kinds}', timeout=60)
-        print('PASS after Escape in the terminal, Vendetta says Claude holds its prompts, and sends again once one is typed there')
+        # The owner left something in the message box, which is theirs to send.
+        tmux('send-keys', '-t', 'interrupt', 'C-u')
+        tmux('send-keys', '-t', 'interrupt', '-l', DRAFT)
+        wait(lambda: box() == DRAFT, lambda: f'The draft did not show: {box()!r}\n{screen()}')
+        def goes(receipt):
+            """The owner's message goes once nobody types there any more."""
+            assert receipt.get('submitted') is True, f'{receipt}\n{screen()}'
+            wait(lambda: any(entry['prompt'] == receipt['prompt'] and entry['delivery'] == 'read'
+                             for entry in call('prompts')['prompts']),
+                 lambda: f'The owner\'s message did not go: {call("prompts")}\n{screen()}\n{kinds}', timeout=30)
+
+        # They typed just now: the message leaves the box alone.
+        receipt = call('send_message', {'id': agent['id'], 'text': MANY_LINES})
+        assert receipt.get('reason') == 'busy', f'{receipt}\n{screen()}'
+        assert box() == DRAFT, f'{box()!r}\n{screen()}'
+        goes(receipt)
+        wait(lambda: LATER_REPLY in screen(), lambda: f'The owner\'s message did not run:\n{screen()}\n{kinds}', timeout=60)
+        wait(lambda: box() == DRAFT, lambda: f'The draft was not put back: {box()!r}\n{screen()}')
+        assert kinds.count('later') == 1, kinds
+        # The stop is over: prompts go as ever again, over the draft.
+        agent = wait(lambda: claude('idle'), lambda: f'After the message the session never read idle:\n{screen()}')
+        receipt = others(LATER)
+        assert receipt.get('submitted') is True, f'After the owner\'s message, another was refused: {receipt}\n{screen()}'
+        wait(lambda: kinds.count('later') == 2, lambda: f'The next prompt did not run:\n{screen()}\n{kinds}', timeout=60)
+        assert box() == DRAFT, f'{box()!r}\n{screen()}'
+        tmux('send-keys', '-t', 'interrupt', 'C-u')
+        print('PASS after Escape in the terminal, the owner\'s message is entered there and continues the chat, '
+              'its draft kept; a schedule\'s is refused, saying why')
 
         # Escape while the model still answers: no tool result takes the held
         # prompt, and Claude refuses it as the turn ends.
@@ -312,8 +357,9 @@ def main():
         held = call('send_message', {'id': agent['id'], 'text': DROPPED})
         assert held.get('submitted') is True and held.get('delivery') == 'waiting', held
         tmux('send-keys', '-t', 'interrupt', 'Escape')
+        # The worker asks what became of a saved one every 15 s.
         fate = wait(lambda: delivery() if delivery() != 'waiting' else None,
-                    lambda: f'The held prompt stayed waiting after Escape:\n{screen()}', timeout=10)
+                    lambda: f'The held prompt stayed waiting after Escape:\n{screen()}', timeout=30)
         assert fate == 'dropped', fate
         assert 'dropped' not in kinds, kinds
         print('PASS a prompt held when Escape stops an answer reads dropped and is never sent')
@@ -345,32 +391,49 @@ def main():
                 wait(lambda: '❯ /compact' in screen(), lambda: f'/compact did not show:\n{screen()}')
                 tmux('send-keys', '-t', 'interrupt', 'Enter')
             else:
-                receipt = call('send_message', {'id': agent['id'], 'text': '/compact'})
-                assert receipt.get('submitted') is True, receipt
+                held = call('send_message', {'id': agent['id'], 'text': '/compact'})
+                assert held.get('submitted') is True, held
             assert compacting.wait(60), f'/compact did not run:\n{screen()}\n{kinds}'
             wait(lambda: 'Compacting' in screen(), lambda: f'Claude does not show it compacts:\n{screen()}')
             tmux('send-keys', '-t', 'interrupt', 'Escape')
             wait(lambda: 'Compacting' not in screen(), lambda: f'Escape did not stop /compact:\n{screen()}')
             agent = wait(lambda: claude('idle'), lambda: f'After Escape the session never read idle:\n{screen()}')
+            if not typed_there:
+                # What comes after a command waits until Vendetta asks again whether that one still runs.
+                wait(lambda: delivery() != 'waiting',
+                     lambda: f'The stopped /compact still holds what comes: {call("prompts")}\n{screen()}', timeout=30)
             later = kinds.count('later')
-            assert_stopped(call('send_message', {'id': agent['id'], 'text': LATER}))
+            assert_stopped(others(LATER))
             assert kinds.count('later') == later, kinds
             # A command is refused as a prompt is.
             compacts = kinds.count('compact')
-            assert_stopped(call('send_message', {'id': agent['id'], 'text': '/compact'}))
+            assert_stopped(others('/compact'))
             assert kinds.count('compact') == compacts, kinds
+            # A shell line is never entered there.
+            assert_stopped(call('send_message', {'id': agent['id'], 'text': '!true'}))
             # Vendetta never sends /clear: that is not Escape's doing.
             receipt = call('send_message', {'id': agent['id'], 'text': '/clear'})
             assert receipt.get('rejected') is True and receipt.get('reason') != 'stopped', receipt
+            # The owner's command goes on from there, as their prompt does.
+            compacting.clear()
+            text = '/compact' if typed_there else LATER
+            goes(call('send_message', {'id': agent['id'], 'text': text}))
+            wait(lambda: kinds.count('compact') > compacts or kinds.count('later') > later,
+                 lambda: f'The owner\'s {text} did not run:\n{screen()}\n{kinds}', timeout=60)
+            if typed_there:
+                tmux('send-keys', '-t', 'interrupt', 'Escape')
+            wait(lambda: 'Compacting' not in screen(), lambda: f'Escape did not stop /compact:\n{screen()}')
+            wait(lambda: claude('idle'), lambda: f'The session never read idle:\n{screen()}')
             print(f'PASS after Escape over a /compact {"typed there" if typed_there else "Vendetta sent"}, '
-                  'the next prompt is refused, saying so')
+                  f'the next prompt is refused, saying so, and the owner\'s {text.split()[0] if typed_there else "message"} runs')
     finally:
         released.set()
         if rpc is not None:
             rpc.close()
         tmux_end.kill_server(['tmux', '-S', socket])
-        subprocess.run(['pkill', '-f', MARKER], capture_output=True)
-        subprocess.run(['pkill', '-f', QUEUED], capture_output=True)
+        for pid in running(MARKER) + running(QUEUED):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
         QUEUED_STARTED.unlink(missing_ok=True)
         server.shutdown()
         shutil.rmtree(root, ignore_errors=True)

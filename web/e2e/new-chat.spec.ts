@@ -10,7 +10,7 @@ async function open(page: Page, route = "", setup: string[] = []) {
   await fetch(`${MOCK}/reset`);
   for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/" + route);
   await page.reload();
   await online(page);

@@ -921,6 +921,7 @@ fn startup_keeps_fleet_key_for_known_and_skips_unchanged_topic_reannouncement() 
     app.show_history(
         &destination,
         &[crate::HistoryEntry {
+            source: None,
             owner: false,
             text: "Earlier".into(),
             ts_ms: 1_700_000_000_001,
@@ -939,7 +940,7 @@ fn startup_keeps_fleet_key_for_known_and_skips_unchanged_topic_reannouncement() 
         conversation_key,
         ..Default::default()
     }]);
-    let known: HashSet<String> = state.messages[&Some(chat.clone())]
+    let known: Vec<String> = state.messages[&Some(chat.clone())]
         .iter()
         .flat_map(|message| {
             message
@@ -948,7 +949,7 @@ fn startup_keeps_fleet_key_for_known_and_skips_unchanged_topic_reannouncement() 
                 .map(|key| wire::known_key(&fleet_key, key))
         })
         .collect();
-    let snapshot = state.snapshot("d", wire::Features::default(), &known);
+    let snapshot = state.snapshot("d", wire::Features::default(), &Known::new(known, i64::MAX));
     assert_eq!(
         snapshot.topics[0].fleet_key.as_deref(),
         Some(fleet_key.as_str())

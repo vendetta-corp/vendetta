@@ -1,6 +1,6 @@
 # People, sharing, sandboxes, and providers
 
-Rules for people under the admin's account (`people::person`, `people::members`), shares (`people::peers`), what the admin gives (`people::sharing`, `people::shared_services`), sandboxes (`people::sandboxes`: [sandboxes.md](sandboxes.md)), and providers (`people::connections`, `plugins/github`). Tests: [people-tests.md](people-tests.md). Passwords for people and sandboxes: docs/dev/plans/secrets.md.
+People under the admin's account (`people::person`, `people::members`), shares (`people::peers`), what the admin gives (`people::sharing`, `people::shared_services`), sandboxes (`people::sandboxes`: [sandboxes.md](sandboxes.md)), and providers (`people::connections`, `plugins/github`). Tests: [people-tests.md](people-tests.md). Passwords for people and sandboxes: docs/dev/plans/secrets.md.
 
 ## Where things live
 
@@ -11,7 +11,7 @@ Rules for people under the admin's account (`people::person`, `people::members`)
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
+The owner's rules: change only when asked; add new ones here.
 
 ### People
 
@@ -56,4 +56,4 @@ These rules are the owner's: change them only when asked, and add new ones here,
 ### Notes between people
 
 - A shared-chat message mentioning one of its people is a note: it never reaches the agent, its transcript, or its sandbox. A mention of oneself does nothing.
-- The only messages Vendetta keeps: the sharer's worker holds each chat's (`person-notes/`, 0600, newest 200, never logged) and removes them with the chat. Only supervised plugins (the owner's other workers' too, as its person; no made host's) and a link's person, named by its socket, read or write them.
+- The only messages Vendetta keeps: the sharer's worker holds each chat's (`person-notes/`, 0600, newest 200, never logged) and removes them with the chat. Only supervised plugins (of the owner's other workers those that speak for the owner, as its person; none of a made host) and a link's person, named by its socket, read or write them.

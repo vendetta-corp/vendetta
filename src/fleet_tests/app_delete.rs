@@ -45,7 +45,7 @@ os._exit(0)
 "#;
 
 /// The coordinator's app's chats: `(conversation_key, process_key, thread)`.
-type Chats = Arc<Mutex<Vec<(String, String, String)>>>;
+pub(super) type Chats = Arc<Mutex<Vec<(String, String, String)>>>;
 
 /// What the coordinator's app's chats are bound through.
 const APP: &str = "coordinator-app";
@@ -79,15 +79,27 @@ fn serve_bound_topics(socket: &std::path::Path, service: &str) -> vendetta_proto
     client
 }
 
-fn answer_calls(client: &vendetta_protocol_rt::Client, name: &str, chats: &Chats) {
+/// The next question which chats are bound, unless none comes `within` this.
+pub(super) fn asked(
+    client: &vendetta_protocol_rt::Client,
+    name: &str,
+    within: Duration,
+) -> Option<(u64, Value)> {
     let Ok(Some(vendetta_protocol::Event::ServiceCall { call, service })) =
-        client.next_event(Duration::from_millis(100))
+        client.next_event(within)
     else {
-        return;
+        return None;
     };
     assert_eq!(service, name);
     let taken = client.call("service_take", json!({"call": call})).unwrap();
-    let args = &taken["args"];
+    Some((call, taken["args"].clone()))
+}
+
+pub(super) fn answer(
+    client: &vendetta_protocol_rt::Client,
+    (call, args): (u64, Value),
+    chats: &Chats,
+) {
     let topics: Vec<Value> = chats
         .lock()
         .unwrap()
@@ -112,6 +124,12 @@ fn answer_calls(client: &vendetta_protocol_rt::Client, name: &str, chats: &Chats
         .unwrap();
 }
 
+pub(super) fn answer_calls(client: &vendetta_protocol_rt::Client, name: &str, chats: &Chats) {
+    if let Some(question) = asked(client, name, Duration::from_millis(100)) {
+        answer(client, question, chats);
+    }
+}
+
 #[test]
 fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
     let scratch = vendetta_layers_testing::tempdir().unwrap();
@@ -127,20 +145,45 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
     ));
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
     // A, enrolled first, is the Master's worker: the app is relayed to it.
-    a.join(&coordinator, "a");
+    let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
 
     let chats: Chats = Arc::default();
     let app = connect(&socket);
     let stop = Arc::new(AtomicBool::new(false));
+    // A chat bound once the plan of its deletion was read twice, before it is carried out.
+    let late: Chats = Arc::default();
+    // The process whose chat goes to another, `(from, to)`, once a plan read it.
+    let moving: Arc<Mutex<Option<(String, String)>>> = Arc::default();
     let answering = {
-        let (chats, stop) = (chats.clone(), stop.clone());
+        let (chats, late, stop) = (chats.clone(), late.clone(), stop.clone());
+        let moving = moving.clone();
         let socket = socket.clone();
         // Its own connection, as the router's service is apart from the router.
         let service = serve_bound_topics(&socket, APP);
         thread::spawn(move || {
+            let mut asked_of_late = 0;
             while !stop.load(Ordering::Acquire) {
-                answer_calls(&service, APP, &chats);
+                let Some(question) = asked(&service, APP, Duration::from_millis(100)) else {
+                    continue;
+                };
+                let mut late = late.lock().unwrap();
+                let process = question.1["process_key"].clone();
+                answer(&service, question, &chats);
+                if late.iter().any(|(_, its, _)| process == its.as_str()) {
+                    asked_of_late += 1;
+                    if asked_of_late == 2 {
+                        chats.lock().unwrap().append(&mut late);
+                    }
+                }
+                let mut moving = moving.lock().unwrap();
+                if let Some((_, to)) = moving.take_if(|(from, _)| process == from.as_str()) {
+                    for (_, its, _) in chats.lock().unwrap().iter_mut() {
+                        if process == its.as_str() {
+                            its.clone_from(&to);
+                        }
+                    }
+                }
             }
         })
     };
@@ -177,12 +220,14 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
         || "A lists B's agent idle".into(),
         || listed(Some(&b_id), theirs.pid),
     );
-    let on_a = wait(
+    let mut on_a = wait(
         || "A lists its agent idle".into(),
         || listed(None, ours.pid),
     );
-    for (agent, thread) in [(&on_b, "t1"), (&on_a, "t2")] {
-        chats.lock().unwrap().push((
+    // As the app has it.
+    vendetta_protocol::computers::name(&a_id, &mut on_a);
+    for (agent, thread, bound) in [(&on_b, "t1", &chats), (&on_a, "t2", &late)] {
+        bound.lock().unwrap().push((
             agent["conversation_key"].as_str().unwrap().to_owned(),
             agent["process_key"].as_str().unwrap().to_owned(),
             thread.to_owned(),
@@ -199,13 +244,12 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
         assert_eq!(deleted["topics"], 1, "{deleted}");
         // A's journal holds its chat's deletion, for its router alone.
         let requests = app.call("deletions_list", json!({})).unwrap();
-        let request = requests["requests"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|request| request["conversation_key"] == conversation)
-            .unwrap_or_else(|| panic!("{requests}"))
-            .clone();
+        // One alone, though the coordinator asks A for the same meanwhile.
+        let mut of_it = requests["requests"].as_array().unwrap().clone();
+        of_it.retain(|request| request["conversation_key"] == conversation);
+        let [request] = &of_it[..] else {
+            panic!("{requests}")
+        };
         assert_eq!(request["topics"].as_array().unwrap().len(), 1, "{request}");
         let topic = &request["topics"][0];
         assert_eq!(topic["service"], "coordinator-app", "{request}");
@@ -214,6 +258,29 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
         assert_eq!(request["state"], "ready", "{request}");
     }
     assert!(!theirs.alive() && !ours.alive());
+
+    // Its chat goes to a process the conversation runs in again before the plan is carried out:
+    // nothing of it is deleted.
+    let again = a.0.start_agent(&a.0.dir, "app-delete-again");
+    let mut on_a = wait(
+        || "A lists its second agent idle".into(),
+        || listed(None, again.pid),
+    );
+    vendetta_protocol::computers::name(&a_id, &mut on_a);
+    let key = |name: &str| on_a[name].as_str().unwrap().to_owned();
+    let (conversation, from) = (key("conversation_key"), key("process_key"));
+    let to = on_b["process_key"].as_str().unwrap().to_owned();
+    (chats.lock().unwrap()).push((conversation.clone(), from.clone(), "t4".into()));
+    *moving.lock().unwrap() = Some((from, to));
+    let refused = app
+        .call("delete_agent", json!({"agent": conversation}))
+        .unwrap();
+    assert_ne!(refused["deleted"], true, "{refused}");
+    let told = vendetta_protocol::rpc::deletions::STOPPED_NOT_DELETED;
+    assert!(refused.to_string().contains(told), "{refused}");
+    assert!(moving.lock().unwrap().is_none());
+    let requests = app.call("deletions_list", json!({})).unwrap();
+    assert!(!requests.to_string().contains(&conversation), "{requests}");
 
     // Deleted on B itself, as its chooser or auto-delete does: B tells the
     // coordinator, and A deletes the app's chat as well.
@@ -296,14 +363,8 @@ fn chats_of_agents_deleted_while_the_coordinators_app_is_away_go_once_it_is_back
             },
         );
         let own = listed["conversation_key"].as_str().unwrap();
-        // As the app relayed through A bound them: A's own unwrapped.
-        let seen = |key: &Value| {
-            let key = key.as_str().unwrap();
-            match thread {
-                "t1" => vendetta_protocol::worker_key(id, key).unwrap(),
-                _ => key.to_owned(),
-            }
-        };
+        // As the app bound them: each with its worker's id.
+        let seen = |key: &Value| vendetta_protocol::worker_key(id, key.as_str().unwrap()).unwrap();
         let conversation = seen(&listed["conversation_key"]);
         chats.lock().unwrap().push((
             conversation.clone(),
@@ -373,12 +434,12 @@ fn chats_go_through_the_worker_the_app_is_on_though_the_masters_links_later() {
     ));
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
     // B links first, so the app is relayed to it, and stays there as the
-    // Master's worker, which a new connection would go to, links.
+    // Master's worker, which it would go to if it started now, links.
     b.join(&coordinator, "b");
     let app = connect(&socket);
     let service = serve_bound_topics(&socket, APP);
     let a_id = a.join(&coordinator, "a");
-    // The app's voice connection, opened now, goes to A: its chats stay on B's.
+    // The app's voice connection, opened now, goes to B too.
     let voice = connect(&socket);
     voice
         .call(
@@ -590,4 +651,356 @@ fn a_delete_from_another_worker_of_a_conversation_with_chats_alone_reaches_the_a
         request["topics"][0]["destination"]["thread"], "t2",
         "{request}"
     );
+}
+
+/// A worker with a plugin that has chats, for a test to answer as.
+pub(super) fn with_chats() -> (Worker, vendetta_protocol_rt::Client, tempfile::TempDir) {
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let path = |name: &str| scratch.path().join(name);
+    let (bridge, socket) = (path("bridge.py"), path("chats.sock"));
+    std::fs::write(&bridge, BRIDGE).unwrap();
+    let worker = Worker::start(
+        "a",
+        &format!(
+            "[plugins.chats]\ncommand = [\"python3\", {:?}, {:?}]\n",
+            bridge.to_str().unwrap(),
+            socket.to_str().unwrap()
+        ),
+    );
+    let service = serve_bound_topics(&socket, "chats");
+    (worker, service, scratch)
+}
+
+/// The conversation of a process that neither runs nor is in the history, with
+/// a chat: that alone is left of it.
+fn only_a_chat(chats: &Chats, name: &str) -> String {
+    let process = vendetta_protocol::process_key("boot", "fixture", 7, "11");
+    let key = vendetta_protocol::conversation_key("boot", "fixture", 7, "11", name);
+    let chat = (key.clone(), process, format!("chat-{name}"));
+    chats.lock().unwrap().push(chat);
+    key
+}
+
+/// An idle agent, with a chat.
+fn idle_with_a_chat(worker: &Worker, chats: &Chats, name: &str) -> (crate::world::Agent, String) {
+    let agent = worker.0.start_agent(&worker.0.dir, name);
+    let listed = wait(
+        || format!("{name} listed idle"),
+        || {
+            worker.call("list_agents", json!({}))["agents"]
+                .as_array()?
+                .iter()
+                .find(|listed| listed["pid"] == agent.pid && listed["state"] == "idle")
+                .cloned()
+        },
+    );
+    let text = |field: &str| listed[field].as_str().unwrap().to_owned();
+    let key = text("conversation_key");
+    let chat = (key.clone(), text("process_key"), format!("chat-{name}"));
+    chats.lock().unwrap().push(chat);
+    (agent, key)
+}
+
+/// An exited conversation of the history, with a chat.
+pub(super) fn exited_with_a_chat(worker: &Worker, chats: &Chats, name: &str) -> String {
+    let (agent, key) = idle_with_a_chat(worker, chats, name);
+    agent.kill();
+    wait(
+        || format!("{name} in the history as exited"),
+        || {
+            worker.call("list_history", json!({"conversation_key": key}))["entries"]
+                .as_array()?
+                .iter()
+                .any(|entry| entry["conversation_key"] == key.as_str() && entry["exited"] == true)
+                .then_some(())
+        },
+    );
+    key
+}
+
+/// Deletes `key` as the owner at `terminal`, one of each for two at once.
+fn delete(worker: &Worker, terminal: &crate::world::Agent, key: &str) {
+    let deleted = worker
+        .0
+        .as_agent(terminal, "delete_agent", json!({"agent": key}))
+        .unwrap();
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+}
+
+/// The deletions of `key`'s chats, as their plugin's router reads them.
+pub(super) fn deletions_of(service: &vendetta_protocol_rt::Client, key: &str) -> Vec<Value> {
+    let listed = service.call("deletions_list", json!({})).unwrap();
+    let mut requests = listed["requests"].as_array().unwrap().clone();
+    requests.retain(|request| request["conversation_key"] == key);
+    requests
+}
+
+/// The same chats are deleted by two at once, as by a Delete and by the
+/// coordinator that hears of it: the second waits for the first, then sees
+/// that they go.
+#[test]
+fn two_deletions_of_the_same_chats_at_once_are_one() {
+    let chats: Chats = Arc::default();
+    let (worker, service, _scratch) = with_chats();
+    at_once(
+        &worker,
+        &service,
+        &chats,
+        ["alone", "twice"].map(|name| only_a_chat(&chats, name)),
+    );
+    at_once(
+        &worker,
+        &service,
+        &chats,
+        ["ended-alone", "ended-twice"].map(|name| exited_with_a_chat(&worker, &chats, name)),
+    );
+}
+
+/// Deletes `alone`, then `twice` two times at once: the second waits for the
+/// first, finds nothing left, and says it is gone.
+fn at_once(
+    worker: &Worker,
+    service: &vendetta_protocol_rt::Client,
+    chats: &Chats,
+    [alone, twice]: [String; 2],
+) {
+    let terminals = [worker.0.owner(), worker.0.owner()];
+    thread::scope(|scope| {
+        // One deletion's last question comes once it saw that no other deletes
+        // these chats, right before it starts.
+        let first = scope.spawn(|| delete(worker, &terminals[0], &alone));
+        let mut questions = 0;
+        while !first.is_finished() {
+            if let Some(question) = asked(service, "chats", Duration::from_millis(100)) {
+                questions += 1;
+                answer(service, question, chats);
+            }
+        }
+        assert!(questions > 0);
+
+        // The second is asked for while the first waits right there.
+        let first = scope.spawn(|| delete(worker, &terminals[0], &twice));
+        let mut last = None;
+        for _ in 0..questions {
+            if let Some(question) = last.take() {
+                answer(service, question, chats);
+            }
+            last = asked(service, "chats", WAIT);
+            assert!(last.is_some(), "it asks less than the one before");
+        }
+        let second = scope.spawn(|| delete(worker, &terminals[1], &twice));
+        while !second.is_finished()
+            && let Some(question) = asked(service, "chats", Duration::from_secs(1))
+        {
+            answer(service, question, chats);
+        }
+        let waits = !second.is_finished();
+        answer(service, last.unwrap(), chats);
+        while !(first.is_finished() && second.is_finished()) {
+            answer_calls(service, "chats", chats);
+        }
+        assert!(waits, "both deleted the same chats at once");
+    });
+    let requests = deletions_of(service, &twice);
+    let [request] = &requests[..] else {
+        panic!("{requests:?}")
+    };
+    assert_eq!(request["state"], "ready", "{request}");
+}
+
+#[test]
+fn a_second_deletion_finds_nothing_left_whenever_the_first_ones_chats_go() {
+    let chats: Chats = Arc::default();
+    let (worker, service, _scratch) = with_chats();
+    let owner = worker.0.owner();
+    // The chat goes right after the second Delete's first question was answered,
+    // then in another conversation after its second, and so on.
+    for nth in 1.. {
+        let key = only_a_chat(&chats, &format!("gone-{nth}"));
+        let mut questions = 0;
+        thread::scope(|scope| {
+            let first = scope.spawn(|| delete(&worker, &owner, &key));
+            while !first.is_finished() {
+                answer_calls(&service, "chats", &chats);
+            }
+            let requests = deletions_of(&service, &key);
+            let [request] = &requests[..] else {
+                panic!("{requests:?}")
+            };
+            let second = scope.spawn(|| delete(&worker, &owner, &key));
+            while !second.is_finished() {
+                let Some(question) = asked(&service, "chats", Duration::from_millis(100)) else {
+                    continue;
+                };
+                questions += 1;
+                if questions != nth {
+                    answer(&service, question, &chats);
+                    continue;
+                }
+                let bound = Arc::new(Mutex::new(chats.lock().unwrap().clone()));
+                for (expected, next) in [("ready", "uncertain"), ("uncertain", "deleted")] {
+                    let step = json!({"id": request["id"], "expected": expected, "next": next});
+                    service.call("deletions_transition", step).unwrap();
+                }
+                chats.lock().unwrap().retain(|(chat, ..)| *chat != key);
+                answer(&service, question, &bound);
+            }
+        });
+        if questions < nth {
+            assert!(nth > 1, "the second Delete asked nothing");
+            break;
+        }
+    }
+}
+
+#[test]
+fn two_deletions_of_a_running_agent_at_once_both_say_it_is_gone() {
+    let chats: Chats = Arc::default();
+    let (worker, service, _scratch) = with_chats();
+    let terminals = [worker.0.owner(), worker.0.owner()];
+    // Each time they meet elsewhere: both listed it as running, mostly.
+    for time in 0..4 {
+        let (agent, key) = idle_with_a_chat(&worker, &chats, &format!("running-{time}"));
+        thread::scope(|scope| {
+            let both = terminals
+                .each_ref()
+                .map(|terminal| scope.spawn(|| delete(&worker, terminal, &key)));
+            while !both.iter().all(|one| one.is_finished()) {
+                answer_calls(&service, "chats", &chats);
+            }
+        });
+        assert!(!agent.alive());
+        let requests = deletions_of(&service, &key);
+        assert_eq!(requests.len(), 1, "{requests:?}");
+    }
+}
+
+/// Its Delete has its turn as it comes to the chats, and never waits for itself.
+#[test]
+fn a_conversation_with_only_its_chats_left_goes_unless_kept() {
+    let chats: Chats = Arc::default();
+    let (worker, service, _scratch) = with_chats();
+    let owner = worker.0.owner();
+    let key = only_a_chat(&chats, "left");
+    thread::scope(|scope| {
+        let asked = json!({"agent": key, "unless_kept": true});
+        let deleting = scope.spawn(|| worker.0.as_agent(&owner, "delete_agent", asked));
+        while !deleting.is_finished() {
+            answer_calls(&service, "chats", &chats);
+        }
+        let deleted = deleting.join().unwrap().unwrap();
+        assert_eq!(deleted["deleted"], true, "{deleted}");
+        assert_eq!(deleted["topics"], 1, "{deleted}");
+    });
+    assert_eq!(deletions_of(&service, &key).len(), 1);
+}
+
+/// A chat bound during the first try goes, before the next plan, with the process the
+/// conversation runs in again.
+#[test]
+fn a_chat_that_came_and_went_with_a_resumed_agent_stops_its_deletion() {
+    resumed_while_deleted(true);
+}
+
+/// The conversation runs again by the next plan, its new chat still with the process that ended.
+#[test]
+fn a_conversation_resumed_between_two_tries_is_not_deleted() {
+    resumed_while_deleted(false);
+}
+
+fn resumed_while_deleted(chat_moves: bool) {
+    const SESSION: &str = "app-delete-resumed";
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (bridge, socket) = (
+        scratch.path().join("bridge.py"),
+        scratch.path().join("app.sock"),
+    );
+    std::fs::write(&bridge, BRIDGE).unwrap();
+    let coordinator = Coordinator::start(&format!(
+        "[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        bridge.to_str().unwrap(),
+        socket.to_str().unwrap()
+    ));
+    let a = Worker::start("a", "");
+    let a_id = a.join(&coordinator, "a");
+    let app = connect(&socket);
+    let service = serve_bound_topics(&socket, APP);
+    wait(
+        || "A lists the coordinator's app's service".into(),
+        || {
+            a.call("services", json!({}))["services"]
+                .as_array()?
+                .iter()
+                .any(|service| service["name"] == APP)
+                .then_some(())
+        },
+    );
+    let listed = |pid: u32| {
+        a.call("list_agents", json!({}))["agents"]
+            .as_array()?
+            .iter()
+            .find(|listed| listed["pid"] == pid && listed["state"] == "idle")
+            .cloned()
+    };
+    let first = a.0.start_agent(&a.0.dir, SESSION);
+    let own = wait(|| "A lists its agent idle".into(), || listed(first.pid));
+    a.owner(
+        "mute_agents",
+        json!({"agents": [own["conversation_key"]], "muted": true}),
+    );
+    // As the app has it.
+    let mut on_a = own.clone();
+    vendetta_protocol::computers::name(&a_id, &mut on_a);
+    let key = |name: &str| on_a[name].as_str().unwrap().to_owned();
+    let (conversation, from) = (key("conversation_key"), key("process_key"));
+
+    let chats: Chats = Arc::default();
+    let (answered, second) = thread::scope(|scope| {
+        let deleting = scope.spawn(|| app.call("delete_agent", json!({"agent": conversation})));
+        let (mut asks, mut second) = (0, None);
+        while !deleting.is_finished() {
+            let Some(question) = asked(&service, APP, Duration::from_millis(50)) else {
+                continue;
+            };
+            if question.1["process_key"] != from.as_str() {
+                answer(&service, question, &chats);
+                continue;
+            }
+            asks += 1;
+            if asks == 3 {
+                // Asked last as the first try is carried out, with the chat there by now.
+                assert!(!first.alive());
+                chats
+                    .lock()
+                    .unwrap()
+                    .push((conversation.clone(), from.clone(), "t5".into()));
+                if !chat_moves {
+                    second = Some(a.0.start_agent(&a.0.dir, SESSION));
+                }
+            }
+            answer(&service, question, &chats);
+            if asks == 3 && chat_moves {
+                // The next try looked for a running agent before this one is up, and asks after.
+                let again = a.0.start_agent(&a.0.dir, SESSION);
+                let to = from
+                    .replace(&first.pid.to_string(), &again.pid.to_string())
+                    .replace(&first.start, &again.start);
+                chats.lock().unwrap()[0].1 = to;
+                second = Some(again);
+            }
+        }
+        (deleting.join().unwrap(), second.expect("asked thrice"))
+    });
+    if let Ok(answered) = answered {
+        assert_ne!(answered["deleted"], true, "{answered}");
+    }
+    assert!(second.alive());
+    let now = wait(
+        || "A lists the resumed agent idle".into(),
+        || listed(second.pid),
+    );
+    assert_eq!(now["conversation_key"], own["conversation_key"], "{now}");
+    assert_eq!(now["muted"], true, "{now}");
+    let requests = app.call("deletions_list", json!({})).unwrap();
+    assert!(!requests.to_string().contains(SESSION), "{requests}");
 }

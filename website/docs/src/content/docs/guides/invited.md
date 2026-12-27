@@ -6,8 +6,8 @@ description: How to open Vendetta on your phone when someone has invited you, an
 Someone you know runs Vendetta on their computer and has invited you. This page gets
 you in and shows you around. You need a phone, or a computer with a browser.
 
-They should have sent you two things: a **pairing code**, and either a QR code or a
-**web address**.
+They should have sent you a QR code, a **link**, or a **pairing code** with their
+server's address.
 
 :::::path
 ### Join their network
@@ -27,11 +27,11 @@ app for installing apps like this one; the link walks you through it.
 Tap **Scan pairing code** and point the camera at the QR code they sent.
 
 With no QR code, type the code under **Or enter it**. Then open **Server** and type
-the web address they sent, without the `https://` at its start.
+the address they sent.
 :::
 :::tab[Any other phone or a computer]
-Open the web address in your browser. The page says **Pair with Vendetta**. Type the
-code into **Pairing code or link** and press **Pair**.
+Open the link in your browser. The page says **Pair with Vendetta**, with the code
+already filled in. Press **Pair**.
 :::
 ::::
 

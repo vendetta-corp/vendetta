@@ -283,6 +283,7 @@ fn serve_plain(
             let args: DecideArgs = args(params)?;
             serde_json::to_value(DecideAnswer {
                 grant: secrets.decide(who, &args)?,
+                missed: Vec::new(),
             })?
         }
         wire::SECRET_GRANTS => {

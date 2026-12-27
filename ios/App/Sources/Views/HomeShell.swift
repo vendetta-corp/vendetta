@@ -110,8 +110,8 @@ extension AppModel {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// How many chats the Needs you section holds: the number on the Inbox tab, and the same everywhere.
-    var needsYou: Int { liveGroups.first { $0.id == "needs_you" }?.topics.count ?? 0 }
+    /// How many chats the Needs you section holds, and the computers' own cards above it: the number on the Inbox tab, and the same everywhere.
+    var needsYou: Int { ownCards.count + (liveGroups.first { $0.id == "needs_you" }?.topics.count ?? 0) }
 
     /// Works the By state sections out again, keeping them when nothing changed, and again when the next snooze ends.
     func regroup() {
@@ -376,8 +376,8 @@ struct NavPage: Codable, Equatable {
         (id, label, symbol, plugin, self.page) = (entry.id, entry.label, entry.symbol, entry.plugin, page)
     }
 
-    static func kept() -> [NavPage] {
-        UserDefaults.standard.data(forKey: storageKey).flatMap { try? JSONDecoder().decode([NavPage].self, from: $0) } ?? []
+    static func kept(_ defaults: UserDefaults = .standard) -> [NavPage] {
+        defaults.data(forKey: storageKey).flatMap { try? JSONDecoder().decode([NavPage].self, from: $0) } ?? []
     }
 }
 
@@ -396,7 +396,7 @@ extension AppModel {
         // One gone while its screen is open keeps its name.
         if case .plugin(let id) = tab, let open = page(id) { leftPage = open }
         navPages = pages
-        UserDefaults.standard.set(try? JSONEncoder().encode(pages), forKey: NavPage.storageKey)
+        defaults.set(try? JSONEncoder().encode(pages), forKey: NavPage.storageKey)
     }
 
     /// Whether the server has it to offer.
@@ -895,12 +895,27 @@ struct MoreSheet: View {
     }
 }
 
-/// Every conversation, live and exited, from More: the History list on its own screen.
+/// Every conversation from More, on its own screen: the agents, live and exited, to resume, or all chats, to read.
 struct HistoryScreen: View {
+    @Environment(AppModel.self) private var model
     @State private var query = ""
 
     var body: some View {
-        HistoryList(query: query)
+        @Bindable var log = model.log
+        Group {
+            if log.inHistory { LogListView(query: query) } else { HistoryList(query: query) }
+        }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Picker("Show", selection: $log.inHistory) {
+                    Text("Agents").tag(false)
+                    Text("All chats").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("history-of")
+                .padding(.horizontal, Quiet.Metrics.side)
+                .padding(.vertical, 8)
+                .background(Quiet.paper)
+            }
             .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "History")

@@ -142,6 +142,22 @@ pub(crate) fn worker_from_info(worker: &vendetta_protocol::AgentWorker) -> Optio
         })
 }
 
+/// A deletion that waits for its computer, as the worker lists it.
+pub(crate) fn deletion_from_info(
+    deletion: vendetta_protocol::rpc::deletions::DeletionAsked,
+) -> TopicDeletion {
+    use vendetta_protocol::rpc::deletions::WaitingState;
+    TopicDeletion {
+        state: match deletion.state {
+            WaitingState::Waits => DeletionState::Waits,
+            WaitingState::Sent => DeletionState::Sent,
+            WaitingState::Refused => DeletionState::Refused,
+        },
+        computer: deletion.computer,
+        reason: deletion.reason,
+    }
+}
+
 pub(crate) fn sandbox_from_info(sandbox: &vendetta_protocol::Sandbox) -> Option<AgentSandbox> {
     vendetta_protocol::valid_sandbox_name(&sandbox.name).then(|| AgentSandbox {
         name: sandbox.name.clone(),
@@ -178,7 +194,7 @@ pub(crate) fn shared_from_info(shared: &vendetta_protocol::Shared) -> SharedFrom
 }
 
 /// A worker entry's `shared`, when it names its sharer.
-pub(crate) fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
+pub fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
     let shared: vendetta_protocol::Shared =
         serde_json::from_value(entry.get("shared")?.clone()).ok()?;
     (vendetta_protocol::valid_person_name(&shared.person) && !shared.by.is_empty())
@@ -336,22 +352,26 @@ pub fn derive(message: &mut Message) {
         .collect();
 }
 
-/// A running turn's responses and which of them are thinking.
+/// A running turn's responses, which of them are thinking, and the log row each becomes, with
+/// when it was said.
 #[derive(Debug, Default, PartialEq)]
 pub struct Responses {
     pub responses: Vec<String>,
     pub thinking: Vec<u32>,
+    pub sources: Vec<String>,
+    pub said: Vec<i64>,
 }
 
-/// Splits running-turn text into its responses: U+2029 begins each one, and
-/// one beginning with the thinking marker is the agent's thinking.
+/// Splits running-turn text into its responses: U+2029 begins each one, then the marks that say
+/// it is the agent's thinking, and which record it is from.
 pub fn responses(text: &str) -> Responses {
-    use vendetta_protocol::THINKING;
     let mut out = Responses::default();
     for part in text.split('\u{2029}') {
-        let part = part.trim();
-        let thinking = part.starts_with(THINKING);
-        let part = part.replace(THINKING, "");
+        let (thinking, piece, part) = vendetta_protocol::response_of(part.trim());
+        let part = part.replace(
+            [vendetta_protocol::THINKING, vendetta_protocol::SOURCE_MARK],
+            "",
+        );
         let part = part.trim();
         if part.is_empty() {
             continue;
@@ -360,6 +380,18 @@ pub fn responses(text: &str) -> Responses {
             out.thinking.push(out.responses.len() as u32);
         }
         out.responses.push(part.to_owned());
+        let piece = piece.unwrap_or_default();
+        out.sources.push(piece.source);
+        // Tool lines alone say no time: at the earliest that of the one before.
+        let before = out.said.last().copied().unwrap_or_default();
+        out.said.push(match piece.ts_ms {
+            0 => before,
+            ts_ms => ts_ms,
+        });
+    }
+    if out.said.iter().all(|said| *said == 0) && out.sources.iter().all(String::is_empty) {
+        out.sources.clear();
+        out.said.clear();
     }
     out
 }

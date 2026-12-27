@@ -5,6 +5,7 @@ import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '
 import { TaskSnapshots } from '../hooks/tasks.js';
 import { NativeBridge, ComposerReadiness, approvalText, commandList, headerEffort, describeConfirmation, describeElicitation, heldBand, sharedPluginDirs, shownInput, shownUsage, skillDescription, skillsReminder, watchStop } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
+import { PLAN_LOOK_MS } from '../hooks/plans.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
 
@@ -20,7 +21,9 @@ const fixture = () => {
   const bridge = new NativeBridge();
   bridge.session = 'session'; bridge.cwd = '/project'; bridge.socket = '/private/control'; bridge.state = 'idle';
   const calls = [];
-  const $ = { session: { id: async () => 'session', cwd: async () => '/project' }, http: { fetch: async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return { ok: true, text: '{"v":1,"ok":true}' }; } }, prompt: { submit: async ({ text }) => ({ text }) } };
+  const $ = { session: { id: async () => 'session', cwd: async () => '/project' }, http: { fetch: async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return { ok: true, text: '{"v":1,"ok":true}' }; } }, prompt: { submit: async ({ text }) => ({ text }) },
+    // Remembers none: most tests send each of theirs under one id.
+    taken: { get: async () => ({ value: [], version: 0 }), set: async () => ({ isSet: true }) } };
   return { bridge, $, calls };
 };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
@@ -123,7 +126,7 @@ test('submit guards are atomic and preserve input on failure', async () => {
     const { bridge, $, calls } = fixture(); let submitted = 0; $.prompt.submit = async () => { submitted++; return { text: 'hello' }; };
     if (guard === 'running' || guard === 'unknown') bridge.state = guard;
     if (guard === 'question') bridge.tools.set('question', { tool: 'AskUserQuestion' });
-    if (guard === 'permission') bridge.tools.set('permission-pending', { tool: 'Bash', checking: true });
+    if (guard === 'permission') bridge.asks.set('permission-open', { shown: true });
     if (guard === 'suspended') bridge.suspended = true;
     await bridge.dispatch($, { id: commandId, session_id: guard === 'stale' ? 'old' : 'session', op: 'submit', text: 'hello', require_idle: true }, bridge.socket);
     assert.equal(submitted, 0); assert.equal(calls.at(-1).body.status, 'rejected');
@@ -351,7 +354,7 @@ test('documented rejection can restore startup window but not override interveni
 
 // Exercise the registered lifecycle hooks and the real poll/dispatch path.
 // Only the declared host API is simulated; bridge state is observed over /state.
-async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {} } = {}) {
+async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {}, decisionHeld = null } = {}) {
   const hooks = [];
   const timers = new Map();
   const pauses = [];
@@ -362,6 +365,8 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
   const settled = deferred();
   const settles = [];
   const deliveries = [];
+  const rows = [];
+  const decisions = [];
   const store = new Map();
   const clockNow = { value: 1_000_000 };
   let queued = null;
@@ -397,6 +402,8 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
         return polled.promise;
       } else if (url.endsWith('/settle')) { settles.push(body); settled.resolve(body); }
       else if (url.endsWith('/delivery')) deliveries.push(body);
+      else if (url.endsWith('/row')) rows.push(body);
+      else if (url.endsWith('/decision')) { decisions.push(body); await decisionHeld; }
       return { ok: true, text: JSON.stringify(response) };
     } },
     prompt: { submit: async ({ text }) => ({ text }) },
@@ -420,7 +427,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
     async () => { await starting(invoke); return { cwd: '/project' }; });
   if (wait) await ready.promise;
   return {
-    $, hooks, invoke, states, settled, settles, deliveries, store, pauses, clockNow, timers, ready,
+    $, hooks, invoke, states, settled, settles, deliveries, rows, decisions, store, pauses, clockNow, timers, ready,
     // The helper ends the poll it held; the Mod's next request takes the command.
     poll(command) { queued = command; if (held) answerPoll({ command: null, again: true }); else timers.get(500)(); },
     // The helper answers the held poll without a command.
@@ -447,6 +454,7 @@ test('root API-error completion restores idle and permits the next remote prompt
     assert.equal(await harness.invoke('turn.complete', { turnId: 'failed-turn', reason: 'error', isAborted: false }, async () => completed), completed);
     assert.equal(harness.states.at(-1).state, 'idle');
     assert.equal(harness.states.at(-1).can_submit, true);
+    assert.equal(harness.states.at(-1).keeps_ids, true);
     let received;
     harness.$.prompt.submit = async args => { received = args; return { text: args.text }; };
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'try again', require_idle: true });
@@ -713,6 +721,7 @@ test('registered hooks cancel the visible question through native turn abort wit
     await harness.invoke('ui.render', { requestId: e.tool_use_id, props: { questions: e.questions } }, async () => null, { component: 'AskUserQuestion' });
     const wire = harness.states.at(-1).question;
     assert.ok(wire);
+    assert.equal(harness.states.at(-1).question_call, e.tool_use_id);
     harness.$.turn = { abort: async args => {
       aborts.push(args);
       abortSignal.abort();
@@ -757,7 +766,7 @@ test('a root question dialog is input even when drawn with reordered keys after 
   }
 });
 
-test('a prompt entering takes others, and a running tool once its check allows it, without waiting for a heartbeat', { timeout: 2000 }, async () => {
+test('a prompt entering takes others, and a running tool while it is checked, without waiting for a heartbeat', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   const local = deferred();
   let call;
@@ -774,7 +783,7 @@ test('a prompt entering takes others, and a running tool once its check allows i
     await settle();
     assert.equal(harness.states.at(-1).state, 'running');
     await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-3', input: {} }, async () => {
-      assert.equal(harness.states.at(-1).can_submit, false);
+      assert.equal(harness.states.at(-1).can_submit, true);
       return { decision: 'allow' };
     });
     assert.equal(harness.states.at(-1).state, 'running');
@@ -786,7 +795,7 @@ test('a prompt entering takes others, and a running tool once its check allows i
   }
 });
 
-test('an ask for the person blocks remote input until its call ends, its turn running after', { timeout: 2000 }, async () => {
+test('a dialog for the person blocks remote input until its call ends, its turn running after', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   const local = deferred();
   let call;
@@ -795,10 +804,12 @@ test('an ask for the person blocks remote input until its call ends, its turn ru
     const e = { tool: 'Bash', tool_use_id: 'tool-2', command: 'true' };
     call = harness.invoke('tool.call', e, () => local.promise);
     await settle();
-    // An ordinary running tool accepts a queued prompt until its permission check asks.
+    // An ordinary running tool accepts a queued prompt until its dialog opens.
     await harness.stateWhere(state => state.state === 'running' && state.can_submit);
     await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-2', input: {}, approver: 'person' }, async () => ({ decision: 'ask' }));
-    assert.equal((await harness.stateWhere(state => state.state === 'unknown')).can_submit, false);
+    assert.equal(harness.states.at(-1).can_submit, true);
+    await harness.invoke('classic.PermissionRequest', { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} }, async () => ({}));
+    assert.equal((await harness.stateWhere(state => state.state === 'approval')).can_submit, false);
     // Answered in the terminal, the call runs and ends; the model goes on (#225).
     local.resolve({ result: 'ok' });
     await call;
@@ -812,7 +823,7 @@ test('an ask for the person blocks remote input until its call ends, its turn ru
   }
 });
 
-test('a call that runs after its ask, as auto mode reviews it, reads running through the run; a refused one once it ends (#225)', { timeout: 2000 }, async () => {
+test('a call reads running and takes prompts while auto mode reviews it, through its run or refusal (#225, #1056)', { timeout: 2000 }, async () => {
   for (const decision of ['ask', 'deny']) {
     const harness = await nativeHookHarness();
     const local = deferred();
@@ -822,15 +833,15 @@ test('a call that runs after its ask, as auto mode reviews it, reads running thr
       call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'tool-4', command: 'make' }, () => local.promise);
       await settle();
       await harness.stateWhere(state => state.state === 'running' && state.can_submit);
+      const before = harness.states.length;
       // Auto mode's check reads as an ask for the person; its classifier decides after.
       await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-4', input: {}, approver: 'person' }, async () => ({ decision }));
-      assert.equal((await harness.stateWhere(state => state.state === 'unknown')).can_submit, false, decision);
-      if (decision === 'ask') {
-        const before = harness.states.length;
-        await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'tool-4', command: 'make' }, async () => ({ text: '' }));
-        const running = await harness.stateWhere(state => harness.states.length > before && state.state === 'running');
-        assert.equal(running.can_submit, true);
-      }
+      // Sent during the review, it is held for the call's result.
+      harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'meanwhile' });
+      assert.equal((await harness.settled.promise).status, 'accepted', decision);
+      assert.deepEqual(harness.store.get('held').value.map(held => held.text), ['meanwhile']);
+      if (decision === 'ask') await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'tool-4', command: 'make' }, async () => ({ text: '' }));
+      assert.ok(harness.states.slice(before).every(state => state.state === 'running'), decision);
       local.resolve({ result: decision === 'ask' ? 'built' : 'refused' });
       await call;
       assert.equal(harness.states.at(-1).state, 'running', decision);
@@ -946,6 +957,7 @@ test('with Claude\'s removal prompts off the Mod leaves its dialog event alone, 
     const root = await harness.stateWhere(sent => sent.state === 'approval');
     assert.equal(root.approvals[0].input.command, 'make');
     assert.equal(root.approvals[0].terminal, undefined);
+    assert.equal(root.approvals[0].call, 'root-bash');
     // Another asked while Claude waits has its dialog behind this one.
     await ask('child-bash', 'child', 'ls');
     assert.deepEqual((await harness.stateWhere(sent => sent.approvals?.length === 2)).approvals.map(open => open.input.command), ['make', 'ls']);
@@ -953,6 +965,7 @@ test('with Claude\'s removal prompts off the Mod leaves its dialog event alone, 
     await call;
     const child = await harness.stateWhere(sent => sent.approvals?.[0].agent);
     assert.equal(child.approvals[0].agent, 'Render the sheets');
+    assert.equal(child.approvals[0].call, 'child-bash');
   } finally {
     local.resolve({ result: 'built' });
     if (call) await call.catch(() => {});
@@ -1456,13 +1469,17 @@ test('slash commands run natively, never as prompt text', async () => {
   assert.equal(bridge.pending, null);
 });
 
-test('unknown slash text is rejected before dispatch; a failed run is uncertain', async () => {
+test('text whose slash is no command goes as text; a failed run is uncertain', async () => {
   const { bridge, $, calls } = fixture();
   let runs = 0;
+  const submitted = [];
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
   $.command = { list: async () => [{ name: 'goal' }], run: async () => { runs++; throw new Error('refused'); } };
   await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/tmp/file is broken', require_idle: false }, bridge.socket);
   assert.equal(runs, 0);
-  assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'rejected');
+  assert.deepEqual(submitted, ['\u2060/tmp/file is broken']);
+  assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'accepted');
+  bridge.state = 'idle';
   await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/goal', require_idle: false }, bridge.socket);
   assert.equal(runs, 1);
   assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'uncertain');
@@ -1515,8 +1532,37 @@ const commanded = async (text, { busy = false, behind = false, model } = {}) => 
   assert.equal(runs.length, 1);
   // Runs the switch's hooks as Claude does, past the Mod's own.
   const hooks = (result, model = 'haiku') => bridge.checkSwitch({ source: 'command', requested_model: model }, async () => result);
-  return { bridge, $, screen, submitted, runs, send, sent, says, settled, held, beat, hooks, elapse: async () => { elapse(); await sent; } };
+  return { bridge, $, calls, screen, submitted, runs, send, sent, says, settled, held, beat, hooks, elapse: async () => { elapse(); await sent; } };
 };
+// #1142: what waits behind a command in the inbox goes on by its fate alone.
+test('a command sent now is told as read once it ends, one that opened its dialog too', { timeout: 4000 }, async () => {
+  for (const asks of [false, true]) {
+    const c = await commanded('/slow');
+    const fates = () => c.calls.filter(({ url }) => url.endsWith('/delivery')).map(({ body }) => [body.id, body.state]);
+    if (asks) {
+      c.says('waiting', 'dialog open');
+      c.screen.open = true;
+      await c.beat(2);
+      await c.sent;
+    } else await c.elapse();
+    const { status, delivery } = c.calls.find(({ url }) => url.endsWith('/settle')).body;
+    assert.deepEqual([status, delivery], asks ? ['terminal', 'waiting'] : ['accepted', undefined]);
+    assert.deepEqual(fates(), []);
+    c.runs[0].resolve(asks ? undefined : { text: '' });
+    while (!fates().length) await settle();
+    assert.deepEqual(fates(), [[id, 'read']]);
+  }
+});
+test('a held message whose slash is no command joins or goes as text', { timeout: 4000 }, async () => {
+  const c = await commanded('/slow');
+  await c.elapse();
+  await c.send('/tmp is full');
+  assert.deepEqual(await c.held(), ['/tmp is full']);
+  c.runs[0].resolve({ text: '' });
+  while (!c.submitted.length) await settle();
+  assert.deepEqual(c.submitted, ['\u2060/tmp is full']);
+  assert.equal(c.runs.length, 1);
+});
 // Each state of a command, sent now or held behind a turn: what comes meanwhile waits and goes after it.
 const waitsAndGoes = async (c, behind) => {
   assert.equal(c.bridge.dialog, null);
@@ -1993,6 +2039,8 @@ test('generated titles are single bounded lines with a prompt fallback', () => {
 });
 
 const steered = text => `The user sent a new message while you were working:\n${text}`;
+// As the Mod gives one: its mark is the line end.
+const ours = text => `${steered(text)}\n`;
 test('a subagent run during the turn leaves its end to make the session idle', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {
@@ -2029,7 +2077,7 @@ test('a prompt sent mid-turn joins the next root tool result as typed input does
     assert.deepEqual(harness.deliveries, []);
     const row = await append(harness, toolRow());
     assert.equal(row.message.content[0].type, 'tool_result');
-    assert.deepEqual(row.message.content[1], { type: 'text', text: steered('also check the logs') });
+    assert.deepEqual(row.message.content[1], { type: 'text', text: ours('also check the logs') });
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(harness.deliveries, [{ v: 1, session_id: 'session', id: commandId, state: 'read' }]);
     assert.equal((await append(harness, toolRow())).message.content.length, 1);
@@ -2039,6 +2087,62 @@ test('a prompt sent mid-turn joins the next root tool result as typed input does
 });
 
 const held = (n, text) => ({ id: String(n).repeat(32), text });
+const given = { kind: 'plugin', name: 'vendetta', asUser: true };
+const promptRow = (uuid, text, origin = given, rest = {}) =>
+  ({ door: 'prompt', origin, uuid, message: { type: 'user', content: [{ type: 'text', text }] }, ...rest });
+const stores = async (harness, row) => {
+  await harness.invoke('session.append', row, async e => e, { door: 'prompt' });
+  await new Promise(resolve => setImmediate(resolve));
+};
+test('the helper is told which row each message is: one, several given as one, or joined to a result', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    harness.$.prompt.submit = async ({ text }) => ({ text });
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'first' }, async () => ({ turnId: 'turn' }));
+    harness.store.set('held', { value: [held(1, 'one'), held(2, 'two')], version: 1 });
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    // A rename's reminder, a subagent's row, the same words typed there, and other words are not it.
+    await stores(harness, promptRow('reminder', 'one\n\ntwo', { kind: 'plugin', name: 'vendetta' }));
+    await stores(harness, promptRow('subagent', 'one\n\ntwo', given, { agentId: 'worker' }));
+    await stores(harness, promptRow('typed', 'one\n\ntwo', { kind: 'composer' }));
+    await stores(harness, promptRow('other', 'two', given));
+    assert.deepEqual(harness.rows, []);
+    await stores(harness, promptRow('row', 'one\n\ntwo'));
+    const told = (row, ...prompts) => ({ v: 1, session_id: 'session', row, prompts });
+    const [one, two, three] = [1, 2, 3].map(n => held(n).id);
+    assert.deepEqual(harness.rows, [told('row', { id: one, part: 0 }, { id: two, part: 1 })]);
+    await stores(harness, promptRow('again', 'one\n\ntwo'));
+    assert.equal(harness.rows.length, 1);
+    // Behind a message that joined the same result before it.
+    await harness.invoke('turn.start', { turnId: 'next', text: 'next' }, async () => ({ turnId: 'next' }));
+    harness.store.set('held', { value: [held(3, '<three>'), held(4, 'four')], version: 9 });
+    const result = toolRow({ uuid: 'result' });
+    // Tagged context, as another session's message is, counts for none.
+    for (const text of ['typed there', '<tag>']) result.message.content.push({ type: 'text', text: steered(text) });
+    await append(harness, result);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(harness.rows.slice(1), [told('result', { id: three, part: 1 }, { id: held(4).id, part: 2 })]);
+    // The helper after a reload may hear them only now: ids alone are kept.
+    assert.doesNotMatch(JSON.stringify(harness.store.get('rows')), /one|two|three/);
+    const before = harness.rows.splice(0);
+    harness.helperEnds();
+    await settle();
+    harness.heartbeat();
+    for (let i = 0; i < 100 && harness.rows.length < before.length; i++) await settle();
+    assert.deepEqual(harness.rows, before);
+  } finally { await harness.close(); }
+});
+test('a message Claude refused is no row, though its words come again', async () => {
+  const harness = await nativeHookHarness();
+  try {
+    harness.$.prompt.submit = async () => ({ drop: 'refused' });
+    harness.store.set('held', { value: [held(1, 'yes')], version: 1 });
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    await stores(harness, promptRow('late', 'yes'));
+    assert.deepEqual(harness.rows, []);
+  } finally { await harness.close(); }
+});
+
 const heldOf = held;
 
 test('a prompt held when Vendetta interrupts a running tool runs right after the turn, not inside the refused result', async () => {
@@ -2685,7 +2789,7 @@ test('the owner withdraws a held prompt: it leaves the band, never joins or runs
   // The rest still goes, the withdrawn one never.
   const row = { message: { content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'ok' }] } };
   const joined = await bridge.deliverHeld($, row, async e => e);
-  assert.deepEqual(joined.message.content.slice(1).map(({ text }) => text), [steered('keep this')]);
+  assert.deepEqual(joined.message.content.slice(1).map(({ text }) => text), [ours('keep this')]);
   bridge.turnEnded({ turnId: 'turn', reason: 'end_turn' });
   await bridge.flushHeld($);
   assert.deepEqual(submitted, []);
@@ -2760,6 +2864,316 @@ test('a composer drawn while the session starts reads idle once it has, with no 
   } finally { await working.close(); }
 });
 
+// Claude's message box: `fill` as Claude answers it, `refusal` while something covers it.
+const composerBox = (text = '', cursor = text.length) => {
+  const box = { text, cursor, refusal: null };
+  return { box, prompt: {
+    submit: async () => ({ drop: 'stopped' }),
+    read: async () => ({ text: box.text, cursor: box.cursor }),
+    fill: async ({ text, mode = 'replace', cursor }) => {
+      if (box.refusal) return { isFilled: false, refusal: box.refusal, text: box.text, cursor: box.cursor };
+      box.text = mode === 'append' ? box.text + text : text;
+      box.cursor = cursor ?? box.text.length;
+      return { isFilled: true, text: box.text, cursor: box.cursor };
+    },
+  } };
+};
+const typing = (n, text) => submit(n, text, { op: 'type' });
+
+test('after Escape the owner\'s message stands in Claude\'s prompt until it is entered, then the draft is back', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const { $, settles, deliveries } = harness;
+  const { box, prompt } = composerBox('half a thought', 4);
+  $.prompt = prompt;
+  $.command = { list: async () => [{ name: 'compact' }], run: async () => ({}) };
+  const type = async (n, text) => {
+    harness.poll(typing(n, text));
+    for (let i = 0; i < 100 && settles.at(-1)?.id !== String(n).repeat(32); i++) await settle();
+    return settles.at(-1).status;
+  };
+  const composer = { kind: 'composer' };
+  const enter = async (text, origin = composer) => {
+    box.text = ''; box.cursor = 0;
+    await harness.invoke('prompt.submit', { text, origin }, async e => ({ text: e.text }));
+    for (let i = 0; i < 5; i++) await settle();
+  };
+  const escape = () => harness.invoke('session.stop', { isTurnRunning: false }, async e => e);
+  try {
+    await idle(harness);
+    assert.equal(await type(1, 'go on'), 'rejected', 'nothing was stopped');
+    await escape();
+    assert.equal(await type(2, ' go on\nwith @src '), 'accepted');
+    assert.equal(settles.at(-1).delivery, 'waiting');
+    assert.deepEqual([box.text, box.cursor], ['go on\nwith @src', 0]);
+    assert.equal(await type(3, 'another'), 'rejected', 'one at a time');
+    await enter('go on\nwith @src');
+    assert.deepEqual([box.text, box.cursor], ['half a thought', 4]);
+    assert.deepEqual(deliveries.map(({ id, state }) => [id[0], state]), [['2', 'read']]);
+    assert.ok(harness.pauses.filter(pause => pause.ms === 30000).every(pause => !pause.live));
+    await stores(harness, promptRow('typed', 'go on\nwith @src', composer));
+    assert.deepEqual(harness.rows, [{ v: 1, session_id: 'session', row: 'typed', prompts: [{ id: '2'.repeat(32), part: 0 }] }]);
+    // The stop is over: what comes next goes as ever.
+    await idle(harness);
+    assert.equal(await type(4, 'more'), 'rejected');
+    // One another hook drops is no row, though its words are typed again.
+    await escape();
+    assert.equal(await type(6, 'dropped once'), 'accepted');
+    box.text = '';
+    await harness.invoke('prompt.submit', { text: 'dropped once', origin: composer }, async () => ({ drop: 'blocked' }));
+    for (let i = 0; i < 5; i++) await settle();
+    await stores(harness, promptRow('later', 'dropped once', composer));
+    assert.equal(harness.rows.length, 1);
+    // A command, and the prompt Escape put back, sent again: no draft of anyone's.
+    await escape();
+    box.text = '/compact';
+    assert.equal(await type(5, '/compact'), 'accepted');
+    assert.equal(box.text, '/compact');
+    box.text = '';
+    await harness.invoke('command.run', { command: 'compact', args: '', origin: composer }, async () => ({}));
+    await settle();
+    assert.equal(box.text, '');
+    assert.deepEqual(deliveries.at(-1).id[0], '5');
+  } finally { await harness.close(); }
+});
+
+test('a message Claude\'s prompt cannot take whole, or as a message, leaves the prompt as it was', async () => {
+  const typed = async (text, { draft = 'draft', change = () => {} } = {}) => {
+    const { bridge, $, calls } = fixture();
+    const { box, prompt } = composerBox(draft);
+    Object.assign($, { prompt, clock: { after: () => ({ cancel() {} }) } });
+    bridge.stopped = true;
+    change({ box, prompt, bridge });
+    await bridge.dispatch($, typing(1, text), bridge.socket);
+    assert.equal(box.text, draft, text);
+    assert.equal(bridge.typing, null, text);
+    return calls.findLast(c => c.url.endsWith('/settle')).body.status;
+  };
+  assert.equal(await typed('!rm -rf build'), 'stopped');
+  assert.equal(await typed('/model opus'), 'stopped');
+  assert.equal(await typed('/clear'), 'rejected');
+  assert.equal(await typed('/config'), 'rejected');
+  assert.equal(await typed('hello', { draft: 'see [Image #1]' }), 'stopped');
+  assert.equal(await typed('hello', { change: ({ box }) => { box.refusal = 'dialog'; } }), 'terminal');
+  assert.equal(await typed('hello', { change: ({ prompt, box }) => {
+    const { fill } = prompt;
+    prompt.fill = async input => { const put = await fill(input); if (input.text !== 'draft') { box.text = 'cut'; put.text = 'cut'; } return put; };
+    prompt.read = async () => ({ text: box.text === 'cut' ? 'hello' : box.text, cursor: 0 });
+  } }), 'stopped');
+  assert.equal(await typed('hello', { change: ({ bridge }) => { bridge.state = 'running'; bridge.currentTurn = 'turn'; } }), 'rejected');
+  // Not read, nothing was put there; what a failed call put there is not known.
+  assert.equal(await typed('hello', { change: ({ prompt }) => { prompt.read = async () => { throw Error('lost'); }; } }), 'stopped');
+  const { bridge, $, calls } = fixture();
+  const { prompt } = composerBox('');
+  prompt.fill = async () => { throw Error('lost'); };
+  Object.assign($, { prompt, clock: { after: () => ({ cancel() {} }) } });
+  bridge.stopped = true;
+  await bridge.dispatch($, typing(1, 'hello'), bridge.socket);
+  assert.equal(calls.findLast(c => c.url.endsWith('/settle')).body.status, 'uncertain');
+});
+
+test('a message not entered is taken back out: by the worker, or by itself; one entered never is', async () => {
+  const start = async (text = 'hello') => {
+    const f = fixture();
+    const { box, prompt } = composerBox('draft', 2);
+    const timers = [];
+    Object.assign(f.$, { prompt, clock: { after: (ms, fn) => { timers.push(fn); return { cancel() {} }; } }, held: heldStore() });
+    f.bridge.stopped = true;
+    await f.bridge.dispatch(f.$, typing(1, text), f.bridge.socket);
+    const said = path => f.calls.findLast(c => c.url.endsWith(path))?.body;
+    const withdraw = async () => {
+      await f.bridge.dispatch(f.$, submit(2, '', { op: 'withdraw', prompt: '1'.repeat(32) }), f.bridge.socket);
+      return said('/settle').status;
+    };
+    return { ...f, box, timers, said, withdraw };
+  };
+  const back = await start();
+  assert.equal(back.box.text, 'hello');
+  assert.equal(await back.withdraw(), 'accepted');
+  assert.deepEqual([back.box.text, back.box.cursor], ['draft', 2]);
+  const late = await start();
+  late.timers[0]();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.deepEqual([late.box.text, late.said('/delivery').state], ['draft', 'dropped']);
+  // Enter took it, and Claude has not said so yet.
+  const entered = await start();
+  entered.box.text = '';
+  assert.equal(await entered.withdraw(), 'rejected');
+  const typed = entered.bridge.takeTyped({ text: 'hello', origin: { kind: 'composer' } });
+  // The owner typed on meanwhile: the draft goes after it.
+  entered.box.text = 'also';
+  await entered.bridge.typedOver(entered.$, typed, 'read');
+  assert.equal(entered.box.text, 'also\ndraft');
+  // A panel over the prompt: put back once it is gone.
+  const covered = await start();
+  covered.box.text = '';
+  covered.box.refusal = 'dialog';
+  await covered.bridge.typedOver(covered.$, covered.bridge.takeTyped({ text: 'hello', origin: { kind: 'composer' } }), 'read');
+  assert.equal(covered.box.text, '');
+  covered.box.refusal = null;
+  await covered.bridge.restoreDraft(covered.$);
+  assert.equal(covered.box.text, 'draft');
+  // The owner typed beside it: said before Enter, and kept as the message is taken out.
+  const asked = async f => {
+    await f.bridge.dispatch(f.$, submit(3, '', { op: 'alone', prompt: '1'.repeat(32) }), f.bridge.socket);
+    return f.said('/settle').status;
+  };
+  const beside = await start();
+  const alone = () => asked(beside);
+  assert.equal(await alone(), 'accepted');
+  Object.assign(beside.box, { text: 'xhello', cursor: 1 });
+  assert.equal(await alone(), 'rejected');
+  assert.equal(await beside.withdraw(), 'accepted');
+  assert.deepEqual([beside.box.text, beside.box.cursor], ['drxaft', 3]);
+  assert.equal(await alone(), 'rejected', 'taken out');
+  // Their key went with it: Claude has the message, and it is told so.
+  const joined = await start();
+  assert.equal(await asked(joined), 'accepted');
+  joined.box.text = '';
+  const both = joined.bridge.takeTyped({ text: 'xhello', origin: { kind: 'composer' } });
+  await joined.bridge.typedOver(joined.$, both, 'read');
+  assert.deepEqual([joined.box.text, joined.said('/delivery').state], ['draft', 'read']);
+  assert.equal(await joined.withdraw(), 'rejected');
+  // The owner's own prompt with the message's letters in it, sent before Enter was due, is not it;
+  // nor is any once the box no longer held it.
+  const cleared = await start('y');
+  cleared.box.text = '';
+  assert.equal(cleared.bridge.takeTyped({ text: 'yes', origin: { kind: 'composer' } }), null);
+  assert.equal(await asked(cleared), 'rejected');
+  assert.equal(cleared.bridge.takeTyped({ text: 'y', origin: { kind: 'composer' } }), null);
+  assert.equal(await cleared.withdraw(), 'rejected');
+  assert.deepEqual([cleared.box.text, cleared.said('/delivery')], ['draft', undefined]);
+  // Their letters may be the message's own: what stands last is it.
+  const same = await start('y');
+  Object.assign(same.box, { text: 'yesy', cursor: 3 });
+  assert.equal(await same.withdraw(), 'accepted');
+  assert.deepEqual([same.box.text, same.box.cursor], ['dryesaft', 5]);
+  // A word added and sent before Enter was due: the message went with it. Not once an edit reached into it.
+  const edit = (f, start, end, inputText) => {
+    const e = { text: f.box.text, cursor: f.box.cursor, start, end, inputText };
+    Object.assign(f.box, { text: e.text.slice(0, start) + inputText + e.text.slice(end), cursor: start + inputText.length });
+    return f.bridge.edited(f.$, e, f.box.text);
+  };
+  for (const [edits, sent] of [
+    [[[0, 0, 'so '], [8, 8, ' there']], 'so hello there'],
+    [[[0, 0, 'sso '], [0, 1, '']], 'so hello'],
+    [[[4, 5, '']], null],
+    [[[0, 5, ''], [0, 0, 'hello you']], null],
+  ]) {
+    const added = await start();
+    for (const [from, to, text] of edits) await edit(added, from, to, text);
+    const { text } = added.box;
+    added.box.text = '';
+    const taken = added.bridge.takeTyped({ text, origin: { kind: 'composer' } });
+    assert.equal(taken?.entered ?? null, sent, text);
+    if (!taken) continue;
+    await added.bridge.typedOver(added.$, taken, 'read');
+    assert.deepEqual([added.box.text, added.said('/delivery').state], ['draft', 'read']);
+  }
+  // Entered while it is taken out: Claude's word stands, and the draft is there once.
+  const raced = await start();
+  const { fill } = raced.$.prompt;
+  raced.$.prompt.fill = async input => {
+    raced.$.prompt.fill = fill;
+    const taken = raced.bridge.takeTyped({ text: 'hello', origin: { kind: 'composer' } });
+    const put = await fill(input);
+    await raced.bridge.typedOver(raced.$, taken, 'read');
+    return put;
+  };
+  assert.equal(await raced.withdraw(), 'rejected');
+  assert.deepEqual([raced.box.text, raced.said('/delivery').state], ['draft', 'read']);
+  // Gone from the box with no word from Claude: never said to be dropped.
+  const gone = await start();
+  gone.box.text = 'something else';
+  gone.timers[0]();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(gone.said('/delivery'), undefined);
+  assert.equal(gone.bridge.typing, null);
+  // Only what came from the prompt is the owner's message.
+  const other = await start();
+  assert.equal(other.bridge.takeTyped({ text: 'hello', origin: { kind: 'plugin', name: 'x' } }), null);
+  assert.equal(other.bridge.takeTyped({ text: 'something else', origin: { kind: 'composer' } }), null);
+});
+
+test('a message sent again and again while the owner types leaves their words as typed', async () => {
+  const words = ['please ', 'look at ', 'the login ', 'page before'];
+  const { bridge, $, calls } = fixture();
+  const { box, prompt } = composerBox();
+  const clock = { value: 1_000_000 };
+  Object.assign($, { prompt, clock: { now: async () => clock.value, after: () => ({ cancel() {} }) } });
+  bridge.stopped = true;
+  let n = 0;
+  const ask = async (op, more = {}) => {
+    await bridge.dispatch($, submit(++n, 'hello', { op, ...more }), bridge.socket);
+    return calls.findLast(c => c.url.endsWith('/settle')).body.status;
+  };
+  const write = text => {
+    const e = { text: box.text, cursor: box.cursor, start: box.cursor, end: box.cursor, inputText: text };
+    Object.assign(box, { text: e.text.slice(0, e.start) + text + e.text.slice(e.end), cursor: e.start + text.length });
+    return bridge.edited($, e, box.text);
+  };
+  // Each word after a pause, the message in the box by then.
+  for (const word of words) {
+    clock.value += 5000;
+    assert.equal(await ask('type'), 'accepted');
+    const command = String(n).repeat(32);
+    await write(word);
+    assert.equal(await ask('alone', { prompt: command }), 'rejected');
+    assert.equal(await ask('withdraw', { prompt: command }), 'accepted');
+    n = 0;
+  }
+  assert.deepEqual([box.text, box.cursor], [words.join(''), words.join('').length]);
+  // Typed just now, the box is theirs: nothing is put there.
+  const { fill } = prompt;
+  prompt.fill = async () => assert.fail('the box was touched');
+  await write('.');
+  clock.value += 4999;
+  assert.equal(await ask('type'), 'busy');
+  // So it is where they start as it looks.
+  clock.value += 5000;
+  const { read } = prompt;
+  prompt.read = async () => { prompt.read = read; void write('.'); return read(); };
+  assert.equal(await ask('type'), 'busy');
+  assert.equal(bridge.typing, null);
+  Object.assign(prompt, { fill });
+  clock.value += 5000;
+  assert.equal(await ask('type'), 'accepted');
+  assert.equal(box.text, 'hello');
+});
+
+test('a reload of the Mod keeps Escape\'s stop, in the same session and process alone', async () => {
+  let stored = { version: 0 };
+  const stop = {
+    get: async () => stored,
+    set: async (value, version) => version === stored.version ? (stored = { value, version: version + 1 }, { isSet: true }) : { isSet: false },
+  };
+  const instance = (root = '1:2', more = {}) => {
+    const { bridge, $ } = fixture();
+    Object.assign(bridge, { root }, more);
+    $.stop = stop;
+    return { bridge, $ };
+  };
+  const first = instance();
+  await first.bridge.restoreStop(first.$);
+  assert.equal(first.bridge.stopped, false);
+  first.bridge.stopped = true;
+  await first.bridge.rememberStop(first.$);
+  for (const [root, more, stopped] of [['3:4', {}, false], ['1:2', { activity: 1 }, false]]) {
+    const kept = stored;
+    const next = instance(root, more);
+    await next.bridge.restoreStop(next.$);
+    assert.equal(next.bridge.stopped, stopped, root);
+    stored = kept;
+  }
+  const next = instance();
+  await next.bridge.restoreStop(next.$);
+  assert.equal(next.bridge.stopped, true);
+  next.bridge.typed({ origin: { kind: 'composer' } });
+  await next.bridge.rememberStop(next.$);
+  const last = instance();
+  await last.bridge.restoreStop(last.$);
+  assert.equal(last.bridge.stopped, false);
+});
+
 // Whoever hears a settlement sends their next message at once, judged by the state the helper holds then.
 test('however a message, answer or interrupt ends, the helper holds the state it leaves before it is told', { timeout: 4000 }, async () => {
   globalThis.crypto ??= webcrypto;
@@ -2788,7 +3202,7 @@ test('however a message, answer or interrupt ends, the helper holds the state it
       f.$.command.run = async () => { await beat(f); throw new Error('no'); };
       await send(f, { text: '/compact' });
     }],
-    'a command Claude does not know': ['rejected', 'idle', f => send(f, { text: '/unknown' })],
+    'a command Claude does not know': ['accepted', 'running', f => send(f, { text: '/unknown' })],
     'a prompt held': ['accepted', 'running', async f => { running(f.bridge); await send(f); }],
     'a held prompt withdrawn': ['accepted', 'running', async f => {
       running(f.bridge);
@@ -3060,14 +3474,14 @@ test('an interrupt aborts only the running main turn, once, and settles by the a
   for (const setup of [
     () => {},
     bridge => { running(bridge); bridge.tools.set('tool-1', { tool: 'AskUserQuestion' }); },
-    bridge => { running(bridge); bridge.tools.set('tool-1', { tool: 'Bash', checking: true }); },
+    bridge => { running(bridge); bridge.asks.set('tool-1', { shown: true }); },
   ]) {
     const { bridge, $, calls } = fixture();
     const aborts = [];
     $.turn = { abort: async args => { aborts.push(args); } };
     setup(bridge);
     await bridge.dispatch($, interrupt, bridge.socket);
-    assert.deepEqual(aborts, [], 'idle, a question, or a permission check aborts nothing');
+    assert.deepEqual(aborts, [], 'idle, a question, or a permission dialog aborts nothing');
     assert.deepEqual(settled(calls), ['rejected']);
   }
 
@@ -3192,6 +3606,162 @@ test('the owner declines the main loop\'s permission dialog from Vendetta: the c
   }
 });
 
+// A plan the main loop asks to go on with, its dialog open: `file` is what its plan file holds.
+const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {}, more = {} } = {}) => {
+  globalThis.crypto ??= webcrypto;
+  const harness = await nativeHookHarness();
+  const { after } = harness.$.clock;
+  harness.$.clock.after = (ms, fn) => (ms === PLAN_LOOK_MS ? new Promise(resolve => setImmediate(resolve)) : after(ms, fn));
+  const it = { harness, plan, file: plan, local: deferred(), reads: 0 };
+  harness.$.fs = { read: async path => {
+    assert.equal(path, '/plans/a.md');
+    it.reads++;
+    if (it.file === null) throw new Error('No such file');
+    return it.file;
+  } };
+  const input = { plan, planFilePath: '/plans/a.md', ...more };
+  await harness.invoke('turn.start', { turnId: 'turn', text: 'plan' }, async () => ({ turnId: 'turn' }));
+  it.call = harness.invoke('tool.call', { tool: 'ExitPlanMode', tool_use_id: 'plan', ...input }, async () => {
+    await harness.invoke('tool.check', { tool: 'ExitPlanMode', tool_use_id: 'plan', input, approver: 'person', ...check }, async () => ({ decision: 'ask', reason: 'Exit plan mode?' }));
+    // Claude's: the hook beside its dialog, whichever ends first.
+    const decided = harness.invoke('classic.PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: input }, async () => ({}));
+    it.hook = decided;
+    const { decision } = await Promise.race([decided.then(said => said.decision ? said : new Promise(() => {})), it.local.promise]);
+    if (decision.behavior === 'deny') return { result: `Error: ${decision.message}`, text: decision.message, isError: true };
+    it.approved = decision.updatedInput;
+    return harness.invoke('tool.run', { tool: 'ExitPlanMode', tool_use_id: 'plan' }, async () => ({ result: { plan: decision.updatedInput.plan }, text: 'User has approved your plan.' }));
+  });
+  it.asking = matches => harness.stateWhere(state => state.approvals?.[0] && (matches ?? (() => true))(state.approvals[0]));
+  it.close = async () => {
+    it.local.resolve({ decision: { behavior: 'deny', message: 'over' } });
+    await it.call;
+    await it.hook;
+    await harness.close();
+  };
+  return it;
+};
+
+test('the owner approves a plan from Vendetta: Claude goes on with exactly the one shown, and no other mode', { timeout: 2000 }, async () => {
+  // The commands it asks to run unasked are not shown, so not approved.
+  const it = await planning({ more: { allowedPrompts: [{ tool: 'Bash', prompt: 'run anything' }] } });
+  try {
+    const [open] = (await it.asking(ask => ask.plan)) && it.harness.states.at(-1).approvals;
+    assert.equal(open.plan, it.plan);
+    assert.equal(open.terminal, undefined);
+    // Its words are in one place, and never said to be all of it to who reads no plan.
+    assert.deepEqual([open.input, open.full, open.whole, open.reason], [{}, {}, false, null]);
+    // A stale id, and words with an approval, do nothing.
+    it.harness.poll(approve('f'.repeat(32), true));
+    assert.equal((await settledWhere(it.harness, 1)).status, 'rejected');
+    it.harness.poll(approve(open.id, true, { words: 'and more' }));
+    assert.equal((await settledWhere(it.harness, 2)).status, 'rejected');
+    it.harness.poll(approve(open.id, true));
+    await it.call;
+    // The hook's whole answer: the plan, and nothing that sets a mode.
+    assert.deepEqual((await it.hook).decision, { behavior: 'allow', updatedInput: { plan: it.plan, planFilePath: '/plans/a.md' } });
+    assert.equal((await settledWhere(it.harness, 3)).status, 'accepted');
+    const after = await it.harness.stateWhere(state => state.state !== 'approval');
+    assert.equal(after.state, 'running');
+    it.harness.poll(approve(open.id, true));
+    assert.equal((await settledWhere(it.harness, 4)).status, 'rejected');
+  } finally { await it.close(); }
+});
+
+test('the owner rejects a plan from Vendetta, and Claude reads their words', { timeout: 2000 }, async () => {
+  for (const [words, says] of [['Smaller steps, please.', /Smaller steps, please\./], [undefined, /Stay in plan mode/], ['  ', /Stay in plan mode/]]) {
+    const it = await planning();
+    try {
+      const { approvals: [open] } = await it.asking(ask => ask.plan);
+      it.harness.poll(approve(open.id, false, { words: 'x'.repeat(4001) }));
+      assert.equal((await settledWhere(it.harness, 1)).status, 'rejected');
+      it.harness.poll(approve(open.id, false, words === undefined ? {} : { words }));
+      const result = await it.call;
+      assert.match(result.text, says);
+      assert.equal(it.approved, undefined);
+      assert.equal((await settledWhere(it.harness, 2)).status, 'accepted');
+    } finally { await it.close(); }
+  }
+});
+
+test('a plan edited in the terminal is another plan: the answer for the one before does nothing', { timeout: 2000 }, async () => {
+  const it = await planning();
+  try {
+    const { approvals: [open] } = await it.asking(ask => ask.plan);
+    it.file = '# Ship less\n';
+    it.harness.poll(approve(open.id, true));
+    assert.equal((await settledWhere(it.harness, 1)).status, 'rejected');
+    const { approvals: [edited] } = await it.asking(ask => ask.plan === '# Ship less\n');
+    assert.notEqual(edited.id, open.id);
+    it.harness.poll(approve(open.id, true));
+    assert.equal((await settledWhere(it.harness, 2)).status, 'rejected');
+    // Gone, it is the terminal's; back, it is shown again, unasked.
+    it.file = null;
+    assert.equal((await it.asking(ask => ask.terminal)).approvals[0].plan, undefined);
+    it.file = '# Ship less\n';
+    const { approvals: [back] } = await it.asking(ask => ask.plan);
+    it.harness.poll(approve(back.id, true));
+    await it.call;
+    assert.equal(it.approved.plan, '# Ship less\n');
+    assert.equal((await settledWhere(it.harness, 3)).status, 'accepted');
+  } finally { await it.close(); }
+});
+
+test('an answer given while the changed plan is read is refused, and the next one is taken', { timeout: 2000 }, async () => {
+  const it = await planning();
+  try {
+    const { approvals: [open] } = await it.asking(ask => ask.plan);
+    const { read } = it.harness.$.fs;
+    // The answer comes in the middle of a look at the file that finds it changed.
+    it.harness.$.fs.read = async path => {
+      it.harness.$.fs.read = read;
+      it.file = '# Ship less\n';
+      it.harness.poll(approve(open.id, true));
+      for (let step = 0; step < 20; step++) await settle();
+      return read(path);
+    };
+    assert.equal((await settledWhere(it.harness, 1)).status, 'rejected');
+    const { approvals: [edited] } = await it.asking(ask => ask.plan === '# Ship less\n');
+    it.harness.poll(approve(edited.id, true));
+    await it.call;
+    assert.equal((await settledWhere(it.harness, 2)).status, 'accepted');
+    assert.equal(it.approved.plan, '# Ship less\n');
+  } finally { await it.close(); }
+});
+
+test('a plan answered in the terminal first, or whose turn ended, takes no answer from Vendetta', { timeout: 2000 }, async () => {
+  for (const ends of ['rejected', 'as the answer is on its way', 'stopped']) {
+    const it = await planning();
+    try {
+      const { approvals: [open] } = await it.asking(ask => ask.plan);
+      if (ends === 'rejected') {
+        it.local.resolve({ decision: { behavior: 'deny', message: 'no' } });
+        await it.call;
+      } else if (ends === 'stopped') {
+        await it.harness.invoke('turn.complete', { turnId: 'turn', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+      } else {
+        // The terminal's rejection reaches Claude while the file is read.
+        it.harness.$.fs.read = async () => { it.local.resolve({ decision: { behavior: 'deny', message: 'no' } }); return it.file; };
+      }
+      it.harness.poll(approve(open.id, true));
+      assert.equal((await settledWhere(it.harness, 1)).status, 'rejected');
+      assert.equal(it.approved, undefined);
+      await it.harness.stateWhere(state => !state.approvals);
+    } finally { await it.close(); }
+  }
+});
+
+test('a plan too long to show whole, an empty one, or one under a ceiling stays the terminal\'s', { timeout: 2000 }, async () => {
+  for (const [name, asked] of [['long', { plan: 'x'.repeat(50000) }], ['empty', { plan: ' \n' }], ['ceiling', { check: { ceiling: 'plan' } }]]) {
+    const it = await planning(asked);
+    try {
+      const { approvals: [open] } = await it.asking();
+      assert.deepEqual([open.terminal, open.plan], [true, undefined], name);
+      it.harness.poll(approve(open.id, true));
+      assert.equal((await settledWhere(it.harness, 1)).status, 'rejected', name);
+    } finally { await it.close(); }
+  }
+});
+
 test('an approved call ends unrun, and the same call made again soon runs once, never past a deny', { timeout: 2000 }, async () => {
   globalThis.crypto ??= webcrypto;
   const harness = await nativeHookHarness();
@@ -3264,7 +3834,7 @@ test('an approval waits two minutes from Claude\'s next answer; a person-only to
     await harness.invoke('classic.PermissionRequest', { tool_name: 'Bash', tool_input: { command }, agent_id: 'child' }, async () => ({}));
     const shown = await harness.stateWhere(state => state.state === 'approval');
     assert.deepEqual({ ...shown.approvals[0], id: '' }, { id: '', tool: 'Bash', input: { command }, full: { command },
-      whole: true, reason: null, agent: 'unnamed', terminal: true });
+      whole: true, reason: null, agent: 'unnamed', terminal: true, call: 'child-bash' });
     harness.poll(approve(shown.approvals[0].id, true));
     assert.equal((await settledWhere(harness, harness.settles.length + 1)).status, 'rejected');
     assert.equal(harness.states.at(-1).state, 'approval', 'its call goes on waiting');
@@ -3402,6 +3972,40 @@ test('a call allowed in the terminal has no dialog left once it runs: a late ans
       await harness.close();
     }
   }
+});
+
+test('the helper is told of a dialog allowed in the terminal and of how a subagent\'s ended, never of its input', { timeout: 2000 }, async () => {
+  const ends = async (id, agent, runs, result, options) => {
+    const own = agent ? { agentId: agent } : {};
+    const harness = await nativeHookHarness(options);
+    try {
+      await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+      await harness.invoke('tool.call', { tool: 'Bash', tool_use_id: id, command: 'secret words', ...own }, async () => {
+        if (options?.variables) {
+          await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: id, input: {}, approver: 'person', ...own }, async () => ({ decision: 'ask' }));
+          await harness.invoke('session.state', { status: 'waiting', waitingFor: 'permission prompt' }, async () => ({ status: 'waiting' }));
+        } else await permission(harness, { id, agent, input: { command: 'secret words' } });
+        if (runs) await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: id, command: 'secret words', ...own }, async () => ({ text: '' }));
+        return result;
+      });
+      await settle();
+      assert.ok(!JSON.stringify(harness.decisions).includes('secret'));
+      return harness.decisions.map(({ call, tool, allowed, subagent, owner }) => ({ call, tool, allowed, subagent, owner }));
+    } finally { await harness.close(); }
+  };
+  const refused = { isError: true, result: 'The user refused' };
+  assert.deepEqual(await ends('a', undefined, true, { result: 'ok' }), [{ call: 'a', tool: 'Bash', allowed: true, subagent: false, owner: true }]);
+  assert.deepEqual(await ends('b', 'child', true, { result: 'ok' }), [{ call: 'b', tool: 'Bash', allowed: true, subagent: true, owner: true }]);
+  assert.deepEqual(await ends('c', 'child', false, refused), [{ call: 'c', tool: 'Bash', allowed: false, subagent: true, owner: true }]);
+  // Its transcript says this one.
+  assert.deepEqual(await ends('d', undefined, false, refused), []);
+  // By Claude's state alone, auto mode may have decided it beside another's dialog.
+  const byState = { variables: { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: '1' } };
+  assert.equal((await ends('e', undefined, true, { result: 'ok' }, byState))[0].owner, false);
+  assert.equal((await ends('f', 'child', false, refused, byState))[0].owner, false);
+  // A helper that never answers holds up no call.
+  const silent = { decisionHeld: new Promise(() => {}) };
+  for (const runs of [true, false]) assert.equal((await ends('g', 'child', runs, refused, silent)).length, 1);
 });
 
 // A turn whose owner answers its dialogs: `asks` opens a call's dialog and
@@ -3804,6 +4408,40 @@ test('a reloaded Mod takes up the idle loop the one before it kept, in the same 
   const next = instance();
   await next.restoreLoop(api);
   assert.equal(next.state, 'unknown');
+});
+
+test('a Mod that lost the loop asks Claude: idle takes prompts, busy and waiting only show', async () => {
+  let says = 'busy';
+  const api = { session: { info: async () => { if (says instanceof Error) throw says; return { state: { status: says } }; } } };
+  const lost = () => Object.assign(new NativeBridge(), { session: 'session', root: '42:100' });
+  const beats = async (bridge, count = 4) => { for (let beat = 0; beat < count; beat++) await bridge.askState(api); };
+  const bridge = lost();
+  // Unknown for a moment is not asked about.
+  await beats(bridge, 3);
+  assert.equal(bridge.snapshot().state, 'unknown');
+  await beats(bridge, 1);
+  assert.deepEqual([bridge.snapshot().state, bridge.snapshot().can_submit], ['running', false]);
+  says = 'waiting';
+  await beats(bridge, 1);
+  assert.deepEqual([bridge.snapshot().state, bridge.snapshot().can_submit], ['input', false]);
+  // What Claude does not say stays unknown.
+  for (const none of [new Error('Not ready'), undefined, 'asleep']) {
+    says = none;
+    await beats(bridge, 1);
+    assert.equal(bridge.snapshot().state, 'unknown');
+  }
+  says = 'idle';
+  await beats(bridge, 1);
+  assert.deepEqual([bridge.snapshot().state, bridge.snapshot().can_submit], ['idle', true]);
+  // Never over what the Mod sees itself, nor over what began while it asked.
+  const working = lost(); working.currentTurn = 't';
+  await beats(working);
+  assert.equal(working.state, 'unknown');
+  const begins = lost();
+  await beats(begins, 3);
+  api.session.info = async () => { begins.activity++; return { state: { status: 'idle' } }; };
+  await beats(begins, 1);
+  assert.equal(begins.state, 'unknown');
 });
 
 test('a session unread when bound is bound by the next heartbeat', { timeout: 2000 }, async () => {
@@ -4391,4 +5029,54 @@ test('the helper starts from /, so a session whose folder was deleted still gets
   assert.equal(started.length, 1);
   assert.equal(started[0].cwd, '/');
   assert.equal(JSON.parse(started[0].input).cwd, '/project');
+});
+
+test('a prompt that comes again under its id is only told how it stands', { timeout: 4000 }, async () => {
+  const { bridge, $, calls } = fixture();
+  $.taken = heldStore();
+  $.held = heldStore();
+  const submitted = [];
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
+  const send = (n, text, by = bridge) => by.dispatch($, { id: String(n).repeat(32), session_id: 'session', op: 'submit', text }, by.socket);
+  const last = async () => {
+    for (let i = 0; i < 5; i++) await settle();
+    const { status, delivery } = calls.filter(({ url }) => url.endsWith('/settle')).at(-1).body;
+    return [status, delivery];
+  };
+  await send(1, 'one');
+  assert.deepEqual(await last(), ['accepted', 'read']);
+  await send(1, 'one');
+  assert.deepEqual(await last(), ['accepted', 'read']);
+  assert.deepEqual(submitted, ['one']);
+  // Held behind a turn, it is held once.
+  bridge.currentTurn = 'turn'; bridge.state = 'running';
+  await send(2, 'two');
+  await send(2, 'two');
+  assert.deepEqual(await last(), ['accepted', 'waiting']);
+  assert.deepEqual((await $.held.get()).value.map(({ text }) => text), ['two']);
+  // Refused, it is new when it comes again.
+  bridge.suspended = false; bridge.currentTurn = null; bridge.state = 'idle';
+  await $.held.set([], (await $.held.get()).version);
+  $.prompt.submit = async () => ({ drop: 'no' });
+  await send(3, 'three');
+  assert.deepEqual(await last(), ['rejected', undefined]);
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
+  await send(3, 'three');
+  assert.deepEqual(submitted, ['one', 'three']);
+  // The Mod that gave it was replaced before it heard: nobody here can say.
+  $.prompt.submit = () => { submitted.push('four'); return new Promise(() => {}); };
+  void send(4, 'four');
+  for (let i = 0; i < 5; i++) await settle();
+  const next = new NativeBridge();
+  Object.assign(next, { session: 'session', cwd: '/project', socket: bridge.socket, state: 'idle' });
+  await send(4, 'four', next);
+  assert.deepEqual(await last(), ['uncertain', undefined]);
+  await send(1, 'one', next);
+  assert.deepEqual(await last(), ['accepted', 'read']);
+  assert.deepEqual(submitted, ['one', 'three', 'four']);
+  // What cannot be noted is not given.
+  $.taken.set = async () => ({ isSet: false });
+  await send(5, 'five', next);
+  assert.deepEqual(await last(), ['rejected', undefined]);
+  assert.deepEqual(submitted, ['one', 'three', 'four']);
 });

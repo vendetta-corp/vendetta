@@ -59,13 +59,16 @@ public struct QueuedCard: Codable, Equatable, Sendable, Identifiable {
     public var waits: Waits
     /// A queue item handed to the agent, whose turn is still going.
     public var sending: Bool
+    /// What it waits for, in place of "Queued", where Vendetta knows it.
+    public var reason: String?
     public var actions: [Action]
 
-    public init(id: String, text: String, waits: Waits, sending: Bool = false, actions: [Action]) {
+    public init(id: String, text: String, waits: Waits, sending: Bool = false, reason: String? = nil, actions: [Action]) {
         self.id = id
         self.text = text
         self.waits = waits
         self.sending = sending
+        self.reason = reason
         self.actions = actions
     }
 }

@@ -443,6 +443,8 @@ mod tests {
     ) -> HistoryListing {
         HistoryListing {
             early_keys: Vec::new(),
+            closed: false,
+            log_chat: None,
             process_key_spent: false,
             entry: history::Entry {
                 boot: "b".into(),
@@ -476,6 +478,7 @@ mod tests {
             }),
             branch: None,
             exited,
+            observed: true,
             starting: false,
             resumed: false,
             named: true,
@@ -490,6 +493,7 @@ mod tests {
             team_updates: None,
             ephemeral: false,
             deletes_ms: None,
+            deletion: None,
             created_ms: None,
             declared: if idle_stopped {
                 Some(Declared {

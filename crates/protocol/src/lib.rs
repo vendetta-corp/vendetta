@@ -1,6 +1,7 @@
 //! Shared vocabulary between the Vendetta core and its plugins.
 
 pub mod agent;
+pub mod computers;
 pub mod config;
 pub mod deletion;
 mod dictation;
@@ -33,6 +34,7 @@ pub mod shared_keys;
 pub mod sharing;
 mod shortcuts;
 pub mod tasks;
+pub mod web;
 mod wire;
 
 pub use agent::{
@@ -58,19 +60,21 @@ pub use harness::{
     TitleStep,
 };
 pub use keys::{
-    conversation_identity, conversation_key, key_provider, peer_identity, peer_key,
-    process_identity, process_key, prompt_sandbox, prompt_worker, sandbox_identity, sandbox_key,
-    sandbox_name, sandbox_prompt, sandbox_target, serialized_key, valid_person_name,
-    valid_sandbox_name, worker_identity, worker_key, worker_prompt,
+    conversation_identity, conversation_key, key_provider, logged_identity, logged_key,
+    on_its_worker, peer_identity, peer_key, process_identity, process_key, prompt_sandbox,
+    prompt_worker, relayed_key, sandbox_identity, sandbox_key, sandbox_name, sandbox_prompt,
+    sandbox_target, serialized_key, valid_person_name, valid_sandbox_name, worker_identity,
+    worker_key, worker_prompt,
 };
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{
     FinalReference, InputBlockReason, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES,
-    MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, THINKING, inside_thinking,
+    MAX_PROGRESS_TEXT_BYTES, MessageImage, Piece, ProgressContent, SOURCE_MARK, THINKING,
+    given_source, hash_bytes, marks_at, put_pieces, response_marks, response_of, take_pieces,
     trim_progress,
 };
 pub use page_check::{MAX_PAGE_BYTES, page_problems};
-pub use pages::{fleet_page, linked_page, page_link, page_of, percent_decode, web_base};
+pub use pages::{fleet_page, page_of, percent_decode, web_base};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
@@ -83,6 +87,7 @@ pub use services::{
 pub use session::{Profile, SessionSettings};
 pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};
 pub use vendetta_app_wire::CHATS;
+pub use web::WebClient;
 pub use wire::{
     AgentLifecycle, BuildInfo, Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe,
     Topic, Welcome, read_frame, read_frame_within, socket_path_in, state_key, write_frame,
@@ -98,6 +103,13 @@ pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
 /// The code of an error that passes by itself: a worker just started knows its
 /// agents before it answers, and nothing was done yet.
 pub const WORKER_STARTING: &str = "worker_starting";
+
+/// Whether `said`, an error, passes by itself, nothing done yet: a sandbox that is not linked
+/// now, is being updated, or has every channel in use.
+pub fn sandbox_not_ready(said: &str) -> bool {
+    let code = said.split(':').next().unwrap_or_default();
+    ["sandbox_unreachable", "sandbox_updating", "sandbox_busy"].contains(&code)
+}
 
 /// How long after its start a worker may answer [`WORKER_STARTING`].
 pub fn starting_limit() -> std::time::Duration {

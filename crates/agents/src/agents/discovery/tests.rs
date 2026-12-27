@@ -435,6 +435,11 @@ fn a_reused_table_reads_only_the_processes_records_name_and_their_ancestors() {
     assert!(reused);
     assert_eq!(table[&me], whole[&me]);
     assert!(table.contains_key(&parent), "its ancestors too");
+    // One the last read found as the shell that then ran the agent in its place.
+    let mut last = whole.clone();
+    last.insert(me, (parent, "sh".into()));
+    monitor.processes = std::sync::Arc::new(last);
+    assert_eq!(monitor.table([me].into_iter()).0[&me], whole[&me]);
     // Off again: read whole.
     monitor.reuse_table(None);
     assert!(!monitor.table(std::iter::empty()).1);

@@ -10,7 +10,8 @@ struct MessageRow: View, Equatable {
     var look: MessageLook
     var latest: Bool
     var running: Bool
-    var reply: (Message) -> Void
+    /// None in a chat to read only.
+    var reply: ((Message) -> Void)?
     var open: (Message) -> Void
     var toggle: (() -> Void)? = nil
     /// A resolved question menu's thread: the pages of its question, shown as one.
@@ -89,12 +90,12 @@ struct MessageRow: View, Equatable {
                 }
                 if !message.buttons.isEmpty && message.approval == nil && message.secret == nil {
                     if let card = QuestionCard(message: message) {
-                        QuestionCardView(card: card, message: message, reply: reply, buttons: buttons, note: look.askedNote)
+                        QuestionCardView(card: card, message: message, reply: reply ?? { _ in }, buttons: buttons, note: look.askedNote)
                     } else if !readOnly {
                         ChoiceButtons(message: message)
                     }
                 }
-                if message.replyPrompt && !readOnly {
+                if let reply, message.replyPrompt, !readOnly {
                     Button {
                         reply(message)
                     } label: {
@@ -130,7 +131,7 @@ struct MessageRow: View, Equatable {
         }
         .contextMenu {
             // A note is between people: the agent never saw it, so nothing replies to it.
-            if message.note == nil {
+            if let reply, message.note == nil {
                 Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
             }
             // The menu is built with the row, so it must not derive the spoken text.
@@ -391,7 +392,7 @@ struct ReceiptMark: View {
         switch receipt {
         case .waiting:
             // Send now and Cancel are on the queued card above the composer.
-            mark("Queued", "clock").accessibilityIdentifier("receipt-waiting")
+            mark(message.reason ?? "Queued", "clock").accessibilityIdentifier("receipt-waiting")
             .task(id: message.id) {
                 // Send now needs the chat's harness, which history names.
                 if let topic = message.topic, model.isOnline, !model.history.contains(where: { $0.topic == topic }) {
@@ -633,6 +634,7 @@ struct MessageContent: View {
     @State private var opening: PageRef?
     /// The message's own photo an `@Photo N` chip opened.
     @State private var viewingPhoto: GalleryStart?
+    @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.openReference) private var openReference
     @Environment(\.openPluginPage) private var openPluginPage
 
@@ -648,8 +650,9 @@ struct MessageContent: View {
     }
 
     /// Its links to the pages it carries open them in the app, as the server's
-    /// `?page=` links and the pages' `file://` paths name them; its reference
-    /// links open the chat and reply they name, with the chats its `refs` say.
+    /// `?page=` links and the pages' `file://` paths name them, and so do the
+    /// server's links to other pages; its reference links open the chat and reply
+    /// they name, with the chats its `refs` say.
     private var pageLinks: (@MainActor (URL) -> Bool)? {
         let pages = message.blobs.filter(\.isPage)
         let reference = openReference
@@ -659,6 +662,8 @@ struct MessageContent: View {
         let open = $opening
         let viewing = $viewingPhoto
         let refs = message.refs
+        let app = model
+        let topic = message.topic
         return { url in
             if let link = PageMarks.link(url), let pluginPage {
                 // `vendetta://page/PLUGIN/PAGE`: that plugin's page, such as a change.
@@ -675,8 +680,13 @@ struct MessageContent: View {
                 reference(target, refs)
                 return true
             }
-            guard let blob = PageLink.page(url, in: pages) else { return false }
-            open.wrappedValue = PageRef(blob)
+            if let blob = PageLink.page(url, in: pages) {
+                open.wrappedValue = PageRef(blob)
+                return true
+            }
+            // The server's own link to a page the message does not carry: asked for by name.
+            guard let app, let server = app.server, PageLink.isTo(server, url), let page = PageLink.name(url) else { return false }
+            app.openPageView(PageView(page: page, topic: topic))
             return true
         }
     }

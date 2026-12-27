@@ -49,6 +49,7 @@ pub(super) fn read_page(control: &mut Control, name: &str, arguments: Value) -> 
     Ok(serde_json::to_value(wire::PageFile {
         page: args.page,
         data,
+        copy: false,
     })?)
 }
 
@@ -378,6 +379,7 @@ fn matching_reply_text(
         hint,
         transcripts::MAX_HISTORY_ENTRIES,
         transcripts::HistoryContent::default(),
+        None,
         None,
     )? && let Some(found) = entries.into_iter().rev().find(|entry| {
         !entry.owner

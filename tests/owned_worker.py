@@ -119,6 +119,10 @@ TMUX_KEYS = ('[plugins.terminal-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"
              'master = "alt+shift+a"\nprevious = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
 
 
+# For a worker joined to a coordinator that gives it a Claude login: its reserve would read this account's own.
+NO_RESERVE = '\n[plugins.claude-proxy]\nenabled = false\n'
+
+
 def tmux_table(socket):
     """The config lines that have the worker serve the tmux server at `socket`."""
     return f'[plugins.terminal-tmux]\nsocket = {json.dumps(str(socket))}\n'
@@ -199,12 +203,6 @@ def own_data(env):
         if not containers.exists() and not containers.is_symlink():
             containers.parent.mkdir(parents=True, exist_ok=True)
             containers.symlink_to(Path(owner) / 'containers', target_is_directory=True)
-        # The app plugin serves the web client from the data folder; a stand-in
-        # page, so a test never serves the owner's installed one.
-        web = Path(env['XDG_DATA_HOME']) / 'vendetta/web'
-        web.mkdir(parents=True, exist_ok=True)
-        if not (web / 'index.html').exists():
-            (web / 'index.html').write_text('<!doctype html><title>Vendetta test</title>\n')
     return Path(env['XDG_DATA_HOME']) / 'vendetta'
 
 

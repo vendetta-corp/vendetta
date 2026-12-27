@@ -46,6 +46,24 @@ pub fn conversation_identity(key: &str) -> Option<(&str, &str)> {
     (!provider.is_empty() && !session.is_empty()).then_some((provider, session))
 }
 
+/// How the message log files the conversation `key` names: its harness, and the harness's own id
+/// of it. One in a sandbox goes by its whole key: that id is the sandbox's word, and may be one of
+/// this computer's or of another sandbox's.
+pub fn logged_identity(key: &str) -> Option<(&str, &str)> {
+    match sandbox_identity(key) {
+        Some((_, inner)) => Some((conversation_identity(inner)?.0, key)),
+        None => conversation_identity(key),
+    }
+}
+
+/// The key of a conversation the message log files so ([`logged_identity`]).
+pub fn logged_key(harness: &str, conversation: &str) -> String {
+    match sandbox_identity(conversation) {
+        Some(_) => conversation.to_owned(),
+        None => conversation_key("", harness, 0, "", conversation),
+    }
+}
+
 /// A typed project name folded to a sandbox name, as clients preview it;
 /// the shared kit holds the rules (`fixtures/sandbox-names.json`).
 pub use vendetta_app_wire::names::{sandbox_name, valid_person_name, valid_sandbox_name};
@@ -106,12 +124,28 @@ pub fn worker_key(id: &str, inner: &str) -> Option<String> {
     .then(|| serialized_key("worker", &[id, inner]))
 }
 
-/// The worker and its own key, for a [`worker_key`].
+/// [`worker_key`], and one for a key of a person who shares with that worker,
+/// which it passes on to the coordinator's plugins alone ([`crate::computers`]).
+pub fn relayed_key(id: &str, inner: &str) -> Option<String> {
+    worker_key(id, inner).or_else(|| {
+        (crate::rpc::coordinator::valid_worker_id(id) && peer_identity(inner).is_some())
+            .then(|| serialized_key("worker", &[id, inner]))
+    })
+}
+
+/// The worker and its own key, for a [`worker_key`] or a [`relayed_key`].
 pub fn worker_identity(key: &str) -> Option<(&str, &str)> {
     let [id, inner] = serialized_parts::<2>(key, "worker")?;
     (crate::rpc::coordinator::valid_worker_id(id)
-        && (inner_key(inner) || sandbox_identity(inner).is_some()))
+        && (inner_key(inner)
+            || sandbox_identity(inner).is_some()
+            || peer_identity(inner).is_some()))
     .then_some((id, inner))
+}
+
+/// `key` as its own worker has it: without the worker it names, if any.
+pub fn on_its_worker(key: &str) -> &str {
+    worker_identity(key).map_or(key, |(_, own)| own)
 }
 
 /// The id of prompt or secret request `id` of the worker enrolled as `worker`,
@@ -187,6 +221,13 @@ mod tests {
             None
         );
         assert_eq!(worker_identity(&sandbox), None);
+        // A person's comes so to the coordinator's plugins alone.
+        let peer = peer_key("ana", &sandbox).unwrap();
+        let relayed = relayed_key(id, &peer).unwrap();
+        assert_eq!(worker_identity(&relayed), Some((id, peer.as_str())));
+        assert_eq!(on_its_worker(&relayed), peer);
+        assert_eq!(on_its_worker(&peer), peer);
+        assert_eq!(relayed_key(id, &direct), None);
     }
 
     #[test]
@@ -256,6 +297,20 @@ mod tests {
             conversation_key("b", "omp", 7, "9", "abc"),
             serialized_key("conversation", &["omp", "abc"])
         );
+    }
+
+    #[test]
+    fn the_log_files_a_sandboxes_conversation_apart_from_one_here_of_the_same_id() {
+        let here = conversation_key("", "claude", 0, "", "s-1");
+        let inside = sandbox_key("groceries", &here).unwrap();
+        assert_eq!(logged_identity(&here), Some(("claude", "s-1")));
+        assert_eq!(logged_identity(&inside), Some(("claude", inside.as_str())));
+        for key in [&here, &inside] {
+            let (harness, conversation) = logged_identity(key).unwrap();
+            assert_eq!(logged_key(harness, conversation), *key);
+        }
+        let process = sandbox_key("groceries", &process_key("b", "claude", 1, "2")).unwrap();
+        assert_eq!(logged_identity(&process), None);
     }
 
     #[test]

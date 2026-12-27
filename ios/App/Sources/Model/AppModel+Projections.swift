@@ -24,8 +24,8 @@ extension AppModel {
         listing = Listing(chat, list: heldList)
     }
 
-    /// What a row reads of the kit once for each value, its harness's name and a
-    /// manager's colour, and the listing's tree a manager's header counts its team
+    /// What a row reads of the kit once for each value, its harness's name, a manager's
+    /// colour and why a declared agent is stopped, and the listing's tree a manager's header counts its team
     /// in, asked as the listing, history, harnesses or colours change: never as a
     /// row first draws.
     func warmRows() {
@@ -34,6 +34,7 @@ extension AppModel {
         for topic in listing.topics.values {
             if let provider = topic.provider { _ = KnownHarnesses.name(provider) }
             _ = managerColor(topic)
+            _ = topic.declared?.stateLabel
         }
         for entry in history {
             _ = KnownHarnesses.name(entry.provider)
@@ -95,6 +96,8 @@ extension AppModel {
     /// Asks for the chat's messages before the oldest held, as the owner
     /// scrolls up to it; nothing while some are on their way.
     func loadOlder(_ topic: String?) {
+        let feed = feed(topic)
+        if feed.isLogged { return feed.log.map(log.older) ?? () }
         var effects: [Effect] = []
         change { state in
             let asked = state.loadOlder(topic)
@@ -158,11 +161,11 @@ extension AppModel {
             facts.muting = muting.contains(id)
             facts.keeping = keeping.contains(id)
             facts.teamUpdating = teamUpdating.contains(id)
-            // The chat's header: what is on its way alone.
+            // The chat's header: what is on its way and a failed start alone, until it starts again.
             var header = facts
             header.header = true
+            if header.starting { header.failed = nil }
             header.starting = false
-            header.failed = nil
             header.unread = 0
             if headerFacts[id] != header {
                 headerFacts[id] = header
@@ -178,7 +181,7 @@ extension AppModel {
         let looks = RowLook.looks(changed.map(\.1) + headers.map(\.1))
         for ((feed, _), look) in zip(changed, looks) { feed.show(look) }
         for ((feed, _), look) in zip(headers, looks.dropFirst(changed.count)) {
-            if case .busy(let label)? = look.mark { feed.showBusy(label) } else { feed.showBusy(nil) }
+            feed.showHead(look.mark)
         }
         refreshMenus(chats)
     }
@@ -278,13 +281,13 @@ extension AppModel {
             guard let feed = feeds[id], let topic = feed.topic else { continue }
             let facts = RowMenu.Facts(
                 topic: topic, unread: feed.homeUnread > 0, marked: hasUnread(chats: [id]),
-                away: outOfReach(topic) != nil, pinned: pins.pinned(agent: id), voice: listing.transcription,
+                away: outOfReach(topic) != nil, hostAway: unreachableWorker(topic) != nil, pinned: pins.pinned(agent: id), voice: listing.transcription,
                 voiceMode: voiceModeOn,
                 names: Dictionary(
                     topic.managers.compactMap { manager in listing.topics[manager].map { (manager, $0.title) } },
                     uniquingKeysWith: { first, _ in first }),
                 pending: (interrupting.contains(id) ? [.interrupt] : []) + (restarting.contains(id) ? [.restart] : [])
-                    + (teamUpdating.contains(id) ? [.teamUpdatesOn] : []))
+                    + (teamUpdating.contains(id) ? [.teamUpdatesOn] : []) + (takingBack.contains(id) ? [.takeBack] : []))
             guard menuFacts[id] != facts else { continue }
             menuFacts[id] = facts
             changed.append((feed, facts))
@@ -423,6 +426,11 @@ extension AppModel {
                 deliversNow: deliversNow(key))
             if feed.homeMarkable != before { marked = true }
             updated.append(key)
+        }
+        log.changed(messages: changes.chats, topics: changes.topics)
+        if every || changes.chats.contains(ChatState.rootKey) {
+            let own = chat.waitingCards()
+            if own != ownCards { ownCards = own }
         }
         // Every screen's rows, a pushed project's too: their unread is the home list's (`homeUnread`).
         refreshLooks(updated)

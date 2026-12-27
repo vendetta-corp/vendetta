@@ -1,8 +1,10 @@
 //! Which endpoint an app connects to (docs/app-protocol.md, "Workers"): its
 //! paired server, and, when that is a coordinator that stops answering, one
-//! of its workers directly, with the same token. Both apps keep one
-//! [`Endpoints`] and tell it what each connection did; it says where to
+//! of its workers directly, with the same token. The iPhone app keeps one
+//! [`Endpoints`] and tells it what each connection did; it says where to
 //! connect, when to try the coordinator again, and which endpoint serves now.
+//! The web app stays on the server its owner chose, and asks only which
+//! workers are out of reach.
 //!
 //! - A pairing whose server never named `workers` (an ordinary worker) never
 //!   leaves it; once named, an empty list keeps them.
@@ -601,11 +603,6 @@ mod web {
             self.0.workers(workers);
         }
 
-        /// `{url, worker: {id, name, url?, state} | null, fresh}`.
-        pub fn target(&mut self, now_ms: f64) -> String {
-            serde_json::to_string(&self.0.target(now_ms as i64)).unwrap_or_default()
-        }
-
         pub fn answered(&mut self, now_ms: f64) {
             self.0.answered(now_ms as i64);
         }
@@ -614,34 +611,9 @@ mod web {
             self.0.failed(now_ms as i64);
         }
 
-        #[wasm_bindgen(js_name = retryDue)]
-        pub fn retry_due(&mut self, now_ms: f64) -> Option<String> {
-            self.0.retry_due(now_ms as i64)
-        }
-
-        #[wasm_bindgen(js_name = coordinatorAnswered)]
-        pub fn coordinator_answered(&mut self) {
-            self.0.coordinator_answered();
-        }
-
-        /// The app runs, told about once a second: a longer gap was time away.
-        pub fn alive(&mut self, now_ms: f64) {
-            self.0.alive(now_ms as i64);
-        }
-
-        /// Its timers are slowed, as a hidden tab's: gaps say nothing.
-        pub fn slowed(&mut self) {
-            self.0.slowed();
-        }
-
-        /// The app is back from away: the coordinator is tried first.
+        /// The app is back from away.
         pub fn resumed(&mut self, now_ms: f64) {
             self.0.resumed(now_ms as i64);
-        }
-
-        /// The worker serving directly, `{id, name, url?, state}` or `null`, in JSON.
-        pub fn direct(&self) -> String {
-            serde_json::to_string(&self.0.direct()).unwrap_or_default()
         }
 
         #[wasm_bindgen(js_name = hasWorkers)]

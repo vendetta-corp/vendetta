@@ -186,7 +186,9 @@ listen = "{relay_socket}"
             stack.callback(lambda: run(['tmux', '-S', str(tmux_socket), 'kill-server'], env=env, check=False))
             stack.enter_context(owned_worker.worker(binary, tmux_socket, config, env, scratch / 'parent.log'))
             control = Owner(relay_socket)
-            refused = control.call('host_create', {'name': HOST, 'kind': kind}, error=True)
+            # At their own terminal: what no plugin decides for them.
+            person = owned_worker.Control(env)
+            refused = person.call('host_create', {'name': HOST, 'kind': kind}, error=True)
             assert refused.startswith('host_needs_coordinator'), refused
             invited = run([str(binary), 'coordinator', 'invite'], env=coordinator_env).stdout.strip()
             run([*cli, 'coordinator', 'join', url, '-', '--name', 'parent'], env=env, input=invited + '\n')
@@ -253,7 +255,7 @@ listen = "{relay_socket}"
             print('PASS an agent on box answers through the coordinator\'s Claude proxy, with no login inside')
             assert started
 
-            busy = control.call('host_destroy', {'name': HOST}, error=True)
+            busy = person.call('host_destroy', {'name': HOST}, error=True)
             assert busy.startswith('host_busy') and HOST in busy, busy
             control.call('close_agent', {'id': agent['id']}, timeout=60)
             wait(lambda: not any((a.get('worker') or {}).get('name') == HOST
@@ -262,7 +264,7 @@ listen = "{relay_socket}"
 
             if kind == 'vm':
                 agent = sandbox_on_host(vms, cli, env, control, prefix)
-                busy = control.call('host_destroy', {'name': HOST}, error=True)
+                busy = person.call('host_destroy', {'name': HOST}, error=True)
                 assert busy.startswith('host_busy') and HOST in busy, busy
                 control.call('close_agent', {'id': agent['id']}, timeout=60)
                 wait(lambda: not any((a.get('worker') or {}).get('name') == HOST

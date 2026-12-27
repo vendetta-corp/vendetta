@@ -141,6 +141,8 @@ extension AppModel {
         /// The message to scroll to, the newest carrying the reply's anchor;
         /// nil for the chat's end.
         var message: String?
+        /// Looked for once the chat is read, as one drawn from the message log is only then.
+        var anchor: String?
     }
 
     /// Opens what a reference link names: its chat, as the linking message's
@@ -156,14 +158,22 @@ extension AppModel {
         guard let topic = await chat(for: reference, refs: refs), stayed(tapped) else { return }
         var target = ReferenceTarget(topic: topic, message: nil)
         if let anchor = reference.anchor {
-            target.message = state.reply(anchored: anchor, in: topic)?.id
-            if target.message == nil {
-                toast = Toast(text: "Couldn't find that reply; showing the latest.", isError: true)
+            if state.drawsLog(topic) {
+                target.anchor = anchor
+            } else {
+                target.message = reply(anchored: anchor, in: topic)
             }
         }
         referenceTarget = target
         if case .topic(topic)? = current { return closeCovers() }
         if let from, case .topic(from)? = current { push(.topic(topic)) } else { show(.topic(topic)) }
+    }
+
+    /// The reply an anchor names in a chat, or nil with a toast that says so.
+    func reply(anchored anchor: String, in topic: String) -> String? {
+        let message = state.reply(anchored: anchor, in: topic)
+        if message == nil { toast = Toast(text: "Couldn't find that reply; showing the latest.", isError: true) }
+        return message
     }
 
     /// The chat a reference link names, or nil with a toast saying why. One
@@ -499,7 +509,7 @@ extension AppModel {
     func stop(topic: String) async {
         stopping.insert(topic)
         defer { stopping.remove(topic) }
-        switch await request("agents", "stop", ["topic": .string(topic)]) {
+        switch await request("agents", "stop", ["topic": .string(topic)], timeout: Self.runTimeout) {
         case .done(let value):
             // Still running: the chat's `stopping_ms` shows it stopping, then Force stop.
             if value["stopping"].bool != true { Haptics.success() }
@@ -516,7 +526,7 @@ extension AppModel {
     func forceStop(topic: String) async {
         guard forceStopping.insert(topic).inserted else { return }
         defer { forceStopping.remove(topic) }
-        switch await request("agents", "force_stop", ["topic": .string(topic)]) {
+        switch await request("agents", "force_stop", ["topic": .string(topic)], timeout: Self.runTimeout) {
         case .done:
             Haptics.success()
         case .failed(let message), .uncertain(let message):
@@ -535,7 +545,7 @@ extension AppModel {
         defer { restarting.remove(topic) }
         var args: [String: JSON] = ["topic": .string(topic)]
         if force { args["force"] = .bool(true) }
-        switch await request("agents", "restart", .object(args)) {
+        switch await request("agents", "restart", .object(args), timeout: Self.runTimeout) {
         case .done(let value):
             Haptics.success()
             let why = value["continues"].string ?? ""
@@ -920,7 +930,7 @@ extension AppModel {
             try? await Task.sleep(nanoseconds: 60_000_000_000)
             self?.resumed(entry)
         }
-        switch await request("agents", "resume", ["id": .string(entry.id)], timeout: 90) {
+        switch await request("agents", "resume", ["id": .string(entry.id)], timeout: Self.runTimeout) {
         case .done:
             Haptics.success()
             say("resume", "done", subject: .about(entry.title))
@@ -956,10 +966,17 @@ extension AppModel {
         for deletion in deletions { deletingAgents.insert(deletion.id) }
         defer { for deletion in deletions { deletingAgents.remove(deletion.id) } }
         var deleted: [DeletedChat] = []
-        var refusal: String?
+        var waiting: [WaitingChat] = []
+        var stayed: [StayedChat] = []
         for deletion in deletions {
             // A live agent is stopped first, which takes the server a while.
-            switch await request("agents", "delete", .object(deletion.args), timeout: 200) {
+            // `waits`: this app shows a deletion that waits for its computer.
+            let args = deletion.args.merging(["waits": .bool(true)]) { $1 }
+            switch await request("agents", "delete", .object(args), timeout: Self.runTimeout) {
+            case .done(let value) where value["waits"].bool == true:
+                // Its computer is off: the chat stays, and says so itself.
+                let kept = deletion.args["topic"]?.string.flatMap { state.topics[$0]?.kept } ?? false
+                waiting.append(deletion.waits(for: value["computer"].string, kept: kept))
             case .done(let value):
                 // Why what it was doing goes on without it.
                 deleted.append(deletion.deleted(continues: value["continues"].string))
@@ -970,16 +987,28 @@ extension AppModel {
                     path.removeAll { $0 == .topic(topic) }
                 }
             case .failed(let message):
-                refusal = refusal ?? message
+                stayed.append(deletion.stayed(message))
             case .uncertain(let message):
-                refusal = refusal ?? agentActionToast(action: "delete", outcome: "uncertain", message: message, subject: .about())?.text
+                let why = agentActionToast(action: "delete", outcome: "uncertain", message: message, subject: .about())?.text
+                stayed.append(deletion.stayed(why ?? message, uncertain: true))
             }
         }
-        let said = AgentDeletion.outcome(deleted: deleted, of: deletions.count, error: refusal)
-        if refusal == nil { Haptics.success() } else { Haptics.error() }
+        let said = AgentDeletion.outcome(deleted: deleted, waiting: waiting, stayed: stayed)
+        if stayed.isEmpty { Haptics.success() } else { Haptics.error() }
         toast = Toast(said)
         await refreshHistory()
-        return refusal == nil
+        return stayed.isEmpty
+    }
+
+    /// Takes back a chat's deletion that waits for its computer; or, once that computer refused
+    /// it, puts its note away. Never resent.
+    func takeBackDeletion(topic: String) async {
+        guard takingBack.insert(topic).inserted else { return }
+        let refused = state.topics[topic]?.deletion?.state == "refused"
+        let outcome = await request("agents", "take_back_deletion", ["topic": .string(topic)], timeout: 20)
+        takingBack.remove(topic)
+        if case .done = outcome { Haptics.success() } else { Haptics.error() }
+        say("take_back_deletion", outcome, subject: .about(state.displayName(topic), on: refused))
     }
 
     func resumed(_ entry: HistoryEntry) {

@@ -7,6 +7,7 @@
 use serde::Serialize;
 
 pub mod conversation;
+pub mod copies;
 pub mod frames;
 pub mod live;
 pub mod names;
@@ -22,6 +23,7 @@ mod cards;
 mod common;
 mod declared;
 mod launch;
+mod log;
 mod marks;
 mod messages;
 mod overview;
@@ -36,6 +38,7 @@ pub use cards::*;
 pub use common::*;
 pub use declared::*;
 pub use launch::*;
+pub use log::*;
 pub use marks::*;
 pub use messages::*;
 pub use overview::*;
@@ -117,6 +120,7 @@ pub fn button_role(text: &str, data: &str) -> Option<ButtonRole> {
         || lower == "no"
         || data.ends_with(":no")
         || ((data.starts_with("a:") || data.starts_with("k:")) && data.ends_with(":deny"))
+        || (data.starts_with("a:") && data.ends_with(":reject"))
     {
         Some(ButtonRole::Cancel)
     } else {
@@ -139,6 +143,7 @@ pub(crate) const WIRE_SOURCES: &[(&str, &str)] = &[
     ("session.rs", include_str!("session.rs")),
     ("launch.rs", include_str!("launch.rs")),
     ("overview.rs", include_str!("overview.rs")),
+    ("log.rs", include_str!("log.rs")),
 ];
 
 #[cfg(test)]
@@ -335,6 +340,11 @@ mod tests {
         );
         assert_eq!(button_role("1", "q:1:0:pick-0:0"), None);
         assert_eq!(button_role("Deny", "k:1:deny"), Some(ButtonRole::Cancel));
+        assert_eq!(
+            button_role("Reject", "a:1:reject"),
+            Some(ButtonRole::Cancel)
+        );
+        assert_eq!(button_role("Approve", "a:1:approve"), None);
         assert_eq!(
             button_role("Other / custom", "q:0123:0:custom-0"),
             Some(ButtonRole::Reply)

@@ -1259,6 +1259,8 @@ fn outbound_queue_retries_429_without_losing_tail_chunks_and_drops_uncertain() {
 fn sample_history_entry() -> Value {
     serde_json::to_value(HistoryListing {
         early_keys: Vec::new(),
+        closed: false,
+        log_chat: None,
         process_key_spent: false,
         entry: vendetta_protocol::history::Entry {
             boot: "b".into(),
@@ -1289,6 +1291,7 @@ fn sample_history_entry() -> Value {
         checkout: None,
         branch: None,
         exited: true,
+        observed: true,
         starting: false,
         resumed: false,
         named: true,
@@ -1303,6 +1306,7 @@ fn sample_history_entry() -> Value {
         team_updates: None,
         ephemeral: false,
         deletes_ms: None,
+        deletion: None,
         created_ms: None,
         declared: None,
         annotations: Default::default(),

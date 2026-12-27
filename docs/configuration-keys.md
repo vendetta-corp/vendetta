@@ -26,11 +26,11 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[harnesses] restart_stale_when_idle` | boolean | `false` | yes | Restart an agent idle for 10 minutes on an older build of its harness on the one installed now, resuming its conversation. |
 | `[harnesses] resume_after_limit` | boolean | `false` | yes | Prompt an agent whose turn ended on its usage limit to continue a minute after the limit resets, once, if it still waits there. |
 | `[harnesses.NAME]` | table |  | some | One harness, by id: the program, arguments, environment, models, and logins this host launches it with. |
-| `[harnesses.NAME] args` | list of string |  |  | Launch arguments, after the harness's own ([Launch arguments](agents.md#launch-arguments)). |
+| `[harnesses.NAME] args` | list of string |  | yes | Launch arguments, after the harness's own ([Launch arguments](agents.md#launch-arguments)). |
 | `[harnesses.NAME] command` | list of string |  |  | The argv that starts the harness, in place of its own. |
 | `[harnesses.NAME] login` | string |  | yes | The login a new agent starts on when its create names none (`claude`, `codex`, `google`, `native`); its source is `logins`'. Unset: the first its harness runs on. |
 | `[harnesses.NAME] models` | list of string |  | yes | Models the pickers offer; any other may be typed. |
-| `[harnesses.NAME.env.NAME]` | string |  |  | Environment for the launched process only. |
+| `[harnesses.NAME.env.NAME]` | string |  | yes | Environment for the launched process only. |
 | `[harnesses.NAME.logins.NAME]` | string |  | yes | Where its agents take each provider's login: `own` or `coordinator`, by provider (`claude`, `codex`, `google`); one left out follows the host's Claude login. |
 | `[hosts.NAME]` | table |  |  | SSH hosts that run sandboxes. |
 | `[hosts.NAME] runtime` | string | `"podman"` |  | `docker` or `podman` there. |
@@ -108,6 +108,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[[plugins.NAME.commands]] description` | string |  |  | Its one-line description in `vendetta --help`. |
 | `[[plugins.NAME.commands]] name` | string |  |  | The command, `vendetta NAME`. |
 | `[plugins.app]` | table |  | some | The iPhone and web apps' endpoint: your agents and their chats, pages, and calls on your devices. |
+| `[plugins.app] chats_from_log` | boolean | `true` |  | The apps draw a chat the message log keeps from that log. Off, they draw every chat from the messages they are sent, as they do one no log is kept of. |
 | `[plugins.app] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.app] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.app] listen` | string | `"127.0.0.1:8743"` |  | Where the endpoint listens, a loopback address; Tailscale or a reverse proxy carries it to your devices. |
@@ -115,7 +116,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.app] secret_approvals` | boolean | `true` | yes | Secret requests' approval cards show here; the apps' policy can turn them off too. |
 | `[plugins.app] settle_after` | string | `"7d"` |  | How long a chat sits idle before it settles on its own, as `7d`, `72h` or `1d12h`; `off` settles only what the owner settles or what finishes. |
 | `[plugins.app] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.app] web` | string | `"~/.local/share/vendetta/web"` |  | The built web client's folder, served on the same port. Without it, the default install location is served when it holds a built client. |
+| `[plugins.app] web_address` | string |  | yes | The `https://` address of the web app (`vendetta-web`). Its page may use this endpoint, as may one open at `http://127.0.0.1:8742`; other addresses' pages are refused. Links to chats, pages, and changes, and those that pair a browser, open there. |
 | `[plugins.app.apns]` | table |  |  | Push notifications to the iPhone app through Apple; off unless set. |
 | `[plugins.app.apns] key_id` | string |  |  | The APNs key's ID, 10 characters. |
 | `[plugins.app.apns] preview` | boolean | `true` |  | Include a short message preview; otherwise only the chat and what happened. |
@@ -164,7 +165,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.claude-proxy] codex_auth` | string | `"~/.codex/auth.json"` |  | Your Codex login. |
 | `[plugins.claude-proxy] codex_upstream` | string | `"https://chatgpt.com"` |  | ChatGPT's address, for Codex; `http://` only to loopback, for tests. |
 | `[plugins.claude-proxy] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
-| `[plugins.claude-proxy] credentials` | string | `"~/.claude/.credentials.json"` |  | Your Claude's credentials file, which holds the login. |
+| `[plugins.claude-proxy] credentials` | string | `"~/.claude/.credentials.json"` |  | Your Claude's credentials file, which holds the login; by default, on a Mac, the login keychain too, where Claude signed in at the desktop keeps it. |
 | `[plugins.claude-proxy] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.claude-proxy] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.claude-proxy] upstream` | string | `"https://api.anthropic.com"` |  | The Claude API's address; `http://` only to loopback, for tests. |
@@ -384,6 +385,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.tailscale] public` | list of string | `[]` |  | The plugins whose public paths are served on the internet, with Funnel on port 8443. |
 | `[plugins.tailscale] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.tailscale] tailscale` | list of string | `["tailscale"]` |  | The command that runs `tailscale`; you are its operator (`sudo tailscale set --operator=$USER`, once), so no sudo. |
+| `[plugins.tailscale] web` | string |  |  | The Service name of this host's `vendetta-web`, the web app at an address of its own (port 8742), served only while this is set; empty serves it by port only. |
 | `[plugins.telegram]` | table |  | some | A Telegram topic for each conversation, through your own bot. |
 | `[plugins.telegram] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.telegram] enabled` | boolean | `true` | yes | Run the plugin. |

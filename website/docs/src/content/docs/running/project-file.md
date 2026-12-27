@@ -1,7 +1,7 @@
 ---
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run, or run on demand, and schedules for that project."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -130,9 +130,9 @@ same conversation whenever it exits, crashes included. An agent that keeps exiti
 soon after starting is marked failed and you are told; it waits for you to start it
 again.
 
-- **Stopping** a declared agent from the chooser or the app pauses it: it is not
-  restarted until you start it again. Agents, managers, and the apps' idle timeouts
-  cannot stop one.
+- **Stopping** a declared agent pauses it, whoever stops it and from whichever computer
+  or sandbox: it is not restarted until you or an agent start it again. The apps' idle
+  timeouts cannot stop one.
 - **Deleting** its conversation pauses it too; its next start is a fresh
   conversation with its brief. Auto-delete never deletes one.
 - **`name`** is its name everywhere; rename it in the file, as clients refuse to.
@@ -215,9 +215,9 @@ in the sandbox, not in a checkout here:
 - A stopped or unreachable sandbox's agents wait for it: nothing starts the sandbox,
   and nothing in it counts as exited until it runs again.
 - Its agents are kept from the sandbox's other agents as the host keeps them: the
-  host tells the sandbox which they are, and its worker refuses stopping, quitting,
-  renaming, or deleting one. Inside a sandbox this keeps them from accidents only:
-  anything there can act as its worker.
+  host tells the sandbox which they are, and its worker refuses renaming or deleting
+  one. Inside a sandbox this keeps them from accidents only: anything there can act as
+  its worker.
 - An agent whose conversation is gone from the sandbox fails (`conversation_gone`);
   starting it again starts a fresh one with its brief.
 - `model` and `effort` apply when an agent starts fresh, not when it resumes.

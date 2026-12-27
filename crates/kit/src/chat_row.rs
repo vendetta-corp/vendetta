@@ -6,6 +6,7 @@
 use crate::models::AgentState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use vendetta_app_wire::DeletionState;
 
 /// How a state is coloured: each app maps a tone to its own colours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -65,6 +66,8 @@ pub struct RowFacts {
     pub starting: bool,
     /// Its declared agent failed to start, and why.
     pub failed: Option<String>,
+    /// What it says of its deletion that waits ([`crate::models::Topic::deletion_note`]).
+    pub deletion: Option<crate::deletion::Note>,
     pub busy: Busy,
     /// Drawn in a chat's header rather than its row.
     pub header: bool,
@@ -76,10 +79,12 @@ pub struct RowFacts {
 pub enum Mark {
     /// The start mark (`start::view`).
     Start,
-    /// A warning in alarm: its start failed.
+    /// A warning in alarm: its start failed, or its computer didn't delete it.
     Failed { label: String },
     /// A small spinner, named.
     Busy { label: String },
+    /// A small bin: it goes once its computer is back.
+    Deletes { label: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -114,7 +119,7 @@ pub fn look(facts: &RowFacts) -> RowLook {
         Some(Mark::Start)
     } else if let Some(failed) = &facts.failed {
         Some(Mark::Failed {
-            label: format!("Failed to start: {failed}"),
+            label: format!("Failed to start: {}", crate::files::reason_label(failed)),
         })
     } else {
         let label = if busy.deleting {
@@ -142,9 +147,19 @@ pub fn look(facts: &RowFacts) -> RowLook {
         } else {
             None
         };
-        label.map(|label| Mark::Busy {
-            label: label.into(),
-        })
+        // The chat's own note says it beneath its header.
+        let deletion = facts.deletion.clone().filter(|_| !facts.header);
+        match (label, deletion) {
+            (Some(label), _) => Some(Mark::Busy {
+                label: label.into(),
+            }),
+            (None, Some(note)) => Some(match note.state {
+                DeletionState::Waits => Mark::Deletes { label: note.text },
+                DeletionState::Sent => Mark::Busy { label: note.text },
+                DeletionState::Refused => Mark::Failed { label: note.text },
+            }),
+            (None, None) => None,
+        }
     };
     let mut spoken = state.label().to_string();
     if facts.muted {
@@ -321,6 +336,13 @@ fn asks_to(call: &Call) -> Option<(&'static str, &'static str)> {
 /// each. Its name is empty where the dialog doesn't say which tool asks. The mark of a line break
 /// goes by its code where a text holds one.
 pub fn held(approval: &vendetta_app_wire::Approval) -> Call {
+    if approval.plan {
+        // Read in its chat alone, not in a line of one.
+        return Call {
+            name: "Plan".into(),
+            detail: None,
+        };
+    }
     let arguments = [&approval.code, &approval.path, &approval.args];
     let said: Vec<String> = arguments
         .into_iter()
@@ -350,6 +372,7 @@ pub fn says_all(approval: &vendetta_app_wire::Approval) -> bool {
     };
     let kept = |line: &str| on_one_line(line) == line.trim_start();
     !approval.partial
+        && !approval.plan
         && approval.old.is_none()
         && approval.new.is_none()
         && apart
@@ -421,6 +444,9 @@ pub fn uncapitalized(text: &str) -> String {
 /// What an approval asks for, whoever makes its call. One without an argument adds what
 /// its agent says it is for, in quotes: those are the agent's words, not the call's.
 pub fn request(approval: &vendetta_app_wire::Approval) -> Option<String> {
+    if approval.plan {
+        return Some("Wants you to approve its plan".into());
+    }
     let call = held(approval);
     let title = on_one_line(approval.title.as_deref().unwrap_or(""));
     if call.detail.is_some() || title.is_empty() {

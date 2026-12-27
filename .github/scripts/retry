@@ -1,10 +1,39 @@
 #!/bin/sh
 # Runs a command up to five times, waiting longer after each failure: a runner's downloads and clones
-# fail now and then on one reset connection.
-n=1
-until "$@"; do
-  [ "$n" -ge 5 ] && exit 1
-  echo "retry: attempt $n of '$*' failed; again in $((n * 15)) s" >&2
-  sleep $((n * 15))
+# fail now and then on one reset connection. Each try has RETRY_LIMIT seconds (180); one that hangs, as on a
+# stuck mirror, is stopped and tried once more; apt and dnf, which keep what they have, go on for as long as each
+# try brings more. No try begins after RETRY_TOTAL seconds (600) in all. A Mac has no `timeout`: there the step's own limit holds.
+limit=${RETRY_LIMIT:-180}
+try() {
+  if ! command -v timeout > /dev/null; then "$@"
+  # Only root can stop what sudo runs.
+  elif [ "$1" = sudo ]; then shift; sudo timeout -k 10 "$limit" "$@"
+  else timeout -k 10 "$limit" "$@"; fi
+}
+# What apt or dnf has downloaded, in KB; nothing for another command.
+got() {
+  case "$1 $2" in 'sudo apt-get') sudo du -skc ${RETRY_APT:-/var/cache/apt/archives /var/lib/apt/lists} 2> /dev/null | tail -1 | cut -f1 ;;
+  'dnf -y') du -skc "${RETRY_DNF:-/var/cache/libdnf5}" 2> /dev/null | tail -1 | cut -f1 ;; esac
+}
+# An install stopped halfway: dpkg refuses the next until this.
+mend() { case "$1 $2" in 'sudo apt-get') try sudo dpkg --configure -a ;; esac; }
+n=1 hung=0 began=$(date +%s)
+late() { [ $(($(date +%s) - began)) -ge "${RETRY_TOTAL:-600}" ]; }
+while :; do
+  had=$(got "$1" "$2")
+  try "$@" && exit 0
+  code=$?
+  case $code in 124 | 137)
+    if [ "$(got "$1" "$2" | grep . || echo 0)" -gt "${had:-0}" ] && ! late; then
+      echo "retry: '$*' was slow, not stuck, for $limit s: it goes on" >&2
+      mend "$1" "$2"
+      continue
+    fi
+    hung=$((hung + 1)) why="was stopped after $limit s" ;;
+  *) why=failed ;; esac
+  if [ "$n" -ge 5 ] || [ "$hung" -ge 2 ] || late; then echo "retry: '$*' $why: given up" >&2; exit 1; fi
+  echo "retry: attempt $n of '$*' $why; again in $((n * ${RETRY_PAUSE:-15})) s" >&2
+  sleep $((n * ${RETRY_PAUSE:-15}))
+  mend "$1" "$2"
   n=$((n + 1))
 done

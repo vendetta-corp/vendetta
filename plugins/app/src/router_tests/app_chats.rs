@@ -210,6 +210,7 @@ fn app_flagged_team_update_and_owner_prompt_push_while_foreground_home_suppresse
     harness.lock().agents[0]["quiet"] = json!(true);
     router.tick().unwrap();
     harness.lock().agents[0]["quiet"] = json!(false);
+    harness.lock().agents[0]["flagged"] = json!(true);
     harness.lock().batches.insert(
         Some("baseline".into()),
         batch("c1", &[("m1", "Flagged manager reply.")], false),
@@ -219,6 +220,8 @@ fn app_flagged_team_update_and_owner_prompt_push_while_foreground_home_suppresse
         .try_recv()
         .expect("flagged team-update reply pushes");
     assert_eq!(push.body, "Flagged manager reply.");
+    assert!(push.rings(), "{push:?}");
+    harness.lock().agents[0]["flagged"] = json!(false);
 
     // Case 3: any connected device on Home (`foreground` -> `None`) suppresses pushes.
     hub.lock().set_foreground(1, true, None);
@@ -245,7 +248,29 @@ fn app_flagged_team_update_and_owner_prompt_push_while_foreground_home_suppresse
         .try_recv()
         .expect("reply pushes once foreground claim expires");
     assert_eq!(push.body, "After foreground expires.");
+    assert!(!push.rings(), "any other reply is silent");
     assert!(hub.lock().foreground.is_empty(), "expired claim pruned");
+}
+
+#[test]
+fn a_muted_chats_flagged_reply_pushes_nothing() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    harness.lock().agents[0]["muted"] = json!(true);
+    router.tick().unwrap();
+    harness.lock().agents[0]["flagged"] = json!(true);
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("c1", &[("m1", "Flagged, muted.")], false),
+    );
+    router.tick().unwrap();
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .any(|message| message["text"] == "Flagged, muted.")
+    );
+    assert!(receiver.try_recv().is_err(), "it lands without a push");
 }
 
 #[test]
@@ -295,21 +320,48 @@ fn app_chats_show_kept_and_when_auto_delete_removes_them() {
     );
 }
 
+const DESK: &str = "00112233aabbccdd";
+
+/// The agent runs on the worker `desk`, as the coordinator's app has its keys.
+fn on_desk(harness: &Arc<Mutex<Harness>>) {
+    let mut h = harness.lock();
+    for (field, kind) in [
+        ("conversation_key", "conversation"),
+        ("process_key", "process"),
+    ] {
+        let own = match kind {
+            "process" => vendetta_protocol::process_key("boot", "omp", 7, "1"),
+            _ => vendetta_protocol::serialized_key(kind, &["omp", "session-a"]),
+        };
+        h.agents[0][field] = json!(vendetta_protocol::worker_key(DESK, &own).unwrap());
+    }
+}
+
+fn name_desk(hub: &crate::app::Hub) {
+    let mut state = hub.lock();
+    state.set_worker_names(vec![DESK.into()], vec!["desk".into()]);
+}
+
 #[test]
 fn app_chats_name_the_coordinator_worker_their_agent_runs_on() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
+    on_desk(&harness);
     router.tick().unwrap();
+    // Its key says where it runs; the name comes with the fleet's workers.
     assert!(app_topic(&hub).get("worker").is_none());
-    // The relayed worker's own entries name none: the coordinator's app names it.
-    let own = crate::app_wire::TopicWorker {
-        id: "00112233aabbccdd".into(),
-        name: "desk".into(),
-    };
-    hub.lock().set_own_worker(Some(own));
+    name_desk(&hub);
     assert_eq!(
         app_topic(&hub)["worker"],
-        json!({"id": "00112233aabbccdd", "name": "desk"})
+        json!({"id": DESK, "name": "desk"})
     );
+    // Whichever worker the app is relayed to.
+    hub.lock()
+        .set_own_worker(Some(crate::app_wire::TopicWorker {
+            id: "8899aabbccddeeff".into(),
+            name: "vm".into(),
+        }));
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["worker"]["name"], "desk");
     let cursor = hub.lock().seq;
     // A fleet entry names its worker, with that worker's pid and pane.
     harness.lock().agents[0]["worker"] = json!({"id": "8899aabbccddeeff", "name": "vm", "pid": 41, "pane": "%0", "window": "@1", "session": "$0"});
@@ -349,31 +401,20 @@ fn a_workers_own_app_names_its_own_chats_with_itself() {
         }),
         "every device hears of it"
     );
-    // On the coordinator's own app, the relaying worker's name wins.
-    let desk = crate::app_wire::TopicWorker {
-        id: "8899aabbccddeeff".into(),
-        name: "desk".into(),
-    };
-    hub.lock().set_own_worker(Some(desk));
-    assert_eq!(app_topic(&hub)["worker"]["name"], "desk");
-    hub.lock().set_own_worker(None);
     hub.lock().set_self_worker(None);
     assert!(app_topic(&hub).get("worker").is_none());
 }
 
 #[test]
 fn a_chat_keeps_the_worker_it_last_named_once_the_listings_lack_it() {
-    let desk = crate::app_wire::TopicWorker {
-        id: "00112233aabbccdd".into(),
-        name: "desk".into(),
-    };
     for own in [true, false] {
         let (_directory, harness, hub, mut router) = app_fixture("idle");
+        on_desk(&harness);
         router.tick().unwrap();
-        hub.lock().set_own_worker(Some(desk.clone()));
+        name_desk(&hub);
         assert_eq!(app_topic(&hub)["worker"]["name"], "desk");
-        // Its agent gone: its history keeps it the relaying worker's own; a chat
-        // listed nowhere keeps the worker it last named.
+        // Its agent gone: its history lists it with no worker's name, or a chat
+        // is listed nowhere: it keeps the worker its key names.
         let mut harness = harness.lock();
         let key = harness.agents[0]["conversation_key"].clone();
         harness.agents.clear();
@@ -527,6 +568,32 @@ fn app_chats_show_an_agent_on_an_older_build() {
         .remove("stale_build");
     router.tick().unwrap();
     assert!(app_topic(&hub).get("stale_build").is_none());
+}
+
+/// A chat deleted while its computer is off says so on every device until that is settled.
+#[test]
+fn app_chats_show_a_deletion_that_waits() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("deletion").is_none());
+    let one = |state: &str| {
+        json!({"conversation_key": "conversation-a", "asked_ms": 1, "state": state,
+            "computer": "mini", "reason": (state == "refused").then_some("It is working")})
+    };
+    for (state, expected) in [
+        ("waits", json!({"state": "waits", "computer": "mini"})),
+        (
+            "refused",
+            json!({"state": "refused", "computer": "mini", "reason": "It is working"}),
+        ),
+    ] {
+        harness.lock().waiting_deletions = vec![one(state)];
+        router.tick().unwrap();
+        assert_eq!(app_topic(&hub)["deletion"], expected);
+    }
+    harness.lock().waiting_deletions.clear();
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("deletion").is_none());
 }
 
 #[test]
@@ -719,4 +786,83 @@ fn a_chat_no_listing_binds_yet_keeps_its_fleet_key() {
     // Started again, as a coordinator back up: no listing has bound the chat yet.
     let restarted = crate::app::Hub::open(directory.path().to_path_buf()).unwrap();
     assert_eq!(key(&restarted), bound);
+}
+
+/// What the owner sent and pressed just before their chat changes project group is taken after it,
+/// in the same tick: each arrives, once.
+#[test]
+fn what_was_sent_as_its_chat_changes_group_arrives_once() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.tick().unwrap();
+    let topic = app_topic(&hub);
+    let (id, group) = (topic["id"].as_str().unwrap(), topic["group"].clone());
+    let send = |text: &str| {
+        hub.submit(crate::app::OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: format!("client-{text}"),
+            device: None,
+            topic: Some(id.into()),
+            text: Some(text.into()),
+            reply_to: None,
+            progress_item: None,
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .unwrap()
+    };
+    let shown = |id: &str| {
+        let mut messages = app_messages(&hub).into_iter();
+        messages.find(|message| message["id"] == id).unwrap()
+    };
+    {
+        let mut harness = harness.lock();
+        harness.input_receipt =
+            Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+        harness.prompts = vec![json!({"prompt":"p1","delivery":"waiting","cancellable":true})];
+    }
+    let waiting = send("waits");
+    router.tick().unwrap();
+    router.receipts.due = true;
+    router.tick().unwrap();
+    assert_eq!(shown(&waiting)["receipt"], "waiting");
+
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true}));
+    let sent = send("goes");
+    hub.press(
+        7,
+        Some(id.into()),
+        &waiting,
+        vendetta_chat_router::CANCEL_WAITING,
+        None,
+        None,
+    )
+    .unwrap();
+    {
+        let agent = &mut harness.lock().agents[0];
+        agent["project_id"] = json!("git:https://git.example.dev/a/api");
+        agent["project_name"] = json!("api");
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_ne!(app_topic(&hub)["group"], group, "the chat moved");
+    let harness = harness.lock();
+    let texts: Vec<&Value> = harness
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "send_message")
+        .map(|(_, args)| &args["text"])
+        .collect();
+    assert_eq!(texts, ["waits", "goes"]);
+    let cancels = harness
+        .calls
+        .iter()
+        .filter(|(name, args)| name == "cancel_prompt" && args["prompt"] == "p1");
+    assert_eq!(cancels.count(), 1);
+    drop(harness);
+    assert_eq!(shown(&sent)["outcome"], "accepted");
+    assert_eq!(shown(&waiting)["receipt"], "cancelled");
 }

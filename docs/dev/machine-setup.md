@@ -1,7 +1,5 @@
 # Machine setup
 
-What a new Linux or macOS machine needs to build Rust and run the [gate](gate.md) quickly.
-
 ## Toolchain
 
 - Rust stable through rustup: `rustup component add clippy rustfmt`; for the web kit,
@@ -13,8 +11,8 @@ What a new Linux or macOS machine needs to build Rust and run the [gate](gate.md
 - `python3` 3.11+ (`tomllib`).
 - Web checks: [Bun](https://bun.sh) and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml`
   pins: `cargo install wasm-bindgen-cli --version VERSION --locked`.
-- Linux: `bwrap` (bubblewrap), for fixed-path compiles. Without it nothing is seeded and every
-  worktree's first build is cold.
+- Linux: `bwrap` (bubblewrap), for fixed-path compiles. Without it (macOS) worktrees share finished
+  units, not incremental caches.
 
 ## tests/slot
 
@@ -28,8 +26,8 @@ first come, first served; counts from `VENDETTA_SLOTS`, `VENDETTA_GATE_SLOTS`, `
 - sccache: one server for every checkout; on Linux with systemd the user unit
   `vendetta-sccache.service`, else `tests/slot` starts it. Our crates compile incrementally and skip it.
   `vendetta-sccache-watch.service` ends a hung one.
-- macOS runs bare: nothing caps the load, so run long work under `nice` with `CARGO_BUILD_JOBS`
-  about half the cores. A new integration test waits while load is over `VENDETTA_MAX_LOAD`.
+- macOS runs at nice 10. Builds and gate checks share three quarters of the cores, at most a job
+  per 2 GB of memory. A new integration test waits while load is over `VENDETTA_MAX_LOAD`.
   `VENDETTA_PORTABLE=1` takes the macOS paths on Linux.
 
 ## Disk

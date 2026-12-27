@@ -1,14 +1,13 @@
-//! Agent Markdown for a terminal: the kit's blocks (`markdown::blocks`)
-//! drawn as lines of a given width, with inline bold, italic, code,
-//! strikethrough, and links. Links show their text underlined and a web
-//! URL dimmed after it; their spans carry which link they are (`links`) for
+//! Agent Markdown for a terminal: the kit's blocks and their styled runs
+//! (`markdown::blocks`) drawn as lines of a given width. Links show their
+//! text underlined and a web URL dimmed after it; their spans carry which link they are (`links`) for
 //! the transcript to make them OSC 8 hyperlinks where they land.
-use crate::dialog::{BLUE, MUTED, PEACH};
+use crate::dialog::{BLUE, GREEN, MAUVE, MUTED, PEACH, RED, YELLOW};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::cell::RefCell;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-use vendetta_kit::markdown::{self, Block, BlockItem};
+use vendetta_kit::markdown::{self, Block, BlockItem, Callout, TextRun};
 
 /// Box borders, rules, quote bars, and tool calls.
 pub(crate) fn dim() -> Style {
@@ -102,39 +101,19 @@ pub(crate) fn web_links(text: &str) -> Vec<String> {
     found
 }
 
-/// A bare web address at the start of `rest`: how many bytes it runs,
-/// without the punctuation that ends a sentence around it.
-fn bare_url(rest: &str) -> Option<usize> {
-    if !is_web(rest) {
-        return None;
-    }
-    let mut end = rest
-        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
-        .unwrap_or(rest.len());
-    loop {
-        let body = &rest[..end];
-        let last = body.chars().next_back()?;
-        let unbalanced = last == ')' && body.matches('(').count() < body.matches(')').count();
-        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_') || unbalanced {
-            end -= last.len_utf8();
-        } else {
-            break;
-        }
-    }
-    (end > "https://".len()).then_some(end)
-}
-
 fn code_style() -> Style {
     Style::default().fg(PEACH)
 }
 
 /// `text` as lines at most `width` columns wide.
 pub(crate) fn markdown_lines(text: &str, width: u16) -> Vec<Line<'static>> {
-    let width = usize::from(width).max(8);
+    blocks_lines(&markdown::blocks(text), usize::from(width).max(8))
+}
+
+fn blocks_lines(blocks: &[Block], width: usize) -> Vec<Line<'static>> {
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut previous: Option<&Block> = None;
-    let blocks = markdown::blocks(text);
-    for block in &blocks {
+    for block in blocks {
         // Tool calls in a row stay together, as a terminal shows them.
         let joined = matches!(
             (previous, block),
@@ -151,31 +130,18 @@ pub(crate) fn markdown_lines(text: &str, width: u16) -> Vec<Line<'static>> {
 
 fn block_lines(block: &Block, width: usize) -> Vec<Line<'static>> {
     match block {
-        Block::Heading { level, text } => {
+        Block::Heading { level, runs } => {
             let style = match level {
                 1 => Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
                 2 => Style::default().add_modifier(Modifier::BOLD),
                 _ => emphasis(Style::default().add_modifier(Modifier::BOLD)),
             };
-            wrap(&inline(text, style), width, Vec::new(), Vec::new())
+            runs_lines(runs, style, width, &[], &[])
         }
-        Block::Paragraph { text } => paragraph(text, Style::default(), width, &[], &[]),
+        Block::Paragraph { runs } => runs_lines(runs, Style::default(), width, &[], &[]),
         Block::Code { language, text } => code(language.as_deref(), text, width),
-        Block::Quote { text } => {
-            let bar = || vec![Span::styled("▎ ", dim())];
-            markdown_lines(text, (width - 2) as u16)
-                .into_iter()
-                .map(|line| {
-                    let mut spans = bar();
-                    spans.extend(line.spans.into_iter().map(|span| {
-                        let style = quoted(span.style);
-                        span.style(style)
-                    }));
-                    Line::from(spans)
-                })
-                .collect()
-        }
-        Block::List { items } => items
+        Block::Quote { callout, blocks } => quote(*callout, blocks, width),
+        Block::List { items, .. } => items
             .iter()
             .flat_map(|item| list_item(item, width))
             .collect(),
@@ -193,7 +159,38 @@ fn block_lines(block: &Block, width: usize) -> Vec<Line<'static>> {
     }
 }
 
-/// Text whose lines break where it breaks, each wrapped, the first after
+/// Muted blocks behind a bar; a callout's own under its name, both in its colour.
+fn quote(callout: Option<Callout>, blocks: &[Block], width: usize) -> Vec<Line<'static>> {
+    let (name, bar) = match callout {
+        None => (None, dim()),
+        Some(callout) => {
+            let (name, color) = match callout {
+                Callout::Note => ("Note", BLUE),
+                Callout::Tip => ("Tip", GREEN),
+                Callout::Important => ("Important", MAUVE),
+                Callout::Warning => ("Warning", YELLOW),
+                Callout::Caution => ("Caution", RED),
+            };
+            (Some(name), Style::default().fg(color))
+        }
+    };
+    let title = name.map(|name| Line::styled(name, bar.add_modifier(Modifier::BOLD)));
+    title
+        .into_iter()
+        .chain(blocks_lines(blocks, width.saturating_sub(2).max(8)))
+        .map(|line| {
+            let mut spans = vec![Span::styled("▎ ", bar)];
+            let style = line.style;
+            spans.extend(line.spans.into_iter().map(|span| {
+                let own = style.patch(span.style);
+                span.style(if callout.is_some() { own } else { quoted(own) })
+            }));
+            Line::from(spans)
+        })
+        .collect()
+}
+
+/// Inline Markdown whose lines break where it breaks, each wrapped, the first after
 /// `first` and the rest after `rest`.
 pub(crate) fn paragraph(
     text: &str,
@@ -202,43 +199,92 @@ pub(crate) fn paragraph(
     first: &[Span<'static>],
     rest: &[Span<'static>],
 ) -> Vec<Line<'static>> {
+    runs_lines(&markdown::inline(text), style, width, first, rest)
+}
+
+/// Runs as [`paragraph`] draws text.
+fn runs_lines(
+    runs: &[TextRun],
+    style: Style,
+    width: usize,
+    first: &[Span<'static>],
+    rest: &[Span<'static>],
+) -> Vec<Line<'static>> {
+    let mut lines: Vec<Vec<Span<'static>>> = vec![Vec::new()];
+    for span in spans(runs, style) {
+        for (index, part) in span.content.split('\n').enumerate() {
+            if index > 0 {
+                lines.push(Vec::new());
+            }
+            if !part.is_empty()
+                && let Some(line) = lines.last_mut()
+            {
+                line.push(Span::styled(part.to_owned(), span.style));
+            }
+        }
+    }
     let mut out = Vec::new();
-    for (index, line) in text.split('\n').enumerate() {
+    for (index, line) in lines.iter().enumerate() {
         let lead = if index == 0 { first } else { rest };
-        out.extend(wrap(
-            &inline(line, style),
-            width,
-            lead.to_vec(),
-            rest.to_vec(),
-        ));
+        out.extend(wrap(line, width, lead.to_vec(), rest.to_vec()));
     }
     out
 }
 
+/// An item's marker and its blocks beside it, one under another.
 fn list_item(item: &BlockItem, width: usize) -> Vec<Line<'static>> {
-    let indent = " ".repeat(item.depth as usize * 2);
     let marker = match item.checked {
-        Some(true) => "☑".to_owned(),
-        Some(false) => "☐".to_owned(),
-        None => item.marker.clone(),
+        Some(true) => "☑",
+        Some(false) => "☐",
+        None => item.marker.as_str(),
     };
     let marker_style = if item.marker == "•" {
         dim()
     } else {
         Style::default()
     };
-    let hang = " ".repeat(indent.width() + marker.width() + 1);
-    let first = vec![
-        Span::raw(indent),
-        Span::styled(marker, marker_style),
+    let hang = marker.width() + 1;
+    let mut lines = Vec::new();
+    for block in &item.blocks {
+        match block {
+            Block::Paragraph { runs } => {
+                // Two paragraphs would read as one.
+                if matches!(lines.last(), Some((false, _))) {
+                    lines.push((true, Line::default()));
+                }
+                let style = if item.checked == Some(true) {
+                    dim()
+                } else {
+                    Style::default()
+                };
+                let drawn = runs_lines(runs, style, width.saturating_sub(hang).max(1), &[], &[]);
+                lines.extend(drawn.into_iter().map(|line| (false, line)));
+            }
+            other => {
+                let drawn = block_lines(other, width.saturating_sub(hang).max(8));
+                lines.extend(drawn.into_iter().map(|line| (true, line)));
+            }
+        }
+    }
+    if lines.is_empty() {
+        lines.push((false, Line::default()));
+    }
+    let mut lead = vec![
+        Span::styled(marker.to_owned(), marker_style),
         Span::raw(" "),
     ];
-    let style = if item.checked == Some(true) {
-        dim()
-    } else {
-        Style::default()
-    };
-    paragraph(&item.text, style, width, &first, &[Span::raw(hang)])
+    lines
+        .into_iter()
+        .map(|(_, line)| {
+            let mut spans = std::mem::replace(&mut lead, vec![Span::raw(" ".repeat(hang))]);
+            let style = line.style;
+            spans.extend(line.spans.into_iter().map(|span| {
+                let own = style.patch(span.style);
+                span.style(own)
+            }));
+            Line::from(spans)
+        })
+        .collect()
 }
 
 /// Text as it is in a box, each long line going on beneath itself.
@@ -301,7 +347,7 @@ fn column_widths(natural: &[usize], available: usize) -> Option<Vec<usize>> {
     Some(widths)
 }
 
-fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<Line<'static>> {
+fn table(header: &[Vec<TextRun>], rows: &[Vec<Vec<TextRun>>], width: usize) -> Vec<Line<'static>> {
     let columns = header
         .len()
         .max(rows.iter().map(Vec::len).max().unwrap_or(0));
@@ -309,8 +355,8 @@ fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<Line<'sta
         return Vec::new();
     }
     let bold = Style::default().add_modifier(Modifier::BOLD);
-    let cell = |row: &[String], at: usize, style: Style| {
-        inline(row.get(at).map_or("", String::as_str), style)
+    let cell = |row: &[Vec<TextRun>], at: usize, style: Style| {
+        spans(row.get(at).map_or(&[], Vec::as_slice), style)
     };
     let mut natural = vec![0; columns];
     for (row, style) in
@@ -327,7 +373,7 @@ fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<Line<'sta
         let parts: Vec<String> = widths.iter().map(|w| "─".repeat(w + 2)).collect();
         Line::styled(format!("{left}{}{right}", parts.join(middle)), rule())
     };
-    let draw_row = |row: &[String], style: Style| {
+    let draw_row = |row: &[Vec<TextRun>], style: Style| {
         let cells: Vec<Vec<Line<'static>>> = (0..columns)
             .map(|at| wrap(&cell(row, at, style), widths[at], Vec::new(), Vec::new()))
             .collect();
@@ -363,18 +409,22 @@ fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<Line<'sta
 
 /// A table too wide for its columns: each row as its header's names and
 /// values, one per line, rows apart.
-fn stacked(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<Line<'static>> {
+fn stacked(
+    header: &[Vec<TextRun>],
+    rows: &[Vec<Vec<TextRun>>],
+    width: usize,
+) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         if index > 0 {
             out.push(Line::styled("─".repeat(width.min(8)), dim()));
         }
         for (at, value) in row.iter().enumerate() {
-            let name = header.get(at).map_or("", String::as_str);
-            let mut spans = inline(name, Style::default().add_modifier(Modifier::BOLD));
-            spans.push(Span::raw(": "));
-            spans.extend(inline(value, Style::default()));
-            out.extend(wrap(&spans, width, Vec::new(), vec![Span::raw("  ")]));
+            let name = header.get(at).map_or(&[][..], Vec::as_slice);
+            let mut line = spans(name, Style::default().add_modifier(Modifier::BOLD));
+            line.push(Span::raw(": "));
+            line.extend(spans(value, Style::default()));
+            out.extend(wrap(&line, width, Vec::new(), vec![Span::raw("  ")]));
         }
     }
     out
@@ -382,216 +432,90 @@ fn stacked(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<Line<'s
 
 // MARK: Inline
 
-#[derive(Clone, Copy, Default)]
-struct Marks {
-    bold: bool,
-    italic: bool,
-    strike: bool,
+/// One line of Markdown as styled spans over `base`.
+pub(crate) fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
+    spans(&markdown::inline(text), base)
 }
 
-impl Marks {
-    fn style(self, base: Style) -> Style {
-        let mut style = base;
-        if self.bold {
-            style = style.add_modifier(Modifier::BOLD);
+/// Runs as styled spans over `base`; a web link's address follows its text, where it says another.
+fn spans(runs: &[TextRun], base: Style) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(run) = runs.get(at) {
+        // A link's runs, in as many styles as its text has, are one link.
+        let mut end = at + 1;
+        while run.link.is_some() && runs.get(end).is_some_and(|next| next.link == run.link) {
+            end += 1;
         }
-        if self.italic {
-            style = emphasis(style);
+        let link = run.link.as_deref();
+        let web = link.filter(|link| is_web(link));
+        let mut label = String::new();
+        for run in &runs[at..end] {
+            let mut style = run_style(run, base);
+            if run.link.is_some() && !run.image {
+                style = style.fg(BLUE).add_modifier(Modifier::UNDERLINED);
+                style = web.map_or(style, |link| link_style(style, link));
+            }
+            let text = if run.image {
+                format!("🖼 {}", run.text)
+            } else {
+                run.text.clone()
+            };
+            label.push_str(&run.text);
+            out.push(Span::styled(text, style));
         }
-        if self.strike {
-            style = style.add_modifier(Modifier::CROSSED_OUT);
+        // Vendetta's own links open in the apps, and their addresses say nothing to a reader.
+        if let Some(link) = link
+            && !own(link)
+            && runs[at..end].iter().any(|run| !run.image)
+            && label != link
+            && strip_scheme(link) != label
+        {
+            let style = web.map_or(dim(), |link| link_style(dim(), link));
+            out.push(Span::styled(format!(" ({link})"), style));
         }
-        style
+        at = end;
     }
+    out
 }
 
-struct Inline {
-    spans: Vec<Span<'static>>,
-    text: String,
-    marks: Marks,
-    base: Style,
-}
-
-impl Inline {
-    fn flush(&mut self) {
-        if !self.text.is_empty() {
-            let text = std::mem::take(&mut self.text);
-            self.spans
-                .push(Span::styled(text, self.marks.style(self.base)));
-        }
+fn run_style(run: &TextRun, base: Style) -> Style {
+    if run.image {
+        return dim();
     }
-
-    fn push(&mut self, text: impl Into<String>, style: Style) {
-        self.flush();
-        self.spans.push(Span::styled(text.into(), style));
+    let mut style = if run.code { code_style() } else { base };
+    if run.bold {
+        style = style.add_modifier(Modifier::BOLD);
     }
-}
-
-/// A link's target after `[label]` at `rest`, `(target)`, with how many bytes it took.
-fn link_target(rest: &str) -> Option<(&str, usize)> {
-    let body = rest.strip_prefix('(')?;
-    let end = body.find(')')?;
-    let target = &body[..end];
-    (!target.is_empty() && !target.contains(char::is_whitespace)).then_some((target, end + 2))
-}
-
-/// The closing `]` of a label starting after `[`, nesting allowed.
-fn label_end(text: &str) -> Option<usize> {
-    let mut depth = 0;
-    for (at, c) in text.char_indices() {
-        match c {
-            '[' => depth += 1,
-            ']' if depth == 0 => return Some(at),
-            ']' => depth -= 1,
-            _ => {}
-        }
+    if run.italic {
+        style = emphasis(style);
     }
-    None
+    if run.strike {
+        style = style.add_modifier(Modifier::CROSSED_OUT);
+    }
+    style
 }
 
 fn is_web(target: &str) -> bool {
-    target.starts_with("http://") || target.starts_with("https://")
+    let is = |scheme: &str| {
+        target
+            .get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    };
+    is("http://") || is("https://")
 }
 
-/// One line of Markdown as styled spans over `base`.
-pub(crate) fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
-    let mut out = Inline {
-        spans: Vec::new(),
-        text: String::new(),
-        marks: Marks::default(),
-        base,
-    };
-    let mut at = 0;
-    while at < text.len() {
-        let rest = &text[at..];
-        let c = rest.chars().next().unwrap_or(' ');
-        let before = text[..at].chars().next_back();
-        // An escaped mark is itself.
-        if c == '\\'
-            && let Some(next) = rest[1..].chars().next()
-            && next.is_ascii_punctuation()
-        {
-            out.text.push(next);
-            at += 1 + next.len_utf8();
-            continue;
-        }
-        if c == '`' {
-            let ticks = rest.chars().take_while(|&t| t == '`').count();
-            let fence = &rest[..ticks];
-            if let Some(end) = rest[ticks..].find(fence) {
-                let body = rest[ticks..ticks + end].trim_matches(' ');
-                out.push(body.to_owned(), code_style());
-                at += ticks * 2 + end;
-                continue;
-            }
-        }
-        if rest.starts_with("![")
-            && let Some(end) = label_end(&rest[2..])
-            && let Some((_, taken)) = link_target(&rest[2 + end + 1..])
-        {
-            let alt = &rest[2..2 + end];
-            out.push(
-                format!("🖼 {}", if alt.is_empty() { "image" } else { alt }),
-                dim(),
-            );
-            at += 2 + end + 1 + taken;
-            continue;
-        }
-        if c == '['
-            && let Some(end) = label_end(&rest[1..])
-            && let Some((target, taken)) = link_target(&rest[1 + end + 1..])
-        {
-            out.flush();
-            let label = &rest[1..1 + end];
-            let style = out
-                .marks
-                .style(base)
-                .fg(BLUE)
-                .add_modifier(Modifier::UNDERLINED);
-            if is_web(target) {
-                let style = link_style(style, target);
-                out.spans.extend(inline(label, style));
-                if label != target && strip_scheme(target) != label {
-                    out.push(format!(" ({target})"), link_style(dim(), target));
-                }
-            } else {
-                out.spans.extend(inline(label, style));
-            }
-            at += 1 + end + 1 + taken;
-            continue;
-        }
-        if c == '<'
-            && let Some(end) = rest.find('>')
-            && is_web(&rest[1..end])
-        {
-            let target = &rest[1..end];
-            out.push(
-                target.to_owned(),
-                link_style(
-                    Style::default().fg(BLUE).add_modifier(Modifier::UNDERLINED),
-                    target,
-                ),
-            );
-            at += end + 1;
-            continue;
-        }
-        if (c == 'h')
-            && !before.is_some_and(char::is_alphanumeric)
-            && let Some(end) = bare_url(rest)
-        {
-            let target = &rest[..end];
-            let style = out
-                .marks
-                .style(base)
-                .fg(BLUE)
-                .add_modifier(Modifier::UNDERLINED);
-            out.push(target.to_owned(), link_style(style, target));
-            at += end;
-            continue;
-        }
-        if rest.starts_with("**") || rest.starts_with("__") {
-            let mark = &rest[..2];
-            if out.marks.bold || rest[2..].contains(mark) {
-                out.flush();
-                out.marks.bold = !out.marks.bold;
-                at += 2;
-                continue;
-            }
-        }
-        if rest.starts_with("~~") && (out.marks.strike || rest[2..].contains("~~")) {
-            out.flush();
-            out.marks.strike = !out.marks.strike;
-            at += 2;
-            continue;
-        }
-        if c == '*' || c == '_' {
-            let next = rest[1..].chars().next();
-            let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-            let opens = !out.marks.italic
-                && next.is_some_and(|n| !n.is_whitespace())
-                && (c == '*' || !word(before))
-                && rest[1..].contains(c);
-            let closes = out.marks.italic
-                && before.is_some_and(|b| !b.is_whitespace())
-                && (c == '*' || !word(next));
-            if opens || closes {
-                out.flush();
-                out.marks.italic = !out.marks.italic;
-                at += 1;
-                continue;
-            }
-        }
-        out.text.push(c);
-        at += c.len_utf8();
-    }
-    out.flush();
-    out.spans
+fn own(target: &str) -> bool {
+    target
+        .get(..9)
+        .is_some_and(|start| start.eq_ignore_ascii_case("vendetta:"))
 }
 
 fn strip_scheme(target: &str) -> &str {
     target
         .strip_prefix("https://")
         .or_else(|| target.strip_prefix("http://"))
+        .or_else(|| target.strip_prefix("mailto:"))
         .unwrap_or(target)
         .trim_end_matches('/')
 }
@@ -735,6 +659,31 @@ pub(crate) mod tests {
             .flat_map(|line| line.spans.iter())
             .find(|span| span.content == content)
             .unwrap_or_else(|| panic!("no span {content:?} in {:?}", text(lines)))
+    }
+
+    /// What each update of a growing reply costs: `cargo test --release -p vendetta-tui
+    /// a_growing_reply_costs -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a benchmark"]
+    fn a_growing_reply_costs() {
+        for (name, reply) in [
+            (
+                "rich",
+                include_str!("../../../../fixtures/markdown/rich.md"),
+            ),
+            (
+                "plain",
+                include_str!("../../../../fixtures/markdown/plain.md"),
+            ),
+        ] {
+            let cuts = (24..reply.len()).step_by(24);
+            let (count, start) = (cuts.len(), std::time::Instant::now());
+            for at in cuts {
+                std::hint::black_box(markdown_lines(&reply[..at], 100));
+            }
+            let each = start.elapsed().as_secs_f64() * 1e3 / count as f64;
+            println!("benchmark {name} reply: {each:.3} ms per update");
+        }
     }
 
     #[test]
@@ -948,6 +897,75 @@ pub(crate) mod tests {
         // Too narrow for its columns: each row's fields one per line.
         let stacked = markdown_lines(source, 8);
         assert_eq!(text(&stacked)[..2], ["Name:", "  kit"]);
+    }
+
+    #[test]
+    fn a_step_holds_its_code_and_its_paragraphs() {
+        let lines = markdown_lines(
+            "1. Build:\n\n   ```sh\n   make\n   ```\n\n2. Run it,\n\n   then wait.\n   - a\n   - [x] b",
+            16,
+        );
+        assert_eq!(
+            text(&lines),
+            [
+                "1. Build:",
+                "   ╭─ sh ──────╮",
+                "   │ make      │",
+                "   ╰───────────╯",
+                "",
+                "2. Run it,",
+                "   ",
+                "   then wait.",
+                "   • a",
+                "   ☑ b",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_callout_says_what_it_is_in_its_colour() {
+        let lines = markdown_lines("> [!WARNING]\n> Mind *this*.\n>\n> - one", 40);
+        assert_eq!(text(&lines), ["▎ Warning", "▎ Mind this.", "▎ ", "▎ • one"]);
+        assert_eq!(styled(&lines, "Warning").style.fg, Some(YELLOW));
+        assert_eq!(styled(&lines, "▎ ").style.fg, Some(YELLOW));
+        // Its text is not muted, as a quote's is.
+        assert_eq!(styled(&lines, "Mind").style.fg, None);
+    }
+
+    #[test]
+    fn a_link_that_may_not_open_shows_as_written() {
+        let lines = markdown_lines("[a](javascript:x) [b](/etc/passwd) <script>", 60);
+        assert_eq!(text(&lines), ["[a](javascript:x) b (/etc/passwd) <script>"]);
+        assert_eq!(styled(&lines, "[a](javascript:x)").style, Style::default());
+        assert_eq!(
+            web_links("[a](javascript:x) `https://a.io`"),
+            ["https://a.io"]
+        );
+    }
+
+    #[test]
+    fn a_link_says_where_it_goes_unless_its_text_does() {
+        for (source, shown) in [
+            (
+                "[`https://bank.io`](https://evil.io)",
+                "https://bank.io (https://evil.io)",
+            ),
+            (
+                "[`cfg` docs](https://evil.io)",
+                "cfg docs (https://evil.io)",
+            ),
+            (
+                "[![a](https://b.io/c) d](https://evil.io)",
+                "🖼 a d (https://evil.io)",
+            ),
+            ("[write](mailto:a@evil.io)", "write (mailto:a@evil.io)"),
+            ("[log](file:///tmp/a)", "log (file:///tmp/a)"),
+            ("`https://a.io`", "https://a.io"),
+            ("[a.io](https://a.io)", "a.io"),
+            ("a@b.io", "a@b.io"),
+        ] {
+            assert_eq!(text(&markdown_lines(source, 80)), [shown], "{source}");
+        }
     }
 
     #[test]

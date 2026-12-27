@@ -3,6 +3,7 @@
 
 use super::{
     MAX_ROOTS, Reconciler,
+    agents::listed_run,
     state::{approved_only, bind, denied_everywhere, places_for},
 };
 use crate::projects::file::{self, Checked, FileStatus, agent_status, schedule_status};
@@ -670,15 +671,10 @@ impl Reconciler {
                     .iter()
                     .find(|agent| agent.folder == *folder && agent.id == *id && !agent.superseded);
                 let run = self.runs.get(&(folder.clone(), id.clone()));
-                let running = binding.is_some_and(|binding| {
-                    live.iter().any(|agent| {
-                        ["conversation_key", "process_key"].iter().any(|field| {
-                            agent[*field]
-                                .as_str()
-                                .is_some_and(|value| binding.names(value))
-                        })
-                    })
+                let (listed, ending) = binding.map_or((None, false), |binding| {
+                    listed_run(binding, bindings::over(binding).as_deref(), &live)
                 });
+                let running = listed.is_some();
                 let approved = trust.approves(folder, "agent", id);
                 let (state, reason) = match binding {
                     _ if !trusted => ("untrusted", None),
@@ -697,6 +693,7 @@ impl Reconciler {
                         Some("stopped while idle; a prompt, schedule, or team update starts it".into()),
                     ),
                     Some(_) if running => ("running", run.and_then(|run| run.note.clone())),
+                    Some(_) if ending => ("waiting", Some("its last run is still ending".into())),
                     Some(binding)
                         if binding.place.is_none()
                             && let Some(why) =

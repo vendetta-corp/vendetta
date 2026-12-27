@@ -29,11 +29,12 @@ pub enum Reach {
     /// or a secret request, which these may ask of another's.
     Given(Asker),
     /// It runs on the worker whose conversation `conversation_key` names, which
-    /// keeps what it is about and never passes it into a sandbox. For a plugin
-    /// the asked worker supervises alone, such as the app.
+    /// keeps what it is about and never passes it into a sandbox. Only for a
+    /// plugin that speaks for the owner, such as the app.
     Kept,
     /// It runs on the worker `at` names, for the owner only (`jobs` for this
-    /// worker's agents too), else on this one.
+    /// worker's agents too, and what `[owner] agents_may` names where both
+    /// workers let agents), else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),
@@ -56,6 +57,91 @@ pub const NAMES: &[&str] = &[
 
 use Asker::{Anyone, Owner, OwnerOrWorker};
 use Reach::{Agent, At, Fleet, Given, Here, Kept};
+
+/// The reads of what an agent does now and whether it is there: small ones, so
+/// a place that takes long to answer one hangs, where a transcript or a file
+/// may only be slow to arrive.
+pub const STATE_READS: &[&str] = &[
+    "agent_commands",
+    "agent_info",
+    "agent_place",
+    "conversation_unsaved",
+    "idle_agent_status",
+    "process_gone",
+    "process_replaced",
+    "read_agent",
+    "read_agent_approval",
+    "read_agent_dialog",
+    "read_agent_progress",
+    "read_agent_question",
+    "read_agent_todos",
+];
+
+/// What another person's machine answers of an agent shared from it: everything
+/// but stopping, deleting, and the sandbox's own, which stay with the sharer.
+pub const SHARED: &[&str] = &[
+    "agent_commands",
+    "agent_info",
+    "answer_agent_question",
+    "interrupt_agent",
+    "prepare_agent_messages",
+    "read_agent_file_image",
+    "read_agent_history",
+    "read_agent_messages",
+    "read_agent_page",
+    "read_agent_progress",
+    "read_agent_question",
+    "read_agent_todos",
+    "read_agent_tool",
+    "resume_agent",
+    "screen",
+    "send_image",
+    "send_message",
+    "wait_for_agent",
+];
+
+/// The owner's to call: of plugins, only one that speaks for them (the app,
+/// Telegram, Discord) may, wherever what it names runs. Who else may is each
+/// method's own to say.
+pub const OF_THE_OWNER: &[&str] = &[
+    "adopt_declared",
+    "answer_agent_approval",
+    "answer_agent_dialog",
+    "approve_project_item",
+    "coordinator_invite",
+    "coordinator_remove",
+    "credential_approve",
+    "credential_forget",
+    "credential_sync",
+    "delete_agent",
+    "delete_history",
+    "delete_selection",
+    "ephemeral_agents",
+    "host_create",
+    "host_destroy",
+    "host_start",
+    "host_stop",
+    "host_update",
+    "keep_agents",
+    "people_add",
+    "people_connect",
+    "people_master",
+    "people_remove",
+    "people_rename",
+    "people_update",
+    "project_set",
+    "rollout_start",
+    "sandbox_project_remove",
+    "sandbox_recreate",
+    "share",
+    "sharing_search",
+    "sharing_set",
+    "start_declared",
+    "take_back_deletion",
+    "trust_project",
+    "unshare",
+    "worker_set_icon",
+];
 
 const ID: &[&str] = &["id"];
 const ID_OR_CONVERSATION: &[&str] = &["id", "conversation_key"];
@@ -82,6 +168,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "read_agent_question",
             "read_agent_todos",
             "restart_agent",
+            "resume_agent",
             "send_image",
             "send_message",
             "wait_for_agent",
@@ -106,8 +193,6 @@ const TABLE: &[(Reach, &[&str])] = &[
     (Agent(ID_OR_CONVERSATION, Owner), &["set_agent_choice"]),
     (Agent(&["conversation_key"], Owner), &["read_agent_tool"]),
     (Agent(&["key"], Owner), &["agent_instructions"]),
-    // The reconciler resumes the declared agents it placed elsewhere.
-    (Agent(ID, OwnerOrWorker), &["resume_agent"]),
     (
         Agent(&["agents"], Owner),
         &["ephemeral_agents", "keep_agents"],
@@ -123,7 +208,10 @@ const TABLE: &[(Reach, &[&str])] = &[
         &["conversation_unsaved"],
     ),
     (Given(Anyone), &["prompts"]),
-    (Given(OwnerOrWorker), &["cancel_alert", "cancel_prompt"]),
+    (
+        Given(OwnerOrWorker),
+        &["cancel_alert", "cancel_prompt", "edit_prompt"],
+    ),
     (Given(Owner), &["secret_decide"]),
     // Listings merged across the workers.
     (
@@ -171,15 +259,18 @@ const TABLE: &[(Reach, &[&str])] = &[
             "set_pin",
             "set_team_choice",
             "set_team_updates",
+            "take_back_deletion",
             "team",
             "teams",
             "update_schedule",
+            "waiting_deletions",
         ],
     ),
     // The coordinator's own, asked over the link.
     (
         Fleet,
         &[
+            "coordinator_compare",
             "coordinator_invite",
             "coordinator_remove",
             "coordinator_status",
@@ -396,6 +487,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "schedule_upsert",
             "set_declared",
             "team_update",
+            "transcript_part",
         ],
     ),
     // docs/dev/coordinator.md, "Behavior to preserve".
@@ -418,6 +510,17 @@ const TABLE: &[(Reach, &[&str])] = &[
             "sharing_set",
             "sharing_sources",
             "unshare",
+        ],
+    ),
+    (
+        Here("a computer reads its own message log alone; the coordinator has the copies"),
+        &[
+            "chat_log",
+            "chat_log_changes",
+            "chat_log_chats",
+            "chat_log_file",
+            "chat_log_page",
+            "chat_log_row",
         ],
     ),
     (
@@ -582,6 +685,7 @@ mod tests {
             "record_prompt",
             "report_shown",
             "team_update",
+            "transcript_part",
         ],
         // An agent's, which its handler sends on or the coordinator records.
         &[
@@ -599,12 +703,14 @@ mod tests {
             "set_pin",
             "set_team_choice",
             "set_team_updates",
+            "take_back_deletion",
             "team",
         ],
         // The argument names something else, such as a schedule or a share.
         &[
             "approve_project_item",
             "cancel_alert",
+            "chat_log_row",
             "coordinator_remove",
             "create_schedule",
             "delete_schedule",

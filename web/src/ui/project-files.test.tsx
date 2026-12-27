@@ -60,6 +60,7 @@ test("places a declared agent no chat shows among the project's agents, in its d
   await waitFor(() => expect(within(main()).queryByRole("region", { name: "Ended" })).toBeNull());
   expect($(".declared-row", card())).toBeNull();
   expect(card()).toHaveTextContent("2 to approve");
+  expect(within(declaredRow(agents(), "docs")).getByRole("img", { name: "Declared in vendetta.toml" })).toBeInTheDocument();
   await user.click(within(declaredRow(agents(), "docs")).getByRole("button", { name: "Approve" }));
   const confirm = await screen.findByRole("dialog", { name: "Approve docs?" });
   await waitFor(() => expect(texts("li", confirm)).toEqual(["Agent API docs: omp · low · in Billing lead's team"]));
@@ -303,7 +304,7 @@ test("opens a project file's details from its line: state, agents, schedules in 
   const agents = () => within(info()).getByRole("region", { name: "Agents" });
   await waitFor(() => expect(all("li", agents())).toHaveLength(4));
   expect(must('li[data-declared="lead"]', agents())).toHaveTextContent("claude · opus · high · manages a team");
-  expect(must('li[data-declared="tests"]', agents())).toHaveTextContent("Failed: kept exiting");
+  expect(must('li[data-declared="tests"]', agents())).toHaveTextContent("Failed: kept exiting: it exited soon after starting, five times in a row");
   expect(must('li[data-declared="tests"]', agents())).toHaveTextContent("in Billing lead's team");
   const schedules = () => within(info()).getByRole("region", { name: "Schedules" });
   expect(must('li[data-schedule="nightly-review"]', schedules())).toHaveTextContent("Daily at 03:00, Europe/Athens (0 3 * * *)");
@@ -401,7 +402,7 @@ test("a declared manager no chat shows folds its team, and stays folded as anoth
 });
 
 test("a project's search opens the folded team that holds the match, with nothing to fold there", async () => {
-  const { user } = await open("#/project/billing", { foldedTeams: JSON.stringify(["t16"]) });
+  const { user } = await open("#/project/billing", { "mock.foldedTeams": JSON.stringify(["t16"]) });
   const main = within(screen.getByRole("main", { name: "billing" }));
   const agents = () => main.getByRole("region", { name: "Agents" });
   const found = () => all(".row", agents()).map((r) => r.dataset.declared ?? norm($(".row__title", r)));

@@ -63,7 +63,7 @@ test("on a worker's pairing another worker's chat takes input as its own do", as
   for (const option of within(question).getAllByRole("radio")) expect(option).toBeEnabled();
 });
 
-test("a chat of a worker that is out of reach is listed and reads, but takes no input: no composer, no answers, a read-only menu", async () => {
+test("a chat of a worker that is out of reach is listed and reads, but takes no input: no composer, no answers, and its menu offers little but Delete", async () => {
   const { user } = await openApp("#/", {
     width: 1280,
     height: 900,
@@ -77,10 +77,10 @@ test("a chat of a worker that is out of reach is listed and reads, but takes no 
   await waitFor(() => expect(host(row("Checkout copy"))).toHaveTextContent(/^vm offline$/));
   expect(host(row("Checkout copy"))).toHaveClass("is-down");
   expect(host(row("Product photos"))).not.toHaveClass("is-down");
-  // Its menu keeps opening, muting, marking read, and the owner's own Snooze and Settle; nothing that changes it.
+  // Its menu keeps opening, muting, marking read, the owner's own Snooze and Settle, and Delete, which waits for its computer.
   await user.pointer({ keys: "[MouseRight]", target: row("Checkout copy") });
   const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent?.trim().replace(/\+$/, ""));
-  expect(items.filter((label) => !["Open chat", "Open in new window", "Mute", "Unmute", "Mark as read", "Snooze…", "Settle"].includes(label ?? ""))).toEqual([]);
+  expect(items.filter((label) => !["Open chat", "Open in new window", "Mute", "Unmute", "Mark as read", "Snooze…", "Settle"].includes(label ?? ""))).toEqual(["Delete agent…"]);
   expect(items).toContain("Mute");
   await user.keyboard("{Escape}");
   // Opened, it reads: its messages show, with the kit's note in the composer's place.
@@ -114,7 +114,7 @@ test("a worker's pairing never falls back to the coordinator and stays on its ow
 test("an empty list, a worker leaving its coordinator, and unpairing each forget the workers", async () => {
   await openApp("#/", { before: () => mock("/fleet?paired") });
   const { store } = await import("../model/store");
-  const kept = () => localStorage.getItem("vendetta.workerList");
+  const kept = () => localStorage.getItem("vendetta.mock.workerList");
   await waitFor(() => expect(store.workerList).toHaveLength(2));
   expect(kept()).not.toBeNull();
   // An empty list is no fleet.

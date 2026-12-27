@@ -13,14 +13,14 @@ use std::{
     net::TcpStream,
     os::{fd::AsFd, unix::net::UnixStream},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tungstenite::WebSocket;
 use vendetta_base::{
     link::{Driver, Handler, Lines, Link, Pass},
     park::{self, Connection},
 };
-use vendetta_protocol::{Event, secrets::Changed};
+use vendetta_protocol::{Event, rpc::coordinator::LINK_PROTOCOL, secrets::Changed};
 
 /// Passes one turn on the pool runs at most while messages keep coming;
 /// past them the link is due at once, behind the jobs already waiting.
@@ -29,10 +29,14 @@ const PASSES: usize = 64;
 /// The next tick: every link's on one clock, so a round of ticks wakes
 /// one pool thread for them all ([`park::Park`] serves those due together).
 fn next_tick() -> Instant {
-    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    let epoch = *EPOCH.get_or_init(Instant::now);
-    let ticks = epoch.elapsed().as_nanos() / TICK.as_nanos() + 1;
-    epoch + TICK * u32::try_from(ticks).unwrap_or(u32::MAX)
+    static CLOCK: std::sync::OnceLock<(Instant, Duration)> = std::sync::OnceLock::new();
+    // Shorter only where a test says so, not with its time scale: every link pays for it.
+    let (epoch, tick) = *CLOCK.get_or_init(|| {
+        let tick = vendetta_protocol::deadline("COORDINATOR_TICK", TICK);
+        (Instant::now(), tick.clamp(Duration::from_millis(1), TICK))
+    });
+    let ticks = epoch.elapsed().as_nanos() / tick.as_nanos() + 1;
+    epoch + tick * u32::try_from(ticks).unwrap_or(u32::MAX)
 }
 
 /// A linked worker's session, parked between passes.
@@ -69,7 +73,9 @@ struct Told {
     leases: u64,
     /// The shared stores' versions: none yet.
     shared: [Option<u64>; 4],
-    settings: Option<u64>,
+    deletions: Option<u64>,
+    /// The shared settings' version, and its tags they were picked by.
+    settings: Option<(u64, Vec<String>)>,
     installs: Option<u64>,
     schedules: u64,
     credentials: u64,
@@ -99,7 +105,7 @@ impl Session {
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
             proxies,
-            protocol: (peer_protocol >= 7).then_some(peer_protocol),
+            protocol: (peer_protocol >= 7).then_some(LINK_PROTOCOL),
         });
         if let Err(error) = send(&mut socket, &welcome) {
             super::serve::ended(&mut socket, coordinator, id, session);
@@ -131,13 +137,14 @@ impl Session {
                     if matches!(event, Event::ProxyTargets | Event::Sandboxes) {
                         coordinator.proxy_targets.changed();
                     }
+                    coordinator.joined.changed(&id, Some(&event));
                     coordinator.router.event(&id, event);
                 }
             })
         };
         let (link, lines) =
             vendetta_base::link::Link::new(vendetta_link::Side::Listener, accept, on_event);
-        link.set_resumable_pipes(peer_protocol >= 7);
+        link.agreed(peer_protocol);
         {
             let mut active = coordinator.active_sessions.lock().unwrap();
             active.0 += 1;
@@ -146,6 +153,7 @@ impl Session {
         let told = Told {
             leases: 0,
             shared: [None; 4],
+            deletions: None,
             settings: None,
             installs: None,
             schedules: 0,
@@ -155,8 +163,12 @@ impl Session {
             folders: super::proxies::Told::default(),
             folders_at: Instant::now() - FOLDERS,
         };
-        coordinator.router.add(id, name, link.clone());
+        coordinator
+            .router
+            .add(id, name, link.clone(), peer_protocol);
         super::proxies::linked(coordinator, id);
+        coordinator.deletions.linked(id);
+        coordinator.joined.changed(id, None);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
         for event in [
@@ -366,6 +378,10 @@ impl At {
                     eprintln!("Coordinator: {name}'s devices: {error:#}");
                 }
             }
+            Own::Agents(told) => {
+                coordinator.router.told(id, name, link, told);
+                coordinator.joined.changed(id, Some(&Event::Agents));
+            }
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
             Own::Reads { reads } => {
                 if let Err(error) = super::plugins::take_reads(&reads) {
@@ -479,10 +495,31 @@ impl Told {
                 self.shared[index] = Some(version);
             }
         }
-        // Shared settings and placement rules, at first and on each change.
-        if self.settings != Some(coordinator.settings.version()) {
-            let held = coordinator.settings.held();
-            self.settings = Some(held.version);
+        // The deletions that wait, likewise: the owner's own workers show them.
+        if self.deletions != Some(coordinator.deletions.version())
+            && coordinator.registry.is_owner_worker(id)
+        {
+            let (version, value) = super::waiting_deletions::told(coordinator);
+            link.send(&Line::Other(Own::Shared {
+                store: vendetta_agents::agents::shared::DELETIONS.to_owned(),
+                version,
+                value: serde_json::to_value(value)?,
+            }))?;
+            self.deletions = Some(version);
+        }
+        // The shared settings that select it and the placement rules, at first
+        // and on each change of them or of its tags.
+        let Some(record) = coordinator.registry.record(id) else {
+            return Ok(false);
+        };
+        // A host a worker made keeps those it joined with: it picks no others.
+        let said = (!record.made())
+            .then(|| coordinator.projects.tags(id))
+            .flatten();
+        let now = (coordinator.settings.version(), said.unwrap_or(record.tags));
+        if self.settings.as_ref() != Some(&now) {
+            let held = coordinator.settings.held_for(name, &record.os, &now.1);
+            self.settings = Some((held.version, now.1));
             link.send(&Line::Other(Own::SharedSettings {
                 version: held.version,
                 name: name.to_owned(),
@@ -497,5 +534,18 @@ impl Told {
             link.send(&Line::Other(Own::Installs(installs)))?;
         }
         Ok(stopping().is_none() && coordinator.registry.holds(id, at.session))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tick_of_no_time_is_the_shortest() {
+        // SAFETY: each test runs in a process of its own, set before its threads.
+        unsafe { std::env::set_var("VENDETTA_TEST_COORDINATOR_TICK_MS", "0") };
+        let asked = Instant::now();
+        assert!(next_tick() > asked);
     }
 }

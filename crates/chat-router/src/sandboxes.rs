@@ -13,7 +13,7 @@ use vendetta_media::Image;
 /// The worker refused a request about a sandbox before it reached it: never
 /// uncertain, and its sentence is for the owner.
 #[derive(Debug)]
-pub(super) struct SandboxRefused {
+pub(crate) struct SandboxRefused {
     sentence: String,
     /// The worker's code; none for a refusal the router itself makes.
     reason: Option<Refusal>,
@@ -40,7 +40,7 @@ impl SandboxRefused {
     }
 
     /// The refusal a worker error is, from its text.
-    pub(super) fn from_error(error: &anyhow::Error) -> Option<Self> {
+    pub(crate) fn from_error(error: &anyhow::Error) -> Option<Self> {
         let text = error.to_string();
         let (reason, sentence) = Refusal::parse(&text)?;
         Some(Self {
@@ -52,6 +52,20 @@ impl SandboxRefused {
                 .collect(),
             gone: false,
         })
+    }
+
+    /// What the log says of `method` refused as not this caller's to make, never
+    /// its sentence. A sandbox that can't take a call now is not logged: that
+    /// is routine, and the router may ask it again on every tick.
+    pub(crate) fn log_line(&self, platform: &str, method: &str) -> Option<String> {
+        let reason = self
+            .reason
+            .filter(|reason| matches!(reason, Refusal::OwnerOnly | Refusal::SharerOnly))?;
+        let code = serde_json::to_value(reason).ok()?;
+        Some(format!(
+            "{platform} messaging: the worker refused {method} ({})",
+            code.as_str()?
+        ))
     }
 }
 
@@ -99,13 +113,13 @@ pub(super) fn final_conversation(reference: &vendetta_protocol::FinalReference) 
         None => own,
     };
     match &reference.worker {
-        Some(worker) => vendetta_protocol::worker_key(worker, &shared),
+        Some(worker) => vendetta_protocol::relayed_key(worker, &shared),
         None => Some(shared),
     }
 }
 
 /// A delivered final's reference as a topic under `key` names its
-/// conversation: its worker follows the key's, as the relay moved; none when
+/// conversation: its worker is the key's; none when
 /// `key` names another conversation.
 pub(super) fn final_for_key(
     reference: &vendetta_protocol::FinalReference,
@@ -197,5 +211,26 @@ mod tests {
         let wrapped = anyhow::Error::new(refusal).context("While sending");
         assert!(refused(&wrapped).is_some());
         assert!(SandboxRefused::from_error(&anyhow::anyhow!("No live agent")).is_none());
+    }
+
+    #[test]
+    fn a_call_that_is_not_this_callers_is_logged_without_its_sentence() {
+        let logged = |error: &'static str| {
+            SandboxRefused::from_error(&anyhow::anyhow!(error))
+                .unwrap()
+                .log_line("telegram", "delete_history")
+        };
+        for code in ["owner_only", "sharer_only"] {
+            let error: &'static str = format!("{code}: the plan for my trip").leak();
+            assert_eq!(
+                logged(error).unwrap(),
+                format!("telegram messaging: the worker refused delete_history ({code})")
+            );
+        }
+        assert_eq!(logged("sandbox_stopped: groceries is stopped"), None);
+        assert_eq!(
+            SandboxRefused::new("Not here").log_line("telegram", "stop_agent"),
+            None
+        );
     }
 }

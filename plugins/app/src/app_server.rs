@@ -28,8 +28,8 @@ use tungstenite::{
 use vendetta_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Teams};
 
 use self::{
-    agents::*, handle::*, harnesses::*, projections::*, schedule::*, serve::*, session::*,
-    voice::*, watchers::*,
+    agents::*, connections::*, handle::*, harnesses::*, projections::*, schedule::*, serve::*,
+    session::*, voice::*, watchers::*,
 };
 
 pub(crate) const PATH: &str = "/v1";
@@ -56,6 +56,8 @@ const REVALIDATE: Duration = Duration::from_secs(5);
 const REVALIDATE: Duration = Duration::from_millis(200);
 /// Request calls running at once, across all connections; more wait their turn.
 const MAX_CALLS: usize = 8;
+/// Of those, changes: a few that take minutes, as starts of agents, hold up no read.
+const MAX_CHANGES: usize = 5;
 /// Calls waiting across all connections; past it a request is refused `busy`.
 const MAX_WAITING: usize = 128;
 /// Calls one connection may have waiting, so one device cannot starve others.
@@ -71,11 +73,20 @@ const MAX_NARRATIONS: usize = 2;
 /// Bounds a single scheduler or hub call; the hub adapter itself stops at 15 seconds.
 /// The accept loop never blocks: it polls a nonblocking listener.
 const ACCEPT_WATCH: Duration = Duration::from_secs(60);
-/// A connection's pass: past a worker call's [`CALL_TIMEOUT`] and a write's 10 s.
+/// A connection's pass: past [`frame_time`] and a write's 10 s.
 const CONNECTION_WATCH: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
-/// A manual run launches or resumes an agent and waits for its prompt.
-const RUN_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long all that one frame of a device asks of the worker takes, on its
+/// connection's own thread. `VENDETTA_TEST_APP_FRAME_MS` in a test.
+fn frame_time() -> Duration {
+    vendetta_protocol::deadline("APP_FRAME", CALL_TIMEOUT)
+}
+/// What starts or ends an agent, a manual run included: past what the worker
+/// gives another worker or a sandbox for it, so none is told as unknown while it runs.
+/// `VENDETTA_TEST_APP_RUN_MS` in a test.
+fn run_time() -> Duration {
+    vendetta_protocol::deadline("APP_RUN", Duration::from_secs(190))
+}
 /// Failed authentications tolerated per window before all attempts wait.
 const FAILURES: usize = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
@@ -101,6 +112,10 @@ pub(crate) struct Options {
     /// Follow the worker's people, shares, plugin pages, and harnesses: off
     /// for unit tests' stand-in workers, which record every call.
     pub watch_worker: bool,
+    /// The coordinator's own app (`coordinator::own_app`).
+    pub coordinator: bool,
+    /// `[plugins.app] chats_from_log`.
+    pub chats_from_log: bool,
 }
 
 /// The endpoint's state, once it runs, for the service's owner methods.
@@ -118,6 +133,9 @@ pub fn chats_call(method: &str, args: &Value) -> Result<Value> {
         vendetta_protocol::services::ENDED_CHATS => {
             Ok(json!({"chats": shared.hub.lock().ended_chats()}))
         }
+        vendetta_protocol::services::APP_CHATS => {
+            Ok(json!({"chats": shared.hub.lock().app_chats()?}))
+        }
         vendetta_chat_router::service::DELETE_START => {
             let topic = args["topic"].as_str().context("delete_start needs topic")?;
             ensure!(
@@ -133,6 +151,8 @@ pub fn chats_call(method: &str, args: &Value) -> Result<Value> {
 struct Shared {
     hub: Arc<Hub>,
     idle: Duration,
+    /// The coordinator's own app, where every key names its computer.
+    coordinator: bool,
     /// The voice that reads replies aloud, while the speech service offers
     /// one: this worker's, or, for a person without one, the admin's.
     narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
@@ -143,15 +163,14 @@ struct Shared {
     control: PathBuf,
     /// A plugin serves tasks, as `services` last said.
     tasks: AtomicBool,
-    /// The web client's canonical folder, when one is served.
-    web: Option<PathBuf>,
-    client: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
-    /// Drawn pictures' own connection (`agents::pictures_client`).
-    pictures: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
-    /// Sends' page marks' own connection (`agents::page_marks_client`).
-    page_marks: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
-    /// Followed pages' own connection (`agents::pages_client`).
-    pages: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
+    /// The web app's pages, which may use this endpoint.
+    pages: crate::origin::Pages,
+    /// The addresses whose pages were refused, and when each was last logged.
+    refused_said: Mutex<std::collections::HashMap<String, Instant>>,
+    /// What a browser gets at this endpoint's own address.
+    door: crate::door::Door,
+    connections: Connections,
+    log: log::Log,
     page_saves: fleet_pages::Saves,
     calls: Mutex<Calls>,
     narrations: AtomicUsize,
@@ -160,7 +179,7 @@ struct Shared {
     failures: Mutex<VecDeque<Instant>>,
     /// Every connection thread, app and media.
     active: AtomicUsize,
-    /// WebSocket and web client connections, up to `MAX_CONNECTIONS`.
+    /// WebSocket and page connections, up to `MAX_CONNECTIONS`.
     app_active: AtomicUsize,
     /// Media streams, up to `app_media::CONNECTIONS`.
     media_active: AtomicUsize,
@@ -289,7 +308,6 @@ pub(crate) fn start(
             piece_chars,
         ))
     });
-    let web = crate::app_web::root(settings.web.as_deref())?;
     {
         let mut state = hub.lock();
         state.has_master = options.has_master;
@@ -302,17 +320,18 @@ pub(crate) fn start(
     let shared = Arc::new(Shared {
         hub,
         idle: options.idle,
+        coordinator: options.coordinator,
         narrator: Mutex::new(narrator),
         rewrite: options.rewrite.clone(),
         directory: options.directory.clone(),
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
         tasks: AtomicBool::new(tasks_served(&options.control)),
-        web,
-        client: Mutex::new(None),
-        pictures: Mutex::new(None),
-        page_marks: Mutex::new(None),
-        pages: Mutex::new(None),
+        pages: crate::origin::Pages::new(settings.web_address.as_deref()),
+        refused_said: Mutex::default(),
+        door: crate::door::Door::new(&settings.public_url, settings.web_address.as_deref()),
+        connections: Connections::new(options.control.clone()),
+        log: log::Log::default(),
         page_saves: fleet_pages::Saves::default(),
         calls: Mutex::new(Calls::default()),
         narrations: AtomicUsize::new(0),
@@ -343,6 +362,9 @@ pub(crate) fn start(
         people::watch(shared.clone())?;
         ui::watch(shared.clone())?;
         watch_harnesses(shared.clone())?;
+        if options.chats_from_log {
+            live_log::watch(shared.clone())?;
+        }
     }
     #[cfg(not(test))]
     coordinator::watch_coordinator(shared.clone())?;
@@ -370,10 +392,13 @@ impl Shared {
 }
 
 mod agents;
+mod connections;
 pub(crate) mod coordinator;
 mod fleet_pages;
 mod handle;
 mod harnesses;
+mod live_log;
+mod log;
 mod notes;
 mod page_state;
 mod people;

@@ -48,6 +48,7 @@ pub(super) struct HeldPrompt {
     /// Its agent has exited, and its last answer is not known to have arrived:
     /// once that settles, the first restores the conversation.
     pub(super) behind_last_answer: bool,
+    pub(super) wait: waiting::Wait,
 }
 
 impl HeldPrompt {
@@ -66,7 +67,7 @@ impl HeldPrompt {
 pub(super) struct HeldReceipt {
     conversation_key: String,
     destination: Destination,
-    sequences: Vec<i64>,
+    pub(super) sequences: Vec<i64>,
     recovery_notified: bool,
 }
 
@@ -91,11 +92,10 @@ pub(super) struct IdleStatus {
 }
 
 impl State {
-    /// The time its agent has been idle, the inactivity stop and held prompts of
-    /// the chat at `destination` follow its topic from key `old` to `new`.
-    pub(super) fn rekey_idle_records(&mut self, destination: &Destination, old: &str, new: &str) {
-        if let Some(mut observed) = self.idle_observations.remove(old) {
-            observed.process_key = topics::same_form(&observed.process_key, new);
+    /// The time its agent has been idle and the inactivity stop of the chat at
+    /// `destination` follow its topic from key `old` to `new`.
+    pub(super) fn carry_idle_records(&mut self, destination: &Destination, old: &str, new: &str) {
+        if let Some(observed) = self.idle_observations.remove(old) {
             self.idle_observations
                 .entry(new.to_owned())
                 .or_insert(observed);
@@ -103,12 +103,6 @@ impl State {
         for stop in &mut self.idle_stops {
             if stop.conversation_key == old && stop.destination == *destination {
                 new.clone_into(&mut stop.conversation_key);
-                stop.process_key = topics::same_form(&stop.process_key, new);
-            }
-        }
-        for receipt in &mut self.held_inputs {
-            if receipt.conversation_key == old && receipt.destination == *destination {
-                new.clone_into(&mut receipt.conversation_key);
             }
         }
     }
@@ -380,8 +374,10 @@ impl Router {
         if let Some(status) = self.cached_idle(agent, self.idle_timeout.timeout_secs) {
             return Ok(status);
         }
-        let status: IdleStatus =
-            serde_json::from_value(self.call("idle_agent_status", json!({"id":agent.id}))?)?;
+        let read = self.reading(agent, |router| {
+            router.call("idle_agent_status", json!({"id":agent.id}))
+        })?;
+        let status: IdleStatus = serde_json::from_value(read)?;
         ensure!(
             status.id == agent.id
                 && bounded(&status.reason, 8192)
@@ -550,6 +546,7 @@ impl Router {
     /// behind a resume, or behind a marked send being transcribed.
     pub(super) fn held_in_memory(&self, key: &str) -> bool {
         self.held_prompts.contains_key(key)
+            || self.held_stops.contains_key(key)
             || self.spoken.iter().any(|send| send.key == key)
             || self.sending.iter().any(|send| send.key == key)
     }
@@ -561,16 +558,29 @@ impl Router {
         destination: &Destination,
         sequence: i64,
     ) -> Result<()> {
+        // Loading keeps only what names the topic's own chat, which then tells of
+        // it: the Master's also for what the main chat sent.
+        let own = self
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.conversation_key == key && !topic.deleted && !topic.superseded);
+        let destination = own
+            .and_then(|topic| topic.destination.clone())
+            .unwrap_or_else(|| destination.clone());
         match self
             .state
             .held_inputs
             .iter_mut()
             .find(|receipt| receipt.conversation_key == key)
         {
-            Some(receipt) => receipt.sequences.push(sequence),
+            Some(receipt) => {
+                let place = receipt.sequences.partition_point(|held| *held < sequence);
+                receipt.sequences.insert(place, sequence);
+            }
             None => self.state.held_inputs.push(HeldReceipt {
                 conversation_key: key.into(),
-                destination: destination.clone(),
+                destination,
                 sequences: vec![sequence],
                 recovery_notified: false,
             }),
@@ -599,13 +609,7 @@ impl Router {
         self.state
             .held_inputs
             .retain(|receipt| receipt.conversation_key != key);
-        self.state.held_inputs.push(HeldReceipt {
-            conversation_key: key.into(),
-            destination: update.destination.clone(),
-            sequences: vec![update.sequence],
-            recovery_notified: false,
-        });
-        self.save()?;
+        self.record_held_input(key, &update.destination, update.sequence)?;
         let mut retained = update.clone();
         if let Some((_, process)) = &mut retained.album_target {
             // prompt_target has verified the exact resume launch receipt.
@@ -619,6 +623,7 @@ impl Router {
                 after_exit: false,
                 lost: None,
                 behind_last_answer: false,
+                wait: Default::default(),
             },
         );
         self.notice(&update.destination, "The exact conversation was resumed, but its terminal is not ready. Your original prompt has not been submitted and is held only in this worker's memory. Resolve local approval or questions in the provider terminal; held prompts will then be submitted once in order. Do not resend while held. If the messaging worker restarts, unsent prompt text cannot be recovered and must be sent again after checking readiness.")
@@ -642,26 +647,10 @@ impl Router {
             self.rejected_input(update, Refusal::HeldFull, full)?;
             return Ok(false);
         }
-        match self
-            .state
-            .held_inputs
-            .iter_mut()
-            .find(|receipt| receipt.conversation_key == key)
-        {
-            Some(receipt) => {
-                let place = receipt
-                    .sequences
-                    .partition_point(|held| *held < update.sequence);
-                receipt.sequences.insert(place, update.sequence);
-            }
-            None => self.state.held_inputs.push(HeldReceipt {
-                conversation_key: key.into(),
-                destination: update.destination.clone(),
-                sequences: vec![update.sequence],
-                recovery_notified: false,
-            }),
-        }
-        self.save()?;
+        self.record_held_input(key, &update.destination, update.sequence)?;
+        // Tried and held again, it waits on as before.
+        let wait = self.waited.take_if(|(waited, _)| waited == key);
+        let wait = wait.map(|(_, wait)| wait).unwrap_or_default();
         let updates = &mut self
             .held_prompts
             .entry(key.into())
@@ -671,31 +660,12 @@ impl Router {
                 after_exit: false,
                 lost: None,
                 behind_last_answer: false,
+                wait,
             })
             .updates;
         let place = updates.partition_point(|held| held.sequence < update.sequence);
         updates.insert(place, update.clone());
         Ok(true)
-    }
-
-    /// Marks the owner's held message as waiting, with its Cancel, where its
-    /// platform can: false where the chat has to say it.
-    pub(super) fn show_waiting(&mut self, update: &Incoming) -> Result<bool> {
-        let Some(message) = update.message_id.as_deref() else {
-            return Ok(false);
-        };
-        let marked = self
-            .effect()?
-            .input_delivery(
-                &update.destination,
-                message,
-                Some(crate::app_wire::Receipt::Waiting),
-            )
-            .unwrap_or(false);
-        let _ = self
-            .effect()?
-            .input_cancellable(&update.destination, message);
-        Ok(marked)
     }
 
     pub(super) fn hold_followup_prompt(&mut self, update: &Incoming, key: &str) -> Result<()> {
@@ -730,13 +700,14 @@ impl Router {
             .updates
             .push_back(retained);
         // Where the owner's message shows it, it waits behind the others.
-        self.show_waiting(update)?;
+        self.show_held(update)?;
+        self.show_why(key, update);
         Ok(())
     }
 
-    /// Takes the owner's message out of the queue held for its agent, when
-    /// it waits there; true when it did. A resumed agent's first prompt,
-    /// whose submission may be under way, stays.
+    /// Takes the owner's message out of the queue held for its agent, or from
+    /// behind a send still on its way, when it waits there; true when it did.
+    /// A resumed agent's first prompt, whose submission may be under way, stays.
     pub(super) fn cancel_held(&mut self, destination: &Destination, message: &str) -> Result<bool> {
         let Some((key, place)) = self.held_prompts.iter().find_map(|(key, held)| {
             held.updates
@@ -747,7 +718,7 @@ impl Router {
                 })
                 .map(|place| (key.clone(), place))
         }) else {
-            return Ok(false);
+            return self.cancel_behind(destination, message);
         };
         let sequence = self.held_prompts[&key].updates[place].sequence;
         let submitting = self.state.topics.iter().any(|topic| {
@@ -759,18 +730,58 @@ impl Router {
         }
         let held = self.held_prompts.get_mut(&key).unwrap();
         held.updates.remove(place);
+        if place == 0 {
+            held.wait.next_try = None;
+        }
         let empty = held.updates.is_empty();
         if empty {
             self.held_prompts.remove(&key);
         }
-        for receipt in &mut self.state.held_inputs {
-            if receipt.conversation_key == key {
-                receipt.sequences.retain(|held| *held != sequence);
-            }
+        self.release_held_input(&key, sequence);
+        self.disown(sequence);
+        self.save()?;
+        Ok(true)
+    }
+
+    /// [`Self::cancel_held`] for a message being transcribed, whose
+    /// transcription stops, or one behind its chat's send, which is on its way
+    /// off this thread or being transcribed.
+    fn cancel_behind(&mut self, destination: &Destination, message: &str) -> Result<bool> {
+        let heard = self.spoken.iter_mut().find(|send| {
+            send.job.is_some()
+                && send.update.destination == *destination
+                && send.update.message_id.as_deref() == Some(message)
+        });
+        if let Some(send) = heard {
+            // It stays, settled, for the input that waits behind it.
+            send.job = None;
+            let sequence = send.update.sequence;
+            self.state.spoken.retain(|receipt| {
+                receipt.destination != *destination || receipt.sequence != sequence
+            });
+            self.disown(sequence);
+            self.save()?;
+            return Ok(true);
         }
-        self.state
-            .held_inputs
-            .retain(|receipt| !receipt.sequences.is_empty());
+        let sending = self
+            .sending
+            .iter_mut()
+            .map(|send| (&send.key, &mut send.held));
+        let spoken = self
+            .spoken
+            .iter_mut()
+            .map(|send| (&send.key, &mut send.held));
+        let cancelled = sending.chain(spoken).find_map(|(key, held)| {
+            let place = held.iter().position(|update| {
+                update.destination == *destination && update.message_id.as_deref() == Some(message)
+            })?;
+            Some((key.clone(), held.remove(place)?.sequence))
+        });
+        let Some((key, sequence)) = cancelled else {
+            return Ok(false);
+        };
+        self.release_held_input(&key, sequence);
+        self.disown(sequence);
         self.save()?;
         Ok(true)
     }
@@ -788,47 +799,21 @@ impl Router {
         if held.updates.is_empty() {
             self.held_prompts.remove(key);
         }
-        self.dropped(key, &dropped)
+        self.dropped(key, &dropped)?;
+        Ok(waiting::dropped_line(dropped.len()))
     }
 
-    /// All that waits in memory for conversation `old`, which goes by `key` now:
-    /// held messages, those behind a voice note, a send or an album, and the
-    /// dialog they wait on.
-    pub(super) fn rekey_waiting(&mut self, old: &str, key: &str) {
-        let rebind = |target: &mut Option<(String, String)>| {
-            if let Some((conversation, process)) = target
-                && conversation == old
-            {
+    /// The rest of an album under way for conversation `old`, whose chat is
+    /// `key`'s now, the /stop that waits there, and the dialog it shows.
+    pub(super) fn carry_waiting(&mut self, old: &str, key: &str) {
+        for (conversation, _) in self.album_targets().flatten() {
+            if conversation == old {
                 key.clone_into(conversation);
-                *process = topics::same_form(process, key);
-            }
-        };
-        if let Some(mut held) = self.held_prompts.remove(old) {
-            held.process_key = topics::same_form(&held.process_key, key);
-            for update in &mut held.updates {
-                rebind(&mut update.album_target);
-            }
-            self.held_prompts.insert(key.to_owned(), held);
-        }
-        for send in self.spoken.iter_mut().filter(|send| send.key == old) {
-            key.clone_into(&mut send.key);
-            send.agent.1 = topics::same_form(&send.agent.1, key);
-            key.clone_into(&mut send.agent.2);
-            rebind(&mut send.update.album_target);
-            for update in &mut send.held {
-                rebind(&mut update.album_target);
             }
         }
-        for send in self.sending.iter_mut().filter(|send| send.key == old) {
-            key.clone_into(&mut send.key);
-            send.agent.process_key = topics::same_form(&send.agent.process_key, key);
-            key.clone_into(&mut send.agent.conversation_key);
-            rebind(&mut send.update.album_target);
-            for update in &mut send.held {
-                rebind(&mut update.album_target);
-            }
+        if let Some(stop) = self.held_stops.remove(old) {
+            self.held_stops.insert(key.to_owned(), stop);
         }
-        self.album_targets().for_each(rebind);
         if let Some(dialog) = self.dialogs.remove(old) {
             self.dialogs.insert(key.to_owned(), dialog);
         }
@@ -843,6 +828,9 @@ impl Router {
         }
         if let Some(retried) = self.retried.remove(old) {
             self.retried.insert(key.to_owned(), retried);
+        }
+        if let Some(restored) = self.restored.remove(old) {
+            self.restored.insert(key.to_owned(), restored);
         }
         if self.screen_held.remove(old) {
             self.screen_held.insert(key.to_owned());
@@ -866,7 +854,7 @@ impl Router {
             self.recovered.push(destination.clone());
             self.state.held_inputs[index].recovery_notified = true;
             self.save()?;
-            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, an agent stopping, or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
+            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, an agent stopping, or a voice message being transcribed, when Vendetta restarted. They were not sent and will not go by themselves: send them again, in order."))?;
         }
         Ok(())
     }
@@ -879,6 +867,10 @@ impl Router {
         let keys: Vec<_> = self.held_prompts.keys().cloned().collect();
         for key in keys {
             self.refused = None;
+            // What came after a /stop that waits goes after it.
+            if self.held_stops.contains_key(&key) {
+                continue;
+            }
             let held = &self.held_prompts[&key];
             let update = held.updates.front().context("Empty held prompt queue")?;
             // `settle_exits` sends or drops these once their agent has exited.
@@ -900,9 +892,17 @@ impl Router {
                 continue;
             }
             // Held prompts wait behind a marked send being transcribed or a send
-            // currently confirming off-thread.
+            // currently confirming off-thread, of this chat or another of the
+            // conversation's.
             let destination = update.destination.clone();
-            if self.spoken_pending(&destination) || self.sending_ahead(&destination)?.is_some() {
+            if self.spoken_pending(&destination)
+                || self.spoken.iter().any(|send| send.key == key)
+                || self
+                    .sending_first(|send| {
+                        send.key == key || send.update.destination == destination
+                    })?
+                    .is_some()
+            {
                 continue;
             }
             let held = &self.held_prompts[&key];
@@ -911,7 +911,7 @@ impl Router {
                 topic.conversation_key == key
                     && !topic.deleted
                     && !topic.superseded
-                    && topic.destination.as_ref() == Some(&update.destination)
+                    && self.chat_of(topic, &update.destination)
             });
             let listed = agents.iter().find(|agent| agent.conversation_key == key);
             let alone = listed.is_some_and(|agent| unique(&agents, agent));
@@ -949,11 +949,21 @@ impl Router {
                     AgentState::Idle | AgentState::Input | AgentState::Running
                 )
             {
+                self.blocked_again(&key);
+                self.say_why(&key, agent, None)?;
                 continue;
             }
             // Not known to be ready: it waits, and the other chats' go on.
-            if !self.takes_input(agent) {
+            if let Some(blocked) = self.reading(agent, |router| router.input_block(agent)) {
                 self.active()?;
+                self.blocked_again(&key);
+                self.say_why(&key, agent, Some(blocked))?;
+                continue;
+            }
+            // Refused though it read as ready: tried again, less and less often.
+            let next_try = self.held_prompts[&key].wait.next_try;
+            if next_try.is_some_and(|next| Instant::now() < next) {
+                self.say_why(&key, agent, Some(waiting::Block::Reason(None)))?;
                 continue;
             }
             if self.held_prompts[&key].after_exit && agent.stopping_ms.is_some() {
@@ -988,7 +998,14 @@ impl Router {
             self.save()?;
             // Reuse every normal input guard and final pre-send readiness check.
             self.retry(&key, &update);
+            let wait = std::mem::take(&mut held.wait);
+            held.wait.stop_drops = wait.stop_drops;
+            self.waited = Some((key.clone(), wait));
             let mut result = self.handle_input(&update, Some(agent));
+            if result.as_ref().is_err_and(unlisted::untaken) {
+                result = self.hold_unlisted(&update);
+            }
+            self.waited = None;
             match &result {
                 Ok(()) => delivery_event(DeliveryEvent::Handled, &update, None),
                 Err(error) => {
@@ -1003,6 +1020,7 @@ impl Router {
                     result = Ok(());
                 }
             }
+            self.settle_held(&key, &update);
             if !held.updates.is_empty() {
                 // Held again behind a new question: the rest wait after it.
                 match self.held_prompts.get_mut(&key) {

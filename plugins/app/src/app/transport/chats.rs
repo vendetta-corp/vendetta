@@ -81,10 +81,22 @@ impl App {
         if removed {
             state.persisted.group_names.remove(from);
         }
-        if moved.is_empty() && !removed {
-            return Ok(());
+        if !moved.is_empty() || removed {
+            state.save()?;
         }
-        state.save()?;
+        // What waits for the router finds its chat by its group too.
+        for update in &mut state.incoming {
+            let Destination { thread, group, .. } = &mut update.destination;
+            if group.as_deref() == Some(from)
+                && threads.is_none_or(|threads| {
+                    thread
+                        .as_ref()
+                        .is_some_and(|thread| threads.contains(thread))
+                })
+            {
+                *group = Some(into.to_owned());
+            }
+        }
         for topic in moved.iter().filter(|topic| !topic.deleted) {
             state.emit_topic(topic);
         }
@@ -134,6 +146,7 @@ impl App {
             avatar: None,
             pins: Vec::new(),
             start: None,
+            chat: None,
             launch: None,
             fleet_key: None,
             worker: None,
@@ -216,26 +229,6 @@ impl App {
         Ok(state.topic(&topic).is_some_and(|topic| topic.name == name))
     }
 
-    /// The chat's newest message, by its ID, which is its time: one the owner
-    /// read or has yet to, or one sent since this process started. What
-    /// history showed again says nothing of the chat.
-    pub(super) fn chat_activity(&self, destination: &Destination) -> Option<u64> {
-        let state = self.hub.lock();
-        let topic = Self::check(&state, destination).ok()??;
-        let meta = state.topic(&topic)?;
-        let shown = state
-            .messages
-            .get(&Some(topic.clone()))
-            .into_iter()
-            .flatten();
-        shown
-            .filter(|message| !message.history)
-            .filter_map(|message| message.id.parse().ok())
-            .chain(meta.unread.iter().copied())
-            .chain((meta.read > 0).then_some(meta.read))
-            .max()
-    }
-
     pub(super) fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
         let mut state = self.hub.lock();
         let topic =
@@ -255,11 +248,7 @@ impl App {
             .retain(|chat| chat.topic.as_deref() != Some(topic.as_str()));
         state.save()?;
         state.forget_avatar(avatar.as_ref());
-        state.messages.remove(&Some(topic.clone()));
-        state.tools.remove(&topic);
-        state.subagents.remove(&topic);
-        state.shown_pins.remove(&topic);
-        state.emit(json!({"type": "topic_deleted", "topic": topic}));
+        state.drop_topic(&topic);
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
@@ -295,6 +284,7 @@ impl App {
                     turn_started_ms: chat.turn_started_ms,
                     stopping_ms: chat.stopping_ms,
                     stale_build: chat.stale_build.clone(),
+                    deletion: chat.deletion.clone(),
                     master: chat.master,
                     managers: chat.managers.clone(),
                     ended: chat.ended.clone(),
@@ -306,5 +296,18 @@ impl App {
         state.set_chats(chats);
         drop(state);
         self.hub.changed.notify_all();
+    }
+}
+
+impl State {
+    /// What is held of a chat that is deleted now, and the devices' chat.
+    pub(in crate::app) fn drop_topic(&mut self, topic: &str) {
+        self.drop_messages(topic);
+        self.followed
+            .retain(|held| held.topic.as_deref() != Some(topic));
+        self.tools.remove(topic);
+        self.subagents.remove(topic);
+        self.shown_pins.remove(topic);
+        self.emit(json!({"type": "topic_deleted", "topic": topic}));
     }
 }

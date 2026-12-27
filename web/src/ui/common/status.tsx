@@ -1,7 +1,9 @@
 // A chat's own marks, team tags, the sandbox's, and a project's.
-import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, Flame, Laptop, Monitor, Server, Terminal, Users } from "lucide-react";
+import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, FileCog, Flame, Laptop, Monitor, Server, Terminal, Users } from "lucide-react";
 import { useState } from "react";
-import type { AgentSandbox, Avatar as ChatAvatar, SandboxState } from "../../kit/models";
+import type { AgentSandbox, Avatar as ChatAvatar, SandboxState, Topic } from "../../kit/models";
+import type { Declared } from "../../kit/wire";
+import { DECLARED_LABEL, reasonText } from "../../kit/projectFiles";
 import { deletesIn } from "../../kit/support";
 import { memberNames, memberSpoken, memberTags } from "../../kit/teams";
 import type * as Wire from "../../kit/wire";
@@ -29,33 +31,88 @@ export function ChatPicture({ avatar, size = 18, className }: { avatar?: ChatAva
   );
 }
 
+/** What each mark means, as its tooltip says it. */
+const MARK_SAYS = {
+  muted: "Muted: no notifications but its alerts",
+  declared: "Declared in the project's vendetta.toml: never deleted automatically",
+  kept: "Kept: never deleted automatically",
+  ephemeral: "Ephemeral: deleted after a while idle",
+};
+
+/** `untitled`: no tooltip of its own, where one over it says what it means (`marksSay`). */
+type Untitled = { untitled?: boolean };
+
 /** A muted agent's mark beside its name: nothing about it notifies the owner, but for its alerts. */
-export function MutedMark({ className }: { className?: string }) {
+export function MutedMark({ untitled }: Untitled) {
   return (
-    <span className={cx("muted-mark", className)} role="img" aria-label="Muted" title="Muted: no notifications but its alerts">
+    <span className="muted-mark" role="img" aria-label="Muted" title={untitled ? undefined : MARK_SAYS.muted}>
       <BellOff size={12} aria-hidden />
     </span>
   );
 }
 
 /** A kept conversation's mark beside its name: auto-delete never removes it. */
-export function KeptMark({ className }: { className?: string }) {
+export function KeptMark({ className, untitled }: Untitled & { className?: string }) {
   return (
-    <span className={cx("kept-mark", className)} role="img" aria-label="Kept" title="Kept: never deleted automatically">
+    <span className={cx("kept-mark", className)} role="img" aria-label="Kept" title={untitled ? undefined : MARK_SAYS.kept}>
       <Bookmark size={12} aria-hidden />
     </span>
   );
 }
 
 /** An ephemeral conversation's mark beside its name: it goes once idle for the server's time. */
-export function EphemeralMark({ className }: { className?: string }) {
+export function EphemeralMark({ className, untitled }: Untitled & { className?: string }) {
   return (
-    <span className={cx("ephemeral-mark", className)} role="img" aria-label="Ephemeral" title="Ephemeral: deleted after a while idle">
+    <span className={cx("ephemeral-mark", className)} role="img" aria-label="Ephemeral" title={untitled ? undefined : MARK_SAYS.ephemeral}>
       <Flame size={12} aria-hidden />
     </span>
   );
 }
 
+/**
+ * The mark of an agent its project's vendetta.toml declares: auto-delete leaves it alone. Its label adds why it is
+ * stopped, unless the row says that itself and gives no `declared`; a failed start has a warning of its own, which says so.
+ */
+export function DeclaredMark({ declared, untitled }: Untitled & { declared?: Declared }) {
+  const state = !declared || declared.failed ? undefined : declared.paused ? DECLARED_LABEL.paused : declared.idle_stopped ? DECLARED_LABEL.idle_stopped : undefined;
+  return (
+    <span className="from-file-mark" role="img" aria-label={["Declared in vendetta.toml", state].filter(Boolean).join(", ")} title={untitled ? undefined : MARK_SAYS.declared}>
+      <FileCog size={12} aria-hidden />
+    </span>
+  );
+}
+
+type Marked = Pick<Topic, "muted" | "declared" | "kept" | "ephemeral" | "start">;
+
+/** A declared agent's failed start and why, as its row's warning says it; none where it did not fail, or starts again. */
+export const failedStart = (topic?: Pick<Topic, "declared" | "start">): string | undefined => (topic?.declared?.failed && !topic.start ? `Failed to start: ${reasonText(topic.declared.failed)}` : undefined);
+
+/** What a chat's marks mean, for a tooltip where something lies over them: each on a line of its own. */
+export function marksSay(topic: Marked): string[] {
+  const failed = failedStart(topic);
+  return [
+    ...(failed ? [failed] : []),
+    ...(topic.muted ? [MARK_SAYS.muted] : []),
+    ...(topic.declared ? [MARK_SAYS.declared] : []),
+    ...(topic.kept ? [MARK_SAYS.kept] : topic.ephemeral ? [MARK_SAYS.ephemeral] : []),
+  ];
+}
+
+/**
+ * What stays true of a chat, on its row and in its header, as on iOS: muted, declared in a file, kept or ephemeral.
+ * All follow its name; on a phone the name keeps `muted` alone, and the others (`stays`) follow the place under it.
+ */
+export function ChatMarks({ topic, untitled, only }: Untitled & { topic: Marked; only?: "muted" | "stays" }) {
+  const muted = only !== "stays" && topic.muted && <MutedMark untitled={untitled} />;
+  if (only === "muted") return muted || null;
+  return (
+    <>
+      {muted}
+      {topic.declared && <DeclaredMark declared={topic.declared} untitled={untitled} />}
+      {topic.kept ? <KeptMark untitled={untitled} /> : topic.ephemeral && <EphemeralMark untitled={untitled} />}
+    </>
+  );
+}
 
 /** How long a member's reference names its manager; shorter when it names two. */
 const MEMBER_REFERENCE = 18;

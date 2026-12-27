@@ -47,6 +47,20 @@ impl State {
         }
     }
 
+    /// Whether the page a web link names is another worker's, or a sandbox's of
+    /// this one: what is here of it may be old, so `open` reads it there.
+    pub(crate) fn page_elsewhere(&self, name: &str) -> bool {
+        match self.page_home(name) {
+            PageHome::On { .. } => true,
+            PageHome::Here(page) => self.sandboxes.iter().any(|(topic, sandbox)| {
+                self.locals.contains(topic)
+                    && page
+                        .strip_prefix(sandbox.name.as_str())
+                        .is_some_and(|rest| rest.starts_with("--"))
+            }),
+        }
+    }
+
     /// A chat's pinned pages as their files now are; a page whose file is
     /// gone is left out.
     pub(super) fn pins(&self, topic: &TopicMeta) -> Vec<wire::Pin> {
@@ -127,11 +141,16 @@ impl State {
 
     /// A page by name as the web client opens it: its current blob ID and
     /// title, and the chat it was last delivered or pinned in (`null` for
-    /// the root chat or none).
-    pub(crate) fn open_page(&self, page: &str) -> Result<Value> {
-        let own = match self.page_home(page) {
-            PageHome::Here(own) => own,
-            PageHome::On { .. } => page.to_owned(),
+    /// the root chat or none). `copy`: what is here of another worker's may be
+    /// older than the page, as is all that is left of a worker's no longer in
+    /// the fleet.
+    pub(crate) fn open_page(&self, page: &str, copy: bool) -> Result<Value> {
+        let (own, left) = match self.page_home(page) {
+            PageHome::Here(own) => {
+                let left = own.contains('~');
+                (own, left)
+            }
+            PageHome::On { .. } => (page.to_owned(), false),
         };
         let page = own.as_str();
         ensure!(valid_page_name(page), "That is not a page");
@@ -139,7 +158,11 @@ impl State {
             .page_info(page)
             .context("That page is no longer in the pages folder")?;
         let topic = self.page_topic(page);
-        Ok(json!({"blob": info.blob, "title": info.title, "topic": topic}))
+        let mut opened = json!({"blob": info.blob, "title": info.title, "topic": topic});
+        if copy || left {
+            opened["copy"] = json!(true);
+        }
+        Ok(opened)
     }
 
     /// Where the agent of `topic` finds `page`, whose file here is `path`: the
@@ -281,28 +304,44 @@ pub(super) const MAX_PAGES: usize = 3;
 
 pub(super) const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Links in a reply to HTML pages inside the pages folder, as canonical
-/// paths: `file://` and absolute paths, and web links exactly
-/// `<web base>?page=<name>` for the endpoint's `public_url`, also written
-/// bare. Anything outside the folder, or not a regular `.html` file, is
+/// The pages a reply links.
+#[derive(Default)]
+pub(crate) struct Linked {
+    /// Those inside the pages folder, as canonical paths.
+    pub(crate) files: Vec<String>,
+    /// Those kept elsewhere, by name: read there when they are opened.
+    pub(crate) elsewhere: Vec<String>,
+}
+
+/// Links in a reply to HTML pages: `file://` and absolute paths, and web links
+/// to one of this endpoint's, as `web` makes them, also written bare. Anything outside the folder, or not a regular `.html` file, is
 /// ignored.
-pub(crate) fn page_links(text: &str, directory: &Path, public_url: Option<&str>) -> Vec<String> {
+pub(crate) fn page_links(
+    text: &str,
+    directory: &Path,
+    web: Option<&vendetta_protocol::WebClient>,
+    elsewhere: impl Fn(&str) -> bool,
+) -> Linked {
     use pulldown_cmark::{Event, Parser, Tag};
-    let Ok(root) = std::fs::canonicalize(directory) else {
-        return Vec::new();
-    };
-    let base = public_url.and_then(vendetta_protocol::web_base);
+    let mut linked = Linked::default();
     let web = |link: &str| {
-        let page = vendetta_protocol::linked_page(link, public_url?)?;
-        valid_page_name(&page).then(|| directory.join(format!("{page}.html")))
+        let (server, page) = vendetta_protocol::web::linked_page(link)?;
+        (server == web?.own() && valid_page_name(&page)).then_some(page)
     };
     let mut targets = Vec::new();
+    let mut named = |page: String, targets: &mut Vec<PathBuf>| {
+        if !elsewhere(&page) {
+            targets.push(directory.join(format!("{page}.html")));
+        } else if !linked.elsewhere.contains(&page) && linked.elsewhere.len() < MAX_PAGES {
+            linked.elsewhere.push(page);
+        }
+    };
     for event in Parser::new(text) {
         match event {
             Event::Start(Tag::Link { dest_url, .. }) => {
                 let target = dest_url.as_ref();
-                if let Some(path) = web(target) {
-                    targets.push(path);
+                if let Some(page) = web(target) {
+                    named(page, &mut targets);
                     continue;
                 }
                 let raw = target.strip_prefix("file://").unwrap_or(target);
@@ -310,21 +349,24 @@ pub(crate) fn page_links(text: &str, directory: &Path, public_url: Option<&str>)
             }
             // A web link written bare.
             Event::Text(text) => {
-                let Some(base) = &base else { continue };
-                let prefix = format!("{base}?page=");
-                for (at, _) in text.match_indices(&prefix) {
+                for (at, _) in text.match_indices("http") {
                     let link = text[at..]
                         .split(|ch: char| ch.is_whitespace() || "()<>[]\"'`".contains(ch))
                         .next()
                         .unwrap_or_default()
                         .trim_end_matches(['.', ',', ';', ':', '!', '?']);
-                    targets.extend(web(link));
+                    if let Some(page) = web(link) {
+                        named(page, &mut targets);
+                    }
                 }
             }
             _ => {}
         }
     }
-    let mut pages = Vec::new();
+    let Ok(root) = std::fs::canonicalize(directory) else {
+        return linked;
+    };
+    let pages = &mut linked.files;
     for path in targets {
         if !path.is_absolute() || path.extension().is_none_or(|ext| ext != "html") {
             continue;
@@ -343,7 +385,7 @@ pub(crate) fn page_links(text: &str, directory: &Path, public_url: Option<&str>)
             pages.push(path);
         }
     }
-    pages
+    linked
 }
 
 pub(super) struct Page {

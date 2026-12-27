@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
-description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-25
+description: "The iPhone app and the web app show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio files,…"
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -11,9 +11,9 @@ lead: false
 ![iPhone chat with an agent's replies, its message box saying what it is at](../../../assets/product/ios-chat.png)
 ![iPhone question card with a recommended option](../../../assets/product/ios-question.png)
 
-![The web client: a running agent's chat between the list and its changes](../../../assets/product/web-chat.png)
+![The web app: a running agent's chat between the list and its changes](../../../assets/product/web-chat.png)
 
-The iPhone app and the web client show the Master and each project's agents as chats:
+The iPhone app and the web app show the Master and each project's agents as chats:
 live state, replies as they stream, questions and approvals as cards, voice notes,
 photos, videos, audio files, documents, and pages, along with the
 [overview](/using/overview/#in-the-apps), history, [schedules](/using/scheduling/),
@@ -25,6 +25,27 @@ Elsewhere: [voice notes, Listen, voice mode, and calls](https://docs.vendetta.sh
 [marks](https://docs.vendetta.sh/using/marks/), [Progress and usage](https://docs.vendetta.sh/using/progress/),
 [keys and search](https://docs.vendetta.sh/using/search-keyboard/), and
 [muting, unread, alerts, and Live Activities](/using/notifications/).
+
+## Which computer the iPhone app is on
+
+Paired with a [coordinator](/running/coordinator/), the iPhone app shows under the list's title what it is
+connected to: the coordinator, or one of its computers. Tap it, or **Settings → Computer**, to choose
+another, the coordinator first. One without an address (`public_url` in its `[plugins.app]`) can't be
+chosen.
+
+Once you chose, the app stays there, across relaunches too. When that one can't be reached, a banner
+says so and offers the others, and the app keeps trying the chosen one. Before a choice it falls back to
+a worker [by itself](/running/coordinator/#when-the-coordinator-is-down).
+
+Chats, drafts and unsent files are kept for each computer, and show again when you go back to it.
+Messages it has not confirmed, uploads and shares wait for it too: when you go back they go on, never
+twice. One held for a day, left when the app closed, or sent before you paired the iPhone again shows
+as not confirmed, with **Send again**.
+Notifications and Live Activities come from the coordinator wherever the app is connected: the app
+connects to it for a moment whenever iOS gives it a new token for them. While the coordinator can't be
+reached they may stop; opening the app tries again, and **Settings** says whether the iPhone is
+registered. Tapping a notification opens its chat where you are, if that computer lists it too; else the
+app switches to the computer that sent it, and says so. Before a choice, a tap never switches.
 
 ## Chats
 
@@ -45,6 +66,15 @@ and Settled, folded; muted chats are left out, except one waiting on an approval
 Chats come first, then pinned projects, then the rest. The Master stays on top either way. Tap a
 section's name to fold it; on the web it stays folded until you open a chat inside it.
 
+**History → All chats** lists every chat with an agent on any of your computers, of any age, also
+one whose agent is gone or left with `/clear`; search it by title, project or computer. A chat opens
+to read, and new messages come in while it is open; **Open chat** goes to the live one. What you
+opened stays on this device until you unpair it. While a computer can't be reached, its chats say as
+of when they are shown; one whose chats can't be read is named above the list. Far behind,
+a chat opens at its newest messages and says so. A conversation that began and ended while its
+computer couldn't be reached gets its row in the list once it is back, if it is of the last day; an
+older one is here only.
+
 Within a project: pinned agents, then those its `vendetta.toml` declares, then other live agents,
 then exited ones; a new agent shows at the top of its group. Rows stay put as messages arrive and
 states change: only pinning, reordering, and an agent starting, exiting, being created, or deleted
@@ -58,11 +88,11 @@ words ("1 needs you"), on the web the one under its state. A search opens folded
 several managers shows beneath each.
 
 Pin or unpin a project or a chat from its menu; pins are the same on every device and in the
-chooser. **Edit pins**, in the web client's Ctrl+K, and **More → Pins** on the iPhone reorder pinned
+chooser. **Edit pins**, in the web app's Ctrl+K, and **More → Pins** on the iPhone reorder pinned
 projects. A dragged chat moves
 only among its group's rows, a dragged manager among its peers with its team folded.
 
-In the web client, a rail at the left holds every screen, the plugins' and the app's own, each with
+In the web app, a rail at the left holds every screen, the plugins' and the app's own, each with
 its count and its key (in the tooltip, and as a chip while Alt is held); your plan's usage and
 Settings are at its foot. With Settings → Projects follow the open chat on (the default), the open
 chat's project lists all its agents and the other projects fold to their headers; at home every
@@ -137,7 +167,9 @@ A chat's menu holds, among others:
   [keeping and deleting](/using/agents/#keeping-and-deleting).
 - **Delete**: asks right there, then stops the agent if it is idle and deletes its chat,
   history, Telegram topics, and Discord channels; its files stay. Refused for the Master, a
-  kept chat, a manager whose team has members, and an agent working or asking.
+  kept chat, a manager whose team has members, and an agent working or asking. While its
+  computer is off, the chat says "Will be deleted when mini is back", with **Take back**; if
+  that computer keeps it, the chat stays and says why.
 - **Managers…**: add and remove its managers. **Remove from manager** beneath a manager
   leaves that team.
 - **Restart agent**, **Usage & context**, **Team model & effort**, the chat's picture, and
@@ -145,8 +177,7 @@ A chat's menu holds, among others:
 
 Agents link other chats, or one reply in one, as `vendetta://conversation/…`. Tapping
 one opens that chat at the reply and highlights it, whether the agent that wrote it runs
-in a sandbox, on this worker or on another. A chat's address in the web client,
-`?conversation=HASH&reply=ANCHOR`, does the same.
+in a sandbox, on this worker or on another. A chat's [web link](#links) does the same.
 
 ## Sending
 
@@ -216,6 +247,13 @@ terminal. A card that can no longer be answered loses its buttons and says why: 
 exited, the dialog closed or changed in the terminal, or Vendetta can no longer reach the
 session.
 
+When Claude Code finishes a plan, its card shows the whole plan, with **Approve** and **Reject**.
+Approved, Claude goes on with it in the permission mode it had before planning. **Reject** asks what
+should change; what you write, if anything, reaches Claude, which goes on planning. A plan that
+changes gets a new card. Answer it in its chat or in the terminal; everywhere else it only opens its
+chat. A plan over 48 KB, a subagent's, and one under a company's managed Claude settings or a Claude
+Team or Enterprise login wait in the terminal.
+
 Answers take no press for the first 0.6 seconds after they appear or move, so a press meant for one
 request never answers the next. While a request waits in sight, what comes below it leaves it in
 place, and the button down to the end shows there is more.
@@ -280,8 +318,8 @@ page you reuse: a chat keeps up to ten pinned pages above its messages, and a pa
 agent rewrites stays pinned. Ready-made pages are [apps](/using/marketplace/).
 
 Agents link a page by the web link `vendetta page link FILE` prints. In a terminal it
-opens the page in the web client; in the apps, in the chat. With a coordinator that
-runs an app, the link opens there, whichever worker made the page. `vendetta page check FILE`
+opens the page in the web app, once [`web_address`](#web-app) is set; in the apps, in the chat. With a coordinator that
+runs an app, the link names it, whichever worker made the page. `vendetta page check FILE`
 reports what would keep a page from working: a file outside the pages folder or over
 1 MiB, network loads, browser storage, or a missing viewport, title, or dark colours.
 
@@ -290,30 +328,98 @@ reports what would keep a page from working: a file outside the pages folder or 
 The iPhone app gets pushes once `[plugins.app.apns]` is set up
 ([The iPhone app](https://docs.vendetta.sh/running/iphone-app/)). A browser shows desktop
 notifications while its tab is in the background, and with **Push notifications** on in
-Settings, with no tab open; on an iPhone the web client must be on the Home Screen
+Settings, with no tab open; on an iPhone the web app must be on the Home Screen
 first. Reading a chat, or answering its question, removes its notifications. While an
 app is open, a message for another chat shows as a banner for 5 seconds. On iPhone, tapping one,
 or a link to a chat, closes any sheet or picture over the chats; a form in it keeps what you typed for when you
 open it again. What alerts and
 what stays quiet: [Notifications](/using/notifications/).
 
-## Web client
+## Web app
 
-The app port serves the web client: open `https://HOST:8743/` and pair it
-([Connect](https://docs.vendetta.sh/start/connect/)). `install.sh` builds it into
-`~/.local/share/vendetta/web`; `[plugins.app] web` points elsewhere. Each browser is its
-own paired device. It keeps unsent attachments and voice notes, the most recently used
-256 MiB of downloaded files, and played videos and audio up to 1 GiB, and asks the
-browser not to evict them.
+The web app is a program of its own, `vendetta-web`. One computer runs it, and it works with all of
+them. It holds no login and no state, and needs no worker beside it:
+
+```sh
+vendetta plugin install web    # from source, this needs the web app's build tools
+vendetta web setup             # runs it from login on, at 127.0.0.1:8742
+```
+
+On that computer, open `http://127.0.0.1:8742` and pair it with the link `vendetta app pair` prints. With
+one computer that is all, and no setting is needed.
+
+To open it from your other devices, publish that port over TLS with `[plugins.tailscale] web =
+"vendetta-web"` in that host's config ([Tailscale](/running/plugins/#tailscale)), or with your own proxy.
+Then name the address in `web_address`, on that computer, or in `coordinator.toml` for the coordinator's
+app and every worker's:
+
+```toml
+# coordinator.toml
+[plugins.app]
+web_address = "https://vendetta.example.ts.net"
+
+[[shared]]
+settings.plugins.app.web_address = "https://vendetta.example.ts.net"
+```
+
+`vendetta people update` gives it to each person too. Open the address, and pair each browser with your
+coordinator or a computer.
+
+A computer takes the web app from `web_address` and from its own `http://127.0.0.1:8742`, and
+refuses any other website. In a browser, a computer's own address (`https://HOST:8743/`) leads to the
+web app at `web_address`, or says how to run one.
+
+- The browser's **Install**, or **Add to Home Screen**, makes it an app. On an iPhone, pair inside
+  that app: it shares nothing with Safari.
+- The browser keeps a copy of it, so it opens while that host is off. Files for voice are kept once used.
+- Over the chats it says which server it is on; tap that to choose another, the coordinator first. A
+  coordinator's computers take its pairing. **Pair another** adds one of its own.
+- Each browser is its own paired device. It keeps the most recently used 256 MiB of downloaded files, and
+  played videos and audio up to 1 GiB, and asks the browser not to evict them.
+- Each server keeps its own chats, drafts, voice notes, and unsent files there. A message still on its way, an
+  upload, or a failed message with its **Send again** waits there, and goes on when you choose that
+  server again. A day after it first went, or once you paired with that server anew, a message on its
+  way waits for **Send again** too.
+- It never moves by itself: when a server can't be reached it says so and offers the others.
+- Push notifications come from one server at a time: from your coordinator, whichever of its computers
+  the page is on. A click may open a chat on another server than yours; it says so, and only in that tab.
+- Once paired, the page reaches only the servers it is paired with, their computers, and one more while
+  you pair with it.
+- After an update it restarts by itself, and the next load is the new version.
+
+### Links
+
+With `web_address` set, every web link opens there and says which server it is about: those agents and
+Vendetta write to pages, chats, and changes, those Telegram and Discord get, and those that pair a
+browser, other people's included. Without it, a link opens in the iPhone app and in the web app's chats;
+a browser shows how to run the web app instead, so the terminal app opens a page's file, and
+`vendetta page link` prints that address too. With it, a link made before goes on to the web app too.
+
+```
+https://vendetta.example.ts.net/#/at/HOST:8743/view/PAGE
+```
+
+- What follows `#` stays in the browser, so no web server's log holds a pairing code. The page takes the
+  code out of the address as it opens.
+- A link about another server you are paired with opens in that tab alone; the next one opens on the
+  server you chose.
+- When the browser isn't paired with that server, the page says so and offers to pair. It pairs only when
+  you press **Pair**.
+- A server is known by the address it was paired at, and a coordinator's computer by the one it has now.
+  Paired under another name or port, it reads as not paired.
+- The iPhone app opens these page links, and pairs with these pairing links, from the version that came
+  with them on: update it before you set `web_address`.
+
+### Home
 
 With no chat open it shows **Home**: a line for what waits on you (project files to trust,
 schedules paused for your check), a card for each question and approval to answer in place, the replies you
 have not read, then what runs next, what is due today, and your plan's usage; with nothing waiting
 it says "All caught up".
 
-On a touch screen it takes the iPhone app's gestures: swipe a message right to reply; a
-chat right for Read, or left for Delete, Stop, Pin, and Voice note; a history row left for
-Resume, Delete, and Keep; a task right for Done or left to snooze it. Keys:
+On a touch screen it takes the iPhone app's gestures for rows: swipe a chat right for Read, or
+left for Delete, Stop, Pin, and Voice note; a history row left for Resume, Delete, and Keep; a
+task right for Done or left to snooze it. Keys:
 [Search and keyboard](https://docs.vendetta.sh/using/search-keyboard/).
 
 ## Connecting

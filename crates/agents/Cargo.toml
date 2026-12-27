@@ -23,18 +23,24 @@ vt100.workspace = true
 vendetta-base = { path = "../base" }
 vendetta-harness = { path = "../harness" }
 vendetta-media = { path = "../media" }
+vendetta-message-log = { path = "../message-log" }
 vendetta-plugins = { path = "../plugins" }
 vendetta-protocol = { path = "../protocol" }
 vendetta-protocol-rt = { path = "../protocol-rt" }
+vendetta-safe-fs = { path = "../safe-fs" }
 vendetta-scheduler = { path = "../scheduler" }
 vendetta-terminal = { path = "../terminal" }
 vendetta-ui-common = { path = "../ui-common" }
 vendetta-tmux = { path = "../tmux" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 vendetta-protocol-rt = { path = "../protocol-rt", features = ["test-hooks"] }
 vendetta-layers-testing = { path = "../layers-testing" }
+vendetta-harness-claude = { path = "../../plugins/harness-claude" }
 vendetta-harness-codex = { path = "../../plugins/harness-codex" }
 vendetta-harness-opencode = { path = "../../plugins/harness-opencode" }
 toml.workspace = true

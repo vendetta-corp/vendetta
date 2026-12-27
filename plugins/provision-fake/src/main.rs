@@ -20,7 +20,10 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs,
     io::Read,
-    os::unix::{fs::OpenOptionsExt, process::CommandExt},
+    os::{
+        fd::FromRawFd,
+        unix::{fs::OpenOptionsExt, process::CommandExt},
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -201,6 +204,8 @@ impl Fake {
         write_json(&folder.join("labels.json"), &labels)
     }
 
+    /// Runs the container, and returns once commands can enter it, as a runtime's
+    /// start does: bwrap names its child before anything is mounted for it.
     fn start(&self, name: &str) -> Result<()> {
         if self.running(name).is_some() {
             return Ok(());
@@ -224,6 +229,7 @@ impl Fake {
         command.arg("--chdir").arg(&made.spec.workdir);
         environment(&mut command, &made.env);
         let (reader, writer) = pipe()?;
+        let (up_reader, up_writer) = pipe()?;
         command
             .arg("--info-fd")
             .arg("3")
@@ -240,7 +246,7 @@ impl Fake {
         // SAFETY: only async-signal-safe calls between fork and exec.
         unsafe {
             command.pre_exec(move || {
-                if libc::dup2(writer, 3) < 0 {
+                if libc::dup2(writer, 3) < 0 || libc::dup2(up_writer, 4) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
                 libc::setsid();
@@ -248,10 +254,19 @@ impl Fake {
             });
         }
         let _bwrap = command.spawn().context("Run bwrap")?;
-        // SAFETY: the writer is ours; the child holds its own copy.
-        unsafe { libc::close(writer) };
+        // SAFETY: the writers are ours; the child holds its own copies.
+        unsafe {
+            libc::close(writer);
+            libc::close(up_writer);
+        }
         let pid = info_pid(reader).context("bwrap gave no child pid")?;
         let started = start_time(pid).context("The sandbox exited at once")?;
+        // SAFETY: the reader is ours alone.
+        let mut up = unsafe { fs::File::from_raw_fd(up_reader) };
+        ensure!(
+            up.read(&mut [0; 1])? == 1,
+            "The sandbox ended before it was up; its log says why"
+        );
         write_json(&folder.join("running.json"), &Running { pid, started })?;
         Ok(())
     }
@@ -591,6 +606,8 @@ ln -sfn .local/state/gemini "$HOME/.gemini"
 ln -sfn .local/share/gitconfig "$HOME/.gitconfig"
 ln -sfn .local/share/projects "$HOME/projects"
 printf '[include]\n\tpath = /run/vendetta-git/gitconfig\n\tpath = /run/vendetta-providers/gitconfig\n' > /etc/gitconfig
+echo >&4
+exec 4>&-
 /usr/local/bin/vendetta-entrypoint && code=0 || code=$?
 echo "provision-fake: the entrypoint exited $code"
 kill -KILL -1 2>/dev/null
@@ -868,7 +885,7 @@ fn enter(root: &Path, words: &[&str]) -> Result<()> {
     // Joining a PID namespace places only children in it.
     let status = command
         .spawn()
-        .with_context(|| format!("Run {program} in {name}"))?
+        .with_context(|| format!("Run {program} in {name}, from {}", workdir.display()))?
         .wait()?;
     use std::os::unix::process::ExitStatusExt;
     std::process::exit(
@@ -970,7 +987,6 @@ fn pipe() -> Result<(i32, i32)> {
 
 /// bwrap's `--info-fd` JSON: the PID of the sandbox's first process.
 fn info_pid(reader: i32) -> Result<i32> {
-    use std::os::fd::FromRawFd;
     // SAFETY: the reader is ours alone.
     let mut file = unsafe { fs::File::from_raw_fd(reader) };
     let mut text = String::new();

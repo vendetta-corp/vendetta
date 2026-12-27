@@ -127,7 +127,7 @@ fn wrap_person(worker: &str, person: Option<&str>) -> String {
 
 /// A worker's target's folder here, `p/KEY`: short, since a socket's path
 /// is at most 107 bytes and a shared server's is `shared/mcp/NAME.sock` in it.
-fn folder(worker: &str, id: &str) -> PathBuf {
+pub fn folder(worker: &str, id: &str) -> PathBuf {
     let key = super::digest(&format!("{worker}/{id}"));
     super::state_directory().join("p").join(&key[..12])
 }
@@ -327,7 +327,7 @@ fn ask_all(
 /// Tells worker `id` its part of a report, on a thread of its own: the
 /// plugin never waits on a worker.
 fn tell(coordinator: &Coordinator, id: &str, method: &'static str, part: Value) {
-    let Ok(link) = coordinator.router.link(id) else {
+    let Some(link) = coordinator.router.linked(id) else {
         return;
     };
     let id = id.to_owned();

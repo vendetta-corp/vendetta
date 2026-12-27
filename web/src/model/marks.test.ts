@@ -10,6 +10,7 @@ vi.mock("idb-keyval", () => {
     set: async (key: string, value: unknown, store: unknown) => void of(store).set(key, value),
     del: async (key: string, store: unknown) => void of(store).delete(key),
     clear: async (store: unknown) => of(store).clear(),
+    update: async (key: string, change: (old: unknown) => unknown, store: unknown) => void of(store).set(key, change(of(store).get(key))),
   };
 });
 vi.stubGlobal("indexedDB", {});
@@ -63,6 +64,21 @@ async function sendOne(marks: MarkStore, withVoice = false) {
   return { ok, draft };
 }
 
+it("a send beside another tab's keeps both, and its old copy goes only as the new one comes", async () => {
+  const [one, two] = [host(), host()];
+  const [here, there] = [await ready(one), await ready(two)];
+  await sendOne(here);
+  const copies: (string | undefined)[] = [];
+  const { stageMarked, forget } = two;
+  Object.assign(two, { stageMarked: (...sent: Parameters<typeof stageMarked>) => (copies.push("staged"), stageMarked(...sent)), forget: (id: string) => (copies.push("forgot"), forget(id)) });
+  const draft = addMark(newDraft("g2", "t", [photo.id]), { blob: photo.id, note: "Too light" })[0];
+  const sending = there.post({ topic: "t", replyTo: "403", text: "", marks: draft.marks, marked: [{ ...photo }] }, [{ data: new Blob(["jpg"]), numbers: [1] }], "c2", () => two.forget("c2"));
+  expect(copies).toEqual([]);
+  await sending;
+  expect(copies).toEqual(["forgot", "staged"]);
+  expect(Object.keys((await ready(host())).sends).sort()).toEqual(["c1", "c2"]);
+});
+
 describe("marked sends", () => {
   beforeEach(() => db.forEach((store) => store.clear()));
 
@@ -88,7 +104,7 @@ describe("marked sends", () => {
     const h = host();
     const marks = await ready(h);
     await sendOne(marks, true);
-    const files = db.get("vendetta-mark-files")!;
+    const files = db.get("vendetta-mark-files.new")!;
     expect(files.size).toBe(2);
     h.state = chat.apply(h.state, { type: "sent", client_id: "c1", id: "500" })[0];
     h.state = chat.apply(h.state, { type: "message", seq: 1, message: { id: "500", topic: "t", from: "owner", ts: 1, kind: "text", text: "Fix", format: "plain", client_id: "c1" } })[0];
@@ -99,7 +115,7 @@ describe("marked sends", () => {
     expect(marks.sends).toEqual({});
     expect(marks.drafts).toEqual({});
     expect(files.size).toBe(0);
-    expect(db.get("vendetta-marks")!.has("sends")).toBe(false);
+    expect(db.get("vendetta-marks.new")!.get("sends") ?? {}).toEqual({});
   });
 
   it("go again whole when one failed, under its own ID, replacing it", async () => {
@@ -122,7 +138,7 @@ describe("marked sends", () => {
     expect(Object.keys(marks.sends)).toEqual(["c1"]);
     // The draft and its recording stay until the new send is accepted.
     expect(marks.drafts.g1).toBeDefined();
-    expect(db.get("vendetta-mark-files")!.size).toBe(2);
+    expect(db.get("vendetta-mark-files.new")!.size).toBe(2);
   });
 
   it("survive a reload", async () => {
@@ -142,14 +158,14 @@ describe("marked sends", () => {
     marks.discarded("c1");
     expect(marks.sends).toEqual({});
     expect(marks.drafts.g1).toBeDefined();
-    expect([...db.get("vendetta-mark-files")!.keys()].every((k) => k.startsWith("local-voice-"))).toBe(true);
+    expect([...db.get("vendetta-mark-files.new")!.keys()].every((k) => k.startsWith("local-voice-"))).toBe(true);
   });
 
   it("say so when a recording is gone", async () => {
     const h = host();
     const marks = await ready(h);
     const { draft } = await sendOne(marks, true);
-    db.get("vendetta-mark-files")!.clear();
+    db.get("vendetta-mark-files.new")!.clear();
     expect(await marks.post({ topic: "t", replyTo: "402", text: "", marks: draft.marks, marked: [] }, [])).toBe(false);
   });
 });

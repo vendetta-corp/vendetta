@@ -4,6 +4,7 @@
 //! confirmation and restart recovery intact.
 
 use super::*;
+use super::{outcomes::cancel as press_cancel, question_menus::last_delivery};
 use std::{
     io::BufReader,
     os::unix::net::{UnixListener, UnixStream},
@@ -38,7 +39,7 @@ fn agy_agent(handle: &str, conversation: &str, process: &str) -> Value {
     })
 }
 
-fn claude_agent(handle: &str, conversation: &str, process: &str) -> Value {
+pub(super) fn claude_agent(handle: &str, conversation: &str, process: &str) -> Value {
     json!({
         "id": handle,
         "provider": "claude",
@@ -63,7 +64,7 @@ fn claude_agent(handle: &str, conversation: &str, process: &str) -> Value {
     })
 }
 
-fn harnesses_reply() -> Value {
+pub(super) fn harnesses_reply() -> Value {
     let mut value = serde_json::to_value(super::harness::fixture_harnesses()).unwrap();
     for entry in value.as_array_mut().unwrap() {
         if entry["id"] == "agy" {
@@ -77,6 +78,8 @@ struct ServerState {
     agy_started: mpsc::Sender<String>,
     agy_gate: Arc<(std::sync::Mutex<bool>, Condvar)>,
     agy_fail: bool,
+    /// The one text agy refuses.
+    agy_refuses: Option<&'static str>,
     agy_state: String,
     delivered: Vec<(String, String)>,
     interrupted: Vec<(usize, String)>,
@@ -96,6 +99,54 @@ fn agy_with_state(handle: &str, conversation: &str, process: &str, state: &str) 
     let mut v = agy_agent(handle, conversation, process);
     v["state"] = json!(state);
     v
+}
+
+/// What a worker answers to a read when nothing is there.
+pub(super) fn nothing_new(method: &str, params: &Value) -> Value {
+    match method {
+        "read_agent_messages" | "prepare_agent_messages" => json!({
+            "id": params["id"],
+            "cursor": "cur",
+            "supported": true,
+            "has_more": false,
+            "reset": false,
+            "untrusted": true,
+            "messages": [],
+        }),
+        "read_agent_progress" => json!({
+            "id": params["id"],
+            "supported": false,
+            "cursor": "",
+            "text": "",
+            "turn_id": null,
+            "reset": false,
+        }),
+        "read_agent" => json!({
+            "id": params["id"],
+            "text": "UNTRUSTED TERMINAL DATA",
+            "untrusted": true,
+            "input_ready": true,
+            "input_blocked_reason": null,
+        }),
+        "read_agent_question" => json!({
+            "id": params["id"],
+            "question": null,
+            "images_supported": true,
+        }),
+        "read_agent_dialog" => json!({"id": params["id"], "dialog": null}),
+        "read_agent_approval" => json!({"id": params["id"], "approvals": []}),
+        "read_agent_todos" => json!({"id": params["id"], "supported": false, "todos": null}),
+        "prompts" => json!({"prompts": []}),
+        "alerts" => json!({"alerts": []}),
+        "live" => json!({"activities": []}),
+        "agent_notes" => json!({"notes": []}),
+        "people" => json!({"me": {"name": "ana", "display_name": "Ana"}, "people": []}),
+        "secret_requests" => json!({"requests": []}),
+        "secret_grants" => json!({"grants": []}),
+        "deletions_list" => json!({"requests": []}),
+        "services" => json!({"services": []}),
+        _ => json!({}),
+    }
 }
 
 fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState>>) {
@@ -132,49 +183,6 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                 }
                 Ok(json!({"agents": agents}))
             }
-            "read_agent_messages" | "prepare_agent_messages" => Ok(json!({
-                "id": params["id"],
-                "cursor": "cur",
-                "supported": true,
-                "has_more": false,
-                "reset": false,
-                "untrusted": true,
-                "messages": [],
-            })),
-            "read_agent_progress" => Ok(json!({
-                "id": params["id"],
-                "supported": false,
-                "cursor": "",
-                "text": "",
-                "turn_id": null,
-                "reset": false,
-            })),
-            "read_agent" => Ok(json!({
-                "id": params["id"],
-                "text": "UNTRUSTED TERMINAL DATA",
-                "untrusted": true,
-                "input_ready": true,
-                "input_blocked_reason": null,
-            })),
-            "read_agent_question" => Ok(json!({
-                "id": params["id"],
-                "question": null,
-                "images_supported": false,
-            })),
-            "read_agent_dialog" => Ok(json!({"id": params["id"], "dialog": null})),
-            "read_agent_approval" => Ok(json!({"id": params["id"], "approvals": []})),
-            "read_agent_todos" => {
-                Ok(json!({"id": params["id"], "supported": false, "todos": null}))
-            }
-            "prompts" => Ok(json!({"prompts": []})),
-            "alerts" => Ok(json!({"alerts": []})),
-            "live" => Ok(json!({"activities": []})),
-            "agent_notes" => Ok(json!({"notes": []})),
-            "people" => Ok(json!({"me": {"name": "ana", "display_name": "Ana"}, "people": []})),
-            "secret_requests" => Ok(json!({"requests": []})),
-            "secret_grants" => Ok(json!({"grants": []})),
-            "deletions_list" => Ok(json!({"requests": []})),
-            "services" => Ok(json!({"services": []})),
             "list_history" => {
                 let s = shared.lock().unwrap();
                 let exited = json!({
@@ -215,6 +223,13 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                 s.agy_gone = true;
                 Ok(json!({"id": target, "terminated": true}))
             }
+            "send_image" => {
+                let target = params["id"].as_str().unwrap_or_default().to_owned();
+                let text = params["text"].as_str().unwrap_or_default().to_owned();
+                let mut s = shared.lock().unwrap();
+                s.delivered.push((target.clone(), text));
+                Ok(json!({"id": target, "submitted": true, "completed": false}))
+            }
             "send_message" => {
                 let target = params["id"].as_str().unwrap_or_default().to_owned();
                 let text = params["text"].as_str().unwrap_or_default().to_owned();
@@ -234,7 +249,11 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                     while !*guard {
                         guard = cv.wait(guard).unwrap();
                     }
-                    if fail {
+                    if shared.lock().unwrap().agy_refuses == Some(text.as_str()) {
+                        Ok(json!({
+                            "id": target, "submitted": false, "rejected": true, "reason": "unavailable",
+                        }))
+                    } else if fail {
                         Err(
                             "The agent did not take the message: its screen shows no sign of it"
                                 .into(),
@@ -256,7 +275,7 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                     Ok(json!({"id": target, "submitted": true, "completed": false}))
                 }
             }
-            _ => Ok(json!({})),
+            method => Ok(nothing_new(method, &params)),
         };
         let frame = match reply {
             Ok(result) => Frame::Response {
@@ -290,6 +309,7 @@ fn spawn_server(path: &Path, agy_fail: bool) -> TestServer {
         agy_started: tx,
         agy_gate: gate.clone(),
         agy_fail,
+        agy_refuses: None,
         agy_state: "idle".into(),
         delivered: Vec::new(),
         interrupted: Vec::new(),
@@ -334,7 +354,7 @@ fn slow_agy_send_runs_off_router_thread_without_blocking_other_chats_and_keeps_o
     let state_path = dir.path().join("state.json");
     let mut router = Router::open(
         state_path.clone(),
-        Backend::Client(client),
+        Backend::client(client),
         Box::new(FakeTransport(harness.clone())),
         false,
         stop,
@@ -481,7 +501,7 @@ fn off_thread_send_failure_settles_unconfirmed_and_restart_releases_inflight() {
     let state_path = dir.path().join("state.json");
     let mut router = Router::open(
         state_path.clone(),
-        Backend::Client(client),
+        Backend::client(client),
         Box::new(FakeTransport(harness.clone())),
         false,
         stop.clone(),
@@ -557,7 +577,7 @@ fn off_thread_send_failure_settles_unconfirmed_and_restart_releases_inflight() {
     let client2 = Arc::new(Client::connect(&sock, "test").unwrap());
     let mut reopened = Router::open(
         state_path,
-        Backend::Client(client2),
+        Backend::client(client2),
         Box::new(FakeTransport(harness.clone())),
         false,
         stop,
@@ -595,7 +615,7 @@ fn off_thread_send_timeout_settles_unconfirmed_and_stop_bypasses_sending_queue()
     let state_path = dir.path().join("state.json");
     let mut router = Router::open(
         state_path,
-        Backend::Client(client),
+        Backend::client(client),
         Box::new(FakeTransport(harness.clone())),
         false,
         stop,
@@ -711,6 +731,156 @@ fn off_thread_send_timeout_settles_unconfirmed_and_stop_bypasses_sending_queue()
     );
 }
 
+#[test]
+fn a_held_message_behind_a_send_on_its_way_still_waits() {
+    held_behind_a_send(Second::Goes);
+}
+
+#[test]
+fn a_held_message_behind_a_send_on_its_way_is_cancelled_and_never_sent() {
+    held_behind_a_send(Second::Cancelled);
+}
+
+#[test]
+fn a_held_message_behind_a_send_stops_waiting_once_the_agent_refused_it() {
+    held_behind_a_send(Second::Refused);
+}
+
+#[test]
+fn a_held_photo_behind_a_send_stops_waiting_once_it_went() {
+    held_behind_a_send(Second::Photo);
+}
+
+/// What becomes of the message behind the one on its way.
+#[derive(Clone, Copy, PartialEq)]
+enum Second {
+    Goes,
+    Cancelled,
+    Refused,
+    Photo,
+}
+
+/// Two messages waited for the agent to exit: the first is still on its way
+/// off the router's thread, so the second, behind it, still shows waiting,
+/// and goes after it unless the owner cancels it.
+fn held_behind_a_send(second: Second) {
+    let cancel = second == Second::Cancelled;
+    let dir = TempDir::new().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sock = dir.path().join("control.sock");
+    let TestServer {
+        state: server,
+        agy_started,
+        agy_gate,
+    } = spawn_server(&sock, false);
+    let client = Arc::new(Client::connect(&sock, "test").unwrap());
+    let harness = Arc::new(Mutex::new(Harness::default()));
+    {
+        let mut harness = harness.lock();
+        harness.telegram = true;
+        harness.holds_behind_questions = true;
+        harness.photos.insert("image".into(), image_bytes());
+    }
+    if second == Second::Refused {
+        server.lock().unwrap().agy_refuses = Some("second");
+    }
+    let mut router = Router::open(
+        dir.path().join("state.json"),
+        Backend::client(client),
+        Box::new(FakeTransport(harness.clone())),
+        false,
+        Arc::new(AtomicBool::new(false)),
+        None,
+    )
+    .unwrap();
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let mut harnesses = harnesses_reply()["harnesses"].take();
+    if second == Second::Photo {
+        for agy in harnesses.as_array_mut().unwrap() {
+            if agy["id"] == "agy" {
+                agy["capabilities"] = json!([
+                    "launch",
+                    "screen_prompts",
+                    "native_interaction",
+                    "native_images"
+                ]);
+            }
+        }
+    }
+    router.configure_harnesses(serde_json::from_value(harnesses).unwrap());
+    router.send_inline_wait = Duration::ZERO;
+    router.tick().unwrap();
+    let index = router
+        .state
+        .topics
+        .iter()
+        .position(|t| t.conversation_key == "conv-agy")
+        .unwrap();
+    let topic = &router.state.topics[index];
+    let (destination, process) = (
+        topic.destination.clone().unwrap(),
+        topic.process_key.clone(),
+    );
+    for (sequence, text) in [(1, "first"), (2, "second")] {
+        let mut message = rich_update(sequence, destination.clone());
+        message.text = Some(text.into());
+        if second == Second::Photo && sequence == 2 {
+            message.photo = Some(vendetta_media::RemotePhoto {
+                id: "image".into(),
+                unique_id: "unique".into(),
+                size: Some(image_bytes().len() as u64),
+            });
+        }
+        assert!(
+            router
+                .hold_input(&message, "conv-agy", &process, "full")
+                .unwrap()
+        );
+        assert!(router.show_held(&message).unwrap());
+    }
+
+    router.send_held(index).unwrap();
+    let wait = Duration::from_secs(5);
+    assert_eq!(agy_started.recv_timeout(wait).unwrap(), "first");
+    let waiting = Some(crate::app_wire::Receipt::Waiting);
+    assert_eq!(last_delivery(&harness, 1), waiting);
+    assert_eq!(last_delivery(&harness, 2), waiting);
+
+    let cancelled = cancel.then_some(crate::app_wire::Receipt::Cancelled);
+    if cancel {
+        press_cancel(&harness, 3, destination.clone(), "owner-message-2");
+        // Too late for the one on its way.
+        press_cancel(&harness, 4, destination, "owner-message-1");
+        router.tick().unwrap();
+        let told = harness.lock().callbacks.last().unwrap().1.clone();
+        assert!(told.starts_with("It is on its way to the agent"), "{told}");
+        assert_eq!(last_delivery(&harness, 1), waiting);
+        assert_eq!(last_delivery(&harness, 2), cancelled);
+    }
+
+    // Each stops waiting with its own receipt.
+    *agy_gate.0.lock().unwrap() = true;
+    agy_gate.1.notify_all();
+    let deadline = Instant::now() + wait;
+    while !router.sending.is_empty() {
+        assert!(Instant::now() < deadline, "the sends never settled");
+        let seen = inbox.generation();
+        router.tick().unwrap();
+        inbox.wait(seen, Duration::from_millis(20));
+    }
+    let delivered = server.lock().unwrap().delivered.clone();
+    let texts: Vec<_> = delivered.iter().map(|(_, text)| text.as_str()).collect();
+    let sent: &[&str] = match second {
+        Second::Cancelled | Second::Refused => &["first"],
+        Second::Goes | Second::Photo => &["first", "second"],
+    };
+    assert_eq!(texts, sent);
+    assert_eq!(last_delivery(&harness, 1), None);
+    assert_eq!(last_delivery(&harness, 2), cancelled);
+    assert!(router.state.held_inputs.is_empty());
+}
+
 /// In the owner's Telegram or app, `/stop` ends the agent past a send that is
 /// still confirming: what waited behind it is dropped, and the send's own
 /// outcome still shows on its message.
@@ -731,7 +901,7 @@ fn a_stop_ends_the_agent_past_a_send_still_confirming() {
         }));
         let mut router = Router::open(
             dir.path().join("state.json"),
-            Backend::Client(Arc::new(Client::connect(&sock, "test").unwrap())),
+            Backend::client(Arc::new(Client::connect(&sock, "test").unwrap())),
             Box::new(FakeTransport(harness.clone())),
             false,
             Arc::new(AtomicBool::new(false)),
@@ -808,7 +978,7 @@ fn a_message_after_a_stop_does_not_wait_behind_a_send_still_confirming() {
         }));
         let mut router = Router::open(
             dir.path().join("state.json"),
-            Backend::Client(Arc::new(Client::connect(&sock, "test").unwrap())),
+            Backend::client(Arc::new(Client::connect(&sock, "test").unwrap())),
             Box::new(FakeTransport(harness.clone())),
             false,
             Arc::new(AtomicBool::new(false)),
@@ -895,4 +1065,59 @@ fn a_message_after_a_stop_does_not_wait_behind_a_send_still_confirming() {
             "{said:?}"
         );
     }
+}
+
+/// Two messages behind a /stop that waits for agy's state: both restore the
+/// conversation after it, in order, though each is sent off the router's thread.
+#[test]
+fn messages_behind_a_waiting_stop_go_in_order_after_it() {
+    let dir = TempDir::new().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sock = dir.path().join("control.sock");
+    let TestServer { state: server, .. } = spawn_server(&sock, false);
+    let harness = Arc::new(Mutex::new(Harness {
+        telegram: true,
+        ..Harness::default()
+    }));
+    let mut router = Router::open(
+        dir.path().join("state.json"),
+        Backend::client(Arc::new(Client::connect(&sock, "test").unwrap())),
+        Box::new(FakeTransport(harness.clone())),
+        false,
+        Arc::new(AtomicBool::new(false)),
+        None,
+    )
+    .unwrap();
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.configure_harnesses(
+        serde_json::from_value(harnesses_reply()["harnesses"].clone()).unwrap(),
+    );
+    router.send_inline_wait = Duration::ZERO;
+    router.tick().unwrap();
+    let chat = router
+        .state
+        .topics
+        .iter()
+        .find(|topic| topic.conversation_key == "conv-agy")
+        .and_then(|topic| topic.destination.clone())
+        .unwrap();
+    server.lock().unwrap().agy_state = "unknown".into();
+    for (sequence, text) in [(1, "/stop"), (2, "one"), (3, "two")] {
+        let update = (sequence, text.into(), chat.clone(), true);
+        harness.lock().updates.push(update);
+        router.tick().unwrap();
+    }
+    assert!(server.lock().unwrap().closed.is_empty());
+    server.lock().unwrap().agy_state = "idle".into();
+    let deadline = Instant::now() + DETACHED;
+    while server.lock().unwrap().delivered.len() < 2 && Instant::now() < deadline {
+        let seen = inbox.generation();
+        router.tick().unwrap();
+        inbox.wait(seen, Duration::from_millis(20));
+    }
+    let server = server.lock().unwrap();
+    assert_eq!(server.closed.len(), 1);
+    let texts: Vec<_> = server.delivered.iter().map(|(_, text)| text).collect();
+    assert_eq!(texts, ["one", "two"], "{:?}", sent_text(&harness));
 }

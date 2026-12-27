@@ -27,6 +27,25 @@ test("a send its connection dropped unread goes again once, and dropped again fa
   expect(mine("Lost on the way")).toHaveLength(1);
 }, 30_000);
 
+test("a voice note still being read as the page reconnects goes once it is read", async () => {
+  const { store } = await openApp("#/topic/t4");
+  // Its audio is read once the test says so.
+  const data = new Blob(["audio"], { type: "audio/webm" });
+  let read = () => {};
+  const reading = new Promise<void>((resolve) => (read = resolve));
+  const bytes = data.arrayBuffer.bind(data);
+  data.arrayBuffer = () => reading.then(bytes);
+  store.sendVoice("t4", { kind: "voice", mime: "audio/webm", data, fileName: "note.webm", duration: 2 });
+  store.session!.reconnect();
+  expect(store.link.kind).not.toBe("online");
+  await online();
+  const note = () => all(".message--owner").filter((el) => el.querySelector(".audio")).at(-1)!;
+  expect(note().querySelector(".failed-mark")).toBeNull();
+  read();
+  await waitFor(() => expect(note().querySelector(".transcript")).toHaveTextContent("transcribed"), { timeout: 10_000 });
+  expect(await heard()).toHaveLength(1);
+}, 30_000);
+
 test("a send Vendetta took before the connection dropped clears its failure once the copy arrives", async () => {
   const { user } = await openApp("#/topic/t4");
   await mock("/drop?request=send&taken");
@@ -45,6 +64,9 @@ test("Send again says a send may run twice once another server serves, from its 
   await send(user, "Deploy it");
   const mark = () => mine("Deploy it")[0].querySelector<HTMLElement>(".failed-mark")!;
   await waitFor(() => expect(mark()).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
+  // Up again, which says who serves: from here the test does.
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).open).toBe(1));
+  await online();
   const before = (await heard()).length;
   const menu = async () => {
     await user.pointer({ keys: "[MouseRight]", target: mine("Deploy it")[0].querySelector(".bubble")! });

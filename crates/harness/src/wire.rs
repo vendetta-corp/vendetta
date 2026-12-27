@@ -8,7 +8,7 @@ pub use vendetta_protocol::relayed::{
     Command, ContextUse, Credits, HistoryEntry, Info, Limit, Message, Model, OfferedModel, Session,
     ToolCall,
 };
-use vendetta_protocol::{ProgressContent, ProviderId};
+use vendetta_protocol::{MessageImage, ProgressContent, ProviderId};
 
 /// Who answers on a harness socket.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +126,9 @@ pub struct Progress {
     /// (no `files`), when asked for (`ProgressContent::edits`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<vendetta_protocol::relayed::LiveEdit>,
+    /// Which records the responses of `text` are from, asked for with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<vendetta_protocol::Piece>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +147,22 @@ pub struct HistoryRead {
     /// When the agent's process started: what one before it was at is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_ms: Option<i64>,
+    /// Only entries up to this time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_ms: Option<i64>,
+}
+
+/// Whether the newest turn is over, and all of the background `work` named by
+/// its ids, and what the transcript shows was started, ended before that.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnOverRead {
+    pub session: SessionRef,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub work: Vec<String>,
+    /// When the agent's process started: what one before it ran is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<i64>,
 }
 
 /// What history includes besides prompts and final replies.
@@ -158,6 +177,205 @@ pub struct HistoryContent {
     /// no text; and which prompts joined a turn.
     #[serde(default)]
     pub hidden: bool,
+}
+
+/// A conversation's transcript as the message log keeps it, from `offset` on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogRead {
+    pub session: SessionRef,
+    pub offset: u64,
+    /// The `mark` of the part that ended there.
+    pub mark: u64,
+}
+
+/// The files a conversation needs to go on elsewhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFiles {
+    pub files: Vec<SessionFile>,
+    /// How many are not among them, as they cannot be read or are too many; a folder that cannot be
+    /// read is one.
+    pub left_out: u64,
+}
+
+/// A file of a conversation's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFile {
+    /// Its path within the harness's folder.
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    /// When it was written last, in nanoseconds.
+    pub modified: i64,
+}
+
+/// The transcript at exactly `path`, and a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaidSince {
+    pub session_id: String,
+    pub path: PathBuf,
+    pub at_ms: i64,
+}
+
+/// What one part of a transcript says.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogPart {
+    pub path: PathBuf,
+    /// Where this part begins: 0 when the transcript is not the one read before.
+    pub from: u64,
+    /// Where the next one does.
+    pub to: u64,
+    /// Tells whether what was read before `to` is still what is there.
+    pub mark: u64,
+    pub more: bool,
+    pub records: Vec<LogRecord>,
+}
+
+/// One thing a record says. `source` and `part` name it, the same at every reading.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogRecord {
+    pub source: String,
+    pub part: u32,
+    pub ts_ms: i64,
+    pub said: LogSaid,
+}
+
+/// The name of what a record says in one of its parts, as a live message and its row share it.
+pub fn row_source(source: &str, part: impl std::fmt::Display) -> String {
+    format!("{source}/{part}")
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum LogSaid {
+    Prompt {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<MessageImage>,
+        /// A slash command, as the harness logs it.
+        command: bool,
+        /// History leaves it out: a command, or words that may be the harness's own.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unshown: bool,
+        /// Vendetta's Mod gave it, by the record's mark.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        given: bool,
+    },
+    Reply {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<MessageImage>,
+        /// Between two steps, with the turn going on.
+        interim: bool,
+        /// The harness's own words for why the turn ended.
+        error: bool,
+    },
+    Thinking {
+        text: String,
+    },
+    /// A tool call, whose `source` is its id where it has one.
+    Call {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asks: Option<Asks>,
+        /// A string holds the beginning of one too long to keep.
+        input: serde_json::Value,
+        /// The whole line of it a running turn shows, without its key.
+        line: String,
+        /// What it asks the owner, in Markdown, when it asks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked: Option<String>,
+    },
+    /// The call named `call` ended.
+    Result {
+        call: String,
+        failed: bool,
+        /// What was answered, when the call asked the owner.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+        /// How its permission was decided, where the record says so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decided: Option<Decided>,
+    },
+    Notice {
+        what: Noted,
+        /// Its words, where it has any.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+    },
+}
+
+/// What a tool call asks the owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asks {
+    Question,
+    Approval,
+}
+
+/// How a call's permission was decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decided {
+    pub allowed: bool,
+    pub by: DecidedBy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecidedBy {
+    Owner,
+    /// One the owner or the harness set, with nobody asked.
+    Rule,
+    /// Either of them: which is not known.
+    Unknown,
+}
+
+impl LogSaid {
+    /// Whether somebody said it to the agent, whoever: a prompt, any command, an answer. Not what
+    /// comes by itself, as a finished task's notice or a compaction's summary does.
+    pub fn told(&self) -> bool {
+        matches!(
+            self,
+            Self::Prompt { .. }
+                | Self::Result {
+                    answer: Some(_),
+                    ..
+                }
+                | Self::Notice {
+                    what: Noted::Told,
+                    ..
+                }
+        )
+    }
+}
+
+/// What the log notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Noted {
+    Interrupted,
+    /// A background job of its own ended.
+    FollowUp,
+    /// Input nobody gave, as a compaction's summary.
+    Woken,
+    /// Something said to the agent that the chat does not show, as another session's message.
+    Told,
+    /// Vendetta had the harness load its plugins again.
+    Reloaded,
+    /// The reply before was sent back to the agent, and is not shown.
+    SentBack,
+    /// The error before was passed over, and is not shown.
+    Continued,
+    /// A record longer than any reader takes.
+    TooLong,
+    Unreadable,
+    /// Something seems to be said in it, in a form not known here.
+    UnknownForm,
 }
 
 /// A conversation's newest few messages, as of its transcript's size and time.

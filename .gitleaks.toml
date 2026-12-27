@@ -12,4 +12,8 @@ paths = [
   '''ios/scripts/isim-diff\.sh''',
   '''crates/kit/src/keymap\.rs''',
 ]
-regexes = ['''(vt|pp)-fixture-[A-Za-z0-9-]+''']
+regexes = [
+  '''(vt|pp)-fixture-[A-Za-z0-9-]+''',
+  '''^dGhlIHNhbXBsZSBub25jZQ==$''',  # RFC 6455's sample Sec-WebSocket-Key: "the sample nonce"
+  '''^glpat-invented-1-invented-$''',  # launch_settings_are_shared_without_credentials (vendetta-protocol): an invented value, cut as gitleaks cuts it
+]

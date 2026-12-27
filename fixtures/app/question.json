@@ -78,7 +78,8 @@
           "title": "Plugins"
         }
       ],
-      "type": "snapshot"
+      "type": "snapshot",
+      "waiting": []
     },
     {
       "seq": 11,

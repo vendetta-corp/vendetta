@@ -464,7 +464,8 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
     while Instant::now() < settled {
         assert_eq!(remote(&b, &b_folder)["state"], "running");
         assert_eq!(remote(&b, &b_folder)["place"], "host");
-        assert_eq!(agents(&b).len(), on_b, "{:?}", agents(&b));
+        let listed = agents(&b);
+        assert_eq!(listed.len(), on_b, "{listed:?}");
     }
 
     // As the apps start one, checked first: B's local project by its default
@@ -529,5 +530,47 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
         agents(&a)
             .iter()
             .all(|agent| agent["cwd"] != path(&solo).as_str())
+    );
+}
+
+/// A worker too old for a chat's id refuses the create's check, and the caller reads which one
+/// is to be updated.
+#[test]
+fn an_older_worker_is_named_as_it_refuses_a_chats_id() {
+    timers(&[("COORDINATOR_POLL", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "icons = \"text\"\n");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let _link = b.link(
+        &coordinator,
+        Arc::new(|method, params| {
+            anyhow::ensure!(method == "create_agent", "b serves no {method}");
+            anyhow::ensure!(
+                params["chat"].is_null(),
+                "unknown field `chat`, expected one of `provider`, `cwd`"
+            );
+            Ok(json!({"checked": true}))
+        }),
+    );
+    let mut check = json!({"provider": "fixture", "project_id": "chats", "place": "b",
+        "check_only": true});
+    wait(
+        || {
+            format!(
+                "b takes a create: {:?}",
+                a.try_owner("create_agent", check.clone())
+            )
+        },
+        || {
+            let checked = a.try_owner("create_agent", check.clone()).ok()?;
+            (checked["checked"] == true && checked["place"].is_null()).then_some(())
+        },
+    );
+    check["chat"] = json!("0b4f6a1e-3c1d-4d53-9a58-0d5f2c7e9b11");
+    let refused = a.try_owner("create_agent", check).unwrap_err();
+    assert_eq!(
+        format!("{refused:#}"),
+        "The computer b runs an older Vendetta. Update it, then try again."
     );
 }

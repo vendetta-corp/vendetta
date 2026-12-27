@@ -1,9 +1,9 @@
 //! Unit tests for the project-file reconciler.
 
-use super::agents::listed;
+use super::agents::{listed, listed_run};
 use super::files::fetch_change;
 use super::fleet::{shared_binding, taken_binding};
-use super::launch::{Failed, await_listed, brief_note, never_showed};
+use super::launch::{Failed, await_listed, brief_note, closed_since, never_showed};
 use super::state::{bind, claim_of, claim_start, cwd_in, record_seen, stopped_in};
 use super::*;
 use vendetta_protocol::prompt_lines::Own;
@@ -236,6 +236,45 @@ fn a_binding_moves_between_workers_as_each_names_it() {
 }
 
 #[test]
+fn a_closed_run_counts_unless_a_later_one_of_the_same_boot_was_seen() {
+    let run =
+        |boot: &str, start: u64| vendetta_protocol::process_key(boot, "omp", 7, &start.to_string());
+    let closed = |known: Option<String>, last: &str| {
+        let mut declared = bound("/a/shop", None);
+        declared.process_key = known;
+        let entry = json!({"process_key": last, "closed": true});
+        closed_since(&declared, &entry).is_some()
+    };
+    let last = run("second", 5);
+    assert!(closed(Some(last.clone()), &last));
+    assert!(closed(Some(run("second", 3)), &last));
+    // The run known is of before the computer restarted.
+    assert!(closed(Some(run("first", 90)), &last));
+    assert!(!closed(Some(run("second", 9)), &last));
+    // The owner started it since.
+    assert!(!closed(None, &last));
+}
+
+#[test]
+fn a_listing_from_before_a_start_does_not_show_the_closed_run_as_the_started_one() {
+    let mut declared = bound("/a/shop", Some("s"));
+    declared.conversation_key = Some("talk".into());
+    let run = |process: &str| json!({"conversation_key": "talk", "process_key": process});
+    let shown = |over: Option<&str>, live: &[Value]| {
+        let (found, ending) = listed_run(&declared, over, live);
+        let found = found.map(|agent| agent["process_key"].as_str().unwrap().to_owned());
+        (found, ending)
+    };
+    let (first, second) = (Some("first".to_owned()), Some("second".to_owned()));
+    assert_eq!(shown(None, &[run("first")]), (first, false));
+    // Closed, then started: still listed, it is waited for.
+    assert_eq!(shown(Some("first"), &[run("first")]), (None, true));
+    assert_eq!(shown(Some("first"), &[]), (None, false));
+    let both = [run("first"), run("second")];
+    assert_eq!(shown(Some("first"), &both), (second, false));
+}
+
+#[test]
 fn backoff_grows_and_caps() {
     assert_eq!(backoff(1), Duration::from_secs(5));
     assert_eq!(backoff(2), Duration::from_secs(30));
@@ -296,8 +335,7 @@ fn await_listed_polls_freshly_while_listed_reuses_scans() {
         fn restart(
             &mut self,
             _: &str,
-            _: bool,
-            _: Option<i64>,
+            _: vendetta_agents::agents::handle::RestartBy,
         ) -> Result<vendetta_protocol::rpc::agents::Restarted> {
             unreachable!()
         }
@@ -324,6 +362,14 @@ fn await_listed_polls_freshly_while_listed_reuses_scans() {
             unreachable!()
         }
         fn tell_team_update(&mut self, _: &str, _: &str) -> Option<String> {
+            unreachable!()
+        }
+        fn tell_elsewhere(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> vendetta_agents::agents::relay::Told {
             unreachable!()
         }
     }

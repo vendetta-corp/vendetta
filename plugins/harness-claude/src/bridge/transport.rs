@@ -364,7 +364,7 @@ pub(super) fn http(stream: &mut UnixStream) -> Result<(String, Vec<u8>)> {
             && fields[2] == "HTTP/1.1"
             && matches!(
                 fields[1],
-                "/state" | "/poll" | "/settle" | "/commands" | "/delivery"
+                "/state" | "/poll" | "/settle" | "/commands" | "/delivery" | "/row" | "/decision"
             ),
         "Invalid HTTP request"
     );

@@ -2,7 +2,10 @@
 
 use super::listings::sandbox_history;
 use super::{Handle, host_key, link, timeout, unwrap_key, wrap};
-use crate::people::{remote::Sides, sandboxes::link::Links};
+use crate::people::{
+    remote::Sides,
+    sandboxes::{chats, link::Links},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -210,6 +213,10 @@ fn delete_member(
     fields: &[&str],
 ) -> Result<Option<Value>> {
     let key = args["agent"].as_str().unwrap_or_default().to_owned();
+    // Of a removed sandbox only what is kept here is left: the host deletes that.
+    if chats::is_removed(links, &key)? {
+        return Ok(None);
+    }
     let managers: Vec<String> = vendetta_agents::agents::teams::current()
         .managers_of(&key)
         .into_iter()
@@ -226,15 +233,39 @@ fn delete_member(
         false
     };
     let entry = exited_entry(links, &key);
-    let result = match forward_keys(control, links, "delete_agent", args, fields, led) {
+    let mut args = args.clone();
+    super::lifecycle::unless_kept(control, &mut args);
+    if led {
+        args["for_manager"] = json!(true);
+    }
+    // Declared by this host's own list too, as the sandbox was last told it.
+    if args["for_manager"] == true && vendetta_agents::agents::bindings::is_declared(&key, "") {
+        use vendetta_protocol::rpc::teams::{AgentDeleted, DECLARED};
+        return Ok(Some(serde_json::to_value(AgentDeleted {
+            agent: key,
+            rejected: true,
+            reason: Some(DECLARED.into()),
+            ..AgentDeleted::default()
+        })?));
+    }
+    let result = match forward_keys(control, links, "delete_agent", &args, fields, led) {
         // One its sandbox no longer knows, such as a Master that ended before
         // its first turn, whose chats remain here: the host deletes those.
         Err(error) if !led && is_unknown_agent(&error) => return Ok(None),
-        result => result?,
+        result => result.map_err(stays)?,
     };
     if let Some(deleted) = &result
         && deleted["deleted"] == true
     {
+        // Its log here, by the name the caller gave it: the sandbox's answer names nothing.
+        let conversation = match (sandbox_identity(&key), &entry) {
+            (Some((_, inner)), _) if vendetta_protocol::conversation_identity(inner).is_some() => {
+                Some(key.clone())
+            }
+            (_, entry) => (entry.as_ref()).map(vendetta_agents::agents::lifecycle::conversation),
+        };
+        // A failure is told where it happens.
+        let _ = vendetta_agents::agents::message_log::forget(conversation.as_slice());
         // The sandbox deleted it: what the host cannot settle never says otherwise.
         let settle = || {
             // One quiet for longer than its listings go back is known here by its chats.
@@ -269,13 +300,17 @@ fn delete_member(
 fn exited_entry(links: &Arc<Links>, key: &str) -> Option<vendetta_agents::agents::history::Entry> {
     let (name, inner) = sandbox_identity(key)?;
     let link = link(links, name).ok()?;
+    let named = match vendetta_protocol::conversation_identity(inner) {
+        Some(_) => "conversation_key",
+        None => "process_key",
+    };
     let find = || {
         let (_, history) = sandbox_history(&link, usize::MAX);
         let agents = link.snapshot().agents;
         let known = agents
             .iter()
             .chain(&history)
-            .find(|one| one["conversation_key"] == inner || one["process_key"] == inner)?;
+            .find(|one| one[named] == inner)?;
         vendetta_agents::agents::lifecycle::exited_entry(
             &sandbox_key(name, known["conversation_key"].as_str()?)?,
             &sandbox_key(name, known["process_key"].as_str()?)?,
@@ -287,8 +322,56 @@ fn exited_entry(links: &Arc<Links>, key: &str) -> Option<vendetta_agents::agents
     })
 }
 
+/// Why a chat of a stopped sandbox, or of an older one, is not deleted.
+pub(super) fn stays(error: anyhow::Error) -> anyhow::Error {
+    let said = error.to_string();
+    // It would delete one started again since: it is asked once it is updated.
+    if said.contains("unknown field `unused_since_ms`") {
+        return anyhow::anyhow!("sandbox_updating: its sandbox needs the update");
+    }
+    let Some((name, why)) = said
+        .strip_prefix("sandbox_stopped: ")
+        .and_then(|said| said.split_once(' '))
+    else {
+        return error;
+    };
+    let (is, first) = match why {
+        "is stopped" => ("is stopped", "start it"),
+        _ => ("has no container", "create it again"),
+    };
+    anyhow::anyhow!(
+        "sandbox_stopped: {name} {is}, so its chat stays; {first}, then delete the chat"
+    )
+}
+
 pub(super) fn is_unknown_agent(error: &anyhow::Error) -> bool {
     error
         .chain()
         .any(|cause| cause.to_string().starts_with("unknown_agent:"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_protocol::rpc::teams::DeleteAgent;
+
+    /// An older sandbox knows no `unused_since_ms`, and would delete a chat started again.
+    #[test]
+    fn a_waiting_deletion_waits_for_a_sandbox_to_be_updated() {
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Older {
+            #[serde(rename = "agent")]
+            _agent: String,
+        }
+        let asked = DeleteAgent {
+            agent: "a".into(),
+            unused_since_ms: Some(1),
+            ..Default::default()
+        };
+        let asked = serde_json::to_value(asked).unwrap();
+        let refused = serde_json::from_value::<Older>(asked).unwrap_err();
+        let said = stays(anyhow::anyhow!("delete_agent: {refused}")).to_string();
+        assert!(vendetta_protocol::sandbox_not_ready(&said), "{said}");
+    }
 }

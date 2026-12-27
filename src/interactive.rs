@@ -5,10 +5,12 @@ use crate::config_keys::{self, Node, dotted};
 use crate::plugins::switch;
 use crate::worker::{config_edit, config_reload};
 use anyhow::{Context, Result, bail, ensure};
-use inquire::{InquireError, Password, PasswordDisplayMode, Select, Text, validator::Validation};
+use inquire::{InquireError, Password, PasswordDisplayMode, Select};
 use std::path::Path;
 use vendetta_base::project_identity::without_login;
 use vendetta_base::settings::shared::{Layers, lookup};
+
+mod line;
 
 /// The settings people change day to day, by what they do. The rest of `config.toml` is
 /// the host's own.
@@ -399,27 +401,18 @@ fn value(
         _ => help,
     };
     let help = wrapped(&help, columns() - 3);
-    let (at, was) = (parts.to_vec(), current.cloned());
-    let text = answer(
-        Text::new(&format!("{key}:"))
-            .with_initial_value(&now)
-            .with_help_message(&help)
-            .with_validator(move |text: &str| {
-                let read = words(&at, node, was.as_ref(), text)
-                    .and_then(|words| config_edit::value(node, &words));
-                let problem = match read {
-                    // Nothing typed takes the key out.
-                    _ if text.is_empty() => None,
-                    Ok(value) => node.and_then(|node| node.problem(&value)),
-                    Err(error) => Some(error.to_string()),
-                };
-                Ok(match problem {
-                    Some(problem) => Validation::Invalid(problem.into()),
-                    None => Validation::Valid,
-                })
-            })
-            .prompt(),
-    )?;
+    let text = line::ask(&format!("{key}:"), &now, &help, |text| {
+        // Nothing typed takes the key out.
+        if text.is_empty() {
+            return None;
+        }
+        let read =
+            words(parts, node, current, text).and_then(|words| config_edit::value(node, &words));
+        match read {
+            Ok(value) => node.and_then(|node| node.problem(&value)),
+            Err(error) => Some(error.to_string()),
+        }
+    })?;
     let text = match text {
         Some(text) if text.is_empty() && !list => {
             return Ok((!hidden).then(|| vec![text]));

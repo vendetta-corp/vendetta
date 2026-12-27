@@ -2,7 +2,15 @@
 //! show it as `stopping_ms`; `kill_agent` takes only a process that has one,
 //! so a Force stop never reaches another run. What a stopped agent's
 //! conversation leaves running is ended here too.
+//!
+//! `closed-agents.json` keeps which runs someone closed, for the worker whose
+//! project file declares the agent: it may be off then, and asks before it
+//! starts one again. A conversation is closed while its last run is one of
+//! these, so any later start ends that.
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::sync::Mutex;
 use vendetta_harness::wire::Process;
 use vendetta_protocol::rpc::agents::EndedBy;
@@ -40,6 +48,26 @@ pub fn set_ended(key: &str, by: Option<EndedBy>) {
     }
 }
 
+/// Process `key` is about to be ended to be resumed, unless a stop of it was
+/// asked for: whether it is.
+pub fn restarts(key: &str) -> bool {
+    let mut ended = ENDED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, by)) = ended.iter_mut().find(|(other, _)| other == key) {
+        if *by == EndedBy::Stopped {
+            return false;
+        }
+        *by = EndedBy::Restarted;
+        return true;
+    }
+    if ended.len() >= MOST {
+        ended.pop_front();
+    }
+    ended.push_back((key.to_owned(), EndedBy::Restarted));
+    true
+}
+
 /// How process `key` was ended here, or is being ended.
 pub fn ended(key: &str) -> Option<EndedBy> {
     ENDED
@@ -48,6 +76,89 @@ pub fn ended(key: &str) -> Option<EndedBy> {
         .iter()
         .find(|(other, _)| other == key)
         .map(|(_, by)| *by)
+}
+
+const CLOSED: &str = "closed-agents.json";
+const CLOSED_LOCK: &str = "closed-agents.lock";
+/// The most closed runs kept; past it the oldest that no file declares goes first.
+const MOST_CLOSED: usize = 1024;
+
+/// A run someone closed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Closed {
+    conversation: String,
+    process: String,
+}
+
+/// Notes that someone closes run `process` of `conversation`: whether this
+/// close wrote that, not one before it. A record that can't be written never
+/// keeps an agent from being stopped.
+pub fn set_closed(conversation: &str, process: &str) -> bool {
+    let declared = |run: &Closed| super::bindings::is_declared(&run.conversation, &run.process);
+    note(conversation, process, true, declared)
+}
+
+/// The run a close noted runs on after all.
+pub fn unset_closed(conversation: &str, process: &str) {
+    note(conversation, process, false, |_| false);
+}
+
+fn note(
+    conversation: &str,
+    process: &str,
+    closed: bool,
+    declared: impl Fn(&Closed) -> bool,
+) -> bool {
+    let dir = vendetta_protocol_rt::state_directory();
+    note_closed(&dir, conversation, process, closed, declared).unwrap_or_else(|error| {
+        eprintln!("Closed agents: not recorded: {error:#}");
+        false
+    })
+}
+
+fn note_closed(
+    dir: &Path,
+    conversation: &str,
+    process: &str,
+    closed: bool,
+    declared: impl Fn(&Closed) -> bool,
+) -> Result<bool> {
+    vendetta_protocol_rt::private_state_directory(dir)?;
+    let lock = vendetta_protocol_rt::open_state_file(dir, CLOSED_LOCK, true)?;
+    lock.lock()?;
+    // One that can't be read is begun anew, or no later close would last.
+    let mut runs: Vec<Closed> = super::bindings::load(dir, CLOSED).unwrap_or_default();
+    if closed == runs.iter().any(|run| run.process == process) {
+        return Ok(false);
+    }
+    runs.retain(|run| run.process != process && run.conversation != conversation);
+    if closed {
+        if runs.len() >= MOST_CLOSED {
+            runs.remove(runs.iter().position(|run| !declared(run)).unwrap_or(0));
+        }
+        runs.push(Closed {
+            conversation: conversation.to_owned(),
+            process: process.to_owned(),
+        });
+    }
+    super::bindings::save(dir, CLOSED, &runs)?;
+    Ok(true)
+}
+
+/// Marks each of a history's `entries` whose last run someone closed.
+pub fn mark_closed(entries: &mut [serde_json::Value]) {
+    let runs: Vec<Closed> =
+        super::bindings::load(&vendetta_protocol_rt::state_directory(), CLOSED).unwrap_or_default();
+    let runs: std::collections::HashSet<&str> =
+        runs.iter().map(|run| run.process.as_str()).collect();
+    for entry in entries {
+        if entry["process_key"]
+            .as_str()
+            .is_some_and(|key| runs.contains(key))
+        {
+            entry["closed"] = serde_json::json!(true);
+        }
+    }
 }
 
 use vendetta_protocol::now_ms_i64 as now_ms;
@@ -196,6 +307,52 @@ mod tests {
         }
         assert_eq!(ended("stopped"), None, "the oldest goes first");
         assert_eq!(ended("0"), Some(EndedBy::Stopped));
+    }
+
+    #[test]
+    fn a_closed_run_is_kept_until_another_and_a_declared_one_past_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = |conversation: &str, process: &str, closed: bool| {
+            let declared = |run: &Closed| run.conversation == "declared";
+            note_closed(dir.path(), conversation, process, closed, declared).unwrap()
+        };
+        let kept = || -> Vec<String> {
+            let runs: Vec<Closed> = super::super::bindings::load(dir.path(), CLOSED).unwrap();
+            runs.into_iter().map(|run| run.process).collect()
+        };
+        assert!(note("declared", "first", true));
+        assert!(note("declared", "second", true));
+        // A second close of the same run wrote nothing it could take back.
+        assert!(!note("declared", "second", true));
+        note("other", "runs on", true);
+        note("other", "runs on", false);
+        assert_eq!(kept(), ["second"]);
+        let more: Vec<Closed> = (0..MOST_CLOSED - 1)
+            .map(|number| Closed {
+                conversation: format!("c{number}"),
+                process: format!("p{number}"),
+            })
+            .collect();
+        let mut runs: Vec<Closed> = super::super::bindings::load(dir.path(), CLOSED).unwrap();
+        runs.extend(more);
+        super::super::bindings::save(dir.path(), CLOSED, &runs).unwrap();
+        note("last", "last", true);
+        let kept = kept();
+        assert_eq!((kept.len(), kept[0].as_str()), (MOST_CLOSED, "second"));
+        assert!(!kept.contains(&"p0".to_owned()) && kept.contains(&"last".to_owned()));
+    }
+
+    #[test]
+    fn a_stop_asked_for_wins_over_a_restart_whichever_comes_first() {
+        set_ended("stop first", Some(EndedBy::Stopped));
+        assert!(!restarts("stop first"));
+        assert_eq!(ended("stop first"), Some(EndedBy::Stopped));
+        assert!(restarts("restart first"));
+        assert!(restarts("restart first"));
+        assert_eq!(ended("restart first"), Some(EndedBy::Restarted));
+        // Seen once the process is gone, before it is resumed.
+        set_ended("restart first", Some(EndedBy::Stopped));
+        assert_eq!(ended("restart first"), Some(EndedBy::Stopped));
     }
 
     /// A process of its own, ended with the test.

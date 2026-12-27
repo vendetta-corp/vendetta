@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""The gate's guards against slow tests: a Rust test the gate runs fails it at 2 s or more, and 3 s
-of its own time (tests/fixtures/gate_budget.py), which a busy machine does not stretch (own_time.py); a light
-check fails it over its budget, alone too (run.py);
+"""The gate's guards against slow tests: a Rust test the gate runs is over the limit at 2 s or more, and 3 s
+of its own time (tests/fixtures/gate_budget.py), which a busy machine does not stretch (own_time.py), a light
+check over its budget, alone too (run.py): the gate names it, nightly fails. What run.py leaves to nightly
+after the gate;
 tests/sleeps.py refuses a fixed sleep added to test code; run.py stops a check past its time limit
 and holds one back while another of its checks holds its resource; and Deploy's trend names the checks and
 tests 20% slower than the median of recent rounds (tests/fixtures/trend.py), and leaves `deploy = "after"`
@@ -12,6 +13,9 @@ Run: python3 tests/gate_guards.py
 """
 
 import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -46,6 +50,18 @@ def flagged(path, text):
     return [number for number, _ in sleeps.findings(path, text, set(range(1, text.count('\n') + 2)))]
 
 
+def generated_cases():
+    """The apps' wire types, changed by hand, need the test of the package that generates them."""
+    import run
+    if not shutil.which('cargo'):
+        return
+    entry = next(entry for entry in run.load()['test'] if entry['run'] == 'tests/rust-tests')
+    for path in ('web/src/kit/wire.ts', 'ios/Packages/VendettaKit/Sources/VendettaKit/Wire.swift'):
+        chosen = run.narrow_rust(entry, [path, 'web/src/main.tsx'])
+        check(f'{path} selects the tests of the package that generates it',
+              chosen and '-p vendetta-app-wire' in chosen['run'], chosen)
+
+
 def temporary_folder_cases():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
@@ -54,7 +70,7 @@ def temporary_folder_cases():
         cargo = root / 'bin/cargo'
         cargo.write_text('#!/bin/sh\necho stand-in cargo\n')
         cargo.chmod(0o755)
-        env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+        env = {name: value for name, value in os.environ.items() if not name.startswith(('GIT_', 'VENDETTA_LIMITS'))}
         env |= {'TMPDIR': str(root / 'tmp'), 'PATH': f'{root / "bin"}:{env["PATH"]}', 'CARGO_TARGET_DIR': str(root / 'target')}
         run = lambda: subprocess.run([ROOT / 'tests/rust-tests', '-p', 'x'], env=env, capture_output=True,
                                      text=True, timeout=30)
@@ -233,10 +249,18 @@ def budget_cases():
             nextest(101, stderr='error: no matching package')
             argv = sys.argv
             sys.argv = ['gate_budget.py', '--code', '0', '-p', 'x', '--package=y', '-E', 'test(z)']
-            with contextlib.redirect_stderr(io.StringIO()) as printed:
+            before = len(asked)
+            with mock.patch.dict(os.environ, {'VENDETTA_LIMITS': 'say'}), contextlib.redirect_stdout(io.StringIO()) as printed:
+                code = gate_budget.main()
+            check('the gate names a slow test and passes, running nothing again', code == 0 and len(asked) == before
+                  and printed.getvalue() == f'{gate_budget.SAID}: bin-a slow took 4.0 s of 2 s\n', printed.getvalue())
+            with mock.patch.dict(os.environ, {'VENDETTA_LIMITS': 'fail'}), contextlib.redirect_stderr(io.StringIO()) as printed:
+                with mock.patch.object(gate_budget.trend, 'slow_list', lambda config: {a}):
+                    marked = gate_budget.main()
                 code = gate_budget.main()
             sys.argv = argv
-            check('the gate says the budget rerun did not run, and why',
+            check('nightly passes one marked slow', marked == 0)
+            check('nightly says the budget rerun did not run, and why',
                   code == 1 and 'the budget rerun did not run' in printed.getvalue()
                   and 'no matching package' in printed.getvalue(), printed.getvalue())
             check('and leaves no report, so that its rerun is the whole gate', not report.exists())
@@ -322,10 +346,10 @@ def rust_rerun_cases():
         root = Path(folder).resolve()
         (root / 'bin').mkdir()
         (root / 'tests/fixtures').mkdir(parents=True)
-        for name in ('rust-tests', 'fixtures/gate_budget.py', 'fixtures/own_time.py'):
+        for name in ('rust-tests', 'fixtures/gate_budget.py', 'fixtures/own_time.py', 'fixtures/trend.py'):
             shutil.copy(ROOT / 'tests' / name, root / 'tests' / name)
         report = lambda profile: root / 'target/nextest' / profile / 'junit.xml'
-        for profile in ('gate', 'budget'):
+        for profile in ('gate', 'budget', 'whole'):
             report(profile).parent.mkdir(parents=True)
         cargo = root / 'bin/cargo'
         cargo.write_text('#!/bin/sh\n[ "$2" = --version ] && exit\necho "cargo $NEXTEST_PROFILE $*"\n'
@@ -334,7 +358,7 @@ def rust_rerun_cases():
                          '[ -z "$WRITES" ] || printf %s "$WRITES" > "target/nextest/$NEXTEST_PROFILE/junit.xml"\n'
                          '[ -z "$STOP" ] || kill -TERM $PPID\nexit "$CODE"\n')
         cargo.chmod(0o755)
-        env = {name: value for name, value in os.environ.items() if not name.startswith(('GIT_', 'NEXTEST'))}
+        env = {name: value for name, value in os.environ.items() if not name.startswith(('GIT_', 'NEXTEST', 'VENDETTA_LIMITS'))}
         env |= {'PATH': f'{root / "bin"}:{env["PATH"]}', 'CARGO_TARGET_DIR': str(root / 'elsewhere'), 'TMPDIR': folder}
         case = '<testsuites><testsuite name="a"><testcase name="t" classname="a" time="{}">{}</testcase></testsuite></testsuites>'
         broke, slow = case.format(1, '<failure/>'), case.format(5, '')
@@ -348,9 +372,20 @@ def rust_rerun_cases():
               and '(binary_id(=a) & test(=t))' in again.stdout and '-p a' in again.stdout and '--workspace' not in again.stdout,
               (first, again))
         # Its measuring does not run here (exit 101), which only a test over the budget asks for.
-        again = tests('--gate', '--failed', '-p', 'a', code=0, writes=slow, RERUN='101')
-        check('a failed test that passes when run again is held to the budget', again.returncode == 1
+        tests('-p', 'a', code=100, writes=broke)
+        again = tests('--failed', '-p', 'a', code=0, writes=slow, RERUN='101', VENDETTA_LIMITS='fail')
+        check('a failed test that passes when run again is held to nightly\'s limit', again.returncode == 1
               and 'the budget rerun did not run' in again.stderr, again)
+        whole = tests(code=0, writes=slow, RERUN='101', VENDETTA_LIMITS='fail')
+        plain = tests(code=0, writes=slow, RERUN='101')
+        after = tests('-p', 'a', code=0, writes=slow, RERUN='101', VENDETTA_LIMITS='say')
+        check('and after the gate the slow tests that run then too', after.returncode == 0
+              and gate_budget.SAID in after.stdout, after)
+        said = tests('--gate', '-p', 'a', code=0, writes=slow, RERUN='101')
+        check('the limit is nightly\'s: the gate only names a slow test, a whole run by hand does not judge it',
+              (whole.returncode, plain.returncode, said.returncode) == (1, 0, 0)
+              and gate_budget.SAID in said.stdout and gate_budget.SAID not in plain.stdout, (whole, plain, said))
+        tests('--gate', '-p', 'a', code=100, writes=broke)
         built = tests('--gate', '-p', 'a', code=101)
         check('a build that fails leaves no report', built.returncode == 101 and not report('gate').exists(), built)
         again = tests('--gate', '--failed', '-p', 'a', code=101)
@@ -500,7 +535,7 @@ def after_cases():
     tier, after = listed(), listed('--after')
     checks = lambda text: [line.strip() for line in text.splitlines() if line.startswith('  ') and not line.startswith('    ')]
     check('the round leaves the iOS checks to after its push, and says so',
-          'ios/scripts/isim-smoke.sh --build' not in checks(tier) and 'python3 tests/tmux_smoke.py' in checks(tier)
+          'ios/scripts/isim-smoke.sh --build' not in checks(tier) and 'python3 tests/no_tmux.py' in checks(tier)
           and 'After the push (deploy = "after"): ios/scripts/isim-smoke.sh --build' in tier, tier)
     check('--after runs only them', checks(after) and all(c.startswith('ios/') for c in checks(after))
           and 'ios/scripts/isim-smoke.sh --build' in checks(after), after)
@@ -532,6 +567,458 @@ def plan_cases():
             code = run.main()
         check('a change of nothing has an empty plan', code == 0 and json.loads(file.read_text())
               == {'groups': [], 'here': [], 'deploy': [], 'nightly': []}, file.read_text())
+
+
+def after_gate_cases():
+    """What nightly.yml runs for a change the gate passed: its nightly checks, no gate check, and of the Rust
+    tests those of the packages it reaches that have slow ones; its jobs, few for a few checks."""
+    import run
+    def listed(*paths, flags=('--after-gate',)):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / 'plan.json'
+            done = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), '--tier', 'nightly', *flags, '--hosted',
+                                   '--plan', str(file), *paths], cwd=ROOT, capture_output=True, text=True, timeout=60)
+            lines = done.stdout.partition('Checks:\n')[2].splitlines()
+            return [line.strip() for line in lines if line.startswith('  ') and line[2] != ' '], json.loads(file.read_text())
+    runs, plan = listed('crates/tmux/src/lib.rs')
+    check('after the gate: the nightly checks, and no gate check', 'python3 tests/tmux_history.py' in runs
+          and not any(run.startswith(('cargo fmt', 'cargo clippy', 'python3 tests/sleeps.py')) for run in runs), runs)
+    rust = [run for run in runs if run.startswith('tests/rust-tests')]
+    check('the Rust tests of the packages it reaches with slow ones', len(rust) == 1 and ' -p vendetta-agents' in rust[0]
+          and ' -p vendetta-tmux' not in rust[0], runs)
+    check('a web check that needs the worker runs where it is built', run.group(
+        {'run': 'cd website/docs && x', 'before': ['itest']}, 'nightly') == 'other')
+    check('the jobs it needs', {'group': 'other', 'shard': '1/1'} in plan['jobs'] or {'group': 'other', 'shard': '1/2'} in plan['jobs'], plan)
+    check('Cargo.lock, whose tests the gate does not run: every Rust test', 'tests/rust-tests' in listed('Cargo.lock')[0])
+    runs, plan = listed('docs/dev/gate.md')
+    check('a change the gate checked whole leaves nothing', runs == [] and plan['jobs'] == [], (runs, plan))
+    _, plan = listed(flags=())
+    check('a whole nightly: every group, the large ones in their shards', [job['shard'] for job in plan['jobs']
+          if job['group'] == 'other'] == ['1/4', '2/4', '3/4', '4/4'] and 'kit' not in plan['groups'], plan)
+
+
+def own_group_cases():
+    """Each job narrows its own checks alone: the Rust job has no bun, others need no cargo."""
+    changed = ['web/src/main.tsx', 'crates/tmux/src/lib.rs']
+    with tempfile.TemporaryDirectory() as folder:
+        def tools(name, *more):
+            """A PATH of git, Chrome and MORE."""
+            path = Path(folder) / name
+            path.mkdir()
+            (path / 'git').symlink_to(shutil.which('git'))
+            stubs = {'google-chrome': '', 'cargo': 'exit 1', 'bun': """echo '{"full": null, "specs": ["e2e/chat.spec.ts"], "seconds": 5, "why": {"e2e/chat.spec.ts": ["x"]}}'"""}
+            for stub in ('google-chrome', *more):
+                (path / stub).write_text(f'#!/bin/sh\n{stubs[stub]}\n')
+                (path / stub).chmod(0o755)
+            return str(path)
+
+        def ran(path, *flags):
+            done = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), '--tier', 'nightly', '--after-gate', '--hosted',
+                                   *flags, *changed], cwd=ROOT, capture_output=True, text=True, timeout=60, env={**os.environ, 'PATH': path})
+            return done.returncode, done.stdout + done.stderr
+
+        bare, bun = tools('bare'), tools('bun', 'bun')
+        code, out = ran(tools('cargo', 'cargo'), '--group', 'lint', '--group', 'rust')
+        check('the Rust job without bun leaves the web e2e to its own', code == 0 and 'tests/rust-tests' in out and 'bun run e2e' not in out, out)
+        code, out = ran(bun, '--group', 'e2e')
+        check('the e2e job without cargo runs the web e2e, cut to its specs', code == 0 and 'bun run e2e e2e/chat.spec.ts' in out, out)
+        code, out = ran(bare, '--group', 'e2e')
+        check('the e2e job without bun fails, and does not leave the web e2e out', code != 0, out)
+        code, out = ran(bare)
+        check('by hand without bun the web e2e is skipped, and named', code == 0 and 'Skipped, needs bun, not installed here: cd web' in out, out)
+
+
+def quarantine_cases():
+    """After the gate a quarantined check is named and left to nightly, and what is over a limit only named."""
+    import run
+    with tempfile.TemporaryDirectory() as folder:
+        def ran(*flags):
+            seen = []
+            with (mock.patch.object(sys, 'argv', ['run.py', '--tier', 'nightly', *flags, 'tests/tmux_smoke.py']),
+                  mock.patch.object(run, 'plan', lambda *args: seen.append((args[4], os.environ['VENDETTA_LIMITS']))),
+                  mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()) as printed):
+                run.gate({})
+            return *seen[0], printed.getvalue()
+        file = str(Path(folder) / 'plan.json')
+        runs, limits, said = ran('--after-gate', '--plan', file)
+        check('after the gate a quarantined check is left to nightly, and named', 'python3 tests/tmux_smoke.py' not in runs
+              and 'Quarantined, left to nightly: python3 tests/tmux_smoke.py (#1061)' in said, (runs, said))
+        check('and a limit fails nothing', limits == 'say', limits)
+        runs, limits, _ = ran('--plan', file)
+        check('nightly runs it, and fails on a limit', 'python3 tests/tmux_smoke.py' in runs and limits == 'fail', (runs, limits))
+
+
+def spec_cases():
+    """The web e2e after the gate: every spec the change needs, and all when the map cannot tell."""
+    import run
+    entry = {'run': 'cd web && bun run e2e'}
+    names = [*(f'e2e/s{i}.spec.ts' for i in range(14)), 'e2e/chat-perf.spec.ts']
+    chosen = {'full': '', 'specs': names, 'why': {name: ['a'] for name in names}, 'seconds': 1400}
+
+    def narrowed(answer, quarantined=(), **more):
+        done = subprocess.CompletedProcess([], 0, json.dumps(answer), '')
+        with mock.patch.object(run.subprocess, 'run', lambda *args, **kwargs: done):
+            return run.narrow(entry, 'HEAD', [], [], ['e2e/chat.spec.ts'], list(quarantined), **more)['run']
+
+    def shared(seconds):
+        """The web e2e of each nightly job, from a whole `run.py --after-gate --shard K/N`."""
+        answer = json.dumps({**chosen, 'seconds': seconds})
+        found = []
+        real, config = subprocess.run, {**run.load(), 'test': [{**entry, 'impact': True, 'tier': 'nightly', 'paths': ['web/x']},
+                                                              {'run': 'cd web && a', 'tier': 'nightly', 'paths': ['web/x']}]}
+        stand_in = lambda argv, **kwargs: (subprocess.CompletedProcess(argv, 0, answer, '') if argv[:1] == ['bun']
+                                           else real(argv, **kwargs))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, 'load', lambda: config), \
+                mock.patch.object(run.subprocess, 'run', stand_in), mock.patch.dict(os.environ):
+            def ran(*flags):
+                argv = ['run.py', '--tier', 'nightly', '--after-gate', *flags, 'web/x']
+                with mock.patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()) as printed:
+                    run.gate({})
+                return [line for line in printed.getvalue().splitlines() if line.startswith('  cd web')]
+            file = Path(folder) / 'plan.json'
+            ran('--plan', str(file))
+            for job in json.loads(file.read_text())['jobs']:
+                found.append([line for line in ran('--group', job['group'], '--shard', job['shard']) if 'e2e' in line])
+        return found
+    long, short = shared(2400), shared(300)
+    check('a long web e2e after the gate goes into four jobs, a shard of it in each, and the other web checks beside them',
+          sorted(len(job) for job in long) == [0, 1, 1, 1, 1] and sorted(job[0][-11:] for job in long if job) == [f'--shard={k}/4' for k in range(1, 5)], long)
+    check('a short one into one', sum(len(job) for job in short) == 1 and '--shard' not in str(short), short)
+    count = lambda text: text.count('.spec.ts')
+    check('by hand at most ten specs, after the gate all of them', count(narrowed(chosen)) == run.IMPACT_SPECS
+          and count(narrowed(chosen, whole=True)) == 14
+          and '-perf' not in narrowed(chosen) + narrowed(chosen, whole=True), narrowed(chosen, whole=True))
+    full = {**chosen, 'full': 'a helper changed'}
+    check('when the map cannot tell, the core ones by hand and every one after the gate',
+          count(narrowed(full)) == 1 and narrowed(full, whole=True) == entry['run'], narrowed(full, whole=True))
+    left = narrowed(full, ['web/e2e/chat.spec.ts'], whole=True)
+    check('but not a quarantined one', ' e2e/chat.spec.ts' not in left and count(left) > 10 and '-perf.spec.ts' not in left, left)
+
+
+def last_green_cases():
+    """Where a run on main starts (.github/scripts/last-green), on made-up runs."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+        env |= {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t',
+                'GITHUB_REPOSITORY': 'x/y', 'PATH': f'{root / "bin"}:{env["PATH"]}'}
+        git = lambda *args: subprocess.run(['git', '-C', folder, *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+        git('init', '-q', '-b', 'main')
+        shas = []
+        for name in 'abcde':
+            git('commit', '-q', '--allow-empty', '-m', name)
+            shas.append(git('rev-parse', 'HEAD'))
+        # GitHub's answers: green runs alone for status=success, else a page, or with --paginate every one.
+        (root / 'bin').mkdir()
+        (root / 'bin/gh').write_text(f"""#!/bin/sh
+case "$*" in *status=success*) files={root}/green ;; *--paginate*) files="{root}/page1 {root}/page2" ;; *) files={root}/page1 ;; esac
+while [ "$1" != --jq ]; do shift; done
+jq -r "$2" $files
+""")
+        (root / 'bin/gh').chmod(0o755)
+
+        def base(green, page1=(), page2=()):
+            for name, runs in (('green', green), ('page1', page1), ('page2', page2)):
+                (root / name).write_text(json.dumps({'workflow_runs': [
+                    {'head_sha': sha, 'event': event} for sha, event in runs]}))
+            done = subprocess.run([ROOT / '.github/scripts/last-green', 'after-merge.yml'], cwd=folder, env=env, capture_output=True, text=True)
+            return done.stdout.strip() or done.stderr
+        a, b, c, d, e = shas
+        check('a red merge between is in the next run: it starts at the newest green one',
+              base([(b, 'push'), (a, 'push')], [(e, 'push'), (d, 'push'), (c, 'push')]) == b)
+        check("not at a fork's run, or at a commit main does not hold",
+              base([(d, 'pull_request'), ('1' * 40, 'push'), (b, 'push')]) == b)
+        check('with none green, before the oldest of all runs, past the first page',
+              base([], [(e, 'push'), (d, 'push')], [(c, 'push'), (b, 'push')]) == a)
+        check('with no run at all, the last commit', base([]) == d)
+        git('checkout', '-q', c)
+        check('a run of an older commit does not start at a newer one', base([(e, 'push'), (b, 'push')]) == b)
+
+
+def ask_again_cases():
+    """Which red runs ask for their runners again (.github/scripts/ask-again), on made-up runs."""
+    short = 'The job was not acquired by Runner of type hosted even after multiple attempts'
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / 'gh').write_text(f"""#!/bin/sh
+case "$2 $*" in *rerun*) echo "$2" >> {root}/asked; exit ;; */jobs*) file=jobs ;; */annotations*) file=$(echo "$2" | cut -d/ -f5) ;; */workflows/*) echo "$2" > {root}/listed; file=newest ;; *) file=run ;; esac
+while [ "$1" != --jq ]; do shift; done
+jq -r "$2" {root}/$file
+""")
+        (root / 'gh').chmod(0o755)
+
+        def asked(*jobs, newest=7, workflow='after-merge', event='push', status='completed', ended='failure'):
+            (root / 'asked').unlink(missing_ok=True)
+            (root / 'jobs').write_text(json.dumps({'jobs': [{'id': 100 + at, 'name': name, 'conclusion': conclusion}
+                                                            for at, (name, conclusion, _) in enumerate(jobs)]}))
+            for at, (*_, message) in enumerate(jobs):
+                (root / str(100 + at)).write_text(json.dumps([{'message': message}] if message else []))
+            (root / 'run').write_text(json.dumps({'workflow_id': 5, 'head_branch': 'a&b', 'path': f'.github/workflows/{workflow}.yml'}))
+            (root / 'newest').write_text(json.dumps({'workflow_runs': [
+                {'id': newest, 'event': event, 'status': status, 'conclusion': ended}, {'id': 7, 'event': 'push', 'status': 'completed'}]}))
+            done = subprocess.run([ROOT / '.github/scripts/ask-again', '7'], capture_output=True, text=True,
+                                  env={**os.environ, 'GITHUB_REPOSITORY': 'x/y', 'PATH': f'{root}:{os.environ["PATH"]}'})
+            check('ask-again ends well', done.returncode == 0, done)
+            return (root / 'asked').read_text() if (root / 'asked').exists() else ''
+        mac, other, result = ('build / mac 1/2', 'cancelled', short), ('nightly / web', 'success', ''), ('result', 'failure', '')
+        check('a run red only for want of a runner asks again', asked(mac, other, ('gate / rust', 'cancelled', short), ('gate / gate', 'failure', ''), result) == 'repos/x/y/actions/runs/7/rerun-failed-jobs\n')
+        check('not one with a check that failed', asked(mac, ('nightly / rust', 'failure', ''), result) == '')
+        check("nor one whose gate failed", asked(mac, ('gate / rust', 'failure', ''), ('gate / gate', 'failure', ''), result) == '')
+        for name in ('gate / gate', 'result'):
+            check(f'one whose {name} had no runner asks', asked(other, (name, 'cancelled', short)) != '')
+        check('not one whose job ran out of time', asked(mac, ('macos', 'cancelled', 'exceeded the maximum execution time'), result) == '')
+        check('not one a newer run that ended follows', asked(mac, result, newest=8) == '')
+        for status in ('pending', 'in_progress'):
+            check(f'one whose newer run is {status} asks', asked(mac, result, newest=8, status=status, ended=None) != '')
+        check('and one whose newer run never ran', asked(mac, result, newest=8, ended='cancelled') != '')
+        check('its branch is named whole', 'branch=a%26b' in (root / 'listed').read_text())
+        check("a fork's pull request is no newer run", asked(mac, result, newest=8, event='pull_request') != '')
+        check('nor is another release', asked(mac, result, newest=8, workflow='release') != '')
+        check('not one cancelled before a job began', asked(other) == '')
+
+
+def cache_cases():
+    """Which caches go (.github/scripts/drop-old-caches), on made-up ones."""
+    loader = importlib.machinery.SourceFileLoader('drop_old_caches', str(ROOT / '.github/scripts/drop-old-caches'))
+    drop = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    with mock.patch.object(sys, 'dont_write_bytecode', True):
+        loader.exec_module(drop)
+    at = lambda clock: f'2026-01-02T{clock}:00Z'
+
+    def cache(key, made, ref='refs/heads/main', read='01:00', version='v'):
+        return {'id': 1, 'key': key, 'ref': ref, 'version': version, 'created_at': at(made)[:-1] + '.5Z',
+                'last_accessed_at': at(read), 'size_in_bytes': 1}
+
+    def run(made, event='push', branch='main', base='main'):
+        return {'id': 5, 'created_at': at(made), 'event': event, 'head_branch': branch,
+                'pull_requests': [{'base': {'ref': base}}] if event == 'pull_request' else []}
+
+    def goes(caches, *runs, closed=True, stays=False):
+        pull = lambda number: {'state': 'closed' if closed else 'open', 'head': {'ref': 'mine'}}
+        return [each['key'] for each, _, kept in drop.choose(caches, runs, pull, drop.when(at('12:00'))) if bool(kept) == stays]
+    name = 'v0-rust-gate-Linux-x64-e55c3c94-'
+    old, new = cache(name + 'aaaaaaaa', '02:00'), cache(name + 'bbbbbbbb', '10:00', read='11:00')
+    check('of two copies the older goes', goes([old, new]) == goes([new, old]) == [old['key']])
+    check('a run begun before the newer was saved keeps it', goes([old, new], run('09:59')) == []
+          and goes([old, new], run('09:59', 'pull_request', 'mine')) == [])
+    check('one begun later does not', goes([old, new], run('10:01'), run('10:01', 'pull_request', 'mine')) == [old['key']])
+    check('unless it may have an older lock', goes([old, new], run('11:00', 'workflow_dispatch', 'mine')) == []
+          and goes([old, new], run('11:00', 'pull_request', 'mine', 'stack')) == [])
+    check('the one read last stays', goes([{**old, 'last_accessed_at': at('11:10')}, new]) == [])
+    check('one just read stays', goes([{**old, 'last_accessed_at': at('11:50')}, {**new, 'last_accessed_at': at('11:55')}]) == [])
+    tried = []
+
+    def api(path, *flags):
+        tried.append(path)
+        if path.endswith('/1'):
+            raise subprocess.CalledProcessError(1, 'gh')
+    listed = {'actions_caches': [{**old, 'id': 1}, {**old, 'id': 2}, new], 'workflow_runs': []}
+    with mock.patch.multiple(drop, api=api, pages=lambda path, key: listed[key]), \
+            mock.patch.object(sys, 'argv', ['drop', '--delete']), contextlib.redirect_stdout(io.StringIO()) as said:
+        code = drop.main()
+    check('one that cannot be dropped does not stop the rest', code == 1 and len(tried) == 2 and 'Dropped: 1 caches' in said.getvalue(),
+          said.getvalue())
+    check('what stays for now is told', goes([old, new], run('09:00'), stays=True) == [old['key']])
+    debs = [cache('apt-vm ' + digit * 64 + run, made) for digit, run, made in (('a', '-7-1', '01:00'), ('a', '-8-1', '02:00'))]
+    check('an older copy of the packages goes too', goes([*debs[:1], {**debs[1], 'last_accessed_at': at('11:00')}]) == [debs[0]['key']])
+    others = [cache('v0-rust-gate-Linux-x64-11111111-aaaaaaaa', '01:00'), cache(name + 'cccccccc', '01:00', version='w'),
+              cache('v0-rust-web-Linux-x64-e55c3c94-aaaaaaaa', '01:00'), cache('bun-1', '01:00'), cache('bun-2', '02:00')]
+    check('another cache, environment or version is not a copy', goes([new, *others]) == [])
+    pull = cache(name + 'dddddddd', '11:00', 'refs/pull/3/merge')
+    check("a pull request's is no newer copy, and goes once that is closed", goes([new, pull]) == [pull['key']]
+          and goes([new, pull], closed=False) == [])
+    check('not while its last run goes on', goes([pull], run('11:00', 'pull_request', 'mine')) == [])
+    branch = cache(name + 'eeeeeeee', '11:00', 'refs/heads/a/b')
+    check("a branch's goes, not while a run of it goes on", goes([branch]) == [branch['key']]
+          and goes([branch], run('11:00', 'workflow_dispatch', 'a/b')) == [])
+
+
+def retry_cases():
+    """A runner's download that fails is tried again, and one that hangs once more (.github/scripts/retry)."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / 'sudo').write_text(f'#!/bin/sh\necho "$1" >> {root}/root\nexec "$@"\n')
+        (root / 'sudo').chmod(0o755)
+
+        def tried(script, *before):
+            (root / 'tries').write_text('')
+            done = subprocess.run([ROOT / '.github/scripts/retry', *before, 'sh', '-c', f'echo x >> {root}/tries; {script}'],
+                                  capture_output=True, text=True, timeout=60,
+                                  env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_LIMIT': '1', 'RETRY_PAUSE': '0'})
+            return done.returncode, len((root / 'tries').read_text().split())
+        check('what fails twice and then works is tried three times', tried(f'[ $(wc -l < {root}/tries) -ge 3 ]') == (0, 3))
+        check('what always fails, five times', tried('exit 7') == (1, 5))
+        for name, text in (('apt-get', f'[ -e {root}/mended ]'), ('dpkg', f'echo "$*" >> {root}/mended')):
+            (root / name).write_text(f'#!/bin/sh\n{text}\n')
+            (root / name).chmod(0o755)
+        done = subprocess.run([ROOT / '.github/scripts/retry', 'sudo', 'apt-get', 'install', 'x'], capture_output=True, text=True,
+                              env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_PAUSE': '0'})
+        check('an apt install that failed is tried again on a mended dpkg', done.returncode == 0
+              and (root / 'mended').read_text() == '--configure -a\n', done.stderr)
+        (root / 'root').unlink()
+        if not shutil.which('timeout'):
+            print('skipped: no `timeout` here, so nothing stops what hangs')
+            return
+        # As a slow mirror: each try brings one more file, and hangs until it has four.
+        (root / 'debs').mkdir()
+        (root / 'apt-get').write_text(f'#!/bin/sh\nn=$(ls {root}/debs | wc -l)\n[ $n -lt "$2" ] || exec sleep 50\n'  # sleep-ok: stopped after a second
+                                      f'head -c 9000 /dev/urandom > {root}/debs/$n\n[ $n -ge 3 ] || exec sleep 50\n')  # sleep-ok: the same
+        slow = lambda most, command=('sudo', 'apt-get', 'install'), **more: subprocess.run([ROOT / '.github/scripts/retry', *command, most], capture_output=True,
+                                           text=True, timeout=60, env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_LIMIT': '1',
+                                                                       'RETRY_PAUSE': '0', 'RETRY_APT': f'{root}/debs', **more}).returncode
+        check('an apt that gets further each time goes on', slow('9') == 0 and len(list((root / 'debs').iterdir())) == 4)
+        for file in (root / 'debs').iterdir():
+            file.unlink()
+        check('one that stops getting further is given up', slow('2') == 1 and len(list((root / 'debs').iterdir())) == 2)
+        many = slow('9', RETRY_TOTAL='0')
+        check('nor does one that gets further go on past the time for all', many == 1 and len(list((root / 'debs').iterdir())) == 3)
+        for file in (root / 'debs').iterdir():
+            file.unlink()
+        (root / 'mended').unlink()
+        (root / 'dnf').write_text((root / 'apt-get').read_text())
+        (root / 'dnf').chmod(0o755)
+        check('a dnf that gets further each time goes on, with no dpkg', slow('9', ('dnf', '-y'), RETRY_DNF=f'{root}/debs') == 0
+              and len(list((root / 'debs').iterdir())) == 4 and not (root / 'mended').exists())
+        (root / 'root').unlink()
+        check('what hangs, twice', tried('exec sleep 50') == (1, 2))  # sleep-ok: stopped after a second
+        check('what hangs under sudo is stopped by root', tried('exec sleep 50', 'sudo') == (1, 2)  # sleep-ok: the same
+              and (root / 'root').read_text() == 'timeout\ntimeout\n')
+
+
+def programs_cases():
+    """The tests' programs, which two jobs build and the others take (tests/fixtures/itest_build.py, fetch-programs)."""
+    from fixtures import itest_build
+    if shutil.which('cargo'):
+        built = itest_build.packages()
+        check('the fake provisioner is built with the default packages', 'vendetta-provision-fake' in built and 'vendetta' in built
+              and 'vendetta-hud' not in built)
+        # tests/fleet_vm.py packs a release of this build. `-` is a script; `when=` needs GTK, which a runner lacks.
+        named = [line.split() for line in (ROOT / 'integrations/plugins.txt').read_text().splitlines() if line.startswith('bin ')]
+        made = {program for programs in built.values() for program in programs}
+        gone = [words[1] for words in named if '-' not in words[2:] and not any(word.startswith('when=') for word in words) and words[1] not in made]
+        check('the tests build every program integrations/plugins.txt names (default-members in Cargo.toml)', len(named) > 30 and not gone, str(gone))
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        parts, there = root / 'parts', root / 'itest'
+        parts.mkdir()
+        out, itest_build.OUT = itest_build.OUT, there
+        try:
+            (parts / 'failed').touch()
+            check('with no programs to come a job builds them', itest_build.fetched(parts) is False and not there.exists())
+            (parts / 'failed').unlink()
+            if shutil.which('zstd'):
+                for name in ('one', 'two'):
+                    (root / name).write_text(name)
+                    subprocess.run(['tar', '--zstd', '-cf', str(parts / f'{name}.tar.zst'), '-C', str(root), name], check=True)
+                (parts / 'done').touch()
+                check('both parts are taken', itest_build.fetched(parts) is True and {p.name for p in there.iterdir()} == {'one', 'two'})
+                (parts / 'done').unlink()
+        finally:
+            itest_build.OUT = out
+        # `gh` as GitHub answers: both parts there, then none and a job that failed.
+        gh = root / 'gh'
+
+        def fetch(text, **more):
+            gh.write_text(f'#!/bin/bash\n{text}\n')
+            gh.chmod(0o755)
+            into = root / f'into{len(list(root.iterdir()))}'
+            subprocess.run([ROOT / '.github/scripts/fetch-programs', into], capture_output=True, timeout=60, env={
+                **os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'FETCH_FIRST': '0', 'FETCH_EVERY': '0', 'GITHUB_REPOSITORY': 'o/r', 'GITHUB_RUN_ID': '1', **more})
+            return {path.name for path in into.iterdir()} - {'new'}
+        if shutil.which('timeout'):
+            gives = '*download*) for d; do :; done; for n in 1 2; do mkdir -p "$d/programs-$n"; touch "$d/programs-$n/programs-$n.tar.zst"; done;;'
+            lists = lambda *names: ('*artifacts*) jq -r "$4" <<< \'' + json.dumps({'artifacts': [
+                {'name': name, 'expired': expired} for name, expired in names]}) + "';;")
+            jobs = lambda *ends: ('*jobs*) jq -r "$4" <<< \'' + json.dumps({'jobs': [
+                {'name': f'nightly / programs {n}/2', 'status': 'completed' if end else 'in_progress', 'conclusion': end}
+                for n, end in enumerate(ends, 1)]}) + "';;")
+            one, two = ('programs-1', False), ('programs-2', False)
+            got = fetch(f'case "$*" in {lists(one, two)} {gives} esac')
+            began = time.monotonic()
+            now = fetch(f'case "$*" in {lists(one, two)} {gives} esac', FETCH_FIRST='30')
+            check('and at once when they are there already', now == got and time.monotonic() - began < 15, str(now))
+            check('the programs are fetched once both parts are there', got == {'done', 'programs-1.tar.zst', 'programs-2.tar.zst'}, str(got))
+            for name, there in {'one part': (one,), 'a part whose time is over': (one, ('programs-2', True)),
+                                'one part twice': (one, one), 'none': ()}.items():
+                got = fetch(f'case "$*" in {lists(*there)} {jobs("success", "success")} {gives} esac')
+                check(f'{name} is not taken for the set', got == {'failed'}, str(got))
+            got = fetch(f'case "$*" in {lists(one)} {jobs("success", "failure")} {gives} esac')
+            check('a job that failed to build them ends the wait', got == {'failed'}, str(got))
+            began = time.monotonic()
+            got = fetch(f'case "$*" in {lists(one)} {jobs("success", None)} {gives} esac', FETCH_MOST='2', FETCH_EVERY='0.2')
+            check('and so does the time for all', got == {'failed'} and time.monotonic() - began < 15, str(got))
+
+
+def packages_cases():
+    """Ubuntu's packages from the cache (.github/scripts/packages, packages-check), with an apt that writes down
+    what it is asked and a gpgv that takes only what says it is signed."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        debs, lists, kept, mirror = root / 'var/cache/apt/archives', root / 'var/lib/apt/lists', root / 'kept', root / 'mirror'
+        for path in (debs, lists, root / 'bin', mirror):
+            path.mkdir(parents=True)
+        digest = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        start, deb = 'mirror_dists_noble_', 'tool_1%3a2-3_amd64.deb'
+        index = f'Package: other\nVersion: 1\nArchitecture: all\nSHA256: {digest("other")}\n\nPackage: tool\nArchitecture: amd64\nVersion: 1:2-3\nSHA256: {digest("tool")}\n'
+        release = lambda suite, key: (f'-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nSuite: {suite}\nSHA256:\n {digest(index)} {len(index)} main/binary-amd64/Packages\n'
+                                      f'-----BEGIN PGP SIGNATURE-----\n{key}\n-----END PGP SIGNATURE-----\n')
+        for name, text in {f'{start}InRelease': release('noble', 'ubuntu'), f'{start}main_binary-amd64_Packages': index, deb: 'tool',
+                           f'{start}main_i18n_Translation-en': 'words', 'other_dists_noble_InRelease': release('noble', 'another'),
+                           'other_dists_noble_main_binary-amd64_Packages': index}.items():
+            (mirror / name).write_text(text)
+        stub = {'sudo': 'exec "$@"', 'timeout': 'while case $1 in -k) shift;; [0-9]*) ;; *) false;; esac; do shift; done; exec "$@"', 'dpkg': 'exit 0',
+                'gpgv': 'for file; do :; done; grep -qx ubuntu "$file" || exit 1; case "$*" in *--output*) cat "$file";; esac',
+                'apt-get': f'echo "$*" >> {root}/asked; case "$*" in update*) cp {mirror}/*_dists_* {lists}; touch {lists}/lock;; '
+                           f'*--no-download*) [ -e "{debs}/{deb}" ];; install*) cp "{mirror}/{deb}" {debs};; autoclean*) rm -f {debs}/old*;; esac'}
+        for name, text in stub.items():
+            (root / 'bin' / name).write_text(f'#!/bin/bash\n{text}\n')
+            (root / 'bin' / name).chmod(0o755)
+
+        def install(whole):
+            """What apt was asked, and what the cache's text had become when it was."""
+            (root / 'asked').write_text('')
+            (root / 'output').write_text('')
+            for path in [*debs.iterdir(), *lists.iterdir()]:
+                path.unlink()
+            done = subprocess.run([ROOT / '.github/scripts/packages', kept, 'tool'], capture_output=True, text=True, timeout=60, env={
+                **os.environ, 'PATH': f'{root}/bin:{os.environ["PATH"]}', 'PACKAGES_VAR': f'{root}/var', 'WHOLE': whole, 'RETRY_PAUSE': '0',
+                'GITHUB_OUTPUT': f'{root}/output'})
+            return done.returncode, [line.split()[0] + ' --no-download' * ('--no-download' in line) for line in (root / 'asked').read_text().splitlines()]
+        fresh = ['update', 'install', 'autoclean']
+        holds = lambda: {str(path.relative_to(kept)): path.read_text() for path in kept.rglob('*') if path.is_file()}
+        saves = lambda: (root / 'output').read_text() == 'kept=true\n'
+        whole = {f'debs/{deb}': 'tool', f'lists/{start}InRelease': release('noble', 'ubuntu'), f'lists/{start}main_binary-amd64_Packages': index}
+        check("with no cache packages come from the mirror, and are kept with Ubuntu's lists", install('') == (0, fresh) and holds() == whole and saves(), str(sorted(holds())))
+        check("with this list's cache no mirror is asked, and it is not saved again", install('true') == (0, ['install --no-download']) and not saves())
+        check('an older cache is brought up to date', install('false') == (0, fresh) and holds() == whole)
+
+        def spoilt(what, name, text):
+            path = kept / name
+            path.unlink(missing_ok=True)
+            path.symlink_to(text) if isinstance(text, Path) else path.write_text(text)
+            for exact in ('true', 'false'):
+                there = holds()
+                got = install(exact)
+                check(f'a cache with {what} is replaced' + (', whole or not' if exact == 'false' else ''),
+                      got == (0, fresh) and holds() == whole and saves(), f'{got} {sorted(there)}')
+                path.unlink(missing_ok=True)
+                path.symlink_to(text) if isinstance(text, Path) else path.write_text(text)
+            path.unlink()
+            install('')
+        (root / 'bin/apt-get').write_text((root / 'bin/apt-get').read_text().replace('*--no-download*)', '*--no-download*) false && '))
+        got = install('true')
+        check('a cache that apt does not take is replaced too', got == (0, ['install --no-download', *fresh]) and holds() == whole and saves(), str(got))
+        packages = f'lists/{start}main_binary-amd64_Packages'
+        spoilt('another package of the same size', f'debs/{deb}', 'took')
+        spoilt("another of Ubuntu's under this name", f'debs/{deb}', 'other')
+        spoilt('a package no list names', 'debs/more_1_amd64.deb', 'tool')
+        spoilt('a list its InRelease does not name', packages, index.replace('1:2-3', '1:2-4'))
+        spoilt('a list with no InRelease', 'lists/mirror_dists_noble-updates_main_binary-amd64_Packages', index)
+        spoilt('an InRelease of another key', f'lists/{start}InRelease', release('noble', 'another'))
+        spoilt('one of another suite', f'lists/{start}InRelease', release('noble-updates', 'ubuntu'))
+        spoilt('one with more after its signature', f'lists/{start}InRelease', release('noble', 'ubuntu') + 'more\n')
+        spoilt('any other file', 'lists/extended_states', 'x')
+        spoilt('a link', f'debs/{deb}', mirror / deb)
 
 
 def tools_cases():
@@ -578,18 +1065,39 @@ def creds_cases():
     check('every test that starts a coordinator gives it the systemd-creds guard', not bare, bare)
 
 
+# Their time is timers waited out and programs started: each runs beside the rest, in a process of its own.
+BESIDE = (retry_cases, packages_cases, programs_cases)
+
+
 def main():
+    for cases in BESIDE:
+        if sys.argv[1:] == [cases.__name__]:
+            cases()
+            return 1 if FAILED else 0
+    beside = [subprocess.Popen([sys.executable, __file__, cases.__name__], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+              for cases in BESIDE]
     creds_cases()
     tools_cases()
+    generated_cases()
     temporary_folder_cases()
     sleeps_cases()
     after_cases()
     plan_cases()
+    after_gate_cases()
+    own_group_cases()
+    quarantine_cases()
+    spec_cases()
+    last_green_cases()
+    ask_again_cases()
+    cache_cases()
     budget_cases()
     own_time_cases()
     rust_rerun_cases()
     trend_cases()
     run_cases()
+    for cases, process in zip(BESIDE, beside):
+        print(process.communicate()[0], end='')
+        check(f'{cases.__name__} passed', process.returncode == 0)
     print(f'\n{len(FAILED)} failed' if FAILED else '\ngate_guards: all passed')
     return 1 if FAILED else 0
 

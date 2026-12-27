@@ -1634,8 +1634,7 @@ final class AppModelTests: XCTestCase {
         MockSocket.holdsDelivery = false
         MockSocket.taken[client] = nil
         MockSocket.lost = [["client_id": .string(client), "id": .string(id), "topic": "t-running"]]
-        let first = try XCTUnwrap(MockSocket.live)
-        first.close()
+        await model.session?.reconnect()
         let accepted = await wait { self.owned(model, client).first?.delivery == .accepted }
         XCTAssertTrue(accepted)
         XCTAssertEqual(sends(client).count, 2)
@@ -2337,6 +2336,41 @@ final class AppModelTests: XCTestCase {
         let replied = await wait { model.state.messages["t-question"]?.last?.text == "Got it: **Also check evictions**" }
         XCTAssertTrue(replied, "\(model.state.messages["t-question"]?.last?.text ?? "")")
         XCTAssertTrue(MockSocket.asked.held.isEmpty)
+    }
+
+    /// Vendetta restarted while messages waited (issue 879): one it still follows by its ID stays
+    /// queued, with Cancel; one nobody follows counts no more, and never shows as read.
+    func testARestartLeavesQueuedOnlyWhatStillWaits() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let socket = try XCTUnwrap(connection(of: model))
+        let ids = ["8790000000000000001", "8790000000000000002"]
+        let queued = { ids.filter { id in model.feed("t-coach").cards?.cards.contains { $0.id == id } == true } }
+        for id in ids {
+            let message: JSON = [
+                "id": .string(id), "topic": "t-coach", "from": "owner", "ts": .number(MockSocket.base), "kind": "text",
+                "format": "plain", "text": .string("waits \(id)"), "outcome": "accepted", "receipt": "waiting", "cancellable": true,
+            ]
+            socket.event(["type": "message", "message": message])
+        }
+        let both = await wait { queued() == ids }
+        XCTAssertTrue(both)
+        guard case .object(var snapshot) = socket.snapshot() else { return XCTFail("a snapshot") }
+        snapshot["epoch"] = "restarted"
+        snapshot["waiting"] = [["topic": "t-coach", "id": .string(ids[0]), "receipt": "waiting", "cancellable": true]]
+        socket.push(.object(snapshot))
+        let one = await wait { queued() == [ids[0]] }
+        XCTAssertTrue(one)
+        XCTAssertTrue(model.canCancel(try XCTUnwrap(model.state.find("t-coach", id: ids[0]))))
+        let forgotten = try XCTUnwrap(model.state.find("t-coach", id: ids[1]), "it stays in the chat")
+        XCTAssertNil(forgotten.receipt)
+        XCTAssertFalse(model.canCancel(forgotten))
+        // A press from a card still on screen: nobody follows the other either, and its card goes.
+        socket.event(["type": "buttons_cleared", "topic": "t-coach", "id": .string(ids[0])])
+        let none = await wait { queued().isEmpty }
+        XCTAssertTrue(none)
+        XCTAssertNil(model.state.find("t-coach", id: ids[0])?.receipt)
     }
 
     /// Send now on a prompt waiting mid-turn presses `n:now` on it: the turn
@@ -3264,6 +3298,61 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(MockSocket.historyRetries, ["t-docs", "t-docs"])
     }
 
+    /// A chat deleted while its computer is off stays, says what it waits for, and is taken back.
+    func testADeletionWaitsForItsComputerAndIsTakenBack() async throws {
+        addTeardownBlock { @MainActor in
+            MockFleet.vmLinked = true
+            MockSocket.deletions = [:]
+        }
+        let model = await fleetModel()
+        MockFleet.setVmLinked(false)
+        let away = await wait { model.unreachableWorker(model.state.topics["t-coach"]) != nil }
+        XCTAssertTrue(away)
+        let menu = { () -> [ChatAction] in
+            let topic = model.state.topics["t-coach"]
+            return ChatAction.menu(for: topic!, interrupt: false, unreachable: true, hostAway: model.unreachableWorker(topic) != nil)
+                .joined().map { $0 }
+        }
+        XCTAssertTrue(menu().contains(.delete))
+        let title = model.state.displayName("t-coach")
+        let deleted = await model.delete([.chat("t-coach", title: title)])
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(model.toast?.text, "\(title) will be deleted when vm is back")
+        XCTAssertEqual(model.toast?.isError, false)
+        let waits = await wait { model.state.topics["t-coach"]?.deletion != nil }
+        XCTAssertTrue(waits, "the chat stays")
+        let note = try XCTUnwrap(model.state.topics["t-coach"]?.deletion)
+        XCTAssertEqual([note.state, note.text, note.button], ["waits", "Will be deleted when vm is back", "Take back"])
+        XCTAssertTrue(note.instead)
+        XCTAssertTrue(menu().contains(.takeBack) && !menu().contains(.delete))
+        let marked = await wait { model.feed("t-coach").look.mark == .deletes("Will be deleted when vm is back") }
+        XCTAssertTrue(marked, "its row says so")
+
+        await model.takeBackDeletion(topic: "t-coach")
+        XCTAssertEqual(model.toast?.text, "\(title) stays")
+        let back = await wait { model.state.topics["t-coach"]?.deletion == nil }
+        XCTAssertTrue(back)
+        XCTAssertTrue(model.takingBack.isEmpty)
+    }
+
+    /// One its computer kept says why over the message field, until OK.
+    func testARefusedDeletionSaysWhyUntilOK() async throws {
+        defer { MockSocket.deletions = [:] }
+        MockSocket.deletions = ["t-docs": ["state": "refused", "computer": "mini", "reason": "It is kept; stop keeping it first"]]
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let note = try XCTUnwrap(model.state.topics["t-docs"]?.deletion)
+        XCTAssertEqual(note.text, "Not deleted: it is kept; stop keeping it first")
+        XCTAssertEqual(note.button, "OK")
+        XCTAssertFalse(note.instead)
+        model.toast = nil
+        await model.takeBackDeletion(topic: "t-docs")
+        XCTAssertNil(model.toast)
+        let gone = await wait { model.state.topics["t-docs"]?.deletion == nil }
+        XCTAssertTrue(gone)
+    }
+
     func testRestartClearsAnOlderBuildAndAsksBeforeForcingABusyAgent() async throws {
         defer { MockSocket.restarted = [:] }
         let model = model()
@@ -3496,7 +3585,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(several)
         XCTAssertEqual(
             model.toast?.text,
-            "Deleted 1 of 2; It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted.")
+            "Deleted 1 of 2. Release notes was not deleted: It is working, asking, or waiting on an approval; wait for it, or interrupt it first.")
         let taxGone = await wait { model.state.topics["t-tax"] == nil }
         XCTAssertTrue(taxGone)
         XCTAssertNotNil(model.state.topics["t-notes"])
@@ -3919,8 +4008,12 @@ extension AppModelTests {
             MockFleet.setDown(false)
             MockFleet.lateKeys = false
             MockFleet.keysHeld = false
+            MockFleet.resetTimers()
+            // Its workers, else a later test's app moves to one when its link drops.
+            UserDefaults.standard.removeObject(forKey: AppModel.endpointsKey)
         }
         let model = model()
+        addTeardownBlock { @MainActor in model.leave() }
         model.start()
         _ = await wait { model.isOnline && model.synced && model.state.topics["t-running"]?.worker?.name == "vm" }
         return model
@@ -5681,6 +5774,23 @@ extension AppModelTests {
         facts.read(model, topic: topic)
         let newEffort = await wait { facts.effort == "low" }
         XCTAssertTrue(newEffort)
+    }
+
+    /// The info sheet's read out as the choice changes may be from before it: another follows, never joined to that one.
+    func testAChoiceChangedDuringTheInfoSheetsReadIsReadAgain() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        addTeardownBlock { @MainActor in MockSocket.unbound = [:] }
+        for _ in 0..<10 {
+            MockSocket.unbound = ["t-lead": 1]
+            let reader = AgentInfoReader(topic: "t-lead")
+            let first = Task(priority: .background) { await reader.read(model, asked: false) }
+            while MockSocket.unbound["t-lead"] == 1 { await Task.yield() }
+            await Task(priority: .userInitiated) { await reader.changed(model) }.value
+            await first.value
+            XCTAssertNotNil(reader.info, "the second read's")
+        }
     }
 
     /// The chat's screen reads again by itself: as the server tells of a switch, and back online

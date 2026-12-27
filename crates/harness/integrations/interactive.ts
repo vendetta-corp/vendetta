@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
@@ -66,10 +67,14 @@ export type Request = {
 /** The main loop's permission dialog the owner can answer: `vendetta_protocol::relayed::Approval`. */
 export type Approval = {
   id: string; tool: string; input: Record<string, string>; full: Record<string, string>; whole: boolean; reason: string | null;
+  /** The call that asks, by `callKey`. */
+  call?: string;
 };
-/** `replaced`: the integration on disk is no longer the one this process loaded,
+/** A tool call as its line in the apps names it: `vendetta_harness::edits::key_of`. */
+export const callKey = (id: string): string => `k${createHash("sha256").update(id).digest("hex").slice(0, 12)}`;
+/** `question_call`: the call that asks it, by `callKey`. `replaced`: the integration on disk is no longer the one this process loaded,
  * and nothing is typed in its terminal; the worker restarts it once idle. */
-export type Inspection = { question: Question | null; images_supported: boolean; approvals?: Approval[]; replaced?: boolean };
+export type Inspection = { question: Question | null; question_call?: string; images_supported: boolean; approvals?: Approval[]; replaced?: boolean };
 /** A sub-agent the session runs now, as the apps list it: `vendetta_harness::native::Subagent`. */
 export type Subagent = {
   id: string; description: string; status: "pending" | "running" | "waiting";
@@ -265,7 +270,7 @@ export function approvalArguments(input: Array<[string, unknown]>): Pick<Approva
 export function boundedApproval(value: unknown): value is Approval {
   const flat = (text: unknown, chars: number) => typeof text === "string" && [...text].length <= chars && !/\p{Cc}/u.test(text);
   const block = (text: unknown) => typeof text === "string" && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(text);
-  if (!record(value) || !keys(value, ["id", "tool", "input", "full", "whole", "reason"])) return false;
+  if (!record(value) || !keys(value, ["id", "tool", "input", "full", "whole", "reason", "call"])) return false;
   const { id, tool, input, full, whole, reason } = value;
   return typeof id === "string" && /^[a-f0-9]{32}$/.test(id) && typeof tool === "string" && !!tool && flat(tool, 128)
     && record(input) && Object.keys(input).length <= 16
@@ -273,7 +278,8 @@ export function boundedApproval(value: unknown): value is Approval {
     && record(full) && Object.keys(full).length <= MAX_ARGUMENTS
     && Object.entries(full).every(([key, text]) => !!key && flat(key, 64) && block(text))
     && Object.entries(full).reduce((bytes, [key, text]) => bytes + Buffer.byteLength(`${key}${text}`), 0) <= MAX_ARGUMENT_BYTES
-    && typeof whole === "boolean" && (reason === null || flat(reason, 300));
+    && typeof whole === "boolean" && (reason === null || flat(reason, 300))
+    && (value.call === undefined || typeof value.call === "string" && /^k[a-f0-9]{12}$/.test(value.call));
 }
 
 /** Validate the entire native snapshot; never export a truncated plan. */
@@ -471,6 +477,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         // An approval the worker would refuse is left out: the terminal still answers it.
         const approvals = adapter.approve ? (inspection.approvals ?? []).filter(boundedApproval) : [];
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, question,
+          ...(question && inspection.question_call ? { question_call: inspection.question_call } : {}),
           images_supported: !!adapter.image && inspection.images_supported, text_supported: !!adapter.text,
           ...(adapter.choice ? { choice_supported: true } : {}), ...(approvals.length ? { approvals } : {}),
           ...(inspection.replaced === true ? { replaced: true } : {}) }) + "\n");

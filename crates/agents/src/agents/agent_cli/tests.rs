@@ -126,6 +126,22 @@ fn a_resumed_process_is_matched_as_the_app_matches_it() {
         "vendetta:conversation:v1/x",
         &in_sandbox
     ));
+    // Another worker's by the terminal it has there, as its listing names it.
+    let id = "0123456789abcdef";
+    let own = "vendetta:conversation:v1/6:claude/36:4b589e36-0000-4000-8000-000000000000";
+    let elsewhere = &vendetta_protocol::worker_key(id, own).unwrap();
+    let listed = |pane: &str| {
+        json!({"server_key": "S", "tmux_session_id": "", "window": "", "pane": "",
+            "worker": {"id": id, "session": "$1", "window": "@2", "pane": pane}})
+    };
+    assert!(resumed_by(&host, elsewhere, &listed("%3")));
+    assert!(!resumed_by(&host, elsewhere, &listed("%4")));
+    let elsewhere = &vendetta_protocol::worker_key(id, key).unwrap();
+    let mut there = json!({"sandbox": {"name": "test"}, "process_key": "P2",
+        "worker": {"id": id, "session": "", "window": "", "pane": ""}});
+    assert!(resumed_by(&receipt, elsewhere, &there));
+    there["process_key"] = json!("P3");
+    assert!(!resumed_by(&receipt, elsewhere, &there));
 }
 
 /// `fixtures/app/progress-plan.json`'s command sets its snapshot.
@@ -319,6 +335,8 @@ fn worker() -> (
                 "list_projects" => json!({"projects": [{"id": "git:h.dev/o/shop", "name": "shop",
                     "color": 0, "default_place": "host", "created_ms": 0, "checkouts": [],
                     "agents": 0, "places": []}]}),
+                "list_agents" => json!({"agents": [{"id": "1", "process_key": "p",
+                    "conversation_key": "claude:live"}]}),
                 "create_agent" => {
                     let _ = asked.send(params);
                     json!({"process_key": "p"})
@@ -332,6 +350,20 @@ fn worker() -> (
     });
     let client = vendetta_protocol_rt::Client::over(near, "cli").unwrap();
     (client, creates)
+}
+
+/// A sandbox's update resumes agents that may have come back by themselves.
+#[test]
+fn resuming_a_live_conversation_says_it_is_already_running() {
+    use super::resolve::{Scope, resolve_id};
+    let (client, _creates) = worker();
+    let refused = |key| {
+        resolve_id(&client, key, Scope::Exited)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(refused("claude:live"), "Conversation is already running");
+    assert!(refused("claude:gone").contains("No exited conversation has that key"));
 }
 
 /// Another place knows a project by its id, never by this machine's folder.

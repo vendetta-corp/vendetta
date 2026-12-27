@@ -15,12 +15,10 @@ use std::{
     time::Duration,
 };
 use vendetta_protocol::services::{
-    BOUND_TOPICS, BoundTopic, ENDED_CHATS, ENDPOINT, Endpoint, PAIR,
+    APP_CHATS, BOUND_TOPICS, BoundTopic, ENDED_CHATS, ENDPOINT, Endpoint, PAIR,
 };
-use vendetta_protocol::{Destination, Event, ServiceCall, Topic};
-use vendetta_protocol_rt::{Client, Heartbeat};
-
-use crate::router::topics::fleet_form;
+use vendetta_protocol::{Destination, Event, ServiceCall, Topic, WebClient};
+use vendetta_protocol_rt::{Client, Heartbeat, Kept};
 
 /// The largest checkpoint read; the router keeps its own under this.
 const MAX_CHECKPOINT: u64 = 64 * 1024 * 1024;
@@ -31,7 +29,7 @@ pub type Pair = fn(&Path, &Endpoint) -> Result<Value>;
 
 /// The app's chats, for the owner: `starts` lists the starting ones, failed
 /// ones too, `delete_start {topic}` deletes one as the app's Delete does, and
-/// `ended_chats` lists the exited ones.
+/// `ended_chats` lists the exited ones; for the worker, `app_chats` lists all it binds.
 pub type Chats = fn(&str, &Value) -> Result<Value>;
 
 /// `starts`: the app's starting chats, failed ones too.
@@ -73,19 +71,20 @@ fn declaration(platform: &str, apps: bool) -> Value {
             json!({"name": ENDED_CHATS, "callers": ["owner"], "deadline_ms": 2000,
             "max_calls": 4, "max_result": 4 << 20}),
         );
+        methods.push(
+            json!({"name": APP_CHATS, "deadline_ms": 5000, "max_calls": 1,
+            "max_result": 4 << 20}),
+        );
     }
     json!([{"name": platform, "methods": methods}])
 }
-
-/// Set for the coordinator's own plugins, which run beside it.
-const COORDINATOR_PLUGIN: &str = "VENDETTA_COORDINATOR_PLUGIN";
 
 /// The service plugin `plugin` declares: its own name, or, for the
 /// coordinator's own plugin, the name the worker it is relayed to serves it
 /// as (`coordinator-NAME`), so it never meets that worker's plugin of the same
 /// name.
 pub fn name(plugin: &str) -> String {
-    if std::env::var_os(COORDINATOR_PLUGIN).is_some() {
+    if vendetta_protocol_rt::on_coordinator() {
         format!("coordinator-{plugin}")
     } else {
         plugin.to_owned()
@@ -93,7 +92,7 @@ pub fn name(plugin: &str) -> String {
 }
 
 /// Declares the service, then answers its calls on a thread of its own until
-/// the worker's connection ends. Declared before it returns, so the worker
+/// the plugin ends, over each connection it makes. Declared before it returns, so the worker
 /// can ask for the endpoint at once.
 pub fn start(
     control: &Path,
@@ -105,18 +104,19 @@ pub fn start(
     // The coordinator's own declares which chats are bound alone: its
     // endpoint and pairing are the coordinator's, never the worker's.
     let apps = apps.filter(|_| service == platform);
-    let client = Client::connect(control, platform)?;
-    client.subscribe(&[Topic::ServiceCalls])?;
-    client.call(
-        "set_services",
-        json!({"services": declaration(&service, apps.is_some())}),
-    )?;
+    let declared = json!({"services": declaration(&service, apps.is_some())});
+    let mut kept = Kept::start(control.to_owned(), platform, move |client| {
+        client.subscribe(&[Topic::ServiceCalls])?;
+        client.call("set_services", declared.clone())?;
+        Ok(())
+    })?;
     vendetta_instance::Builder::new()
         .name(format!("{platform}-service"))
         .spawn(move || {
             let heartbeat = Heartbeat::new(format!("{platform} service"), Duration::from_secs(120));
-            while !client.closed() {
-                heartbeat.beat();
+            // The main loop ends a plugin whose worker went.
+            while kept.running(&heartbeat).unwrap_or(false) {
+                let client = kept.client().clone();
                 match client.next_event(Duration::from_secs(1)) {
                     Ok(Some(Event::ServiceCall {
                         call,
@@ -125,8 +125,7 @@ pub fn start(
                         serve(&client, platform, call, apps.as_ref(), &directory);
                     }
                     Ok(_) => {}
-                    // The main loop sees the worker go and ends the plugin.
-                    Err(_) => break,
+                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
                 }
             }
         })?;
@@ -134,18 +133,25 @@ pub fn start(
 }
 
 /// The address devices use for this worker's app endpoint, where the worker
-/// moved it (`app_address`); `None` without a worker or an answer, and then
-/// the configured `public_url` is.
-pub fn address_in_use(control: &Path, plugin: &str) -> Option<String> {
+/// moved it (`app_address`), and the web app's; `None` without a worker or an
+/// answer, and then the configured `public_url` is.
+pub fn address_in_use(control: &Path, plugin: &str) -> Option<(String, Option<String>)> {
     let client = Client::connect(control, plugin).ok()?;
     let answer = client
         .call_timeout("app_address", json!({}), Duration::from_secs(3))
         .ok()?;
     client.close();
-    answer["url"]
+    let url = answer["url"]
         .as_str()
-        .filter(|url| url.starts_with("wss://"))
-        .map(str::to_owned)
+        .filter(|url| url.starts_with("wss://"))?;
+    let web_address = answer["web_address"].as_str();
+    Some((url.to_owned(), web_address.map(str::to_owned)))
+}
+
+/// Where links to this worker's app endpoint open, for a plugin that has no endpoint itself.
+pub fn web_client(control: &Path, plugin: &str) -> Option<WebClient> {
+    let (url, web_address) = address_in_use(control, plugin)?;
+    WebClient::new(&url, web_address.as_deref())
 }
 
 /// Reads one call and answers it, once.
@@ -182,7 +188,7 @@ fn answer(
             let apps = apps.context("No method pair")?;
             (apps.pair)(directory, &apps.endpoint)
         }
-        STARTS | DELETE_START | ENDED_CHATS => {
+        STARTS | DELETE_START | ENDED_CHATS | APP_CHATS => {
             let apps = apps.with_context(|| format!("No method {method}"))?;
             (apps.chats)(method, args)
         }
@@ -195,13 +201,7 @@ fn answer(
             };
             // Without a process key, every chat of the conversation.
             let process = args["process_key"].as_str().filter(|key| !key.is_empty());
-            let topics = bound(
-                directory,
-                &[platform],
-                key("conversation_key")?,
-                process,
-                args["worker"].as_str(),
-            )?;
+            let topics = bound(directory, &[platform], key("conversation_key")?, process)?;
             Ok(json!({"topics": topics}))
         }
         other => Err(anyhow::anyhow!("No method {other}")),
@@ -221,9 +221,6 @@ struct Checkpoint {
 struct Binding {
     conversation_key: String,
     process_key: String,
-    /// The fleet worker whose keys these are, while they name none.
-    #[serde(default)]
-    worker: Option<String>,
     destination: Option<Destination>,
     #[serde(default)]
     name: String,
@@ -242,28 +239,6 @@ struct PendingKind {
 }
 
 impl Binding {
-    /// Its process in the form `conversation` is asked by, when it is that
-    /// conversation's, asked by fleet worker `asking`: one bound while the
-    /// coordinator's app was relayed through another worker is held by the
-    /// other form of its key.
-    fn process_of(&self, conversation: &str, asking: Option<&str>) -> Option<String> {
-        if self.conversation_key == conversation {
-            return Some(self.process_key.clone());
-        }
-        let bound = |key: &str| fleet_form(key, self.worker.as_deref().or(asking));
-        if bound(&self.conversation_key) != fleet_form(conversation, asking) {
-            return None;
-        }
-        let process = bound(&self.process_key);
-        Some(match vendetta_protocol::worker_identity(&process) {
-            // Asked by the asking worker's own key.
-            Some((_, own)) if vendetta_protocol::worker_identity(conversation).is_none() => {
-                own.to_owned()
-            }
-            _ => process,
-        })
-    }
-
     fn gone(&self) -> bool {
         self.deleted
             || self
@@ -282,7 +257,6 @@ pub(crate) fn bound(
     platforms: &[&str],
     conversation: &str,
     process: Option<&str>,
-    asking: Option<&str>,
 ) -> Result<Vec<BoundTopic>> {
     let files = match fs::read_dir(directory) {
         Ok(files) => files,
@@ -310,13 +284,13 @@ pub(crate) fn bound(
         }
         for binding in checkpoint.topics {
             // A resumed conversation with another process is not this one.
-            let Some(process_key) = binding
-                .process_of(conversation, asking)
-                .filter(|bound| process.is_none_or(|process| bound == process))
-                .filter(|_| !binding.gone())
-            else {
+            if binding.conversation_key != conversation
+                || process.is_some_and(|process| binding.process_key != process)
+                || binding.gone()
+            {
                 continue;
-            };
+            }
+            let process_key = binding.process_key.clone();
             let Some(destination) = binding.destination else {
                 continue;
             };
@@ -417,7 +391,7 @@ mod tests {
         );
         // Not a checkpoint of a platform that binds chats.
         write(directory.path(), "messaging-other-1-2.json", json!({}));
-        let found = bound(directory.path(), &ALL, "c", Some("p"), None).unwrap();
+        let found = bound(directory.path(), &ALL, "c", Some("p")).unwrap();
         assert_eq!(
             found
                 .iter()
@@ -428,7 +402,7 @@ mod tests {
         assert_eq!(found[1].destination.thread.as_deref(), Some("7"));
         assert_eq!(found[1].process_key, "p");
         // Without a process: the conversation's chats under any process.
-        let any = bound(directory.path(), &ALL, "c", None, None).unwrap();
+        let any = bound(directory.path(), &ALL, "c", None).unwrap();
         assert_eq!(
             any.iter()
                 .map(|topic| (topic.name.as_str(), topic.process_key.as_str()))
@@ -436,75 +410,14 @@ mod tests {
             [("Chat title", "p"), ("Owned", "p"), ("Resumed", "other")]
         );
         assert!(
-            bound(directory.path(), &ALL, "x", Some("p"), None)
+            bound(directory.path(), &ALL, "x", Some("p"))
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            bound(
-                &directory.path().join("missing"),
-                &ALL,
-                "c",
-                Some("p"),
-                None
-            )
-            .unwrap()
-            .is_empty()
-        );
-    }
-
-    /// Whichever form of its key a chat was bound by, and whichever it is asked by.
-    #[test]
-    fn a_chat_is_found_by_either_form_of_its_conversations_key() {
-        const A: &str = "00112233aabbccdd";
-        const B: &str = "ffeeddccbbaa9988";
-        let directory = tempfile::tempdir().unwrap();
-        let conversation = vendetta_protocol::serialized_key("conversation", &["omp", "s"]);
-        let process = vendetta_protocol::serialized_key("process", &["boot", "omp", "7", "1"]);
-        let on_b = |key: &str| vendetta_protocol::worker_key(B, key).unwrap();
-        let topic = |conversation: &str, process: &str, worker: Option<&str>, thread: &str| {
-            json!({"conversation_key": conversation, "process_key": process, "worker": worker,
-                "destination": {"channel": "2", "thread": thread}, "name": thread})
-        };
-        write(
-            directory.path(),
-            "messaging-app-1-2.json",
-            json!({"platform": "app", "account": "1", "owner": "2", "topics": [
-                topic(&conversation, &process, Some(B), "plain on B"),
-                topic(&conversation, &process, None, "plain"),
-                topic(&on_b(&conversation), &on_b(&process), None, "wrapped"),
-            ]}),
-        );
-        let found = |conversation: &str, process: Option<&str>, asking: Option<&str>| {
-            let found = bound(directory.path(), &ALL, conversation, process, asking).unwrap();
-            found
-                .into_iter()
-                .map(|topic| (topic.name, topic.process_key))
-                .collect::<Vec<_>>()
-        };
-        let all = |names: &[&str], process: &str| {
-            let named = |name: &&str| (name.to_string(), process.to_owned());
-            names.iter().map(named).collect::<Vec<_>>()
-        };
-        let own = process.clone();
-        // B asks of its own: all three, their process as it names it.
-        for process in [None, Some(process.as_str())] {
-            assert_eq!(
-                found(&conversation, process, Some(B)),
-                all(&["plain", "plain on B", "wrapped"], &own)
-            );
-        }
-        // A asks of B's: the one bound as nobody's is A's own.
-        for process in [None, Some(on_b(&process))] {
-            assert_eq!(
-                found(&on_b(&conversation), process.as_deref(), Some(A)),
-                all(&["plain on B", "wrapped"], &on_b(&own))
-            );
-        }
-        // Outside any fleet, by the exact key.
-        assert_eq!(
-            found(&conversation, None, None),
-            all(&["plain", "plain on B"], &own)
+            bound(&directory.path().join("missing"), &ALL, "c", Some("p"),)
+                .unwrap()
+                .is_empty()
         );
     }
 
@@ -518,10 +431,10 @@ mod tests {
                 {"conversation_key": "c", "process_key": "p",
                  "destination": {"channel": "200", "thread": null}, "name": "x"}]}),
         );
-        assert!(bound(directory.path(), &ALL, "c", Some("p"), None).is_err());
+        assert!(bound(directory.path(), &ALL, "c", Some("p")).is_err());
         let path = directory.path().join("messaging-discord-1-2.json");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(bound(directory.path(), &ALL, "c", Some("p"), None).is_err());
+        assert!(bound(directory.path(), &ALL, "c", Some("p")).is_err());
     }
 
     fn paired(directory: &Path, endpoint: &Endpoint) -> Result<Value> {
@@ -551,6 +464,7 @@ mod tests {
             endpoint: Endpoint {
                 listen: "127.0.0.1:8790".into(),
                 public_url: "wss://host.example/v1".into(),
+                web_address: None,
             },
             pair: paired,
             chats: |method, args| Ok(json!({"method": method, "args": args})),
@@ -563,6 +477,11 @@ mod tests {
         assert!(answer_err("telegram", PAIR, directory.path()).contains("No method pair"));
         // The owner's starts, their deletion, and ended chats, the app's alone.
         let methods = declaration("app", true)[0]["methods"].clone();
+        let mut owners: Vec<_> = methods.as_array().unwrap().iter().collect();
+        owners.retain(|method| method["callers"] == json!(["owner"]));
+        let mut owners: Vec<_> = owners.iter().map(|m| m["name"].as_str().unwrap()).collect();
+        owners.sort_unstable();
+        assert_eq!(owners, vendetta_protocol::services::OF_THE_OWNER);
         for name in [STARTS, DELETE_START, ENDED_CHATS] {
             let method = methods
                 .as_array()
@@ -572,6 +491,10 @@ mod tests {
                 .unwrap();
             assert_eq!(method["callers"], json!(["owner"]));
         }
+        // The worker's own.
+        let chats = methods.as_array().unwrap().iter();
+        let chats = chats.clone().find(|m| m["name"] == APP_CHATS).unwrap();
+        assert!(chats["callers"].is_null());
         let args = json!({"topic": "t1"});
         assert_eq!(
             answer("app", DELETE_START, &args, Some(&apps), directory.path()).unwrap(),

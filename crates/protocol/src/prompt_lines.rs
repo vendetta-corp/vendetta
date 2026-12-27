@@ -147,7 +147,7 @@ fn may_write(origin: &Origin, line: &str, first: bool) -> bool {
     match origin.kind {
         // The owner's text goes as typed, but for a first line that says
         // another sent the prompt.
-        OriginKind::Owner | OriginKind::Dictation => {
+        OriginKind::Owner | OriginKind::Dictation | OriginKind::Unconfirmed => {
             !first || read_line(line).is_none() && crate::sharing::Sender::parse(line).is_none()
         }
         _ if !opens_as_ours(line) => true,

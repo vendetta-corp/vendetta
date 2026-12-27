@@ -103,6 +103,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         (ProcessInfo.processInfo.environment["MUX_CUT_SENDS"] ?? "").split(separator: ",").compactMap { Cut(rawValue: String($0)) }
     /// The cuts the next stops and interrupts meet, in turn.
     nonisolated(unsafe) static var cutRequests: [Cut] = []
+    /// It takes `live` frames, and each push token and `live` frame it had, by whether a worker did.
+    nonisolated(unsafe) static var showsLive = false
+    nonisolated(unsafe) static var tokens: [(worker: Bool, frame: JSON)] = []
     /// An older server: it refuses the `agents` actions named here.
     nonisolated(unsafe) static var unsupported: Set<String> = []
     /// Sends a restart lost, `{client_id, id, topic}`, told to the device after
@@ -137,6 +140,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             .split(separator: ",").map { (String($0), "failed") })
     /// Exited chats whose conversation can't continue (`MUX_ENDED=t-legacy,…`).
     nonisolated(unsafe) static var ended = Set((ProcessInfo.processInfo.environment["MUX_ENDED"] ?? "").split(separator: ",").map(String.init))
+    /// Chats of declared agents whose start failed, `crash_loop` (`MUX_START_FAILED=t-store,…`).
+    nonisolated(unsafe) static var startFailed = Set((ProcessInfo.processInfo.environment["MUX_START_FAILED"] ?? "").split(separator: ",").map(String.init))
     nonisolated(unsafe) static var historyKept = Int(ProcessInfo.processInfo.environment["MUX_HISTORY_KEEP"] ?? "") ?? 0
     /// A Retry's read fails again (`MUX_HISTORY_RETRY=fail`).
     nonisolated(unsafe) static var historyRetryFails = ProcessInfo.processInfo.environment["MUX_HISTORY_RETRY"] == "fail"
@@ -197,6 +202,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var deleted: Set<String> = []
     /// Chats deleted in this run.
     nonisolated(unsafe) static var deletedTopics: Set<String> = []
+    /// The chats deleted while their computer was off, each as its topic's `deletion`.
+    nonisolated(unsafe) static var deletions: [String: JSON] = [:]
     /// The `read` frames the app sent, for tests.
     nonisolated(unsafe) static var reads: [JSON] = []
     /// The owner's pinned chats and projects, as the worker keeps them (`MUX_PINS`, `MUX_PINNED`).
@@ -572,7 +579,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     func push(_ frame: JSON) {
         guard born == Self.generation else { return }
-        let frame = MockFleet.fields(frame, self)
+        let frame = MockLog.shared.fields(MockFleet.fields(frame, self))
         // The list a snapshot or welcome carries is the last sent: a `list` event follows only a change.
         let greets = ["snapshot", "welcome"].contains(frame["type"].string ?? "")
         if greets { MockList.sent = frame["list"] }

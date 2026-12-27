@@ -10,6 +10,7 @@ import functools
 import hashlib
 import http.server
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -91,7 +92,8 @@ def resolve():
     assert out.stdout.strip() == "speech,dictation", out.stdout
     out = sh('resolve_plugins "$1" "$2"', GROUPS, "telegrm", success=False)
     assert "No plugin telegrm" in out.stderr, out.stderr
-    assert sh('resolve_plugins "$1" ""', GROUPS).stdout.strip() == ""
+    for nothing in ("", "none", ","):
+        assert sh('resolve_plugins "$1" "$2"', GROUPS, nothing).stdout.strip() == "", nothing
 
 
 def entries():
@@ -112,22 +114,36 @@ def removal_and_record():
         root = Path(temporary)
         bin_dir, data = root / "bin", root / "data"
         bin_dir.mkdir()
+        # The core alone, under the installer's own `set -u`.
+        assert sh('set -euo pipefail; present_plugins "$1" "$2"', GROUPS, bin_dir).stdout.strip() == ""
         for name in ("vendetta", "vendetta-telegram", "vendetta-discord", "vendetta-app"):
             (bin_dir / name).write_text("")
-        (data / "vendetta/web").mkdir(parents=True)
         env = {"XDG_DATA_HOME": str(data), "XDG_CONFIG_HOME": str(root / "config")}
         present = sh('present_plugins "$1" "$2"', GROUPS, bin_dir, env=env).stdout.strip()
         assert present == "app,telegram,discord", present
         out = sh('remove_unchosen "$1" "$2" "$3"', GROUPS, bin_dir, "telegram", env=env)
         assert "Removed app, discord" in out.stdout, out.stdout
         assert sorted(p.name for p in bin_dir.iterdir()) == ["vendetta", "vendetta-telegram"]
-        assert not (data / "vendetta/web").exists()
         record = root / "config/vendetta/install.toml"
         sh('save_record "$1" "$2" "$3" "$4"', record, "app,telegram", '/src/with "quote"', "abc123", env=env)
         assert sh('record_value "$1" plugins', record).stdout.strip() == "app,telegram"
         assert sh('record_value "$1" source', record).stdout.strip() == '/src/with "quote"'
         assert sh('record_value "$1" revision', record).stdout.strip() == "abc123"
         assert sh('record_value "$1" plugins', root / "absent.toml").stdout == ""
+        # Read as nothing, it would remove every plugin.
+        for line in ('plugins = "app" # note', 'plugins = "app" # "note"', 'plugins = ["app"]', "plugins = 'app'", 'plugins="app"', ' plugins = "app"', 'plugins = ['):
+            record.write_text(line + '\n')
+            out = sh('record_value "$1" plugins || echo stopped', record)
+            assert out.stdout == "stopped\n" and "cannot read" in out.stderr, (line, out)
+        # The core alone, and a record without the line, are no such thing.
+        for line in ('plugins = ""', 'source = "/src"'):
+            record.write_text(line + '\n')
+            assert sh('set -e; record_value "$1" plugins; echo read', record).stdout.strip() == "read", line
+        # The install itself stops before it downloads or removes anything.
+        record.write_text('plugins = ["app"]\n')
+        out = subprocess.run(["bash", str(ROOT / "install.sh"), "--release", "v0", "--yes"], capture_output=True, text=True,
+                             env={**os.environ, "HOME": str(root / "home"), "XDG_CONFIG_HOME": str(root / "config")})
+        assert out.returncode and "cannot read" in out.stderr and "Installing" not in out.stdout, out
 
 
 def picker():
@@ -155,13 +171,24 @@ def release():
         built = root / 'built'
         built.mkdir()
         for name, group in groups().items():
-            # Discord has nothing built for this host.
-            for entry in group['bin'] if name != 'discord' else []:
+            for entry in group['bin']:
                 (built / entry).write_text(f'#!/bin/sh\necho {entry}\n')
         served = root / 'served'
-        packed = subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'binaries', str(served), target,
-                                 str(built)], capture_output=True, text=True)
+        pack = lambda out, target: subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'binaries', str(out), target,
+                                                   str(built)], capture_output=True, text=True)
+        packed = pack(served, target)
         assert packed.returncode == 0, packed.stderr
+        # A program that was not built is named and fails it, but for the Hyprland one on a Mac.
+        (built / 'vendetta-dictation-hyprland').unlink()
+        assert pack(root / 'mac', 'aarch64-apple-darwin').returncode == 0
+        (built / 'vendetta-discord').unlink()
+        packed = pack(root / 'short', 'x86_64-unknown-linux-gnu')
+        assert packed.returncode and 'vendetta-discord' in packed.stderr and 'vendetta-dictation-hyprland' in packed.stderr, packed
+        # What build.yml builds in parts is every package, each once.
+        names = lambda *part: subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'packages', *part],
+                                             capture_output=True, text=True, check=True).stdout.replace('-p', '').split()
+        parts = [names(part) for part in re.search(r'^ +part: \[(.*?)\]', (ROOT / '.github/workflows/build.yml').read_text(), re.M)[1].split(', ')]
+        assert all(parts) and sorted(sum(parts, [])) == sorted(names()), parts
         # Two archives: the core, and every other group in a folder of its own.
         archives = sorted(path.name for path in served.iterdir())
         assert archives == [f'vendetta-core-{target}.tar.gz', f'vendetta-plugins-{target}.tar.gz'], archives
@@ -180,8 +207,8 @@ def release():
             # A plugin alone needs no core.
             folder = Path(sh('download_binaries v0 overview', env=env).stdout.strip())
             assert sorted(path.name for path in folder.iterdir()) == ['vendetta-dashboard'], list(folder.iterdir())
-            # A group with nothing built for this host is passed over.
-            folder = Path(sh('download_binaries v0 discord', env=env).stdout.strip())
+            # A group the release does not have is passed over.
+            folder = Path(sh('download_binaries v0 nothing', env=env).stdout.strip())
             assert list(folder.iterdir()) == [], list(folder.iterdir())
             archive = served / f'vendetta-plugins-{target}.tar.gz'
             archive.write_bytes(archive.read_bytes() + b'changed')
@@ -189,6 +216,42 @@ def release():
             assert 'does not match' in out.stderr, out.stderr
         finally:
             server.shutdown()
+
+
+def kit():
+    # The kit `vendetta plugin install` uses is the installed programs': an install that stops before
+    # it replaces them puts it back.
+    with tempfile.TemporaryDirectory(prefix='vendetta-kit-') as temporary:
+        root = Path(temporary)
+        folder = root / "it's data/vendetta"
+        release = root / 'release'
+        release.mkdir()
+
+        def get(version, script):
+            (release / 'install.sh').write_text(f'# {version}\n{script}\n')
+            subprocess.run(['tar', '-czf', 'vendetta-kit.tar.gz', 'install.sh'], cwd=release, check=True)
+            archive = release / 'vendetta-kit.tar.gz'
+            (release / 'SHA256SUMS').write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n')
+            out = subprocess.run(['bash', str(ROOT / 'integrations/get.sh'), '--yes'], capture_output=True, text=True,
+                                 env={**os.environ, 'HOME': str(root), 'XDG_DATA_HOME': str(folder.parent),
+                                      'VENDETTA_VERSION': version, 'VENDETTA_RELEASE_URL': release.as_uri()})
+            left = sorted(path.name for path in folder.iterdir()) if folder.exists() else []
+            kept = (folder / 'kit/install.sh').read_text().split()[1] if 'kit' in left else None
+            return out.returncode, kept, left
+
+        runs = 'grep -q "^# $2" "$(dirname "$0")/install.sh" && [ "$1 $3" = "--release --yes" ]'
+        assert get('v1', runs) == (0, 'v1', ['kit'])
+        assert get('v2', 'exit 3') == (3, 'v1', ['kit'])
+        assert get('v2', 'kill -TERM $PPID; exit 1')[1:] == ('v1', ['kit'])
+        assert get('v2', runs) == (0, 'v2', ['kit'])
+        places = 'mkdir -p "$HOME/.local/bin"; echo > "$HOME/new"; mv "$HOME/new" "$HOME/.local/bin/vendetta"'
+        assert get('v3', f'{places}; exit 3') == (3, 'v3', ['kit'])
+        assert get('v4', 'exit 3') == (3, 'v3', ['kit'])
+        assert get('v2', f'{places}; {runs}') == (0, 'v2', ['kit'])
+        # An uninstall takes the kit, a purge the whole folder.
+        assert get('v2', 'rm -rf "$XDG_DATA_HOME/vendetta/kit"') == (0, None, [])
+        assert get('v2', runs) == (0, 'v2', ['kit'])
+        assert get('v3', 'rm -rf "$XDG_DATA_HOME/vendetta"') == (0, None, [])
 
 
 def main():
@@ -199,6 +262,7 @@ def main():
     removal_and_record()
     picker()
     release()
+    kit()
     print("PASS install.sh plugin groups")
 
 

@@ -74,9 +74,9 @@ export function pathReconnects(next: NetworkPath, previous?: NetworkPath): boole
 
 export interface SessionOptions {
   url: string;
-  /** A coordinator pairing's endpoints: where each connection goes. Without, always `url`. */
+  /** What the server says of its workers. */
   endpoints?: Endpoints;
-  /** The worker serving directly, or null on the paired server, after each change. */
+  /** After each change of `endpoints`; always null, as the page never goes to a worker by itself. */
   onEndpoint?: (direct: WorkerAddress | null) => void;
   /** The coordinator named its workers again, as a worker linked or dropped off. */
   onWorkers?: (workers: WorkerAddress[]) => void;
@@ -119,10 +119,6 @@ export class Session {
   private connectTimer?: ReturnType<typeof setTimeout>;
   /** A check of a quiet link under way, which sends and nudges share. */
   private checking?: Promise<boolean>;
-  /** While a worker serves, how often the coordinator is looked for again. */
-  private retrier?: ReturnType<typeof setInterval>;
-  /** A connection that tries the coordinator, while a worker serves. */
-  private trial?: WebSocket;
   /** Connections this session closed on purpose, to replace them: their end says nothing of their endpoint. */
   private replaced = new WeakSet<WebSocket>();
   state: LinkState = { kind: "idle" };
@@ -133,26 +129,11 @@ export class Session {
 
   start() {
     this.stopped = false;
-    clearInterval(this.retrier);
-    const endpoints = this.options.endpoints;
-    if (endpoints) {
-      endpoints.alive(Date.now());
-      this.retrier = setInterval(() => {
-        // A second told late was time frozen, which is no silence of the coordinator's; a hidden
-        // tab's timers may only be slowed, and the page says itself when it is shown again.
-        if (typeof document !== "undefined" && document.visibilityState === "hidden") endpoints.slowed();
-        else endpoints.alive(Date.now());
-        this.tryCoordinator();
-      }, 1000);
-    }
     this.connect();
   }
 
   stop() {
     this.stopped = true;
-    clearInterval(this.retrier);
-    this.trial?.close();
-    this.trial = undefined;
     if (this.socket) this.replaced.add(this.socket);
     clearTimeout(this.timer);
     clearTimeout(this.connectTimer);
@@ -168,7 +149,6 @@ export class Session {
   nudge() {
     if (this.stopped || this.state.kind === "refused") return;
     this.link.nudged();
-    this.tryCoordinator(true);
     if (this.state.kind === "waiting") {
       clearTimeout(this.timer);
       this.connect();
@@ -201,17 +181,11 @@ export class Session {
 
   /** Replace the connection at once, as when the page returns from being
    *  hidden or the network does: a socket the browser suspended can look open
-   *  long after it died. The coordinator's silence starts over, and while a
-   *  worker serves it is tried beside it, on a new connection: one begun
-   *  before is as dead as the link. */
+   *  long after it died. */
   reconnect() {
     if (this.stopped || this.state.kind === "refused") return;
     this.link.nudged();
     this.options.endpoints?.resumed(Date.now());
-    const stale = this.trial;
-    this.trial = undefined;
-    stale?.close();
-    this.tryCoordinator();
     const old = this.socket;
     if (!old) return this.nudge();
     // The old socket's close must not schedule a retry of its own, nor count against its endpoint.
@@ -325,73 +299,13 @@ export class Session {
     this.options.onState(state);
   }
 
-  /** Where this connection goes: the paired server, or a worker while the coordinator is silent. */
-  private target(): string {
-    const endpoints = this.options.endpoints;
-    if (!endpoints) return this.options.url;
-    const target = endpoints.target(Date.now());
-    // Another endpoint holds other state: it is read whole.
-    if (target.fresh) this.link.resync();
-    this.options.onEndpoint?.(target.worker);
-    return target.url;
-  }
-
-  /** While a worker serves: once due, or `now` (the page came back, its timers maybe frozen
-   *  meanwhile), a connection to the coordinator, and back to it if it answers. */
-  private tryCoordinator(now = false) {
-    const endpoints = this.options.endpoints;
-    const hello = this.link.trialHello();
-    if (this.stopped || !endpoints || this.trial || hello === undefined) return;
-    const url = now ? (endpoints.direct() ? endpoints.coordinator : undefined) : endpoints.retryDue(Date.now());
-    if (!url) return;
-    let trial: WebSocket;
-    try {
-      trial = new WebSocket(url);
-    } catch {
-      return;
-    }
-    this.trial = trial;
-    const done = setTimeout(() => trial.close(), LinkHealth.connectTimeout * 1000);
-    trial.onopen = () => trial.send(hello);
-    trial.binaryType = "arraybuffer";
-    trial.onmessage = async (event) => {
-      const data: unknown = event.data;
-      let type: unknown;
-      try {
-        // A large snapshot comes deflated.
-        const text = typeof data === "string" ? data : await inflate(data as ArrayBuffer);
-        type = (JSON.parse(text) as { type?: unknown }).type;
-      } catch {
-        return;
-      }
-      const answer = kit.linkTrialAnswer(typeof type === "string" ? type : "");
-      if (answer === undefined) return;
-      // Refused: the coordinator is tried again once due.
-      if (!answer) return trial.close();
-      if (this.trial !== trial) return;
-      trial.onclose = null;
-      trial.close();
-      clearTimeout(done);
-      this.trial = undefined;
-      if (this.stopped) return;
-      endpoints.coordinatorAnswered();
-      this.options.onEndpoint?.(null);
-      this.reconnect();
-    };
-    trial.onclose = () => {
-      clearTimeout(done);
-      if (this.trial === trial) this.trial = undefined;
-    };
-    trial.onerror = () => trial.close();
-  }
-
   private connect() {
     if (this.stopped) return;
     this.set({ kind: "connecting" });
     this.link.connecting();
     let socket: WebSocket;
     try {
-      socket = new WebSocket(this.target());
+      socket = new WebSocket(this.options.url);
     } catch {
       this.options.endpoints?.failed(Date.now());
       this.retry();
@@ -476,6 +390,8 @@ export class Session {
       });
     };
     const receive = (text: string) => {
+      // One still on its way as this session was stopped, or this connection replaced: no longer its business.
+      if (this.stopped || this.socket !== socket) return;
       let frame: Record<string, unknown>;
       try {
         frame = JSON.parse(text);
@@ -504,13 +420,13 @@ export class Session {
         endpoints.serving(typeof frame.self_worker === "string" ? frame.self_worker : undefined);
         endpoints.workers(frame.workers);
         if (!welcomedBefore) endpoints.answered(Date.now());
-        this.options.onEndpoint?.(endpoints.direct());
+        this.options.onEndpoint?.(null);
         this.options.onWorkers?.(Array.isArray(frame.workers) ? (frame.workers as WorkerAddress[]) : []);
       }
       const named = endpoints && workersEvent(frame);
       if (named) {
         endpoints.workers(named.workers);
-        this.options.onEndpoint?.(endpoints.direct());
+        this.options.onEndpoint?.(null);
         this.options.onWorkers?.(Array.isArray(named.workers) ? (named.workers as WorkerAddress[]) : []);
       }
       if (heard?.welcomed) {
@@ -553,7 +469,7 @@ export class Session {
 
   private retry() {
     if (this.stopped) return;
-    // A coordinator pairing tries again soon enough to move to a worker on time.
+    // A coordinator is tried again at short intervals: it restarts with each deploy.
     const delay = this.link.retryDelay(0.8 + Math.random() * 0.4, this.options.endpoints?.hasWorkers() ?? false);
     this.set({ kind: "waiting", seconds: delay });
     clearTimeout(this.timer);

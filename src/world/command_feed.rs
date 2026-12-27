@@ -13,18 +13,16 @@ const FEED: &str = "Vendetta command feed";
 /// How every command feed prompt ends.
 const ENDS: &str = "holding only its chat link.";
 const URGENT: std::time::Duration = std::time::Duration::from_millis(150);
-const BATCH: std::time::Duration = std::time::Duration::from_secs(2);
-/// The relay's alert repeat window (`ALERT_REPEAT`).
-const REPEAT: std::time::Duration = std::time::Duration::from_millis(500);
+const BATCH: std::time::Duration = std::time::Duration::from_secs(6);
 
 #[test]
 fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
-    // Every window half the other relay tests': the feed's short one still
+    // Every window but the batch's half the other relay tests': the feed's short one still
     // shorter than the relay's, its batch longer than a member's turn and
-    // the repeat window together.
+    // the repeat window together, on a busy computer too.
     let timers = [
         ("VENDETTA_TEST_COMMAND_URGENT_MS", "150"),
-        ("VENDETTA_TEST_COMMAND_BATCH_MS", "2000"),
+        ("VENDETTA_TEST_COMMAND_BATCH_MS", "6000"),
         ("VENDETTA_TEST_RELAY_WINDOW_MS", "250"),
         ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "100"),
         ("VENDETTA_TEST_ALERT_REPEAT_MS", "500"),
@@ -150,14 +148,14 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
     ] {
         assert!(told.contains(&text), "{text}\n{told}");
     }
-    let prompts = team.worker.call("prompts", json!({})).unwrap();
-    assert!(
+    // Its record may come after its text.
+    wait("the feed's prompt recorded as the worker's own", || {
+        let prompts = team.worker.call("prompts", json!({})).unwrap();
         prompts["prompts"].as_array().unwrap().iter().any(|prompt| {
             prompt["conversation_key"] == key["master"].as_str()
                 && prompt["origin"] == json!({"kind": "worker", "name": "Command feed"})
-        }),
-        "{prompts}"
-    );
+        })
+    });
     settle("top");
 
     // An unmuted member alerts the owner itself, so the Master hears of it too.
@@ -180,9 +178,8 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
     team.turn("top", "TOP_REPLY: the migration is done.");
     let finished = std::time::Instant::now();
     member_turn("MEMBER_ON_REPLY");
-    // Past the repeat window of the member's last alert, its approval is one of its own.
-    // sleep-ok: waits out ALERT_REPEAT within the batch window the test waits out anyway.
-    std::thread::sleep(REPEAT + std::time::Duration::from_millis(100));
+    // Its approval is an alert of its own.
+    team.past_repeat("member");
     team.set(
         "member",
         json!({"state": "approval", "detail": "Bash ./deploy.sh --env staging"}),

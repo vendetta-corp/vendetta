@@ -1863,6 +1863,36 @@ fn labels(app: &App, rows: Vec<usize>) -> Vec<String> {
 }
 
 #[test]
+fn a_failed_declared_agent_is_found_by_the_words_of_its_reason_and_by_its_code() {
+    use crate::project_file_ui::tests::listing;
+    let mut app = App::new(Config {
+        view: View::All,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.teams.files = crate::project_file_ui::parse(listing(
+        "/p/shop",
+        "trusted",
+        ["running", "running", "failed"],
+    ))
+    .unwrap();
+    for (query, found) in [
+        ("start was not confirmed", true),
+        ("start_uncertain", true),
+        ("never showed", true),
+        ("kept exiting", false),
+    ] {
+        app.query = query.into();
+        app.rebuild();
+        assert_eq!(
+            app.rows.iter().any(|row| row.label == "web"),
+            found,
+            "{query}"
+        );
+    }
+}
+
+#[test]
 fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
     use crate::project_file_ui::tests::listing;
     let folder = "/p/shop".to_owned();
@@ -5713,6 +5743,81 @@ fn chat_panel_fixture(show: crate::config::PreviewShow) -> App {
 }
 
 #[test]
+fn choosing_another_computer_and_back_finds_what_was_not_sent() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let connect = |app: &mut App, here: bool| {
+        let host = crate::chat::hosts::Host {
+            id: if here { "w1" } else { "w3" }.into(),
+            name: "pi".into(),
+            here,
+            ..Default::default()
+        };
+        app.chat_outcome(crate::chat::Outcome::Connect(host), terminals, &None)
+            .unwrap();
+    };
+    let holds = |app: &App, id: &str| {
+        let chats = app.chats.as_ref().unwrap();
+        chats.model.chat.find_local(id).is_some()
+    };
+    let chats = app.chats.as_mut().unwrap();
+    let id = chats.model.send("t2", "hi", None, &[], &[]).unwrap();
+    app.chats_shown = true;
+    connect(&mut app, false);
+    assert!(!holds(&app, &id), "pi never had it");
+    let screen = crate::test_support::screen(140, 30, |frame| app.draw(frame));
+    let said = "1 message waits for this computer; closing the chooser loses it.";
+    assert!(screen.contains(said), "{screen}");
+    assert_eq!(app.config.host.as_deref(), Some("w3"));
+    connect(&mut app, true);
+    assert!(holds(&app, &id));
+    assert_eq!(app.config.host, None);
+    assert_eq!(app.notice, "", "nothing waits for pi");
+}
+
+#[test]
+fn closing_chats_closes_its_picker() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    app.chats_shown = true;
+    let press = |app: &mut App, c: char| {
+        let key = crossterm::event::KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        app.chat_event(Event::Key(key), terminals, &None).unwrap();
+    };
+    press(&mut app, 't');
+    assert!(app.chats.as_ref().unwrap().overlay_open());
+    press(&mut app, 'g');
+    assert!(!app.chats_shown);
+    assert!(!app.chats.as_ref().unwrap().overlay_open());
+}
+
+#[test]
+fn what_stays_on_this_computer_says_so_while_chats_is_on_another() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    let screen = |app: &mut App| crate::test_support::screen(140, 30, |frame| app.draw(frame));
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    assert!(!screen(&mut app).contains("Chats on"));
+    app.chat_outcome(crate::chat::Outcome::Tasks, terminals, &None)
+        .unwrap();
+    assert_eq!(app.notice, "");
+    app.chats
+        .as_mut()
+        .unwrap()
+        .heading_to(crate::chat::hosts::Host {
+            id: "w3".into(),
+            name: "pi".into(),
+            ..Default::default()
+        });
+    assert!(screen(&mut app).contains("Chats on pi"));
+    app.chat_outcome(crate::chat::Outcome::Tasks, terminals, &None)
+        .unwrap();
+    assert_eq!(
+        app.notice,
+        "These tasks are from this computer; Chats is on pi."
+    );
+}
+
+#[test]
 fn the_preview_shows_the_selected_agents_chat_and_alt_v_switches_to_its_terminal() {
     let terminals = &crate::terminal::tests::terminals("/unused".into());
     let press = |app: &mut App, code: KeyCode, modifiers: KeyModifiers| {
@@ -5863,6 +5968,66 @@ fn an_agent_outside_every_pane_shows_its_chat_with_why() {
     // Alt+v has no terminal to switch to.
     app.toggle_chat_panel();
     assert!(app.chat_panel_shown());
+}
+
+/// Leaving Chats, or opening another screen over it, keeps its chat open: what
+/// arrives there meanwhile is unread until the chat shows again.
+#[test]
+fn a_chat_open_behind_another_screen_is_not_being_looked_at() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    let looked = |app: &mut App| {
+        rendered(app, 160, 40);
+        app.chats.as_mut().unwrap().look(false)
+    };
+    app.chats.as_mut().unwrap().set_here(true);
+    app.show_chats();
+    app.chats.as_mut().unwrap().open_chat("t2");
+    app.toggle_chats();
+    assert!(!looked(&mut app), "the agents show, not the chat");
+    assert!(app.chats.as_ref().unwrap().model.unread("t2") > 0);
+    app.toggle_chats();
+    assert!(looked(&mut app));
+    assert_eq!(app.chats.as_ref().unwrap().model.unread("t2"), 0);
+    // The preview's chat is looked at as much.
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    app.follow_chat_panel();
+    assert!(!looked(&mut app), "nobody is there");
+    app.chats.as_mut().unwrap().set_here(true);
+    assert!(looked(&mut app));
+}
+
+/// A reply came to the chat on screen while its owner was idle: the first key
+/// reads it, whatever that key goes on to do.
+#[test]
+fn the_first_key_after_idling_reads_the_chat_it_leaves() {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+    for (code, modifiers, closes) in [
+        (KeyCode::Tab, KeyModifiers::NONE, false),
+        (KeyCode::Char('1'), KeyModifiers::NONE, false),
+        (KeyCode::Backspace, KeyModifiers::NONE, false),
+        (KeyCode::Char('g'), KeyModifiers::CONTROL, false),
+        (KeyCode::Char('c'), KeyModifiers::CONTROL, true),
+    ] {
+        let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+        app.show_chats();
+        app.chats.as_mut().unwrap().open_chat("t2");
+        rendered(&mut app, 160, 40);
+        assert!(!app.chats.as_mut().unwrap().look(false), "nobody is there");
+        assert!(app.chats.as_ref().unwrap().model.unread("t2") > 0);
+        let key = Event::Key(KeyEvent::new(code, modifiers));
+        // As the loop takes it.
+        app.note_presence(&key, Instant::now());
+        let terminals = crate::terminal::tests::terminals("/tmp/none".into());
+        let flow = app.chat_event(key, &terminals, &None).unwrap();
+        assert_eq!(matches!(flow, Some(Flow::Exit(None))), closes, "{code:?}");
+        let chats = app.chats.as_ref().unwrap();
+        assert_eq!(chats.model.unread("t2"), 0, "{code:?}");
+        let mut sent = chats.outbox().iter();
+        assert!(
+            sent.any(|f| f["type"] == "read" && f["topic"] == "t2"),
+            "{code:?}"
+        );
+    }
 }
 
 #[test]

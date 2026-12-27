@@ -3,8 +3,8 @@
 use super::{
     DashboardPage, Destination, HistoryCursor, MAX_PROJECTS, MAX_QUESTION_MENUS, MAX_STATE_BYTES,
     MAX_TOPICS, NOFOLLOW, NONBLOCK, NoticeIntent, Pending, ProjectGroup, Router, SpokenReceipt,
-    StatusReceipt, Topic, Transport, UpdateClaim, album, chats, cursors, idle_timeout, recovery,
-    sandboxes, secrets, session_wizard, writes,
+    StatusReceipt, Topic, Transport, UpdateClaim, album, chats, cursors, idle_timeout, owed,
+    recovery, sandboxes, secrets, session_wizard, writes,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,9 @@ pub struct State {
     pub(super) idle_stops: Vec<idle_timeout::Stop>,
     #[serde(default)]
     pub(super) held_inputs: Vec<idle_timeout::HeldReceipt>,
+    /// Messages on their way to their workers: ids alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) owed: Vec<owed::Owed>,
     /// Marked sends being transcribed: never their audio or transcripts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) spoken: Vec<SpokenReceipt>,
@@ -79,6 +82,9 @@ pub struct State {
     /// never its reason or command.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) secret_cards: Vec<secrets::SecretMenu>,
+    /// The owner's messages that wait for their agent: IDs, never text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) waiting: Vec<super::receipts::Followed>,
     /// Which write of this file it is: its cursors file applies only to the
     /// write it names (`cursors.rs`).
     #[serde(default)]
@@ -362,10 +368,10 @@ impl State {
             eprintln!("{platform} messaging: conversation {hash}'s delivered final {what}");
             topic.final_reference = moved;
         }
-        for key in self.drop_retired_twins() {
+        for key in self.drop_retired() {
             let hash = vendetta_protocol::reference::key_hash(&key);
             eprintln!(
-                "{platform} messaging: dropped conversation {hash}'s retired second topic, which shared its key"
+                "{platform} messaging: dropped conversation {hash}'s retired topic, which shared its key"
             );
         }
         self.drop_orphan_idle_records();
@@ -413,11 +419,10 @@ impl State {
         Err(error)
     }
 
-    /// A retired second topic of a conversation (deleted, superseded, settled)
-    /// whose key another topic now holds goes, as the conversation's topic
-    /// takes back the form of its key the retired one kept: no two topics
-    /// share a key. Returns the keys of the topics dropped.
-    pub(crate) fn drop_retired_twins(&mut self) -> Vec<String> {
+    /// A retired topic of a conversation (deleted, superseded, settled) whose
+    /// key another topic now holds goes, as the conversation has a chat again:
+    /// no two topics share a key. Returns the keys of the topics dropped.
+    pub(crate) fn drop_retired(&mut self) -> Vec<String> {
         let retired = |topic: &Topic| topic.deleted && topic.superseded && topic.pending.is_none();
         // Each key's holder: a topic not retired before a retired one, else the first.
         let mut holders: HashMap<&str, usize> = HashMap::new();
@@ -622,6 +627,7 @@ impl State {
                 "Invalid pending messaging update"
             );
         }
+        ensure!(self.valid_owed(), "Invalid messages on their way");
         ensure!(
             self.notices.len() <= MAX_TOPICS + 1,
             "Too many unresolved notices"

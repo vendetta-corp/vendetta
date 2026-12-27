@@ -13,6 +13,7 @@ impl State {
             .as_deref()
             .and_then(|group| self.group_label(group));
         wire::Topic {
+            log: self.topic_log(&topic.id),
             id: topic.id.clone(),
             title: wire::clean_title(name, project.as_deref()),
             state,
@@ -85,7 +86,8 @@ impl State {
                     running: stale.running.clone(),
                     installed: stale.installed.clone(),
                 }),
-            history: self.history.get(&topic.id).copied(),
+            deletion: self.waiting_deletions.get(&topic.id).cloned(),
+            history: self.topic_history(topic),
             ended: (state == TopicState::Exited)
                 .then(|| self.ended.get(&topic.id).cloned())
                 .flatten(),
@@ -122,10 +124,9 @@ impl State {
             Some(_) => TopicState::Starting,
             // Its Stop is confirmed, before a listing or the router's name says so.
             None if self.stopped.contains_key(&topic.id) => TopicState::Exited,
+            None if self.unconnected(topic) => TopicState::Exited,
             // Ready, and the router has not bound it yet: working on its
             // first message, or waiting for the owner's.
-            // Its agent exited before the router bound it.
-            None if topic.launch.as_ref().is_some_and(|launch| launch.exited) => TopicState::Exited,
             None if topic.launch.is_some() => {
                 if self
                     .starts
@@ -182,7 +183,7 @@ impl State {
     /// Whether a chat's host is out of reach: the listings lack it, and its
     /// worker is another one not known to be linked. The listings alone lack
     /// an agent long exited too.
-    fn away(&self, topic: &TopicMeta) -> bool {
+    pub(super) fn away(&self, topic: &TopicMeta) -> bool {
         let Some(worker) = &topic.worker else {
             return false;
         };
@@ -328,7 +329,7 @@ impl State {
 
     /// The name of the conversation `key` in its own place: `None` for this
     /// endpoint's own while its worker's id is not read yet.
-    fn place_hash(&self, key: &str) -> Option<String> {
+    pub(super) fn place_hash(&self, key: &str) -> Option<String> {
         let own = self.own_id();
         (own.is_some() || self.worker_read || vendetta_protocol::worker_identity(key).is_some())
             .then(|| vendetta_protocol::reference::place_hash(key, own))
@@ -340,13 +341,10 @@ impl State {
         vendetta_protocol::reference::names_entry(entry, self.own_id(), hash)
     }
 
-    /// This endpoint's worker's id: on the coordinator's app, that of the
-    /// worker it is relayed through.
-    fn own_id(&self) -> Option<&str> {
-        self.own_worker
-            .as_ref()
-            .map(|worker| worker.id.as_str())
-            .or(self.worker_id.as_deref())
+    /// This endpoint's worker's id: none on the coordinator's app, whose keys
+    /// all say theirs.
+    pub(super) fn own_id(&self) -> Option<&str> {
+        self.worker_id.as_deref()
     }
 
     /// The very chat a client names by its `fleet_key`.
@@ -727,6 +725,7 @@ impl State {
         let mut turns = HashMap::new();
         let mut stopping = HashMap::new();
         let mut stale_builds = HashMap::new();
+        let mut waiting_deletions = HashMap::new();
         let mut providers = HashMap::new();
         let mut pictures = HashMap::new();
         let mut ended = HashMap::new();
@@ -744,6 +743,7 @@ impl State {
         let mut locals = HashSet::new();
         let mut listed_managers = HashMap::new();
         let groups_before = self.wire_groups();
+        self.connections.reported = true;
         for chat in chats {
             if let Some((worker, _)) = vendetta_protocol::worker_identity(&chat.conversation_key) {
                 key_workers.insert(chat.topic.clone(), worker.to_owned());
@@ -820,6 +820,9 @@ impl State {
             if let Some(at) = chat.stopping_ms {
                 stopping.insert(chat.topic.clone(), at);
             }
+            if let Some(deletion) = chat.deletion {
+                waiting_deletions.insert(chat.topic.clone(), deletion);
+            }
             if let Some(stale) = chat.stale_build {
                 stale_builds.insert(chat.topic.clone(), stale);
             }
@@ -833,7 +836,8 @@ impl State {
                 // Another worker's chat the listings lack, as while that worker
                 // is unreachable: the picture it last had, which this worker holds.
                 None if key_workers.contains_key(&chat.topic)
-                    && !workers.contains_key(&chat.topic) =>
+                    && !workers.contains_key(&chat.topic)
+                    && !chat.local =>
                 {
                     if let Some(kept) = self
                         .persisted
@@ -973,6 +977,14 @@ impl State {
         );
         self.stale_builds = stale_builds;
         changed.extend(
+            self.waiting_deletions
+                .keys()
+                .chain(waiting_deletions.keys())
+                .filter(|topic| self.waiting_deletions.get(*topic) != waiting_deletions.get(*topic))
+                .cloned(),
+        );
+        self.waiting_deletions = waiting_deletions;
+        changed.extend(
             self.providers
                 .keys()
                 .chain(providers.keys())
@@ -1021,9 +1033,16 @@ impl State {
         );
         self.conversations = conversations;
         self.link_keys = link_keys;
-        if self.conversation_keys != conversation_keys {
-            self.conversation_keys = conversation_keys;
+        let rebound = self.conversation_keys != conversation_keys;
+        if rebound {
+            let before = std::mem::replace(&mut self.conversation_keys, conversation_keys);
             self.put_away_changes += 1;
+            for (topic, key) in before {
+                let now = self.conversation_keys.get(&topic);
+                if now.is_some_and(|now| *now != key) {
+                    self.left_conversation(&topic, &key);
+                }
+            }
         }
         self.remember_fleet_keys();
         self.remember_workers();
@@ -1053,7 +1072,11 @@ impl State {
                 && !meta.deleted
             {
                 self.emit_topic(&meta);
+                self.line_moved(&topic);
             }
+        }
+        if rebound {
+            self.sync_logs(|_| true);
         }
         self.sync_order();
         self.sync_pins();
@@ -1130,10 +1153,10 @@ impl State {
         }
     }
 
-    /// The coordinator's worker a chat's agent runs on: another worker's, else,
-    /// for a bound chat this endpoint's worker lists as its own, that worker (on
-    /// the coordinator's own app, the one it is relayed through), else the one
-    /// it last named. Every chat off a coordinator names none.
+    /// The coordinator's worker a chat's agent runs on: the one its key or the
+    /// listings name, else, for a bound chat this endpoint's worker lists as its
+    /// own, that worker, else the one it last named. Every chat off a
+    /// coordinator names none.
     pub(super) fn topic_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
         self.listed_worker(topic).or_else(|| {
             self.in_fleet()
@@ -1145,7 +1168,7 @@ impl State {
     /// Whether this endpoint is of a coordinator's fleet: a worker that joined
     /// one, or the coordinator's own app.
     fn in_fleet(&self) -> bool {
-        self.worker_id.is_some() || self.own_worker.is_some() || !self.worker_ids.is_empty()
+        self.worker_id.is_some() || !self.worker_ids.is_empty()
     }
 
     /// The worker the listings name for a chat, as [`Self::topic_worker`].
@@ -1153,8 +1176,8 @@ impl State {
         if let Some(worker) = self.topic_workers.get(topic) {
             return Some(worker.clone());
         }
-        // Another worker's chat whose agent the listings lack: still that
-        // worker's, once its name is known; its id is never shown as one.
+        // The worker its key names, though the listings lack its agent, once
+        // that worker's name is known; its id is never shown as one.
         if let Some(id) = self.key_workers.get(topic) {
             return self.worker_name(id).map(|name| wire::TopicWorker {
                 id: id.clone(),
@@ -1163,7 +1186,7 @@ impl State {
         }
         self.locals
             .contains(topic)
-            .then(|| self.own_worker.clone().or_else(|| self.self_worker.clone()))
+            .then(|| self.self_worker.clone())
             .flatten()
     }
 
@@ -1215,7 +1238,7 @@ impl State {
     }
 
     /// Worker `id`'s name, as `list_workers` last gave it.
-    fn worker_name(&self, id: &str) -> Option<&str> {
+    pub(crate) fn worker_name(&self, id: &str) -> Option<&str> {
         // Both lists are `list_workers`' own order.
         self.worker_ids
             .iter()
@@ -1275,21 +1298,21 @@ impl State {
                 .is_some_and(|(id, _)| !self.worker_ids.iter().any(|known| known == id))
     }
 
-    /// On the coordinator's own app, the worker it is relayed through.
+    /// The worker this app is served by, by its name.
+    pub(crate) fn serving_worker(&self) -> Option<String> {
+        let own = self.own_worker.as_ref().or(self.self_worker.as_ref());
+        own.map(|worker| worker.name.clone())
+    }
+
+    /// On the coordinator's own app, the worker it is relayed through: its
+    /// projects and sandboxes come with no worker's name. No chat goes by it.
     pub(crate) fn own_worker(&self) -> Option<&wire::TopicWorker> {
         self.own_worker.as_ref()
     }
 
-    /// On the coordinator's own app, the worker it is relayed through; every
-    /// bound chat it names changes with it.
+    /// On the coordinator's own app, the worker it is relayed through, as just read.
     pub(crate) fn set_own_worker(&mut self, worker: Option<wire::TopicWorker>) {
-        if self.own_worker == worker {
-            return;
-        }
         self.own_worker = worker;
-        self.remember_fleet_keys();
-        self.remember_workers();
-        self.emit_locals();
     }
 
     /// On a worker's own app with a coordinator, this worker, by the id and
@@ -1301,9 +1324,7 @@ impl State {
         }
         self.self_worker = worker;
         self.remember_workers();
-        if self.own_worker.is_none() {
-            self.emit_locals();
-        }
+        self.emit_locals();
     }
 
     /// Every live chat of this endpoint's own agents, again, as the worker
@@ -1562,49 +1583,6 @@ impl State {
                 self.emit_topic(&topic);
             }
         }
-    }
-
-    /// The owner's Retry on a chat whose history could not be read: it reads
-    /// `retrying` until the router reads it again. Whether the chat changed.
-    pub(crate) fn retry_history(&mut self, topic: &str) -> bool {
-        if self.history.get(topic) != Some(&wire::TopicHistory::Failed) {
-            return false;
-        }
-        let Some(meta) = self.persisted.topics.get(topic).cloned() else {
-            return false;
-        };
-        self.history
-            .insert(topic.to_owned(), wire::TopicHistory::Retrying);
-        self.history_retries.push(topic.to_owned());
-        self.emit_topic(&meta);
-        true
-    }
-
-    /// The router's word on a chat's history read: failed, or read. Whether it changed.
-    pub(crate) fn set_history_failed(&mut self, topic: &str, failed: bool) -> bool {
-        let changed = if failed {
-            self.history
-                .insert(topic.to_owned(), wire::TopicHistory::Failed)
-                != Some(wire::TopicHistory::Failed)
-        } else {
-            self.history.remove(topic).is_some()
-        };
-        if !changed {
-            return false;
-        }
-        let Some(meta) = self.persisted.topics.get(topic).cloned() else {
-            return false;
-        };
-        self.emit_topic(&meta);
-        true
-    }
-
-    /// The chats whose Retry the router takes now.
-    pub(crate) fn take_history_retries(&mut self) -> Vec<Destination> {
-        std::mem::take(&mut self.history_retries)
-            .into_iter()
-            .filter_map(|topic| self.destination(Some(&topic)))
-            .collect()
     }
 
     pub(super) fn emit_topic(&mut self, topic: &TopicMeta) {

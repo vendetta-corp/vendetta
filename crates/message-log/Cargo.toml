@@ -1,0 +1,18 @@
+[package]
+name = "vendetta-message-log"
+version = "0.3.0"
+edition = "2024"
+description = "The message log's store: every chat of one computer, numbered, in one SQLite database"
+license = "AGPL-3.0-only"
+
+[dependencies]
+flate2.workspace = true
+rusqlite.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+vendetta-safe-fs = { path = "../safe-fs" }
+
+[dev-dependencies]
+tempfile.workspace = true

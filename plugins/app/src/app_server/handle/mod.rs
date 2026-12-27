@@ -7,8 +7,8 @@ mod commands;
 mod requests;
 
 pub(super) use calls::{
-    Busy, Calls, ToolReads, cancel_timer, explain, spawn_narration, spawn_reply, spawn_request,
-    spawn_request_as, spawn_tool_detail,
+    Busy, Calls, Lane, Recorded, ToolReads, cancel_timer, explain, spawn_in, spawn_narration,
+    spawn_reply, spawn_request, spawn_request_as, spawn_tool_detail,
 };
 pub(super) use requests::page_reply;
 
@@ -20,14 +20,19 @@ pub(super) const HELD_EDITS: &str = "held_edits";
 /// What a queued reply sends, read under the lock its connection's waiting events are taken
 /// under and sent after them: it neither holds what an event still to come reports as new, nor
 /// undoes a later change.
-pub(super) fn when_sent(state: &crate::app::State, connection: u64, payload: Value) -> Vec<Value> {
+pub(super) fn when_sent(
+    state: &mut crate::app::State,
+    connection: u64,
+    payload: Value,
+) -> Vec<Value> {
     match payload["type"].as_str() {
         // Only while the connection still has them on.
         Some(HELD_EDITS) if state.live_diffs(connection) => state.held_edit_frames(),
         Some(HELD_EDITS) => Vec::new(),
         // An `older` request, replaced by its page.
         Some("older") => serde_json::from_value(payload)
-            .map(|request| state.older(request))
+            .ok()
+            .and_then(|request| state.older(connection, request))
             .into_iter()
             .collect(),
         _ => vec![payload],
@@ -60,6 +65,18 @@ pub(super) fn handle(
     value: &Value,
 ) -> Option<Value> {
     let kind = value["type"].as_str().unwrap_or_default();
+    // Whatever an app asks of a chat, it shows it.
+    let topic = value["topic"].as_str().or(value["args"]["topic"].as_str());
+    if let Some(topic) = topic {
+        let mut hub = shared.hub.lock();
+        // A page of earlier messages is read by itself.
+        let page = kind == "older" && value["before"].as_str().is_some_and(|id| !id.is_empty());
+        let waits = (!page || hub.history_unread(topic)) && hub.open_history(topic);
+        drop(hub);
+        if waits {
+            shared.hub.input_queued();
+        }
+    }
     let result = (|| -> Result<Option<Value>> {
         match kind {
             "ping" => Ok(Some(wire::tagged("pong", &wire::Bare {}))),
@@ -76,7 +93,7 @@ pub(super) fn handle(
                 Ok(None)
             }
             "press" => requests::handle_press(shared, connection, device, value),
-            "read" => requests::handle_read(shared, value),
+            "read" => requests::handle_read(shared, connection, value),
             "fetch" => requests::handle_fetch(shared, value),
             "media" => requests::handle_media(shared, device, value),
             // The worker hears of it from the command mode thread.
@@ -84,7 +101,8 @@ pub(super) fn handle(
             "live_diffs" => requests::handle_live_diffs(shared, connection, value),
             "presence" => {
                 let presence: wire::Presence = read_frame(value, "Invalid presence")?;
-                shared.hub.lock().set_foreground(
+                let mut hub = shared.hub.lock();
+                hub.set_foreground(
                     connection,
                     presence.foreground == Some(true),
                     presence.topic,
@@ -129,21 +147,33 @@ pub(super) fn handle(
                 Ok(None)
             }
             "ui_action" => {
-                ui::action(shared, connection, read_frame(value, "Invalid action")?)?;
+                ui::action(
+                    shared,
+                    connection,
+                    device,
+                    read_frame(value, "Invalid action")?,
+                )?;
                 Ok(None)
             }
             "projects" => {
                 let frame: wire::ActionRequest = read_frame(value, "Invalid request")?;
                 let request =
                     short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
-                people::request(shared, connection, request, frame)?;
+                people::request(shared, connection, device, request, frame)?;
                 Ok(None)
             }
             "notes" => {
                 let frame: wire::NotesRequest = read_frame(value, "Invalid request")?;
                 let request =
                     short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
-                notes::request(shared, connection, request, frame)?;
+                notes::request(shared, connection, device, request, frame)?;
+                Ok(None)
+            }
+            "log" => {
+                let frame: wire::LogRequest = read_frame(value, "Invalid request")?;
+                let request =
+                    short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
+                log::request(shared, connection, device, request, frame)?;
                 Ok(None)
             }
             "schedule" | "task" | "agents" => {

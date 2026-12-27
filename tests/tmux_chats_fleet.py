@@ -10,7 +10,9 @@ in a project of its own. A, linked, names the coordinator's app as `app_url` in
 endpoints are loopback without TLS, while that name is the coordinator's `wss://`
 public URL, so the chooser in A's tmux reaches the coordinator's app through
 `VENDETTA_TUI_APP_URL` and a token paired there: it lists B's chat with B's worker
-named, opens it, and sends a message that reaches B's agent once and is answered.
+named, opens it, and sends a message that reaches B's agent once and is answered. One
+started with `--host b` can't reach B's made-up address: it offers the others, and connects
+to the one picked.
 Ctrl+o on B's chat goes to the switcher with B's agent selected, its preview the
 screen B reads through the coordinator, labelled read-only; Alt+v switches it to the
 agent's chat. A second chooser on A, paired with A itself, sends to B's agent as well.
@@ -306,6 +308,23 @@ def main():
         print('PASS in the switcher, B\'s agent shows its screen read through the coordinator, read-only, '
               'and Alt+v its chat')
         chooser.keys('q')
+
+        # The owner names B, whose made-up address nothing answers: Chats says so, offers the
+        # others, the coordinator first, and goes only where the owner picks.
+        window = subprocess.run(
+            [*a['tmux'], 'new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'named',
+             shlex.join([str(TUI), '--socket', str(a['sock']), '--config', str(a['config']), '--host', 'b'])],
+            env=a['env'], capture_output=True, text=True, check=True).stdout.strip()
+        named = Pane(a['tmux'], window, client)
+        named.until(lambda text: 'Chats  on b' in text and "can't reach b" in text
+                    and "Can't connect to b." in text and '1. the coordinator' in text
+                    and '2. a (this computer)' in text and '3. b · chosen' in text,
+                    lambda: f'An unreachable --host did not offer the others: {log("a")}', 90_000)
+        named.keys('2')
+        named.until(lambda text: 'Chats  on this computer' in text and row_of(text, 'a-project'),
+                    'Picking this computer did not connect Chats to it', 60_000)
+        named.keys('C-c')
+        print('PASS --host names a computer, says it can\'t be reached, and offers the others to pick')
 
         def own_chooser(reached):
             """A chooser paired with A itself, B's chat open, once its row says whether A reaches B."""

@@ -125,30 +125,40 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("fleet_call", to_a("team_update", json!({"text": "x"}))),
         ("fleet_call", to_a("delete_agent", json!({}))),
         (
-            "fleet_create",
-            json!({"worker": "a", "params": {"provider": "fixture", "cwd": "/"}}),
-        ),
-        ("fleet_final", json!({"worker": a.id, "params": {}})),
-        (
-            "fleet_master",
-            json!({"method": "master_feed", "params": {}}),
+            "fleet_call",
+            json!({"worker": "a", "method": "create_agent", "params": {"provider": "fixture", "cwd": "/"}}),
         ),
         (
-            "fleet_schedule",
+            "fleet_call",
+            json!({"worker": a.id, "method": "read_final", "params": {}}),
+        ),
+        (
+            "fleet_call",
+            json!({"master": true, "method": "master_feed", "params": {}}),
+        ),
+        (
+            "fleet_call",
             json!({"worker": a.id, "method": "run_schedule", "params": {"id": "x"}}),
+        ),
+        // The owner's deletions, its own agents' too.
+        ("fleet_delete_later", json!({"agent": key(&a.id, "agent")})),
+        ("fleet_delete_later", json!({"agent": key(&lab.id, "own")})),
+        (
+            "fleet_take_back_deletion",
+            json!({"agent": key(&a.id, "agent")}),
         ),
         // Another worker's hosts.
         (
-            "fleet_host",
+            "fleet_call",
             json!({"worker": "b", "method": "host_list", "params": {}}),
         ),
         (
-            "fleet_host",
+            "fleet_call",
             json!({"worker": "a", "method": "host_create", "params": {"name": "deeper"}}),
         ),
         // Nor its sandboxes.
         (
-            "fleet_host",
+            "fleet_call",
             json!({"worker": "b", "method": "sandbox_stop", "params": {"name": "x"}}),
         ),
         (
@@ -201,6 +211,18 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("credential_get", json!({"name": "fixture"})),
         ("credential_put", json!({"credential": {}})),
         ("credential_forget", json!({"name": "fixture"})),
+        ("log_anew", json!({})),
+        ("log_at", json!({})),
+        ("log_copy", json!({"changes": {}})),
+        ("log_delete", json!({"gone": []})),
+        ("log_file", json!({"hash": "0", "offset": 0, "data": null})),
+        ("log_session_at", json!({"chat": "one"})),
+        ("log_session_pieces", json!({"chat": "one", "name": "a"})),
+        (
+            "log_session_put",
+            json!({"chat": "one", "name": "a", "from": 0}),
+        ),
+        ("log_sums", json!({"chats": []})),
     ];
     // Every call a link can make is one of these, or serves a contained
     // worker what is its own: a new one is to be classified here too.
@@ -286,7 +308,7 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
     // Its hosts are the owner's workers' to ask of.
     let hosts = json!({"worker": "b", "method": "host_list", "params": {}});
     assert_eq!(
-        link_a.call("fleet_host", hosts).unwrap(),
+        link_a.call("fleet_call", hosts).unwrap(),
         json!({"hosts": []})
     );
 }
@@ -785,7 +807,7 @@ fn a_started_agent_is_the_only_one_its_contained_worker_adds_to_the_team() {
     // `lab` starts the agent `a` asks for, and adds two.
     let (asked, start) = std::sync::mpsc::channel::<std::sync::mpsc::Sender<()>>();
     let asked = Mutex::new(asked);
-    let link = lab.link(
+    let link = lab.link_telling(
         &coordinator,
         Arc::new(move |_, _| {
             let (done, wait) = std::sync::mpsc::channel();
@@ -793,13 +815,14 @@ fn a_started_agent_is_the_only_one_its_contained_worker_adds_to_the_team() {
             wait.recv_timeout(WAIT)?;
             Ok(json!({}))
         }),
+        false,
     );
     put(&coordinator, &link_a, &lead, &key(&a.id, "member"));
     assert!(!adds(&link, &coordinator, "before"));
     thread::scope(|scope| {
-        let create = json!({"worker": "lab", "params": {"provider": "fixture", "cwd": "/",
+        let create = json!({"worker": "lab", "method": "create_agent", "params": {"provider": "fixture", "cwd": "/",
                             "managed_by": lead}});
-        let created = scope.spawn(|| link_a.call("fleet_create", create));
+        let created = scope.spawn(|| link_a.call("fleet_call", create));
         let done = start.recv_timeout(WAIT).unwrap();
         assert!(adds(&link, &coordinator, "started"));
         assert!(!adds(&link, &coordinator, "second"));
@@ -1159,13 +1182,17 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
     let coordinator = Coordinator::start("");
     let heard: Arc<Mutex<Vec<String>>> = Arc::default();
     let a = StandIn::join(&coordinator, "a");
-    let link_a = a.link(&coordinator, {
-        let heard = heard.clone();
-        Arc::new(move |method, _| {
-            heard.lock().unwrap().push(method.to_owned());
-            Ok(json!({}))
-        })
-    });
+    let link_a = a.link_telling(
+        &coordinator,
+        {
+            let heard = heard.clone();
+            Arc::new(move |method, _| {
+                heard.lock().unwrap().push(method.to_owned());
+                Ok(json!({}))
+            })
+        },
+        false,
+    );
     let lab = made(&coordinator, &a, &link_a, "lab");
     let link = lab.link(&coordinator, refuse_all());
     let lead = key(&a.id, "lead");
@@ -1187,7 +1214,7 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
     // And as a call with `at` is passed on.
     let ask_host = |method: &str| {
         link.call(
-            "fleet_host",
+            "fleet_call",
             json!({"worker": "a", "method": method, "params": params}),
         )
     };
@@ -1269,14 +1296,15 @@ fn a_contained_worker_hears_of_the_fleet_that_projects_changed_alone() {
                 (events.contains(&Event::Projects)).then_some(events)
             },
         )
+        .into_iter()
+        // The coordinator's own word that its registry changed comes any time.
+        .filter(|event| *event != Event::Workers)
+        .collect::<Vec<_>>()
     };
     let wrapped = vendetta_protocol::worker_key(&other.id, &inner).unwrap();
     let owners = heard(&link_a);
     assert!(owners.ends_with(&told(&wrapped)), "{owners:?}");
-    // The coordinator's own word that its registry changed aside.
-    let mut contained = heard(&link);
-    contained.retain(|event| *event != Event::Workers);
-    assert_eq!(contained, [Event::Projects]);
+    assert_eq!(heard(&link), [Event::Projects]);
 }
 
 /// Whatever a made host lists of project files, no other worker is offered
@@ -1383,14 +1411,18 @@ fn a_made_host_trusts_and_runs_no_project_file() {
     });
     let folder = made.0.dir.join("shop");
     forge.clone(&url, &folder);
+    let folder = folder.canonicalize().unwrap();
     let agent = made.0.start_agent(&folder, "runs");
     let files = |worker: &Worker| {
         let listing = worker.call("project_files", json!({}));
         listing["files"].as_array().unwrap().clone()
     };
+    // A worker lists the file of every agent's project on its machine: one
+    // another test runs in this checkout too.
+    let of_shop = |file: &Value| file["folder"] == json!(folder);
     let offered = wait(
         || "box alone does not offer its file".into(),
-        || files(&made).pop(),
+        || files(&made).into_iter().find(|file| of_shop(file)),
     );
     assert_eq!(offered["state"], "untrusted", "{offered}");
     let a_id = a.join(&coordinator, "a");
@@ -1410,7 +1442,8 @@ fn a_made_host_trusts_and_runs_no_project_file() {
                 .cloned()
         },
     );
-    assert_eq!(files(&a), Vec::<Value>::new());
+    let listed = files(&a);
+    assert!(!listed.iter().any(of_shop), "{listed:?}");
 
     let kept = || {
         let read = |name: &str| std::fs::read_to_string(made.state().join(name)).ok();
@@ -1627,8 +1660,8 @@ fn a_contained_worker_offers_no_run_and_sends_no_launch_elsewhere() {
     assert!(of("lab")["runs"].is_null() && of("b")["runs"].is_array());
 
     let launch = |worker: &str, place: &str| {
-        let create = json!({"worker": worker, "params": {"provider": "fixture", "place": place}});
-        link_a.call("fleet_create", create)
+        let create = json!({"worker": worker, "method": "create_agent", "params": {"provider": "fixture", "place": place}});
+        link_a.call("fleet_call", create)
     };
     let refused = launch("lab", "svc").unwrap_err().to_string();
     assert!(refused.starts_with("provisioned_host: "), "{refused}");
@@ -1647,7 +1680,7 @@ fn a_contained_worker_that_leaves_as_it_is_asked_offers_no_run_either() {
         let lab = made(&coordinator, &a, &link_a, name);
         let (id, token) = (lab.id.clone(), lab.token.clone());
         let direct = coordinator.direct.clone();
-        lab.link(
+        lab.link_telling(
             &coordinator,
             Arc::new(move |method, _| {
                 let (worker_id, token) = (id.clone(), token.clone());
@@ -1658,11 +1691,13 @@ fn a_contained_worker_that_leaves_as_it_is_asked_offers_no_run_either() {
                     _ => json!({"job": {"id": "j"}, "place": "a"}),
                 })
             }),
+            false,
         )
     };
     let _lab = leaves("lab");
-    let create = json!({"worker": "lab", "params": {"provider": "fixture"}});
-    let refused = link_a.call("fleet_create", create).unwrap_err().to_string();
+    let create =
+        json!({"worker": "lab", "method": "create_agent", "params": {"provider": "fixture"}});
+    let refused = link_a.call("fleet_call", create).unwrap_err().to_string();
     assert!(refused.starts_with("provisioned_host: "), "{refused}");
     let _lab = leaves("lab-2");
     let listed = link_a.call(

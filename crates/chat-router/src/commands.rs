@@ -100,6 +100,13 @@ const COMMANDS: &[Command] = &[
         app: App::Text("confirm deletion of this exact agent and its chat"),
     },
     Command {
+        name: "undelete",
+        aliases: &[],
+        argument: None,
+        description: "take back a deletion that waits for this chat's computer",
+        app: App::Same,
+    },
+    Command {
         name: "mute",
         aliases: &[],
         argument: None,
@@ -300,6 +307,7 @@ mod tests {
                 ("read", "vendetta"),
                 ("status", "vendetta"),
                 ("stop", "vendetta"),
+                ("undelete", "vendetta"),
                 ("unkeep", "vendetta"),
                 ("unmute", "vendetta"),
                 ("usage", "vendetta"),

@@ -24,9 +24,7 @@ slugs, and media: `CONTRACT.md`; docs pages: `docs/WRITING.md`; captures: `media
   `tests/fixtures/file_limits.mjs`): push it to R2 with `node scripts/media.mjs push` and
   commit `media.lock.json` and `.gitignore`.
 - Encode videos as H.264, `-preset slower -crf 23 -tune animation -movflags +faststart`.
-- A new plugin folder needs a `PLUGIN.md` (keys in `site/src/lib/plugins.ts`: `title`,
-  `summary`, `category`, `platforms`, `docs`, optional `requires`, `media`, `turn-on`,
-  `install`; the body one paragraph). A workflow other than `default` needs its `WORKFLOW.md`
+- A new plugin folder needs a `PLUGIN.md` (keys: `site/src/lib/plugins.ts`; the body one paragraph). A workflow other than `default` needs its `WORKFLOW.md`
   (`site/src/lib/workflows.ts`) and an entry in `site/public/plugins.json`'s `workflows`. The
   build fails on anything missing.
 
@@ -43,6 +41,6 @@ From `website/`, after `bun install --frozen-lockfile` in `site/` and `docs/`, t
 
 ## Deploy
 
-Merging to main publishes: GitHub CI deploys both sites on every push to main that changes
+GitHub CI deploys both sites on every push to main that changes
 them (`.github/workflows/website.yml`). By hand: `README.md`, "Deploying". Try a change on a
 preview first: `--branch NAME` gives `NAME.vendetta-site.pages.dev`.

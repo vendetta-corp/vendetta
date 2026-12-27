@@ -1,10 +1,11 @@
 //! Drafts kept across runs, as the apps keep theirs on the device: each
 //! chat's unsent text under the chat's ID, in `tui-drafts.json` in the state
 //! directory, mode 0600, with the message it replies to and what it names
-//! with @. This worker's app, the one the chooser uses, gives a chat its ID
-//! once and never another chat the same, while `fleet_key` changes as the
+//! with @; another computer's in a file of their own. An app gives a chat its
+//! ID once and never another chat the same, while `fleet_key` changes as the
 //! worker joins or leaves a coordinator. Only the owner's own unsent text;
 //! never a message, answer, or tool argument.
+use super::hosts::COORDINATOR;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -52,8 +53,20 @@ impl Drafts {
         }
     }
 
-    pub(crate) fn of_state() -> Drafts {
-        Drafts::at(vendetta_protocol_rt::state_directory().join(FILE))
+    /// Those of the chats on `host`, by its id; this computer's without. Each
+    /// app gives its own IDs, so one's drafts are never another's.
+    pub(crate) fn of_state(host: Option<&str>) -> Drafts {
+        let file = match host {
+            None => FILE.to_owned(),
+            Some(id)
+                if id == COORDINATOR
+                    || vendetta_protocol::rpc::coordinator::valid_worker_id(id) =>
+            {
+                format!("tui-drafts-{id}.json")
+            }
+            Some(_) => return Drafts::default(),
+        };
+        Drafts::at(vendetta_protocol_rt::state_directory().join(file))
     }
 
     pub(crate) fn get(&self, topic: &str) -> Option<&Draft> {
@@ -97,6 +110,25 @@ impl Drafts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each app numbers its own chats, so `t1` here is another chat there.
+    #[test]
+    fn another_computers_drafts_are_in_a_file_of_their_own() {
+        let file = |host| {
+            let path = Drafts::of_state(host).path?;
+            Some(path.file_name()?.to_str()?.to_owned())
+        };
+        assert_eq!(file(None).as_deref(), Some(FILE));
+        assert_eq!(
+            file(Some("coordinator")).as_deref(),
+            Some("tui-drafts-coordinator.json")
+        );
+        assert_eq!(
+            file(Some("90f3161ee73892d5")).as_deref(),
+            Some("tui-drafts-90f3161ee73892d5.json")
+        );
+        assert_eq!(file(Some("../elsewhere")), None);
+    }
 
     #[test]
     fn drafts_are_kept_0600_and_read_back() {

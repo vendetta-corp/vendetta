@@ -19,6 +19,7 @@ bin vendetta-harness-claude install
 bin vendetta
 bin vendetta-tui
 bin vendetta-app
+bin vendetta-web
 bin vendetta-telegram
 bin vendetta-telegram-group
 bin vendetta-discord
@@ -63,7 +64,6 @@ bin vendetta-harness-omp
 bin vendetta-hud optional
 bin vendetta-dictation-hyprland optional
 bin vendetta-master-autostart from=integrations/master-autostart
-data web
 data marketplace/vendetta
 unit vendetta-notify.service
 unit vendetta-coordinator.service

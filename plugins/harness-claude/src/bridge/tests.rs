@@ -38,23 +38,29 @@ fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
     assert!(executable.replaced());
 }
 
+/// The pid of [`host`]'s Claude, one no process has: the helper reads what runs
+/// under it, and under pid 1 on macOS run other sessions' orphaned shells.
+const CLAUDE: u32 = 999_999_999;
+
 fn host() -> Host {
     Host {
         first_session: "session".into(),
         identity: Identity {
             provider: "claude".to_string(),
-            pid: 1,
+            pid: CLAUDE,
             process_start: "1".into(),
             session_id: "session".into(),
         },
         seq: 0,
         snapshot: Some(Snapshot {
+            question_call: None,
             v: 1,
             seq: 1,
             session_id: "session".into(),
             cwd: "/tmp".into(),
             state: State::Idle,
             can_submit: true,
+            keeps_ids: false,
             question: None,
             todos: None,
             todos_supported: false,
@@ -81,8 +87,11 @@ fn host() -> Host {
         written: None,
         unwritten: false,
         observed: None,
+        working: Default::default(),
         commands: None,
         deliveries: VecDeque::new(),
+        rows: VecDeque::new(),
+        dialog_ends: VecDeque::new(),
         serving: Default::default(),
         shells: Vec::new(),
         policy_wait: None,
@@ -421,7 +430,7 @@ fn a_turn_ended_on_the_usage_limit_is_recorded_limited_until_another_starts() {
 fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
     let dir = tempfile::tempdir().unwrap();
     let mut idle = host();
-    idle.hook = dir.path().join("claude-native-1-1-4000000-1.json");
+    idle.hook = dir.path().join("claude-native-999999999-1-4000000-1.json");
     idle.persist().unwrap();
     // The Mod went quiet: the helper writes unknown, keeping what it knew.
     idle.healthy = None;
@@ -434,7 +443,7 @@ fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
 
     // Running when it went quiet: never idle.
     let mut running = host();
-    running.hook = dir.path().join("claude-native-1-1-4000001-1.json");
+    running.hook = dir.path().join("claude-native-999999999-1-4000001-1.json");
     running.snapshot.as_mut().unwrap().state = State::Running;
     running.persist().unwrap();
     running.healthy = None;
@@ -445,7 +454,7 @@ fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
 
     // Unknown from its start, it knew nothing.
     let mut never = host();
-    never.hook = dir.path().join("claude-native-1-1-4000002-1.json");
+    never.hook = dir.path().join("claude-native-999999999-1-4000002-1.json");
     never.healthy = None;
     never.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&never.hook).unwrap()).unwrap();
@@ -483,10 +492,57 @@ fn unknown_state_and_idle_guard_fail_closed() {
             text: "synthetic".into(),
             require_idle: true,
             naming: None,
+            request: None,
         },
     };
     assert!(host.operation(request, &mut host.response()).is_err());
     assert!(host.pending.is_none());
+}
+#[test]
+fn only_a_mod_that_says_so_keeps_the_ids_it_was_given() {
+    let mut host = host();
+    let mut seq = 1;
+    for (said, keeps) in [("", false), (r#","keeps_ids":true"#, true), ("", false)] {
+        seq += 1;
+        let state = format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true{said}}}"#
+        );
+        host.control("/state", state.as_bytes()).unwrap();
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        assert_eq!(response["keeps_ids"], keeps);
+    }
+}
+#[test]
+fn a_message_is_typed_only_into_an_idle_session() {
+    let mut host = host();
+    let typed = |host: &Host, text: &str| {
+        let request = json!({"v":1,"identity":host.identity,"op":"type","text":text});
+        host.operation(
+            serde_json::from_value(request).unwrap(),
+            &mut host.response(),
+        )
+    };
+    assert_eq!(
+        typed(&host, "go on").unwrap().unwrap(),
+        json!({"op":"type","text":"go on"})
+    );
+    assert!(typed(&host, " ").is_err());
+    let alone = |prompt: &str| {
+        let request = json!({"v":1,"identity":host.identity,"op":"alone","prompt":prompt});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+    };
+    let id = "1".repeat(32);
+    assert_eq!(
+        alone(&id).unwrap().unwrap(),
+        json!({"op":"alone","prompt":id})
+    );
+    assert!(alone("another").is_err());
+    host.snapshot.as_mut().unwrap().state = State::Running;
+    assert!(typed(&host, "go on").is_err());
 }
 #[test]
 fn a_prompt_tells_the_mod_how_it_names_the_session() {
@@ -609,7 +665,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     // The main loop's and a subagent's, each answered on its own.
     let subagents = "e".repeat(32);
     let open = json!([
-        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null},
+        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,"call":"toolu_1"},
         {"id":subagents,"tool":"Bash","input":{"command":"rm -f y"},"reason":null,"agent":"Review"},
     ]);
     host.control("/state", &state(2, open)).unwrap();
@@ -625,19 +681,25 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .unwrap();
     assert_eq!(inspected["approvals"][0]["id"], id);
     assert_eq!(inspected["approvals"][1]["agent"], "Review");
-    let approve = |host: &Host, approval_id: &str| {
+    // The key its tool line and its row in the message log have.
+    let key = vendetta_harness::edits::key_of("toolu_1");
+    assert_eq!(inspected["approvals"][0]["call"], key);
+    assert!(inspected["approvals"][1].get("call").is_none());
+    let answer = |host: &Host, approval_id: &str, allow: bool, words: Option<&str>| {
         host.operation(
             External {
                 v: 1,
                 identity: host.identity.clone(),
                 op: Operation::Approve {
                     approval_id: approval_id.into(),
-                    allow: true,
+                    allow,
+                    words: words.map(Into::into),
                 },
             },
             &mut host.response(),
         )
     };
+    let approve = |host: &Host, approval_id: &str| answer(host, approval_id, true, None);
     assert!(approve(&host, &"d".repeat(32)).is_err(), "a stale dialog");
     for id in [&id, &subagents] {
         assert_eq!(
@@ -645,10 +707,20 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
             Some(json!({"op":"approve","approval_id":id,"allow":true}))
         );
     }
+    assert!(answer(&host, &id, false, Some("Why")).is_err(), "no plan");
+    // A plan is told whole, and rejected with the owner's words.
+    let plan =
+        json!([{"id":id,"tool":"ExitPlanMode","input":{},"plan":"# Ship it\n","reason":null}]);
+    host.control("/state", &state(3, plan)).unwrap();
+    assert_eq!(
+        answer(&host, &id, false, Some("Smaller")).unwrap(),
+        Some(json!({"op":"approve","approval_id":id,"allow":false,"words":"Smaller"}))
+    );
+    assert!(answer(&host, &id, true, Some("Smaller")).is_err());
     // One only the terminal answers is told, never answered from here.
     let told = json!([{"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,
         "agent":"Review","terminal":true}]);
-    host.control("/state", &state(3, told)).unwrap();
+    host.control("/state", &state(4, told)).unwrap();
     assert!(approve(&host, &id).is_err(), "the terminal's");
     host.healthy = None;
     assert!(approve(&host, &id).is_err(), "stale state");
@@ -666,7 +738,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .enumerate()
     {
         let beside = json!({"id":subagents,"tool":"Bash","input":{},"reason":null});
-        host.control("/state", &state(seq + 4, json!([invalid, beside])))
+        host.control("/state", &state(seq + 5, json!([invalid, beside])))
             .unwrap();
         let snapshot = host.snapshot.as_ref().unwrap();
         assert!(snapshot.state == State::Approval);
@@ -682,11 +754,11 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
                 "whole":true,"reason":null})
         })
         .collect();
-    host.control("/state", &state(8, json!(many))).unwrap();
+    host.control("/state", &state(9, json!(many))).unwrap();
     let held = &host.snapshot.as_ref().unwrap().approvals;
     assert!(held.len() > 1 && json!(held).to_string().len() <= MAX_APPROVALS_BYTES);
     assert_eq!(held[0].id, format!("{:032x}", 0));
-    let idle = br#"{"v":1,"seq":9,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
+    let idle = br#"{"v":1,"seq":10,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
     assert!(host.control("/state", idle).is_err());
 }
 #[test]
@@ -1153,7 +1225,7 @@ fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
     let replace = |s: &mut Switched| {
         let mut next = host();
         next.hook = s.host.hook.with_extension("next.json");
-        next.observed = carried(&[(s.host.hook.clone(), true)], 1, "1");
+        next.observed = carried(&[(s.host.hook.clone(), true)], CLAUDE, "1");
         next.choice_ms = next.observed.as_ref().and_then(|was| was.choice_ms);
         s.host = next;
         next_ms();
@@ -1264,7 +1336,12 @@ fn http_rejects_ambiguous_framing() {
 }
 #[test]
 fn what_was_left_unsent_is_refused_with_why() {
-    for status in ["taken", "after_turn", "stopped"] {
+    for (status, error) in [
+        ("taken", "taken"),
+        ("after_turn", "after_turn"),
+        ("stopped", "stopped"),
+        ("busy", "typing"),
+    ] {
         let mut host = host();
         let (stream, client) = UnixStream::pair().unwrap();
         host.pending = Some(Pending {
@@ -1288,7 +1365,7 @@ fn what_was_left_unsent_is_refused_with_why() {
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["ok"], false);
         assert_eq!(reply["rejected"], true, "nothing was sent");
-        assert_eq!(reply["error"], status);
+        assert_eq!(reply["error"], error);
     }
 }
 #[test]
@@ -1521,6 +1598,91 @@ fn an_accepted_prompt_names_its_fate_which_the_mod_reports_later() {
     );
 }
 #[test]
+fn the_worker_names_a_prompt_and_reads_which_row_it_is() {
+    let mut host = host();
+    let id = "0123456789abcdef0123456789abcdef";
+    let submit = |request: &str| {
+        let request = json!({"v":1,"identity":host.identity,"op":"submit","text":"synthetic",
+            "require_idle":false,"request":request});
+        let request = serde_json::from_value(request).unwrap();
+        host.operation(request, &mut host.response())
+    };
+    assert_eq!(submit(id).unwrap().unwrap()["id"], id);
+    assert!(submit("ABC").is_err());
+
+    let stored = |id: &str, row: &str| {
+        json!({"v":1,"session_id":"session","row":row,"prompts":[{"id":id,"part":1}]}).to_string()
+    };
+    let (mut mod_side, mut server) = UnixStream::pair().unwrap();
+    let body = stored(id, "row");
+    write!(
+        mod_side,
+        "POST /row HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let (path, body) = http(&mut server).unwrap();
+    host.control(&path, &body).unwrap();
+    // Told again, as after a reload.
+    host.control(&path, &body).unwrap();
+    let other = stored(id, "row").replace("\"session\"", "\"other\"");
+    for refused in [stored("ABC", "row"), stored(id, ""), other] {
+        assert!(host.control("/row", refused.as_bytes()).is_err());
+    }
+    let rows = |host: &Host| {
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        response["rows"].clone()
+    };
+    assert_eq!(rows(&host), json!([{"id": id, "row": "row", "part": 1}]));
+    for n in 0..MAX_FATES {
+        let new = stored(&format!("{n:032x}"), "row");
+        host.control("/row", new.as_bytes()).unwrap();
+    }
+    assert_eq!(rows(&host).as_array().unwrap().len(), MAX_FATES);
+    assert_eq!(rows(&host)[0]["id"], format!("{:032x}", 0));
+}
+#[test]
+fn a_dialog_the_mod_saw_answered_is_told_once_and_the_oldest_go() {
+    let mut host = host();
+    let ended = |call: &str, session: &str| {
+        json!({"v": 1, "session_id": session, "call": call, "tool": "Bash", "allowed": true, "subagent": false, "owner": true})
+            .to_string()
+    };
+    for refused in [
+        ended("a", "other"),
+        ended("", "session"),
+        ended(&"a".repeat(129), "session"),
+    ] {
+        assert!(host.control("/decision", refused.as_bytes()).is_err());
+    }
+    for _ in 0..2 {
+        host.control("/decision", ended("a", "session").as_bytes())
+            .unwrap();
+    }
+    let told = |host: &Host| {
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        response["dialog_ends"].as_array().unwrap().clone()
+    };
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (1, &json!("a"))
+    );
+    for n in 0..MAX_FATES {
+        host.control("/decision", ended(&n.to_string(), "session").as_bytes())
+            .unwrap();
+    }
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (MAX_FATES, &json!("0"))
+    );
+}
+#[test]
 fn expired_dispatch_cannot_be_accepted() {
     let mut host = host();
     let (stream, _client) = UnixStream::pair().unwrap();
@@ -1553,6 +1715,7 @@ fn stale_identity_and_sequence_do_not_mutate() {
             text: "synthetic".into(),
             require_idle: false,
             naming: None,
+            request: None,
         },
     };
     assert!(host.operation(request, &mut host.response()).is_err());
@@ -2163,16 +2326,16 @@ fn companion_replacement_is_preserved_with_external_provenance() {
 fn a_record_keeps_the_first_session_past_a_clear_and_the_next_helper() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
-    let prefix = native::record_prefix(ID, 1, "1");
+    let prefix = native::record_prefix(ID, CLAUDE, "1");
     host.hook = dir.path().join(format!("{prefix}4000001-1.json"));
     host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
     assert_eq!(host.identity.session_id, "replacement");
-    let sessions = native::sessions_of(dir.path(), ID, 1, "1");
+    let sessions = native::sessions_of(dir.path(), ID, CLAUDE, "1");
     assert_eq!(Vec::from_iter(sessions), ["replacement", "session"]);
-    assert!(native::sessions_of(dir.path(), ID, 1, "2").is_empty());
+    assert!(native::sessions_of(dir.path(), ID, CLAUDE, "2").is_empty());
     let next = dir.path().join(format!("{prefix}4000002-1.json"));
-    let prior = earlier(dir.path(), 1, "1", &next);
-    let first = first_session(&prior, 1, "1");
+    let prior = earlier(dir.path(), CLAUDE, "1", &next);
+    let first = first_session(&prior, CLAUDE, "1");
     assert_eq!(first.as_deref(), Some("session"));
 }
 #[test]
@@ -2201,6 +2364,61 @@ fn unknown_keeps_the_last_known_time_and_state() {
     assert_eq!(read(&host).hook.updated_ms, idle.hook.updated_ms);
 }
 
+#[test]
+fn work_a_silent_mod_last_named_is_kept_for_its_session_and_by_the_next_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native-999999999-1-4000004-1.json");
+    let read = |host: &Host| -> NativeRecord {
+        serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+    };
+    let named = |record: &NativeRecord| -> Vec<String> {
+        let work = record.hook.background.iter();
+        work.map(|work| work.id.clone()).collect()
+    };
+    let work = |id: &str, kind| Background {
+        id: id.into(),
+        kind,
+        serving: false,
+        commands: Vec::new(),
+    };
+    host.snapshot.as_mut().unwrap().background = vec![
+        work("sub", BackgroundKind::Subagent),
+        work("shell", BackgroundKind::Shell),
+    ];
+    host.persist().unwrap();
+    // The shell is the helper's to find: none runs here.
+    host.healthy = Some(Instant::now() - 2 * FRESH);
+    host.persist().unwrap();
+    assert_eq!(read(&host).hook.state, State::Unknown);
+    assert_eq!(named(&read(&host)), ["sub"]);
+    host.invalidate();
+    host.persist().unwrap();
+    assert_eq!(named(&read(&host)), ["sub"]);
+
+    // The next helper, whose Mod never reports.
+    let prior = [(host.hook.clone(), true)];
+    let mut next = self::host();
+    next.hook = dir.path().join("claude-native-999999999-1-4000005-1.json");
+    next.invalidate();
+    next.working = working(&prior, CLAUDE, "1");
+    next.persist().unwrap();
+    assert_eq!(named(&read(&next)), ["sub"]);
+
+    // Another session has none of it.
+    next.identity.session_id = "other".into();
+    next.persist().unwrap();
+    assert!(read(&next).hook.background.is_empty());
+
+    // Reported again, the Mod's own word stands.
+    host.snapshot = host_snapshot();
+    host.healthy = Some(Instant::now());
+    host.persist().unwrap();
+    host.invalidate();
+    host.persist().unwrap();
+    assert!(read(&host).hook.background.is_empty());
+}
+
 fn host_snapshot() -> Option<Snapshot> {
     host().snapshot
 }
@@ -2211,7 +2429,9 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     let own = std::process::id();
     let own_start = vendetta_protocol_rt::process::process_start(own);
     // An earlier helper of root 1 (started "1"), gone, last wrote unknown over idle.
-    let gone = dir.path().join("claude-native-1-1-999999999-5.json");
+    let gone = dir
+        .path()
+        .join("claude-native-999999999-1-999999999-5.json");
     let mut earlier = host();
     earlier.hook = gone.clone();
     earlier.persist().unwrap();
@@ -2224,16 +2444,16 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     // A live helper's record and another root's are never touched.
     let live = dir
         .path()
-        .join(format!("claude-native-1-1-{own}-{own_start}.json"));
+        .join(format!("claude-native-999999999-1-{own}-{own_start}.json"));
     fs::write(&live, b"{}").unwrap();
     let other = dir.path().join("claude-native-2-1-999999999-5.json");
     fs::write(&other, b"{}").unwrap();
 
     let mut host = host();
-    host.hook = dir.path().join("claude-native-1-1-1-1.json");
-    let records = earlier_records(dir.path(), ID, 1, "1", &host.hook);
+    host.hook = dir.path().join("claude-native-999999999-1-1-1.json");
+    let records = earlier_records(dir.path(), ID, CLAUDE, "1", &host.hook);
     assert_eq!(records.len(), 2);
-    host.observed = carried(&records, 1, "1");
+    host.observed = carried(&records, CLAUDE, "1");
     next_ms();
     host.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
@@ -2390,7 +2610,7 @@ fn a_command_the_mod_answered_or_refused_carries_its_output() {
 fn an_agent_whose_mod_waits_on_the_policy_says_so_until_the_mod_reports() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
-    host.hook = dir.path().join("claude-native-1-1-4000003-1.json");
+    host.hook = dir.path().join("claude-native-999999999-1-4000003-1.json");
     // This test process stands in for the note: the helper's Claude is its parent.
     host.identity.pid = parent(std::process::id()).unwrap();
     host.healthy = None;
@@ -2457,7 +2677,7 @@ fn an_unwritable_or_missing_record_folder_does_not_exit_the_helper_and_recovers(
     let records = dir.path().join("native");
     private_dir(&records).unwrap();
     let mut host = host();
-    host.hook = records.join("claude-native-1-1-2-2.json");
+    host.hook = records.join("claude-native-999999999-1-2-2.json");
     host.persist().unwrap();
     assert!(host.hook.exists());
 
@@ -2506,7 +2726,7 @@ fn a_failed_write_is_retried_within_beat_even_when_state_reverts() {
     let records = dir.path().join("native");
     private_dir(&records).unwrap();
     let mut host = host();
-    host.hook = records.join("claude-native-1-1-2-2.json");
+    host.hook = records.join("claude-native-999999999-1-2-2.json");
 
     host.persist().unwrap();
     assert!(!host.unwritten);

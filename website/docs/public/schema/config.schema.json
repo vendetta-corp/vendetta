@@ -108,7 +108,8 @@
             "type": [
               "array",
               "null"
-            ]
+            ],
+            "x-shared": "yes"
           },
           "command": {
             "default": null,
@@ -123,14 +124,16 @@
           },
           "env": {
             "additionalProperties": {
-              "type": "string"
+              "type": "string",
+              "x-shared": "yes"
             },
             "default": null,
             "description": "Environment for the launched process only.",
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "x-shared": "yes"
           },
           "login": {
             "default": null,
@@ -863,6 +866,11 @@
                 "null"
               ]
             },
+            "chats_from_log": {
+              "default": true,
+              "description": "The apps draw a chat the message log keeps from that log. Off, they draw every chat from the\nmessages they are sent, as they do one no log is kept of.",
+              "type": "boolean"
+            },
             "command": {
               "default": null,
               "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
@@ -1066,13 +1074,11 @@
               "type": "object",
               "x-shared": "some"
             },
-            "web": {
-              "default": "~/.local/share/vendetta/web",
-              "description": "The built web client's folder, served on the same port. Without it, the\ndefault install location is served when it holds a built client.",
-              "type": [
-                "string",
-                "null"
-              ]
+            "web_address": {
+              "default": null,
+              "description": "The `https://` address of the web app (`vendetta-web`). Its page may use this\nendpoint, as may one open at `http://127.0.0.1:8742`; other addresses' pages are\nrefused. Links to chats, pages, and changes, and those that pair a browser, open there.",
+              "type": "string",
+              "x-shared": "yes"
             },
             "web_push": {
               "additionalProperties": false,
@@ -1254,7 +1260,7 @@
             },
             "credentials": {
               "default": "~/.claude/.credentials.json",
-              "description": "Your Claude's credentials file, which holds the login.",
+              "description": "Your Claude's credentials file, which holds the login; by default, on a Mac, the\nlogin keychain too, where Claude signed in at the desktop keeps it.",
               "type": [
                 "string",
                 "null"
@@ -3727,6 +3733,14 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "web": {
+              "default": null,
+              "description": "The Service name of this host's `vendetta-web`, the web app at an address of its\nown (port 8742), served only while this is set; empty serves it by port only.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "type": "object",

@@ -7,17 +7,19 @@
 //! worker knows it, whenever the coordinator said what it has ([`Word`]). Their
 //! files are copied, and each connection to one of their sockets is a pipe
 //! on the coordinator link, joined there to the coordinator's proxy for that
-//! target. While the link is down a connection ends at once, and the next
-//! one after the relink goes through.
+//! target. While the link is down a git connection ends at once, and a login's
+//! waits; Claude's goes to this computer's own login meanwhile ([`reserve`]).
 //!
 //! The coordinator asks what this worker's own proxies would ask
 //! ([`proxy_call`]), answered by the same code, and this worker runs no
-//! proxy it runs ([`elsewhere`]). Sandboxes reach the mirrored sockets
+//! proxy it runs ([`elsewhere`]), but Claude's. Sandboxes reach the mirrored sockets
 //! through their links as their own proxies' (`people::sandboxes::sockets`),
 //! and the agents it starts on its host through their launch environment
 //! ([`launch_environment`]). A worker joined to no coordinator, or one
 //! whose coordinator runs no proxy, mirrors nothing and keeps its own
 //! proxies as before.
+
+mod reserve;
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
@@ -60,10 +62,14 @@ const MAX_SOCKETS: usize = 1024;
 const MAX_FILE_BYTES: usize = 48 * 1024 * 1024;
 
 /// Whether plugin `name` waits in standby here: the coordinator runs it for
-/// this worker, and, for the Claude proxy, no target takes this worker's own
-/// login (`[claude] login`, `claude@own`).
+/// this worker. Claude's runs beside the coordinator's, for the targets on this
+/// worker's own login and as the reserve; without a table, for nothing else.
 pub fn elsewhere(name: &str) -> bool {
-    offered(name) && (name != CLAUDE_PLUGIN || !vendetta_people::claude_proxy::own_targets())
+    if name == CLAUDE_PLUGIN {
+        joined() && !vendetta_people::claude_proxy::wanted()
+    } else {
+        offered(name)
+    }
 }
 
 /// Whether a proxy's report counts: the coordinator's for a proxy it runs
@@ -346,7 +352,13 @@ pub(crate) fn refresh() {
 fn refresh_claude_sockets() {
     // Held while read, so an older reading never replaces a newer one.
     let mut sockets = CLAUDE_SOCKETS.lock().unwrap();
-    let wanted: Wanted = vendetta_people::claude_proxy::served_targets()
+    let targets = vendetta_people::claude_proxy::served_targets();
+    reserve::keep(
+        (targets.iter().filter(|target| target.reserve))
+            .map(|target| target.id.clone())
+            .collect(),
+    );
+    let wanted: Wanted = targets
         .into_iter()
         .filter(|target| target.login == vendetta_base::logins::Login::Coordinator)
         .flat_map(|target| {
@@ -728,7 +740,11 @@ struct AcceptState {
     look: Option<Instant>,
     /// Refused connections whose request is still to come.
     refused: HashMap<u64, Refused>,
-    /// The next key in the poller, of a listener or a refused connection.
+    /// Those given to the reserve that it has not taken yet.
+    passing: HashMap<u64, reserve::Passing>,
+    /// The coordinator left a request waiting, and has not been heard since.
+    away: bool,
+    /// The next key in the poller, of any of these.
     next: u64,
     running: bool,
 }
@@ -748,6 +764,8 @@ struct Awaiting {
     target: String,
     socket: String,
     stream: UnixStream,
+    /// The reserve's from then on, if it may serve it.
+    reserve_at: Instant,
     /// Refused then.
     until: Instant,
 }
@@ -763,7 +781,8 @@ impl AcceptState {
         let paused = self.listeners.values().filter_map(|one| one.paused);
         let refused = self.refused.values().map(|one| one.until);
         let look = (!self.awaiting.is_empty()).then(|| self.look.unwrap_or_else(Instant::now));
-        paused.chain(refused).chain(look).min()
+        let passing = self.passing.values().map(|one| one.until);
+        paused.chain(refused).chain(passing).chain(look).min()
     }
 }
 
@@ -853,6 +872,7 @@ impl Accepting {
                 if state.listeners.is_empty()
                     && state.awaiting.is_empty()
                     && state.refused.is_empty()
+                    && state.passing.is_empty()
                 {
                     state.running = false;
                     return;
@@ -875,6 +895,7 @@ impl Accepting {
                 if state.refused.get_mut(&key).is_some_and(Refused::heard) {
                     self.answer(&mut state, key);
                 }
+                self.settle(&mut state, key);
             }
             let now = Instant::now();
             for (key, accepted) in state.listeners.iter_mut() {
@@ -886,6 +907,13 @@ impl Accepting {
                         PollMode::Level,
                     );
                 }
+            }
+            let late: Vec<_> = (state.passing.iter())
+                .filter(|(_, passing)| now >= passing.until)
+                .map(|(key, _)| *key)
+                .collect();
+            for key in late {
+                self.settle(&mut state, key);
             }
             if state.look.is_none_or(|at| now >= at) {
                 self.look(&mut state, now);
@@ -950,6 +978,7 @@ impl Accepting {
                 self.hold(state, target, socket, stream, wait);
             }
             Routed::Refused(stream, why) => self.refuse(state, &socket, stream, why),
+            Routed::Carried if !is_git(&socket) => state.set_away(false),
             Routed::Waits(..) | Routed::Carried => {}
         }
     }
@@ -970,19 +999,28 @@ impl Accepting {
             target,
             socket,
             stream,
+            reserve_at: Instant::now() + reserve::grace(),
             until: Instant::now() + wait,
         });
         state.look = None;
     }
 
-    /// Carries each waiting connection the coordinator takes by now, and
-    /// refuses with why each it never will, or whose time is up.
+    /// Carries each waiting connection the coordinator takes by now, gives the
+    /// reserve each it left waiting too long, and refuses with why each it
+    /// never will take, or whose time is up.
     fn look(&self, state: &mut AcceptState, now: Instant) {
         if state.awaiting.is_empty() {
             return;
         }
         let reach = Reach::now();
         let mut next = now + LOOK;
+        // One that waited out its grace speaks for the rest; not one waiting
+        // for a login a coordinator in reach has not served yet.
+        if (state.awaiting.iter())
+            .any(|one| now >= one.reserve_at && reach.unreached(&one.target, &one.socket))
+        {
+            state.set_away(true);
+        }
         for one in std::mem::take(&mut state.awaiting) {
             // One handed over may be of a target this worker does not know yet.
             let served = state
@@ -992,12 +1030,22 @@ impl Accepting {
             match reach.route(&one.target, &one.socket, one.stream, served) {
                 Routed::Waits(stream, _) if now < one.until => {
                     next = next.min(one.until);
-                    state.awaiting.push(Awaiting { stream, ..one });
+                    let one = Awaiting { stream, ..one };
+                    let passes = reach.reserve
+                        && (state.away || now >= one.reserve_at)
+                        && reserve::may(&one.target, &one.socket);
+                    let kept = if passes {
+                        self.pass(state, one)
+                    } else {
+                        Some(one)
+                    };
+                    state.awaiting.extend(kept);
                 }
                 Routed::Waits(stream, why) | Routed::Refused(stream, why) => {
-                    self.refuse(state, &one.socket, stream, why);
+                    let why = reserve::why(&one.target, &one.socket, why);
+                    self.refuse(state, &one.socket, stream, &why);
                 }
-                Routed::Carried => {}
+                Routed::Carried => state.set_away(false),
             }
         }
         state.look = Some(next);
@@ -1045,6 +1093,8 @@ struct Reach {
     joined: bool,
     link: Option<Arc<vendetta_base::link::Link>>,
     claude: bool,
+    /// This computer's own login can take what the coordinator does not.
+    reserve: bool,
 }
 
 /// What became of a connection.
@@ -1063,7 +1113,20 @@ impl Reach {
             joined: joined(),
             link: vendetta_base::link::link(),
             claude: claude(),
+            reserve: vendetta_people::claude_proxy::reserve_ready(),
         }
+    }
+
+    /// Whether the coordinator can't be reached for `target`'s `socket`.
+    fn unreached(&self, target: &str, socket: &str) -> bool {
+        self.link.as_ref().is_none_or(|link| {
+            link.closed() || (told_of(target, socket) && self.silent(link, target, socket))
+        })
+    }
+
+    /// Whether the coordinator hangs, asked only where the reserve could serve.
+    fn silent(&self, link: &vendetta_base::link::Link, target: &str, socket: &str) -> bool {
+        self.reserve && reserve::may(target, socket) && !link.answers(reserve::FRESH)
     }
 
     /// Puts a connection to `target`'s `socket` on the link if the
@@ -1082,6 +1145,11 @@ impl Reach {
         if login && !(served && told_of(target, socket)) {
             return Routed::Waits(stream, STARTING);
         }
+        // A link that is up though the coordinator hangs would keep the request
+        // till it is dropped.
+        if self.silent(link, target, socket) {
+            return Routed::Waits(stream, UNREACHABLE);
+        }
         match link.try_open_pipe(target, socket, stream) {
             Ok(()) => Routed::Carried,
             Err((stream, error)) => {
@@ -1097,10 +1165,11 @@ pub fn awaiting() -> usize {
     ACCEPTING.state.lock().unwrap().awaiting.len()
 }
 
-/// Has the waiting login connections looked at now: the link or the
-/// coordinator's word changed.
+/// Has the waiting login connections looked at now: the coordinator was heard
+/// again, or its word changed.
 pub fn wake_awaiting() {
     let mut state = ACCEPTING.state.lock().unwrap();
+    state.set_away(false);
     state.look = None;
     if !state.awaiting.is_empty() {
         ACCEPTING.poller.wake();
@@ -1178,12 +1247,12 @@ fn refusal(why: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::io::{Read, Write};
     use vendetta_base::link::{Lines, Link, set_link};
 
     const WAIT: Duration = Duration::from_secs(10);
-    const REQUEST: &[u8] = b"POST /v1/messages HTTP/1.1\r\nhost: x\r\n\r\n";
+    pub(super) const REQUEST: &[u8] = b"POST /v1/messages HTTP/1.1\r\nhost: x\r\n\r\n";
 
     /// The names of this process's threads.
     #[cfg(target_os = "linux")]
@@ -1238,7 +1307,7 @@ mod tests {
             .count()
     }
 
-    fn wait(what: &str, mut until: impl FnMut() -> bool) {
+    pub(super) fn wait(what: &str, mut until: impl FnMut() -> bool) {
         let deadline = Instant::now() + WAIT;
         while !until() {
             assert!(Instant::now() < deadline, "{what}; threads {:?}", threads());
@@ -1248,7 +1317,7 @@ mod tests {
 
     /// Runs `test` as a worker joined to a coordinator that runs the Claude
     /// proxy, its link down, serving the socket it is given.
-    fn joined_worker(timers: &[(&str, &str)], test: impl FnOnce(&Path)) {
+    pub(super) fn joined_worker(timers: &[(&str, &str)], test: impl FnOnce(&Path)) {
         for (name, value) in timers {
             // SAFETY: called first in a test, before it starts a thread; nextest
             // runs each test in a process of its own.
@@ -1271,21 +1340,27 @@ mod tests {
     }
 
     /// A client of the socket at `path` that sent `text`.
-    fn client(path: &Path, text: &[u8]) -> UnixStream {
+    pub(super) fn client(path: &Path, text: &[u8]) -> UnixStream {
         let mut client = UnixStream::connect(path).unwrap();
-        client.set_read_timeout(Some(WAIT)).unwrap();
+        if let Err(error) = client.set_read_timeout(Some(WAIT)) {
+            // macOS sets none on a connection that ended already; reading it waits for nothing.
+            assert!(
+                cfg!(target_os = "macos") && error.kind() == ErrorKind::InvalidInput,
+                "{error}"
+            );
+        }
         client.write_all(text).unwrap();
         client
     }
 
     /// All a client gets until its connection ends.
-    fn answer(client: &mut UnixStream) -> String {
+    pub(super) fn answer(client: &mut UnixStream) -> String {
         let mut answer = Vec::new();
         let _ = client.read_to_end(&mut answer);
         String::from_utf8(answer).unwrap()
     }
 
-    fn refused_with(client: &mut UnixStream, why: &str) {
+    pub(super) fn refused_with(client: &mut UnixStream, why: &str) {
         let answer = answer(client);
         assert!(
             answer.starts_with("HTTP/1.1 503 ") && answer.contains(why) && answer.ends_with('}'),
@@ -1301,7 +1376,7 @@ mod tests {
         assert_eq!(read.unwrap_err().kind(), ErrorKind::WouldBlock);
     }
 
-    fn link_up() -> (Arc<Link>, Lines) {
+    pub(super) fn link_up() -> (Arc<Link>, Lines) {
         let (link, lines) = Link::new(
             vendetta_link::Side::Dialer,
             Box::new(|| bail!("no channels")),

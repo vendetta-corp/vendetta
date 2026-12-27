@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -91,7 +91,7 @@ vendetta coordinator join https://coordinator.example.ts.net CODE
 ```
 
 `CODE` may be `-` to read it from stdin, keeping it off the command line. `join` takes `--name` (the host name by default; not `host`, which is each worker's own
-place, and no `/` or `~`) and `--tag` (the `[worker] tags` by
+place, no `/` or `~`, and no other worker's name in any case) and `--tag` (the `[worker] tags` by
 default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, saves
 its id and token in `enrollment.json` there, and adds this to its config:
 
@@ -136,12 +136,27 @@ vendetta coordinator revoke ID         # here and on every worker
 The device sees every worker's agents, and gets each push once, from the coordinator.
 Every worker but such a host gets the coordinator's devices beside its own, so the same device also
 connects to a worker directly while the coordinator is down: give each worker's
-`[plugins.app]` its `public_url`, which the snapshot names. A worker never loses a
+`[plugins.app]` its `public_url`, which the snapshot names unless the
+coordinator finds nothing serving there. To publish it on every worker that has Tailscale, turn on the
+[Tailscale plugin](/running/plugins/#tailscale) for all of them:
+
+```toml
+# coordinator.toml
+[[shared]]
+settings.plugins.tailscale.enabled = true
+```
+
+A worker that lacks the plugin [installs it](#installing-plugins-on-every-worker) once you
+confirm, and so does each one that joins later. A worker never loses a
 device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
 
-An app connects to the host it was paired with. Paired with the coordinator, it shows
+An app connects to the host it was paired with; the [chooser](/using/chooser/#chats) to this
+computer, or to the one you name. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
-returns once it answers. Paired with one worker, it stays there, and works in every worker's chats all the same
+returns once it answers; in the iPhone app you can
+[choose the computer](/using/apps/#which-computer-the-iphone-app-is-on) instead, and the
+[web app](/using/apps/#web-app) stays where you put it.
+Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
@@ -157,8 +172,8 @@ other the Linux one.
 ## See and remove workers
 
 ```sh
-vendetta coordinator workers           # name, id, linked or unreachable, version, build
-vendetta coordinator remove desk       # on the coordinator: its token is refused from now on
+vendetta coordinator workers           # name, id, linked, needs update or unreachable, version, build
+vendetta coordinator remove desk       # on the coordinator: refuse its token and drop its chats
 vendetta coordinator leave             # on the worker: revoke its token and work alone
 ```
 
@@ -167,11 +182,18 @@ changes has no commit, so its build is compared instead, and that differs on eve
 
 `leave` removes the `[coordinator]` table and the enrollment and keeps the rest of the
 config. When the coordinator can't be reached, the worker still leaves, and `leave`
-tells you to run `remove` on the coordinator.
+tells you to run `remove` on the coordinator, unless the worker joins again.
+
+`remove` is for a computer you no longer use here: its chats go from every other app, a chat with
+an unread reply once you read it, one with messages in its queue once you remove them. Its agents and conversations stay on it. A worker that left keeps
+its chats in the apps.
+
+`remove` also confirms the chats you deleted while that worker was off: the coordinator's copies of
+them go too.
 
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
 knows it by its identity key and gives it back its id and name, so the apps' chats of its
-agents are its own again, never doubled. While it is gone, its chats are not listed.
+agents are its own again, never doubled. While it is gone, its agents are not listed.
 
 A worker a [host](/running/hosts/) runs is marked as made by its parent worker: that worker
 alone can invite it and remove it, and `vendetta host destroy` does both.
@@ -204,8 +226,9 @@ token = { command = ["/home/you/bin/forge-token"] }  # prints the token
 At its next link each worker serves them in `~/.local/state/vendetta/coordinator/proxies/`:
 `claude.sock`, `git.sock`, and a `gitconfig` naming it. Each connection is carried over
 the worker's link to the coordinator's proxy, which adds the token there. A joined
-worker runs no git proxy of its own, and no Claude proxy unless some of its targets take
-its own login ([below](#where-each-claude-login-comes-from)).
+worker runs no git proxy of its own. Its Claude proxy runs for targets that take its own
+login ([below](#where-each-claude-login-comes-from)) and as the
+[reserve](#when-the-coordinator-does-not-answer).
 
 - **Agents started on a worker** run Claude in its socket mode on `claude.sock`
   (`ANTHROPIC_UNIX_SOCKET`, with a placeholder token), and git to the proxy's hosts
@@ -216,7 +239,8 @@ its own login ([below](#where-each-claude-login-comes-from)).
   `/run/vendetta-link/git/git.sock`), with no recreate. Each gets what that worker's
   sharing gives it: a person with Git off gets no git socket. The skills and MCP tools
   you share with them come from that worker's own tools plugin, which keeps running.
-- **While the coordinator is down**, a new connection to any of these sockets ends at once;
+- **While the coordinator is down**, Claude goes on with the worker's own login
+  ([reserve](#when-the-coordinator-does-not-answer)), and a new git connection ends at once;
   the sockets stay, and connections go through again once the worker relinks.
 
 `vendetta coordinator status` on a worker says `proxies    Claude, git (git.example.dev)
@@ -296,11 +320,33 @@ People and sandbox projects get the Codex and Google logins only when you
 [share them](/running/people/#sharing) (`vendetta share TARGET --codex --agy`), from the same
 source as their Claude login; sharing Claude doesn't include them.
 
-While the coordinator is down, or this worker is not joined, or the coordinator runs no
-Claude proxy, a target that takes the coordinator's login gets an error from Claude saying
-which, and Claude retries; targets on this worker's login keep working.
-`vendetta claude-proxy status` shows the default, both sides' logins, and each target with
-where its login comes from.
+While this worker is not joined, or the coordinator runs no Claude proxy, a target that
+takes the coordinator's login gets an error from Claude saying which, and Claude retries;
+targets on this worker's login keep working. `vendetta claude-proxy status` shows the
+default, both sides' logins, the reserve, and each target with where its login comes from.
+
+### When the coordinator does not answer
+
+Each worker's own Claude login is the reserve for the coordinator's. When the coordinator
+has not taken a request for a second and a half, the worker serves it with its own login
+through the same socket, and the next ones at once, until the coordinator answers again.
+Running agents, sandboxes, and people's sandboxes go on without a restart. A request the
+coordinator had already taken is never sent again: it ends after up to a minute if the
+coordinator does not come back, and Claude retries it.
+
+There is nothing to set up where you have signed in to Claude: Vendetta uses the login in
+`~/.claude/.credentials.json` or, on a Mac, the login keychain, and has Claude renew it as
+it expires, also while nothing uses it. The Resources page shows each computer's
+**Claude reserve**, as does `vendetta claude-proxy status`:
+
+| Reserve | What to do |
+|---|---|
+| Ready, In use | Nothing. |
+| Missing, Expired | On that computer, run `claude`, then `/login`. Until then Claude there waits 30 seconds for the coordinator, then says so and retries. |
+| Off | Remove `enabled = false` from `[plugins.claude-proxy]` in that worker's config. |
+
+The reserve serves those who may use your Claude login today. A target you gave
+`--claude-login coordinator` by name keeps to that login alone. Codex and Antigravity have no reserve.
 
 Without proxies on the coordinator, each worker's agents use that worker's own `claude`
 and login (run `claude` there once and `/login`), and its sandboxes use its own Claude
@@ -466,12 +512,17 @@ settings.harnesses.claude.models = ["opus", "sonnet"]
 [[shared]]
 on = { os = "macos" }                         # worker, os, or tag, as placement's
 settings.launch.terminal = "kitty"
+
+[[shared]]
+settings.harnesses.claude.args = ["--dangerously-skip-permissions"]
+settings.harnesses.claude.env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1"
 ```
 
-Entries apply in order; a later matching entry wins per key. Each worker gets them when it
-links and whenever the file changes, and writes what applies to it to
+Entries apply in order; a later matching entry wins per key. Each worker gets those that match
+it when it links and whenever the file or its tags change, and writes them to
 `~/.config/vendetta/shared.toml`. It keeps that file while the coordinator is down and
-deletes it when it leaves. Edits to `shared.toml` are overwritten.
+deletes it when it leaves. Edits to `shared.toml` are overwritten. A [host](/running/hosts/) a worker
+made matches by the tags it joined with.
 
 A worker's own `config.toml` wins over a shared value: `vendetta config set KEY VALUE` there
 overrides it, `vendetta config unset KEY` takes the shared one again, and `vendetta config
@@ -498,6 +549,38 @@ its own ([Write a plugin](/building/plugin-reference/)).
 
 `[[placement]]` in `coordinator.toml` is enforced: a joined worker takes it instead of
 its own.
+
+### Shared launch arguments
+
+A harness's shared `args` and `env` are what your agents of it launch with on each selected
+worker ([Launch arguments](/using/agents/#launch-arguments)); its `command` stays each worker's own. A
+worker's own `args` replace the shared list whole, so `args = []` there drops it; `env` merges
+by variable: a worker can give a shared variable another value, but not remove it. An agent
+already running takes a change at its next restart.
+
+Changed `args` and `env` wait for you on each worker, a removal too; until then it goes on with
+the last ones you confirmed there. The worker asks by itself: a card under **Needs you** in the
+Vendetta app, and among the chooser's **secret requests** on any of your workers, shows every
+argument and variable that changes, values included. Workers with the very same change share one
+card, which names them, and one confirm serves them all; one that can't be reached then, or
+comes back with another value, asks again on its own. The card stays until you decide or the change is taken back, and a newer
+change replaces it. Denied, the same change doesn't ask again: `vendetta owner confirm` in a
+terminal on that worker still does. Without the app, each worker tells you once while it runs, in
+Telegram and Discord too, and you confirm in the chooser or a terminal.
+
+A worker whose record of what you confirmed is lost or damaged starts agents without shared
+launch settings until you confirm them again, and its card says so.
+
+Both are passed as written, so one named as a credential, such as `ANTHROPIC_API_KEY` or
+`--api-key`, is refused, a `pass://` reference too, and so is a value that begins as a known
+provider's key does, such as `sk-ant-`: set it in that worker's own `config.toml`.
+
+| Whose agents | Take them |
+|---|---|
+| Your joined workers', the Master included | once you confirm them there |
+| A [host a worker made](/running/hosts/)'s, a VM or a run | once you confirm them there: they are your agents. A later entry whose `on` names the host or its tag, with `args = []`, keeps them asking |
+| Your sandboxes' | no: they [run without asking](/running/sandboxes/) as it is |
+| [People](/running/people/)'s on your computer | no: their workers and sandboxes take no shared settings |
 
 ## Installing plugins on every worker
 
@@ -537,7 +620,9 @@ Agents keep running on their workers. An app paired through the coordinator conn
 one of its workers directly once the coordinator has been silent for 10 seconds, with
 the same pairing: the worker that served it last, else the first that answers. The app
 shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
-moves back once it answers.
+moves back once it answers. The iPhone app stays where it is once you
+[chose a computer](/using/apps/#which-computer-the-iphone-app-is-on) in it. The
+[web app](/using/apps/#web-app) says the coordinator can't be reached, and you choose a worker.
 
 Everything else keeps working on each worker:
 
@@ -577,8 +662,14 @@ vendetta coordinator rollout REVISION   # update everything to it
 vendetta coordinator rollout            # how the last rollout went
 ```
 
-A rollout needs every worker linked. The coordinator installs the release on itself
-first and restarts on it. Then every worker fetches it, installs it, and restarts its
+A rollout needs every worker of yours linked. The [hosts](/running/hosts/) workers made have no
+part in it, linked or not, and never hold it up: `vendetta coordinator rollout` lists them
+under `Left out`, and once it is done, the `vendetta host update` for each. A run is not
+updated: it ends with its agents. If the release changes the link protocol, the list says
+which of them cannot be reached until updated; this shows once the coordinator runs the
+release. `vendetta coordinator workers` lists a computer that missed an update as
+`needs update`: its agents are reached again once it is updated. The coordinator installs the release on itself
+first and restarts on it. Then every worker of yours fetches it, installs it, and restarts its
 scheduler and worker on it ([Releases](https://docs.vendetta.sh/running/upgrade/#releases) says how), all at once.
 A worker is healthy once it reports so and relinks as the new build. If any is not
 healthy within its time, every one goes back to what it ran: the coordinator first,
@@ -644,6 +735,24 @@ coordinator's `local://`.
 | `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
 | `[coordinator] updates` | string | `"notify"` | `auto` starts a rollout when a release arrives; `notify` waits for you. |
 <!-- /generated -->
+
+Each of your computers copies its message log here, so your chats outlive it: conversations
+with Claude, with their pictures, readable by the coordinator's user alone. Claude's session files are
+copied too, whole: the transcript, its subagents, large tool outputs, the task list, uploaded files, and the
+versions `/rewind` goes back to. They hold everything tools gave back. They stay when Claude has cleaned up
+its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
+delete the chat. A chat you delete while its computer is off stays until the computer is back and
+confirms it; then the computer's own history and the copies all go. Until then the chat says which
+computer it waits for, and **Take back** keeps it. If the computer keeps it, as its
+agent is at work, the chat was used or started again since you deleted it, or you keep the chat there, nothing is
+deleted, and an alert tells you why. Anything said to it is use (by you, a schedule, another agent, or
+Vendetta going on after a usage limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
+computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
+coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
+computers keep everything and catch up then.
+Only your own app reads the messages, and nothing reads the session files yet. Chats in your own sandboxes are copied as well. Other people's chats and those of hosts your workers made are not copied.
+About once an hour each computer checks that its chats are whole in its log, in the copy here and in its app.
+What stays missing for over 30 minutes is one alert, and its worker's log names the chats.
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.

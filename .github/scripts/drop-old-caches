@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""drop-old-caches [--delete]: which of the repository's caches nobody needs, to stay under GitHub's 10 GB,
+past which it drops the least used, needed or not. Lists them; with --delete drops them too.
+
+- On main: every copy of a cache but its newest and the one read last.
+- Elsewhere: what a closed pull request, a branch or a tag saved, which main cannot restore.
+
+A copy stays while a job may still restore it. A job asks for its own Cargo.lock's copy, else the newest.
+Only a run begun before the newest was saved can have an older lock: main and pull requests to it
+(checked out merged into main) begun later have main's. Any other run (a branch by hand, a pull request to
+another branch) may have any lock, so while one is unfinished nothing of main's is dropped. Nor is a copy
+read in the last quarter of an hour, in case it is still being downloaded.
+"""
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+
+MAIN = 'refs/heads/main'
+READING = datetime.timedelta(minutes=15)
+# rust-cache's NAME-SYSTEM-ENVIRONMENT-LOCK and mke2fs's `NAME HASH`, the
+# packages' `NAME HASH-RUN-ATTEMPT`. Other caches are left alone.
+FAMILY = re.compile(r'(v0-rust-.+-[0-9a-f]{8})-[0-9a-f]{8}|(\S+) [0-9a-f]{64}(?:-\d+-\d+)?')
+# In the order a run goes through them: one that moves on between two questions is in the later answer.
+UNFINISHED = ('requested', 'waiting', 'pending', 'queued', 'in_progress')
+
+
+def api(path, *flags):
+    done = subprocess.run(['gh', 'api', f'repos/{os.environ["GITHUB_REPOSITORY"]}/{path}', *flags],
+                          stdout=subprocess.PIPE, text=True, check=True, timeout=60)
+    return done.stdout
+
+
+def pages(path, name):
+    return [entry for page in json.loads(api(path, '--paginate', '--slurp')) for entry in page[name]]
+
+
+def when(text):
+    # Whole seconds: a cache's time has a fraction of varying length, a run's none.
+    return datetime.datetime.fromisoformat(text[:19] + '+00:00')
+
+
+def has_mains_lock(run):
+    """Whether RUN has the Cargo.lock main had when it began, or a newer one of its own."""
+    if run['event'] == 'pull_request':
+        return [pull['base']['ref'] for pull in run['pull_requests']] == ['main']
+    return run['head_branch'] == 'main'
+
+
+def choose(caches, runs, pull, now):
+    """(cache, why it goes, why it stays for now) for each cache not needed for good."""
+    newest, read = {}, {}
+    family = lambda cache: (match := FAMILY.fullmatch(cache['key'])) and (match[1] or match[2], cache['version'])
+    for cache in caches:
+        if cache['ref'] == MAIN and (name := family(cache)):
+            if name not in newest or when(newest[name]['created_at']) < when(cache['created_at']):
+                newest[name] = cache
+            if name not in read or when(read[name]['last_accessed_at']) < when(cache['last_accessed_at']):
+                read[name] = cache
+    for cache in caches:
+        ref = cache['ref']
+        if ref == MAIN:
+            latest = newest.get(family(cache))
+            if latest is None or cache is latest or cache is read[family(cache)]:
+                continue
+            why = 'older than ' + latest['key'][-8:]
+            busy = [run for run in runs if not has_mains_lock(run) or when(run['created_at']) <= when(latest['created_at'])]
+        else:
+            number = re.fullmatch(r'refs/pull/(\d+)/\w+', ref)
+            if number:
+                found = pull(number[1])
+                if found['state'] != 'closed':
+                    continue
+                why, branch = 'pull request closed', found['head']['ref']
+            else:
+                why, branch = "not main's", re.sub('^refs/(heads|tags)/', '', ref)
+            busy = [run for run in runs if run['head_branch'] == branch]
+        stays = ''
+        if busy:
+            stays = f'run {busy[0]["id"]} may restore it'
+        elif now - when(cache['last_accessed_at']) < READING:
+            stays = 'read a moment ago'
+        yield cache, why, stays
+
+
+def drop(cache):
+    """Whether CACHE could be dropped; GitHub may have dropped it meanwhile."""
+    try:
+        api(f'actions/caches/{int(cache["id"])}', '-X', 'DELETE')
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        print(f'  not dropped: {cache["key"]!r}')
+        return False
+    return True
+
+
+def main():
+    # The caches first: a run that begins after this list has main's newest lock.
+    caches = pages('actions/caches?per_page=100', 'actions_caches')
+    runs = [run for status in UNFINISHED for run in pages(f'actions/runs?status={status}&per_page=100', 'workflow_runs')]
+    chosen = list(choose(caches, runs, lambda number: json.loads(api(f'pulls/{number}')),
+                         datetime.datetime.now(datetime.timezone.utc)))
+    total = lambda some: f'{len(some)} caches, {sum(cache["size_in_bytes"] for cache in some) / 1e9:.1f} GB'
+    print(f'Held: {total(caches)}')
+    for cache, why, stays in sorted(chosen, key=lambda each: (bool(each[2]), each[0]['key'])):
+        # A key or a ref can be anyone's text: quoted, and never first on its line.
+        print(f'  {"stays" if stays else "goes "} {cache["size_in_bytes"] / 1e6:4.0f} MB {cache["key"]!r} of {cache["ref"]!r}: '
+              + why + (f'; {stays}' if stays else ''))
+    going = [cache for cache, _, stays in chosen if not stays]
+    if '--delete' in sys.argv[1:]:
+        dropped = [cache for cache in going if drop(cache)]
+        print('Dropped: ' + total(dropped))
+        return 1 if len(dropped) < len(going) else 0
+    print('Would drop: ' + total(going))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

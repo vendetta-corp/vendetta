@@ -69,19 +69,14 @@ impl Router {
             ensure!(
                 update.authorized
                     && !self.notice_pending(&update.destination)
-                    && self
-                        .state
-                        .topics
-                        .iter()
-                        .any(
-                            |topic| topic.destination.as_ref() == Some(&update.destination)
-                                && topic.conversation_key == expected.conversation_key
-                                && topic.process_key == expected.process_key
-                                && topic.pending.is_none()
-                                && !topic.deleted
-                                && !topic.superseded
-                                && !topic.closing
-                        ),
+                    && self.state.topics.iter().any(|topic| self
+                        .chat_of(topic, &update.destination)
+                        && topic.conversation_key == expected.conversation_key
+                        && topic.process_key == expected.process_key
+                        && topic.pending.is_none()
+                        && !topic.deleted
+                        && !topic.superseded
+                        && !topic.closing),
                 "Initial prompt binding changed"
             );
             expected.conversation_key.clone()
@@ -134,13 +129,6 @@ impl Router {
                 if let Some(index) = master
                     && self.restarting(index)
                 {
-                    if !self.holds_behind_approval(index, update) {
-                        return done(self.rejected_input(
-                            update,
-                            Refusal::NoMaster,
-                            "The Master is restarting. Nothing was sent; send it again shortly.",
-                        ));
-                    }
                     let topic = &self.state.topics[index];
                     let (key, process) =
                         (topic.conversation_key.clone(), topic.process_key.clone());
@@ -245,10 +233,10 @@ impl Router {
         {
             return done(self.rejected_input(update, Refusal::LocalReset, &refusal));
         }
-        // Nothing overtakes what this chat sent before it.
-        if self.held_prompts.contains_key(&key)
+        // Nothing overtakes what this chat sent before it, nor its /stop.
+        if (self.held_prompts.contains_key(&key) || self.held_stops.contains_key(&key))
             && message
-            && (!root || self.state.topics[index].destination.as_ref() == Some(&update.destination))
+            && (!root || self.chat_of(&self.state.topics[index], &update.destination))
             && !second_pass
         {
             // A reset is no prompt: held, it would go as one.
@@ -260,6 +248,13 @@ impl Router {
             }
             // A dialog left open has its card again.
             self.left_dialogs.remove(&key);
+            if !self.held_prompts.contains_key(&key) {
+                let process = self.state.topics[index].process_key.clone();
+                if self.hold_input(update, &key, &process, "16 messages already wait for the agent. This one was not sent or held; send it again once they went.")? {
+                    self.show_held(update)?;
+                }
+                return Ok(None);
+            }
             return done(self.hold_followup_prompt(update, &key));
         }
         if command == Some("/status")
@@ -339,10 +334,21 @@ impl Router {
             return done(self.confirm_delete(index, update.sequence));
         }
         if command == Some("/stop") && self.transport.capabilities().owner_chat {
-            let ended = self.terminate_topic(index, update.sequence, true)?;
+            if self.transport.capabilities().stop_guards_state
+                && let Ok(agents) = self.discover()
+                && let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key)
+                && unique(&agents, agent)
+                && agent.process_key == self.state.topics[index].process_key
+                && agent.state == AgentState::Unknown
+                && !agent.question_pending
+                && !waiting::stopping(agent)
+            {
+                return done(self.hold_stop(update, agent));
+            }
+            let ended = self.terminate_topic(index, update.sequence, Some(&update.destination))?;
             let (stopping, continues) = match ended {
                 reset::Terminated::Refused => return Ok(None),
-                reset::Terminated::Exited { continues } => (None, continues),
+                reset::Terminated::Exited { continues, .. } => (None, continues),
                 reset::Terminated::Stopping { continues } => {
                     let then = if root || !self.state.topics[index].session_known {
                         "Messages sent here before it has exited are refused."

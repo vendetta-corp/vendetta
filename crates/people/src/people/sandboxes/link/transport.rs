@@ -210,8 +210,7 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
                     }
                 }
                 Up::Closed { c, error } => {
-                    conn.fail_channel(c, error.as_deref().unwrap_or("Channel closed"));
-                    conn.closed_channel(c);
+                    conn.channel_closed(c, error.as_deref().unwrap_or("Channel closed"));
                     if c == EVENTS {
                         bail!("The sandbox's event channel closed");
                     }

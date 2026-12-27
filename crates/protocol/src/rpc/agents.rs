@@ -20,6 +20,9 @@ request!(ListAgents = "list_agents" => AgentList);
 pub struct AgentList {
     #[serde(default, deserialize_with = "readable")]
     pub agents: Vec<crate::AgentInfo>,
+    /// The worker just started: agents whose terminal or harness has not connected yet are missing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 fn readable<'de, D: serde::Deserializer<'de>>(
@@ -236,9 +239,6 @@ pub struct Gone {
     pub gone: bool,
     /// Its sandbox's project was removed.
     pub project_removed: bool,
-    /// Its conversation was deleted here, once it exited.
-    #[serde(default, skip_serializing_if = "off")]
-    pub deleted: bool,
     /// How the worker ended it, or is ending it now; none for an exit of its
     /// own, a deletion, and one from before the worker's last start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -488,7 +488,7 @@ pub struct Killed {
     pub reason: Option<String>,
 }
 
-/// Restart: the owner's alone. Stops the exact process and resumes its
+/// Restart. Stops the exact process and resumes its
 /// conversation in its place on the harness build a launch starts now,
 /// declared agents too; prompts its bridge still held are sent again once.
 /// Refused while a turn runs, a question or approval is open, unless `force`.
@@ -682,6 +682,9 @@ pub struct Described {
     pub tmux_session_name: String,
     pub managed: bool,
     pub launch_token: Option<String>,
+    /// The id of the chat it was started for, carried by its process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
     pub server_key: String,
     /// Where its status came from.
     pub source: String,
@@ -713,6 +716,9 @@ pub struct Described {
     pub choice_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_ms: Option<i64>,
+    /// Its worker saves a message sent with a `request` before it gives it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saves_messages: bool,
     /// When its conversation was created: the first time its worker saw it,
     /// its transcript's creation where it has one, else its process's start;
     /// the same across restarts and resumes. Absent when unknown.
@@ -737,7 +743,7 @@ pub struct ListHistory {
 
 request!(ListHistory = "list_history" => HistoryList);
 
-/// A conversation a journal records, which its listing gives no entry of.
+/// A conversation named by key that its listing gives no entry of.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RecordedConversation {
     pub conversation_key: String,
@@ -751,6 +757,11 @@ pub struct HistoryList {
     /// still records: one its process left, as after `/clear`, may come back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recorded: Vec<RecordedConversation>,
+    /// Of conversations named by key, those deleted for good: each by a receipt
+    /// of its own that no later run voided, or as the owner removed its worker
+    /// from the coordinator. Their chats go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted: Vec<RecordedConversation>,
     /// Of conversations named by key: one left out may still be there, as a
     /// record could not be read, its sandbox does not run, or a worker did not
     /// answer.
@@ -775,6 +786,10 @@ pub struct HistoryListing {
     pub branch: Option<String>,
     /// Its process ended.
     pub exited: bool,
+    /// Its worker had its process among its running agents: not so what an agent ran in a turn of
+    /// its own.
+    #[serde(default, skip_serializing_if = "off")]
+    pub observed: bool,
     pub starting: bool,
     /// This connection resumed it.
     pub resumed: bool,
@@ -804,6 +819,9 @@ pub struct HistoryListing {
     pub ephemeral: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<i64>,
+    /// The owner deleted it while its worker was off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion: Option<super::deletions::DeletionAsked>,
     /// When its conversation was created: the first time its worker saw it,
     /// its transcript's creation where it has one, else its process's start;
     /// the same across restarts and resumes. Absent when unknown.
@@ -811,6 +829,13 @@ pub struct HistoryListing {
     pub created_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<crate::Declared>,
+    /// Its last run was closed (`close_agent`): a project file that declares
+    /// it does not start it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
+    /// Its worker's message log's name of its chat; absent while the log has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_chat: Option<String>,
     /// Supervised plugins' annotations, by plugin, then key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub annotations: BTreeMap<String, BTreeMap<String, Value>>,

@@ -46,7 +46,7 @@ test("the pairing page asks a person for a link or code, the command only behind
   const { store } = await openApp("#/", PHONE);
   cleanup();
   (store as unknown as { session?: { stop(): void } }).session?.stop();
-  localStorage.removeItem("vendetta.credentials");
+  localStorage.removeItem("vendetta.servers");
   vi.resetModules();
   const { App } = await import("../App");
   const userEvent = (await import("@testing-library/user-event")).default;

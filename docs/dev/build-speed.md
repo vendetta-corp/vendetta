@@ -1,29 +1,23 @@
 # Build speed
 
-Where Rust build time goes and the rules that keep it down. The gate's own costs: [gate.md](gate.md).
+The gate's own costs: [gate.md](gate.md).
 
 ## Where time goes
 
-- An edit in `protocol` or `app-wire` rebuilds ~58 dependent crates (13-23 s per profile, against
-  ~2-6 s for a layer or plugin), in each of several profiles: keep churn in those crates low.
-- The cold critical path is `app-wire` → `protocol` → `harness` → `base` → `agents` → `people` →
-  `projects` → `coordinator` → `vendetta`. `protocol`'s cost is its front end: serde and
-  JsonSchema derives.
-- Macro expansion is not incremental; heavy macros (`anyhow::ensure!`, `json!`, derives) cost
-  every rebuild of a large crate.
+- An edit in `protocol` or `app-wire` rebuilds most other crates, in each of several profiles: keep churn in those crates low.
+- Every rebuild of a large crate expands its heavy macros again (`anyhow::ensure!`, `json!`, derives).
 
 ## Rules
 
-- One feature set for build and test. No behaviour depends on a feature: a feature that differs
-  between `cargo build` and `cargo test` compiles `protocol` and its dependents twice. So
-  JsonSchema stays unconditional; chat-router's `testing` is the one exception (it changes timings).
+- One feature set for `cargo build` and `cargo test`, else `protocol` and its dependents compile twice:
+  no behaviour depends on a feature, and JsonSchema stays unconditional. The one exception is
+  chat-router's `testing` (timings).
 - A test that reaches a harness, tmux, or the plugins first calls `vendetta_layers_testing::serve()`
   (a dev-dependency only).
 - `protocol` does not depend on `kit`; shared wire types (`live`, `ui`, `names`) live in `app-wire`.
 - Layers are crates: `vendetta-base` < `-agents` < `-people` < `-projects` < `-coordinator` < the
   binary (`crates/NAME/src`, modules keeping their paths). Code names another layer's items by its
-  crate (`vendetta_agents::agents::relay`), with no crate-root aliases or re-exports. The bottom
-  layer is `base` (`core` clashes with Rust's).
+  crate (`vendetta_agents::agents::relay`), with no crate-root aliases or re-exports.
 - What a layer asks of the ones above is a trait it names (`agents::above`, `people::above`),
   answered by `vendetta-projects` and registered from `main` (`projects::above::install`). One handle
   trait per layer, installed by `control::methods::install_handles`. A unit test that opens a handle
@@ -32,8 +26,7 @@ Where Rust build time goes and the rules that keep it down. The gate's own costs
 - `vendetta-agents` names smallvec with `union` and `const_generics` (the HUD's glib turns them on
   in workspace test runs); without that pin, `cargo build` after a test run rebuilds most crates.
 - Plugin bins with no tests of their own set `test = false`.
-- Any `RUSTC_BOOTSTRAP` change, or a profile override by env, dirties proc-macro2, anyhow, thiserror,
-  and everything above them.
+- A changed `RUSTC_BOOTSTRAP` or profile override by env rebuilds proc-macro2, anyhow, thiserror, and all above.
 
 ## Not worth it
 

@@ -44,7 +44,12 @@
     {
       "name": "a failed start warns",
       "facts": { "state": "exited", "failed": "crash_loop", "busy": { "deleting": true } },
-      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: crash_loop" }, "spoken": "Ended" }
+      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: kept exiting" }, "spoken": "Ended" }
+    },
+    {
+      "name": "a start not known to have worked warns in words too",
+      "facts": { "state": "exited", "failed": "start_uncertain" },
+      "look": { "state": "exited", "tone": "quiet", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": { "kind": "failed", "label": "Failed to start: its start was not confirmed" }, "spoken": "Ended" }
     },
     {
       "name": "deleting before stopping before restarting",
@@ -105,7 +110,12 @@
       "name": "no state known",
       "facts": {},
       "look": { "state": "unknown", "tone": "quiet", "ring": false, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Unknown" }
-    }
+    },
+    {"name": "a deletion that waits for its computer", "facts": {"state": "idle", "away": true, "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}}, "look": {"state": "unknown", "tone": "quiet", "ring": false, "dimmed": true, "unread": false, "count": null, "mark": {"kind": "deletes", "label": "Will be deleted when mini is back"}, "spoken": "Unknown"}},
+    {"name": "what is on its way comes before it", "facts": {"state": "idle", "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}, "busy": {"muting": true}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "busy", "label": "Muting"}, "spoken": "Ready"}},
+    {"name": "its computer is deleting it", "facts": {"state": "idle", "deletion": {"state": "sent", "text": "mini is deleting it", "instead": true}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "busy", "label": "mini is deleting it"}, "spoken": "Ready"}},
+    {"name": "its computer kept it", "facts": {"state": "idle", "deletion": {"state": "refused", "text": "Not deleted: it is working", "instead": false}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": {"kind": "failed", "label": "Not deleted: it is working"}, "spoken": "Ready"}},
+    {"name": "a header leaves it to the note at the message box", "facts": {"state": "idle", "header": true, "deletion": {"state": "waits", "text": "Will be deleted when mini is back", "instead": true}}, "look": {"state": "idle", "tone": "ready", "ring": true, "dimmed": false, "unread": false, "count": null, "mark": null, "spoken": "Ready"}}
   ],
   "teams": [
     { "name": "open, one member", "members": ["running"], "folded": false, "summary": "1 member", "action": "Collapse team", "counts": [], "spoken": "1 working" },
@@ -184,6 +194,7 @@
     {"name": "an ended one that is starting, or failed to, does not rest", "facts": {"state": "exited", "starting": true, "preview": "Done", "unread": true}, "words": {"ask": null, "team": null, "subagents": null}}
   ],
   "asks": [
+    {"name": "a plan, read in its chat", "approval": {"tool": "ExitPlanMode", "title": "Plan", "code": "# Move the shop", "plan": true}, "asks": "Wants you to approve its plan", "whole": false},
     {"name": "the command it holds, not the agent's title for it", "approval": {"tool": "Bash", "title": "Publish", "code": "git push origin main"}, "asks": "Wants to run git push origin main"},
     {"name": "a command over several lines, in one", "approval": {"tool": "Bash", "code": "cd site &&\n  npm run build"}, "asks": "Wants to run cd site && ↵ npm run build"},
     {"name": "its line breaks show: a comment hides no command", "approval": {"tool": "Bash", "code": "# tidy up\n\n  rm -rf dist\r\n"}, "asks": "Wants to run # tidy up ↵ rm -rf dist"},

@@ -84,7 +84,8 @@
           "title": "Coach"
         }
       ],
-      "type": "snapshot"
+      "type": "snapshot",
+      "waiting": []
     },
     {
       "message": {

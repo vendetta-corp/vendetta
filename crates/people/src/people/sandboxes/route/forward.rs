@@ -5,10 +5,14 @@ use super::lifecycle::resume;
 use super::{Handle, Target, WRAPPING, id_target, link, timeout, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Lease, Links};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use vendetta_protocol::{sandbox_identity, sandbox_key};
+use vendetta_protocol_rt::deadline;
 
 /// The sandbox's own handle for `target` on this channel.
 fn inner_id(lease: &mut Lease, target: &Target) -> Result<String> {
@@ -37,11 +41,14 @@ pub(super) fn forward_raw(
     mut args: Value,
 ) -> Result<Value> {
     let link = link(links, &target.sandbox)?;
-    let mut lease = link.lease()?;
-    let id = inner_id(&mut lease, target)?;
     let host_id = args["id"].clone();
-    args["id"] = json!(id);
-    let mut result = lease.call(method, args.clone(), timeout(method, &args))?;
+    // Its handle there is part of the call's time.
+    let within = timeout(method, &args);
+    let mut result = deadline::by(Instant::now() + within, || {
+        let mut lease = link.lease()?;
+        args["id"] = json!(inner_id(&mut lease, target)?);
+        lease.call(method, args, within)
+    })?;
     crate::people::remote::restore_id(&mut result, host_id);
     Ok(result)
 }
@@ -76,19 +83,7 @@ pub(super) fn by_id(
     };
     // A history handle names a recorded conversation, which only these take.
     ensure!(
-        !target.history
-            || matches!(
-                method,
-                "resume_agent"
-                    | "agent_info"
-                    | "agent_commands"
-                    | "rename_agent"
-                    | "read_agent_history"
-                    // What a chat still reads of an agent that has exited.
-                    | "read_agent_messages"
-                    | "read_agent_page"
-                    | "read_agent_file_image"
-            ),
+        !target.history || crate::people::remote::takes_history(method),
         "Unknown agent handle; call list_agents first"
     );
     if let Some(answer) = declared_guard(control, links, method, &target, args)? {
@@ -192,9 +187,9 @@ fn target_keys(links: &Links, target: &Target) -> Vec<String> {
     keys
 }
 
-/// A project file's agents in a sandbox are kept as the host's are: only
-/// the owner stops, quits, or resumes one, idle closing and renaming never
-/// do, and an owner's stop pauses it. `Some` answers the call here.
+/// A project file's agents in a sandbox are kept as the host's are: a stop
+/// pauses one, a resume ends its pause, and idle closing and renaming never
+/// touch one. `Some` answers the call here.
 fn declared_guard(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -206,7 +201,7 @@ fn declared_guard(
     if control.worker_caller()
         || !matches!(
             method,
-            "close_agent" | "close_idle_agent" | "send_message" | "rename_agent" | "resume_agent"
+            "close_agent" | "close_idle_agent" | "rename_agent" | "resume_agent"
         )
     {
         return Ok(None);
@@ -219,24 +214,13 @@ fn declared_guard(
     {
         return Ok(None);
     }
-    const KEPT: &str =
-        "declared: its project's vendetta.toml keeps it running; only the owner stops it";
     let id = text(args, "id").to_owned();
-    let owner = control.is_owner()?;
     match method {
         "close_idle_agent" => Ok(Some(serde_json::to_value(
             vendetta_protocol::rpc::agents::ClosedIdle {
                 id,
                 terminated: false,
                 rejected: true,
-            },
-        )?)),
-        "close_agent" if !owner => Ok(Some(serde_json::to_value(
-            vendetta_protocol::rpc::agents::Closed {
-                id,
-                rejected: true,
-                reason: Some(KEPT.into()),
-                ..Default::default()
             },
         )?)),
         "close_agent" => {
@@ -252,28 +236,18 @@ fn declared_guard(
             }
             result.map(Some)
         }
-        "send_message" if !owner && vendetta_agents::agents::prompts::quits(text(args, "text")) => {
-            use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
-            Ok(Some(serde_json::to_value(Sent {
-                reason: Some(SendRefusal::Other(KEPT.into())),
-                ..Sent::refused(&id)
-            })?))
-        }
         "rename_agent" => {
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
         "resume_agent" => {
-            control.require_owner(method).context(
-                "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)",
-            )?;
-            let claim = vendetta_agents::agents::bindings::claim_owner_resume(&refs)?;
+            let claim = vendetta_agents::agents::bindings::claim_resume(&refs)?;
             let result = resume(control, links, target, args);
             if let Some(claim) = &claim {
                 let failed = result
                     .as_ref()
                     .err()
-                    .map(|error| format!("the owner's resume may have started it ({error:#})"));
-                let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
+                    .map(|error| format!("the resume may have started it ({error:#})"));
+                let _ = vendetta_agents::agents::bindings::settle_resume(claim, failed);
             }
             result.map(Some)
         }

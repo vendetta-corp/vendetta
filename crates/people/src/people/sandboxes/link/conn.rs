@@ -183,9 +183,17 @@ impl Conn {
         }
     }
 
-    pub(super) fn fail_channel(&self, c: u32, error: &str) {
-        self.free.lock().unwrap().retain(|free| *free != c);
+    /// The reporter closed channel `c`: what waits on it fails, and what its holder asks
+    /// later is not sent. One step under the pool's and the calls' locks, so nothing comes in
+    /// between.
+    pub(super) fn channel_closed(&self, c: u32, error: &str) {
+        let mut free = self.free.lock().unwrap();
         let mut pending = self.pending.lock().unwrap();
+        self.numbers.closed(c);
+        if let Some(at) = free.iter().position(|free| *free == c) {
+            free.swap_remove(at);
+            self.numbers.let_go(c);
+        }
         let keys: Vec<_> = pending
             .keys()
             .filter(|(channel, _)| *channel == c)
@@ -226,7 +234,14 @@ impl Conn {
     ) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = mpsc::sync_channel(1);
-        self.pending.lock().unwrap().insert((c, id), sender);
+        {
+            let mut pending = self.pending.lock().unwrap();
+            ensure!(
+                !self.numbers.is_closed(c),
+                "sandbox_unreachable: the sandbox closed the connection; try again"
+            );
+            pending.insert((c, id), sender);
+        }
         let frame = Frame::Request {
             id,
             method: method.into(),
@@ -252,9 +267,17 @@ impl Conn {
         )
         .map(drop)
         .map_err(|error| {
-            let _ = self.write(&Down::Close { c });
+            self.let_go(c);
             certain(error)
         })
+    }
+
+    /// Closes channel `c` and lets its number go behind the close: whoever has it next opens it
+    /// after that. Also one the reporter said is closed: that may have been of the number's
+    /// channel before, which an earlier version tells twice, and this one is open there still.
+    fn let_go(&self, c: u32) {
+        let _ = self.write(&Down::Close { c });
+        self.numbers.let_go(c);
     }
 
     pub(super) fn lease(self: &Arc<Self>) -> Result<Lease> {
@@ -277,14 +300,6 @@ impl Conn {
             c,
             healthy: true,
         })
-    }
-
-    /// The reporter closed channel `c`: its number may be opened again.
-    pub(super) fn closed_channel(&self, c: u32) {
-        let free = self.free.lock().unwrap();
-        if !free.contains(&c) {
-            self.numbers.reuse(c);
-        }
     }
 
     /// Tells the reporter the sockets `folders` hold now, when they changed.
@@ -331,10 +346,10 @@ impl Conn {
 }
 
 /// A channel held for a sequence of calls; it returns to the pool unless a
-/// call on it timed out or failed uncertainly.
+/// call on it timed out or failed uncertainly, or the reporter closed it.
 pub struct Lease {
     conn: Arc<Conn>,
-    c: u32,
+    pub(super) c: u32,
     healthy: bool,
 }
 
@@ -354,12 +369,17 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        if self.healthy && !self.conn.closed.load(Ordering::Acquire) {
-            self.conn.free.lock().unwrap().push(self.c);
-        } else {
-            // Its number may be another's lease as soon as the sandbox hears.
-            let _ = self.conn.write(&Down::Close { c: self.c });
+        {
+            let mut free = self.conn.free.lock().unwrap();
+            if self.healthy
+                && !self.conn.closed.load(Ordering::Acquire)
+                && !self.conn.numbers.is_closed(self.c)
+            {
+                free.push(self.c);
+                return;
+            }
         }
+        self.conn.let_go(self.c);
     }
 }
 

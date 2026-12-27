@@ -217,7 +217,8 @@
           "title": "Fix it"
         }
       ],
-      "type": "snapshot"
+      "type": "snapshot",
+      "waiting": []
     },
     {
       "device": "d1",
@@ -334,7 +335,8 @@
           "title": "Fix it"
         }
       ],
-      "type": "snapshot"
+      "type": "snapshot",
+      "waiting": []
     }
   ]
 }

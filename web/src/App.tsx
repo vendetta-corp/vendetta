@@ -17,9 +17,12 @@ import { ManagersDialog } from "./ui/ManagersDialog";
 import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
+import { LogChat } from "./ui/LogChat";
+import { logKey } from "./kit/log";
 import { PageScreen } from "./ui/PageScreen";
 import { Pairing, Settings } from "./ui/Settings";
 import { Rail } from "./ui/Rail";
+import { LinkDialog, ServersDialog } from "./ui/Servers";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
@@ -88,6 +91,7 @@ export function App() {
   const inspector = inspectorRoom && inspectorOpen;
   const narrow = width < 900;
   const link = useApp((s) => s.link.kind);
+  const choosing = useApp((s) => s.choosing);
   // Until a page comes with its title: its own in the menus, else what its plugin's page is called there.
   const pageLabel = useApp((s) => {
     if (route.kind !== "plugin") return undefined;
@@ -115,6 +119,12 @@ export function App() {
   });
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
+  const servers = (
+    <>
+      {choosing && <ServersDialog />}
+      <LinkDialog />
+    </>
+  );
 
   let screen;
   switch (route.kind) {
@@ -142,6 +152,9 @@ export function App() {
     case "plugin":
       screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? "Page"} />;
       break;
+    case "log":
+      screen = <LogChat key={logKey(route.worker, route.chat)} worker={route.worker} chat={route.chat} />;
+      break;
     case "overview":
       screen = <Home />;
       break;
@@ -157,12 +170,13 @@ export function App() {
       <>
         <CommandScreen narrow={narrow} />
         {inspection && <InspectionDialog />}
-        {linkedPage && <PageViewer key={linkedPage.blob} page={{ id: linkedPage.blob, fileName: `${linkedPage.name}.html` }} topic={linkedPage.topic} title={linkedPage.title} onClose={() => store.closeLinkedPage()} />}
+        {linkedPage && <PageViewer key={linkedPage.blob} page={{ id: linkedPage.blob, fileName: `${linkedPage.name}.html` }} topic={linkedPage.topic} title={linkedPage.title} note={linkedPage.note} onClose={() => store.closeLinkedPage()} />}
         <Toast />
         <MediaViewerHost />
         <AlertBanner />
         <MarkEditorHost />
         <KeyboardHost />
+        {servers}
       </>
     );
   return (
@@ -208,6 +222,7 @@ export function App() {
           page={{ id: linkedPage.blob, fileName: `${linkedPage.name}.html` }}
           topic={linkedPage.topic}
           title={linkedPage.title}
+          note={linkedPage.note}
           onClose={() => store.closeLinkedPage()}
         />
       )}
@@ -216,6 +231,7 @@ export function App() {
       <AlertBanner />
       <MarkEditorHost />
       <KeyboardHost />
+      {servers}
     </div>
   );
 }

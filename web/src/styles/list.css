@@ -81,6 +81,13 @@
   align-content: start;
 }
 
+/* What waits in the computers' own settings, over the chats of a narrow window's list. */
+.list__cards {
+  display: grid;
+  gap: var(--space-xs);
+  margin: var(--space-xs);
+}
+
 /* MARK: Sections: a small grey name with its count, folded or opened by a tap */
 
 .band__title {
@@ -826,4 +833,70 @@ span.row__delete {
     padding: 9px var(--space-md);
     border-radius: 0;
   }
+}
+/* The server the page is on, over the chats. */
+.server-line {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: calc(100% - 2 * var(--space-xs));
+  min-height: 26px;
+  margin: 0 var(--space-xs) var(--space-2xs);
+  padding: 2px var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.server-line:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.server-line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.servers {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.server-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  min-height: 48px;
+  padding: var(--space-2xs) var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.server-row:hover {
+  background: var(--hover);
+}
+.server-row.is-current {
+  background: var(--rise);
+}
+.server-row__words {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+.server-row__words > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

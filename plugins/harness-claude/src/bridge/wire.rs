@@ -12,6 +12,7 @@ use std::{
     time::Instant,
 };
 use vendetta_harness::Reported;
+use vendetta_harness::edits::key_of;
 use vendetta_harness::native::{self, Approval, Delivery, Naming, Usage};
 use vendetta_harness::status::Background;
 use vendetta_harness::wire::ToolCall;
@@ -49,7 +50,11 @@ pub(super) struct WireSnapshot {
     pub(super) state: State,
     pub(super) can_submit: bool,
     #[serde(default)]
+    pub(super) keeps_ids: Option<Value>,
+    #[serde(default)]
     pub(super) question: Option<Value>,
+    #[serde(default)]
+    pub(super) question_call: Option<Value>,
     #[serde(default)]
     pub(super) todos: Option<Value>,
     #[serde(default)]
@@ -289,7 +294,11 @@ pub(super) struct Snapshot {
     pub(super) cwd: String,
     pub(super) state: State,
     pub(super) can_submit: bool,
+    /// The Mod knows a message that comes again by its id.
+    pub(super) keeps_ids: bool,
     pub(super) question: Option<Question>,
+    /// The key of the call that asks it.
+    pub(super) question_call: Option<String>,
     pub(super) todos: Option<TodoSnapshot>,
     pub(super) todos_supported: bool,
     /// Its subagents' calls in flight, as the Mod sends them.
@@ -336,7 +345,9 @@ impl Snapshot {
             cwd: wire.cwd,
             state: wire.state,
             can_submit: wire.can_submit,
+            keeps_ids: part::<bool>(wire.keeps_ids).unwrap_or(false),
             question: part(wire.question),
+            question_call: token(wire.question_call).map(|id| key_of(&id)),
             todos: part(wire.todos),
             todos_supported: wire.todos_supported,
             tools: part(wire.tools).unwrap_or_default(),
@@ -370,7 +381,8 @@ fn approvals(sent: Vec<Value>) -> Vec<Approval> {
     sent.into_iter()
         .take(native::MAX_APPROVALS)
         .filter_map(|value| {
-            let approval: Approval = serde_json::from_value(value).ok()?;
+            let mut approval: Approval = serde_json::from_value(value).ok()?;
+            approval.call = approval.call.map(|id| key_of(&id));
             approval.validate().ok()?;
             // With the comma or bracket after it.
             let bytes = serde_json::to_vec(&approval).ok()?.len() + 1;
@@ -476,6 +488,8 @@ pub(super) enum Settlement {
     /// Unsent: Escape in the terminal stopped the session, and Claude takes
     /// nothing from the Mod until someone types there.
     Stopped,
+    /// Unsent: the owner types in Claude's prompt just now.
+    Busy,
     /// Unsent: Claude's question cannot take this answer; another can answer it.
     Invalid,
     /// A Send now interrupt left unsent: the prompts it was for already
@@ -509,6 +523,35 @@ pub(super) struct Fate {
     pub(super) id: String,
     pub(super) state: Delivery,
 }
+/// A permission dialog that ended, whose transcript does not say so; `owner` when they are known to
+/// have answered it.
+#[derive(Deserialize)]
+pub(super) struct Ended {
+    pub(super) v: u8,
+    pub(super) session_id: String,
+    pub(super) call: String,
+    pub(super) tool: String,
+    pub(super) allowed: bool,
+    pub(super) subagent: bool,
+    pub(super) owner: bool,
+}
+/// The row Claude stored messages as, each its `part` of it (`rows.js`).
+#[derive(Deserialize)]
+pub(super) struct Stored {
+    pub(super) v: u8,
+    pub(super) session_id: String,
+    pub(super) row: String,
+    pub(super) prompts: Vec<StoredPrompt>,
+}
+#[derive(Deserialize)]
+pub(super) struct StoredPrompt {
+    pub(super) id: String,
+    pub(super) part: u32,
+}
+/// Whether `id` is a command's, as the helper or the worker makes one.
+pub(super) fn command_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 #[derive(Deserialize)]
 pub(super) struct External {
     pub(super) v: u8,
@@ -529,6 +572,9 @@ pub(super) enum Operation {
         require_idle: bool,
         #[serde(default)]
         naming: Option<Naming>,
+        /// The command's id, when the worker names it itself.
+        #[serde(default)]
+        request: Option<String>,
     },
     Answer {
         question_id: String,
@@ -547,8 +593,21 @@ pub(super) enum Operation {
     Approve {
         approval_id: String,
         allow: bool,
+        #[serde(default)]
+        words: Option<String>,
     },
     Withdraw {
+        prompt: String,
+    },
+    /// The owner's own message after Escape, put in Claude's prompt for the
+    /// worker to enter there.
+    Type {
+        text: String,
+        #[serde(default)]
+        request: Option<String>,
+    },
+    /// Whether that message, by its command id, stands in the prompt alone.
+    Alone {
         prompt: String,
     },
     /// The Mod's posts are refused until Claude loads its organization policy:
@@ -563,7 +622,7 @@ pub(super) struct Pending {
     pub(super) deadline: Instant,
     pub(super) dispatched: bool,
     pub(super) queued: Option<Queued>,
-    /// A text submission, whose acceptance names its fate by this command's id.
+    /// A text submission or a typed message, whose acceptance names its fate by this command's id.
     pub(super) submit: bool,
     /// The approval this answers, gone once it is accepted.
     pub(super) approval: Option<String>,

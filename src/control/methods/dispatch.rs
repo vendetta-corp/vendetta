@@ -111,6 +111,14 @@ impl Control {
             use crate::control::load;
             load::count(load::Count::Answered(load::method(name)));
         }
+        // Asked before it is routed: the agent's worker takes it as the owner's.
+        if self.depth == 0
+            && (OWNER_DECIDES.contains(&name)
+                || vendetta_protocol::reach::OF_THE_OWNER.contains(&name)
+                    && self.supervised_caller())
+        {
+            self.require_owner_decision(name)?;
+        }
         // Only a caller's own call: one the worker makes while serving another stays here.
         if self.depth == 0 && !self.local_only && !self.coordinator_link {
             match crate::worker::fleet::route(self, name, &arguments) {
@@ -347,6 +355,10 @@ impl Control {
         }
     }
 }
+
+/// What the owner alone answers, wherever the agent runs
+/// ([`Control::require_owner_decision`]).
+const OWNER_DECIDES: &[&str] = &["answer_agent_approval", "answer_agent_dialog"];
 
 /// The calls that may name the agent they are made for (`caller`).
 const NAMES_CALLER: &[&str] = &["create_agent", "delete_agent"];

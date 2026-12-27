@@ -29,10 +29,18 @@ export function markRead(state: ChatState, topic: string | undefined, upto: numb
   return call(state, (e) => e.markRead(topic, upto))[0];
 }
 
-/** Mark everything read and return the server marker to send, if it advanced. */
-export function markAllRead(state: ChatState, topic?: string): [ChatState, number | undefined] {
-  const [next, report] = call(state, (e) => e.markAllRead(topic));
-  return [next, report.upto ?? undefined];
+/** How far a chat was read, as a `read` request says it: the newest live message, and the newest row of a chat of the message log. */
+export interface ReadMark {
+  upto?: string;
+  n?: number;
+  log_chat?: string;
+}
+
+/** Mark everything read and return the marker to send, if it advanced; `all`: also what this browser has yet to show of a chat of the message log. */
+export function markAllRead(state: ChatState, topic?: string, all = false): [ChatState, ReadMark | undefined] {
+  const [next, { upto, n, logChat }] = call(state, (e) => e.markAllRead(topic, all));
+  const mark = { ...(upto ? { upto: String(upto) } : {}), ...(n ? { n, log_chat: logChat } : {}) };
+  return [next, upto || n ? mark : undefined];
 }
 
 /** The marker that marks a chat read, when its newest agent message is past the current one (the engine's rule). */

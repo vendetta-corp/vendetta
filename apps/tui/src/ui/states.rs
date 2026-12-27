@@ -899,14 +899,17 @@ impl App {
                 }
             }
             Answers::Approval { .. } => {
-                lines.push(Line::from(vec![
-                    Span::styled("1 ", Style::default().fg(BLUE)),
-                    Span::raw("Allow once"),
-                ]));
-                lines.push(Line::from(vec![
-                    Span::styled("2 ", Style::default().fg(BLUE)),
-                    Span::raw("Deny"),
-                ]));
+                let plan = peek.call.as_ref().is_some_and(|call| call.plan.is_some());
+                let (allow, deny) = match plan {
+                    true => ("Approve", "Reject"),
+                    false => ("Allow once", "Deny"),
+                };
+                for (key, answer) in [("1 ", allow), ("2 ", deny)] {
+                    lines.push(Line::from(vec![
+                        Span::styled(key, Style::default().fg(BLUE)),
+                        Span::raw(answer),
+                    ]));
+                }
             }
             Answers::Elsewhere => lines.push(Line::styled(
                 "Open it to answer.",
@@ -1097,7 +1100,10 @@ fn read_peek(socket: &std::path::Path, who: Who, asks: bool) -> Result<Peek, Str
             });
         };
         let request = Request::of(approval);
-        let mut lines = vec![format!("Approve {}?", request.call.tool)];
+        let mut lines = vec![match request.call.plan {
+            Some(_) => "Approve its plan?".into(),
+            None => format!("Approve {}?", request.call.tool),
+        }];
         if let Some(more) = approvals::more_wait(open.iter().filter(|open| open.id != approval.id))
         {
             lines.push(more);
@@ -1288,6 +1294,7 @@ fn send_approval(socket: &std::path::Path, item: &Pending, allow: bool) -> Resul
             id: item.handle.clone(),
             approval_id: item.approval.clone(),
             allow,
+            words: None,
         })
         .map_err(|error| {
             format!(

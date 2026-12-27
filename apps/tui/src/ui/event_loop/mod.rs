@@ -87,6 +87,7 @@ pub fn run(
             std::io::stdout(),
             event::EnableMouseCapture,
             event::EnableBracketedPaste,
+            event::EnableFocusChange,
             // Modified keys (Shift+Enter), in either of tmux's formats: the
             // crossterm in vendor/ reads xterm's `CSI 27;…~` too.
             crossterm::style::Print("\x1b[>4;2m")
@@ -132,7 +133,9 @@ pub fn run(
                 app.set_graphics(graphics);
             }
             app.poll_screens();
+            let here = app.presence.here(Instant::now());
             if let Some(chats) = app.chats.as_mut() {
+                chats.set_here(here);
                 chats.poll();
                 // A plugin's chat menu item asked to show its page.
                 if let Some((plugin, page)) = chats.take_follow() {
@@ -388,6 +391,10 @@ pub fn run(
                 }
             }
             terminal.draw(|f| app.draw(f))?;
+            // A chat that frame showed first is read, and drawn so.
+            if app.chats.as_mut().is_some_and(|chats| chats.look(false)) {
+                terminal.draw(|f| app.draw(f))?;
+            }
             if std::mem::take(&mut app.file_open_changed) {
                 save_file_open(&app.file_open);
             }
@@ -421,6 +428,10 @@ pub fn run(
                 pending = second;
                 event
             };
+            app.note_presence(&event, Instant::now());
+            if matches!(event, Event::FocusGained | Event::FocusLost) {
+                continue;
+            }
             if matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release)
                 && !app.rows.is_empty()
                 && initial_project.as_ref().is_none_or(Option::is_some)
@@ -566,6 +577,7 @@ pub fn run(
         std::io::stdout(),
         event::DisableMouseCapture,
         event::DisableBracketedPaste,
+        event::DisableFocusChange,
         crossterm::style::Print("\x1b[>4;0m")
     );
     app.large_icons.clear();
@@ -634,6 +646,7 @@ fn in_editor(
         std::io::stdout(),
         event::DisableMouseCapture,
         event::DisableBracketedPaste,
+        event::DisableFocusChange,
         crossterm::style::Print("\x1b[>4;0m"),
         crossterm::terminal::LeaveAlternateScreen
     );
@@ -645,6 +658,7 @@ fn in_editor(
         crossterm::terminal::EnterAlternateScreen,
         event::EnableMouseCapture,
         event::EnableBracketedPaste,
+        event::EnableFocusChange,
         crossterm::style::Print("\x1b[>4;2m")
     )?;
     terminal.clear()?;

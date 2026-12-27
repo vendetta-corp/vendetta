@@ -86,6 +86,10 @@ pub(crate) enum ChatAction {
     FindInChat,
     /// `g`: the next letter opens that plugin page.
     GoToPage,
+    /// Every chat of the message log in place of the list, and back.
+    AllChats,
+    /// Pick the computer Chats connects to.
+    Connect,
     /// Move the selected chat up one slot among its siblings.
     MoveUp,
     /// Move the selected chat down one slot among its siblings.
@@ -161,6 +165,18 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         OpenPane,
         "The chat's terminal pane",
         &["Ctrl+o"],
+    ),
+    (
+        "connect",
+        Connect,
+        "Connect to the coordinator or another computer",
+        &["Ctrl+t"],
+    ),
+    (
+        "allChats",
+        AllChats,
+        "Every chat of any age, to read; again, back",
+        &["A"],
     ),
     ("reply", Reply, "Reply to the selected message", &["y"]),
     (
@@ -487,6 +503,19 @@ impl ChatKeys {
                     .collect::<Result<_>>()?,
             };
             bindings.push((*chat, keys));
+        }
+        // Their defaults give way to a key the owner gave another action.
+        for gives in [Connect, AllChats] {
+            if overrides.contains_key(id(gives)) {
+                continue;
+            }
+            let taken: Vec<Key> = (bindings.iter())
+                .filter(|(action, _)| *action != gives)
+                .flat_map(|(_, keys)| keys.clone())
+                .collect();
+            if let Some((_, keys)) = bindings.iter_mut().find(|(action, _)| *action == gives) {
+                keys.retain(|key| !taken.contains(key));
+            }
         }
         let mut seen: BTreeMap<String, ChatAction> = BTreeMap::new();
         for (action, keys) in &bindings {
@@ -979,6 +1008,17 @@ mod tests {
         );
         let clash = ChatKeys::new(&overrides(&[("lineDown", &["Ctrl+o"])])).unwrap_err();
         assert!(clash.to_string().contains("openPane"), "{clash}");
+    }
+
+    #[test]
+    fn a_key_the_owner_gave_another_action_is_not_connects() {
+        let keys = ChatKeys::new(&overrides(&[("newAgent", &["Ctrl+t"])])).unwrap();
+        let ctrl_t = press(KeyCode::Char('t'), KeyModifiers::CONTROL);
+        assert_eq!(keys.action(ctrl_t, false), Some(NewAgent));
+        assert_eq!(keys.label(Connect), None);
+        // Named for both, it is refused as any other.
+        let both = overrides(&[("newAgent", &["Ctrl+t"]), ("connect", &["Ctrl+t"])]);
+        assert!(ChatKeys::new(&both).is_err());
     }
 
     #[test]

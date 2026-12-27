@@ -73,7 +73,7 @@ enum MockApps {
     static func startingState(logged: Bool) -> JSON {
         guard case .object(var state) = (try? JSON.parse(MockAppPages.gymLogState)) ?? .null else { return .null }
         if logged {
-            // What the page saved with it, for its Home Screen pin.
+            // What the page saved with it: its progress in a line.
             state["glance"] = "Full body · 2/11 sets"
             state["log"] = [
                 "sets": ["squat-0": ["kg": "60", "reps": "8", "done": true, "sent": true], "squat-1": ["kg": "60", "reps": "8", "done": true]],

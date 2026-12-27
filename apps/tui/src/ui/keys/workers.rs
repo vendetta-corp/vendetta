@@ -1,6 +1,7 @@
 //! Background worker RPC helpers for stopping, restarting, marking, and team updates.
 
 use super::super::*;
+use crate::sandboxes_ui::refusal;
 use vendetta_protocol::rpc::teams::{AssignAgents, KeepAgents, MuteAgents, ReleaseAgents};
 
 /// Stops each agent through the core's guarded shutdown, the same one the app
@@ -255,7 +256,9 @@ pub(super) fn mark_agents(
 
 /// Another worker's agents deleted there (`delete_agent`), one call each, an
 /// exited one's as the history deletes its own: kept or leading a team alike.
-/// One that is refused or fails ends none of the others; each is named with why.
+/// One that is refused or fails ends none of the others; each is named with why,
+/// a sandbox's refusal as its sentence: a reason code left in the message would
+/// have the chooser show that sentence alone.
 /// Never retried: a lost connection leaves that one's outcome unknown.
 pub(super) fn delete_elsewhere(
     socket: &std::path::Path,
@@ -264,6 +267,7 @@ pub(super) fn delete_elsewhere(
     let socket = socket.to_path_buf();
     crate::background(move || {
         let (mut deleted, mut continues, mut kept) = (Vec::new(), String::new(), Vec::new());
+        let mut waiting = Vec::new();
         // Each worker takes its time, so on a connection of their own; one a
         // call failed on may still be busy with it, so the next gets another.
         let mut connection = None;
@@ -288,20 +292,41 @@ pub(super) fn delete_elsewhere(
                         continues.push_str(&format!(" {name}: {why}"));
                     }
                 }
-                Ok(reply) => {
-                    let reason = reply["reason"].as_str().unwrap_or("it was refused");
-                    kept.push(format!("{name} was not deleted: {reason}."));
+                // Its computer is off: nothing is deleted yet.
+                Ok(reply) if reply["deletion"].is_object() => {
+                    waiting.push(vendetta_kit::launch::WaitingChat {
+                        title: name.clone(),
+                        computer: (reply["deletion"]["computer"].as_str()).map(str::to_owned),
+                        kept: false,
+                    });
                 }
-                Err(error) => kept.push(format!(
-                    "Deleting {name} failed: {error:#}. Check the tree before trying again."
-                )),
+                Ok(reply) => {
+                    let why = refusal(reply["reason"].as_str().unwrap_or("it was refused"));
+                    let why = why.trim_end_matches('.');
+                    kept.push(format!("{name} was not deleted: {why}."));
+                }
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    let why = refusal(&error).trim_end_matches('.');
+                    kept.push(format!(
+                        "Deleting {name} failed: {why}. Check the tree before trying again."
+                    ));
+                }
             }
         }
+        let waits = (!waiting.is_empty()).then(|| {
+            let said = vendetta_kit::launch::deletion_outcome(&[], &waiting, &[]).text;
+            format!("{}. Its chat takes it back.", said.trim_end_matches('.'))
+        });
         if kept.is_empty() {
             let n = deleted.len();
             let s = if n == 1 { "" } else { "s" };
-            return Ok((format!("Deleted {n} agent{s}.{continues}"), None));
+            let gone =
+                (n > 0 || waits.is_none()).then(|| format!("Deleted {n} agent{s}.{continues}"));
+            let said: Vec<_> = gone.into_iter().chain(waits).collect();
+            return Ok((said.join(" "), None));
         }
+        kept.extend(waits);
         let mut said = kept.join(" ");
         if !deleted.is_empty() {
             said.push_str(&format!(" Deleted: {}.{continues}", deleted.join(", ")));

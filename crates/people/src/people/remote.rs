@@ -9,7 +9,7 @@
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashMap, hash::Hash, marker::PhantomData, time::Duration};
-use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
+use vendetta_protocol::{reach::STATE_READS, rpc::coordinator::WORKER_UNCERTAIN};
 
 /// A remote worker's agent or entry, as a handle names it.
 pub trait Target: Clone + Eq + Hash {
@@ -73,12 +73,26 @@ const KEY_FIELDS: [&str; 5] = [
 
 /// The arguments that name a prompt or a secret request by the id its listing
 /// gives, by method.
-const PROMPT_ARGS: [(&str, &str); 4] = [
+const PROMPT_ARGS: [(&str, &str); 5] = [
     ("cancel_prompt", "prompt"),
+    ("edit_prompt", "prompt"),
     ("interrupt_agent", "held"),
     ("prompts", "prompts"),
     ("secret_decide", "request"),
 ];
+
+/// Methods whose answer names prompts or secret requests ([`Wrapping::wrap_prompts`]).
+pub fn answers_prompts(method: &str) -> bool {
+    matches!(
+        method,
+        "send_message"
+            | "send_image"
+            | "cancel_prompt"
+            | "edit_prompt"
+            | "secret_requests"
+            | "prompts"
+    )
+}
 
 /// Fields that hold lists of them.
 const KEY_LISTS: [&str; 4] = ["members", "agents", "managers", "early_keys"];
@@ -154,14 +168,24 @@ impl Wrapping {
     /// names are the remote's too.
     pub fn wrap_answer(&self, name: &str, method: &str, value: &mut Value) {
         self.wrap(name, value);
+        self.wrap_prompts(name, method, value);
+    }
+
+    /// The prompts and requests `method`'s answer names, as the remote `name`'s;
+    /// one that names its remote already keeps it.
+    pub fn wrap_prompts(&self, name: &str, method: &str, value: &mut Value) {
+        let wrapped = |id: &str| match (self.prompt_of)(id) {
+            Some(_) => id.to_owned(),
+            None => (self.prompt)(name, id),
+        };
         let rename = |entry: &mut Value, field: &str| {
             if let Some(Value::String(id)) = entry.get_mut(field) {
-                *id = (self.prompt)(name, id);
+                *id = wrapped(id);
             }
         };
         let named = |entry: &mut Value| rename(entry, "prompt");
         match method {
-            "send_message" | "send_image" | "cancel_prompt" => named(value),
+            "send_message" | "send_image" | "cancel_prompt" | "edit_prompt" => named(value),
             "secret_requests" => {
                 let requests = value.get_mut("requests").and_then(Value::as_array_mut);
                 for request in requests.into_iter().flatten() {
@@ -176,7 +200,7 @@ impl Wrapping {
                 each("prompts", &named);
                 each("unanswered", &|id| {
                     if let Value::String(id) = id {
-                        *id = (self.prompt)(name, id);
+                        *id = wrapped(id);
                     }
                 });
             }
@@ -240,10 +264,69 @@ impl Bounds {
         if self.slow.contains(&method) {
             self.long
         } else {
-            self.short
+            read_time(method).map_or(self.short, |most| most.min(self.short))
         }
     }
 }
+
+/// What the coordinator gives a worker for another's call.
+pub const FLEET: Bounds = Bounds {
+    wait_max: 600,
+    slow: &[
+        "create_agent",
+        "start_master",
+        "resume_agent",
+        "delete_agent",
+        "close_agent",
+        "kill_agent",
+        "restart_agent",
+        "close_idle_agent",
+        "run_schedule",
+        "trigger_schedule",
+    ],
+    long: Duration::from_secs(180),
+    short: Duration::from_secs(60),
+};
+
+/// How long the worker a whole call (`fleet_call`) is for has to run it, its
+/// channel's hello and finding the agent included. What a worker has itself,
+/// as a sandbox's start, is bounded by `VENDETTA_TEST_FLEET_HOST_MS` in a test.
+pub fn run_time(method: &str, args: &Value) -> Duration {
+    use vendetta_protocol::reach::{Reach, reach};
+    match method {
+        // Asked by a router between its chats' messages, as what an agent does now is.
+        "prompts" | "list_history" | "chat_people" | "person_notes" => Duration::from_secs(10),
+        _ if reach(method) == Some(Reach::At) && read_time(method).is_none() => {
+            vendetta_protocol::deadline("FLEET_HOST", FLEET.long)
+        }
+        _ => FLEET.timeout(method, args),
+    }
+}
+
+/// How long the worker that sends one waits: past [`run_time`], to hear why the
+/// other gave up.
+pub fn wait_time(method: &str, args: &Value) -> Duration {
+    run_time(method, args) + Duration::from_secs(5)
+}
+
+/// The longest a read takes, over every place on its way, where that is less
+/// than any other call. A chat router asks what each agent does on the one
+/// thread all its chats share, so a place that hangs is given up soon; a
+/// transcript or a file may take its time to arrive.
+fn read_time(method: &str) -> Option<Duration> {
+    match method {
+        // Opened by the owner, whose apps wait 20 s. `VENDETTA_TEST_FLEET_PAGE_MS` in a test.
+        "page_state" | "read_agent_page" | "read_page" | "save_page_state" => {
+            Some(vendetta_protocol::deadline("FLEET_PAGE", PAGE))
+        }
+        _ => STATE_READS.contains(&method).then_some(STATE),
+    }
+}
+
+/// How long another place has to say what an agent does now.
+pub const STATE: Duration = Duration::from_secs(12);
+/// How long another place has to hand over a page.
+pub const PAGE: Duration = Duration::from_secs(10);
 
 pub fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value[field].as_str().unwrap_or_default()
@@ -296,6 +379,23 @@ pub fn inner_handle(
         } else {
             "Agent closed or restarted; refresh list_agents"
         })
+}
+
+/// Whether `method` takes a history entry's handle, which names a recorded conversation, for a
+/// sandbox's and a person's alike.
+pub(crate) fn takes_history(method: &str) -> bool {
+    matches!(
+        method,
+        "resume_agent"
+            | "agent_info"
+            | "agent_commands"
+            | "rename_agent"
+            // What a chat reads of its agent, running or exited.
+            | "read_agent_history"
+            | "read_agent_messages"
+            | "read_agent_page"
+            | "read_agent_file_image"
+    )
 }
 
 /// A forwarded answer's handle, the caller's again in place of the remote's.
@@ -373,15 +473,20 @@ fn may_have_run(error: &anyhow::Error) -> bool {
 /// Adds `recorded`, conversations a remote still records, to a history
 /// listing's, which has the list only when it holds one.
 pub fn add_recorded(listing: &mut Value, recorded: Value) {
-    let Value::Array(recorded) = recorded else {
+    add_named(listing, "recorded", recorded);
+}
+
+/// [`add_recorded`], of any `field` of a history listing that names conversations.
+pub fn add_named(listing: &mut Value, field: &str, named: Value) {
+    let Value::Array(named) = named else {
         return;
     };
-    if recorded.is_empty() {
+    if named.is_empty() {
         return;
     }
-    match listing["recorded"].as_array_mut() {
-        Some(all) => all.extend(recorded),
-        None => listing["recorded"] = json!(recorded),
+    match listing[field].as_array_mut() {
+        Some(all) => all.extend(named),
+        None => listing[field] = json!(named),
     }
 }
 
@@ -423,6 +528,19 @@ pub fn sort_overview(board: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_whole_call_has_the_time_its_method_takes() {
+        let time = |method| run_time(method, &Value::Null);
+        for page in ["page_state", "read_page", "save_page_state"] {
+            assert_eq!(time(page), PAGE, "{page}");
+        }
+        assert_eq!(time("prompts"), Duration::from_secs(10));
+        for slow in ["sandbox_stop", "run_schedule", "create_agent"] {
+            assert_eq!(time(slow), FLEET.long, "{slow}");
+        }
+        assert!(wait_time("jobs", &Value::Null) > time("jobs"));
+    }
 
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     struct Key(&'static str, bool);
@@ -498,9 +616,18 @@ mod tests {
             Duration::from_secs(200)
         );
         assert_eq!(
-            bounds.timeout("read_agent", &json!({})),
+            bounds.timeout("send_message", &json!({})),
             Duration::from_secs(70)
         );
+        // A transcript with its images may be slow to arrive; what an agent does now is not.
+        assert_eq!(
+            bounds.timeout("read_agent_messages", &json!({})),
+            Duration::from_secs(70)
+        );
+        for method in ["page_state", "read_page", "save_page_state"] {
+            assert_eq!(bounds.timeout(method, &json!({})), PAGE, "{method}");
+        }
+        assert_eq!(bounds.timeout("read_agent", &json!({})), STATE);
     }
 
     /// A prompt goes by the remote's name wherever an answer names it, and

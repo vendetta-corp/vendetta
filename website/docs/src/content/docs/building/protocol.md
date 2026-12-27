@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -32,7 +32,18 @@ Any process of yours can connect. What it may call is checked on every call agai
 the peer's pid and start time from `SO_PEERCRED`, never a request field:
 
 - **Any client**: the agent tools and the [first table](#methods) of additional methods.
-- **Supervised plugins**: the exact processes the worker started.
+- **Supervised plugins**: the exact processes the worker started. Only `app`, `telegram`,
+  and `discord` speak for the owner: any other is refused `owner_only:` what is the owner's
+  to decide. That is a permission dialog's answer, trusting a project, approving what its
+  file adds, starting or binding its agents (`trust_project`, `approve_project_item`,
+  `start_declared`, `adopt_declared`), a deletion (`delete_agent`, `delete_history`,
+  `delete_selection`), `share` and `unshare`, `sharing_set` and `sharing_search`, `credential_sync`,
+  `credential_approve` and `credential_forget`, making, starting, stopping, updating or
+  destroying a [host](#hosts), `sandbox_project_remove` and `sandbox_recreate`,
+  `project_set`, `keep_agents`, `ephemeral_agents`, a change to [people](#people) (`people_add`,
+  `people_connect`, `people_rename`, `people_master`, `people_update`, `people_remove`), and
+  the [coordinator](#coordinator)'s `coordinator_invite`, `coordinator_remove`,
+  `rollout_start` and `worker_set_icon`; and a [service](#services)'s methods for `owner` alone.
 - **Not an agent**: any process of yours that no agent of this worker runs, with no
   agent among it and its ancestors. A provider whose environment names another state
   directory, as an owned test's does, is another worker's. Reads and colours (`overview`,
@@ -67,15 +78,15 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   connection's first owner call and kept once granted; a refused connection is checked
   again at its next, so a chooser opened in a hidden window works once shown. A refusal
   starts `owner_only:` and says why and what to do. Changes to trust, deletions, teams,
-  keeping, schedules of the Master, `screen`, the owner's `close_agent`,
-  `resume_agent`, and quit commands of a declared agent, administration, sandboxes, and
+  keeping, schedules of the Master, `screen`, administration, sandboxes, and
   owner-kind [service](#services) calls are the owner's. No setting extends it to
   terminal-less callers; the apps reach it through the app plugin.
 - **Agents in the owner's place**: an agent of this worker's may call an owner-only
   method that `[owner] agents_may` names and the owner confirmed (`owner_agents_confirm`,
-  or the card an agent's `secret_confirm` with subject `owner_agents` puts in its chat):
+  or the card the worker raises for it):
   `workflow_install`, `workflow_update`, `workflow_remove`, `workflow_set`,
-  `trust_project`, and `approve_project_item`, and no others. Each such call is a line in
+  `trust_project`, and `approve_project_item`, and no others. With `at`, the worker it names
+  must let agents too. Each such call is a line in
   the worker's log and a [note](#annotations-and-notes) in the agent's chat. Approvals
   (permission prompts, secret requests and grants, the secrets policy and its confirm,
   vault settings) and `owner_agents_confirm` itself are never an agent's.
@@ -84,7 +95,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   argument, the method runs once, as the owner, only when they allow it, and its answer
   goes back to the agent. Only methods the control dispatches that take no
   `list_agents`/`list_history` handle can be asked for; approvals (`answer_agent_*`,
-  `owner_agents_confirm`), secrets (`secret_*`), credentials (`credential_*`) and
+  `owner_agents_confirm`), the message log (`chat_log*`), secrets (`secret_*`), credentials (`credential_*`) and
   sharing (`sharing_*`: logins, passwords, MCP, Git, Voice) never are.
 
 Same-user processes are never a security boundary: an agent can still type into the
@@ -129,7 +140,8 @@ most once: the same method and ID again answers the first result, or waits up to
 30 s for one still running and then says so. A command running when the worker
 restarted answers an error saying its outcome is uncertain, as does one whose own
 error said so. A refusal (`rejected`) or any other error ran nothing and is
-forgotten, so the same ID may run again. IDs and results only, never a prompt's
+forgotten, so the same ID may run again; of a [`fleet_call`](#coordinator) it is remembered
+too, in memory alone. IDs and results only, never a prompt's
 text, private in the state directory, kept a day, at most 1024.
 
 So asking again under the same ID after an uncertain outcome is safe.
@@ -156,7 +168,8 @@ afresh.
 | `agents` | An agent appeared, exited, or changed state, title, question, or typed input. |
 | `transcript {process_key}` | That agent's transcript grew or was replaced, or `read_agent_messages` now gives a reply it held back. |
 | `history` | The lifecycle history changed. |
-| `deletions` | A local deletion request changed. |
+| `deletions` | A local deletion request changed, or a deletion that waits for its worker; reread `waiting_deletions`. |
+| `chat_log {worker}` | The [message log](#message-log) of computer `worker` has something new, or its chats changed; read on with `chat_log_changes`. |
 | `tasks` | The owner's tasks changed; the plugin serving [`tasks`](#tasks) raises it. |
 | `dictation` | A dictation started, changed, or ended. |
 | `notifications` | An alert arrived, or one came due for plugins that push it. |
@@ -217,7 +230,8 @@ Agent tools, which `vendetta agent` calls (its `--help` describes their argument
 the schedule tools: `list_schedules`, `create_schedule`,
 `update_schedule`, `delete_schedule`, `enable_schedule`, `disable_schedule`,
 `run_schedule`, `schedule_history`, `scheduler_status`, `start_scheduler`, and
-`stop_scheduler`. Guards against an agent controlling itself check the calling
+`stop_scheduler`. A listed schedule another worker fires has its `conversation` by that worker's
+key. Guards against an agent controlling itself check the calling
 process and its ancestors. A worker that begins to stop ends a `wait_for_agent` under way
 with `worker_stopping`: call it again once the worker is back. A worker just started knows its
 terminals and harnesses before it answers: for at most 10 s, a secret call or one that asks
@@ -276,13 +290,17 @@ older than the week, can still be resumed; past the week, only while its transcr
 exists. `conversation_keys` (at most 256) does the same for several in one read: one it
 leaves out can't resume. A key of a running sandbox's or another worker's conversation is
 asked of that sandbox or worker; one that cannot be asked fails the call
-(`sandbox_unreachable`, `worker_unreachable`), never reads as gone; one whose worker, or this
-host, left the fleet does. The answer to named keys has `recorded: [{conversation_key}]`, those it
-leaves out that a journal still records (one its process left with `/clear`), and
-`incomplete: true` when one it leaves out may still be there: a journal could not be read, its
+(`sandbox_unreachable`, `worker_unreachable`), never reads as gone, nor does one whose worker left
+the coordinator; one whose worker the owner removed does. The answer to named keys has `recorded: [{conversation_key}]`, those it
+leaves out that a journal still records (one its process left with `/clear`),
+`deleted: [{conversation_key}]`, those deleted for good (by a receipt of exactly that conversation
+that no later run of it voided, or as the owner removed its worker; other workers' apps drop their
+chats), and `incomplete: true` when one it leaves out may still be there: a journal could not be read, its
 sandbox does not run, or, for this worker's own keys named by `conversation_keys`, a worker of the
 fleet did not answer. An exited process of
 a harness declaring `idle_until_recorded` that never named a conversation is none.
+`observed: true` marks an entry whose process its worker had among its running agents, unlike what an
+agent ran in a turn of its own; one that ended while an app had no link to it gets its chat by that.
 
 `rename_agent {id | conversation_key, name}` keeps an owner's name for a live or
 recorded conversation in the state directory's `names.json`; `list_agents`,
@@ -295,7 +313,7 @@ publishes `agents` and `history`; messaging retitles live topics and named
 exited ones. The Master, live or exited, is always titled `Master` and refuses
 a name.
 
-`send_message {id, text, require_idle?, origin?}`'s receipt for an accepted prompt adds
+`send_message {id, text, require_idle?, origin?, request?, files?}`'s receipt for an accepted prompt adds
 `prompt`, an id, and `delivery`: `waiting` until the prompt is in the agent's
 input, then `read`, or `dropped` when the agent will never read it, as when
 Claude refuses a held prompt after Escape in its terminal, Codex's turn is stopped
@@ -304,10 +322,35 @@ publishes `prompts`. Claude's Mod reports it, also for a slash command it holds
 behind a running turn; Codex, omp, and agy are read when their transcript shows the
 prompt as user input (agy's prompts queued behind a turn as a run of lines in the one
 it joins them into). Other providers and other slash commands carry no `delivery`.
+`request` is the sender's own id of the message (1 to 64 letters, digits, `-`, `_`), the same with
+every try. To an agent `list_agents` gives with `saves_messages: true` (a Claude Code session with
+its Mod, on this worker), `submitted` then means the message is saved on the agent's computer: it
+waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
+time, in order, once. The same `request` again sends nothing and answers how the message stands.
+One sent without `request` is saved the same way under an id of the worker's, the receipt's `prompt`:
+sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
+While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
+passes, or `ended` while the agent isn't running; behind another that waits, the receipt says that
+one's. One that may have reached the agent, when nothing
+can say whether it did, is never given again, and `prompts` no longer knows it. A full disk refuses
+it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
+`files` are the absolute paths, on the agent's computer, of the files the text names (at most 20),
+each written for this message alone in a private media folder, as `stage_agent_file` does: they stay
+while the message waits and a day from when it is given, and go with one that is cancelled or
+refused, or whose chat is deleted. One no longer there refuses the message `files_gone`. A message
+with files can't be changed by `edit_prompt`. Where no log can be opened for two minutes, messages
+go as to an agent without `saves_messages`.
+Where the [message log](#message-log) has the message before the agent gets it, the answer has `row`
+`{source, ts_ms}`, its row there: `source` is the `request` of a saved one and `given_source` of any
+other's, so an app can name the row first.
+A command an idle Claude runs is `read` once it ended or opened its dialog; a dialog of its own is
+closed as soon as another message waits behind it. A text whose first word is a `/word` Claude
+doesn't know (`/tmp is full`) goes to it as ordinary text.
 From the owner (their terminal, the app, Telegram, Discord), a Claude Code session
 whose terminal a view that only shows holds (`/mcp`, the settings tabs, `/memory`,
 `/hooks`, `/skills`, `/permissions`, `/tasks`, `/help`) has it closed with Esc in its
-pane first; the receipt names it, `closed_panel` (`/mcp`, or `Settings`).
+pane first; the receipt names it, `closed_panel` (`/mcp`, or `Settings`). Anyone else's waits,
+`terminal_prompt`, until it is closed there or a message of the owner's waits behind it.
 A prompt that has to be typed (Codex's, agy's, and any other harness's slash command
 without a Mod) goes in only after the agent's screen was read, in whichever terminal shows
 it: a dialog there refuses it `terminal_prompt`, a screen that could not be read
@@ -323,7 +366,11 @@ the session's input until someone closed it there: an info-only one run bare (`/
 and `completed: true`; any other (`/config`, `/plugin`, `/resume`, a bare `/model`, …) is
 refused, `reason: "terminal_only"` with the Mod's line in `message`.
 After Escape in Claude's terminal, over a turn or a command, Claude takes no prompt from Vendetta
-until someone types there: refused, `reason: "stopped"` with a sentence for the sender in `message`.
+until someone types there. The owner's own message (`origin` `owner`) is typed there for them: put in
+the terminal's message box, entered, and the draft it held put back. Anyone else's is refused,
+`reason: "stopped"` with a sentence for the sender in `message`, and so is the owner's where it cannot
+be typed: no terminal Vendetta types in, an image or a long paste in the draft, a message that starts
+with `!` or `&`, or `/model`.
 
 The worker records who sent each accepted prompt other than a slash command
 (one Claude's Mod holds aside):
@@ -331,12 +378,17 @@ The worker records who sent each accepted prompt other than a slash command
 caller an agent runs, with its `conversation_key` and title as `name`), or
 `worker` (a manager's brief, a team change, the relay's updates, named `Manager
 brief`, `Team change`, and `Team update`), or `plugin` (a supervised plugin's
-`plugin_prompt`, named by its label). A caller no agent runs may say it is
+`plugin_prompt`, named by its label). Relayed to another worker or a sandbox, a
+prompt is `owner` only from the owner's terminal or a plugin relaying them, else
+`unconfirmed`, shown as the owner's. A caller no agent runs may say it is
 a `schedule` or `dictation` with `origin {kind, name?}`; an agent's prompt is
 always its own, and any other claim is refused. `record_prompt {conversation_key,
 text_hash, origin}` records the same for a prompt a process without the
 worker's prompts submitted (the scheduler's runs): the owner's, and the schedule
 worker's of this state directory as its own record names it.
+
+A `list_agents` answer has `partial: true` for the first seconds of a worker, while a terminal or
+harness plugin has not connected yet: an agent missing from it may be running.
 
 `list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
 `process_key`, `conversation_key`, `session_id`, and `master: true` for the Master,
@@ -420,7 +472,7 @@ work, no question, not kept) past `[teams] idle_after`: when that idle stretch b
 managers are told once per stretch in a team update; `overview` gives it the detail "Idle
 member, nothing to do".
 
-`close_agent {id, guard_state?}` stops an agent with one SIGTERM to its exact process and
+`close_agent {id, guard_state?}` stops an agent with one SIGTERM to the process that runs it and
 waits up to 5 s for its exit: `{id, terminated: true}` once it exited, `{id, terminated:
 false, rejected: true}` when nothing was signaled, and `{id, terminated: false, stopping:
 true}` when the SIGTERM went and the process runs on. For a harness whose terminals share a
@@ -434,16 +486,18 @@ process alone and replies `{id, killed: true}` once it exited. It is refused, `{
 false, rejected: true, reason}`, for a process no Stop reached, a new run of the same
 conversation included; an exit it cannot confirm is an error, never retried.
 
-`restart_agent {id, force?}`, the owner's and the worker's, stops the agent's exact process
+`restart_agent {id, force?}` stops the agent's exact process
 and resumes its conversation in its project, as a resume does, on the harness build a launch
 starts now: chats, teams, mutes, its name, and a declared binding stay with the conversation.
 A declared agent is paused while it stops, so its project file starts none beside the resume.
-Without `force` it is refused mid-turn, or with a question or approval open. Prompts its
+Without `force` it is refused mid-turn, or with a question or approval open, or while its
+state is unknown unless its transcript and its terminal show it at rest. Prompts its
 bridge still held are withdrawn first and sent again, once, as their senders sent them, once
 the new run takes input. It replies `{id, restarted: true, target, conversation_key,
 resending, continues?}`, `continues` as `close_agent`'s, or `{id, restarted: false,
 rejected: true, reason}` with nothing stopped; the reason starts with `busy:`, `gone:`,
-`unsupported:`, or `master:`. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
+`unsupported:`, or `master:`. The worker's own restarts after a refused login or a lost state
+take only agents Vendetta launched. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
 `vendetta agent restart KEY [--force]` calls it.
 
 A `list_agents` entry carries `stale_build {running?, installed?}` while its agent runs an
@@ -585,7 +639,7 @@ worker takes a logo only as a square, static SVG of at most 32 KiB: no script,
 
 A target's folder of skills and gateway entry (`tools/TARGET/vendetta-tools/shared/`: `.claude-plugin/plugin.json`,
 `skills/NAME`, `.mcp.json`) reaches every harness through two calls on the harness socket
-(`crates/harness`, contract 15), so the tools plugin and the harness plugins never meet.
+(`crates/harness`, contract 19), so the tools plugin and the harness plugins never meet.
 Both are idempotent, and both keep every other entry of the harness's config and its formatting; removal
 touches only what Vendetta added, never an owner's entry of the same name. The tools plugin never touches a
 harness's files, and no harness plugin reads another plugin's.
@@ -648,14 +702,17 @@ beneath every one of its `managers`, marking there the others it has.
 | `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. One still starting then has it held in the worker's memory and sent once it takes input, while its process runs (`prompt_held`); a worker that restarts first notes on its conversation that it was not sent. The receipt adds `conversation_key`, `prompted`, `prompt_held`, and `prompt_error` when it was not sent; the agent runs either way. |
 | `create_agent {…, prompt?, images?, files?, defer_prompt: true}` | Checks the first message as above and starts the agent, then answers at once, sending nothing: the receipt's `process_key` is what `deliver_first` names. A manager's brief waits for that call too. Not for `placement: "terminal"`. Every tmux receipt carries `process_key`; a receipt whose process could not be read says why in `process_error` instead. |
 | `create_agent {…, managed_by?}` | The new agent joins `managed_by`'s team (a conversation or process key; an agent of a manager there becomes a manager), muted, from its start, as one a manager creates joins its own: no listing, event, alert, or relay on this worker sees it without that manager, here, in a sandbox (a host manager's team), or on another worker, which puts it in the team itself. Without it, an agent caller's team; none for the owner. With `manager: true`, a sub-manager in that team. Refused for `placement: "terminal"`, the Master, and a key no listing has, before anything starts. A manager that is not the caller is told, as by `assign_agents`. The receipt adds `team` (whether it joined) and `team_error`. |
+| `create_agent {…, chat?}` | The id of the chat the agent is started for, a UUID the caller made, on any place, a sandbox and another worker or person's too: the agent carries it in its environment (`VENDETTA_CHAT`) and `list_agents` returns it as `chat` while that process runs. A resume does not repeat it. |
 | `create_agent {…, caller?}` | The agent that creates it, a conversation or process key, for a caller no agent runs, such as a script an agent started detached: the new agent joins its team as one it created itself would. The agent among the caller and its ancestors wins; a key no listing or history has is refused, before anything starts. `delete_agent` takes it too. `vendetta agent create` and `delete` pass `VENDETTA_AGENT`. |
 | `create_agent {…, check_only: true}` | Checks everything a launch would, a sandbox's refusals too, and starts nothing: `{checked: true}`, with `sandbox` when it would start in a sandbox. |
-| `deliver_first {agent, server_key?, pane?, prompt?, images?, brief?, wait_ms}` | One wait of at most `wait_ms` (1 to 15000) for an agent `defer_prompt` started (`agent` its process or conversation key; `server_key` and `pane` find it while discovery names another process there, as long as one agent of its harness is in the pane) to take input, then `prompt` and `images` sent once as `create_agent` sends them. `brief: true` for a manager whose brief was deferred: the brief goes, with `prompt` as its request and the photos, and one briefed already gets the message alone. Replies `{outcome, reason?, conversation_key?}`: `sent`, `ready` (it takes input and there was nothing to send), `waiting`, `needs_you` (a provider dialog or question in its terminal waits for the owner), `gone` (its process exited), or `refused` (it takes input but refused the message); only `sent` sent anything. A sandbox's agent is asked in its sandbox. One started in a project shared with this worker is delivered by its sharer, as `send_message` across a share is. |
+| `deliver_first {agent, server_key?, pane?, prompt?, images?, request?, brief?, wait_ms}` | One wait of at most `wait_ms` (1 to 15000) for an agent `defer_prompt` started (`agent` its process or conversation key; `server_key` and `pane` find it while discovery names another process there, as long as one agent of its harness is in the pane) to take input, then `prompt` and `images` sent once as `create_agent` sends them. `brief: true` for a manager whose brief was deferred: the brief goes, with `prompt` as its request and the photos, and one briefed already gets the message alone. `request` is the message's own id, but for a brief. Replies `{outcome, reason?, conversation_key?, row?}`, `row` as `send_message`'s: `sent`, `ready` (it takes input and there was nothing to send), `waiting`, `needs_you` (a provider dialog or question in its terminal waits for the owner), `gone` (its process exited), or `refused` (it takes input but refused the message); only `sent` sent anything. A sandbox's agent is asked in its sandbox. One started in a project shared with this worker is delivered by its sharer, as `send_message` across a share is. |
 | `harness_call {harness, request}` | Not an agent: one call of a harness a plugin serves, for a process of yours that is not the worker (the scheduler's dispatch, `vendetta schedule run-now`, supervised plugins): `request` is the call as the harness socket takes it (`{"method", "params"}`, [plugins](/building/plugin-reference/#writing-a-harness)), the reply its answer. A launch's call waits for a starting plugin as the worker's do. `tools_register`, `tools_reload` and `tools_import` are refused: `tools_harness_import` is the way to a harness's tools. |
 | `tools_harness_import {op, harness?, skills?, paths?, servers?}` | The owner's, at their terminal (`list` too; an agent can't call it): each running harness's `tools_import` ([harness tools](#harness-tools)): `op: "list"` or `"remove"` (with `skills` and `servers` names, and for skills the `paths` of their entries: one goes only from an entry listed, never by name alone); `harness` limits it to one. Answers `{results: {HARNESS: reply \| {error}}}`, so one harness's broken config hides no other. |
 | `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: its project, its team, and `task`, the owner's request; how a manager works is the `default` workflow's ([Workflows](/using/workflows/)). The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. One still starting then has its brief held, as a first message is, and written as its team stands when it goes (`brief_held`). The receipt adds `manager: true`, `conversation_key`, `briefed`, `brief_held`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent another agent (not the Master) creates joins the caller's team, muted, the caller becoming a manager if it was not one; every tmux receipt carries `muted`. A manager that an agent creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
 | `assign_agents {manager?, members}` | Adds the manager to each member's `managers`, making it a manager; a member keeps the managers it had. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. Each joining member that manages a team and took its brief, but the caller, is told once in the same way that it joined, naming its new manager and where its replies now go (its managers when muted, else the owner as well); its mute is left as it was. `{manager, members: [joined], notified, notice_error?, members_notified: [key], member_notice_error?}`. A manager may join a team and a member may manage one; a member that becomes a manager is briefed naming its managers, and, when muted, that its replies reach them, not the owner. Refuses, changing nothing, unknown keys, the Master, an agent managing itself, and a member that manages the manager at any depth (a cycle). |
-| `delete_agent {agent, caller?, exited?}` | Deletes an agent: the owner (the chooser, supervised plugins such as the apps' Delete) any but the Master, a manager a member of its own team it no longer needs (`caller` names the manager for a script no agent runs, as in `create_agent`). Stops it, if live, with one SIGTERM once it is idle with no question open (listed idle or Unknown with no question open, though the guarded stop refuses it: regardless), waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. A conversation no listing or history entry knows any more, whose chats remain, is deleted the same way, its chats by the processes they are bound to. Another worker's agent (a `worker:` key) is deleted by that worker, through the coordinator, once this one checked a manager's team; its chats on this worker's plugins are deleted after. `{agent: conversation_key, deleted: true, topics, continues?}`, `continues` as `close_agent`'s. With `exited` it is the owner's deletion of an exited conversation, whichever worker has it and however long quiet, as `delete_history` deletes one: a kept one and a manager's with members too, refusing one that runs (a conversation shown as exited may have been resumed meanwhile), and `owner_only`. Refuses, changing nothing, with `rejected: true` and `reason`, a kept conversation, an agent working, asking, or waiting on an approval, and a manager whose team still has members; for the owner, the Master; for a manager, an agent not in its team, a member with another manager (the caller releases it instead), and a declared one; and any other caller. |
+| `delete_agent {agent, caller?, exited?, asked_ms_ago?, unused_since_ms?, unless_kept?, for_manager?}` | Deletes an agent: the [owner](#who-may-call) (the chooser, the apps' Delete) any but the Master, a manager a member of its own team it no longer needs (`caller` names the manager for a script no agent runs, as in `create_agent`). Stops it, if live, with one SIGTERM once it is idle with no question open (listed idle or Unknown with no question open, though the guarded stop refuses it: regardless), waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. It takes exactly that conversation: one its process left before, by `/clear` or `/resume`, stays in the [message log](#message-log) until it is deleted itself. A conversation no listing or history entry knows any more, whose chats remain, is deleted the same way, its chats by the processes they are bound to. Another worker's agent (a `worker:` key) is deleted by that worker, through the coordinator, once this one checked a manager's team; its chats on this worker's plugins are deleted after. The owner's of one whose worker is not linked waits for that worker, and nothing is deleted yet: `{agent, deleted: false, reason, deletion}`, `deletion` as in [`waiting_deletions`](#deletions-that-wait); a manager's, and one the coordinator can't keep, is refused `worker_unreachable`. Only that worker can say whether it is at work, kept, or declared, and it refuses by what holds there as it is asked. `{agent: conversation_key, deleted: true, topics, continues?}`, `continues` as `close_agent`'s. With `exited` it is the owner's deletion of an exited conversation, whichever worker has it and however long quiet, as `delete_history` deletes one: a kept one and a manager's with members too, refusing one that runs (a conversation shown as exited may have been resumed meanwhile), and `owner_only`. With `asked_ms_ago`, how long ago the owner asked while its computer was off, or `unused_since_ms`, when that was (the earlier counts), it refuses one started again since, and one not proved unused since: a transcript the history or the message log names is gone or can't be read to its end, or has a later record that is not known to be nobody's words to it. Approving a tool without words is no use. With `unless_kept` a kept one is refused, `exited` too; with `for_manager`, what a manager is refused: a worker asking another, or a sandbox, says so for one who is not the owner. One kept while its agent was being stopped is refused then: the agent is stopped, its chat stays. Refuses, changing nothing, with `rejected: true` and `reason`, a kept conversation, an agent working, asking, or waiting on an approval, and a manager whose team still has members; for the owner, the Master; for a manager, an agent not in its team, a member with another manager (the caller releases it instead), and a declared one; and any other caller. |
+| `waiting_deletions {}` | The [deletions that wait](#deletions-that-wait) for their workers: `{deletions: [{conversation_key, asked_ms, state, computer?, reason?}]}`. |
+| `take_back_deletion {agent}` | The owner's alone: takes back the deletion of a conversation, by its key, that `waits`, or puts away one that was `refused`. `{taken_back: true}`; `{taken_back: false, reason}` once it was `sent`, or when none waits. Refused `coordinator_unreachable` while the coordinator is not reached. |
 | `release_agents {agents, manager?}` | Removes one manager from each agent: `manager`, else the calling agent. An agent names only itself as `manager`, and only its own members. The owner and supervised plugins may name any manager, or none: then each agent leaves every team it is in, a sub-manager keeping its own, and each manager among them in no team is dismissed, freeing its members. Managers that did not ask are told who left, and each briefed manager that left its last team, but the caller, is told once that it reports to the owner again (one that keeps a manager is told which left). `{released, dismissed, notified, notice_error?, members_notified: [key], member_notice_error?}`. A refused notice is reported, never retried, and never undoes the change. |
 | `set_managers {agent, managers}` | The owner's alone: sets the agent's `managers` to exactly these conversation keys, in this order where they are new; each added one becomes a manager, and the managers added and removed are told as `assign_agents` and `release_agents` tell them. `[]` takes it out of every team. `{agent, managers, added, removed, notified, notice_error?}`. Refuses, changing nothing, an agent caller, unknown keys, the Master, the agent itself, and a cycle. `vendetta agent managers AGENT [MANAGER…]` calls it. |
 
@@ -689,7 +746,8 @@ quiet or not: Telegram and Discord get it without a sound, and the apps no push.
   `quiet_schedule: true` (present only when true): that turn's reply is quiet and no routine team update.
 - It stays true through that turn and after it ends, until the agent's next turn
   starts: the first listing showing it running after one showed that turn over.
-- It turns false at once when the agent flags the turn (`notify_reply`) while it runs,
+- It turns false at once when the agent flags the turn (`notify_reply`) while it runs (the entry
+  then carries `flagged: true` until its next turn starts, and the apps' push of the reply rings),
   when anyone but the relay or the quiet schedule that marked it prompts it through `send_message` or `send_image` (so a
   turn the owner joins alerts), and when the update starts no turn within 60 s.
 - The worker keeps it in memory: after a restart it is false.
@@ -704,7 +762,7 @@ managers flags it.
 
 | Method | Notes |
 |---|---|
-| `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false and the reply alerts as any does. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `vendetta agent notify` calls it. |
+| `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false, `flagged` true, and the reply alerts and rings. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `vendetta agent notify` calls it. |
 | `acknowledge_members {agents}` | Settles the reminders a team update would bring the calling manager of these members (`[teams] remind_after`), as prompting them would, without prompting them: `{agents}`. `rejected: true` with a `reason`, settling nothing, when one is not a member of the caller's team. The owner's call settles every manager's. `vendetta agent ack` calls it. |
 
 | Method | Notes |
@@ -756,6 +814,44 @@ these ([Chat list](/building/app-protocol/#chat-list)).
 
 A client that hides exited agents, searches, or shows one project derives that view from
 the list without reordering it, as [Chat list](/building/app-protocol/#chat-list) says.
+
+## Message log
+
+Every chat kept, whatever its age, also one left by `/clear` or `/resume`, and those of its
+[sandboxes](#a-sandboxs-transcripts), by their wrapped keys. A worker answers from
+its own log; the coordinator answers its own app, on a connection whose hello names the plugin
+`message-log`, from the copies of every computer's, whether or not one is linked. For the owner
+and the app plugin alone: any other plugin, an agent, and a call over the coordinator's link are
+refused `owner_only`.
+
+| Method | Answer |
+|---|---|
+| `chat_log` | `{computers: [{worker, at?, as_of_ms?, failed?, earlier}]}`: whose logs can be read here (`worker` is empty for one with no coordinator), where each stands, and when one that is off was last there. `failed`: that one's can't be read now. `earlier`: how many logs it lost are read here with it. |
+| `chat_log_chats {worker, after?, limit?}` | `{chats: [{id, harness, conversation?, project?, title?, created_ms, n, at_ms, read_n, said?}], more}`, the last active first, 500 at most; `after` is the last one's `[at_ms, id]`. `said` is the row of its newest message or reply outside routine team updates, else the newest of those, 2,000 characters at most. |
+| `chat_log_page {worker, chat, before?, limit?}` | `{rows, more, at}`: rows before the place `before`, or the newest, oldest first; 50, 200 at most, and fewer long ones. On the newest page the messages still waiting come last. |
+| `chat_log_row {worker, chat, key?, until_ms?}` | `{row?}`: the row `key`, or the last with a place that was said by `until_ms`; none in a chat that is gone. |
+| `chat_log_changes {worker, after, open}` | `{rows, chats, gone, at, more, earlier}` after the place `after`: whole rows of the chats `open` (32 at most), every changed chat in short, and the deleted ones' ids. `behind`: this log has not come as far; keep what is there. `anew`: the place is none of this log's; read its chats anew. |
+| `chat_log_file {worker, hash, offset?}` | `{data?}`: up to 512 KB of a stored file, base64; none when it is not here. |
+
+A row has `key`, its name in the chat, which never changes; `n`, its place, from 1 on without
+holes, none while a message waits; and `rev`, its last change: of two, the higher is the row now. `source` names
+its record: a tool call's key, as `read_agent_tool` takes it; of a message given to its agent, the
+`source` the send's `row` has; of anything else, what `pieces` and `record` call it. A tool call's
+`data` has its whole `line`, as progress shows it but for the key; a question's or plan's has
+`asked`, what it asks. A `decision` says how a permission dialog ended: its text the tool, `about` the
+call's row, its `data` `{call, allowed, by}` (`by` `owner`, `rule` or `unknown`), never what the call was given. A
+place (`at`) is given back as it came. A kept chat is deleted with `delete_agent` and its
+conversation key, also when no agent is listed for it. While its computer is off
+the deletion [waits](#deletions-that-wait), as any.
+
+### A sandbox's transcripts
+
+A sandbox keeps no log: the worker that made it copies its transcripts out over their link and keeps
+the log of them itself. `transcript_part {conversation_key, from?}`, in the sandbox and for its host's
+link alone, answers the bytes after `from`, base64: `{size, created_ms?, head, before, data}`, `data`
+256 KiB at most, `head` the transcript's first 1 KiB and `before` as much before `from`. By those the host sees one
+written anew, whose copy it ends, and begins another; rows already in the log never change by it. `size` 0:
+there is none yet.
 
 ## Command mode
 
@@ -904,19 +1000,21 @@ untrusted, invalid, missing, or with items awaiting approval, as `{folder, worke
 
 | Method | Notes |
 |---|---|
-| `project_files {}` | `{files: [{folder, worker?, id, branch, project, hash, state, trusted, error?, note?, agents: [{id, name?, state, reason?, conversation_key?, manager?, provider, model?, effort?, manages, place?}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], workflows?, pending: [{kind, id, agent?, schedule?}]}]}`: one per [project](#projects), read from its default branch, never a working tree. One worker of a fleet runs a project's file: this lists those of every linked worker, each with its name as `worker` (absent with no coordinator), and `trust_project`, `approve_project_item`, `start_declared`, and `adopt_declared` take that back as `at` and run there, the owner's only; without `at`, on the one worker that lists a file of that `folder`: `ambiguous:` when several do, `worker_unreachable:` while one that may does not answer. On a [host](#hosts) another worker made they are refused `provisioned_host:`, but for untrusting, and none of its files is listed. `folder` is its root, its repository's main checkout or a sandbox project's clone; `id` its project, by which it is trusted, and `project` that project's record name (a sandbox project's too, not its sandbox's), which follows a rename; `branch` where it is read, `REMOTE/BRANCH` as last fetched or a local branch with no remote. `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`. `trusted` says whether the project is trusted: a file that does not check is `untrusted` with an `error` in an untrusted folder (nobody can trust it until it checks) and `invalid` in a trusted one (the owner can untrust it); `missing` is always trusted. An agent's `running`, `starting`, `waiting`, `waiting_place` (no place matches its `on`; `reason` says what it asks), `paused`, `idle_stopped` (its file lets it stop while idle, and a prompt starts it), `failed`, `superseded`, `awaiting_approval`, or `untrusted`; `manager` is its declared manager's id in the same file, absent at the top, `manages` says it leads a team, and `place` is where it runs, `host`, a sandbox's name, or with a coordinator another worker's place, absent until placed. A schedule prompts the declared `agent`, or starts `provider` in `cwd` (absolute: the file's `cwd` resolved inside the folder), new each run or with `reuse`; no prompt or brief is listed. `workflows` are the installed workflows the file names, in its order; `note` names any not installed. A pending item carries its agent or schedule; a `workflow` one only its name. All of it is the file `hash` names; while the file does not check or is missing, agents and schedules are those in effect, from their records, and `pending` is empty. Any client. |
+| `project_files {}` | `{files: [{folder, worker?, id, branch, project, hash, state, trusted, error?, note?, agents: [{id, name?, state, reason?, conversation_key?, manager?, provider, model?, effort?, manages, place?}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], workflows?, pending: [{kind, id, agent?, schedule?}]}]}`: one per [project](#projects), read from its default branch, never a working tree. One worker of a fleet runs a project's file: this lists those of every linked worker, each with its name as `worker` (absent with no coordinator), and `trust_project`, `approve_project_item`, `start_declared`, and `adopt_declared` take that back as `at` and run there, for the owner, or an agent in their place where both workers let it; without `at`, on the one worker that lists a file of that `folder`: `ambiguous:` when several do, `worker_unreachable:` while one that may does not answer. On a [host](#hosts) another worker made they are refused `provisioned_host:`, but for untrusting, and none of its files is listed. `folder` is its root, its repository's main checkout or a sandbox project's clone; `id` its project, by which it is trusted, and `project` that project's record name (a sandbox project's too, not its sandbox's), which follows a rename; `branch` where it is read, `REMOTE/BRANCH` as last fetched or a local branch with no remote. `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`. `trusted` says whether the project is trusted: a file that does not check is `untrusted` with an `error` in an untrusted folder (nobody can trust it until it checks) and `invalid` in a trusted one (the owner can untrust it); `missing` is always trusted. An agent's `running`, `starting`, `waiting`, `waiting_place` (no place matches its `on`; `reason` says what it asks), `paused`, `idle_stopped` (its file lets it stop while idle, and a prompt starts it), `failed`, `superseded`, `awaiting_approval`, or `untrusted`; `manager` is its declared manager's id in the same file, absent at the top, `manages` says it leads a team, and `place` is where it runs, `host`, a sandbox's name, or with a coordinator another worker's place, absent until placed. A schedule prompts the declared `agent`, or starts `provider` in `cwd` (absolute: the file's `cwd` resolved inside the folder), new each run or with `reuse`; no prompt or brief is listed. `workflows` are the installed workflows the file names, in its order; `note` names any not installed. A pending item carries its agent or schedule; a `workflow` one only its name. All of it is the file `hash` names; while the file does not check or is missing, agents and schedules are those in effect, from their records, and `pending` is empty. Any client. |
 | `check_project_file {path}` | `{path, error}`: a `vendetta.toml` (an absolute path) as written in a working copy, checked as `project_files` checks the one on the default branch, its project folder the file's; `error` null when it checks. Trust is not looked at. Claude's Mod and omp's extension run it after their agent writes one. Any client. |
-| `trust_project {folder, at?, trusted, hash?, project_id?}` | Trusts or stops trusting the project `folder`, any checkout of it, is in; with no `folder`, untrusts `project_id`. With a coordinator, its trust holds on every worker, and a change is refused `coordinator_unreachable` while it is down. Trusting takes `hash`, the file's as `project_files` showed it, and refuses with `changed` if the file differs, and a file that does not check. The owner and supervised plugins only (`owner_only` otherwise, with why). `{folder, id, trusted}`. |
+| `trust_project {folder, at?, trusted, hash?, project_id?}` | Trusts or stops trusting the project `folder`, any checkout of it, is in; with no `folder`, untrusts `project_id`. With a coordinator, its trust holds on every worker, and a change is refused `coordinator_unreachable` while it is down. Trusting takes `hash`, the file's as `project_files` showed it, and refuses with `changed` if the file differs, and a file that does not check. The owner's (`owner_only` otherwise, with why). `{folder, id, trusted}`. |
 | `start_declared {folder, at?, id}` | Starts a paused, idle-stopped, or failed declared agent again, resetting its backoff. Same callers. |
 | `approve_project_item {folder, at?, kind, id, hash}` | Takes the file's `hash` as shown, as trusting does. Approves an agent, schedule, or workflow (`kind` `agent`, `schedule`, or `workflow`) a trusted file added since it was trusted, or in a shared sandbox project changed since it was approved: until then it is listed in the file's `pending`, an added agent `awaiting_approval`, a changed one running as last approved. Same callers. |
 | `adopt_declared {folder, at?, id, agent, hash}` | Binds declared agent `id` to `agent`, a running agent's handle, conversation key, or process key: of the declared provider, its conversation named, in the folder's sandbox or, for a host folder, in the folder, and no other declared agent. With `at`, one that worker runs. Allowed before trust, so trusting starts none beside it; `hash` as trusting takes it. A binding with another conversation keeps that one as superseded. `{folder, id, conversation_key}`. Same callers. |
 
-A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
-`delete_agent`, and `close_agent`, `resume_agent`, and quit commands (`/exit`, `/quit`)
-through `send_message` from anyone but the owner and supervised plugins; the owner's
-`close_agent` pauses it, and their `resume_agent` starts it as `start_declared` does.
-One stopped while idle (`idle_stopped`) is the exception to `resume_agent`: anyone may
-resume it, unless it is also paused or failed.
+A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`, and a
+manager's `delete_agent`. Any agent may close, quit (`/exit`), resume, and restart one, as
+any other agent: `close_agent` pauses it, `resume_agent` starts it as `start_declared`
+does, and after a quit its project file resumes it. All of it is the same from every
+worker and inside a sandbox, wherever the file placed the agent. A `list_history` entry
+whose last run was closed has `closed: true`, which its worker keeps on disk. The worker
+that runs the file reads it before it resumes one placed elsewhere, and pauses that one;
+while the entry can't be read, it waits.
 
 ## Workflows
 
@@ -938,8 +1036,8 @@ project; `params` the owner's values over the workflow's.
 | `workflow_remove {name}` | Its files and its table. Same callers. `{}`. |
 | `workflow_set {name, enabled?, order?, scope?, add?, team?, manager?, params?}` | The owner's settings: `scope` replaces where it applies, `add` sets the owner's text by part (an empty one removes it), `team`, `manager`, and `params` replace the owner's. Same callers. The entry. |
 | `workflow_effective {project, roles}` | What applies in `project` to an agent of `roles`: `{sections: [{workflow, commit, text}], text, digest, settings: {harness?, models, efforts, remind_after?, max_members?, sub_managers?}}`, each setting `{value, from}`. Any client. |
-| `owner_agents {}` | `{configured, confirmed, effective, pending, delegable}`: the owner-only methods `[owner] agents_may` names, those the owner confirmed, those agents may call now (both), those waiting for the owner's confirm, and every name it may hold ([Who may call](#who-may-call)). Any client. |
-| `owner_agents_confirm {agents_may}` | Confirms `[owner] agents_may` as the owner was shown it, refused when the config now names another list: from then agents may call those. The owner, or a plugin relaying them; never an agent. The state, as `owner_agents`. |
+| `owner_agents {}` | `{configured, confirmed, effective, pending, delegable, launch?}`: the owner-only methods `[owner] agents_may` names, those the owner confirmed, those agents may call now (both), those waiting for the owner's confirm, and every name it may hold ([Who may call](#who-may-call)). `launch` `{hash, changes: [{title, detail}]}` while the coordinator's changed [launch settings](/running/coordinator/#shared-launch-arguments) wait: each argument and variable, now and once confirmed. Any client. |
+| `owner_agents_confirm {agents_may, launch?}` | Confirms `[owner] agents_may` as the owner was shown it, refused when the config now names another list: from then agents may call those. `launch` is the `hash` of the launch settings as shown, refused when others wait now; without it they wait on. The owner, or a plugin relaying them; never an agent. The state, as `owner_agents`. |
 | `agent_instructions {key?}` | A listed agent's: `{key, project, roles, role?, sections, text, digest}`, `roles` from the teams and the Master, with a named `role`'s base added, and `role` the named role it took at its create. An agent asks for its own (no `key`); supervised plugins and the owner for any. `text` is empty when none applies. In a sandbox its host answers, for the sandbox's project and teams, kept 30 s; empty while the host does not answer. |
 
 ## Auto-delete
@@ -947,7 +1045,7 @@ project; `params` the owner's values over the workflow's.
 With `[auto_delete]` enabled, the worker deletes a stopped conversation once it has
 been stopped (its last recorded activity) longer than `after`, exactly as a confirmed
 `delete_history` does: its history entry, and a deletion request for each app chat,
-Telegram topic, and Discord channel bound to it. Conversation files stay. It never
+Telegram topic, and Discord channel bound to it. Its rows in the message log go too; a chat its process left before, by `/clear` or `/resume`, is one of its own there and stays. Conversation files stay. It never
 deletes a kept conversation, a declared one, a live one, one a schedule reuses or targets by session,
 the Master, a manager whose team has members, a member any of whose managers is running, or
 one whose earlier deletion request never finished, and deletes nothing while the kept, team, schedule, or deletion state
@@ -980,7 +1078,7 @@ idle and not exempt (past means the next check).
 
 | Method | Notes |
 |---|---|
-| `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's and supervised plugins' alone; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. A list may name agents of this host, its sandboxes, and other workers: each keeps its own, and an error says what each did: unknown, refused, or changed. |
+| `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The [owner](#who-may-call)'s alone; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. A list may name agents of this host, its sandboxes, and other workers: each keeps its own, and an error says what each did: unknown, refused, or changed. |
 | `ephemeral_agents {agents, ephemeral}` | Makes conversations named by conversation or process key ephemeral, or no longer: `{agents: [conversation_key], ephemeral}`, then `agents` and `history`. The owner's alone, as `keep_agents`; refuses the Master, and, changing nothing, a key no live agent or recorded conversation has (one to clear may be any ephemeral key). `vendetta agent ephemeral AGENT…` and `--off` call it. |
 | `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, ephemeral_after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, ephemeral, deletes_ms?}`, stopped ephemeral conversations among them whether or not auto-delete is on, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (one of its managers is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `vendetta agent auto-delete --dry-run` calls it. |
 
@@ -1027,19 +1125,19 @@ Additional methods, for any client:
 
 | Method | Notes |
 |---|---|
-| `send_image {id, text, images:[{mime_type, data}]}` | One to ten base64 images, validated before any reaches the agent. |
-| `read_agent_messages {id, cursor?, since_start?, load_images?}` | Final replies past `cursor`; with none, a cursor at the transcript's end and nothing read. A reply its harness's integration may send back, as for broken `vendetta://` links, is held back until something follows it, at most 5 s; an API error Claude may retry, at most 150 s. `held_until_ms` then says until when; nothing is held back once the agent's process has ended. A message with `error: true` is the harness's own words for why a turn ended without a reply (Claude's usage limit, refused login, failed request, or a turn that broke off). With `since_start` and no cursor, the cursor of an agent whose harness has `reads_since_start` (Claude, OMP, Codex) instead reads on from the first owner input after its process started, by the agent's worker's clock, so a chat opened for its launch gets a first reply written before it was read. Other providers keep the end. With `load_images`, the images a reply names are loaded on the agent's worker, as a sandbox's are, and come in `images` with no `image_refs` (`images_error` says why a load failed): messaging asks it for another worker's agent and from the coordinator's app. |
-| `read_agent_progress {id, cursor?, from_turn_start?, content?}` | A running turn's new text since `cursor`. `content` `{commentary, reasoning, tool_calls, separate_responses, edits}` picks commentary, readable reasoning (quoted lines), and `⏺ Tool(summary)` lines. With `separate_responses`, U+2029 begins each response, and reasoning is one of its own: U+2029 and U+FDD0, its unquoted text, then U+2029. U+FDD0 never appears in agent text. `tools` lists the turn's tool calls not yet answered, then those of a Claude session's working subagents, the newest four, oldest first, each `{name, detail?}` as in `⏺ Bash(cargo test)`, whatever `content` picks; with none open, the turn's newest call with `done: true`, else a subagent's. Outside a turn it holds only subagents' calls. `subagents` lists the sub-agents the agent runs now, whatever its state (Claude's working subagents, omp's task sub-agents and async task jobs, Codex's spawned agents), at most 16, oldest started first, each `{id, description, status, kind?, name?, model?, started_ms?, activity?, tools?}` (`status` `running`, `waiting`, or `pending`; `tools` its calls as above); display only, never its state. Other harnesses list none. With `edits` (and `tool_calls`), the answer's `edits` lists the code changes the new records' tool calls make, each `{key, status, files}` as the app protocol's [live edits](/building/app-protocol/#live-edits) (Claude `Edit`, `MultiEdit`, `Write`; Codex `apply_patch`; omp `edit`, `write`; agy's file tools), capped per file at 40 lines and 4 KiB, read from the tool input in memory and never stored. With `edits`, every tool line of a call that has an ID ends in U+FDD1, its `key`, U+FDD1 (U+FDD1 never appears in agent text); the key is `k` and 12 hex digits of a SHA-256 of the call's ID, and names the call for `read_agent_tool` and, when it edits files, for its `edits`. `status` is `pending` until a later read sees the call's result (`applied`, or `failed` for an error result), which comes as `{key, status}` with no `files`; agy never answers, so its edits are `applied`. |
+| `send_image {id, text, images:[{mime_type, data}], request?}` | One to ten base64 images, validated before any reaches the agent. `request` and the answer's `row` are as `send_message`'s. |
+| `read_agent_messages {id, cursor?, since_start?, load_images?}` | Final replies past `cursor`; with none, a cursor at the transcript's end and nothing read. A reply its harness's integration may send back, as for broken `vendetta://` links, is held back until something follows it, at most 5 s; an API error Claude may retry, at most 150 s. `held_until_ms` then says until when; nothing is held back once the agent's process has ended. A message's `record` `{ts_ms, key, source?}` is what its `read_agent_history` entry has, `source` its row's in the [message log](#message-log). One with `error: true` is the harness's own words for why a turn ended without a reply (Claude's usage limit, refused login, failed request, or a turn that broke off). With `since_start` and no cursor, the cursor of an agent whose harness has `reads_since_start` (Claude, OMP, Codex) instead reads on from the first owner input after its process started, by the agent's worker's clock, so a chat opened for its launch gets a first reply written before it was read. Other providers keep the end. With `load_images`, the images a reply names are loaded on the agent's worker, as a sandbox's are, and come in `images` with no `image_refs` (`images_error` says why a load failed): messaging asks it for another worker's agent and from the coordinator's app. |
+| `read_agent_progress {id, cursor?, from_turn_start?, content?}` | A running turn's new text since `cursor`. `content` `{commentary, reasoning, tool_calls, separate_responses, edits}` picks commentary, readable reasoning (quoted lines), and `⏺ Tool(summary)` lines. With `separate_responses`, U+2029 begins each response, and reasoning is one of its own: U+2029 and U+FDD0, its unquoted text, then U+2029. U+FDD0 never appears in agent text. `tools` lists the turn's tool calls not yet answered, then those of a Claude session's working subagents, the newest four, oldest first, each `{name, detail?}` as in `⏺ Bash(cargo test)`, whatever `content` picks; with none open, the turn's newest call with `done: true`, else a subagent's. Outside a turn it holds only subagents' calls. `subagents` lists the sub-agents the agent runs now, whatever its state (Claude's working subagents, omp's task sub-agents and async task jobs, Codex's spawned agents), at most 16, oldest started first, each `{id, description, status, kind?, name?, model?, started_ms?, activity?, tools?}` (`status` `running`, `waiting`, or `pending`; `tools` its calls as above); display only, never its state. Other harnesses list none. With `edits` (and `tool_calls`), the answer's `edits` lists the code changes the new records' tool calls make, each `{key, status, files}` as the app protocol's [live edits](/building/app-protocol/#live-edits) (Claude `Edit`, `MultiEdit`, `Write`; Codex `apply_patch`; omp `edit`, `write`; agy's file tools), capped per file at 40 lines and 4 KiB, read from the tool input in memory and never stored. With `edits`, every tool line of a call that has an ID ends in U+FDD1, its `key`, U+FDD1 (U+FDD1 never appears in agent text); the key is `k` and 12 hex digits of a SHA-256 of the call's ID, and names the call for `read_agent_tool` and, when it edits files, for its `edits`. `status` is `pending` until a later read sees the call's result (`applied`, or `failed` for an error result), which comes as `{key, status}` with no `files`; agy never answers, so its edits are `applied`. With `edits` and `separate_responses`, `pieces` lists which record each response is from, `{at, source, ts_ms}`: the byte in `text` its words begin at, its row's `source` in the message log, and the record's own time (0 when it has none). |
 | `read_agent_tool {conversation_key, key}` | One tool call of a conversation in full, read from the harness's transcript now, nothing kept: `{detail?}`, `detail` `{key, name, status, input, input_truncated?, output?, output_truncated?}` as the app protocol's [tool details](/building/app-protocol/#tool-details). `key` is the one a tool line carries in progress text (above); the call is looked up in the newest 64 MiB of the transcript within 2 s, newest first, in the conversation's live agent or its recorded history, found by key as `agent_info` finds it. Only the owner's terminal, a plugin the worker supervises (the app) and the owner's other workers may ask: a call's output can hold anything the agent read, so an agent's ask and a worker that is not the owner's are refused `owner_only` (a person sharing a project reads it through the sharer's worker, which checks the share). `detail` is absent for a harness with no transcript, a call not found, or a conversation not known here. `status` is `running` until a record answers the call, `failed` for an error result; agy records no results, so its calls are `ok` with no `output`. |
-| `read_agent_todos`, `read_agent_question`, `answer_agent_question`, `prepare_agent_messages` | Progress and native questions. `read_agent_todos {id}` answers `{id, supported, todos}`, the agent's Progress: the list the agent set (`set_agent_plan`), `supported: true`, unless its harness reported a different non-empty list since, else the harness's. Harness lists carry no `link` or `change`. |
+| `read_agent_todos`, `read_agent_question`, `answer_agent_question`, `prepare_agent_messages` | Progress and native questions. A question comes with `call`, the key of the tool call that asks it (as a tool line's), where its harness tells. `read_agent_todos {id}` answers `{id, supported, todos}`, the agent's Progress: the list the agent set (`set_agent_plan`), `supported: true`, unless its harness reported a different non-empty list since, else the harness's. Harness lists carry no `link` or `change`. |
 | `set_agent_plan {todos}` | Sets the calling agent's own plan, found from the caller and its ancestors; anyone else is refused. `todos` is `{phases: [{name, items: [{text, status, link?, change?}]}]}`, status `pending`, `in_progress`, `done`, `blocked`, or `abandoned`; `link`, who does the item, a reference link to a chat or one reply in it as `reference::link` writes it (`vendetta://conversation/HASH`, `…/reply/ANCHOR`), and `change`, the change holding its work, `vendetta://page/diff/change-ID`; at most 256 items and 64 KiB; `null` or no items clears it, hiding the harness's older list too. `{conversation_key, todos}`. Kept in memory while that process runs that conversation: a new conversation, another process, or a worker restart drops it. `vendetta agent plan set` and `clear` call it. The owner sees it as Progress; how the apps and chats show it: `docs/dev/plans/progress.md`. |
 | `agent_plan {}` | The calling agent's `{conversation_key, supported, todos}` as `read_agent_todos` answers. `vendetta agent plan show` calls it. |
-| `read_agent_approval {id}` | `{id, approvals}`: the permission dialogs a Claude Code or omp session has open, oldest first, at most 16, each `{id, tool, input, full, whole, reason, agent?, terminal?}` (`input` the first line of each text argument of the call; `full` every argument by its name, a text with its lines and any other as JSON, up to 32 and 16 KiB together, the longest cut; `whole` whether that is all of the call, false too when its harness can't tell; only a command's time limit and flags that are off are left out unsaid). `agent` is the task of the subagent that asks. Its harness may tell of none that is open: omp's subagents', or omp's while several are. The owner can answer each from an app, in any order, unless `terminal` is true: only the agent's terminal answers one that needs the person. |
+| `read_agent_approval {id}` | `{id, approvals}`: the permission dialogs a Claude Code or omp session has open, oldest first, at most 16, each `{id, tool, input, full, whole, reason, agent?, terminal?, plan?, call?}` (`call` the key of the asking call, as its tool line has it; `input` the first line of each text argument of the call; `full` every argument by its name, a text with its lines and any other as JSON, up to 32 and 16 KiB together, the longest cut; `whole` whether that is all of the call, false too when its harness can't tell; only a command's time limit and flags that are off are left out unsaid). `agent` is the task of the subagent that asks. Its harness may tell of none that is open: omp's subagents', or omp's while several are. The owner can answer each from an app, in any order, unless `terminal` is true: only the agent's terminal answers one that needs the person. `plan` is the plan Claude asks to go on with, in Markdown, whole, up to 48 KiB; a longer one is `terminal`. A plan that changes gets a new `id`. |
 | `read_final {reference}` | The exact final reply a `FinalReference` names. |
-| `read_agent_history {id, limit?, responses?, reasoning?, hidden?}` | Up to 60 of the newest user prompts and exact final replies, oldest first: `{supported, messages:[{owner, text, ts_ms, key, response?, thinking?, anchor?, origin?, hidden?, interrupted?, error?, record?, joined?}]}`. A Claude prompt delivered mid-turn, inside a tool result, is a prompt of its own, without Claude's line before it. With `hidden`, input that starts a turn history shows no prompt for comes too, as an owner entry with no text and `hidden: true`: a slash command, a finished background job, another agent's message, a Codex review. What the agent takes in while at work is not shown, nor what follows up a tool call made since the last prompt: these continue the same turn. What a process that ended was at does not go on in the next. A prompt given while the agent was not done with what it was given before (a prompt, a finished background job, a stop hook's block, another agent's message) has `joined: true` then: the next reply may answer both. The place where the owner stopped a turn comes too, with `interrupted: true`: what the agent was at there has no answer. One stopped tool call the agent works on after is not shown. `error: true` marks an entry where a turn ended on an error: Claude's own words for it, or with `hidden` one without text (Codex, OMP, agy). A worker from before `hidden` refuses the field. A prompt whose text names its sender has `origin`, as `prompts` lists them: a team update `{kind:"worker", name:"Team update"}`, a plugin schedule's marked run `{kind:"schedule", name:<schedule id>}` ([Who sent a prompt](#who-sent-a-prompt)); who sent the others, the `prompts` listing says while the worker remembers them. With `responses`, the agent's text between steps too, marked `response: true`. With `reasoning`, each readable thinking block too (OMP/Claude thinking text, Codex reasoning summaries), marked `response: true, thinking: true`, before its record's text. Reads a bounded transcript tail; tool text never appears. Each entry's text is at most 32 KiB; a final reply also has `record`, the `record_id` its `final_reference` has in `read_agent_messages`, and `anchor`, its reference anchor over all its text. One of images alone, without text, comes only with `hidden`. |
+| `read_agent_history {id, limit?, responses?, reasoning?, hidden?, before_ms?}` | Up to 60 of the newest user prompts and exact final replies, those up to `before_ms` with it, oldest first: `{supported, messages:[{owner, text, ts_ms, key, response?, thinking?, anchor?, origin?, hidden?, interrupted?, error?, record?, source?, joined?}]}`. A Claude prompt delivered mid-turn, inside a tool result or as a queued one, is a prompt of its own, without Claude's line before it. One that begins with a tag is shown if it is pasted text or its record names a person, or Vendetta sending it for the owner, never Claude's own words. With `hidden`, input that starts a turn history shows no prompt for comes too, as an owner entry with no text and `hidden: true`: a slash command, a finished background job, another agent's message, a Codex review. What the agent takes in while at work is not shown, nor what follows up a tool call made since the last prompt: these continue the same turn. What a process that ended was at does not go on in the next. A prompt given while the agent was not done with what it was given before (a prompt, a finished background job, a stop hook's block, another agent's message) has `joined: true` then: the next reply may answer both. The place where the owner stopped a turn comes too, with `interrupted: true`: what the agent was at there has no answer. One stopped tool call the agent works on after is not shown. `error: true` marks an entry where a turn ended on an error: Claude's own words for it, or with `hidden` one without text (Codex, OMP, agy). A worker from before `hidden` refuses the field. A prompt whose text names its sender has `origin`, as `prompts` lists them: a team update `{kind:"worker", name:"Team update"}`, a plugin schedule's marked run `{kind:"schedule", name:<schedule id>}` ([Who sent a prompt](#who-sent-a-prompt)); who sent the others, the `prompts` listing says while the worker remembers them. With `responses`, the agent's text between steps too, marked `response: true`. With `reasoning`, each readable thinking block too (OMP/Claude thinking text, Codex reasoning summaries), marked `response: true, thinking: true`, before its record's text. Reads a bounded transcript tail; tool text never appears. Each entry's text is at most 32 KiB; a final reply also has `record`, the `record_id` its `final_reference` has in `read_agent_messages`, and `anchor`, its reference anchor over all its text. A prompt has `source`, what the [message log](#message-log) calls its row. One of images alone, without text, comes only with `hidden`. |
 | `check_links {text}` | The `vendetta://` links in `text` (at most 256 KiB, the first 32 links) that surely open nothing: `{unresolved: [{link, reason}]}`. A chat link names no live or recorded conversation the caller can list (inside a sandbox, which knows only its own, one it does not know passes); the other workers of a fleet are asked only of those not found here; a reply link's conversation has no such final among its whole history read; a page link names a page its running plugin neither publishes nor builds on request; any other `vendetta://` form is not one agents send. Unsure (a plugin not running, a history read past its newest 60 replies, an enrolled worker or the coordinator not answering, the 2.5 s spent) passes; what this worker itself knows to be broken is named within that time whatever else hangs. Claude's Mod and omp's extension run it on a final reply through `vendetta-harness-claude check-links` and `vendetta agent check-links`. |
 | `process_replaced {previous, current}` | Whether the core proves `previous` exited and `current` replaced it. |
-| `process_gone {process_key}` | `{gone, project_removed, deleted?, ended?}`: whether the core proves that exact process exited (another boot, or its pid no longer runs with its start time; a sandbox's, asked in its sandbox, or gone with its project once that is no longer a sandbox project), whether its project's removal is why, and how its worker ended it or is ending it: `stopped`, `restarted`, or `unresumed` (a restart that did not bring the conversation back), absent for any other exit and one from before the worker's last start. `deleted` says its conversation was deleted since, here and in the last week. Never inferred from a listing; a router deletes a chat whose agent and history are gone only with this proof. |
+| `process_gone {process_key}` | `{gone, project_removed, ended?}`: whether the core proves that exact process exited (another boot, or its pid no longer runs with its start time; a sandbox's, asked in its sandbox, or gone with its project once that is no longer a sandbox project), whether its project's removal is why, and how its worker ended it or is ending it: `stopped`, `restarted`, or `unresumed` (a restart that did not bring the conversation back), absent for any other exit and one from before the worker's last start. Never inferred from a listing. |
 | `conversation_unsaved {conversation_key, process_key}` | `{unsaved}`: whether nothing was ever saved of that conversation, so nothing can resume it, as one Claude Code was on before a `/resume` that came before its first message. True only where no file is named for it in any session folder, the harness's and those of the live process `process_key`, each read whole; a sandbox's is asked in its sandbox. False wherever it can't be told. |
 | `idle_agent_status`, `close_idle_agent` | Inactivity checks and the guarded stop. |
 | `agent_info {id}` or `{conversation_key}` | What a live or recorded conversation's own records say, for a `list_agents` or `list_history` handle or a conversation key: `{id, conversation_key, provider, supported, as_of_ms, model:{id, name, provider, provider_name, effort, detail}, context:{used, window}, session:{input, output, cache_read, cache_write, reasoning, cost_usd, responses}, limits:[{name, scope, used_percent, window_minutes, resets_at_ms, as_of_ms}], plan, credits:{balance, unlimited}, login?:{provider, source}, logins?:[{provider, source}]}`. `login` is the login its running agent started on (`create_agent` `login`), `logins` where it takes each login its harness uses, as it was started; both absent when it is not running. `context` is in tokens; `session` sums every recorded response, `input` uncached and `reasoning` part of `output`; `limits` are the account's windows that have not reset since. `model.provider` is who serves the model when the harness serves several, and `provider_name` that vendor as apps show it. What the provider does not record is `null` (`limits` `[]`); nothing is estimated. Claude: root responses, the window from Claude Code's cached model catalog (or `[1m]`), and the plan; between a model switch and the next reply a live session's `effort` comes from its Mod, `null` where Claude does not tell it; its `cost_usd` comes from its Mod, and its limits from every reading there is, Claude Code's cache and each of the account's live sessions' Mod (read from every response): of a window's readings the highest, as of the newest, since use only grows until the window resets; a recorded one's `cost_usd` once it stopped, and the cached limits. Codex: turn settings and token counts, totals across resumes, limits, plan, and credits. OMP: model changes, thinking level, and per-response usage and cost, no window; its limits and plan are those of the session's account in omp's usage reports, as an extension of omp's last read them (at each start and turn's end, and in between once they are five minutes old). Other providers: `supported: false`. A transcript is read once, then only what it gains. |
@@ -1047,10 +1145,11 @@ Additional methods, for any client:
 | `start_master {}`, `confirm_master_start` | The Master's guarded launch from `[master.start]`, in Chats, in the Master's folder, which it makes when missing. `start_master` answers `{target, tmux_session_id, window, pane, server_key, project, created}`, `created` false for a Master already running; a person's Master, in their Chats sandbox, answers its `create_agent` receipt with `created`. |
 | `alert {text, sound?, at_ms?, agent?}` | Sets an alert that sounds on the owner's app devices at `at_ms` (now when absent, at most a day ahead): `text` one line of 1 to 300 characters, `sound` `ping` (default), `chime`, `bell`, or `alarm`. Who it belongs to, first match wins: the agent among the caller and its ancestors, matched to a `list_agents` entry by pid and start time; the agent `agent` names, a conversation key (or a process key, read as its conversation) of a live agent or a recorded conversation, an unknown key ignored, never refused; the supervised plugin that calls; else the calling process. An agent's alert goes to that conversation's chat, any other to the root chat. At most 64 wait at once, in the worker's memory only: a restart loses them. Replies `{id, at_ms, conversation_key, origin}`, `conversation_key` `null` for the root chat. `vendetta alert` and `vendetta timer` (an alert set its duration ahead) call it, passing `VENDETTA_AGENT` as `agent`. |
 | `agent_key {}` | `{conversation_key}`: the conversation of the agent among the caller and its ancestors, found as for `alert`; refused outside every agent. `vendetta agent key` prints it, for an agent to pass as `VENDETTA_AGENT` to a script it starts detached. |
-| `alerts` | `{alerts: [{id, text, sound, conversation_key, origin, set_ms, at_ms, state, ended_ms?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. |
-| `prompts {conversation_key?, prompts?}` | `{prompts: [{prompt, conversation_key, delivery?, cancellable?, changed_ms, origin, text_hash}], unanswered?}`: what became of the prompts `send_message` accepted, every one still `waiting`, the newest 64 `read`, `dropped`, or `cancelled`, and the newest 64 without `delivery`, the most recently changed first. `origin` is `{kind, conversation_key?, name?}` as above; `text_hash` is the lowercase hex SHA-256 over the prompt's trimmed text, so a router can tell which prompt a transcript shows. With `conversation_key`, that conversation's alone, and also who sent its prompts others sent among the newest 1024 of them, which the worker saves in its state directory (`prompt-origins.json`: conversation keys, hashes, origins, and times, never text) and reads back after a restart; those have no `delivery`. With `prompts`, ids `send_message` or `prompts` gave, those alone, each asked of the worker or sandbox that gave it: one no longer known is left out, as is one of a sandbox that is stopped or removed or of a worker that left the fleet, and one whose worker or sandbox did not answer is in `unanswered`, to ask again on a `prompts` event or later. Another worker's are listed only by id or by their `conversation_key`. Ids, states, and origins only, no text. `cancellable: true` marks a `waiting` one its harness still holds, which `cancel_prompt` can withdraw: Claude's Mod's, prompts and slash commands sent mid-turn. One typed into an agent's own input (Codex, omp) waits there and is not. |
-| `cancel_prompt {prompt}` | Withdraws a `cancellable` prompt by its `prompt` id before the agent reads it: its harness takes it out only while it still holds it, so it never reaches the agent, a held slash command never runs, and it reads `cancelled` (publishing `prompts`). `{prompt, cancelled: true}`, or `{prompt, cancelled: false, reason}` changing nothing, `reason` `unknown`, `read`, `dropped`, `cancelled`, `not_cancellable` (it waits where nothing takes it back), `gone` (its process ended), or `delivered` (its harness no longer held it: it is reaching the agent). An outcome the harness leaves unknown is an error and is never tried again. A sandbox's, `NAME:<id>`, is withdrawn in its sandbox, and another worker's, `WORKER/<id>`, on that worker. The owner's and supervised plugins' alone. |
-| `cancel_alert {id}` | Cancels a pending alert so it never sounds, and publishes `alerts`. Refuses one that fired or was cancelled, or an unknown ID. Another worker's, by the ID `alerts` gives it here, is cancelled on that worker, for the owner and supervised plugins. `vendetta alert --cancel ID` and the app's timer cancel call it. |
+| `alerts` | `{alerts: [{id, text, sound, conversation_key, origin, set_ms, at_ms, state, ended_ms?, posted?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. `posted: true` marks the worker's own word that Telegram and Discord, which sound no alerts, post in their root chat. |
+| `prompts {conversation_key?, prompts?}` | `{prompts: [{prompt, conversation_key, delivery?, why?, cancellable?, changed_ms, origin, text_hash}], unanswered?, disk_full?}`: what became of the prompts `send_message` accepted, every one still `waiting`, the newest 64 `read`, `dropped`, or `cancelled`, and the newest 64 without `delivery`, the most recently changed first. `origin` is `{kind, conversation_key?, name?}` as above; `text_hash` is the lowercase hex SHA-256 over the prompt's trimmed text, so a router can tell which prompt a transcript shows. With `conversation_key`, that conversation's alone, and also who sent its prompts others sent among the newest 1024 of them, which the worker saves in its state directory (`prompt-origins.json`: conversation keys, hashes, origins, and times, never text) and reads back after a restart; those have no `delivery`; while its worker can't read the messages it saved (a full disk, or its log not open yet, for up to two minutes), the conversation itself is in `unanswered`. With `prompts`, ids `send_message` or `prompts` gave, those alone, each asked of the worker or sandbox that gave it: one no longer known is left out, as is one of a sandbox that is stopped or removed or of a worker that left the fleet, and one whose worker or sandbox did not answer is in `unanswered`, to ask again on a `prompts` event or later; `disk_full: true` says that a full disk is why. Ids asked for with a `conversation_key` are asked of that conversation's worker, whatever became of the conversation. Another worker's are listed only by id or by their `conversation_key`. Ids, states, and origins only, no text. `cancellable: true` marks a `waiting` one its harness still holds, which `cancel_prompt` can withdraw: a saved one, and Claude's Mod's, prompts and slash commands sent mid-turn. One typed into an agent's own input (Codex, omp) waits there and is not. |
+| `cancel_prompt {prompt}` | Withdraws a `cancellable` prompt by its `prompt` id before the agent reads it: its harness takes it out only while it still holds it, so it never reaches the agent, a held slash command never runs, and it reads `cancelled` (publishing `prompts`). `{prompt, cancelled: true}`, again for a saved message withdrawn already, or `{prompt, cancelled: false, reason}`, where `reason` is `never` (no message is saved under that `request`, and a `send_message` of it that comes later is refused with `delivery: "cancelled"`; the worker remembers the last 1024 of these until it restarts, and a send that comes after the restart is taken), `unknown` (from an older worker: it has no such prompt, or can't say whether it arrived, and may still take it), `read`, `dropped`, `cancelled`, `not_cancellable` (it waits where nothing takes it back), `gone` (its process ended), `delivered` (its harness no longer held it: it is reaching the agent), or `uncertain` (it may have arrived). An outcome the harness leaves unknown is an error and is never tried again. A sandbox's, `NAME:<id>`, is withdrawn in its sandbox, and another worker's, `WORKER/<id>`, on that worker. The owner's and supervised plugins' alone. |
+| `edit_prompt {prompt, text}` | Changes the words of the owner's saved message (`send_message`'s `request`) its agent was not given yet: `{prompt, edited: true}`, or `edited: false`, nothing changed, once the agent has it, its fate is settled, or it was never saved. Into `/new` or `/clear` it is refused as those are. Callers and other workers' as `cancel_prompt`. |
+| `cancel_alert {id}` | Cancels a pending alert so it never sounds, and publishes `alerts`. Refuses one that fired or was cancelled, or an unknown ID. Another worker's, by the ID `alerts` gives it here, is cancelled on that worker, for the owner, supervised plugins, and the agent whose chat it belongs to. `vendetta alert --cancel ID` and the app's timer cancel call it. |
 | `live_set {content}` or `{update}`, with `agent?` | Shows the caller's Live Activity on the owner's iPhone: `content` starts or replaces it, `update` changes the one showing (each field given replaces, `clear` lists fields to remove). Content is `vendetta_app_wire::live::Content` (`docs/dev/plans/live-activities.md`): `title`, `subtitle`, `status {text, tone}`, `progress {value, total}`, `timer {ends}` or `{starts}` (ms), up to three `counters [{label, value}]`, `icon` (an SF Symbol name), `tone`. The caller is found as for `alert`, `agent` naming a live agent alone (an activity ends with its agent): an agent (`agent:KEY`), a plugin (`plugin:NAME`), else any process (`root`, one shared by every such process); each has one. At most 4 show at once. Replies the activity `{id, conversation_key?, origin, content, started_ms, updated_ms, state, ended_ms?, dismiss_ms?}`, `origin` its last setter's, and publishes `live`. Kept in memory only. `vendetta live start` and `update` call it, passing `VENDETTA_AGENT` as `agent`. |
 | `live_end {dismiss_after_ms?, agent?}` | Ends the caller's Live Activity, the caller found as for `live_set`; its last content stays on the lock screen `dismiss_after_ms` (at most 4 h), else leaves at once. An agent's also ends when `list_agents` no longer lists it live, and any after 7 h 55 min. `vendetta live end` calls it. |
 | `live` | `{activities: [...]}`: those showing, then the newest 16 ended, as `live_set` replies them. |
@@ -1075,16 +1174,16 @@ Supervised plugins only:
 |---|---|
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `vendetta notify status`. |
 | `read_agent_dialog {id, screen?}` | `{id, dialog, held?}`: a dialog a Claude Code session waits on in its terminal that its Mod did not raise (Claude's own confirmations, such as its model switch after a flagged message or its usage-credit consent, and MCP servers' forms), as `{id, header?, question?, options: [{label, description?}], answer?, asks?}`, or `null`. With `unread: true` its screen could not be read: what was open there may still be, and `dialog` is only what its Mod tells. `answer` says how its terminal takes an answer, when the owner can give one from an app: `{kind: "pick"}` (a confirmation's option), `{kind: "confirm"}` (an MCP form of no fields: Accept, Decline), `{kind: "choice", values}` (one choice field: its values, then Decline), `{kind: "text"}` (one text field: Decline, or the text), or `{kind: "check", ticked}` (one checkbox: Accept, which ticks it unless `ticked`, then Decline). One the Mod could not describe (a dialog of Claude's own that a running turn waits on, its `header` what Claude says it waits for when it names that, or the command of Vendetta's that opened it; or a panel, picker, or dialog a message found open, without `asks: true`) is read off the pane's screen, in any terminal: `{kind: "screen", picks, panel?, words?}`, its `picks` numbered options, nine at most, each typed as its digit, then `Cancel (Esc)` (`Dismiss (Esc)` with none, or the key that closes it, its `question` the screen's text), then `Leave it`, which types nothing (`reason: "left"`); `panel` marks a view that only shows, which the owner's next message closes, and `words` one that takes `text` too. Codex, which has no Mod, is read off its screen alone, as these `screen` dialogs: a question it or an MCP server asks (`question_pending` then stays set until it is answered), whether to trust a folder, its menus and lists. There an option is picked with Enter once its cursor is seen on it, and `text` goes to the field open there, or to the one the option for the owner's own words opens; a list of no numbers or of more than nine is its text. A question its newest models ask without waiting is their message, which any message answers. Only its message box, empty and with the keys, takes typed input: `send_message` and an interrupt's key are refused on any other screen, and nothing is typed; `held` is that refusal's reason while no dialog shows (`terminal_draft`, `terminal_unknown`, `approval`). A message to a conversation its background server runs goes there past a menu. omp's and OpenCode's messages go natively past what their terminals show, so only a slash command, which is typed, is refused `terminal_prompt` while one of omp's selectors (a titled frame) or OpenCode's dialogs (a `Title … esc` header) shows; that screen is read only with `screen: true`, which a chat sends once it holds such a command. It is absent for any other, for an agent no terminal pane shows, and for one typed into that stayed open, until a reading was without it. While one is open the session reads `input` and refuses input with `terminal_prompt`; every chat shows an answerable one, but a panel, as its question card, and tells of the rest as a notice. |
-| `answer_agent_dialog {id, dialog_id, option? \| text?}` | The owner's answer, from the chooser or a chat, to the dialog `read_agent_dialog` named: `option` an index into its options, or `text` for its text field: one line of up to 2,000 characters, up to 16 KiB of any lines where `words` is set. The worker types it into the agent's pane, whichever terminal shows it, only while its screen shows that dialog, a moment after it is drawn, and waits for the Mod to see it closed. `{id, answered: true}` once closed; `{id, answered: false, rejected: true, reason}` when nothing was typed (`closed`, `terminal_only`, `invalid_answer`, `no_terminal`, `not_on_screen`, `screen_unread`, `harness_unavailable`, `unavailable`); `{id, answered: false, rejected: true, reason: "not_taken"}` when a field shows still with that text in it, to be answered again, its `question` then ending with why when the terminal says; `{id, answered: false, reason: "not_closed"}` when it was typed and no reading showed the dialog gone, which is then the terminal's alone; `{id, answered: false, reason: "left"}` for `Leave it`, nothing typed. Never for an agent, the Master, or a schedule; refused across a share. |
-| `answer_agent_approval {id, approval_id, allow}` | The owner's answer, from the chooser or an app device, to a dialog `read_agent_approval` named: the call ends, refused, or approved and unrun, for the agent to make again, when it runs once. Claude has two minutes for that from its first whole response after the calls beside it have ended, and an hour at most from the answer. A subagent's approval is that subagent's alone. The approval ends with its turn, unless an API error ends it and Vendetta itself continues it next. `{id, answered: true, allow}` once the call ended; `{id, answered: false, rejected: true, reason}` when nothing was sent: `closed` (that dialog is no longer open), `exited` (the agent is gone), or `unreachable` (its live session cannot be reached). Never for an agent, the Master, or a schedule. |
-| `trigger_schedule {id, source, name, run, data?}` | A supervised plugin's run of one schedule, as `run_schedule` does, but only while it is enabled: `{outcomes: [{id, status}]}`, `status` `disabled` when paused. `source` is the kind of trigger, such as `webhook` (a lowercase word of up to 32 letters, digits, or `-`, other than `at`, `minute`, and `manual`); `name` says which one and `run` the plugin's ID for the run (1–128 letters, digits, `-`, `_`, `.`). They make its history occurrence `SOURCE:NAME:RUN`. `data`, up to 64 KiB, follows the prompt for this run only as "The SOURCE NAME sent this", fenced as untrusted data and cut to keep the prompt within 64 KiB; it is never stored. `id` `workflow:NAME/ID` runs a workflow's schedule `NAME.ID` in each trusted project that has it, `workflow:NAME/ID@PROJECT` in that one, an outcome each. Personal hub schedules refuse. With a coordinator, a schedule another worker runs is triggered there (`fleet_schedule`) and its outcome comes back; the coordinator's link may call it there. The coordinator's own webhooks plugin is relayed to a worker as `coordinator-webhooks` and triggers the same way. |
+| `answer_agent_dialog {id, dialog_id, option? \| text?}` | The owner's answer, from the chooser or a chat, to the dialog `read_agent_dialog` named: `option` an index into its options, or `text` for its text field: one line of up to 2,000 characters, up to 16 KiB of any lines where `words` is set. The worker types it into the agent's pane, whichever terminal shows it, only while its screen shows that dialog, a moment after it is drawn, and waits for the Mod to see it closed. `{id, answered: true}` once closed; `{id, answered: false, rejected: true, reason}` when nothing was typed (`closed`, `terminal_only`, `invalid_answer`, `no_terminal`, `not_on_screen`, `screen_unread`, `harness_unavailable`, `unavailable`); `{id, answered: false, rejected: true, reason: "not_taken"}` when a field shows still with that text in it, to be answered again, its `question` then ending with why when the terminal says; `{id, answered: false, reason: "not_closed"}` when it was typed and no reading showed the dialog gone, which is then the terminal's alone; `{id, answered: false, reason: "left"}` for `Leave it`, nothing typed. The owner, or a plugin relaying them (`owner_only` otherwise); refused across a share. |
+| `answer_agent_approval {id, approval_id, allow, words?}` | The owner's answer, from the chooser or an app device, to a dialog `read_agent_approval` named: the call ends, refused, or approved and unrun, for the agent to make again, when it runs once. Claude has two minutes for that from its first whole response after the calls beside it have ended, and an hour at most from the answer. A plan is answered as it stands: approved, Claude goes on with it in the mode it had before planning; rejected, it plans on, with `words`, up to 4,000 characters, as the reason. `words` go with no other answer. A subagent's approval is that subagent's alone. The approval ends with its turn, unless an API error ends it and Vendetta itself continues it next. `{id, answered: true, allow}` once the call ended; `{id, answered: false, rejected: true, reason}` when nothing was sent: `closed` (that dialog is no longer open), `exited` (the agent is gone), or `unreachable` (its live session cannot be reached). The owner, or a plugin relaying them (`owner_only` otherwise). |
+| `trigger_schedule {id, source, name, run, data?}` | A supervised plugin's run of one schedule, as `run_schedule` does, but only while it is enabled: `{outcomes: [{id, status}]}`, `status` `disabled` when paused. `source` is the kind of trigger, such as `webhook` (a lowercase word of up to 32 letters, digits, or `-`, other than `at`, `minute`, and `manual`); `name` says which one and `run` the plugin's ID for the run (1–128 letters, digits, `-`, `_`, `.`). They make its history occurrence `SOURCE:NAME:RUN`. `data`, up to 64 KiB, follows the prompt for this run only as "The SOURCE NAME sent this", fenced as untrusted data and cut to keep the prompt within 64 KiB; it is never stored. `id` `workflow:NAME/ID` runs a workflow's schedule `NAME.ID` in each trusted project that has it, `workflow:NAME/ID@PROJECT` in that one, an outcome each. Personal hub schedules refuse. With a coordinator, a schedule another worker runs is triggered there (`fleet_call`) and its outcome comes back; the coordinator's link may call it there. The coordinator's own webhooks plugin is relayed to a worker as `coordinator-webhooks` and triggers the same way. |
 | `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error` with `kept`, the name of a recording kept to send again, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
 | `set_actions {actions}` | What this plugin can do for desktop-wide keys, replacing what it offered before: up to 32 `{name, run, description}`, `name` as `namespace:action` (lowercase letters, digits, and hyphens), `run` the argv started, without a shell, when the action's key is pressed, with any word `{key}` replaced by that key, and `description` up to 80 characters for the desktop's list. `[]` offers none. They end with the connection. The plugin never names a key: the shortcuts plugin gives keys to the names its config lists. |
 | `deliver_notifications` | This plugin delivers alerts (its manifest's `delivers_alerts`, docs/plugins.md), as ntfy does: it pushes each `notifications` entry once it has `push`, never one that was due before it started or past `expires_ms`, and reports each with `notification_delivered`. `test_notification` waits for it while its connection lasts. |
 | `notification_delivered {id, delivered}` | Whether that alert reached the plugin's service. Report each once; an uncertain report is not repeated. |
 | `hold_alerts` | This plugin shows agents' replies, as the app does: while its connection lasts, the worker holds each agent's alert until the plugin reports that agent's chat shown, at most 12 seconds past the alert's own hold, so a push never arrives before what it announces. |
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
-| `deletions_list {since?}`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own: a topic's `service` names the plugin's, so a worker's app and its coordinator's never take each other's. `deletions_list` returns `{requests, generation?}` and, when `since` matches the current `generation`, `{generation, unchanged: true}` without `requests`. |
+| `deletions_list {since?}`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own: a topic's `service` names the plugin's, so a worker's app and its coordinator's never take each other's. One whose conversation ran again since is not listed, and is not carried out any more. `deletions_list` returns `{requests, generation?}` and, when `since` matches the current `generation`, `{generation, unchanged: true}` without `requests`. |
 | `annotate_agents {set: [{conversation_key, key, value}]}` | [Annotations](#annotations-and-notes) on agents' conversations, held while this connection lasts. |
 | `agent_note {conversation_key, text}` | A one-line [note](#annotations-and-notes) for the conversation's chat. |
 
@@ -1095,10 +1194,10 @@ neither list nor touch.
 
 | Method | Notes |
 |---|---|
-| `delete_selection {plan}` | Carries out a deletion the owner confirmed in the chooser: terminals to close and conversations with their Telegram topics, Discord channels, and app chats. The worker rebuilds the plan from its own state and refuses if anything changed; the chooser and its ancestors are never closed. `{continues?}`, as `close_agent`'s. |
-| `plan_history_deletion {id}` | What deleting an exited `list_history` entry deletes, for the owner to confirm: `{plan, title, provider, project, conversation_key, topics:[{platform, name}]}`, each topic's `platform` `telegram`, `discord`, or `app` and its `name` without status symbols. Refuses a live agent. |
+| `delete_selection {plan}` | Carries out a deletion the owner confirmed in the chooser: terminals to close and conversations with their Telegram topics, Discord channels, and app chats. The worker rebuilds the plan from its own state and refuses if anything changed, but for conversations another Delete took first; the chooser and its ancestors are never closed. `{continues?}`, as `close_agent`'s. |
+| `plan_history_deletion {id, unless_kept?}` | What deleting an exited `list_history` entry deletes, for the owner to confirm: `{plan, title, provider, project, conversation_key, topics:[{platform, name}]}`, each topic's `platform` `telegram`, `discord`, or `app` and its `name` without status symbols. Refuses a live agent. |
 | `plan_selection {targets, entries, scopes}` | The owner's: the deletion plan for what they selected, `{plan, places}`, built from the worker's own state as `delete_selection` rebuilds it: `targets` the terminals to close as `[kind, location]`, `entries` the `list_history` entries to delete, each with the topics and chats bound to it and where they live, and `scopes` the selection's projects, windows, and panes, whose members it lists; `places` is `[topic, {platform, name}]` for each topic and chat, for showing. The chooser shows it and hands `plan` back unchanged. |
-| `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. These four refuse (`owner_only`) a plan holding a conversation the owner keeps to every supervised plugin but `app`, `telegram`, and `discord`, which relay the owner's own decisions. |
+| `delete_history {plan, unless_kept?}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged; one another Delete took first is answered as deleted. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. A plan holding a conversation the owner keeps is made (`owner_only`) for no supervised plugin but those that speak for the owner; `unless_kept` says to refuse it, as a host asks a sandbox for one who does not. |
 | `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
 | `preview_schedule {cron? \| at?, timezone?}` | A draft's timing before it is saved: `{description, next_run}`, the cron in words and its next run; an invalid cron, instant, or zone is an error. The app's schedule editor uses it. |
 | `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files, replaced_binary?}`; `replaced_binary`, the admin's worker only, is its binary's path when an install has since replaced it (it runs the build before until restarted). Agents are `{id, title, provider, project, state, detail, updated_ms, last_reply_ms?, pane, pid, process_key, conversation_key, manager, managers, muted, kept, shared?}`, `shared` a received one's `{by, person, key, state}` as `list_agents` has it, `project` their record's name (`project_name`), the same for every worktree and terminal session of one project, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `limited` (at its usage limit; listed with `ready`), `idle` (also a turn that ended in `input` with no question, as omp's do), `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention`, `running`, `ready`, and `ended` sorted newest last reply / finished turn first (ties broken by `updated_ms` desc). `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, name?, next_ms}], problems:[{…, status, at_ms}]}`, `name` a `vendetta.toml` schedule's id in its file, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
@@ -1138,9 +1237,9 @@ branch (see [Project files](#project-files)); trusting and running it are the ho
 alone, so inside a sandbox `trust_project`, `approve_project_item`, and
 `start_declared` are refused and the reconciler never runs. `set_declared {keys}` (only for
 the host's link) tells the sandbox's worker which of its own process and conversation keys
-the host's project file declares, at most 2048, kept in memory and sent again every 30 s;
-its guards then refuse its agents stopping, quitting, renaming, idle-closing, resuming, or
-deleting one, as the host's do. The host applies its own guards to routed calls first.
+a project file declares, at most 2048, kept in memory and sent again every 30 s;
+its guards then refuse its agents renaming, idle-closing, or deleting one, as the host's
+do. The host applies its own guards to routed calls first.
 
 ### Keys
 
@@ -1226,8 +1325,8 @@ its own agents' do, read from the sandbox's activity feed.
   the agent's worker in pieces (`stage_agent_file`), which writes them there, and the
   prompt names that worker's path.
 - Deleting a sandbox conversation (`plan_history_deletion`, `delete_history`,
-  `delete_agent`, auto-delete) deletes its entry in the sandbox; the host settles its
-  topics and chats as for its own.
+  `delete_agent`, auto-delete) deletes its entry in the sandbox, which refuses one kept
+  there as the host does its own; the host settles its topics and chats as for its own.
 
 | Method | Notes |
 |---|---|
@@ -1235,7 +1334,7 @@ its own agents' do, read from the sandbox's activity feed.
 | `read_agent_file {id, anchor, message_id?, cursor?, path, offset?, max_bytes?, stamp?}` | A piece (base64, at most 4 MiB) of a document, video, audio file, or subtitle track linked in the agent's reply identified by `anchor` (and optional `message_id` / `cursor`) at `path` on a host agent's worker, when the router runs away from that disk (another worker, or the coordinator's app): returns `{id, size, offset, data, stamp?, refusal?}`, matching `path` against that reply's links on the worker, probing its file type, refusing by `Refusal::code()`, and detecting changes mid-read via `stamp`. Refused for sandbox agents (`sandbox_unsupported`). Owner-only (`owner_only`), including over the coordinator's link from the owner's own workers and plugins. Never retried. |
 | `stage_agent_file {id, upload?, offset, size, data, video?, extension}` | A piece (base64, at most 4 MiB) of a file the owner sends an agent, written on the agent's worker in a private media folder of its notifications directory, kept 24 hours (256 files, 1152 MiB at most): the first piece starts at 0 and names no `upload`; each next names the one the first returned and starts where the last ended. Returns `{id, upload, path?}`, `path` once the last piece is written. A file is 1 byte to 256 MiB; a video's `extension` is `mp4` or `mov`. The owner's and supervised plugins' (`owner_only`), or another worker's over the coordinator's link. An upload with no piece for 10 minutes ends, its file removed. Never retried. |
 | `read_agent_page {id, page}` | For a sandbox agent: the page `page` (its file name without `.html`, the name a `?page=` link or `file://` link to the sandbox's pages folder gives) as `{id, page, data}`, base64 HTML, at most the pages size limit, from the sandbox's own pages folder only. Messaging writes it to the host's pages folder as `NAME--<page>.html` and links that. The owner's and supervised plugins' (`owner_only`), or another worker's over the coordinator's link. |
-| `read_page {page, at?}` | A page of a worker's pages folder by its file name without `.html`, as `{page, data}`, base64 HTML, at most the pages size limit. `SANDBOX--PAGE` is read in that project sandbox, or from the copy a reply left on its host. `at` names another worker of the fleet, which answers it. The app reads another worker's pages with it. The owner's and supervised plugins' (`owner_only`). |
+| `read_page {page, at?}` | A page of a worker's pages folder by its file name without `.html`, as `{page, data, copy?}`, base64 HTML, at most the pages size limit. `SANDBOX--PAGE` is read in that project sandbox; while that is out of reach or does not answer, it is the copy a reply left on its host, with `copy` true. `at` names another worker of the fleet, which answers it. The app reads another worker's pages with it. The owner's and supervised plugins' (`owner_only`). |
 | `page_state {page, at?, etag?}` | The JSON a page saved with `vendetta.state.save`, from `<page>.state.json` beside it: `{page, state, etag, sandbox?}`, `state` `null` before the first save. `page` and `at` as in `read_page`, but a sandbox's is read there alone, `sandbox` its name. With the `etag` of an earlier answer, a state that still is that one answers `unchanged: true` and `state: null`. The owner's and supervised plugins' (`owner_only`). |
 | `save_page_state {page, state, at?}` | Replaces it, at most 256 KiB, where `page_state` reads it: `{page, sandbox?}` once it is written there. Refused while that worker or sandbox cannot be reached. The owner's and supervised plugins' (`owner_only`). |
 
@@ -1320,7 +1419,9 @@ only these, with the caller's shares applied:
   `subscribe` to `agents`, `history`, `teams`, `transcripts`, `prompts`, `shares`, and `people`;
 - `list_agents`, `list_history`, `overview`, and `prompts`, filtered to what is shared
   with the caller, each entry with `share` `{id}` and nothing of who else sees it;
-  `teams` `{teams: [{manager, members}], managers}`, only the shared managers and members;
+  `teams` `{teams: [{manager, members, team_updates}], managers}`, only the shared managers
+  and members: `team_updates` is the manager's effective Manager updates setting, and a
+  team's choices stay the sharer's;
   `shares_with_me` `{by, person, shares: [{id, project, created_ms}]}`;
 - the agent methods a share allows (below), on handles those listings gave the same
   connection only, checked against what each names now; `read_final` on references it
@@ -1356,10 +1457,10 @@ never the agent: no prompt, transcript, or sandbox carries it. The sharer's work
 each chat's notes, the newest 200, 4,000 characters each, in `person-notes/` in its state
 folder (0600), never logged, and removes them with the chat. Only supervised plugins call
 these; a peer conversation's go to its sharer, the note written as the person the link's
-socket names. For a chat another worker shares, the plugins of the owner's other workers
-call them too: they run on that worker, as its person, and that worker's `list_agents`,
-`list_history`, and `overview` entries there carry their `shares`. The worker of a host
-another worker made is refused, and hears of no note.
+socket names. For a chat another worker shares, the app, Telegram, and Discord of the owner's
+other workers call them too, any other plugin being refused `owner_only`: they run on that worker,
+as its person, and that worker's `list_agents`, `list_history`, and `overview` entries there carry
+their `shares`. The worker of a host another worker made is refused, and hears of no note.
 
 | Method | Result |
 |---|---|
@@ -1578,8 +1679,8 @@ name, where it runs as a [host](#hosts)'s call does, its jobs followed with `job
 | `sandbox_start`, `sandbox_stop`, `sandbox_fetch`, `sandbox_update {person?, at?, name, ref?}` | As `vendetta sandbox`: `{name, said}`. |
 | `sandbox_recreate {person?, at?, name, stop?}` | A job (`sandbox_recreate`); `stop` stops a running sandbox first. |
 | `sandboxes_update_all {at?}` | `{job}`: every sandbox moved onto this install's image, as `vendetta sandbox update-all` ([sandboxes](/running/sandboxes/#updates)), a job (`sandboxes_update`: `image`, `sandboxes`, `cleanup`), or the one already running. The worker starts it itself a minute after it starts and every 15 minutes while a sandbox runs or would start on an older image, unless one failed since it started. The owner and supervised plugins. |
-| `sandbox_project_remove_plan {person?, at?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the sandbox, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Vendetta made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly [what would be lost](/running/sandboxes/#what-a-removal-would-lose), in the sandbox and in a folder that goes, or what could not be read. |
-| `sandbox_project_remove {person?, at?, plan}` | A job, only while the plan is unchanged, its warnings included: confirming the plan is the consent. What a running sandbox would lose is read again once it is stopped, and the job fails, with nothing deleted, when it is not what the plan said. |
+| `sandbox_project_remove_plan {person?, at?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the sandbox, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Vendetta made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly [what would be lost](/running/sandboxes/#what-a-removal-would-lose), in the sandbox and in a folder that goes, or what could not be read. Files in no repository are counted in `lines` alone. When some of the repositories beside the clone, or in the folder, took too long, one warning says so for all of them: "not all of the other folders could be read in time: everything in them goes". The consent is then to everything in them, new work in one that was read included. |
+| `sandbox_project_remove {person?, at?, plan}` | A job, only while the plan is unchanged, its warnings included, but not how many files are in no repository: confirming the plan is the consent. What a running sandbox would lose is read again once it is stopped, and the job fails, with nothing deleted, when it is not what the plan said. |
 
 ### Jobs
 
@@ -1592,8 +1693,8 @@ name, where it runs as a [host](#hosts)'s call does, its jobs followed with `job
 Hosts this worker makes, each with a worker that joins the coordinator this one
 joined ([hosts](/running/hosts/)): VMs, and runs, machines a [provisioner
 plugin](/building/plugin-reference/#runs) starts at a service for a [launch](#projects), gone with the
-last of their agents. The owner and supervised plugins; a person's worker makes none
-(`admin_only`). Each change is a [job](#jobs) whose `target` is the host's name.
+last of their agents. The owner's, the reads supervised plugins' too; a person's worker makes
+none (`admin_only`). Each change is a [job](#jobs) whose `target` is the host's name.
 Each method takes `at`, another worker's name: the owner's call (refused `owner_only`
 otherwise, before it goes) runs there through the coordinator, as that worker's owner's;
 `jobs {at}` follows its jobs, and answers this worker's agents those a launch starts.
@@ -1740,7 +1841,7 @@ plugin's (`service_taken`). Bounds:
 | methods per service | | 32 |
 
 `callers` lists who besides the worker may call, which always may: `plugin` (plugins
-the worker supervises), `owner` (the owner, as [Who may call](#who-may-call) says; a refusal says why), `master` (the configured Master's
+the worker supervises), `owner` (the owner, or a plugin that speaks for them, as [Who may call](#who-may-call) says; a refusal says why), `master` (the configured Master's
 process or one under it), and `any` (any process of this user's, agents and the CLI
 included). An empty list is the worker's alone. A call's `caller` is the first of
 those, in that order, the peer is and the method allows: `{kind, plugin?}`, with
@@ -1796,8 +1897,9 @@ it calls them as itself. `pair` is the owner's own to call.
 |---|---|
 | `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. The owner may ask too (`callers: ["owner"]`): the chooser's Chats find the app there. |
 | `ended_chats {}` | Owner-only, in the app plugin's `app` service: `{chats: [{conversation_key, title, project, project_id?, provider?, worker?}]}`, the exited chats its [chat list](/building/app-protocol/#chat-list) holds, in list order, at most 2,000; `worker` names another worker of the fleet. The chooser lists those its own history does not. |
+| `app_chats {}` | For the worker alone, in the app plugin's `app` service: `{chats: [{topic, conversation_key, history}]}`, every chat with a conversation. `history` is `shown`; `waits` while its earlier messages have their turn to be read; `lacks` when they could not be read, or an app opened the chat and waits for them. |
 | `pair {}` | Owner-only (`callers: ["owner"]`), in the app plugin's `app` service: a new single-use pairing code, as `vendetta app pair --json` makes, `{code, url, public_url, expires_ms}`: `url` the loopback `ws://HOST:PORT/v1` of `listen` a client on this host reaches, `public_url` the address devices use. |
-| `bound_topics {conversation_key, process_key?, worker?}` | `{topics: [{account, owner, destination, platform, name, process_key}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan; without a `process_key`, the conversation's chats under any process, each with the process it is bound to, which `delete_agent` deletes when no live agent or history entry knows the conversation. `worker` is the asking worker's id in its fleet: its own key, plain or wrapped with that id, names the same conversation. The worker's deletion plan (`plan_selection`, `plan_history_deletion`) asks every plugin that serves it and lists them all, and asks again before carrying the plan out; a plugin may let the owner ask too (`callers: ["owner"]`). A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. The chat plugins serve it, each from its own checkpoints, as a service named after the plugin; the app plugin also serves `endpoint`, `pair`, and, for the owner, `starts` (`{starts: [{topic, name, group, created_ms, phase, reason}]}`, its starting chats, failed ones too) and `delete_start {topic}` (one deleted as its `delete` does). The coordinator's own app, relayed, serves it alone, as `coordinator-app` on the worker it is relayed to, which takes no other service from it. Each deletion request's topic names the service that answered (`service`). |
+| `bound_topics {conversation_key, process_key?}` | `{topics: [{account, owner, destination, platform, name, process_key}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan; without a `process_key`, the conversation's chats under any process, each with the process it is bound to, which `delete_agent` deletes when no live agent or history entry knows the conversation. The worker's deletion plan (`plan_selection`, `plan_history_deletion`) asks every plugin that serves it and lists them all, and asks again before carrying the plan out; a plugin may let the owner ask too (`callers: ["owner"]`). A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. The chat plugins serve it, each from its own checkpoints, as a service named after the plugin; the app plugin also serves `endpoint`, `pair`, and, for the owner, `starts` (`{starts: [{topic, name, group, created_ms, phase, reason}]}`, its starting chats, failed ones too) and `delete_start {topic}` (one deleted as its `delete` does). The coordinator's own app, relayed, serves it alone, as `coordinator-app` on the worker it is relayed to, which takes no other service from it. Each deletion request's topic names the service that answered (`service`). |
 | `focus_window {pid}` | `{}` once the desktop window holding process `pid` (its own, or an ancestor's) is in front. Declare it for the worker alone. The shortcuts plugin serves it, as service `desktop`. |
 | `focused_window {}` | `{pid}`, the focused desktop window's process, 0 with none. The shortcuts plugin serves it on Hyprland. |
 
@@ -2045,9 +2147,9 @@ not an event, a link other than a sandbox's or a person's own (below), or a file
 | `secret_save_check {scheme?, vault, title, fields: [NAME], username?, urls?, note?, reason?, ask?, wait_ms?, request?}` | agents, the owner's terminal | `{scheme, vault, held, request?}`: where `secret_save` with these arguments would save, refused as it would be, before there is a value: the vault, its provider's state, the title and the rest. With `ask` it also opens the card a save needs and waits for it (`secrets_pending: request ID` when undecided; again with `request`): `secret_save` with the `request` it answers and `fields` then saves the value made since, into the `vault` the owner picked. `held`: the worker holds that request's values already, so none is to be made; `fields` may then be empty, for the names they have. |
 | `secret_ask {label, reason?, command?, wait_ms?, request?}` | agents | `{value}`: a value only the owner has now (a 2FA code, a PIN), which the owner types on a card (`access` `ask`, scope `once`); never granted by YOLO, a grant, or an allow entry. `label` (1 to 80 characters) says what, in the agent's words. Undecided within `wait_ms`: `secrets_pending: request ID`; called again with `request`, it answers the value once, then `secrets_expired`. The answer waits in the worker's memory only, at most 5 minutes after the owner gave it, dropped when a call has it, it is denied, or the worker restarts. `vendetta secret ask` calls it. |
 | `secret_run {method, params?, wait_ms?, request?}` | agents | `{state, request?, result?}`: `params` are checked against the method's own arguments, then a card (`access` `confirm`, scope `once`) shows a line for the method and one per argument (at most 24), each as it runs: refused when too long to show (200 characters) or holding spacing or characters a card would not show as they are. `plugin_install_confirm {id}` shows the plugin, source, commit and what it asks for, then each worker's state; it is refused for an entry with no commit or confirmed already. Allowed, `method` runs once as the owner and `result` is what it answered, or its error; the worker's log and a [note](#annotations-and-notes) in the agent's chat say it ran or failed. `request` is the card's id in every state; `pending` means the owner has not answered: pick up with the same `method`, `params` and `request` (else `secrets_not_found`; a command that changed since is refused). A second pickup is `secrets_expired`. `denied` or `expired`: nothing ran. Refused `owner_only:` for approvals, secrets, credentials and sharing; refused for a method the control does not dispatch, that takes a handle, or that serves only its own caller (a plugin, a link, a coordinator). Only the owner's terminal and the app plugin decide the card. A caller that is not an agent is refused `owner_only: secret_run is for agents` (the owner) or `owner_only: secret_run: …`. `vendetta owner run` and `vendetta plugin fleet confirm` from an agent call it. |
-| `secret_confirm {subject?, wait_ms?, request?}` | agents | `{state, request?}` as `secret_request` answers: a card (`access` `confirm`, scope `once`) listing what waits now. `subject` `secrets` (the default): config's secrets (`config_pending`); allowed, `secret_policy_confirm` with its hash, as the deciding owner. `owner_agents`: `[owner] agents_may`, a line per name saying what it lets agents do, new ones marked, and what agents never do; allowed, `owner_agents_confirm` with the list it showed. Only the owner's terminal and the app plugin decide it. `granted` with no `request` when nothing waits. A config changed since the card ends it, `secrets_expired`. `vendetta secret confirm` and `vendetta owner confirm` from an agent call it. |
-| `secret_requests {request?}` | the owner, `approves_secrets` plugins | `{requests: [request], unanswered?, withheld?}`, oldest first: the approval cards, of this worker and every other linked one, whose `id` is `WORKER/<id>` and whose requester names its `worker`. With `request`, that one alone, and no other worker is asked for one of this worker's. `unanswered: [{id, name, why, asked?}]` lists the workers that did not answer within 3 s: a request of theirs may be open still. `asked: true`: ask again later; without it the worker is not linked, and a `secrets` event follows once it is. A terminal that came in over ssh from another host is given this worker's own alone, `withheld` saying why. Another worker's text comes without control or invisible characters. A worker whose approvals are off for the calling plugin gives it none, nor the coordinator's plugin for that platform (`coordinator-app` as `app`). Asks and confirmations go only to the owner's terminal and the app plugin. |
-| `secret_decide {request, allow, scope?, minutes?, vault?, value?}` | the owner, `approves_secrets` plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent); `value` an ask's answer (1 byte to 16 KiB), which allowing one needs and no other request takes. An ask or a confirmation is decided only by the owner's terminal or the app plugin; a confirmation whose config changed since answers `changed`. Another worker's request is decided there, by its own policy for the caller, which its audit names, or refused with nothing sent: `worker_unreachable`, `secrets_unsealed`, or, for a terminal that came in over ssh, `owner_only`. `worker_uncertain`: it may have been decided. Both come within 60 s. An ask's `value` crosses sealed to that worker's key (below). |
+| `secret_confirm {subject?, wait_ms?, request?}` | agents | `{state, request?}` as `secret_request` answers: a card (`access` `confirm`, scope `once`) listing what waits now. `subject` `secrets` (the default): config's secrets (`config_pending`); allowed, `secret_policy_confirm` with its hash, as the deciding owner. `owner_agents`: `[owner] agents_may`, a line per name saying what it lets agents do, new ones marked, and what agents never do, then the coordinator's launch settings that wait; allowed, `owner_agents_confirm` with what it showed. It waits on the card the worker raised for the same changes, and opens one of its own only where the owner denied that one. Only the owner's terminal and the app plugin decide it. `granted` with no `request` when nothing waits. A config changed since the card ends it, `secrets_expired`. `vendetta secret confirm` and `vendetta owner confirm` from an agent call it. |
+| `secret_requests {request?}` | the owner, `approves_secrets` plugins | `{requests: [request], unanswered?, withheld?}`, oldest first: the approval cards, of this worker and every other linked one, whose `id` is `WORKER/<id>` and whose requester names its `worker`. Cards workers raised themselves that show the very same are one, its requester's `also` naming the others. With `request`, that one alone, and no other worker is asked for one of this worker's. `unanswered: [{id, name, why, asked?}]` lists the workers that did not answer within 3 s: a request of theirs may be open still. `asked: true`: ask again later; without it the worker is not linked, and a `secrets` event follows once it is. A terminal that came in over ssh from another host is given this worker's own alone, `withheld` saying why. Another worker's text comes without control or invisible characters. A worker whose approvals are off for the calling plugin gives it none, nor the coordinator's plugin for that platform (`coordinator-app` as `app`). Asks and confirmations go only to the owner's terminal and the app plugin. |
+| `secret_decide {request, allow, scope?, minutes?, vault?, value?, also?}` | the owner, `approves_secrets` plugins | `{grant?, missed?}`. `also`: the requests of the other workers a worker's own card stands for, each decided by its worker, which confirms only what its own card shows; `missed: [{request, why}]` those that did not take it, an error only when none did. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent); `value` an ask's answer (1 byte to 16 KiB), which allowing one needs and no other request takes. An ask or a confirmation is decided only by the owner's terminal or the app plugin; a confirmation whose config changed since answers `changed`. Another worker's request is decided there, by its own policy for the caller, which its audit names, or refused with nothing sent: `worker_unreachable`, `secrets_unsealed`, or, for a terminal that came in over ssh, `owner_only`. `worker_uncertain`: it may have been decided. Both come within 60 s. An ask's `value` crosses sealed to that worker's key (below). |
 | `secret_grants {}` | the owner, `approves_secrets` plugins; agents their own | `{grants: [grant]}`. |
 | `secret_revoke {grant}` | the owner, `approves_secrets` plugins; an agent its own | `{}`. |
 | `secret_audit {before?, limit?}` | the owner, `approves_secrets` plugins | `{entries: [entry], more}`, newest first, `seq` below `before`. |
@@ -2064,7 +2166,8 @@ Agents inside a sandbox, and a person's agents, are below.
 
 A request: `{id, access, at_ms, expires_ms, requester, items?, save?, ask?, confirm?,
 reason?, command?, scopes}`. `access` `read`, `save`, `ask`, or `confirm`; `requester` `{kind: agent, conversation_key, title?,
-provider?, project?, sandbox?, person?, worker?}`, `worker` the name of another worker the agent runs on; each item
+provider?, project?, sandbox?, person?, worker?}`, `worker` the name of another worker the agent runs on, or
+`{kind: worker, name?, also?: [{request, name}]}` for the card a worker raised itself ([below](#a-workers-own-card)); each item
 `{reference, provider, vault, title, kind, field}`; `save` `{provider, scheme, vault: {id,
 name}, title, fields: [NAME], vaults: [{id, name}]}`, `vaults` those the owner may pick
 instead (visible to agents and writable, the agent's first); `ask` `{label, origin?}`, the
@@ -2081,6 +2184,21 @@ waits on it now and it has 2 minutes left; calls confirming the same config shar
 16 are open for one requester, a sandbox's agents together, and 64 for all agents of the worker
 (the owner's terminal's are not among those): past that a call that needs a new card is
 `secrets_failed`, saying to wait for the owner's answer.
+
+#### A worker's own card
+
+While `[owner] agents_may` or shared launch settings wait for the owner, the worker holds one card
+for them, `confirm` with subject `owner_agents`, made from its own settings with no call: none asks for it or
+adds words to it. It has no `reason`, `command`, or limit in time (`expires_ms` is year 9999); its `id` and
+`confirm.hash` come from the lines it shows, so another change is another card, and a yes to the older one is
+`secrets_expired`. It ends once decided, or when nothing waits. A denied change raises no card again until it
+changes. Where no app with a `public_url` runs, the coordinator's or the worker's own, the worker also tells the owner
+of each new card, once while it runs, by a `posted` alert.
+
+Of another worker's requests no agent asked, a worker passes on this card alone. It takes the lines, and only those in
+the forms it writes itself for `agents_may` and launch settings; everything else, the title included, it writes anew, the
+worker's name from the coordinator's list. It drops a card with any other field set, one whose `id` or `hash`
+the lines do not give, and a second one of the same worker.
 
 A grant: `{id, subject, access, scope, items, created_ms, expires_ms?, request}`,
 `subject` `{kind: conversation, key}` or `{kind: project, name, person?}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant
@@ -2151,7 +2269,7 @@ Event `secrets {changed}` (topic `secrets`): what to read again, of `requests`, 
 `audit`, `policy`, and `providers`. `requests` is also told when another worker's changed or its
 link came or went.
 
-Over the coordinator's link a worker answers `secret_requests` and `secret_decide` alone, and only
+Over the coordinator's link a worker answers `secret_requests` and `secret_decide` (without `also`) alone, and only
 for one of the owner's own workers, which adds `passed {plugin?, sealed?}`. `plugin {name, apps}` is
 the plugin that asks there (`apps`: the app plugin), held to this worker's own policy for one of
 that name; without it, the owner's terminal asks. `sealed {data, key}` stands for `value`, which is
@@ -2243,11 +2361,11 @@ These carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "sandbox", instance, sandbox, dir, inside, claude, codex, agy, login, shared, bridge}]}`, the targets whose login is this worker's own (`login: "own"`; the coordinator's proxy asks for the rest, `"coordinator"`): each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a sandbox, whose link serves them there), whether it gets the Claude login (`claude`) and the Codex and Antigravity logins beside it (`codex`, `agy`: only the host's own agents for now, never a person's), and its skills and tools (`shared` `{skills, mcp, tools?}`, for the [tools plugin](#shared-skills-and-mcp-tools)), both from the [resolver](#sharing) for that target: the admin's sandboxes (`claude` always), and each person's sandboxes (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/sandboxes/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that sandbox alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
+| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "sandbox", instance, sandbox, dir, inside, claude, codex, agy, login, shared, bridge, reserve?}]}`, the targets whose login is this worker's own (`login: "own"`; the coordinator's proxy asks for the rest, `"coordinator"`), and again, with `reserve: true` and a private folder of their own, the coordinator's that this one serves while the coordinator does not answer: each connection to such a socket only brings one the worker accepted (`SCM_RIGHTS`), answered with `0x06` once it is taken: each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a sandbox, whose link serves them there), whether it gets the Claude login (`claude`) and the Codex and Antigravity logins beside it (`codex`, `agy`: only the host's own agents for now, never a person's), and its skills and tools (`shared` `{skills, mcp, tools?}`, for the [tools plugin](#shared-skills-and-mcp-tools)), both from the [resolver](#sharing) for that target: the admin's sandboxes (`claude` always), and each person's sandboxes (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/sandboxes/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that sandbox alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
 | `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta sandbox` calls it before a sandbox starts. `{}`. |
 | `proxy_target {sandbox}` | any, on a person's worker (`vendetta sandbox` asks it) | Asks the admin over the link to make the sandbox's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served, claude_login}`, each folder, whether the admin's git proxy serves (without it, no git folder comes), and whether the sandbox takes the admin's Claude login. `proxy_unavailable` without a link to the admin. |
 | `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. |
-| `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's, else the coordinator's); every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. |
+| `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, reserve?, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's while a target takes it, else the coordinator's); `reserve` `{state, label, text}`, joined to a coordinator that runs the proxy: this worker's login while the coordinator does not answer, `state` `off`, `starting`, `missing`, `expired`, `ready`, or `in_use`, `label` and `text` in words, with what to do; every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, codex, agy}`,
 the access token's expiry only; `codex` and `agy`, while some target gets the Codex or
@@ -2400,12 +2518,12 @@ config; the endpoint's plugin asks for it with `app_address`.
 
 | Method | Callers | Result |
 |---|---|---|
-| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"coordinator"\|"coordinator-app"\|"public:PLUGIN:NAME", instance?, port, path?, public?}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, and, while `coordinator.toml` exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only), that file's `listen` port and its enabled `[plugins.app]`'s `listen` port (served as NAME`-app`); then each public path a plugin holds that the plugin's table's `public` lists, with `path` and `public: true`. |
+| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"web"\|"coordinator"\|"coordinator-app"\|"public:PLUGIN:NAME", instance?, port, path?, public?}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, `vendetta-web`'s 8742 while the plugin's table has a `web` key, and, while `coordinator.toml` exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only), that file's `listen` port and its enabled `[plugins.app]`'s `listen` port (served as NAME`-app`); then each public path a plugin holds that the plugin's table's `public` lists, with `path` and `public: true`. |
 | `expose_public {name, port, path}` | supervised plugins | `{}`. Asks for loopback `port` on the internet at `path` (`/NAME` or under it, at most 128 bytes; `name` a lowercase label of at most 32), held while this connection lives; the same name again replaces it. At most 2 names per plugin; a name another plugin holds is refused. Publishes `expose` when it changes. |
 | `public_address {name}` | supervised plugins | `{url, state}` for the caller's own `name`: `url` `wss://HOST:8443/PATH` once the plugin that exposes serves it, else null; `state` as its target's, `off` before a report. |
 | `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `people add` and `remove` call it, then poll `tailnet`. `{}`. |
 | `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. A report over the limits below is refused. |
-| `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `people add` read it. |
+| `app_address {}` | any | `{url, port, web_address?}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port, each `null` without an endpoint, and the web app's address its links open at, when set. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `people add` read it. |
 | `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note` (the plugin's, else the state's, then "Until then: PORT ADDRESS" while waiting or unavailable); or `{plugin: "unavailable", node: null, targets: []}`. |
 
 `node`: `{host, tags, ports}` (every port tailscale serves, anything's), or `{error}`.
@@ -2442,8 +2560,8 @@ and its own methods below, and refuses the rest.
 
 | Method | Callers | Result |
 |---|---|---|
-| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
-| `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, icon?, run?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. `run`: set for a [run](#hosts)'s worker, its kind as `list_projects` gives it: what its agents' chats show. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
+| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?, web_address?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none, with the web app's address its links open at. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
+| `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, state: "linked"\|"needs_update"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, icon?, run?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `needs_update`: linked by a link protocol older than 8. The coordinator still tells it its update and its [proxies](#the-coordinators-proxies)', but no other worker reaches it, nor it them: a call to it or of its own is refused `worker_unreachable: NAME needs the update`, and no listing has it. A worker whose coordinator is the older one sends it no call: `coordinator_unreachable: the coordinator needs the update`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. `run`: set for a [run](#hosts)'s worker, its kind as `list_projects` gives it: what its agents' chats show. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
 | `worker_set_icon {id, icon?}` | the owner | `{}`: sets worker `id`'s icon, none for its default; refused `invalid icon:` outside the set and not one emoji. The coordinator keeps it in its registry; a worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. Event `workers`. |
 | `plugin_installs {}` | the owner, at their terminal (no agent or plugin), on a worker | `{version, entries: [{id, plugin, source, commit, asks, confirmed, retry?, workers: [{id, name, state}]}]}`: the coordinator's [fleet installs](/running/coordinator/#installing-plugins-on-every-worker), one entry per plugin, source (without user info), commit, and asks some worker's config turns on and lacks. `state` is `{state: "needs_confirm"\|"installing"\|"installed"}`, `{state: "failed", reason}`, or `{state: "keeps", source}`; `commit` is empty where no worker could read one. A worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. `vendetta plugin fleet list` prints those unconfirmed or failed somewhere. |
 | `plugin_install_confirm {id}` | as `plugin_installs` | The entry, `confirmed`: every worker that turns its plugin on installs it, now and later; the coordinator pins its `source` and `commit` in the untargeted `[[shared]]` (none for Vendetta's own) before it records the confirmation. Refused `install_unknown:` for no such entry and `install_refused:` for one with no commit. `vendetta plugin fleet confirm ID`. |
@@ -2454,10 +2572,11 @@ and its own methods below, and refuses the rest.
 | `coordinator_cancel_invite {name}` | a worker, on its link | Ends the code `coordinator_invite_for` gave it for host `name`, used or not: no machine joins with it any more. `{}`, also when there is none. |
 | `coordinator_provisioned {}` | a worker, on its link | `{workers: [{id, name, linked, unlinked_ms}]}`: the workers it made; `unlinked_ms` how long one has not been linked. |
 | `coordinator_remove_provisioned {id}` | a worker, on its link | As `coordinator_remove`, for a worker it made only. `{}`. |
-| `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. `{}`. |
+| `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. The [deletions that wait](#deletions-that-wait) for it count as confirmed. `{}`. |
 | `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
 | `rollout_start {revision}` | the owner, on the coordinator | Starts a [rollout](#rollouts): the rollout. |
 | `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |
+| `coordinator_compare {}` | the owner, on the coordinator | `vendetta coordinator compare`: how the lists the coordinator joins itself differ from the answers one worker gives for the fleet, as counts, keys, and field names, with no title or message. Refused `busy:` while the coordinator is loaded or another runs. |
 
 A worker `id` is 16 lowercase hex digits. Every key a coordinator reports of a worker is
 wrapped as that worker's, as a host wraps a sandbox's:
@@ -2481,15 +2600,16 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-Every link speaks link protocol 6 or 7 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 7);
-anything outside that range is refused.
+A link speaks link protocol 6 to 10 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+that range is refused. Calls between workers go over 8 and newer alone (`CALLS_PROTOCOL`): a worker that
+speaks an older one is linked for its update.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
 first line is the worker's:
 
 | First line | Answer |
 |---|---|
-| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git, tools?}, protocol?}}` (`protocol` set when ≥ 7), and the link stays open. |
+| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git, tools?}, protocol?}}` (`protocol`: the coordinator's newest, to a hello of 7 or more), and the link stays open. It speaks the older of the two; a worker that could speak a newer one than its hello said closes it and says hello again. |
 | `{"join": {code, name, …}}` (`join`) | `{"joined": {worker_id, token}}`, then the connection closes. |
 | `{"leave": {worker_id, token}}` (`leave`) | `"left"`, then the connection closes. |
 
@@ -2499,7 +2619,13 @@ coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
 `refused`. A channel the coordinator does not serve is answered `closed`. A worker's
 `hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which apps
-fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made.
+fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made. Once
+a minute it opens the WebSocket there of each linked worker, sending nothing. `list_workers`
+leaves out an address where nothing serves (it refuses the connection, or answers HTTP with
+no WebSocket) until one opens; an address that has opened stays through two such misses,
+counted at most once a minute. One the coordinator can't judge stays listed, since devices may
+reach what it can't: a name that does not resolve there, no answer in time, no route, a
+certificate it does not trust, or a path other than `/v1`.
 
 ### Routing
 
@@ -2525,7 +2651,8 @@ it; one not linked, or every one while this worker's link is down, is refused
 
 A call by such a handle, or by a wrapped `conversation_key`, goes through the
 coordinator to that worker, which runs it as its owner's call; the worker it came from
-checked its caller's rights first. `create_agent {place: "WORKER"}` (or
+checked its caller's rights first. The same rule holds on each worker: an agent may close, quit,
+resume, and restart any agent on it, declared ones too. `create_agent {place: "WORKER"}` (or
 `"WORKER/PLACE"`) starts the agent on that worker, its `cwd` that worker's own, the
 owner's only. Every call about one agent is routed so: `send_message`, `send_image`,
 `interrupt_agent`, `close_agent`, `close_idle_agent`, `kill_agent`, `restart_agent`,
@@ -2535,32 +2662,66 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 `process_replaced`, `conversation_unsaved`, `agent_instructions`, and `keep_agents` and `ephemeral_agents`, which
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
-that worker: `prompts` and `cancel_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
+that worker: `prompts`, `cancel_prompt`, and `edit_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
 `secret_decide` for an approval card, also `WORKER/<id>`. [Notes between
 people](#notes-between-people) are read and written on the worker whose chat they are in.
 While this worker's link or that worker's is down they are refused `worker_unreachable`, prompts
 asked for by id being `unanswered` instead; one that reached the other worker, whose answer did
-not come, fails `worker_uncertain`: it may have run. A call that is only for a worker's own agents, such as
+not come, fails `worker_uncertain`: it may have run. One that changes something, but for
+`secret_decide`, is asked again before that, for up to 10 s out of reach, and runs once. A call that is only for a worker's own agents, such as
 `focus_agent`, is refused `worker_unsupported` with why.
+
+#### A worker's agents
+
+A worker tells the coordinator its live agents, only those that changed (from link protocol 9;
+one that speaks less is named with an `error` that it needs the update): `{"agents": {seq,
+whole?, changed?: [[number, agent]], gone?: [number], sum?}}`. The first line on a link is `whole`;
+each later one has the `seq` after the last, and `sum`, of the whole list, comes once a minute.
+`agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A change
+goes at once, those within 500 ms of it together. The coordinator answers a missed line or another
+sum `{"agents_again": {}}`: the next line is whole. It sends the other workers an `agents` event
+only when a list changed. A linked worker none of whose lines it could take for 150 s, as one that
+cannot read its own list, is named with an `error` until the next.
 
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the
 coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
-linked worker whose call failed as `{id, name, error}`),
-`fleet_call {key, history, method, params}`, or `{worker, method, params}` for what that worker
-gave an id, `fleet_create {worker, params}`,
-`fleet_host {worker, method, params}` (a method that takes `at`, such as a [host](#hosts)'s,
-on the worker named `worker`, for the owner, whom the asking worker checked),
-`list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
-the worker that runs the Master, below), `fleet_schedule {worker, method, params}`
-(`run_schedule` on the worker a [schedule](#schedules) runs on), `fleet_chats_deleted {deleted}`
+linked worker whose call failed as `{id, name, error}`; `list_agents` from what each
+worker [told](#a-workers-agents), its agents' `id`s empty),
+`fleet_call` (below),
+`list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?, web_address?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, and `web_address`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_chats_deleted {deleted}`
 (conversations of its own it deleted, `[{conversation, processes}]`, which the coordinator keeps
 until the worker its app is relayed to deleted its plugins' chats of them with
 `delete_bound_chats {deleted, app}`, each `conversation` wrapped, a call only the coordinator's
 link makes: refused with `app` while the coordinator's app is not connected there, it answers
 `{topics, left}`, `left` the keys to ask again, as of a worker that does not answer; one that runs
-again in another process keeps its chats), the project calls below,
-and its [lease](#leases) and schedule calls.
+again in another process keeps its chats), the project calls below, the [message log](#the-message-logs-copy)'s,
+`fleet_delete_later {agent, exited}` and `fleet_take_back_deletion {agent}`
+([deletions that wait](#deletions-that-wait)), and its [lease](#leases) and schedule calls.
+
+`fleet_call {method, params, key?, history?, worker?, master?, origin?, request_id?}` is one whole
+call: on this worker, for this agent, do this. It names one of:
+
+- `key`: an agent's process key or, with `history`, its conversation's, wrapped. An `id` in
+  `params` is found again by it on the worker that runs it. When that process has ended, the call,
+  a stop too, goes to the one that runs its conversation now; one that changes something waits up to
+  3 s for it. `restart_agent` goes to the named process alone.
+- `worker`: a worker by its id or name, for what that worker gave an id (above), a method that
+  takes `at`, such as a [host](#hosts)'s, `create_agent`, `read_final`, and `run_schedule` and
+  `trigger_schedule` of a [schedule](#schedules) that runs there.
+- `master: true`: the worker that runs the Master, for `start_master {}` and
+  `master_feed {text, name}`.
+
+The coordinator sends it to that worker as a `fleet_call` too, in that worker's own keys and
+naming no worker, which runs it as its owner's: the asking worker checked its caller. One whose `params` hold
+`for_agent: true` is made for an agent in the owner's place, and runs with no more than an agent there may;
+a worker that does not know it refuses the call, `worker_unsupported` here. `origin`
+says who speaks, for `send_message`, `send_image`, `create_agent`, and `deliver_first`, as the
+asking worker decided it; without one the words are `unconfirmed`. The worker that runs the call
+keeps its answer under `request_id`, a refusal too, whatever its method, as for
+[retried commands](#retried-commands), and gives it to the same asking worker alone. A refusal,
+and the answer of a method not listed there (but for `delete_agent` and `team_update`), is never
+saved: after a restart it is uncertain.
 
 A worker on a [host](#hosts) another worker made is refused each of these `provisioned_host:`,
 and reaches no other worker, but for what is its own: `coordinator_app`, `lease_acquire`
@@ -2579,9 +2740,50 @@ and more than 256 KiB of deleted chats waiting are refused too; of its `places`,
 named `host` or as a sandbox are left out, as are an `os` or `tags` no place has. Its `reads`,
 `paired`, and `plugins_state` are ignored, and its pipe to `tools:coordinator` shut. It makes no
 runs: the `runs` and `run` places in its `list_projects` are left out of a `fleet_list`, and a
-`fleet_create` it answers with the job of one is refused `provisioned_host:`. Of `secret_*` a worker
+`create_agent` it answers with the job of one is refused `provisioned_host:`. Of `secret_*` a worker
 serves approval cards alone over the coordinator's link, and these and `host_*` to the owner's
 workers only (`owner_only:`).
+
+#### Deletions that wait
+
+The owner's `delete_agent` of an agent whose worker is not linked, or needs its update, is kept by
+the coordinator, which has that worker do it once it is linked: `fleet_delete_later {agent, exited}`,
+answered the deletion, `{asked_ms, state, computer?, reason?}`, `computer` its worker's name. A conversation has one: asked for again, it is
+the one that waits already. Its `state` is:
+
+- `waits`: its worker is off. `take_back_deletion` ends it.
+- `sent`: its worker was asked, and is deleting it.
+- `refused`: its worker kept it, `reason` says why, and the owner is alerted once. It is asked
+  `unless_kept`: one the owner keeps there stays, with `exited` too. Asked for again it waits anew.
+
+It leaves the list once its worker deleted the conversation, or was removed from the coordinator.
+The coordinator tells every worker of the owner's the whole list as `shared` with `store:
+"deletions"`, no `shared_set` changing it, and each publishes `deletions`, `agents`, and `history`.
+`list_agents` and `list_history` give an entry's own as `deletion`, without its key.
+
+#### The message log's copy
+
+A worker copies its message log to the coordinator. Each call is about the calling worker's own copy,
+and none reads what is in one. `log_at {heard?}`, `log_copy {changes}`, and `log_anew {}` answer
+`{at, wants, gone, full}`: the place the copy stands at (none in a new one), files still to come
+(`[{hash, have}]`), the next chats deleted there that the worker deletes too, until it names the last one's `rev` as
+`heard`, and whether the coordinator has too little room. `changes` holds what changed after its `from`, 500
+at most; it is taken only when `from` is where the copy stands, together with its `to`. `log_anew` begins
+another copy, when the worker's log is not the one copied before; the earlier ones stay, but for deleted
+chats. `log_delete {gone}` drops deleted chats ahead of the rest, on a full disk too, and `log_file
+{hash, offset, data}` adds base64 bytes to a file, `data` null when the worker has it no more. A failed
+batch is refused without its words. `log_sums {chats}` (ids, 100 at most) answers `{at, chats: {ID: {rows,
+newest, hash}}}`: where the copy stands, and of each chat how many rows it has, their newest change and a
+hash over their keys and change numbers, by which its worker checks about once an hour that nothing is
+missing. A chat deleted there is left out.
+
+A chat's session files, its harness's own, follow the log. `log_session_at {chat}` answers `{files}`, each
+`{name, size, modified}` as the copy has it, `modified` null while the rest is to come, and `files` null
+for a chat it does not have. `log_session_pieces {chat, name}` answers `{pieces}`, each `{size, hash}`: the
+worker sends again from the first that differs. `log_session_put {chat, name, from, hash?, data?, modified?}`
+puts the next piece, 256 KiB at most, `data` packed with gzip and in base64, `hash` the SHA-256 of what is
+in it; the file ends there, so what was after `from` goes. `modified` comes with the last. It answers
+`{taken, full}`.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;
@@ -2616,14 +2818,14 @@ worker's own plugins and HUD read its own.
 ### The coordinator's plugins
 
 `coordinator.toml`'s `[plugins.app]` and `[plugins.ntfy]` run on the coordinator, with
-their state in its `plugins/vendetta/`, once a first worker links. Each of their control
-connections is relayed to one linked owner worker (never one on a host another worker
+their state in its `plugins/vendetta/`, once a first worker links. All of a plugin's control
+connections are relayed to one linked owner worker (never one on a host another worker
 made), `master_worker` first, else the first enrolled: the coordinator opens a channel, says `hello {plugin: "relay:NAME"}`, and
-passes the plugin's frames through. The worker serves the channel in its own process
+passes the plugin's frames through, with the worker's id on each key and prompt that worker names as its own, and off it again on the way in. The worker serves the channel in its own process
 as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its calls carry that plugin's rights and see the fleet; the channels the
 coordinator opens for routing stay owner calls that see only that worker's own. The
-coordinator answers `list_workers` and `worker_set_icon` itself, the latter for the app alone (`admin_only:` for any other plugin). When the relayed worker's link ends, so does
-the plugin's connection, and it connects again through the next linked worker.
+coordinator answers `list_workers` and `worker_set_icon` itself, the latter for the app alone (`admin_only:` for any other plugin). When the relayed worker's link ends, so do
+the plugin's connections, and it connects again through the next linked worker, which it keeps while a connection is open.
 
 The relay hello also carries `references`: every `{ secret = REF }` in
 `coordinator.toml`'s plugin tables, as `ConfigReference`s whose `plugin` is
@@ -2711,7 +2913,8 @@ from the copy it last heard, never its saved file. A
 worker's first link adds what it held alone with `shared_merge {store, value}`. While the
 coordinator is down, a change is refused `coordinator_unreachable`. A team update for a
 manager on another worker goes there as `team_update {manager, text, update, name,
-request?}`, which only the coordinator's link may call. From a [host](#hosts) another worker
+request?}`, which only the coordinator's link may call. An `update` for a manager not running
+is refused `worker_starting` in that worker's first 3 minutes: ask again. From a [host](#hosts) another worker
 made, the coordinator passes on a team update alone, to a manager with an agent of that host
 in its team, six a minute, and adds `host`; the manager gets the text quoted. A manager's `create_agent {place}`
 on another worker adds the agent to its team, muted, and answers `team` and `muted`; it
@@ -2823,12 +3026,12 @@ it dispatches: a stale claim never runs. A claim the coordinator cannot hear run
 the cache and is kept (`unsynced`) until the link is back. A scheduler or
 `vendetta schedule` beside the worker reaches the link through the worker's
 `schedule_sync {method, params}`; only the owner and the scheduler touch the Master's
-schedules. `run_schedule` on another worker's schedule runs it there; a trigger's
-outcome there is `elsewhere`. Each worker keeps the history of its own runs, and
-`schedule_history` lists every linked worker's, an agent seeing another's only of a schedule
-listed here that does not prompt the Master, since that schedule was made. On join,
-the schedules a worker kept alone become the coordinator's; on leave, it keeps those it
-was the target of.
+schedules, and the worker dates a new record itself (`created_minute`). `run_schedule` on
+another worker's schedule runs it there; a trigger's outcome there is `elsewhere`. Each
+worker keeps the history of its own runs, and `schedule_history` lists every linked
+worker's, an agent seeing another's only of a schedule listed here that does not prompt
+the Master, from the minute after that schedule was made. On join, the schedules a worker
+kept alone become the coordinator's; on leave, it keeps those it was the target of.
 
 ### Rollouts
 
@@ -2841,15 +3044,18 @@ anything else is refused `release_refused`. A coordinator cannot make a worker r
 the owner's workers did not sign.
 
 A rollout installs one revision everywhere together: the coordinator first, then every
-enrolled worker at once, each with its triple's release. Each is healthy once it relinks
+enrolled worker but the [hosts](#hosts) workers made at once, each with its triple's release. Each is healthy once it relinks
 with the new build, answers, and its plugins are up. If any fails, every one returns to
-the previous revision. `rollout_start` is refused while one runs or while a linked
-worker's triple has no release. A rollout is `{revision, previous?, phase:
+the previous revision. `rollout_start` is refused while one runs, or while one of
+those workers is not linked or its triple has no release. A rollout is `{revision, previous?, phase:
 "coordinator"|"workers"|"rolling_back"|"done"|"rolled_back", started_ms, ended_ms?,
-coordinator, workers: [{id, state, error?}]}`, each state `waiting`, `applying`,
+coordinator, workers: [{id, state, error?}], left_out?: [{id, name, made_by?, run?,
+link_protocol, cut_off?}]}`, each state `waiting`, `applying`,
 `healthy`, `failed`, or `rolled_back`. A worker also has `sandboxes`, what its sandboxes'
 update did once it was healthy (`started`, `running`, `done`, `failed`, or `unreachable`),
-and `sandboxes_error`; it never moves the phase. `list_workers` lists each linked worker's
+and `sandboxes_error`; it never moves the phase. `left_out` is the made hosts, followed as
+they come and go until the rollout ends: `made_by` names the worker that made it, `run` marks
+a run, and `cut_off` one whose last `link_protocol` the coordinator's release no longer speaks. `list_workers` lists each linked worker's
 `sandboxes` with `outdated`, and `list_sandboxes` marks a sandbox made from another image
 than this install's `outdated`.
 

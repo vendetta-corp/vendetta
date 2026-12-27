@@ -86,9 +86,11 @@ over 120 times at once waits for the rest, two a second.
 Manage the fleet from one of your own workers.
 
 A made host is told every project's name, git address, checkout paths, default place, and workflow
-names, and your other workers' names, ids, systems, and tags. It is also told the fleet's teams,
-mutes, order, and pins with their chats' ids, the shared settings, placement rules, and plugins, and
-which workers run the Master and the [jobs that run once](coordinator.md#jobs-that-run-once).
+names, and your other workers' names, ids, systems, and tags. It is also told which of its own
+agents a project file declares, the fleet's teams,
+mutes, order, and pins with their chats' ids, the shared settings that apply to it, placement
+rules, and plugins, and which workers run the Master and the
+[jobs that run once](coordinator.md#jobs-that-run-once).
 
 Beside its agents, everything on the host can use what the host is given:
 
@@ -159,6 +161,13 @@ jobs:
 The runner has 10 minutes from the start to join, and the queue, your setup and Tailscale all count.
 Keep the setup short, and leave a long build to the agent.
 
+If yours is no release, such as a build of main, write `main` for VERSION, or in Vendetta's own repository
+use `./integrations/github-action`. The runner then installs GitHub's build of the commit your worker runs,
+which GitHub keeps for 30 days when that commit's `after-merge` run on main is green. Without one, as for a
+build of your own, it takes the newest such build of main, which also works with an older coordinator. The
+run's log says which it took and why. A release after `@` does not change that: it picks the action's script,
+not the Vendetta installed. So a build of main runs in a job that holds the token agents push with.
+
 **Tailscale**, by which the runner reaches your coordinator. In the policy file, let the tag reach the
 coordinator's port and nothing else: code on the runner can add machines with this tag, also after the
 run is over. A rule that lets everything (`*`) reach everything covers the tag on both sides. Narrow
@@ -183,8 +192,8 @@ which are no secrets, as the repository's variables `TS_CLIENT_ID` and `TS_AUDIE
 **The token** agents push with: a [fine-grained one](https://github.com/settings/personal-access-tokens/new)
 for this repository alone, with **Contents** and **Pull requests** set to read and write. Save it as
 the repository's secret `VENDETTA_GH_TOKEN`. Pushes made with it start your other workflows.
-Without it a new run fails with "github-NAME ended before its worker linked" and a link to the run's
-page, where the checkout step says `Input required and not supplied: token`.
+Without it a new run fails with "github-NAME ended before its worker linked: Input required and not
+supplied: token" and a link to the run's page.
 
 What to know before you use it:
 
@@ -209,7 +218,7 @@ started, when GitHub has ended any job of it.
 |---|---|
 | `vendetta host list [--json]` | Hosts made here (kind, state, sizes, disk used, linked) and your `[hosts]` SSH hosts. |
 | `vendetta host start NAME` / `stop NAME` | A start waits until its worker links again. |
-| `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Refused while its agents run, as `destroy` is; one you stopped first stays stopped. This updates the Vendetta inside too, which is the image's. A [rollout](coordinator.md#update-every-host) can't: with a made host in the fleet it fails, and every worker goes back. |
+| `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Refused while its agents run, as `destroy` is; one you stopped first stays stopped. This updates the Vendetta inside too, which is the image's. A [rollout](coordinator.md#update-every-host) leaves made hosts out, linked or not: update each after it, once its maker has the release. |
 | `vendetta host shell NAME [-- COMMAND]` | A root shell inside, through its guest agent. |
 | `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them: `vendetta host stop NAME` first gets around it. A run goes once it is over at its service, whatever runs there. |
 | `vendetta host options [--json]` | The kinds this worker can make, their default sizes, and the VM folder's budget. |

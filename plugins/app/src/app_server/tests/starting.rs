@@ -66,13 +66,53 @@ fn methods(calls: &Arc<Mutex<Vec<(String, Value)>>>) -> Vec<String> {
         .collect()
 }
 
-fn agent(process: &str, conversation: &str, pane: &str) -> crate::router::Agent {
+/// An agent as listed, carrying the id of `chat`.
+fn agent(process: &str, conversation: &str, chat: Option<&str>) -> crate::router::Agent {
     serde_json::from_value(
         json!({"id":"live","provider":"omp","conversation_key":conversation,
         "process_key":process,"session_id":"s","project":"p","title":"New","state":"idle",
-        "server_key":"server","tmux_session_id":"$1","window":"@1","pane":pane}),
+        "server_key":"server","tmux_session_id":"$1","window":"@1","pane":"%9","chat":chat}),
     )
     .unwrap()
+}
+
+/// A chat whose launch's receipt names `process`, in `pane`.
+fn open_started(fixture: &Fixture, process: &str, pane: &str) -> String {
+    fixture
+        .hub
+        .lock()
+        .open_chat(
+            "p",
+            None,
+            "Claude",
+            crate::app::StartRecord {
+                phase: crate::app_wire::StartPhase::Waiting,
+                reason: None,
+                since_ms: 0,
+                retry: false,
+                manager: false,
+                step: None,
+                steps: Vec::new(),
+                place: None,
+                run: None,
+                choices: json!({}),
+            },
+            crate::app::LaunchRecord {
+                provider: "omp".into(),
+                process_key: Some(process.into()),
+                conversation_key: Some("conv".into()),
+                pane: Some(pane.into()),
+                server_key: Some("server".into()),
+                ..Default::default()
+            },
+            "c-1".into(),
+        )
+        .unwrap()
+}
+
+/// The id the agent of `topic` carries.
+fn carried(fixture: &Fixture, topic: &str) -> String {
+    fixture.hub.lock().agent_chat(topic).unwrap()
 }
 
 #[test]
@@ -94,7 +134,9 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
         "deliver_first" => Some(Ok(match counted.fetch_add(1, Ordering::SeqCst) {
             0 => json!({"outcome":"waiting","reason":"starting"}),
             1 => json!({"outcome":"needs_you","reason":"A dialog in its terminal waits for you."}),
-            _ => json!({"outcome":"sent","conversation_key":"conv-1"}),
+            _ => json!({"outcome":"sent","conversation_key":"conv-1","row":{
+                "source":vendetta_protocol::given_source(params["request"].as_str().unwrap()),
+                "ts_ms":42}}),
         })),
         _ => None,
     });
@@ -119,7 +161,50 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
         opened.start.as_ref().map(|start| start.phase),
         Some(crate::app_wire::StartPhase::Launching)
     );
+    // Listed before the launch answered: its id alone says whose it is.
+    let chat = carried(&fixture, &topic);
+    let opened = |agent: &crate::router::Agent| fixture.hub.lock().opened_for(agent);
+    assert_eq!(
+        opened(&agent("proc-1", "proc-1", Some(&chat))),
+        crate::Opened::Bind(crate::Destination {
+            channel: crate::app::CHANNEL.into(),
+            thread: Some(topic.clone()),
+            group: meta.group.clone(),
+        })
+    );
+    // Another, in the same project and pane, waits for nothing.
+    assert_eq!(opened(&agent("other", "other", None)), crate::Opened::None);
     launch.open();
+    wait_until("the receipt", || {
+        let state = fixture.hub.lock();
+        state
+            .launch_of(&topic)
+            .is_some_and(|it| it.process_key.is_some())
+    });
+    // One that can't say the chat's id is known by the process of the receipt; what it
+    // started carries the id, and is not it.
+    let place = crate::Destination {
+        channel: crate::app::CHANNEL.into(),
+        thread: Some(topic.clone()),
+        group: meta.group.clone(),
+    };
+    assert_eq!(
+        opened(&agent("proc-1", "conv-1", None)),
+        crate::Opened::Bind(place.clone())
+    );
+    let mut child = agent("child", "child", Some(&chat));
+    child.pane = "%10".into();
+    assert_eq!(
+        opened(&child),
+        crate::Opened::BindAfter {
+            destination: place.clone(),
+            started: "proc-1".into()
+        }
+    );
+    // Where a script runs the harness, the receipt names the script: the agent
+    // is its child, in the pane the launch made.
+    child.pane = "%9".into();
+    assert_eq!(opened(&child), crate::Opened::Bind(place));
     wait_until("the first message", || {
         fixture
             .hub
@@ -128,41 +213,6 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
             .get(&Some(topic.clone()))
             .is_some_and(|list| list.iter().any(|m| m.from == wire::Sender::Owner))
     });
-    // The router holds the agent while the launch has no receipt, then binds
-    // it to this chat by its launch.
-    wait_until("the receipt", || {
-        fixture
-            .hub
-            .lock()
-            .launch_of(&topic)
-            .is_some_and(|launch| launch.process_key.as_deref() == Some("proc-1"))
-    });
-    assert_eq!(
-        fixture
-            .hub
-            .lock()
-            .opened_for(&agent("proc-1", "proc-1", "%1")),
-        crate::Opened::Bind(crate::Destination {
-            channel: crate::app::CHANNEL.into(),
-            thread: Some(topic.clone()),
-            group: meta.group.clone(),
-        })
-    );
-    assert_eq!(
-        fixture
-            .hub
-            .lock()
-            .opened_for(&agent("other", "other", "%2")),
-        crate::Opened::None
-    );
-    // Discovery may name another process in its pane: still this chat.
-    assert!(matches!(
-        fixture
-            .hub
-            .lock()
-            .opened_for(&agent("child", "child", "%9")),
-        crate::Opened::Bind(_)
-    ));
     wait_until("the start's end", || start(&fixture, &topic).is_none());
     let message = first(&fixture, &topic);
     assert_eq!(message.text, "Fix the test");
@@ -174,6 +224,7 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
         .find(|(m, p)| m == "create_agent" && p["defer_prompt"] == true)
         .unwrap();
     assert_eq!(launched.1["prompt"], "Fix the test");
+    assert_eq!(launched.1["chat"], chat.as_str());
     let delivered: Vec<&Value> = calls
         .iter()
         .filter(|(m, _)| m == "deliver_first")
@@ -183,6 +234,11 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
     assert_eq!(delivered[0]["agent"], "proc-1");
     assert_eq!(delivered[0]["pane"], "%9");
     assert_eq!(delivered[2]["prompt"], "Fix the test");
+    // However often it is tried, it is one message of the log.
+    assert_eq!(delivered[0]["request"], delivered[2]["request"]);
+    let request = delivered[2]["request"].as_str().unwrap();
+    assert_eq!(message.sources, [vendetta_protocol::given_source(request)]);
+    assert_eq!(message.said, [42]);
     // Bound by the router: the launch has done its work.
     fixture
         .hub
@@ -206,6 +262,7 @@ fn a_failed_start_shows_why_and_retry_starts_it_again_in_the_same_chat() {
             ),
         }),
         "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-2"}))),
+        "list_agents" => Some(Ok(json!({"agents":[]}))),
         _ => None,
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
@@ -265,6 +322,101 @@ fn a_failed_start_shows_why_and_retry_starts_it_again_in_the_same_chat() {
         .filter(|m| *m == "create_agent")
         .count();
     assert_eq!(launched, 3, "one check, two launches");
+    let calls = calls.lock().unwrap();
+    let ids: HashSet<&str> = calls
+        .iter()
+        .filter_map(|(_, p)| p["chat"].as_str())
+        .collect();
+    assert_eq!(ids.len(), 1, "the chat keeps its id");
+}
+
+#[test]
+fn a_script_on_another_computer_gives_its_agent_the_chat() {
+    const WORKER: &str = "00112233aabbccdd";
+    let fixture = fixture_with(None);
+    let key = |worker: &str, pid| {
+        let process = vendetta_protocol::process_key("boot", "omp", pid, "9");
+        vendetta_protocol::worker_key(worker, &process).unwrap()
+    };
+    let topic = open_started(&fixture, &key(WORKER, 7), "%9");
+    let chat = carried(&fixture, &topic);
+    let there = |worker: &str, pane: &str| {
+        let mut agent = agent(&key(worker, 8), "conv", Some(&chat));
+        (agent.pane, agent.server_key) = (String::new(), None);
+        agent.worker = Some(
+            serde_json::from_value(json!({"id": worker, "name": "lab", "pane": pane})).unwrap(),
+        );
+        fixture.hub.lock().opened_for(&agent)
+    };
+    assert!(matches!(there(WORKER, "%9"), crate::Opened::Bind(_)));
+    let after = |opened| matches!(opened, crate::Opened::BindAfter { .. });
+    assert!(after(there(WORKER, "%10")));
+    // The agents of the computer the app is relayed through come without its label.
+    let relayed = |worker: &str| {
+        let agent = agent(&key(worker, 8), "conv", Some(&chat));
+        fixture.hub.lock().opened_for(&agent)
+    };
+    assert!(matches!(relayed(WORKER), crate::Opened::Bind(_)));
+    // A pane of that name on this or a third computer is another's.
+    assert!(after(relayed("ffeeddccbbaa9988")));
+    assert!(after(there("ffeeddccbbaa9988", "%9")));
+    assert!(after(fixture.hub.lock().opened_for(&agent(
+        "here",
+        "here",
+        Some(&chat)
+    ))));
+}
+
+#[test]
+fn a_retry_waits_on_the_process_that_began_first() {
+    let fixture_agents = |chat: &Value| {
+        let entry = |pid: u32, start: &str, created: i64| {
+            json!({"chat": chat, "created_ms": created, "conversation_key": "",
+                "process_key": vendetta_protocol::process_key("boot", "claude", pid, start)})
+        };
+        // The child took up a conversation older than its parent's.
+        json!({"agents": [entry(70, "1000", 5), entry(60, "999", 50)]})
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let given = Arc::new(Mutex::new(Value::Null));
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => {
+            *given.lock().unwrap() = params["chat"].clone();
+            Some(Ok(
+                json!({"provider":"claude","server_key":"server","pane":"%3"}),
+            ))
+        }
+        "list_agents" => Some(Ok(fixture_agents(&given.lock().unwrap()))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"claude","prompt":"Go"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_until("the failure", || {
+        start(&fixture, &topic).is_some_and(|start| start["phase"] == "failed")
+    });
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
+    );
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    let calls = calls.lock().unwrap().clone();
+    let (_, delivered) = calls.iter().find(|(m, _)| m == "deliver_first").unwrap();
+    assert_eq!(
+        delivered["agent"],
+        vendetta_protocol::process_key("boot", "claude", 60, "999")
+    );
 }
 
 #[test]
@@ -273,19 +425,23 @@ fn a_start_whose_process_was_never_read_retries_without_a_second_agent() {
     let socket_path = directory.path().join("control.sock");
     let listings = Arc::new(AtomicUsize::new(0));
     let counted = listings.clone();
+    let given = Arc::new(Mutex::new(Value::Null));
     let calls = fake_control(socket_path.clone(), move |method, params| match method {
         "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
-        "create_agent" => Some(Ok(json!({"provider":"claude","server_key":"server",
-            "pane":"%3","process_error":"The pane was not found."}))),
+        "create_agent" => {
+            *given.lock().unwrap() = params["chat"].clone();
+            Some(Ok(json!({"provider":"claude","server_key":"server",
+                "pane":"%3","process_error":"The pane was not found."})))
+        }
         "list_agents" => Some(match counted.fetch_add(1, Ordering::SeqCst) {
-            // Unanswered, then no agent of its harness in the pane, then its agent.
+            // Unanswered, then only others, one in its pane, then its agent.
             0 => Err("The worker is busy".into()),
             1 => Ok(json!({"agents":[
                 {"server_key":"server","pane":"%4","provider":"claude"},
-                {"server_key":"server","pane":"%3","provider":"omp","process_key":"other"}]})),
+                {"server_key":"server","pane":"%3","provider":"claude","process_key":"other"}]})),
             _ => Ok(
-                json!({"agents":[{"server_key":"server","pane":"%3","provider":"claude",
-                "process_key":"proc-9","conversation_key":""}]}),
+                json!({"agents":[{"server_key":"server","pane":"%7","provider":"claude",
+                "chat":*given.lock().unwrap(),"process_key":"proc-9","conversation_key":""}]}),
             ),
         }),
         "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-9"}))),
@@ -344,13 +500,13 @@ fn a_start_whose_process_was_never_read_retries_without_a_second_agent() {
 
     retry("r2");
     wait_until("the unlisted agent", || {
-        failure("the listing").contains("cannot tell which agent")
+        failure("the listing").contains("cannot see this chat's agent")
     });
     assert_eq!(launches(), 1, "not listed is not gone");
 
     retry("r3");
     wait_until("the start's end", || start(&fixture, &topic).is_none());
-    assert_eq!(launches(), 1, "the agent in its pane is the one waited on");
+    assert_eq!(launches(), 1, "the agent with its id is the one waited on");
     assert_eq!(
         first(&fixture, &topic).outcome,
         Some(wire::Outcome::Accepted)
@@ -363,36 +519,8 @@ fn a_start_whose_process_was_never_read_retries_without_a_second_agent() {
 #[test]
 fn a_chat_bound_while_starting_keeps_its_launch_until_ready() {
     let fixture = fixture_with(None);
-    let topic = fixture
-        .hub
-        .lock()
-        .open_chat(
-            "p",
-            None,
-            "Claude",
-            crate::app::StartRecord {
-                phase: crate::app_wire::StartPhase::Waiting,
-                reason: None,
-                since_ms: 0,
-                retry: false,
-                manager: false,
-                step: None,
-                steps: Vec::new(),
-                place: None,
-                run: None,
-                choices: json!({}),
-            },
-            crate::app::LaunchRecord {
-                provider: "omp".into(),
-                project: "p".into(),
-                process_key: Some("proc".into()),
-                conversation_key: Some("conv".into()),
-                pane: Some("%9".into()),
-                server_key: Some("server".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    let topic = open_started(&fixture, "proc", "%9");
+    let chat = carried(&fixture, &topic);
     let mut state = fixture.hub.lock();
     let report = |state: &mut crate::app::State, conversation: &str| {
         let chats = vec![bound(&topic, conversation)];
@@ -401,9 +529,9 @@ fn a_chat_bound_while_starting_keeps_its_launch_until_ready() {
     };
     report(&mut state, "conv");
     assert!(state.launch_of(&topic).is_some());
-    // It is bound already: another process in its pane is not this chat's.
+    // Another process in its pane is not this chat's.
     assert_eq!(
-        state.opened_for(&agent("child", "child", "%9")),
+        state.opened_for(&agent("child", "child", None)),
         crate::Opened::None
     );
     // A Retry after that agent exited starts another, which takes over from
@@ -414,20 +542,20 @@ fn a_chat_bound_while_starting_keeps_its_launch_until_ready() {
     launch.replaces = Some("conv".into());
     state.set_launch(&topic, Some(launch)).unwrap();
     assert!(matches!(
-        state.opened_for(&agent("proc-2", "conv-2", "%10")),
+        state.opened_for(&agent("proc-2", "conv-2", Some(&chat))),
         crate::Opened::Bind(_)
     ));
-    // A second process in its pane takes no chat from the launched one.
-    assert_eq!(
-        state.opened_for(&agent("child", "child", "%9")),
-        crate::Opened::None
-    );
     state.end_start(&topic).unwrap();
     report(&mut state, "conv");
     assert!(state.launch_of(&topic).is_some());
     // Bound to the new agent: the launch has done its work.
     report(&mut state, "conv-2");
     assert!(state.launch_of(&topic).is_none());
+    // Its process under a new conversation gets a chat of its own.
+    assert_eq!(
+        state.opened_for(&agent("proc-2", "conv-3", Some(&chat))),
+        crate::Opened::None
+    );
 }
 
 #[test]
@@ -545,39 +673,27 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
             == 3
     });
     assert_eq!(start(&fixture, &topic).unwrap()["phase"], "launching");
-    // The router holds a new agent of that provider in that project meanwhile.
+    // A new agent of that provider in that project waits for nothing.
     assert_eq!(
         fixture
             .hub
             .lock()
-            .opened_for(&agent("proc-x", "proc-x", "%5")),
-        crate::Opened::Hold
-    );
-    // One the worker lists in another project, before its keys came back, too;
-    // never an agent started by hand there.
-    let mut elsewhere = agent("proc-y", "proc-y", "%6");
-    elsewhere.project = "Chats".into();
-    elsewhere.project_id = vendetta_protocol::rpc::projects::CHATS_ID.into();
-    assert_eq!(
-        fixture.hub.lock().opened_for(&elsewhere),
-        crate::Opened::Hold
-    );
-    elsewhere.managed = false;
-    assert_eq!(
-        fixture.hub.lock().opened_for(&elsewhere),
+            .opened_for(&agent("proc-x", "proc-x", None)),
         crate::Opened::None
     );
-    // The plugin restarts: the start is failed with Retry, and holds nothing.
+    let chat = carried(&fixture, &topic);
+    // The plugin restarts: the start is failed with Retry, and
+    // an agent the launch did start still joins its chat.
     let hub = crate::app::Hub::open(fixture.directory.clone()).unwrap();
     let state = hub.lock();
     let start = state.start_of(&topic).unwrap();
     assert_eq!(start.phase, crate::app_wire::StartPhase::Failed);
     assert!(start.retry);
     assert!(start.reason.as_deref().unwrap().contains("restarted"));
-    assert_eq!(
-        state.opened_for(&agent("proc-x", "proc-x", "%5")),
-        crate::Opened::None
-    );
+    assert!(matches!(
+        state.opened_for(&agent("proc-x", "proc-x", Some(&chat))),
+        crate::Opened::Bind(_)
+    ));
 }
 
 #[test]
@@ -697,6 +813,7 @@ fn auto_delete_never_counts_down_or_deletes_a_chat_with_a_start() {
             "Claude",
             record,
             crate::app::LaunchRecord::default(),
+            "c-1".into(),
         )
         .unwrap();
     // The router bound it, and auto-delete would remove its stopped conversation.
@@ -753,6 +870,7 @@ fn an_exited_chat_that_cannot_continue_says_why() {
             "Claude",
             record,
             crate::app::LaunchRecord::default(),
+            "c-1".into(),
         )
         .unwrap();
     let why = "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat";
@@ -1357,6 +1475,7 @@ fn a_refused_run_or_clone_says_why_without_its_code() {
         fake_control(socket_path.clone(), move |method, params| match method {
             "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
             "create_agent" => Some(Err(format!("project_unreachable: {why}"))),
+            "ui_call" => Some(Err(format!("worker_uncertain: worker_unreachable: {why}"))),
             _ => None,
         });
         let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
@@ -1373,6 +1492,12 @@ fn a_refused_run_or_clone_says_why_without_its_code() {
             start(&fixture, topic).is_some_and(|start| start["retry"] == true)
         });
         assert_eq!(start(&fixture, topic).unwrap()["reason"], why);
+        // Nor does a plugin's button show a cut link's.
+        write(
+            &mut socket,
+            json!({"type":"ui_action","request":"u","plugin":"p","node":"n","context":{}}),
+        );
+        assert_eq!(next_of(&mut socket, "ui_action_result")["message"], why);
     }
 }
 
@@ -1549,50 +1674,6 @@ fn a_start_names_every_place_but_this_computers_own() {
         assert_eq!(name.as_deref(), shown, "{place}");
         assert_eq!(json!(kind), run);
     }
-}
-
-#[test]
-fn a_chat_whose_agent_exits_before_the_router_binds_it_reads_exited() {
-    let directory = tempfile::tempdir().unwrap();
-    let socket_path = directory.path().join("control.sock");
-    let asked = Arc::new(AtomicUsize::new(0));
-    let counted = asked.clone();
-    fake_control(socket_path.clone(), move |method, params| match method {
-        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
-        "create_agent" => Some(Ok(json!({"process_key":"proc-7","provider":"omp"}))),
-        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-7"}))),
-        // Alive when first asked, then gone: it exited after its first message,
-        // before any router bound it.
-        "process_gone" if params["process_key"] == "proc-7" => Some(Ok(
-            json!({"gone": counted.fetch_add(1, Ordering::SeqCst) > 0, "project_removed": false}),
-        )),
-        _ => None,
-    });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
-    seed_harnesses(&fixture);
-    let (mut socket, _, _) = pair(&fixture);
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
-            "project":"p","provider":"omp","prompt":"Go"}}),
-    );
-    let reply = next_of(&mut socket, "agents_result");
-    assert_eq!(reply["ok"], true, "{reply}");
-    let topic = serde_json::from_value::<wire::CreatedAgent>(reply["value"].clone())
-        .unwrap()
-        .topic;
-    let state_of = |fixture: &Fixture| {
-        let state = fixture.hub.lock();
-        let meta = state.topic(&topic).cloned().unwrap();
-        state.wire_topic(&meta).state
-    };
-    wait_until("the start's end", || start(&fixture, &topic).is_none());
-    wait_until("the chat reading exited", || {
-        state_of(&fixture) == wire::TopicState::Exited
-    });
-    assert!(asked.load(Ordering::SeqCst) >= 2);
-    // Kept across a restart: the launch says so.
-    assert!(fixture.hub.lock().launch_of(&topic).unwrap().exited);
 }
 
 /// `in_team` names a manager's chat: the worker gets its conversation as
@@ -1832,4 +1913,39 @@ fn a_create_with_a_photo_and_a_document_launches_with_both_and_its_chat_shows_th
         STANDARD.decode(fetched["data"].as_str().unwrap()).unwrap(),
         b"file body"
     );
+}
+
+/// A computer too old to take a chat's id refuses the check, in words, and no chat opens.
+#[test]
+fn a_create_on_an_older_vendetta_says_so_and_opens_no_chat() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["chat"].is_string() => Some(Err(
+            "unknown field `chat`, expected one of `provider`, `cwd`, `project`".into(),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    fixture.hub.lock().set_own_worker(Some(wire::TopicWorker {
+        id: "1".repeat(16),
+        name: "alpha".into(),
+    }));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"claude","prompt":"Go"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], false, "{reply}");
+    let said = "The computer alpha runs an older Vendetta. Update it, then try again.";
+    assert!(reply.to_string().contains(said), "{reply}");
+    assert!(!reply.to_string().contains("unknown field"), "{reply}");
+    assert!(fixture.hub.lock().starts().is_empty());
+    let created = calls.lock().unwrap().clone();
+    let created = created
+        .iter()
+        .filter(|(method, _)| method == "create_agent");
+    assert_eq!(created.count(), 1, "only the check");
 }

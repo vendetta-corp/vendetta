@@ -83,13 +83,11 @@ fn previews_never_show_tool_call_lines() {
 }
 
 #[test]
-fn markdown_blocks_are_what_ios_made() {
+fn markdown_blocks_are_what_every_client_draws() {
     for case in fixture("markdown").as_array().unwrap() {
         let text = str_of(&case["text"]);
         let blocks = serde_json::to_value(markdown::blocks(text)).unwrap();
         assert_eq!(blocks, case["blocks"], "{text:?}");
-        let web: Value = serde_json::from_str(&markdown::blocks_json(text)).unwrap();
-        assert_eq!(web, case["blocks"], "the web's JSON for {text:?}");
     }
 }
 

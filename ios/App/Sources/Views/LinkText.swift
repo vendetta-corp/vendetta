@@ -106,8 +106,17 @@ extension EnvironmentValues {
     }
 }
 
+/// A link in a message, tapped: it opens a chat, a page or an address. The app's own actions are
+/// links too (`RootView.onOpenURL`), for the lock screen and other apps; no message's.
+enum MessageLink {
+    static func opens(_ url: URL) -> Bool { !url.isFileURL && Markdown.opens(url) }
+
+    @MainActor static func open(_ url: URL) {
+        if opens(url) { UIApplication.shared.open(url) }
+    }
+}
+
 enum Linkify {
-    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     private final class Linked {
         let value: AttributedString
         init(_ value: AttributedString) { self.value = value }
@@ -121,24 +130,19 @@ enum Linkify {
 
     static func isCached(_ text: String) -> Bool { cache.object(forKey: text as NSString) != nil }
 
-    /// Marks bare web addresses and emails outside code and existing links.
-    /// File names such as `email.md` look like domains, so a web address needs
-    /// its scheme or `www.`.
+    /// Marks the web addresses and emails the kit finds, outside code and existing links.
     static func apply(_ value: inout AttributedString) {
-        guard let detector else { return }
-        let text = String(value.characters)
-        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let url = match.url, let found = Range(match.range, in: text) else { continue }
-            let written = text[found].lowercased()
-            let mail = url.scheme?.lowercased() == "mailto"
-            guard mail || written.contains("://") || written.hasPrefix("www.") else { continue }
-            let start = value.characters.index(
-                value.startIndex, offsetBy: text.distance(from: text.startIndex, to: found.lowerBound))
-            let end = value.characters.index(start, offsetBy: text.distance(from: found.lowerBound, to: found.upperBound))
-            let taken = value[start..<end].runs.contains { run in
+        let found = Markdown.linked(String(value.characters))
+        guard found.contains(where: { $0.link != nil }) else { return }
+        var at = value.startIndex
+        for run in found {
+            let end = value.unicodeScalars.index(at, offsetBy: run.text.unicodeScalars.count)
+            defer { at = end }
+            guard let link = run.link.flatMap(URL.init(string:)) else { continue }
+            let taken = value[at..<end].runs.contains { run in
                 run.link != nil || run.inlinePresentationIntent?.contains(.code) == true
             }
-            if !taken { value[start..<end].link = url }
+            if !taken { value[at..<end].link = link }
         }
     }
 
@@ -328,7 +332,7 @@ struct LinkText: UIViewRepresentable {
 
         /// A link to one of the message's pages opens it here; any other leaves the app.
         func open(_ url: URL) {
-            if openPage?(url) != true { UIApplication.shared.open(url) }
+            if openPage?(url) != true { MessageLink.open(url) }
         }
 
         func attach(to view: UITextView) {
