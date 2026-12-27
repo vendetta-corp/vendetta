@@ -126,7 +126,10 @@ function line(topic: string, fields: J = {}): J {
 
 /** `read` of a chat drawn from the log: both marks move. */
 export function readLine(read: J) {
-  if (read.topic && lines.has(read.topic) && read.log_chat === topics[read.topic]?.log?.chat) emit({ type: "chat_line", ...line(read.topic, { read_n: read.n, unread: 0 }) });
+  if (!read.topic || !lines.has(read.topic) || read.log_chat !== topics[read.topic]?.log?.chat) return;
+  // One read further down stays unread.
+  const all = Number(read.n) >= Number(line(read.topic).newest_n);
+  emit({ type: "chat_line", ...line(read.topic, { read_n: read.n, ...(all ? { unread: 0 } : {}) }) });
 }
 
 /** Tells each connection that asked, once until it asks again. */
