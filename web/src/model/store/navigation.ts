@@ -1,6 +1,6 @@
 // Navigation: routes, deep links, push targets, endpoint carry-switch, sidebar focus, and view projection.
 import * as chat from "../../kit/chatState";
-import { type Ref, type Reference, parseReference, withoutReferenceLink } from "../../kit/references";
+import { type Ref, type Reference, parseReference } from "../../kit/references";
 import { readable } from "../../kit/serverLink";
 import { chatVisit, projectVisit, withVisit } from "../../kit/switcher";
 import { above, managersOf } from "../../kit/teams";
@@ -88,15 +88,6 @@ export class NavigationSlice {
     if (resolved === "wait") return;
     this.pendingPush = undefined;
     if (location.hash === pending.from) this.show({ kind: "topic", topic: resolved.topic });
-  }
-
-  /** The `?conversation=…&reply=…` the page was opened with; the address loses it at once. */
-  openLinkedReference(this: AppStore) {
-    const reference = this.referenceLink;
-    if (!reference || !this.hasCredentials) return;
-    this.referenceLink = undefined;
-    history.replaceState(history.state, "", withoutReferenceLink(location.href));
-    void this.openReferenced(reference);
   }
 
   /** A `vendetta://conversation/…` link a message holds: the chat its `refs` give, else as `openReferenced`. */

@@ -280,10 +280,8 @@ export class ConnectionSlice {
       if (this.command) this.sendCommand();
       this.sendPresence();
       this.sendKeys();
-      if (this.pageLink) void this.openPageLink(this.pageLink);
       // The old connection's follows ended with it: follow again, and hear what changed meanwhile.
       this.rewatchPages();
-      this.openLinkedReference();
       // Changes made while disconnected aren't replayed, so lists shown before are reread.
       this.refreshSchedules();
       void this.refreshProjectFiles();

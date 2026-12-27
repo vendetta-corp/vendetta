@@ -6,9 +6,8 @@ import { Endpoints, type WorkerAddress } from "../kit/connect";
 import { MAC, type Overrides, readOverrides } from "../kit/keymap";
 import { type LaunchOptions } from "../kit/launch";
 import type { SectionKind } from "../kit/lists";
-import { type OpenedPage, linkedPageName } from "../kit/pages";
+import { type OpenedPage } from "../kit/pages";
 import { type ProjectFile } from "../kit/projectFiles";
-import { linkedReference } from "../kit/references";
 import * as kit from "../kit/rust";
 import { type SchedulerStatus } from "../kit/schedules";
 import type { ServerLink } from "../kit/serverLink";
@@ -332,12 +331,8 @@ export class AppStore {
   readonly alerts = new AlertPlayer();
   /** Pages followed for their saved state (`watch`), by name: the blob watched, who hears each change, and the last value heard as JSON. */
   readonly pageWatch = new Map<string, { blob: string; listeners: Set<PageStateListener>; last?: string; on?: boolean }>();
-  /** The page a `?page=<name>` link opened, full size over whatever shows. */
+  /** The page a link in a message opened, full size over whatever shows. */
   linkedPage?: OpenedPage;
-  /** A page the address names, opened once connected, even after pairing. */
-  pageLink = linkedPageName(location.search);
-  /** A chat or reply the address names with `?conversation=…&reply=…`, opened once paired. */
-  referenceLink = linkedReference(location.search);
   /** The reply a reference asked the open chat to show; the chat takes it once. */
   focus?: Focus;
   openingLink = false;
@@ -507,7 +502,6 @@ export class AppStore {
       this.voiceLink();
       this.conversationLink();
       this.pushLink();
-      this.openLinkedReference();
       if (this.hasCredentials) this.serverLink();
       if (this.route.kind === "command") this.enterCommand();
       const visit = visiting();

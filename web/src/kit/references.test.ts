@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isReference, linkedReference, parseReference, webLink, withoutReferenceLink } from "./references";
+import { isReference, linkedReference, parseReference, webLink } from "./references";
 
 const hash = "69c1a6c47d33a90d320fe46e4b2c9105";
 const anchor = "971c04ef6119d2da";
@@ -24,15 +24,13 @@ describe("references", () => {
     }
   });
 
-  it("reads and drops the web client's deep link", () => {
+  it("reads a server's own link, and writes the web app's", () => {
     expect(linkedReference(`?conversation=${hash}&reply=${anchor}`)).toEqual({ hash, anchor });
     expect(linkedReference(`?conversation=${hash.toUpperCase()}`)).toEqual({ hash });
     expect(linkedReference(`?conversation=${hash}&reply=nope`)).toEqual({ hash });
     expect(linkedReference("?conversation=abc")).toBeUndefined();
     expect(linkedReference("?page=plan")).toBeUndefined();
-    expect(withoutReferenceLink(`https://h:8743/?conversation=${hash}&reply=${anchor}&page=x#/topic/t1`)).toBe("/?page=x#/topic/t1");
-    expect(webLink({ hash, anchor }, "https://h:8743/?page=x#/topic/t1")).toBe(`https://h:8743/?conversation=${hash}&reply=${anchor}`);
-    expect(webLink({ hash }, "http://localhost:5180/")).toBe(`http://localhost:5180/?conversation=${hash}`);
+    expect(webLink({ hash }, "http://localhost:5180/?x=1", "127.0.0.1:8743")).toBe(`http://localhost:5180/#/at/127.0.0.1:8743/conversation/${hash}`);
     expect(webLink({ hash, anchor }, "https://web/#/topic/t1", "h:8743")).toBe(`https://web/#/at/h:8743/conversation/${hash}/reply/${anchor}`);
   });
 });
