@@ -10,9 +10,6 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct ResumeAgent {
     pub id: String,
-    /// Asked for one who is not the owner, on another worker: refused what an agent there is.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub for_agent: bool,
 }
 
 request!(ResumeAgent = "resume_agent" => Resumed);

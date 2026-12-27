@@ -516,6 +516,9 @@ pub fn open_with(
             }
             "plan_history_deletion" => {
                 ensure!(!harness.refuse_history_plan, "Refuses a live agent");
+                if harness.history_taken {
+                    harness.history.clear();
+                }
                 let entry = harness
                     .history
                     .iter()

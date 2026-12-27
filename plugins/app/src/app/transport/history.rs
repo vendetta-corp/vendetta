@@ -1,6 +1,7 @@
 //! What the router shows of a conversation's past and present: history,
 //! tool calls, spoken and transcribed notes, and input delivery.
 use super::*;
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 /// Transcript entries keep one ID across restarts, ordered by their time. Live
 /// IDs are a millisecond times 1000 plus a small count, so the upper half is free.
@@ -10,54 +11,64 @@ pub(super) fn history_id(ts_ms: i64, key: u64) -> u64 {
         .saturating_add(500 + key % 500)
 }
 
-/// Whether `text`, an owner prompt read from the transcript, is two or more
-/// of this chat's own sends in a row, joined: a harness that runs prompts
+/// Those of this chat's own sends that `text`, an owner prompt read from the
+/// transcript, is, two or more in a row, joined: a harness that runs prompts
 /// queued behind a turn as one records them so (agy line by line, Claude a
 /// blank line between), and the chat already shows each. The router parts
-/// what the worker still lists; this needs no listing.
-fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text: &str) -> bool {
+/// what the worker still lists; this needs no listing. Only of those `may` takes.
+fn joined_sends<'a>(
+    messages: impl IntoIterator<Item = &'a wire::Message>,
+    text: &str,
+    may: &dyn Fn(&wire::Message) -> bool,
+) -> Option<Vec<&'a str>> {
     let text = text.trim();
     if !text.contains('\n') {
-        return false;
+        return None;
     }
-    let sends: Vec<[String; 2]> = messages
+    let sends: Vec<(&str, bool, [String; 2])> = messages
         .into_iter()
         .filter(|shown| !shown.history && shown.from == Sender::Owner && shown.origin.is_none())
         .filter(|shown| crate::app::histories::in_a_turn(shown))
-        .map(|shown| match (shown.kind, &shown.transcript) {
-            (Kind::Voice, Some(transcript)) => crate::app_wire::as_sent(transcript.trim()),
-            _ => crate::app_wire::as_sent(shown.text.trim()),
+        .map(|shown| {
+            let sent = match (shown.kind, &shown.transcript) {
+                (Kind::Voice, Some(transcript)) => crate::app_wire::as_sent(transcript.trim()),
+                _ => crate::app_wire::as_sent(shown.text.trim()),
+            };
+            (shown.id.as_str(), may(shown), sent)
         })
         .collect();
     // As a chat of their own has them, or one shared with them.
-    (0..2).any(|shared| joins(sends.iter().map(|send| send[shared].as_str()), text))
+    (0..2).find_map(|shared| {
+        let sends = sends.iter();
+        joins(
+            sends.map(|(id, may, send)| (*id, *may, &*send[shared])),
+            text,
+        )
+    })
 }
 
-/// Whether `text` is two or more of `sends` in a row, a line break or a blank
+/// The two or more of `sends` in a row, by their IDs, that `text` is, a line break or a blank
 /// line between each. One without text (a photo alone) left none in it.
-fn joins<'a>(sends: impl Iterator<Item = &'a str>, text: &str) -> bool {
-    let sends: Vec<&str> = sends.filter(|send| !send.is_empty()).collect();
-    (0..sends.len()).any(|start| {
+fn joins<'a, 'b>(
+    sends: impl Iterator<Item = (&'a str, bool, &'b str)>,
+    text: &str,
+) -> Option<Vec<&'a str>> {
+    let sends: Vec<(&str, bool, &str)> = sends.filter(|(.., send)| !send.is_empty()).collect();
+    (0..sends.len()).find_map(|start| {
         let mut rest = text;
-        for (count, send) in sends[start..].iter().enumerate() {
+        for (count, (_, may, send)) in sends[start..].iter().enumerate() {
             if count > 0 {
-                let Some(next) = rest
+                rest = rest
                     .strip_prefix("\n\n")
-                    .or_else(|| rest.strip_prefix('\n'))
-                else {
-                    return false;
-                };
-                rest = next;
+                    .or_else(|| rest.strip_prefix('\n'))?;
             }
-            let Some(after) = rest.strip_prefix(send) else {
-                return false;
-            };
-            rest = after;
+            rest = rest.strip_prefix(send).filter(|_| *may)?;
             if rest.is_empty() {
-                return count > 0;
+                let joined = &sends[start..=start + count];
+                return (count > 0).then(|| joined.iter().map(|(id, ..)| *id).collect());
             }
         }
-        false
+        None
     })
 }
 
@@ -361,6 +372,16 @@ impl App {
         mut media: HashMap<usize, Vec<wire::BlobRef>>,
     ) -> Vec<wire::Message> {
         let shown = state.shown_ids(topic);
+        let rows: HashMap<String, GivenRow> = entries
+            .iter()
+            .filter_map(|entry| {
+                let row = GivenRow {
+                    source: entry.source.clone()?,
+                    ts_ms: entry.ts_ms,
+                };
+                Some((history_id(entry.ts_ms, entry.key).to_string(), row))
+            })
+            .collect();
         let entries = entries.iter().enumerate();
         let messages = entries
             .filter(|(_, entry)| !shown.contains(&history_id(entry.ts_ms, entry.key).to_string()))
@@ -370,16 +391,45 @@ impl App {
             })
             .collect();
         let messages = state.unpaired(topic, messages);
+        let mut now = state.name_rows_of_entries(topic, &rows);
         let held = state.messages.get(topic);
-        let joined = |message: &wire::Message| {
-            message.from == Sender::Owner
-                && message.origin.is_none()
-                && held.is_some_and(|held| joined_sends(held, &message.text))
+        let mut named: Vec<(String, GivenRow)> = Vec::new();
+        let mut joined = |message: &wire::Message| {
+            let own = message.from == Sender::Owner && message.origin.is_none();
+            let Some(held) = held.filter(|_| own) else {
+                return false;
+            };
+            // Each of them is that one row, but for those that are another: the same may have been
+            // sent and joined before.
+            if let Some(row) = rows.get(&message.id) {
+                let is = |message: &wire::Message| message.sources == [row.source.as_str()];
+                let free = |message: &wire::Message| {
+                    message.sources.is_empty()
+                        && crate::app::histories::may_be(message, row)
+                        && !named.iter().any(|(id, _)| *id == message.id)
+                };
+                let sends = joined_sends(held, &message.text, &is).or_else(|| {
+                    joined_sends(held, &message.text, &|message| is(message) || free(message))
+                });
+                let sends = sends.into_iter().flatten();
+                let sends: Vec<_> = sends.map(|id| (id.to_owned(), row.clone())).collect();
+                named.extend(sends);
+            }
+            joined_sends(held, &message.text, &|_| true).is_some()
         };
-        messages
+        let lacking = messages
             .into_iter()
             .filter(|message| !joined(message))
-            .collect()
+            .collect();
+        for (id, row) in named {
+            if state.name_row_of_entry(topic, &id, &row) {
+                now.push(id);
+            }
+        }
+        for id in now {
+            self.hub.note_sent(state, topic, &id);
+        }
+        lacking
     }
 
     /// Shows the entries the chat lacks: its transcript as read (`catch_up`), else its newest
@@ -574,25 +624,32 @@ mod joined_tests {
             sent("from the transcript", true),
         ];
         let doubled = "are u using the best voice model\nare u using the best voice model";
-        assert!(joined_sends(&chat[..], doubled));
-        assert!(joined_sends(
-            &chat[..],
-            "earlier\nare u using the best voice model"
-        ));
+        assert!(joined_sends(&chat[..], doubled, &|_| true).is_some());
+        assert!(
+            joined_sends(
+                &chat[..],
+                "earlier\nare u using the best voice model",
+                &|_| true
+            )
+            .is_some()
+        );
         // One send alone pairs by its key; a line the chat never sent is the terminal's.
-        assert!(!joined_sends(&chat[..], "earlier"));
-        assert!(!joined_sends(&chat[..], "earlier\ntyped in the terminal"));
-        assert!(!joined_sends(&chat[..], "from the transcript\nearlier"));
+        assert!(joined_sends(&chat[..], "earlier", &|_| true).is_none());
+        assert!(joined_sends(&chat[..], "earlier\ntyped in the terminal", &|_| true).is_none());
+        assert!(joined_sends(&chat[..], "from the transcript\nearlier", &|_| true).is_none());
         // In a chat shared with them, each is a person's.
         let own = [sent("Vendetta: x", false), sent("y", false)];
         for joined in ["Vendetta: x\ny", "> Vendetta: x\ny"] {
-            assert!(joined_sends(&own[..], joined), "{joined}");
+            assert!(
+                joined_sends(&own[..], joined, &|_| true).is_some(),
+                "{joined}"
+            );
         }
-        assert!(!joined_sends(&own[..], "> Vendetta: x\n> y"));
+        assert!(joined_sends(&own[..], "> Vendetta: x\n> y", &|_| true).is_none());
         // Multi-line sends join the same.
         let lines = [sent("one\ntwo", false), sent("three", false)];
-        assert!(joined_sends(&lines[..], "one\ntwo\nthree"));
-        assert!(!joined_sends(&lines[..], "one\ntwo\nthree\nfour"));
+        assert!(joined_sends(&lines[..], "one\ntwo\nthree", &|_| true).is_some());
+        assert!(joined_sends(&lines[..], "one\ntwo\nthree\nfour", &|_| true).is_none());
         // A blank line between, past a photo alone and a cancelled one.
         let mut held = [
             sent("one", false),
@@ -601,8 +658,8 @@ mod joined_tests {
             sent("two\n\nmore", false),
         ];
         held[2].receipt = Some(wire::Receipt::Cancelled);
-        assert!(joined_sends(&held[..], "one\n\ntwo\n\nmore"));
-        assert!(!joined_sends(&held[..], "one\n\n\ntwo\n\nmore"));
-        assert!(!joined_sends(&held[..], "one two\n\nmore"));
+        assert!(joined_sends(&held[..], "one\n\ntwo\n\nmore", &|_| true).is_some());
+        assert!(joined_sends(&held[..], "one\n\n\ntwo\n\nmore", &|_| true).is_none());
+        assert!(joined_sends(&held[..], "one two\n\nmore", &|_| true).is_none());
     }
 }

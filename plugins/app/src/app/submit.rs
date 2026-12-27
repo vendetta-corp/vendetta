@@ -390,7 +390,16 @@ impl Hub {
 
     /// Record owner input as a message and queue its router updates. Returns
     /// the owner message ID shown to every device.
-    pub(crate) fn submit(&self, mut input: OwnerInput) -> Result<String> {
+    pub(crate) fn submit(&self, input: OwnerInput) -> Result<String> {
+        self.submit_reply(input, None)
+    }
+
+    /// As [`Self::submit`], for a reply to a `row` of the message log, which `reply_to` names.
+    pub(crate) fn submit_reply(
+        &self,
+        mut input: OwnerInput,
+        row: Option<wire::Message>,
+    ) -> Result<String> {
         let mut state = self.lock();
         let destination = state
             .destination(input.topic.as_deref())
@@ -505,7 +514,10 @@ impl Hub {
                 Some((id, index)) => (id, Some(index.parse::<usize>().ok().context(GONE)?)),
                 None => (target.as_str(), None),
             };
-            let message = state.message(&input.topic, id).context(GONE)?.clone();
+            let message = match row {
+                Some(row) => row,
+                None => state.message(&input.topic, id).context(GONE)?.clone(),
+            };
             let question = message.from == Sender::Agent
                 && (message.reply_prompt
                     || message.format == TextFormat::Question
@@ -527,10 +539,7 @@ impl Hub {
                 });
             } else if question {
                 reply_to = Some(target.clone());
-            } else if message.kind == Kind::Text
-                && message.blobs.is_empty()
-                && !message.text.trim().is_empty()
-            {
+            } else if message.kind == Kind::Text && !message.text.trim().is_empty() {
                 reply_text = Some(crate::ReplyText {
                     text: message.text.clone(),
                     owner: message.from == Sender::Owner,
@@ -742,6 +751,7 @@ impl Hub {
         // Saved before it goes on: the same send again is answered with it
         // while it waits for the router, and once the router has taken it.
         if let Some(device) = &input.device {
+            let before = state.command(device, &input.client_id);
             state.record_command(
                 device,
                 &input.client_id,
@@ -751,6 +761,9 @@ impl Hub {
                     topic: message.topic.clone(),
                 },
             )?;
+            if let Some(ledger::Outcome::Lost { message: lost, .. }) = before {
+                state.note_again(lost, &message_id);
+            }
         }
         message.client_id = Some(input.client_id);
         message.reply_to = input.reply_to;

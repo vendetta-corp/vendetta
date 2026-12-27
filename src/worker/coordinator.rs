@@ -590,7 +590,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             );
         }
         let mut was_linked = false;
-        let mut older = None;
+        let mut again = None;
         let result = linked(
             LinkContext {
                 path,
@@ -601,7 +601,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
                 publish,
                 hooks: &hooks,
             },
-            &mut older,
+            &mut again,
             || {
                 was_linked = true;
                 backoff.reset();
@@ -614,7 +614,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
-        if let Some(protocol) = older {
+        if let Some(protocol) = again {
             hello_protocol = protocol;
             fast_retry = true;
             continue;
@@ -655,6 +655,13 @@ fn older_protocol(spoken: u32, error: &str) -> Option<u32> {
     (spoken > LINK_PROTOCOL_MIN && error.contains("speaks link protocol")).then(|| spoken - 1)
 }
 
+/// The link protocol to try instead of `spoken`, welcomed by a coordinator whose
+/// newest is `newest`: it took over from an older one, which had refused more.
+fn newer_protocol(spoken: u32, newest: u32) -> Option<u32> {
+    let both = newest.min(LINK_PROTOCOL);
+    (both > spoken).then_some(both)
+}
+
 /// How often the link's loop runs its pass while nothing comes: lease
 /// calls, events, and devices are taken there.
 pub(crate) const IDLE: Duration = Duration::from_millis(50);
@@ -672,7 +679,8 @@ struct LinkContext<'a> {
 /// One link: hello, then the link both ways until it ends, goes silent, or
 /// this worker leaves or changes coordinator. `up` runs once it is welcome.
 /// While it is up, this worker's listings hold the fleet's (`fleet.rs`).
-fn linked(ctx: LinkContext<'_>, older: &mut Option<u32>, up: impl FnOnce()) -> Result<()> {
+/// `again` is the link protocol to dial with at once instead.
+fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> Result<()> {
     let LinkContext {
         path,
         url,
@@ -710,15 +718,20 @@ fn linked(ctx: LinkContext<'_>, older: &mut Option<u32>, up: impl FnOnce()) -> R
             build: _,
             protocol: welcome_protocol,
         } if worker_id == enrolled.worker_id => {
+            let newest = welcome_protocol.unwrap_or(LINK_PROTOCOL_MIN);
+            // Before anything goes over this link: nothing is cut off.
+            *again = newer_protocol(hello_protocol, newest);
+            if again.is_some() {
+                let _ = socket.close(None);
+                let _ = socket.flush();
+                bail!("The coordinator speaks link protocol {newest}, newer than {hello_protocol}");
+            }
             // Its proxies serve this worker's agents and sandboxes from now on.
             super::proxies::remember(&proxies);
-            let negotiated = welcome_protocol
-                .unwrap_or(LINK_PROTOCOL_MIN)
-                .min(hello_protocol);
-            (master, negotiated)
+            (master, newest.min(hello_protocol))
         }
         Own::Refused { error } => {
-            *older = older_protocol(hello_protocol, &error);
+            *again = older_protocol(hello_protocol, &error);
             bail!("The coordinator refused this worker: {error}");
         }
         other => bail!("Unexpected answer: {other:?}"),
@@ -1492,6 +1505,19 @@ mod tests {
         );
         let other = "Unknown worker or revoked token: join again";
         assert_eq!(older_protocol(LINK_PROTOCOL, other), None);
+    }
+
+    #[test]
+    fn a_link_below_the_newest_both_speak_is_made_again_and_no_other() {
+        for spoken in LINK_PROTOCOL_MIN..=LINK_PROTOCOL {
+            // Older: its newest is what this worker came down to.
+            assert_eq!(newer_protocol(spoken, spoken), None);
+            assert_eq!(newer_protocol(spoken, LINK_PROTOCOL_MIN), None);
+            // Updated meanwhile, to this worker's version or past it.
+            let again = (spoken < LINK_PROTOCOL).then_some(LINK_PROTOCOL);
+            assert_eq!(newer_protocol(spoken, LINK_PROTOCOL), again);
+            assert_eq!(newer_protocol(spoken, LINK_PROTOCOL + 1), again);
+        }
     }
 
     #[test]

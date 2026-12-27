@@ -203,6 +203,7 @@ fn an_old_reporter_is_refused_at_once_and_never_spins() {
         links: Mutex::default(),
         publish: Box::new(|_| {}),
         config: None,
+        chats: Default::default(),
     };
     let links = Arc::new(links);
     for protocol in [2, LINK_PROTOCOL] {
@@ -245,6 +246,7 @@ fn a_page_named_with_its_sandbox_is_that_sandboxes() {
         links: Mutex::new([named("m"), named("a--b")].into()),
         publish: Box::new(|_| {}),
         config: None,
+        chats: Default::default(),
     };
     for (name, found) in [
         ("m--plan", Some(("m", "plan"))),
@@ -277,6 +279,7 @@ fn a_reporter_that_ends_after_its_hello_backs_off_ever_longer() {
         links: Mutex::default(),
         publish: Box::new(|_| {}),
         config: None,
+        chats: Default::default(),
     });
     let link = Arc::new(Link::new(sandbox("m")));
     let mut waits = Vec::new();
@@ -302,6 +305,7 @@ fn a_sandbox_not_read_yet_is_waited_for_and_never_called_unfinished() {
         links: Mutex::default(),
         publish: Box::new(|_| {}),
         config: None,
+        chats: Default::default(),
     });
     let link = Arc::new(Link::new(sandbox("m")));
     // Listed as starting, never absent, until the worker's first look.

@@ -37,6 +37,7 @@ export {
   referenceTopic,
   mayRunTwice,
   removeWhere,
+  replyEntry,
   wentTo,
 } from "./chatState/messages";
 export {

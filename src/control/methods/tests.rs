@@ -1382,7 +1382,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 180);
+    assert_eq!(seen.len(), 182);
 }
 
 #[test]
@@ -1419,6 +1419,7 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
         .to_string();
     assert!(error.starts_with("invalid icon:"), "{error}");
     for (method, arguments) in [
+        ("coordinator_compare", json!({})),
         ("coordinator_invite", json!({"name": "arch"})),
         ("coordinator_remove", json!({"id": "00112233aabbccdd"})),
         ("list_releases", json!({})),

@@ -2,7 +2,7 @@
 //! request, and giving each conversation's, one at a time and in their order, until its agent
 //! has it. What the log says is where it goes on after any crash.
 
-use super::prompts::{close_shown, declared_quit, deliver, owners_own};
+use super::prompts::{close_shown, deliver, owners_own};
 use super::*;
 use std::sync::Mutex;
 use vendetta_agents::agents::{
@@ -207,6 +207,18 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         args.request.as_deref().is_none_or(SendMessage::is_request),
         "A request is 1 to 64 letters, digits, \"-\" or \"_\""
     );
+    let cancelled = |request: &str| {
+        Ok(Some(Sent {
+            prompt: Some(request.to_owned()),
+            delivery: Some(Delivery::Cancelled),
+            ..Sent::submitted(&args.id)
+        }))
+    };
+    if let Some(request) = &args.request
+        && inbox::is_never_taken(request)
+    {
+        return cancelled(request);
+    }
     let saves = match control.agents.get(&args.id) {
         Some(identity) => {
             !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
@@ -242,9 +254,6 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     } else {
         vendetta_protocol::prompt_lines::written(&origin, &args.text)
     };
-    if let Some(quit) = declared_quit(control, &args.id, &text)? {
-        return Ok(Some(quit));
-    }
     if never_taken(&text) {
         return Ok(Some(refused(&args.id, InputBlockReason::NativeInspection)));
     }
@@ -271,6 +280,8 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     let message = match inbox::accept(&agent, request, &text, &kept) {
         Ok(message) => message,
         Err(Error::DiskFull) => return Ok(Some(refused(&args.id, InputBlockReason::DiskFull))),
+        // Its cancel came while this was on its way here.
+        Err(Error::Settled(inbox::State::Cancelled)) => return cancelled(request),
         Err(error) => return Err(error.into()),
     };
     show(control, &message);
@@ -643,7 +654,8 @@ fn later(
     }
 }
 
-/// Takes back a message of the inbox; none for a prompt that is none.
+/// Takes back a message of the inbox; none for a prompt that is none, which is not taken any more
+/// should it still come.
 pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled>> {
     use inbox::State;
     let answer = |reason: Option<&str>| {
@@ -655,14 +667,14 @@ pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled
     };
     // One given, or taken back by its harness, while this looked is looked at again.
     for _ in 0..5 {
-        let Some(message) = inbox::find(prompt)? else {
+        let Some(message) = inbox::find_or_refuse(prompt)? else {
             return Ok(None);
         };
         let taken_back = match message.state {
             State::Waiting => message.settle(State::Cancelled, None)?,
             State::Given => {
                 let (Some(target), Some(command)) = (message.target(), &message.attempt) else {
-                    return answer(Some("unknown"));
+                    return answer(Some("uncertain"));
                 };
                 if !unread(control, &message) {
                     return answer(Some("read"));
@@ -686,7 +698,7 @@ pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled
             }
             State::Read => return answer(Some("read")),
             State::Refused => return answer(Some("dropped")),
-            State::MayHaveArrived => return answer(Some("unknown")),
+            State::MayHaveArrived => return answer(Some("uncertain")),
         };
         if taken_back {
             if let Some(now) = inbox::find(prompt)? {

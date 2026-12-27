@@ -10,6 +10,7 @@ use crate::{
 use anyhow::Result;
 use std::{
     collections::HashSet,
+    sync::{Condvar, Mutex},
     time::{Duration, Instant},
 };
 use vendetta_harness::wire::Process;
@@ -23,6 +24,105 @@ static DELETED: std::sync::OnceLock<fn(&[DeletedConversation])> = std::sync::Onc
 /// Sets [`DELETED`]'s hook, once per process.
 pub fn on_deleted(hook: fn(&[DeletedConversation])) {
     let _ = DELETED.set(hook);
+}
+
+vendetta_instance::instance_local! {
+    /// The conversations being deleted here.
+    static DELETING: (Mutex<HashSet<String>>, Condvar) = (Mutex::default(), Condvar::new());
+}
+
+/// How long a Delete waits for another of the same conversation. Below what its
+/// callers wait: the coordinator a minute, for more than one conversation.
+const TURN: Duration = Duration::from_secs(30);
+
+/// The turn of conversations to be deleted, until dropped.
+#[derive(Debug)]
+pub struct Deleting(Vec<String>);
+
+impl Deleting {
+    /// Its turn, once no other deletion of it goes on here: a second Delete, or
+    /// the coordinator's of its chats. What there is to delete is read only after.
+    pub fn begin(conversation: &str) -> Result<Self> {
+        Self::within(
+            vec![conversation.to_owned()],
+            vendetta_protocol::deadline("DELETE_TURN", TURN),
+        )
+    }
+
+    /// [`Self::begin`] without waiting: an error while another deletion of it goes on.
+    pub fn now(conversation: &str) -> Result<Self> {
+        Self::within(vec![conversation.to_owned()], Duration::ZERO)
+    }
+
+    /// [`Self::begin`] of all the plan's conversations in one step: with some of
+    /// them taken first, two plans could each wait for the other's.
+    pub fn all_of(plan: &Deletion) -> Result<Self> {
+        let entries = plan.entries.iter();
+        Self::within(
+            entries
+                .map(|(entry, _)| crate::agents::lifecycle::conversation(entry))
+                .collect(),
+            vendetta_protocol::deadline("DELETE_TURN", TURN),
+        )
+    }
+
+    fn within(conversations: Vec<String>, limit: Duration) -> Result<Self> {
+        let (going, ended) = &*DELETING;
+        let taken = |going: &HashSet<String>| conversations.iter().any(|one| going.contains(one));
+        let going = going.lock().unwrap_or_else(|poison| poison.into_inner());
+        let (mut going, _) = ended
+            .wait_timeout_while(going, limit, |going| taken(going))
+            .unwrap_or_else(|poison| poison.into_inner());
+        anyhow::ensure!(
+            !taken(&going),
+            "Another Delete of this conversation is still going on; look again in a moment"
+        );
+        going.extend(conversations.iter().cloned());
+        Ok(Self(conversations))
+    }
+}
+
+impl Drop for Deleting {
+    fn drop(&mut self) {
+        let (going, ended) = &*DELETING;
+        let mut going = going.lock().unwrap_or_else(|poison| poison.into_inner());
+        going.retain(|one| !self.0.contains(one));
+        ended.notify_all();
+    }
+}
+
+/// Whether `conversation` was deleted here for good, as by the Delete whose turn
+/// was before.
+pub fn gone(conversation: &str) -> Result<bool> {
+    Ok(!crate::agents::history::deleted_for_good(&[conversation])?.is_empty())
+}
+
+/// What is left to do of a confirmed plan once it has its turn: without the
+/// conversations deleted for good meanwhile, and none when they were all of
+/// it and none of its panes is there any more.
+pub fn left_of(mut plan: Deletion, terminals: &Terminals) -> Result<Option<Deletion>> {
+    let keys: Vec<String> = plan
+        .entries
+        .iter()
+        .map(|(entry, _)| crate::agents::lifecycle::conversation(entry))
+        .collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let gone = crate::agents::history::deleted_for_good(&keys)?;
+    if gone.is_empty() {
+        return Ok(Some(plan));
+    }
+    plan.entries
+        .retain(|(entry, _)| !gone.contains(&crate::agents::lifecycle::conversation(entry)));
+    if !plan.entries.is_empty() {
+        return Ok(Some(plan));
+    }
+    let panes = if plan.panes.is_empty() {
+        Vec::new()
+    } else {
+        vendetta_protocol_rt::deletion::pane_keys(&plan.targets, &terminals.panes()?)
+    };
+    let stay = plan.panes.iter().any(|pane| panes.contains(pane));
+    Ok(stay.then_some(plan))
 }
 
 /// A plan for `targets` and `entries`, with the topics and chats bound to each.
@@ -330,8 +430,19 @@ pub fn carry_out(
     unless_kept: bool,
 ) -> Result<Option<String>> {
     let (continues, gone) = carry_out_told(confirmed, terminals, chooser, unless_kept)?;
+    for gone in &gone {
+        forget_log(&gone.conversation);
+    }
     tell(&gone);
     Ok(continues)
+}
+
+/// [`carry_out`] of a removed sandbox's: what was said in it stays in the message log, until its
+/// owner deletes the chat.
+pub fn carry_out_removed(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> Result<()> {
+    let (_, gone) = carry_out_told(confirmed, terminals, chooser, false)?;
+    tell(&gone);
+    Ok(())
 }
 
 /// A conversation deleted that left no entry to plan with, only what Vendetta
@@ -343,6 +454,7 @@ pub fn forgotten(conversation: &str, processes: Vec<String>, unless_kept: bool) 
         Ok(())
     })?;
     let [conversation] = gone;
+    forget_log(&conversation);
     tell(&[DeletedConversation {
         conversation,
         processes,
@@ -357,7 +469,8 @@ fn tell(gone: &[DeletedConversation]) {
 }
 
 /// [`carry_out`] of what the coordinator told of itself: the conversations
-/// deleted come back instead of being told again.
+/// deleted come back instead of being told again. The log stays as it is: the deletion told of
+/// took its rows, or, of a removed sandbox, left them.
 pub fn carry_out_told(
     confirmed: &Deletion,
     terminals: &Terminals,
@@ -479,17 +592,54 @@ fn forget(gone: &[String], processes: &[String]) {
     // starts fresh when they start it again.
     let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
     let _ = crate::agents::bindings::forget_conversations(&deleted);
-    // Their rows in the message log; the harness's own files stay.
-    let _ = crate::agents::message_log::forget(gone);
     // Their drawn pictures.
     crate::agents::pictures::forget(&deleted);
     // Notes, grants, and workflow roles, above agents.
     crate::agents::above::above().forget(gone, processes);
 }
 
+/// Its rows in the message log; the harness's own files stay.
+fn forget_log(conversation: &str) {
+    let _ = crate::agents::message_log::forget(&[conversation.to_owned()]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn within(conversations: &[&str], limit: Duration) -> Result<Deleting> {
+        let conversations = conversations.iter().map(|one| (*one).to_owned());
+        Deleting::within(conversations.collect(), limit)
+    }
+
+    #[test]
+    fn a_turn_takes_all_its_conversations_or_none_and_waits_no_longer_than_its_limit() {
+        let first = within(&["a"], Duration::ZERO).unwrap();
+        let waited = Instant::now();
+        let refused = within(&["b", "a"], Duration::from_millis(50)).unwrap_err();
+        assert!(waited.elapsed() >= Duration::from_millis(50));
+        assert!(refused.to_string().contains("still going on"), "{refused}");
+        // The one it could have had was never taken.
+        drop(within(&["b"], Duration::ZERO).unwrap());
+        assert!(Deleting::now("a").is_err());
+        drop(first);
+        // One named twice, as of two processes, is one turn.
+        within(&["b", "a", "a"], Duration::ZERO).unwrap();
+        Deleting::now("a").unwrap();
+    }
+
+    #[test]
+    fn two_selections_of_the_same_conversations_never_stop_each_other() {
+        std::thread::scope(|scope| {
+            for order in [["a", "b"], ["b", "a"]] {
+                scope.spawn(move || {
+                    for _ in 0..2000 {
+                        within(&order, Duration::from_secs(20)).unwrap();
+                    }
+                });
+            }
+        });
+    }
 
     /// A conversation with no entry left to plan with is told all the same: the
     /// coordinator's app may hold a chat of it.

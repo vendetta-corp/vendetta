@@ -73,6 +73,67 @@ fn a_joined_workers_login_sockets_wait_for_the_coordinators_word() {
     assert!(sockets.iter().all(|socket| socket.exists()));
 }
 
+/// The coordinator is replaced by a newer one just as a worker has stepped
+/// down for the old one (#1294): the worker links at the newest by itself, and
+/// a model request under way since before ends whole.
+#[test]
+fn a_worker_that_stepped_down_as_the_coordinator_was_updated_links_at_the_newest() {
+    timers(&[("COORDINATOR_POLL", "200"), ("CLAUDE_SOURCES", "100")]);
+    let coordinator = Coordinator::start("[plugins.claude-proxy]\ncommand = [\"cat\"]\n");
+    let worker = Worker::start("w", "");
+    let id = worker.join(&coordinator, "w");
+    let host = vendetta_base::proxies::HOST;
+    // The coordinator's proxy, which answers in two halves.
+    let served = coordinator
+        .world
+        .run(|| vendetta_coordinator::coordinator::proxies::folder(&id, host))
+        .join("claude.sock");
+    std::fs::create_dir_all(served.parent().unwrap()).unwrap();
+    let proxy = UnixListener::bind(&served).unwrap();
+    let socket = worker.state().join("coordinator/proxies/claude.sock");
+    wait(
+        || format!("linked, it has no {}", socket.display()),
+        || socket.exists().then_some(()),
+    );
+    worker
+        .0
+        .run(|| crate::worker::proxies::folders(vec![told(host, &["claude.sock"], None)]));
+    let mut asks = UnixStream::connect(&socket).unwrap();
+    asks.set_read_timeout(Some(WAIT)).unwrap();
+    asks.write_all(b"question").unwrap();
+    let (mut answers, _) = proxy.accept().unwrap();
+    answers.set_read_timeout(Some(WAIT)).unwrap();
+    let mut heard = [0; 8];
+    answers.read_exact(&mut heard).unwrap();
+    answers.write_all(b"first,").unwrap();
+    let mut first = [0; 6];
+    asks.read_exact(&mut first).unwrap();
+
+    let state = || {
+        let listed = coordinator.world.workers().unwrap();
+        let listed = listed.into_iter().find(|one| one.id == id).unwrap();
+        serde_json::to_value(listed.state).unwrap()
+    };
+    coordinator.cut();
+    wait(
+        || format!("cut, it is {}", state()),
+        || (state() == "unreachable").then_some(()),
+    );
+    coordinator.older_for(2);
+    coordinator.restore();
+    wait(
+        || format!("refused {:?}, it is {}", coordinator.refused(), state()),
+        || (state() == "linked").then_some(()),
+    );
+    // Its third hello, at 7, was the first this coordinator heard.
+    assert_eq!(coordinator.refused(), [LINK_PROTOCOL, LINK_PROTOCOL - 1]);
+    answers.write_all(b"second").unwrap();
+    drop(answers);
+    let mut rest = String::new();
+    asks.read_to_string(&mut rest).unwrap();
+    assert_eq!((&first, rest.as_str()), (b"first,", "second"));
+}
+
 /// Proxies that never ask for their targets, so the only word is the test's.
 const SILENT: &str = "[plugins.claude-proxy]\ncommand = [\"cat\"]\n\
      [plugins.git-proxy]\ncommand = [\"cat\"]\n\

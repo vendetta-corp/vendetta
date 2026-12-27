@@ -204,12 +204,7 @@ impl Sending {
     /// Notes the message as about to be given to `agent`: the id to give it under, or none where no
     /// log is kept. Text that starts with a slash is no message: its harness runs it, or refuses it.
     /// One of the inbox is not given when that cannot be noted.
-    pub(crate) fn give(
-        &mut self,
-        agent: &Agent,
-        start: &str,
-        text: &str,
-    ) -> Anyhow<Option<String>> {
+    pub fn give(&mut self, agent: &Agent, start: &str, text: &str) -> Anyhow<Option<String>> {
         if self.kept.is_some() {
             return self.give_kept(agent, start).map(Some);
         }
@@ -466,6 +461,8 @@ impl Keeper {
                         title: String::new(),
                         updated_ms: at_ms,
                         live: true,
+                        created_ms: None,
+                        later: false,
                         process: None,
                     });
                     target.live = true;

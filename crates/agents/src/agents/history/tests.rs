@@ -974,6 +974,26 @@ fn a_conversation_its_process_left_is_still_recorded() {
 }
 
 #[test]
+fn a_process_is_a_conversation_only_until_it_names_one() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("early");
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    let _entered = instance.enter();
+    fs::create_dir_all(directory()).unwrap();
+    let mut early = entry();
+    early.session_id.clear();
+    early.session_file.clear();
+    let mut named = entry();
+    named.updated_ms += 1;
+    let (process, conversation) = (early.process(), named.conversation());
+    assert!(!is_recorded(&process));
+    assert!(append(&directory(), "early", &early).unwrap());
+    assert!(is_recorded(&process), "one that never named any");
+    assert!(append(&directory(), "hook", &named).unwrap());
+    assert!(!is_recorded(&process) && is_recorded(&conversation));
+}
+
+#[test]
 fn journals_bound_retention_and_ignore_damaged_files() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut e = entry();

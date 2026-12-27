@@ -127,7 +127,7 @@ fn wrap_person(worker: &str, person: Option<&str>) -> String {
 
 /// A worker's target's folder here, `p/KEY`: short, since a socket's path
 /// is at most 107 bytes and a shared server's is `shared/mcp/NAME.sock` in it.
-fn folder(worker: &str, id: &str) -> PathBuf {
+pub fn folder(worker: &str, id: &str) -> PathBuf {
     let key = super::digest(&format!("{worker}/{id}"));
     super::state_directory().join("p").join(&key[..12])
 }

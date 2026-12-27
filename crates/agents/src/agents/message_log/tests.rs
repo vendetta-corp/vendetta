@@ -1,6 +1,7 @@
 //! Tests for reading Claude's transcripts into the message log, deleting, and the comparison.
 
 mod given;
+mod sandboxes;
 
 use super::*;
 use serde_json::{Value, json};
@@ -25,6 +26,7 @@ impl Desk {
         let folder = tempfile::tempdir().unwrap();
         let instance = Instance::new(name);
         instance.set_var("XDG_STATE_HOME", folder.path().join("state"));
+        instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
         Self {
             folder,
             instance,
@@ -150,6 +152,8 @@ impl Desk {
             title: "Title".into(),
             updated_ms: 1,
             live,
+            created_ms: None,
+            later: false,
             process: None,
         };
         BTreeMap::from([(key(), target)])
@@ -633,6 +637,8 @@ fn a_chat_made_for_a_message_is_marked_once_the_keeper_finds_it() {
         title: String::new(),
         updated_ms: 100,
         live: true,
+        created_ms: None,
+        later: false,
         process: None,
     };
     assert_eq!(keeper.chat(&key, &target, None).unwrap(), made.id);
@@ -1395,6 +1401,48 @@ fn the_same_words_again_are_not_the_one_s_who_sent_them_before() {
     assert_eq!(keep(&messages[2..]), names);
     // All read again at once, as after an update.
     assert_eq!(keep(&messages), names);
+}
+
+/// What the log itself made a row of names nobody else, also noted long after: it may wait for hours.
+#[test]
+fn a_message_the_log_has_for_somebody_names_no_other_however_late_it_was_noted() {
+    use crate::agents::prompts::{Origin, OriginKind};
+    let desk = Desk::new("log-noted-late");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let chat = keeper.chats[&key()].id.clone();
+    let agent = Origin::of(OriginKind::Agent, Some("Tester".into()));
+    let message = vendetta_message_log::Message {
+        request: "device-1".into(),
+        why: None,
+        content: part::prompt(100_000, "continue".into(), Some(agent.clone())),
+    };
+    keeper.log().accept(&chat, &message).unwrap();
+    let typed = vendetta_harness::wire::LogRecord {
+        source: "typed".into(),
+        part: 0,
+        ts_ms: 7_300_000,
+        said: vendetta_harness::wire::LogSaid::Prompt {
+            text: "continue".into(),
+            images: Vec::new(),
+            command: false,
+            unshown: false,
+            given: false,
+        },
+    };
+    let told = part::Told {
+        senders: &|_, _| vec![(agent.clone(), 7_200_000)],
+        ..Default::default()
+    };
+    part::keep(&mut keeper.log(), &chat, vec![typed], &told, None).unwrap();
+    let source = Source {
+        id: "typed".into(),
+        part: 0,
+    };
+    let row = keeper.log().find(&chat, &source).unwrap().unwrap();
+    assert_eq!((row.sender, row.data), (None, None));
 }
 
 /// A bridge that does not answer is waited for once in a reading, however many parts that has.
