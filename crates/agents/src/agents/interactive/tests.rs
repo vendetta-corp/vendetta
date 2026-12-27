@@ -486,7 +486,13 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         if receipt != "missing" {
             second.push(b'\n');
         }
-        let server = fixture.serve_bytes(vec![first, second]);
+        let mut responses = vec![first, second];
+        if receipt == "missing" {
+            // Its next helper asks nothing any more.
+            responses.push(serde_json::to_vec(&fixture.response(None, None)).unwrap());
+            responses[2].push(b'\n');
+        }
+        let server = fixture.serve_bytes(responses);
         let error = fixture
             .client
             .answer(NONCE, &[selection()], false)
@@ -977,4 +983,45 @@ fn a_bridge_that_goes_without_an_answer_leaves_the_outcome_unknown() {
         .unwrap();
     assert!(!rejected(&error), "{error:#}");
     server.join().unwrap();
+}
+
+#[test]
+fn what_a_replaced_helper_left_unanswered_is_asked_again() {
+    vendetta_layers_testing::serve();
+    let fixture = Fixture::new();
+    let line = |response: Value| {
+        let mut bytes = serde_json::to_vec(&response).unwrap();
+        bytes.push(b'\n');
+        bytes
+    };
+    let asked = || line(fixture.response(Some(question()), None));
+    // A reading, cut off in the middle of its answer.
+    let mut half = asked();
+    half.truncate(20);
+    let server = fixture.serve_bytes(vec![half, asked()]);
+    assert!(
+        fixture
+            .client
+            .inspect()
+            .unwrap()
+            .unwrap()
+            .question
+            .is_some()
+    );
+    assert_eq!(server.join().unwrap().len(), 2);
+    // An answer whose question the next helper still asks goes once more...
+    let id = question().id;
+    let answer = || fixture.client.answer(&id, &[selection()], false);
+    let taken = line(fixture.response(None, Some(true)));
+    let server = fixture.serve_bytes(vec![asked(), Vec::new(), asked(), taken]);
+    answer().unwrap();
+    let requests = server.join().unwrap();
+    assert_eq!(requests[1], requests[3]);
+    // ...and one whose question it does not ask is not repeated, its outcome not known.
+    let none = line(fixture.response(None, None));
+    let server = fixture.serve_bytes(vec![asked(), Vec::new(), none]);
+    let error = answer().unwrap_err();
+    assert!(error.is::<CutOff>() && !rejected(&error), "{error:#}");
+    server.join().unwrap();
+    fixture.no_dispatch();
 }

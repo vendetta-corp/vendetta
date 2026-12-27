@@ -33,6 +33,8 @@ const MAX_REQUEST_BYTES: usize = 24 * 1024 * 1024;
 /// a loaded host makes it slower, and refusing a send then is worse
 /// than waiting.
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a bridge whose helper went without an answer is asked again: its next one is up by then.
+const REPLACED: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Inspection {
@@ -163,7 +165,7 @@ struct Request<'a> {
     operation: Operation<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Operation<'a> {
     Inspect,
@@ -322,6 +324,19 @@ impl std::fmt::Display for Rejected {
 }
 
 impl std::error::Error for Rejected {}
+
+/// The helper went before its answer was whole, as when it is replaced: what became of what it was
+/// asked is not known yet.
+#[derive(Debug)]
+struct CutOff;
+
+impl std::fmt::Display for CutOff {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The agent's helper was replaced before it answered: not known yet")
+    }
+}
+
+impl std::error::Error for CutOff {}
 
 fn rejection(message: &'static str) -> anyhow::Error {
     refusal(message, Refusal::Unreachable)
@@ -690,10 +705,14 @@ pub fn approve(
     if words.is_some() && current.plan.is_none() {
         return Err(rejection("Only a plan is rejected with words"));
     }
-    let response = client.send(Operation::Approve {
+    let answer = Operation::Approve {
         approval_id,
         allow,
         words,
+    };
+    let response = client.send_answer(answer, || {
+        let approvals = read_approvals(agent, start)?;
+        Ok(approvals.iter().any(|open| open.id == approval_id))
     })?;
     ensure!(
         response.submitted == Some(true),
@@ -733,9 +752,12 @@ pub fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native withdraw target is unavailable"))?;
-    let response = client
-        .exchange(Operation::Withdraw { prompt: command })?
+    // Never repeated: the next helper holds it no more than one that gave it.
+    let reached = client
+        .reach(Instant::now() + TIMEOUT)?
         .context("Native withdraw outcome is unknown")?;
+    let withdraw = Operation::Withdraw { prompt: command };
+    let response = client.converse(reached, withdraw, MAX_RESPONSE_BYTES)?;
     ensure!(
         response.submitted == Some(true),
         "Native withdraw was not acknowledged"
@@ -891,10 +913,14 @@ impl Client {
             Ok(())
         };
         preflight().map_err(|why| refusal("Native answer preflight was rejected", why))?;
-        let response = self.send(Operation::Answer {
+        let answer = Operation::Answer {
             question_id,
             answers: if cancel { None } else { Some(answers) },
             cancel,
+        };
+        let response = self.send_answer(answer, || {
+            let question = self.inspect()?.and_then(|inspection| inspection.question);
+            Ok(question.is_some_and(|open| open.id == question_id))
         })?;
         ensure!(
             response.submitted == Some(true),
@@ -967,6 +993,7 @@ impl Client {
         Ok(())
     }
 
+    /// Asks the bridge what changes nothing there: again when its helper goes meanwhile.
     fn exchange(&self, operation: Operation<'_>) -> Result<Option<Response>> {
         self.exchange_bounded(operation, MAX_RESPONSE_BYTES)
     }
@@ -975,7 +1002,7 @@ impl Client {
     /// before is a [`rejection`], as it is while a bridge that reloads has no socket.
     fn send(&self, operation: Operation<'_>) -> Result<Response> {
         let reached = self
-            .reach()
+            .reach(Instant::now() + TIMEOUT)
             .ok()
             .flatten()
             .ok_or_else(|| rejection("Native interaction cannot be reached"))?;
@@ -983,19 +1010,47 @@ impl Client {
     }
 
     fn exchange_bounded(&self, operation: Operation<'_>, limit: usize) -> Result<Option<Response>> {
-        self.reach()?
-            .map(|reached| self.converse(reached, operation, limit))
-            .transpose()
+        let by = |deadline| {
+            self.reach(deadline)?
+                .map(|reached| self.converse(reached, operation, limit))
+                .transpose()
+        };
+        let mut answer = by(Instant::now() + TIMEOUT);
+        if answer.as_ref().is_err_and(|error| error.is::<CutOff>()) {
+            let until = Instant::now() + REPLACED;
+            // Until its next helper listens there is no socket, or one nobody answers.
+            while !matches!(answer, Ok(Some(_))) && Instant::now() < until {
+                self.current_process()?;
+                std::thread::sleep(Duration::from_millis(25));
+                answer = by(until);
+            }
+            if !matches!(answer, Ok(Some(_))) {
+                return Err(CutOff.into());
+            }
+        }
+        answer
+    }
+
+    /// Gives an answer that names what it is for by an ID used once: again when the helper goes
+    /// meanwhile and `open` says the same is still asked.
+    fn send_answer(
+        &self,
+        operation: Operation<'_>,
+        open: impl Fn() -> Result<bool>,
+    ) -> Result<Response> {
+        match self.send(operation) {
+            Err(error) if error.is::<CutOff>() && open().unwrap_or(false) => self.send(operation),
+            sent => sent,
+        }
     }
 
     /// Connects to the bridge and verifies it: none while it has no socket.
-    fn reach(&self) -> Result<Option<Reached>> {
+    fn reach(&self, deadline: Instant) -> Result<Option<Reached>> {
         self.current_process()?;
         let path = self.socket_path();
         let Some(before) = secure_socket(&self.directory, &path)? else {
             return Ok(None);
         };
-        let deadline = Instant::now() + TIMEOUT;
         let stream = connect(&path, deadline)
             .map_err(|_| anyhow!("Cannot connect to native interaction socket"))?;
         verify_peer(&stream, &self.identity, before.uid())?;
@@ -1042,8 +1097,15 @@ impl Client {
                 .and_then(|()| writer.flush())
                 .map_err(|_| anyhow!("Cannot write native interaction request"))?;
         }
-        let body = read_response(Within::new(&stream, deadline), limit)
-            .map_err(|_| anyhow!("Cannot read bounded native interaction response"))?;
+        let body =
+            read_response(Within::new(&stream, deadline), limit).map_err(|error| {
+                match error.kind() {
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset => {
+                        anyhow::Error::new(CutOff)
+                    }
+                    _ => anyhow!("Cannot read bounded native interaction response"),
+                }
+            })?;
         self.current_process()?;
         same_socket(&self.directory, &path, &before)?;
         let response: Response = serde_json::from_slice(&body)

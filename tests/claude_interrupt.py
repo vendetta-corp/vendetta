@@ -343,8 +343,9 @@ def main():
         held = call('send_message', {'id': agent['id'], 'text': DROPPED})
         assert held.get('submitted') is True and held.get('delivery') == 'waiting', held
         tmux('send-keys', '-t', 'interrupt', 'Escape')
+        # The worker asks what became of a saved one every 15 s.
         fate = wait(lambda: delivery() if delivery() != 'waiting' else None,
-                    lambda: f'The held prompt stayed waiting after Escape:\n{screen()}', timeout=10)
+                    lambda: f'The held prompt stayed waiting after Escape:\n{screen()}', timeout=30)
         assert fate == 'dropped', fate
         assert 'dropped' not in kinds, kinds
         print('PASS a prompt held when Escape stops an answer reads dropped and is never sent')

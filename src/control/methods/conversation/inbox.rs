@@ -215,6 +215,10 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     if let Some(quit) = declared_quit(control, &args.id, &text)? {
         return Ok(Some(quit));
     }
+    // A Mod refuses these whatever its agent does: kept, one would hold up all behind it.
+    if matches!(text.split_whitespace().next(), Some("/new" | "/clear")) {
+        return Ok(Some(refused(&args.id, InputBlockReason::NativeInspection)));
+    }
     if !vendetta_protocol::text_ok(&text, 64 * 1024) {
         return Ok(Some(refused(&args.id, InputBlockReason::Unavailable)));
     }
