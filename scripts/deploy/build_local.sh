@@ -38,5 +38,8 @@ for p in "${packages[@]}"; do
     args+=(-p "$p")
 done
 
+# shellcheck source=../../install.sh
+source ./install.sh
+web_to_pack "${packages[@]}"
 tests/slot cargo build --release --locked "${args[@]}"
 echo "built $VENDETTA_REVISION sources $VENDETTA_IMAGE_SOURCES"

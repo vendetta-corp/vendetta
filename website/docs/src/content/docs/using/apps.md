@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -321,6 +321,28 @@ settings.plugins.app.web_address = "https://vendetta.example.ts.net"
 
 `vendetta people update` gives it to each person too. Behind a proxy that sends no
 `X-Forwarded-Proto` (Tailscale and Caddy do), open the web client at `public_url`.
+
+### At an address of its own
+
+`vendetta-web` serves the web client from one host, for all of them. It holds no login and no state,
+and needs no worker there:
+
+```sh
+vendetta plugin install web    # from source, this needs the web client's build tools
+vendetta web setup             # runs it from login on, at 127.0.0.1:8742
+```
+
+Publish that port over TLS with `[plugins.tailscale] web = "vendetta-web"` in that host's config
+([Tailscale](/running/plugins/#tailscale)), or with your own proxy, and name the address in `web_address`, as
+above. Then open it and pair each browser with your coordinator or a computer.
+
+- The browser's **Install**, or **Add to Home Screen**, makes it an app. On an iPhone, pair inside
+  that app: it shares nothing with Safari.
+- The browser keeps a copy of it, so it opens while that host is off. Files for voice are kept once used.
+- Once paired, the page reaches only its server and that server's workers.
+- After an update it restarts by itself, and the next load is the new version.
+
+### Home
 
 With no chat open it shows **Home**: a line for what waits on you (project files to trust,
 schedules paused for your check), a card for each question and approval to answer in place, the replies you

@@ -3,7 +3,9 @@ import { Check, Pipette, Volume2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
+import { apart } from "../model/apart";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
+import { AllowPage } from "./Bars";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ShortcutsPanel } from "./shortcuts";
 
@@ -17,9 +19,10 @@ function deviceName(): string {
 export function Pairing() {
   const error = useApp((s) => s.pairingError);
   const link = useApp((s) => s.link);
+  const shutOut = useApp((s) => s.shutOut);
   const here = sameOriginServer(location);
   // Served from a Vendetta endpoint, the page is its own server: only the code is asked.
-  const servedHere = location.protocol === "https:" || location.protocol === "http:";
+  const servedHere = !apart && /^https?:$/.test(location.protocol);
   const [server, setServer] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,7 +40,8 @@ export function Pairing() {
     store.pair(target.url, target.code, deviceName());
   };
   useEffect(() => {
-    // A pairing link opened in the browser (?pair=vendetta://pair?…) pairs at once, as on iOS.
+    // A pairing link opened in the browser (?pair=vendetta://pair?…) pairs at once, as on iOS, on the
+    // page of the server itself. At an address of its own any server can be named: Pair is pressed.
     // The address drops it first, so a second render or a reload never spends the code again.
     const params = new URLSearchParams(location.search);
     const fromUrl = params.get("pair");
@@ -46,10 +50,15 @@ export function Pairing() {
     const rest = params.toString();
     history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
     const parsed = parsePairingLink(fromUrl);
-    if (parsed) pair(parsed);
-    else setCode(fromUrl);
+    if (!parsed) setCode(fromUrl);
+    else if (apart) {
+      setCode(parsed.code);
+      setServer(parsed.url);
+    } else pair(parsed);
   }, []);
   const entered = enteredPairing(code, otherServer ? server : "", servedHere ? here : undefined);
+  // What Pair would do, wherever the code came from.
+  const named = apart && entered ? new URL(entered.url).host : undefined;
   const hostHere = servedHere ? location.host : undefined;
   return (
     <main className="pairing">
@@ -82,6 +91,16 @@ export function Pairing() {
           {error && (
             <p className="pairing__error" role="alert">
               {error}
+            </p>
+          )}
+          {busy && shutOut && (
+            <div className="pairing__error" role="alert">
+              <AllowPage host={shutOut} />
+            </div>
+          )}
+          {named && (
+            <p className="pairing__with">
+              Pair connects this browser to <b>{named}</b>.
             </p>
           )}
           <Button type="submit" variant="primary" disabled={!code.trim() || busy} busy={busy && link.kind !== "refused"}>
