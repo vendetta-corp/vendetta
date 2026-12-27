@@ -1174,6 +1174,18 @@ pub fn recorded_of(keys: &[&str]) -> Vec<String> {
     found
 }
 
+/// Whether `key` names a conversation a journal records, at any age. A process has
+/// one of its own key only while it names none: what recorded it before that is no
+/// conversation once it named one.
+pub fn is_recorded(key: &str) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    let process = vendetta_protocol::process_identity(key).is_some();
+    let of = load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
+        entry.is_conversation(key) || process && entry.process() == key
+    });
+    !of.is_empty() && of.iter().all(|entry| entry.is_conversation(key))
+}
+
 /// Whether a process ran the conversation of `request` after that was made.
 pub(super) fn ran_since(dir: &Path, request: &lifecycle::Request) -> bool {
     let now = chrono::Utc::now().timestamp_millis();

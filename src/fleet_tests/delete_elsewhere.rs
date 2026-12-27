@@ -330,3 +330,46 @@ fn a_deletion_is_proved_to_other_workers_by_its_own_receipt_or_the_removal_of_it
         || (asked(&[&first, &second, &stays]).ok()? == [true; 3]).then_some(()),
     );
 }
+
+/// A listing that saw an agent before it named its conversation recorded it by its
+/// process: that key names nothing once the conversation is known, and is never
+/// said to be deleted.
+#[test]
+fn the_key_an_agent_had_before_its_conversation_deletes_nothing() {
+    let worker = Worker::start("a", "");
+    let starting = worker.0.agents_dir().join("starting");
+    std::fs::create_dir_all(starting.parent().unwrap()).unwrap();
+    std::fs::write(&starting, "").unwrap();
+    let folder = worker.0.dir.join("early");
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+    let pid = worker.0.start_unnamed_agent(&folder, "early");
+    let listed = |named: bool| {
+        wait(
+            || format!("listed, its conversation named: {named}"),
+            || {
+                let agents = worker.call("list_agents", json!({}))["agents"].clone();
+                let mut agents = agents.as_array()?.iter();
+                let agent = agents
+                    .find(|agent| agent["pid"] == pid && (agent["session_id"] != "") == named)?;
+                let key = |field: &str| agent[field].as_str().unwrap().to_owned();
+                Some((key("conversation_key"), key("process_key")))
+            },
+        )
+    };
+    let (early, process) = listed(false);
+    assert_eq!(early, process);
+    std::fs::remove_file(&starting).unwrap();
+    let agent = worker.0.agent_at(pid);
+    worker.0.reply(&agent, "Done.");
+    worker.0.status(&agent, json!({"state": "idle"}));
+    let (conversation, _) = listed(true);
+    end(&worker, &agent, &conversation);
+    long_ago(&worker, &conversation);
+    let args = json!({"agent": process, "exited": true});
+    let unknown = worker.try_owner("delete_agent", args).unwrap_err();
+    assert!(
+        unknown.to_string().starts_with("unknown_agent: "),
+        "{unknown:#}"
+    );
+    assert_eq!(history(&worker, &conversation).len(), 1);
+}
