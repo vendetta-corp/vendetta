@@ -2506,6 +2506,7 @@ fn a_message_that_a_full_disk_hides_is_neither_refused_nor_unknown() {
     let args = serde_json::from_value(json!({"prompts": ["device-1"]})).unwrap();
     let stands = hub::prompts(&Mutex::new(Hub::default()), &args);
     assert_eq!(stands.unanswered, ["device-1"]);
+    assert!(stands.disk_full);
     let args = serde_json::from_value(json!({"conversation_key": "c1"})).unwrap();
     let all = hub::prompts(&Mutex::new(Hub::default()), &args);
     assert_eq!(all.unanswered, ["c1"]);
@@ -2513,4 +2514,81 @@ fn a_message_that_a_full_disk_hides_is_neither_refused_nor_unknown() {
     vendetta_agents::agents::message_log::begin();
     let all = hub::prompts(&Mutex::new(Hub::default()), &args);
     assert_eq!(all.unanswered, ["c1"]);
+}
+
+/// Cancelled too late, a message that may have arrived is not told as one that never came: that one
+/// is not taken any more, though its send is still on its way. By its request it is found whatever its conversation is named by now.
+#[test]
+fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
+    use vendetta_agents::agents::message_log::{self, inbox};
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("cancel-uncertain");
+    instance.set_var("XDG_STATE_HOME", dir.path().join("state"));
+    instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
+    let _entered = instance.enter();
+    let limit = "VENDETTA_TEST_MESSAGE_LOG_GIVEN_UP_MS";
+    let stands = || {
+        let args = json!({"prompts": ["waits", "sent"], "conversation_key": "another"});
+        let args = serde_json::from_value(args).unwrap();
+        hub::prompts(&Mutex::new(Hub::default()), &args)
+    };
+    // Its log may open in a moment; one that never does is not asked for ever.
+    message_log::begin();
+    assert_eq!(stands().unanswered, ["waits", "sent"]);
+    assert!(!stands().disk_full);
+    instance.set_var(limit, "0");
+    assert!(stands().unanswered.is_empty());
+    instance.remove_var(limit);
+    message_log::start().unwrap();
+    let pid = std::process::id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let agent = vendetta_agents::agents::prompts::session_agent("claude", pid, "session").unwrap();
+    vendetta_agents::agents::prompts::install(Default::default());
+    let kept = inbox::Kept {
+        origin: vendetta_agents::agents::prompts::Origin::owner(),
+        owners: true,
+        command: false,
+        naming: Default::default(),
+        schedule: Default::default(),
+        to: None,
+        given_ms: None,
+    };
+    let sent = inbox::accept(&agent, "sent", "words", &kept).unwrap();
+    inbox::accept(&agent, "waits", "words", &kept).unwrap();
+    let key = sent.conversation_key();
+    let mut send = message_log::Sending::kept(sent, false);
+    send.give(&agent, &start, "").unwrap();
+    drop(send);
+    let sent = inbox::find("sent").unwrap().unwrap();
+    assert!(sent.settle(inbox::State::MayHaveArrived, None).unwrap());
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut owner = crate::control::methods::Control::new(host)
+        .owner(vendetta_agents::agents::owner::Owner::Always);
+    let stands = stands();
+    assert_eq!(stands.prompts.len(), 1);
+    assert_eq!(stands.prompts[0].conversation_key, key);
+    for (prompt, reason) in [
+        ("sent", json!("uncertain")),
+        ("late", json!("never")),
+        ("waits", Value::Null),
+    ] {
+        let told = owner
+            .call("cancel_prompt", json!({"prompt": prompt}))
+            .unwrap();
+        assert_eq!(told["reason"], reason, "{prompt}");
+        assert_eq!(told["cancelled"], reason.is_null(), "{prompt}");
+    }
+    // One send of it was past the first look already, and another comes after.
+    let late = inbox::accept(&agent, "late", "words", &kept);
+    let refused = inbox::Error::Settled(inbox::State::Cancelled).to_string();
+    assert_eq!(late.err().map(|error| error.to_string()), Some(refused));
+    let late = json!({"id": "gone", "text": "words", "request": "late"});
+    assert_eq!(
+        owner.call("send_message", late).unwrap()["delivery"],
+        "cancelled"
+    );
+    assert!(inbox::find("late").unwrap().is_none());
+    inbox::accept(&agent, "another", "words", &kept).unwrap();
 }

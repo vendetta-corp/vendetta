@@ -70,11 +70,6 @@ The owner's rules: change only when asked.
 - Coordinator owner methods take rule 1 of the owner check only; a coordinator has no viewports.
 - Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.
 
-## Stopping
-
-SIGTERM, SIGINT, and SIGHUP stop the coordinator at once (`serve.rs` `stop_on_signals`): its
-loop waits in short steps.
-
 ## The link's loop
 
 `base::link::Driver` owns the WebSocket; everything on a live link goes through it, and nothing a
@@ -95,7 +90,6 @@ and every call in flight turns uncertain. So:
 - Links due on the clock are served together on one thread; a turn that runs past `ROUND_TURN`
   brings another thread for the rest.
 - Writes to a channel's local stream time out after `LOCAL_WRITE`, ending that channel, never the link.
-- Queued output is bounded by `QUEUED` lines and `QUEUED_BYTES`; past either, the link closes.
 
 ## Leases on a worker
 

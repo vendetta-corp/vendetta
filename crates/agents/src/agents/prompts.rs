@@ -978,7 +978,7 @@ pub fn withdraw(target: &Target, command: &str) -> Result<()> {
 }
 
 /// The agent process `pid` with this session, as the bridge's client names it.
-pub(super) fn session_agent(provider: &str, pid: u32, session_id: &str) -> Option<Agent> {
+pub fn session_agent(provider: &str, pid: u32, session_id: &str) -> Option<Agent> {
     Some(bridged(&Target {
         boot: String::new(),
         provider: provider.parse().ok()?,

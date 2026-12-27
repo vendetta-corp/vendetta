@@ -1,13 +1,9 @@
 # Plugin UI: what a click does
 
-A contribution's or node's `on` ([Plugin UI](plugin-ui.md)) is one of:
+A contribution's or node's `on` ([Plugin UI](plugin-ui.md)): the public reference lists the
+kinds and routes. Beyond it:
 
-- `{page: ID}`: one of the plugin's pages.
-- `{navigate: ROUTE}`: `{chat: {topic}}`, `{terminal: {topic}}`, `{new_agent: {project?,
-  draft?}}`, `{forward: {draft}}`, `{schedules: {}}`, `{schedule: {id}}`, `{tasks: {}}`,
-  `{task: {id}}`, `{project: {name, person?}}`, `{settings: {}}`, `{home: {}}`,
-  `{plugin_page: {plugin, page}}`, `{page_view: {page, preview?}}`. An unknown route skips
-  the node.
+- `{navigate: ROUTE}` also takes `{plugin_page: {plugin, page}}` and `{page_view: {page, preview?}}`.
   - On a node with `chat_key`, `{chat: {}}` opens that conversation: messaging fills the
     topic and drops the click when the chat isn't this person's. A `page_view` there gets
     that chat as `topic`; a plugin's own `topic` is dropped.
@@ -18,8 +14,3 @@ A contribution's or node's `on` ([Plugin UI](plugin-ui.md)) is one of:
     page.
   - `draft` is composer text, never sent by itself; `forward` appends it after any draft
     in the picked chat.
-- `{action: NAME}`: calls the plugin with its published args ([data
-  flow](plugin-ui-flow.md#data-flow)); the reply may carry `notice` and an `on`.
-- `{filter: {FACET: [VALUES]}}` (pages only): sets those facets.
-- `{url: "https://…"}`: [links](plugin-ui-diffs.md#links).
-- `{copy: TEXT}`: ≤ 4 KiB to the clipboard, "Copied"; no call.

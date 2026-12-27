@@ -647,6 +647,9 @@ pub struct HistoryEntry {
     /// shortened it.
     #[serde(default)]
     pub anchor: Option<String>,
+    /// What the message log calls the row of a prompt.
+    #[serde(default)]
+    pub source: Option<String>,
     /// Who sent a prompt the owner did not: as its text names it in the
     /// worker's history, else as the worker's prompts list it.
     #[serde(default, deserialize_with = "crate::router::receipts::history_origin")]

@@ -438,7 +438,8 @@ request!(CancelPrompt = "cancel_prompt" => Cancelled);
 pub struct Cancelled {
     pub prompt: String,
     pub cancelled: bool,
-    /// Why not: `gone`, `delivered`, or why the prompt cannot be withdrawn.
+    /// Why not: `gone`, `delivered`, `never` (no message of that request is here, and one that
+    /// still comes is not taken), or why the prompt cannot be withdrawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -762,6 +763,9 @@ pub struct HistoryMessage {
     /// images alone, without text, shows only with `hidden`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
+    /// What the message log calls the row of a prompt, as `chat_log_page` has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// A prompt given while the agent was not done with what it was given before, asked with `hidden`:
     /// the next reply may answer both.
     #[serde(default, skip_serializing_if = "off")]

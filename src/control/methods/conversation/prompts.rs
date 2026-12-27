@@ -1250,6 +1250,8 @@ pub(super) fn cancel_prompt(control: &mut Control, name: &str, arguments: Value)
     }
     let (target, command) = match withdrawable {
         Ok(held) => held,
+        // The inbox has none either, and takes none of that request from now on.
+        Err(NotWithdrawn::Unknown) => return refused("never"),
         Err(why) => return refused(why.reason()),
     };
     // Only the exact process it went to can still hold it.

@@ -100,6 +100,47 @@ fn a_row_shows_the_photo_and_the_voice_the_owner_sent_after_a_restart_too() {
     assert_eq!((other.kind, other.blobs.len()), (Kind::Text, 0));
 }
 
+/// Where no bridge named the send, the row's name is all the two share.
+#[test]
+fn a_row_no_request_names_shows_what_all_its_messages_carried() {
+    let (_directory, hub, mut app) = hub();
+    let topic = topic(&mut app).thread;
+    let draw = |source: &str| {
+        let row = LogRow {
+            source: Some(source.into()),
+            ..row("message", "Look here", json!({}))
+        };
+        let shown = hub.log_message(&hub.lock(), &topic, &row).unwrap();
+        let blobs = shown.blobs.iter().map(|blob| blob.id.clone());
+        (
+            shown.kind,
+            shown.text,
+            shown.transcript,
+            blobs.collect::<Vec<_>>(),
+        )
+    };
+    let voice = send(&hub, &topic, AttachmentKind::Voice, "alone");
+    let said = Some("Look here".to_owned());
+    assert_eq!(
+        draw("alone"),
+        (Kind::Voice, String::new(), said, vec![voice])
+    );
+
+    let voice = send(&hub, &topic, AttachmentKind::Voice, "both");
+    let photo = send(&hub, &topic, AttachmentKind::Photo, "both");
+    let both = (Kind::Text, "Look here".to_owned(), None, vec![voice, photo]);
+    assert_eq!(draw("both"), both);
+    // Noted again, one at a time, nothing is lost or there twice.
+    let state = hub.lock();
+    let own = state.messages[&topic].iter();
+    let ids: Vec<String> = own.map(|message| message.id.clone()).collect();
+    for id in &ids {
+        hub.note_sent(&state, &topic, id);
+    }
+    drop(state);
+    assert_eq!(draw("both"), both);
+}
+
 #[test]
 fn a_reply_s_row_has_its_files_and_one_that_was_not_kept_none() {
     let (_directory, hub, mut app) = hub();
@@ -190,7 +231,9 @@ fn spoken_notes_of_marks_have_their_recordings() {
         blob: hub.media().blob_ref(&id),
         transcript: None,
     });
-    hub.media().record_sent("marked", &message).unwrap();
+    hub.media()
+        .record_sent("marked", &message, message.kind)
+        .unwrap();
     let row = LogRow {
         request: Some("marked".into()),
         ..row("message", &format!("Look\n\n{block}"), json!({}))
