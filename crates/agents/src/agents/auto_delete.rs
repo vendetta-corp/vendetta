@@ -254,6 +254,20 @@ pub(super) struct Judge {
     master: Option<String>,
     /// The conversations running now.
     live: HashSet<String>,
+    /// Those a message waits for, which may yet start them.
+    waited_for: Result<HashSet<String>, String>,
+}
+
+/// The conversations with a message in the inbox their agents did not get.
+fn waited_for() -> Result<HashSet<String>, String> {
+    use crate::agents::message_log::inbox;
+    if inbox::hidden() {
+        return Err("Waiting messages: the message log is not open".into());
+    }
+    // None is kept here.
+    let messages = inbox::unsettled().unwrap_or_default().into_iter();
+    let waits = messages.filter(|message| message.state == inbox::State::Waiting);
+    Ok(waits.map(|message| message.conversation_key()).collect())
 }
 
 impl Judge {
@@ -299,6 +313,7 @@ impl Judge {
             requested: requested().map_err(|error| format!("Deletion requests: {error:#}")),
             master: master.map(str::to_owned),
             live,
+            waited_for: waited_for(),
         }
     }
 
@@ -380,7 +395,9 @@ impl Judge {
         {
             return Err(Reason::Schedule(id.clone()));
         }
-        if candidate.activity == Activity::Busy {
+        let waited_for =
+            (self.waited_for.as_ref()).map_err(|why| Reason::Unreadable(why.clone()))?;
+        if candidate.activity == Activity::Busy || waited_for.contains(candidate.conversation) {
             return Err(Reason::Active);
         }
         let excluded = excludes(&self.policy, candidate.project);
@@ -743,6 +760,12 @@ pub fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                     continue;
                 };
                 if let Err(error) = tick(control, &heartbeat, full) {
+                    // It knows its agents soon, and nothing was judged yet.
+                    if full && format!("{error:#}").starts_with(vendetta_protocol::WORKER_STARTING)
+                    {
+                        next = Instant::now() + Duration::from_secs(1);
+                        continue;
+                    }
                     eprintln!("Auto-delete: pass stopped: {error:#}");
                 }
             }
@@ -896,6 +919,7 @@ mod tests {
                 "remembered".into(),
             )]),
             requested: Ok(HashSet::from(["blocked".to_owned()])),
+            waited_for: Ok(HashSet::from(["written-to".to_owned()])),
             master: Some(vendetta_protocol::CHATS.into()),
             live: HashSet::from(["running".to_owned()]),
         }
@@ -952,6 +976,10 @@ mod tests {
             Ok(1_000 + HOUR_MS)
         );
         assert_eq!(at(candidate("kept", "work", "s1")), Err(Reason::Kept));
+        assert_eq!(
+            at(candidate("written-to", "work", "s1")),
+            Err(Reason::Active)
+        );
         let mut by_process = candidate("unnamed", "work", "");
         by_process.process = "kept-process";
         assert_eq!(at(by_process), Err(Reason::Kept));

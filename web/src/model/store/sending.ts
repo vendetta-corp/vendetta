@@ -107,13 +107,12 @@ export class SendingSlice {
    * Sends a frame the owner wrote, checking a silent link first, and fails it
    * at once when it could not go: offline, it was not sent; a failed write may
    * have reached Vendetta, so it is unconfirmed. One written whose connection
-   * drops before Vendetta answers goes again once on the next (`again`) to the
-   * same `server`, the worker serving directly or none, for a day at most (`mayRepeat`).
-   * One this server would have known as its files began to go up (`askAgain`) waits for
-   * the owner when the one serving now would not.
+   * drops before Vendetta answers goes again once on the next (`again`), for a day at most
+   * (`mayRepeat`). One the server would have known as its files began to go up (`askAgain`)
+   * waits for the owner when it no longer would.
    */
   async sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
-    const known = this.askAgain.delete(clientId) ? this.knownHere(clientId) : !again || this.mayRepeat(clientId);
+    const known = (!this.askAgain.delete(clientId) && !again) || this.mayRepeat(clientId);
     if (this.leaving) {
       this.held.add(clientId);
       return "notSent";
@@ -125,15 +124,14 @@ export class SendingSlice {
     }
     this.noteSent(clientId);
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
-    const server = this.direct?.id;
-    if (delivery !== "notSent") this.noteWent(clientId, server);
+    if (delivery !== "notSent") this.noteWent(clientId);
     // Held as the owner leaves this server, it goes again there; or here, when leaving fails.
     if (this.leaving) {
       this.held.add(clientId);
       return delivery;
     }
-    if (delivery !== "notSent") this.state = chat.wentTo(this.state, clientId, server);
-    if (delivery === "written") this.unanswered.set(clientId, { frame, again, server });
+    if (delivery !== "notSent") this.state = chat.wentTo(this.state, clientId);
+    if (delivery === "written") this.unanswered.set(clientId, { frame, again });
     else {
       this.unanswered.delete(clientId);
       this.failLocal(clientId, delivery === "notSent" ? "Offline. Not sent." : UNCONFIRMED);
@@ -247,11 +245,6 @@ export class SendingSlice {
     this.changed();
   }
 
-  /** Whether Send again may run a message twice: another server serves than the one it went to, which never confirmed it. */
-  mayRunTwice(this: AppStore, message: Message): boolean {
-    return !!message.clientId && chat.mayRunTwice(this.state, message.clientId, this.direct?.id);
-  }
-
   /** Send a failed or refused message again. A failed one goes under its own
    *  ID, which Vendetta runs at most once, and is replaced; a refused one goes
    *  as a new message and stays as it was. */
@@ -263,7 +256,7 @@ export class SendingSlice {
     try {
       if (message.delivery === "failed" && message.clientId) {
         // If Vendetta got it before the link dropped, it answers with that message and runs nothing twice.
-        if (this.knownHere(message.clientId)) this.askAgain.add(message.clientId);
+        if (this.mayRepeat(message.clientId)) this.askAgain.add(message.clientId);
         else this.askAgain.delete(message.clientId);
         const why = await this.sendAgain(message, message.clientId);
         if (why) this.showToast(why, true);

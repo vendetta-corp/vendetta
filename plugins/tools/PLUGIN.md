@@ -3,7 +3,7 @@ title: Shared tools
 summary: The skills and MCP tools you share with sandboxes
 category: People, sandboxes and hosts
 platforms: linux, macos
-docs: running/plugins#skills-and-mcp-tools-you-share
+docs: using/skills-and-tools
 turn-on: `[plugins.tools]`
 ---
 

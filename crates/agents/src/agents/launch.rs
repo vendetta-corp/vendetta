@@ -535,6 +535,16 @@ impl ResumeGuard {
     }
 }
 
+/// Whether the last start of the conversation `session` is known, and what it started has ended.
+pub fn start_ended(provider: &str, session: &str) -> bool {
+    let last = resume_store().and_then(|dir| {
+        let key = launch_key(&[provider, session]);
+        read_private_json::<ResumeIntent>(&dir.join(format!("{key}.json")))
+    });
+    let receipt = last.ok().flatten().and_then(|last| last.receipt);
+    receipt.is_some_and(|receipt| receipt.exited())
+}
+
 /// Whether process `pid` was started for the chat `id`.
 fn carries(pid: u32, id: &str) -> bool {
     let start = crate::agents::discovery::process_start(pid);

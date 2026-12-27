@@ -53,7 +53,7 @@ BUILT = build.BIN
 KEY = 'sk-ant-api03-' + 'x' * 80
 DAY = 24 * 60 * 60
 CHATS = 12
-CLOSED = 6
+CLOSED = 8
 COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10000)
 MARK = re.compile(r'SAVEDMSG (\d{4})')
@@ -567,17 +567,37 @@ def main():
                 with contextlib.suppress(Exception):
                     ask(key, 'close_agent', {})
 
+            def end(key):
+                # A worker just started lists it in a moment.
+                wait(lambda: (claudes() or {}).get(key), lambda: f'{key} is not listed')
+                assert ask(key, 'close_agent', {})['terminated'], key
+
+            def take_back(key, request):
+                def asked():
+                    with contextlib.suppress(OSError, EOFError):
+                        control = owned_worker.Control(env, 'claude-saved-stopped')
+                        with contextlib.closing(control.socket):
+                            return control.call('cancel_prompt', {'prompt': request})
+                if wait(asked, lambda: 'The worker did not answer')['cancelled']:
+                    taken_back[key] = sent.pop(request)
+
             chosen = sorted(wait(lambda: len(claudes() or ()) >= CLOSED and claudes(), lambda: f'{claudes()}'))[:CLOSED]
             _, snapshot = wait(connected, lambda: 'The app did not come back')
             topics = {topic['conversation']: topic['id'] for topic in snapshot['topics'] if topic.get('conversation')}
-            sent, devices, shut = {}, [], []
+            sent, devices, shut, taken_back = {}, [], [], {}
             try:
                 for number, key in enumerate(chosen, 9500):
                     text, request = f'SAVEDMSG {number}', str(uuid.uuid4())
                     sent[request] = number
-                    if number % 3 == 2:
+                    if number - 9500 >= CLOSED - 2:
+                        end(key)
                         say(key, request, text)
-                        assert ask(key, 'close_agent', {})['terminated'], key
+                        time.sleep(chance.uniform(0, (4, .5)[number % 2]))  # sleep-ok: anywhere from the row to the message read
+                        take_back(key, request)
+                        continue
+                    elif number % 3 == 2:
+                        say(key, request, text)
+                        end(key)
                         shut.append(key)
                     else:
                         threading.Thread(target=close, args=(key,), daemon=True).start()
@@ -605,14 +625,20 @@ def main():
             finally:
                 for device in devices:
                     device.over = True
+            # One started for a message taken back meanwhile ends again.
+            wait(lambda: (agents := claudes()) is not None and not taken_back.keys() & agents.keys(),
+                 lambda: f'{taken_back} {claudes()}', timeout=120, step=1)
             taken, running = read_by_claude(), wait(claudes, lambda: 'The worker did not answer')
+            assert not any(taken[number] for number in taken_back.values()), (taken_back, taken)
+            assert not any(device.refused for device in devices), [device.refused for device in devices]
             assert not set(shut) & running.keys(), (shut, running)
             for number, states in ends.items():
                 assert taken[number] == 1 if 'read' in states else taken[number] <= ('may_have_arrived' in states), \
                     (number, states, taken[number])
             started = [number for number in ends if number not in before and 'read' in ends[number]]
             assert len(started) >= len(set(sent.values()) - before) - 1, (ends, before)
-            print(f'PASS {len(started)} closed chats went on with a message each, {len(shut)} stayed closed')
+            print(f'PASS {len(started)} closed chats went on with a message each, {len(shut)} stayed closed, '
+                  f'{len(taken_back)} ended again with the message taken back')
 
         while sender.is_alive():
             time.sleep(chance.uniform(.2, 3))
@@ -689,9 +715,7 @@ def main():
         print(f'in the log: {dict(states)}; the device sent {device.resent} again, '
               f'and as new after {dict(device.refused)}', flush=True)
         if twice or unheard or set(states) - {'read', 'may_have_arrived'}:
-            keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
-            shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
-            raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}; kept in {keep}')
+            raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}')
         now = time.time()
         dates = {file.name: file.stat().st_mtime for file in media.iterdir()}
         expected = {f'{number}.txt' for number in range(COUNT)
@@ -703,6 +727,11 @@ def main():
         device.over = True
         new_chats()
         stopped_chats()
+    except BaseException:
+        keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
+        shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
+        print(f'kept in {keep}', flush=True)
+        raise
     finally:
         if device:
             device.over = True

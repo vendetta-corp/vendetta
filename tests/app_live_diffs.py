@@ -7,13 +7,16 @@ reads a file, edits it, and answers. Two app connections watch the turn: one
 with live diffs on (the default), one whose hello says `live_diffs: false`. The
 first sees the Edit's diff on its running message and the edit's status settle
 to `applied`; the second sees no `edits` in any frame. The `live_diffs`
-request on the second is accepted. Nothing is stored: no state file holds the edited text.
+request on the second is accepted. Nothing of an edit is stored but in the message log, which may
+hold what a tool was given (AGENTS.md): there the Edit call's own row alone has the edited text, in its
+input, and no other state file does.
 """
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -33,6 +36,23 @@ PROMPT = 'SYNTHETIC LIVE DIFFS EDIT PROMPT'
 OLD, NEW = 'old_value_sentinel = 1', 'new_value_sentinel = 2'
 DONE = 'SYNTHETIC EDIT FINISHED'
 MARK = '\ufdd1'
+
+
+def logged(state):
+    """The message log's database files, and its rows, once it has the whole turn. The worker holds
+    the database for itself, so a copy is read; one cut mid-write is none yet."""
+    files = [path for path in (state / 'vendetta/log').glob('log.db*') if path.is_file()]
+    with tempfile.TemporaryDirectory(prefix='vt-ld-log-') as copy:
+        for path in files:
+            shutil.copy(path, copy)
+        try:
+            log = sqlite3.connect(Path(copy) / 'log.db')
+            log.row_factory = sqlite3.Row
+            rows = [dict(row) for row in log.execute('SELECT * FROM row')]
+            log.close()
+        except sqlite3.Error:
+            return None
+    return (files, rows) if any(row['kind'] == 'reply' and row['text'] == DONE for row in rows) else None
 
 
 class Watcher:
@@ -281,11 +301,17 @@ def main():
             assert (shown[-1]['files'][0]['added'], shown[-1]['files'][0]['removed']) == (1, 1), shown[-1]
             print('PASS an Edit shows its diff on the running message and settles to applied')
 
+            kept, rows = wait(lambda: logged(state), 'the message log never had the whole turn', timeout=60)
+            holding = [row for row in rows if any(NEW in str(value) for value in row.values())]
+            assert [(row['kind'], row['text']) for row in holding] == [('tool', 'Edit')], holding
+            data = json.loads(holding[0]['data'])
+            assert data.pop('input')['new_string'] == NEW, holding
+            assert NEW not in json.dumps(data), holding
             for path in state.rglob('*'):
-                if path.is_file():
+                if path.is_file() and path not in kept:
                     assert NEW.encode() not in path.read_bytes() or path.name.endswith('.log'), \
                         f'edited text persisted in {path}'
-            print('PASS no state file holds the edited text')
+            print("PASS no state file holds the edited text but the message log, as the Edit call's input")
     finally:
         release.set()
         for client in clients:

@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -621,8 +621,9 @@ drops off or its icon changes.
 Clients name each chat's worker in words, first in the line that says where it runs, wherever the chat
 is listed and in its header; its icon goes with the name where a worker is picked.
 
-A device paired with the coordinator is paired with each worker too: while the coordinator
-does not answer, a client connects to a worker's `url` (never to one without) with the same
+A device paired with the coordinator is paired with each worker too. The web app stays on the
+server the owner chose; in the iPhone app, while the coordinator
+does not answer, the client connects to a worker's `url` (never to one without) with the same
 token, takes a snapshot there, and returns to the coordinator once it answers again. Time
 the client spent suspended, hidden, or without a network is no silence: back, it tries the
 coordinator first, or, while a worker serves it, at once beside that worker. Workers last heard
@@ -1951,7 +1952,8 @@ cannot make fails the start again. The first message goes with it. An agent Retr
 takes the chat over from the one before it, which exited. Failures that offer
 Retry: the launch was refused, the process exited before it took input, it took no input
 within 90 s (`waiting`) or 30 min (`needs_you`), the plugin restarted during the start,
-and a launch whose outcome is unknown, whose `reason` says to check the terminal first.
+and a launch whose outcome is unknown and whose agent is not listed within 30 s, whose `reason`
+says to check the terminal first.
 A plugin restart keeps the start's choices, never the first message: Retry then starts
 the agent without it.
 

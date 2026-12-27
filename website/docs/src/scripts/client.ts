@@ -1,6 +1,6 @@
-// The docs' small behaviours: "/" opens search, Copy on code blocks, tabs that remember
-// the reader's choice, clips that play only while in view, and glossary cards that stay
-// inside the page.
+// The docs' small behaviours: "/" opens search, light or dark, Copy on code blocks, tabs that
+// remember the reader's choice, clips that play only while in view, and glossary cards that
+// stay inside the page.
 
 function typing(target: EventTarget | null): boolean {
   return (
@@ -16,6 +16,53 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   open.click();
 });
+
+// Light or dark: until the button picks one, the system's. Starlight reads the choice before it draws.
+const THEME_KEY = "starlight-theme";
+const root = document.documentElement;
+
+// The bar gets its ground once the page has scrolled.
+const ground = () => root.toggleAttribute("data-scrolled", scrollY > 4);
+addEventListener("scroll", ground, { passive: true });
+ground();
+
+// The sidebar opens at the page being read.
+const pane = document.querySelector<HTMLElement>(".sidebar-pane");
+const here = pane?.querySelector<HTMLElement>('a[aria-current="page"]');
+if (pane && here) {
+  const [box, row] = [pane.getBoundingClientRect(), here.getBoundingClientRect()];
+  if (row.height > 0 && (row.top < box.top || row.bottom > box.bottom)) pane.scrollTop += row.top - box.top - box.height / 3;
+}
+
+const systemLight = matchMedia("(prefers-color-scheme: light)");
+const nameMode = () => {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
+    const label = `Switch to ${root.dataset.theme === "light" ? "dark" : "light"} mode`;
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+};
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
+  button.addEventListener("click", () => {
+    root.dataset.theme = root.dataset.theme === "light" ? "dark" : "light";
+    try {
+      localStorage.setItem(THEME_KEY, root.dataset.theme);
+    } catch {
+      // Storage is off; the choice lasts for this page.
+    }
+    nameMode();
+  });
+}
+systemLight.addEventListener("change", () => {
+  try {
+    if (localStorage.getItem(THEME_KEY)) return;
+  } catch {
+    // No storage, so no choice was kept.
+  }
+  root.dataset.theme = systemLight.matches ? "light" : "dark";
+  nameMode();
+});
+nameMode();
 
 document.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>(".vt-copy");

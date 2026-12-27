@@ -14,6 +14,8 @@ interface Props {
   eager?: boolean;
   /** A clip shows as its poster only. */
   still?: boolean;
+  /** A still keeps its dark take on a light page. */
+  dark?: boolean;
   /** How wide the capture is drawn, for the browser's choice of file. */
   sizes?: string;
   class?: string;
@@ -25,15 +27,15 @@ const video = m.kind !== "still" && !Astro.props.still;
 // A clip shown as a still is its poster.
 const src = m.kind !== "still" ? (m.poster ?? m.src) : m.src;
 const window = m.frame === "browser" || m.frame === "terminal";
+const light = m.kind === "still" && !Astro.props.dark ? m.srcLight : undefined;
 // Footage with one theme keeps the product's dark chrome on a light page.
-const dark = video || !m.srcLight || m.kind !== "still";
+const dark = video || !light;
 const sizes =
   Astro.props.sizes ??
   (m.frame === "phone" ? "(max-width: 759px) min(340px, 92vw), 248px" : "(max-width: 704px) 100vw, 640px");
 // A width that never draws this take gets a one-pixel image in its place and fetches nothing.
 const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 const never = skip === "phone" ? "(max-width: 759px)" : skip === "wide" ? "(min-width: 760px)" : undefined;
-const light = m.kind === "still" ? m.srcLight : undefined;
 const loop = mode === "loop";
 // A clip's poster is an image under the video, so it loads late and at the size drawn.
 // A film keeps its controls, which would cover that image, and takes a poster attribute.

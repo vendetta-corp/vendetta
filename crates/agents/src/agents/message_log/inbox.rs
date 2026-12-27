@@ -397,6 +397,20 @@ pub fn has_others(provider: &str, chat: &str) -> Result<bool, Error> {
     Ok(rows.any(|row| row.request.as_deref() != Some(chat)))
 }
 
+/// Whether anything was said in the conversation `session` since `since_ms`, or a message given.
+pub fn went_since(provider: &str, session: &str, since_ms: i64) -> Result<bool, Error> {
+    let log = log()?;
+    let log = lock(&log);
+    let Some(kept) = log.chat_of(provider, session)? else {
+        return Ok(false);
+    };
+    let page = log.page(&kept.id, None, 20)?;
+    Ok(page.rows.iter().any(|row| {
+        let given = kept_in(row.data.as_deref()).and_then(|kept| kept.given_ms);
+        row.state != Some(State::Cancelled) && row.at_ms.max(given.unwrap_or_default()) >= since_ms
+    }))
+}
+
 /// The messages whose fate is still open, in the order they were taken.
 pub fn unsettled() -> Result<Vec<Message>, Error> {
     let log = log()?;

@@ -165,7 +165,8 @@ If yours is no release, such as a build of main, write `main` for VERSION, or in
 use `./integrations/github-action`. The runner then installs GitHub's build of the commit your worker runs,
 which GitHub keeps for 30 days when that commit's `after-merge` run on main is green. Without one, as for a
 build of your own, it takes the newest such build of main, which also works with an older coordinator. The
-run's log says which it took and why.
+run's log says which it took and why. A release after `@` does not change that: it picks the action's script,
+not the Vendetta installed. So a build of main runs in a job that holds the token agents push with.
 
 **Tailscale**, by which the runner reaches your coordinator. In the policy file, let the tag reach the
 coordinator's port and nothing else: code on the runner can add machines with this tag, also after the

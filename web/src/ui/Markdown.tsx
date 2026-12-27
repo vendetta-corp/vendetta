@@ -99,7 +99,7 @@ function Anchor({ href, children, onLink }: { href: string; children: ReactNode;
     // Another chat, or a reply in it, opened here; a new tab opens the web app's own link to it.
     return (
       <a
-        href={webLink(reference, location.href, hostOf(store.server ?? ""))}
+        href={webLink(reference, location.href, hostOf(store.server ?? "") ?? "")}
         title={reference.anchor ? "Open that reply" : "Open that chat"}
         onClick={(event) => {
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
