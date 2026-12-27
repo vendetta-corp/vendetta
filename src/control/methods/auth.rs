@@ -549,24 +549,29 @@ impl Control {
 
     /// Whether an owner's call is theirs to the letter: not one a supervised
     /// plugin makes that does not relay their decisions.
-    pub(super) fn decides_for_owner(&self) -> bool {
+    pub(crate) fn decides_for_owner(&self) -> bool {
         !self.supervised_caller() || self.relays_owner.as_ref().is_some_and(|check| check())
     }
 
     /// A kept conversation is deleted only by the owner: at their terminal,
     /// or through a plugin that relays their decisions (the app, Telegram,
-    /// Discord). Any other supervised plugin is refused.
+    /// Discord). Any other supervised plugin is refused, and `unless_kept` what a
+    /// sandbox's host asks for one.
     pub(super) fn require_kept_deletion(
         &self,
         name: &str,
         plan: &vendetta_agents::agents::deletion::Deletion,
+        unless_kept: bool,
     ) -> Result<()> {
-        ensure!(
-            self.decides_for_owner() || !vendetta_agents::agents::deletion::holds_kept(plan)?,
+        let owner = self.decides_for_owner();
+        if owner && !unless_kept || !vendetta_agents::agents::deletion::holds_kept(plan)? {
+            return Ok(());
+        }
+        ensure!(!owner, vendetta_agents::agents::deletion::NowKept);
+        bail!(
             "owner_only: {name}: the owner keeps this conversation; only they delete it, \
              from the chooser or the Vendetta app, Telegram, or Discord"
         );
-        Ok(())
     }
 
     pub(super) fn require_supervised(&self, name: &str) -> Result<()> {
