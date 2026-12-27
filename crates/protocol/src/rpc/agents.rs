@@ -682,6 +682,9 @@ pub struct Described {
     pub tmux_session_name: String,
     pub managed: bool,
     pub launch_token: Option<String>,
+    /// The id of the chat it was started for, carried by its process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
     pub server_key: String,
     /// Where its status came from.
     pub source: String,

@@ -552,6 +552,7 @@ impl Git {
                             inside: PathBuf::from(target["inside"].as_str()?),
                             uid: u32::try_from(target["uid"].as_u64()?).ok()?,
                             owner: String::new(),
+                            handed: false,
                         },
                     ))
                 })

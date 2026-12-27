@@ -45,7 +45,7 @@ pub const TITLED: &str = "titled";
 
 /// The harness the tests of what the worker does for a harness that tells of
 /// itself on its screen (`screen_prompts`, as agy) reach: numbered options are
-/// a dialog, `panel NAME` is a view that only shows, `> text` is a taken prompt, and `working` a turn Esc ends.
+/// a dialog, `panel NAME` is a view that only shows, `❯ ` its message box, `> text` is a taken prompt, and `working` a turn Esc ends.
 pub const SCREENED: &str = "screened";
 
 /// The harness the tests of what the worker does for a harness that reads what
@@ -265,6 +265,9 @@ impl Plugin for Screened {
             "detect": {"names": ["screened-agent"]},
         }))
         .unwrap()
+    }
+    fn composer(&self, screen: &str) -> Option<bool> {
+        Some(!screen.strip_prefix("❯ ")?.trim().is_empty())
     }
     fn blocker(&self, screen: &str) -> Option<vendetta_harness::native::Blocker> {
         if let Some(name) = screen.strip_prefix("panel ") {

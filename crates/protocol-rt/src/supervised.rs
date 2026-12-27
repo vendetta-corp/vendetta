@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
@@ -49,9 +49,19 @@ pub fn handover_ack() {
     let Some(path) = vendetta_instance::var_os(HANDOVER_ACK_ENV) else {
         return;
     };
-    if let Ok(mut stream) = UnixStream::connect(PathBuf::from(path)) {
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-        let _ = stream.write_all(&[1]);
+    acknowledge(&PathBuf::from(path));
+}
+
+/// Stays until the supervisor closes, which it does as soon as it has read:
+/// macOS names no peer that has gone, and one it can't name it passes over.
+fn acknowledge(path: &Path) {
+    let bound = Some(Duration::from_secs(2));
+    if let Ok(mut stream) = UnixStream::connect(path) {
+        let _ = stream.set_write_timeout(bound);
+        let _ = stream.set_read_timeout(bound);
+        if stream.write_all(&[1]).is_ok() {
+            let _ = stream.read(&mut [0u8; 1]);
+        }
     }
 }
 
@@ -135,4 +145,34 @@ pub fn idle(client: &Client, heartbeat: &Heartbeat, notice: &str) -> Result<()> 
         thread::sleep(Duration::from_secs(1));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::unix::net::UnixListener, time::Instant};
+
+    #[test]
+    fn a_stopping_plugin_waits_to_be_heard_and_no_longer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ack");
+        let listener = UnixListener::bind(&path).unwrap();
+        let said = thread::spawn(move || acknowledge(&path));
+        // A supervisor busy elsewhere: one that did not wait ends meanwhile.
+        let began = Instant::now();
+        while !said.is_finished() && began.elapsed() < Duration::from_millis(200) {
+            thread::yield_now();
+        }
+        let (mut stream, _) = listener.accept().unwrap();
+        assert_eq!(
+            crate::process::peer(&stream).unwrap().1,
+            crate::process::uid()
+        );
+        stream.read_exact(&mut [0u8; 1]).unwrap();
+        assert!(!said.is_finished());
+        let heard = Instant::now();
+        drop(stream);
+        said.join().unwrap();
+        assert!(heard.elapsed() < Duration::from_secs(1));
+    }
 }

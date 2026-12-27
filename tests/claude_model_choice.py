@@ -248,9 +248,19 @@ def main():
             return next(a for a in call('list_agents')['agents'] if a['id'] == found['id']).get('choice_ms')
 
         def tells(since, expected, how):
-            # The apps read agent_info once when choice_ms moves: that one read has the new pair.
-            wait(lambda: told() != since, lambda: f'{how}: choice_ms never moved from {since}: {shown()}\n{screen()}', timeout=30)
-            assert pair() == expected, f'{how}: told before agent_info knew: {shown()}\n{screen()}'
+            # The apps read agent_info once each time choice_ms moves: the last read has the new pair.
+            # agent_info has a switch a moment before choice_ms tells of it, so a move after `since`
+            # may still be the switch's before this one.
+            read = None
+
+            def reads():
+                nonlocal since, read
+                now = told()
+                if now != since:
+                    since, read = now, pair()
+                return read == expected
+            wait(reads, lambda: f'{how}: choice_ms {since} last read {read}, agent_info now has {shown()}\n{screen()}',
+                 timeout=30, every=.02)
 
         def launches():
             # What a resume repeats, and what it started with where none is kept.

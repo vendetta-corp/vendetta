@@ -17,7 +17,7 @@ use std::{os::unix::fs::DirBuilderExt, sync::Arc, time::Duration};
 use vendetta_protocol::rpc::deletions::{
     DeleteHistory, HistoryDeleted, HistoryDeletionPlan, HistoryPlan,
 };
-use vendetta_protocol::rpc::people as wire;
+use vendetta_protocol::rpc::{launch, people as wire};
 use vendetta_protocol::sandbox_key;
 
 /// The sandbox project a launch names, if any.
@@ -170,6 +170,7 @@ pub(super) fn create(
         }
     }
     if args["check_only"] == true {
+        takes_chat(&link, args)?;
         return Ok(Some(json!({"checked": true, "sandbox": name})));
     }
     let link = links.start_sandbox(&name)?;
@@ -272,11 +273,12 @@ pub(super) fn create(
             .collect();
         vendetta_agents::agents::joining::begin_in_sandbox(manager, &name, before)
     });
-    let mut receipt = link.call(
+    let receipt = link.call(
         "create_agent",
         forwarded.clone(),
         timeout("create_agent", &forwarded),
-    )?;
+    );
+    let mut receipt = receipt.map_err(|error| older(&link, error))?;
     wrap(&name, &mut receipt);
     if let (Some(joining), Some(key)) = (&joining, receipt["process_key"].as_str()) {
         joining.keyed(key);
@@ -294,6 +296,34 @@ pub(super) fn create(
         }
     }
     Ok(Some(receipt))
+}
+
+/// A refusal of a create's `chat` by a sandbox too old to know it, in words.
+fn older(link: &Link, error: anyhow::Error) -> anyhow::Error {
+    match launch::refuses_chat(&format!("{error:#}")) {
+        true => anyhow::anyhow!(launch::runs_older(&format!(
+            "sandbox {}",
+            link.sandbox.name
+        ))),
+        false => error,
+    }
+}
+
+/// Refuses a create's check that names a `chat` where the sandbox, running, is too old to
+/// know it. A stopped one says so only once the create started it.
+pub(crate) fn takes_chat(link: &Link, args: &Value) -> Result<()> {
+    if !args["chat"].is_string()
+        || link.known().state != Some(vendetta_protocol::SandboxState::Running)
+    {
+        return Ok(());
+    }
+    let check = json!({"project": link.sandbox.name, "cwd": link.sandbox.clone,
+        "provider": args["provider"], "chat": args["chat"], "check_only": true});
+    // Whatever else it says of this is its create's to say.
+    match link.call("create_agent", check, Duration::from_secs(10)) {
+        Err(error) if launch::refuses_chat(&format!("{error:#}")) => Err(older(link, error)),
+        _ => Ok(()),
+    }
 }
 
 /// Puts sandbox agent `key` in host `manager`'s team, muted, and says so in
