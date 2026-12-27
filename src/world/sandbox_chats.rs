@@ -69,7 +69,14 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
         ],
     );
     host.create(NAME);
-    let (_one, kept) = agent(&host, "one", "buy the milk");
+    let (one, kept) = agent(&host, "one", "buy the milk");
+    let process = vendetta_protocol::process_key(
+        &vendetta_protocol_rt::process::boot_id(),
+        "fixture",
+        one.pid,
+        &one.start,
+    );
+    let process = json!(vendetta_protocol::sandbox_key(NAME, &process).unwrap());
     let (_two, deleted) = agent(&host, "two", "buy the bread");
 
     // Stopped, it is read as before, and its chat is not deleted.
@@ -105,6 +112,22 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
         force: true,
     })
     .unwrap();
+    // As a project's removal ends its conversations: their topics go, not their log.
+    host.worker.run(|| {
+        use vendetta_agents::agents::{deletion, lifecycle};
+        let terminals = vendetta_agents::terminals::terminal::open(None).unwrap();
+        let entry = lifecycle::exited_entry(kept.as_str().unwrap(), process.as_str().unwrap());
+        let plan = deletion::exited(&terminals.server_key().unwrap(), entry.unwrap()).unwrap();
+        deletion::carry_out_removed(&plan, &terminals, std::process::id()).unwrap();
+        // Told back by the coordinator, it goes no further.
+        deletion::carry_out_told(&plan, &terminals, std::process::id()).unwrap();
+    });
+    // The log's keeper has nothing noted to delete.
+    let notes = host
+        .worker
+        .run(vendetta_protocol_rt::state_directory)
+        .join("log/deleting");
+    assert_eq!(std::fs::read_dir(notes).unwrap().count(), 0);
     assert_eq!(said(&host, &kept), before);
     let answer = delete(&host, &kept).unwrap();
     assert_eq!(answer["deleted"], true, "{answer}");

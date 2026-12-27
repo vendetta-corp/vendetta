@@ -3542,7 +3542,7 @@ Options:
 
 ### `vendetta sandbox remove`
 
-Remove a sandbox's container
+Remove a sandbox's container. What was said in its chats stays in the history here until you delete each chat
 
 ```text
 vendetta sandbox remove [OPTIONS] <NAME>
@@ -3555,7 +3555,7 @@ Arguments:
 
 ```text
 Options:
-      --purge            Also delete its volumes (login, transcripts, history, ~/projects) and its clone
+      --purge            Also delete its volumes (login, its own transcripts and history, ~/projects) and its clone
       --force            With --purge, even when work would be lost: branches not fetched, what is not committed, not pushed or on no branch, or what could not be read
 ```
 

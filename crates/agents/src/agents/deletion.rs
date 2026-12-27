@@ -293,6 +293,9 @@ pub fn carry_out(
     chooser: u32,
 ) -> Result<Option<String>> {
     let (continues, gone) = carry_out_told(confirmed, terminals, chooser)?;
+    for gone in &gone {
+        forget_log(&gone.conversation);
+    }
     tell(&gone);
     Ok(continues)
 }
@@ -300,7 +303,7 @@ pub fn carry_out(
 /// [`carry_out`] of a removed sandbox's: what was said in it stays in the message log, until its
 /// owner deletes the chat.
 pub fn carry_out_removed(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> Result<()> {
-    let (_, gone, _) = carried_out(confirmed, terminals, chooser)?;
+    let (_, gone) = carry_out_told(confirmed, terminals, chooser)?;
     tell(&gone);
     Ok(())
 }
@@ -310,8 +313,8 @@ pub fn carry_out_removed(confirmed: &Deletion, terminals: &Terminals, chooser: u
 pub fn forgotten(conversation: &str, processes: Vec<String>) {
     let gone = [conversation.to_owned()];
     forget(&gone, &processes);
-    forget_log(&gone);
     let [conversation] = gone;
+    forget_log(&conversation);
     tell(&[DeletedConversation {
         conversation,
         processes,
@@ -325,23 +328,13 @@ fn tell(gone: &[DeletedConversation]) {
 }
 
 /// [`carry_out`] of what the coordinator told of itself: the conversations
-/// deleted come back instead of being told again.
+/// deleted come back instead of being told again. The log stays as it is: the deletion told of
+/// took its rows, or, of a removed sandbox, left them.
 pub fn carry_out_told(
     confirmed: &Deletion,
     terminals: &Terminals,
     chooser: u32,
 ) -> Result<(Option<String>, Vec<DeletedConversation>)> {
-    let (continues, gone, conversations) = carried_out(confirmed, terminals, chooser)?;
-    forget_log(&conversations);
-    Ok((continues, gone))
-}
-
-/// Carries `confirmed` out, but for the log: also the conversations deleted, by their keys.
-fn carried_out(
-    confirmed: &Deletion,
-    terminals: &Terminals,
-    chooser: u32,
-) -> Result<(Option<String>, Vec<DeletedConversation>, Vec<String>)> {
     let server = terminals.server_key()?;
     let mut panes = terminals.panes()?;
     Monitor::default().refresh(&mut panes);
@@ -402,14 +395,15 @@ fn carried_out(
         .map(|(entry, _)| crate::agents::lifecycle::process(entry))
         .collect();
     forget(&gone, &processes);
-    let told = (gone.iter())
+    let gone = gone
+        .into_iter()
         .zip(processes)
         .map(|(conversation, process)| DeletedConversation {
-            conversation: conversation.clone(),
+            conversation,
             processes: vec![process],
         })
         .collect();
-    Ok((continues, told, gone))
+    Ok((continues, gone))
 }
 
 /// Forgets what Vendetta holds of deleted conversations `gone`, run by
@@ -462,9 +456,9 @@ fn forget(gone: &[String], processes: &[String]) {
     crate::agents::above::above().forget(gone, processes);
 }
 
-/// Their rows in the message log; the harness's own files stay.
-fn forget_log(gone: &[String]) {
-    let _ = crate::agents::message_log::forget(gone);
+/// Its rows in the message log; the harness's own files stay.
+fn forget_log(conversation: &str) {
+    let _ = crate::agents::message_log::forget(&[conversation.to_owned()]);
 }
 
 #[cfg(test)]
