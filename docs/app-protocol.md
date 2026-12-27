@@ -1571,7 +1571,7 @@ than the topic's now is not drawn, but an open card.
   `history` messages are never drawn: they have rows. What was sent live by a server that named no
   rows comes as `history` too; one held from before the chat first got its `log`, with neither `sources` nor
   `call`, is left out like it if it is of a kind that gets a row: the agent's `markdown`, `progress` and closed
-  cards, and the owner's messages but notes and those that wait, were dropped, cancelled or refused. Nothing is drawn before the chat's newest page is read, but open cards;
+  cards, and the owner's messages but notes and those that wait, have no `outcome` yet, or were dropped, cancelled or refused. Nothing is drawn before the chat's newest page is read, but open cards;
   a chat that showed its `messages` as it got its `log` goes on with those until then.
 - **What is further up.** While there are older rows to load, a piece `said` no later than the `ts` of
   the oldest row held is not drawn. `said` has a time for each of `sources`: the row's `ts`, so both
