@@ -2133,7 +2133,7 @@ adds words to it. It has no `reason`, `command`, or limit in time (`expires_ms` 
 `confirm.hash` come from the lines it shows, so another change is another card, and a yes to the older one is
 `secrets_expired`. It ends once decided, or when nothing waits. A denied change raises no card again until it
 changes. Where no app with a `public_url` runs, the coordinator's or the worker's own, the worker also tells the owner
-once of each new card, by a `posted` alert.
+of each new card, once while it runs, by a `posted` alert.
 
 Of another worker's requests no agent asked, a worker passes on this card alone. It takes the lines, and only those in
 the forms it writes itself for `agents_may` and launch settings; everything else, the title included, it writes anew, the
