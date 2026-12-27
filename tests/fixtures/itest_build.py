@@ -23,7 +23,7 @@ FEATURES = [f'{package}/test-hooks' for package in
             ('vendetta', 'vendetta-provision-ssh', 'vendetta-dictation', 'vendetta-dictation-plugin')]
 FIRST = ['vendetta', 'vendetta-tui', 'vendetta-tools', 'vendetta-dictation', 'vendetta-harness-omp']
 # Longer than fetch-programs waits: it always says how it ended.
-WAIT = 25 * 60
+WAIT = 13 * 60
 
 
 def packages():
