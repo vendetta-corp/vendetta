@@ -32,6 +32,8 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
     let listed = conversation.clone();
     let works = Arc::new(AtomicBool::new(true));
     let working = works.clone();
+    let is_off = Arc::new(AtomicBool::new(false));
+    let off = is_off.clone();
     let worker = Worker::serve(path.clone(), move |method, params| {
         let row = |key: i64, kind: &str, more: Value| {
             let mut row = json!({"chat": "c", "key": key, "n": key, "rev": key, "kind": kind,
@@ -73,6 +75,8 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
             "delete_agent" if working.load(Ordering::Relaxed) => {
                 json!({"deleted": false, "rejected": true, "reason": "It is working"})
             }
+            "delete_agent" if off.load(Ordering::Relaxed) => json!({"deleted": false,
+                "reason": "Its computer is off", "deletion": {"asked_ms": 1, "state": "waits"}}),
             "delete_agent" => json!({"deleted": true}),
             _ => json!({}),
         })
@@ -202,6 +206,12 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(refused["message"], "It is working. Nothing was deleted.");
     works.store(false, Ordering::Relaxed);
+    // It waits: nothing is deleted yet.
+    is_off.store(true, Ordering::Relaxed);
+    let ask = json!({"worker": WORKER, "chat": "c"});
+    let waits = log(&mut socket, "delete", ask);
+    assert_eq!(waits["message"], "Its computer is off.", "{waits}");
+    is_off.store(false, Ordering::Relaxed);
     // Deleted by its conversation, though no agent lists it.
     let deleted = log(
         &mut socket,
@@ -211,7 +221,10 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
     assert_eq!(deleted["value"]["deleted"], true, "{deleted}");
     let there = vendetta_protocol::worker_key(WORKER, &conversation).unwrap();
     let asked = json!({"agent": there});
-    assert_eq!(worker.called("delete_agent"), [asked.clone(), asked]);
+    assert_eq!(
+        worker.called("delete_agent"),
+        [asked.clone(), asked.clone(), asked]
+    );
     let refused = log(&mut socket, "delete", json!({"worker": WORKER}));
     assert_eq!(refused["ok"], false, "{refused}");
 }

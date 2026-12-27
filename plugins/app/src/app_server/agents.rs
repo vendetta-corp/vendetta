@@ -301,6 +301,10 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
         let reason = reply["reason"].as_str().unwrap_or("It was refused");
         bail!("{reason}. Nothing was deleted.");
     }
+    // Its computer is off: nothing is deleted yet.
+    if reply["deletion"].is_object() {
+        bail!("{}.", reply["reason"].as_str().unwrap_or("It waits"));
+    }
     ensure!(reply["deleted"] == true, "Invalid deletion receipt");
     let mut deleted = json!({"conversation_key": reply["agent"]});
     // Why what it was doing goes on without it.

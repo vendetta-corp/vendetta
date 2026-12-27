@@ -1306,6 +1306,7 @@ fn sample_history_entry() -> Value {
         team_updates: None,
         ephemeral: false,
         deletes_ms: None,
+        deletion: None,
         created_ms: None,
         declared: None,
         annotations: Default::default(),

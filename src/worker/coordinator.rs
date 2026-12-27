@@ -836,6 +836,10 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                         publish(&Event::Order);
                     } else if store == vendetta_agents::agents::shared::PINS {
                         publish(&Event::Pins);
+                    } else if store == vendetta_agents::agents::shared::DELETIONS {
+                        for event in [Event::Deletions, Event::Agents, Event::History] {
+                            publish(&event);
+                        }
                     } else {
                         // Teams and mutes show in every listing.
                         for event in [Event::Teams, Event::Agents] {

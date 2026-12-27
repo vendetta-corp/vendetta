@@ -217,6 +217,7 @@ mod tests {
             annotations: Default::default(),
             picture: None,
             deletes_ms: None,
+            deletion: None,
             quiet: false,
             quiet_schedule: false,
             flagged: false,

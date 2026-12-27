@@ -189,6 +189,10 @@ fn delete(shared: &Shared, worker: &str, chat: &str) -> Result<Value> {
         let reason = deleted["reason"].as_str().unwrap_or("It was refused");
         bail!("{reason}. Nothing was deleted.");
     }
+    // Its computer is off: nothing is deleted yet.
+    if deleted["deletion"].is_object() {
+        bail!("{}.", deleted["reason"].as_str().unwrap_or("It waits"));
+    }
     Ok(json!({"deleted": deleted["deleted"], "message": deleted["continues"]}))
 }
 

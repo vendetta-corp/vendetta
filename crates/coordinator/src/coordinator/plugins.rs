@@ -595,17 +595,18 @@ pub fn chats_deleted(coordinator: &Coordinator, caller: &str, params: &Value) ->
         "{}: too many deleted chats of worker {caller} wait",
         vendetta_protocol::rpc::hosts::PROVISIONED_HOST
     );
-    coordinator.deleted_chats.add(
-        deleted
-            .into_iter()
-            .filter_map(|one| {
-                Some(DeletedConversation {
-                    conversation: vendetta_protocol::worker_key(caller, &one.conversation)?,
-                    ..one
-                })
+    let deleted: Vec<_> = deleted
+        .into_iter()
+        .filter_map(|one| {
+            Some(DeletedConversation {
+                conversation: vendetta_protocol::worker_key(caller, &one.conversation)?,
+                ..one
             })
-            .collect(),
-    )?;
+        })
+        .collect();
+    let keys: Vec<_> = deleted.iter().map(|one| one.conversation.clone()).collect();
+    coordinator.deleted_chats.add(deleted)?;
+    coordinator.deletions.deleted_since(&keys)?;
     Ok(json!({}))
 }
 

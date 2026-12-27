@@ -67,3 +67,4 @@ pub mod teams;
 pub mod terminal;
 pub mod titles;
 pub mod transcripts;
+pub mod waiting_deletions;
