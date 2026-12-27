@@ -109,6 +109,8 @@ mod input;
 mod late_exit;
 #[path = "../names.rs"]
 pub mod names;
+#[path = "../owed.rs"]
+mod owed;
 #[path = "../pages.rs"]
 mod pages;
 #[path = "../progress.rs"]
@@ -442,6 +444,8 @@ pub struct Router {
     /// Processes whose permission dialog the owner answered from the app: the
     /// approval is over, whatever they report next; memory only.
     answered_approvals: HashSet<String>,
+    /// When the workers were last asked for what the process before left on its way.
+    owed_asked: Option<Instant>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
     /// When each uncertain fence or notice intent was first seen.
@@ -496,6 +500,7 @@ impl Router {
             albums: Vec::new(),
             idle_stops: Vec::new(),
             held_inputs: Vec::new(),
+            owed: Vec::new(),
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
@@ -504,6 +509,7 @@ impl Router {
         });
         let state = state.repaired(transport.as_ref())?;
         let mut state = state;
+        state.reclaim();
         // What an agent waits on whose card or notice the transport no longer
         // shows, as the app's after a restart, is shown again: its message is
         // forgotten, so the next look at it finds it new. Its answer, if any
@@ -546,6 +552,7 @@ impl Router {
             transcriber: transcriber.map(Arc::from),
             spoken: Vec::new(),
             sending: Vec::new(),
+            owed_asked: None,
             #[cfg(any(test, feature = "testing"))]
             send_inline_wait: Duration::from_millis(500),
             #[cfg(not(any(test, feature = "testing")))]

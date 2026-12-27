@@ -664,6 +664,17 @@ impl Transport for App {
         }
     }
 
+    fn input_lost(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        request: &str,
+    ) -> Result<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        Ok(state.send_lost(request, message_id, &topic))
+    }
+
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {
         self.hub.set_router(inbox.clone());
         self.inbox = Some(inbox);

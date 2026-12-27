@@ -984,6 +984,16 @@ pub trait Transport: Send {
     fn input_cancellable(&mut self, _destination: &Destination, _message_id: &str) -> Result<bool> {
         Ok(false)
     }
+    /// The owner's message `request` never reached its agent, and only its device still has the
+    /// words: whether that is told to send it again, under the same id.
+    fn input_lost(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _request: &str,
+    ) -> Result<bool> {
+        Ok(false)
+    }
     /// Shows on the owner's waiting message what it waits for, in words, until
     /// its delivery is next told. True when shown.
     fn input_waits(

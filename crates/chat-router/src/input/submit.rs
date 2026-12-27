@@ -433,6 +433,9 @@ impl Router {
         self.state.topics[index].pending = Some(Pending::Input {
             sequence: update.sequence,
         });
+        if !images.is_empty() || Self::request_of(update, &current).is_none() {
+            self.disown(update.sequence);
+        }
         self.save()?;
         self.active()?;
         delivery_event(DeliveryEvent::Dispatching, update, None);

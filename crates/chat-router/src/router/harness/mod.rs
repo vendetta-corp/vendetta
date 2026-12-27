@@ -284,6 +284,8 @@ pub struct Harness {
     pub calls: Vec<(String, Value)>,
     /// The `request` of each `send_message` that has one, in order; `calls` has them without it.
     pub sent_as: Vec<String>,
+    /// The messages whose devices were told to send them again.
+    pub lost: Vec<String>,
     /// Each retried command's method and `request_id`, asks again included;
     /// `calls` has them without it.
     pub request_ids: Vec<(String, String)>,

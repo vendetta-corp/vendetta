@@ -38,6 +38,12 @@ pub(super) struct InFlightSend {
     cut: Vec<(&'static str, Option<u32>, u32)>,
     pub(super) receiver: Option<std::sync::mpsc::Receiver<Result<Value>>>,
     pub(super) held: std::collections::VecDeque<Incoming>,
+    /// Its text, where the worker saves it under a request: sent again until that answers.
+    again: Option<String>,
+    /// How often the worker answered that it has no such message.
+    missed: u8,
+    /// A stop took back what waits: it is not sent again.
+    pub(super) dropped: bool,
 }
 
 /// The conversation an input goes to.

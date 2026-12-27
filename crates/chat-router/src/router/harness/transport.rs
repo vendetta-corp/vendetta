@@ -671,6 +671,10 @@ impl Transport for FakeTransport {
             .context("Unknown fixture photo")?;
         vendetta_media::Image::from_bytes(bytes)
     }
+    fn input_lost(&mut self, _: &Destination, _: &str, request: &str) -> Result<bool> {
+        self.0.lock().lost.push(request.into());
+        Ok(true)
+    }
     fn download_voice(
         &mut self,
         voice: &vendetta_media::RemoteVoice,

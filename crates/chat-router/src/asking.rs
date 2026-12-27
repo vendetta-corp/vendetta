@@ -1553,6 +1553,7 @@ impl Router {
                 self.state.topics[index].pending = Some(Pending::Input {
                     sequence: update.sequence,
                 });
+                self.disown(update.sequence);
                 self.save()?;
                 delivery_event(DeliveryEvent::Dispatching, update, None);
                 if let Some(dialog) = self.dialogs.get(key).filter(|dialog| dialog.id == nonce) {

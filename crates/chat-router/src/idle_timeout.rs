@@ -67,7 +67,7 @@ impl HeldPrompt {
 pub(super) struct HeldReceipt {
     conversation_key: String,
     destination: Destination,
-    sequences: Vec<i64>,
+    pub(super) sequences: Vec<i64>,
     recovery_notified: bool,
 }
 

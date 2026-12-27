@@ -392,6 +392,7 @@ impl Router {
         }
         for send in self.sending.iter_mut().filter(|send| send.key == key) {
             dropped.extend(send.held.drain(..));
+            send.dropped = true;
         }
         if let Some(held) = self.held_prompts.remove(key) {
             dropped.extend(held.updates);

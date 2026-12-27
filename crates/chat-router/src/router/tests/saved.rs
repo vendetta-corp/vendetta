@@ -152,3 +152,70 @@ fn another_platforms_message_waits_in_the_worker_and_its_chat_is_told_once() {
     let told = sent.iter().filter(|said| said.contains("goes once it can"));
     assert_eq!(told.count(), 1, "{sent:?}");
 }
+
+/// A router that stops while a message and one behind it are on their way: the
+/// next asks their worker, follows the one it has, and has the other's device
+/// send it again. Nothing is sent, refused or explained here.
+#[test]
+fn a_restart_while_messages_are_on_their_way_loses_none() {
+    let (directory, harness, mut router) = saving("running", waits(None));
+    harness.lock().fail_input = true;
+    say(&harness, &router, 1, "sentinel");
+    say(&harness, &router, 2, "second");
+    until(&mut router, &harness, |h| !h.sent_as.is_empty());
+    assert!(router.state.topics[0].pending.is_some());
+    let told = sent_text(&harness).len();
+    drop(router);
+    {
+        let mut h = harness.lock();
+        h.fail_input = false;
+        h.sent_as.clear();
+        h.rich_updates.clear();
+        h.prompts = vec![json!({"prompt":"request-1","delivery":"waiting","why":"busy"})];
+    }
+    let mut router = reopen(&directory, &harness);
+    until(&mut router, &harness, |h| !h.lost.is_empty());
+    assert_eq!(harness.lock().lost, ["request-2"]);
+    assert!(router.state.topics[0].pending.is_none());
+    router.receipts.due = true;
+    router.tick().unwrap();
+    let waits = |h: &Harness| h.waits.last().is_some_and(|(message, _)| message == "1");
+    assert!(
+        waits(&harness.lock()),
+        "{:?} {:?}",
+        harness.lock().waits,
+        harness.lock().input_deliveries
+    );
+    assert_eq!(sent_text(&harness).len(), told, "{:?}", sent_text(&harness));
+    assert!(harness.lock().sent_as.is_empty());
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().lost.len(), 1, "asked for once");
+}
+
+/// A send nobody answered in time is asked for, and taken as its worker has it.
+#[test]
+fn a_send_that_timed_out_stands_as_its_worker_says() {
+    for has in [true, false] {
+        let (_directory, harness, mut router) = saving("running", None);
+        router.send_timeout = Duration::from_millis(50);
+        harness.lock().fail_input = true;
+        if has {
+            harness.lock().prompts = vec![json!({"prompt":"request-1","delivery":"waiting"})];
+        }
+        say(&harness, &router, 1, "sentinel");
+        let outcome = |h: &Harness| h.acknowledgments.last().map(|(_, _, outcome)| *outcome);
+        until(&mut router, &harness, |h| outcome(h).is_some());
+        let expected = if has {
+            InputOutcome::Accepted
+        } else {
+            InputOutcome::Rejected
+        };
+        assert_eq!(outcome(&harness.lock()), Some(expected));
+        let unsure = sent_text(&harness)
+            .iter()
+            .any(|said| said.contains("couldn't confirm"));
+        assert_eq!(unsure, !has);
+    }
+}
