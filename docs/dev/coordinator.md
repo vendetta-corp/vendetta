@@ -54,6 +54,13 @@ These rules are the owner's: change them only when asked.
   `unwrap_keys`, `KEY_ARGS`); listing keys are wrapped by `WRAPPING`. One about another worker's
   agent is never answered as this worker's: it goes there, or is refused with why
   (`worker_unreachable`, `worker_unsupported`).
+- A call on another worker is one `fleet_call` (`worker/one_call.rs`): the coordinator reads which
+  worker it is for once (`Router::named`), never per method. What it may ask by a worker's name is
+  `WORKER_CALLS` and `reach`; who speaks goes in `origin`, never decided again on the way.
+- A call that changes something carries a request id, scoped to the asking worker, and is asked
+  again when it is cut off. A read is named in `scan::changes_nothing`, so it takes none.
+  `secret_decide` is sent once: a second decision is the owner's.
+- A change to what workers ask each other raises `LINK_PROTOCOL` and `CALLS_PROTOCOL` together.
 - Each worker checks its caller first as for its sandboxes' agents (the table's `Asker`,
   `origin_for_sandbox` for prompts), since the other runs the call as its owner.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).

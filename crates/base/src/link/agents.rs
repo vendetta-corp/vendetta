@@ -12,7 +12,7 @@ use std::{
 };
 
 /// The first link protocol that says these lines.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// Of one worker's list, the most a copy keeps: entries, and bytes of them.
 const MOST: usize = 4096;

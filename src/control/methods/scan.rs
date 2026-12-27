@@ -200,6 +200,27 @@ pub(super) fn is_read_method(name: &str) -> bool {
         )
 }
 
+/// Whether a call of another worker's changes nothing here, so that asking it
+/// twice is as good as once: the reads above, and those of its own machine.
+pub(crate) fn changes_nothing(method: &str) -> bool {
+    is_read_method(method)
+        || matches!(
+            method,
+            "agent_instructions"
+                | "agent_place"
+                | "host_list"
+                | "host_options"
+                | "jobs"
+                | "prepare_agent_messages"
+                | "read_agent_file"
+                | "read_agent_file_image"
+                | "read_final"
+                | "sandbox_project_remove_plan"
+                | "sandbox_runtimes"
+                | "wait_for_agent"
+        )
+}
+
 pub(super) fn scan_generation() -> u64 {
     SCANS.load(std::sync::atomic::Ordering::Acquire)
 }

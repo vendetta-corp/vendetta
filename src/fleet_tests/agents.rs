@@ -116,23 +116,24 @@ fn the_fleets_agents_are_listed_from_what_each_worker_told() {
     lists(&asks, &lab, &["one", "two"]);
 }
 
+/// One from before these lines is still called: its list alone is missing.
 #[test]
 fn a_worker_that_tells_no_agents_is_said_to_need_the_update() {
     let coordinator = Coordinator::start("");
     let lab = StandIn::join(&coordinator, "lab");
     let asker = StandIn::join(&coordinator, "asker");
     let asks = asker.link(&coordinator, refuse_all());
-    let mut hello = lab.hello("stand-in");
-    hello.protocol = vendetta_base::link::agents::PROTOCOL - 1;
-    let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
-    serve::send(&mut socket, &Line::Other(Own::Hello(hello))).unwrap();
-    let welcome = client::answer(&mut socket, WAIT).unwrap();
-    assert!(matches!(welcome, Own::Welcome { .. }), "{welcome:?}");
+    let older = vendetta_base::link::agents::PROTOCOL - 1;
+    let answer: Answer = Arc::new(|method, _| Ok(json!({"answers": method})));
+    let _linked = lab.link_speaking(&coordinator, older, answer);
     let said = wait(
         || "it is not linked".into(),
         || listed(&asks, &lab)["error"].as_str().map(str::to_owned),
     );
     assert!(said.contains("needs the update"), "{said}");
+    let call = json!({"worker": lab.id, "method": "jobs", "params": {}});
+    let answered = asks.call("fleet_call", call).unwrap();
+    assert!(answered.to_string().contains("jobs"), "{answered}");
 }
 
 #[test]

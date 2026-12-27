@@ -94,6 +94,12 @@ impl Telling {
         Ok(Self { wake: Some(wake) })
     }
 
+    /// Whether the link is told the agents themselves: an older one hears of
+    /// each change as an event.
+    pub(super) fn tells(&self) -> bool {
+        self.wake.is_some()
+    }
+
     /// This worker's agents changed.
     pub(super) fn changed(&self) {
         if let Some(wake) = &self.wake {
