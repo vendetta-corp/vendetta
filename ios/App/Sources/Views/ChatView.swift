@@ -452,7 +452,7 @@ struct ChatView: View {
         items.reserveCapacity(rows.count + 3)
         if !messages.isEmpty, feed.hasOlder || drawn.earlier {
             // Earlier ones load as the reader reaches the top.
-            items.append(ChatItem(id: "~older", look: .line("older \(feed.loadingOlder || drawn.earlier)")))
+            items.append(ChatItem(id: ChatScroll.older, look: .line("older \(feed.loadingOlder || drawn.earlier)")))
         }
         if messages.isEmpty, let empty = emptyKind(away: gone?.host, starting: starting) {
             items.append(ChatItem(id: "~empty", look: .line(empty)))
@@ -550,7 +550,7 @@ struct ChatView: View {
             if let info, let history = info.history {
                 ChatHistoryRow(history: history) { model.retryHistory(info.id) }
             }
-        case "~older":
+        case ChatScroll.older:
             OlderRow(loading: line.hasSuffix("true"))
         case "~interrupted":
             InterruptedMark()

@@ -50,6 +50,18 @@ def flagged(path, text):
     return [number for number, _ in sleeps.findings(path, text, set(range(1, text.count('\n') + 2)))]
 
 
+def generated_cases():
+    """The apps' wire types, changed by hand, need the test of the package that generates them."""
+    import run
+    if not shutil.which('cargo'):
+        return
+    entry = next(entry for entry in run.load()['test'] if entry['run'] == 'tests/rust-tests')
+    for path in ('web/src/kit/wire.ts', 'ios/Packages/VendettaKit/Sources/VendettaKit/Wire.swift'):
+        chosen = run.narrow_rust(entry, [path, 'web/src/main.tsx'])
+        check(f'{path} selects the tests of the package that generates it',
+              chosen and '-p vendetta-app-wire' in chosen['run'], chosen)
+
+
 def temporary_folder_cases():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
@@ -1043,11 +1055,20 @@ def creds_cases():
     check('every test that starts a coordinator gives it the systemd-creds guard', not bare, bare)
 
 
+# Their time is timers waited out and programs started: each runs beside the rest, in a process of its own.
+BESIDE = (retry_cases, packages_cases, programs_cases)
+
+
 def main():
+    for cases in BESIDE:
+        if sys.argv[1:] == [cases.__name__]:
+            cases()
+            return 1 if FAILED else 0
+    beside = [subprocess.Popen([sys.executable, __file__, cases.__name__], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+              for cases in BESIDE]
     creds_cases()
-    programs_cases()
-    packages_cases()
     tools_cases()
+    generated_cases()
     temporary_folder_cases()
     sleeps_cases()
     after_cases()
@@ -1059,12 +1080,14 @@ def main():
     last_green_cases()
     ask_again_cases()
     cache_cases()
-    retry_cases()
     budget_cases()
     own_time_cases()
     rust_rerun_cases()
     trend_cases()
     run_cases()
+    for cases, process in zip(BESIDE, beside):
+        print(process.communicate()[0], end='')
+        check(f'{cases.__name__} passed', process.returncode == 0)
     print(f'\n{len(FAILED)} failed' if FAILED else '\ngate_guards: all passed')
     return 1 if FAILED else 0
 

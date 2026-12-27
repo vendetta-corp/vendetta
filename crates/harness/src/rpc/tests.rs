@@ -87,6 +87,7 @@ impl Harness for Echo {
     }
     fn progress(&self, read: &ProgressRead) -> Result<Progress> {
         Ok(Progress {
+            pieces: Vec::new(),
             cursor: cursor(&read.read),
             text: format!("tools: {}", read.content.tool_calls),
             tools: vec![ToolCall {
@@ -107,6 +108,17 @@ impl Harness for Echo {
             return Ok(Some(vec![entry(&"x".repeat(2 * MIB))]));
         }
         Ok(Some(vec![entry(&read.limit.to_string()); read.limit]))
+    }
+    fn session_files(&self, session: &SessionRef) -> Result<Option<SessionFiles>> {
+        Ok(Some(SessionFiles {
+            files: vec![SessionFile {
+                name: session.session_id.clone(),
+                path: "/session".into(),
+                size: 1,
+                modified: -2,
+            }],
+            left_out: 3,
+        }))
     }
     fn turn_over(&self, read: &TurnOverRead) -> Result<Option<i64>> {
         Ok(read.work.is_empty().then_some(8))
@@ -139,6 +151,7 @@ impl Harness for Echo {
                     name: "Ask".into(),
                     asks: Some(Asks::Question),
                     input: serde_json::json!({"a": 1}),
+                    line: "⏺ Ask".into(),
                 }),
                 record(LogSaid::Result {
                     call: "c".into(),
@@ -571,6 +584,10 @@ fn every_call_answers_over_the_socket_as_in_process() {
             };
             assert_eq!(harness.said_since(&since).unwrap(), at_ms == 7);
         }
+        assert_eq!(
+            harness.session_files(&session("s1")).unwrap(),
+            local.session_files(&session("s1")).unwrap()
+        );
         assert_eq!(
             harness.peek(&session("s1")).unwrap(),
             local.peek(&session("s1")).unwrap()

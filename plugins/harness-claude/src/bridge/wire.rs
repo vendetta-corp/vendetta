@@ -12,6 +12,7 @@ use std::{
     time::Instant,
 };
 use vendetta_harness::Reported;
+use vendetta_harness::edits::key_of;
 use vendetta_harness::native::{self, Approval, Delivery, Naming, Usage};
 use vendetta_harness::status::Background;
 use vendetta_harness::wire::ToolCall;
@@ -50,6 +51,8 @@ pub(super) struct WireSnapshot {
     pub(super) can_submit: bool,
     #[serde(default)]
     pub(super) question: Option<Value>,
+    #[serde(default)]
+    pub(super) question_call: Option<Value>,
     #[serde(default)]
     pub(super) todos: Option<Value>,
     #[serde(default)]
@@ -290,6 +293,8 @@ pub(super) struct Snapshot {
     pub(super) state: State,
     pub(super) can_submit: bool,
     pub(super) question: Option<Question>,
+    /// The key of the call that asks it.
+    pub(super) question_call: Option<String>,
     pub(super) todos: Option<TodoSnapshot>,
     pub(super) todos_supported: bool,
     /// Its subagents' calls in flight, as the Mod sends them.
@@ -337,6 +342,7 @@ impl Snapshot {
             state: wire.state,
             can_submit: wire.can_submit,
             question: part(wire.question),
+            question_call: token(wire.question_call).map(|id| key_of(&id)),
             todos: part(wire.todos),
             todos_supported: wire.todos_supported,
             tools: part(wire.tools).unwrap_or_default(),
@@ -370,7 +376,8 @@ fn approvals(sent: Vec<Value>) -> Vec<Approval> {
     sent.into_iter()
         .take(native::MAX_APPROVALS)
         .filter_map(|value| {
-            let approval: Approval = serde_json::from_value(value).ok()?;
+            let mut approval: Approval = serde_json::from_value(value).ok()?;
+            approval.call = approval.call.map(|id| key_of(&id));
             approval.validate().ok()?;
             // With the comma or bracket after it.
             let bytes = serde_json::to_vec(&approval).ok()?.len() + 1;

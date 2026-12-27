@@ -173,7 +173,7 @@ pub(crate) fn confirm_as_agent(
         }
         (RequestState::Pending, Some(id)) => {
             eprintln!(
-                "Waiting for the owner to confirm {what} on the card in your chat \
+                "Waiting for the owner to confirm {what} on their card \
                  (request {id}). Run `{again} --request {id}` to pick up the answer."
             );
             std::process::exit(PENDING_EXIT);

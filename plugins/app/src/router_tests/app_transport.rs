@@ -90,6 +90,56 @@ fn app_owner_text_reaches_the_exact_agent_and_is_acknowledged() {
     assert!(hub.lock().incoming.is_empty());
 }
 
+/// The owner's message names its row in the message log before its agent has it, where the log is
+/// told then, and says no more than the send's answer.
+#[test]
+fn the_owners_message_names_its_row_before_it_is_sent() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().agents[0]["provider"] = json!("claude");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let told = |id: &str| -> Vec<Value> {
+        let state = hub.lock();
+        let events = state.events_after(&state.epoch.clone(), 0).unwrap();
+        events
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "edit" && event["message"]["id"] == id)
+            .map(|event| json!([event["message"]["sources"], event["message"]["said"]]))
+            .collect()
+    };
+    let named = |harness: &Arc<Mutex<Harness>>| {
+        let request = harness.lock().sent_as.last().unwrap().clone();
+        vendetta_protocol::given_source(&request)
+    };
+    // The answer's name need not be guessed from the test's: only its time is new.
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true,
+        "row":{"source":"taken","ts_ms":42}}));
+    let taken = app_text(&hub, &topic, "the log has this");
+    router.tick().unwrap();
+    let source = named(&harness);
+    let told_of_it = told(&taken);
+    assert_eq!(told_of_it[0], json!([[source], [0]]), "{told_of_it:?}");
+    assert_eq!(told_of_it.last().unwrap(), &json!([["taken"], [42]]));
+
+    // Its log took nothing: no row will come.
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true}));
+    let bare = app_text(&hub, &topic, "the log has not");
+    router.tick().unwrap();
+    let source = named(&harness);
+    assert_eq!(told(&bare)[0], json!([[source], [0]]));
+    assert_eq!(told(&bare).last().unwrap(), &json!([null, null]));
+
+    // A command is no message there, and no other harness tells the log beforehand.
+    let command = app_text(&hub, &topic, "/compact");
+    router.tick().unwrap();
+    assert!(
+        told(&command)
+            .iter()
+            .all(|edit| edit == &json!([null, null]))
+    );
+}
+
 #[test]
 fn app_owner_prompts_read_waiting_then_read_or_dropped_or_unknown() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
@@ -360,7 +410,8 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
         harness.agents[0]["state"] = json!("approval");
         harness.approvals = vec![json!({"id": "a".repeat(32), "tool": "Bash",
             "input": {"command": "rm -f /tmp/scratch/archive.zip"},
-            "full": {"command": "rm -f /tmp/scratch/archive.zip"}, "whole": true, "reason": null})];
+            "full": {"command": "rm -f /tmp/scratch/archive.zip"}, "whole": true, "reason": null,
+            "call": "k0123456789ab"})];
     }
     router.tick().unwrap();
     let messages = app_messages(&hub);
@@ -368,6 +419,8 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
         .iter()
         .find(|message| message.get("buttons").is_some())
         .expect("an approval menu");
+    // Beside the card, which older apps read whole or not at all.
+    assert_eq!(menu["call"], "k0123456789ab");
     assert!(
         menu["text"]
             .as_str()
@@ -1509,6 +1562,75 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
             "{needle}"
         );
     }
+}
+
+/// Each response of a running turn, and the reply that ends it, says which row of the message log
+/// it becomes and when that was said, however it came and was cut.
+#[test]
+fn what_runs_and_the_reply_name_their_rows_in_the_log() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_progress(vendetta_protocol::ProgressContent {
+        commentary: true,
+        reasoning: true,
+        tool_calls: true,
+        separate_responses: true,
+        edits: true,
+    });
+    let said = |text: &str, pieces: &[(&str, &str, i64)]| {
+        thinking(&harness, "turn-1", text);
+        let pieces = pieces.iter().map(|(words, source, ts_ms)| {
+            json!({"at": text.find(words).unwrap(), "source": source, "ts_ms": ts_ms})
+        });
+        harness.lock().commentary.back_mut().unwrap()["pieces"] = pieces.collect();
+    };
+    said("", &[]);
+    router.tick().unwrap();
+    said(
+        "\n\n\u{2029}\u{FDD0}Plan\u{2029}\n\n\u{2029}Same words\n\n⏺ Bash(ls)",
+        &[("Plan", "a/0", 5), ("Same", "a/1", 5)],
+    );
+    router.tick().unwrap();
+    said(
+        "\n\n\u{2029}Same words\n\n\u{2029}Of no record",
+        &[("Same", "b/0", 7)],
+    );
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let shown = &app_progress(&hub)[0];
+    let words = [
+        "Plan",
+        "Same words\n\n⏺ Bash(ls)",
+        "Same words",
+        "Of no record",
+    ];
+    assert_eq!(shown["responses"], json!(words));
+    assert_eq!(shown["thinking"], json!([0]));
+    assert_eq!(shown["sources"], json!(["a/0", "a/1", "b/0", ""]));
+    // One of no record was said after the one before it, at the earliest.
+    assert_eq!(shown["said"], json!([5, 5, 7, 7]));
+
+    // One too long for a message is cut, and keeps its name.
+    let long = format!("\n\n\u{2029}{}", "many words ".repeat(900));
+    said(&long, &[("many", "c/0", 9)]);
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let shown = app_progress(&hub);
+    let last = shown.last().unwrap();
+    assert!(last["responses"][0].as_str().unwrap().starts_with("…\n"));
+    assert_eq!(last["sources"], json!(["c/0"]));
+    assert_eq!(last["said"], json!([9]));
+
+    harness.lock().agents[0]["state"] = json!("idle");
+    let mut end = batch("finished", &[("final", "Final answer")], false);
+    end["messages"][0]["record"] = json!({"ts_ms": 11, "key": 3, "source": "d/0"});
+    harness.lock().batches.insert(Some("baseline".into()), end);
+    router.tick().unwrap();
+    let messages = app_messages(&hub);
+    let reply = messages
+        .iter()
+        .find(|message| message["text"] == "Final answer");
+    assert_eq!(reply.unwrap()["sources"], json!(["d/0"]));
+    assert_eq!(reply.unwrap()["said"], json!([11]));
 }
 
 #[test]
@@ -3960,10 +4082,12 @@ fn question_cards(hub: &crate::app::Hub, topic: &str) -> Vec<Value> {
 fn a_question_shows_at_the_next_tick_however_many_chats_there_are() {
     let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
     let (_, topic) = open_two_questions(&harness, &router, far);
+    harness.lock().question_call = Some("k0123456789ab".into());
     inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     let cards = question_cards(&hub, &topic);
     assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0]["call"], "k0123456789ab");
     assert_eq!(
         (
             cards[0]["question"]["step"].clone(),
@@ -4652,6 +4776,270 @@ fn an_answer_that_cannot_be_sealed_leaves_its_card_and_says_why() {
         .collect();
     let why = "Nothing was sent: its worker has no key to seal what you type to.";
     assert!(told.iter().any(|toast| toast["text"] == why), "{told:?}");
+}
+
+#[test]
+fn a_workers_own_card_waits_in_the_root_chat_and_a_press_decides_for_whom_it_named() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let raised = |others: &[&str]| {
+        let requests: Vec<String> = others.iter().map(|name| format!("{name}-own")).collect();
+        let others: Vec<(&str, &str)> = (others.iter().copied())
+            .zip(requests.iter().map(String::as_str))
+            .collect();
+        own_card(&others)
+    };
+    let reread = |router: &mut Router| {
+        inbox.push(secrets_changed());
+        router.tick().unwrap();
+        secret_cards(&hub)
+    };
+    harness.lock().secret_requests = vec![raised(&[])];
+    let first = reread(&mut router);
+    assert_eq!(first.len(), 1);
+    assert!(first[0].get("topic").is_none(), "{}", first[0]);
+    assert_eq!(first[0]["secret"]["requester"]["computers"], json!(["mac"]));
+    assert!(first[0]["secret"].get("expires_ms").is_none());
+    assert_eq!(
+        first[0]["text"],
+        "mac asks you to confirm what agents may do\nfixture args once confirmed: \"--one\"\n\
+         It waits until you decide."
+    );
+    let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
+    assert_eq!(pushes.len(), 1);
+    assert_eq!(pushes[0].body, "mac asks you to confirm what agents may do");
+
+    // Another worker waits for the very same: the card says so in place, its buttons anew.
+    harness.lock().secret_requests = vec![raised(&["box"])];
+    let cards = reread(&mut router);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["id"], first[0]["id"]);
+    assert_eq!(
+        cards[0]["secret"]["requester"]["computers"],
+        json!(["mac", "box"])
+    );
+    let button = |card: &Value| card["secret"]["choices"][0]["data"].clone();
+    let press = |card: &Value| {
+        let data = button(card);
+        let (id, data) = (card["id"].as_str().unwrap(), data.as_str().unwrap());
+        hub.press(7, None, id, data, None, None).is_ok()
+    };
+    assert_ne!(button(&cards[0]), button(&first[0]));
+    press(&first[0]);
+    router.tick().unwrap();
+    assert!(harness.lock().secret_decisions.is_empty());
+
+    // One that came since the card was read is not decided by its press.
+    harness.lock().secret_requests = vec![raised(&["box", "vm"])];
+    assert!(press(&cards[0]));
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().secret_decisions,
+        [json!({"request": "r-own", "allow": true, "scope": "once", "also": ["box-own"]})]
+    );
+    let settled = &secret_cards(&hub)[0];
+    assert_eq!(settled["secret"]["decision"]["state"], "allowed");
+}
+
+/// A computer the card named and that is out of reach at the press is named in the answer.
+#[test]
+fn a_press_names_the_computers_of_the_card_it_did_not_reach() {
+    const BOX: &str = "00112233aabbccdd";
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let away = vendetta_protocol::worker_prompt(BOX, "r-own");
+    harness.lock().secret_requests = vec![own_card(&[("box", &away)])];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    let card = secret_cards(&hub).remove(0);
+    let data = card["secret"]["choices"][0]["data"].as_str().unwrap();
+    // It goes to sleep just before the press, which nothing told the card of.
+    harness.lock().secret_requests = vec![own_card(&[])];
+    harness.lock().secrets_unanswered = vec![BOX.into()];
+    let id = card["id"].as_str().unwrap();
+    hub.press(7, None, id, data, None, None).unwrap();
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().secret_decisions,
+        [json!({"request": "r-own", "allow": true, "scope": "once"})]
+    );
+    let state = hub.lock();
+    let toast = state.direct.last().unwrap();
+    assert_eq!(toast.connection, 7);
+    let text = toast.payload["text"].as_str().unwrap();
+    assert!(
+        text.contains("Not on box, which gets its own card"),
+        "{text}"
+    );
+}
+
+/// A card open as the app service restarts ends on every device, whether it still waits then,
+/// and so comes as a new card, or was decided meanwhile.
+#[test]
+fn a_card_open_at_a_restart_leaves_no_dead_copy() {
+    for still_waits in [true, false] {
+        let (directory, harness, hub, mut router) = app_fixture("running");
+        router.configure_secret_approvals(true);
+        let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+        router.set_inbox(inbox.clone());
+        router.tick().unwrap();
+        harness.lock().secret_requests = vec![own_card(&[])];
+        inbox.push(secrets_changed());
+        router.tick().unwrap();
+        let old = secret_cards(&hub).remove(0);
+        let mut phone = vendetta_kit::chat::Chat::new();
+        phone.apply(&hub.lock().snapshot_json());
+        let waiting = |phone: &vendetta_kit::chat::Chat| -> Vec<String> {
+            let root = phone.state.messages.get("").map_or(&[][..], Vec::as_slice);
+            let cards = vendetta_kit::secret_card::waiting(root).into_iter();
+            cards.map(|card| card.id.clone()).collect()
+        };
+        assert_eq!(waiting(&phone), [old["id"].as_str().unwrap()]);
+        drop(router);
+
+        let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut router = open_with(
+            directory.path().join("state.json"),
+            harness.clone(),
+            false,
+            stop.clone(),
+            Box::new(crate::app::App::with_hub(hub.clone(), stop)),
+        );
+        router.configure_secret_approvals(true);
+        router.set_inbox(inbox.clone());
+        if !still_waits {
+            harness.lock().secret_requests.clear();
+        }
+        router.tick().unwrap();
+        router.tick().unwrap();
+        // A device connected by then hears it.
+        let cleared = events_since(&hub, 0)
+            .iter()
+            .any(|event| event["type"] == "buttons_cleared" && event["id"] == old["id"]);
+        assert!(cleared, "still waits: {still_waits}");
+        // One that connects later has it from the snapshot.
+        phone.apply(&hub.lock().snapshot_json());
+        let now: Vec<String> = secret_cards(&hub)
+            .iter()
+            .map(|card| card["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(now.len(), usize::from(still_waits));
+        assert_eq!(waiting(&phone), now);
+    }
+}
+
+/// A snapshot reaches back to the root chat's oldest open card, with nothing left out between.
+#[test]
+fn a_new_devices_snapshot_holds_a_buried_open_card() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    harness.lock().secret_requests = vec![own_card(&[])];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    let card = secret_cards(&hub).remove(0);
+    let mut app = crate::app::App::with_hub(hub.clone(), Arc::new(AtomicBool::new(false)));
+    let root = app.root_chat().unwrap();
+    for n in 0..30 {
+        let note = vendetta_chat_router::Rendered {
+            payload: json!({"text": format!("note {n}")}),
+        };
+        app.send_tracked(&root, &note).unwrap();
+    }
+    let carried = |hub: &crate::app::Hub| {
+        let snapshot = hub.lock().snapshot_json();
+        let messages = snapshot["messages"].as_array().unwrap().iter();
+        let root = messages.filter(|message| message.get("topic").is_none());
+        root.map(|message| message["id"].clone())
+            .collect::<Vec<_>>()
+    };
+    let shown = carried(&hub);
+    assert_eq!(shown.len(), 31);
+    assert_eq!(shown[0], card["id"]);
+    // Nor does the chat's limit take it.
+    for n in 0..400 {
+        let note = vendetta_chat_router::Rendered {
+            payload: json!({"text": format!("later {n}")}),
+        };
+        app.send_tracked(&root, &note).unwrap();
+    }
+    let shown = carried(&hub);
+    assert_eq!(shown.len(), 400);
+    assert_eq!(shown[0], card["id"]);
+    // Decided, it takes no more room there.
+    harness.lock().secret_requests.clear();
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(carried(&hub).len(), 20);
+}
+
+/// A device that names the open card among what it holds keeps it open.
+#[test]
+fn a_device_that_holds_an_open_card_keeps_it_when_it_reconnects() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    harness.lock().secret_requests = vec![own_card(&[])];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    let mut phone = vendetta_kit::chat::Chat::new();
+    phone.apply(&hub.lock().snapshot_json());
+    let mut reconnect = || {
+        let keys = phone.known_keys(100);
+        let held = keys.len();
+        let known = crate::app::Known::new(keys, crate::app_devices::now_ms());
+        let features = crate::app_wire::Features::default();
+        let snapshot = hub.lock().snapshot("d", features, &known);
+        phone.apply(&crate::app_wire::frame("snapshot", &snapshot));
+        let root = phone.state.messages.get("").map_or(&[][..], Vec::as_slice);
+        (held, vendetta_kit::secret_card::waiting(root).len())
+    };
+    for _ in 0..2 {
+        let (held, open) = reconnect();
+        assert!(held > 0);
+        assert_eq!(open, 1);
+    }
+    // Decided while it was away, it ends there.
+    harness.lock().secret_requests.clear();
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(reconnect().1, 0);
+}
+
+/// The card `mac` raised itself, which stands for `others` too, each a name and its request.
+fn own_card(others: &[(&str, &str)]) -> Value {
+    let also: Vec<Value> = others
+        .iter()
+        .map(|(name, request)| json!({"request": request, "name": name}))
+        .collect();
+    json!({"id": "r-own", "access": "confirm", "at_ms": 0,
+        "expires_ms": vendetta_protocol::secrets::UNTIL_DECIDED_MS, "scopes": ["once"],
+        "requester": {"kind": "worker", "name": "mac", "also": also},
+        "confirm": {"subject": "owner_agents", "title": "what agents may do", "hash": "h",
+            "changes": [{"title": "fixture args once confirmed", "detail": "\"--one\""}]}})
+}
+
+/// The events the devices were told after `cursor`.
+fn events_since(hub: &crate::app::Hub, cursor: u64) -> Vec<Value> {
+    let state = hub.lock();
+    let events = state.events_after(&state.epoch, cursor).unwrap();
+    events
+        .iter()
+        .map(|event| serde_json::from_str(event).unwrap())
+        .collect()
 }
 
 #[test]

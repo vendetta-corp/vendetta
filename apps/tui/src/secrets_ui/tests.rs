@@ -199,6 +199,47 @@ fn a_silent_workers_requests_stay_until_their_time_is_up() {
     );
 }
 
+/// What waits in the settings of this worker and of `others`, as one card.
+pub(crate) fn raised(others: Value) -> SecretRequest {
+    serde_json::from_value(json!({"id": "r-own", "access": "confirm", "at_ms": 1000,
+        "expires_ms": UNTIL_DECIDED_MS, "scopes": ["once"],
+        "requester": {"kind": "worker", "name": "mac", "also": others},
+        "confirm": {"subject": "owner_agents", "title": "what agents may do", "hash": "h",
+            "changes": [{"title": "fixture args once confirmed", "detail": "\"--one\""}]}}))
+    .unwrap()
+}
+
+#[test]
+fn what_waits_in_the_workers_settings_is_one_card_decided_on_each() {
+    let two = raised(json!([{"request": "00112233aabbccdd.r-own", "name": "box"}]));
+    assert_eq!(computers(&two), "mac and box");
+    let listed = [raised(json!([])), two.clone()];
+    let one = &asks(&listed[..1], &HashMap::new(), &HashSet::new())["worker:r-own"];
+    assert_eq!(one.headline, "Asks you to confirm what agents may do");
+    let ask = &asks(&listed[1..], &HashMap::new(), &HashSet::new())["worker:r-own"];
+    assert_eq!(ask.headline, "Ask you to confirm what agents may do");
+    assert_eq!(ask.answers, ["Read and confirm…", "Deny"]);
+    assert_eq!(left(ask.expires_ms, 1000), "waits until you decide");
+
+    let (call, log) = recorder(Ok(json!({})));
+    let yes = Choice::Allow(Scope::Once);
+    assert_eq!(
+        decide(&call, &two, yes, None).unwrap(),
+        "Confirmed what agents may do."
+    );
+    assert_eq!(
+        log.lock().unwrap()[0].1,
+        json!({"request": "r-own", "allow": true, "scope": "once",
+            "also": ["00112233aabbccdd.r-own"]})
+    );
+    let (call, _) = recorder(Ok(json!({"missed": [
+        {"request": "00112233aabbccdd.r-own", "why": "not linked now"}]})));
+    assert_eq!(
+        decide(&call, &two, yes, None).unwrap(),
+        "Confirmed what agents may do, but not on box: not linked now"
+    );
+}
+
 #[test]
 fn an_ask_is_typed_then_sent_and_a_confirmation_lists_its_changes() {
     let requests = parse(json!({"requests": [

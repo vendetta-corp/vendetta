@@ -66,6 +66,8 @@ pub struct Listed {
     pub state: State,
     #[serde(default)]
     worker: Option<String>,
+    #[serde(default)]
+    posted: bool,
     #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
     origin: Option<Origin>,
 }
@@ -99,12 +101,17 @@ impl Router {
             .map(|alert| (alert.id, (alert.state, alert.worker.clone())))
             .collect();
         let seen = self.alerts.seen.take();
-        // Another worker's that waited and is not listed: kept while that worker
-        // is away, and over once it left the fleet, as a run that ended does.
+        // Another worker's that is not listed: kept while that worker is away, so
+        // one that ended is not told again, and dropped once it left the fleet,
+        // where a waiting one is over, as a run that ended does. A worker that
+        // lists others lists no more of its ended ones than its newest.
         let unlisted: Vec<_> = (seen.iter().flatten())
             .filter(|(id, _)| !current.contains_key(id))
             .filter_map(|(id, (state, worker))| Some((*id, *state, worker.clone()?)))
-            .filter(|(_, state, _)| *state == State::Pending)
+            .filter(|(_, state, worker)| {
+                let lists = |alert: &Listed| alert.worker.as_ref() == Some(worker);
+                *state == State::Pending || !listed.iter().any(lists)
+            })
             .collect();
         let mut over = Vec::new();
         if !unlisted.is_empty() {
@@ -112,7 +119,7 @@ impl Router {
             let fleet = fleet.as_ref().and_then(|told| told["workers"].as_array());
             for (id, state, worker) in unlisted {
                 if fleet.is_some_and(|fleet| fleet.iter().all(|known| known["id"] != *worker)) {
-                    over.push(id);
+                    over.extend((state == State::Pending).then_some(id));
                 } else {
                     current.insert(id, (state, Some(worker)));
                 }
@@ -152,6 +159,15 @@ impl Router {
             let origin = origin.as_ref();
             if !self.commit_or_skip() {
                 return;
+            }
+            // Where alerts don't sound, the worker's own word is a message.
+            if alert.posted
+                && alert.state == State::Fired
+                && !self.transport.capabilities().secret_cards
+                && let Some(root) = self.transport.root_chat()
+            {
+                let _ = self.notice(&root, &alert.text);
+                continue;
             }
             let _ = match alert.state {
                 State::Pending if alert.at_ms - alert.set_ms >= TIMER_MS => {

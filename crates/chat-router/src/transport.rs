@@ -191,17 +191,25 @@ impl StyledText {
 
 /// The newest `limit` UTF-16 units of live text. A cut starts at a nearby line,
 /// else word, boundary behind an ellipsis line, and keeps a quote's marker and
-/// a thinking response's.
+/// the marks of the response it cuts.
 pub fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
-    use vendetta_protocol::THINKING;
     const MARK: &str = "…\n";
     const QUOTE: &str = "> ";
     if text.encode_utf16().count() <= limit {
         return text.into();
     }
     // Reserve room for every marker so the result never exceeds `limit`.
-    let thinking_units = if text.contains(THINKING) { 2 } else { 0 };
-    let budget = limit.saturating_sub(MARK.encode_utf16().count() + QUOTE.len() + thinking_units);
+    let marks = |response: &str| {
+        let (.., words) = vendetta_protocol::response_of(response);
+        response[..response.len() - words.len()]
+            .encode_utf16()
+            .count()
+    };
+    // And the U+2029 before a response's own.
+    let marked = (text.split('\u{2029}').map(marks).max())
+        .filter(|marks| *marks > 0)
+        .map_or(0, |marks| marks + 1);
+    let budget = limit.saturating_sub(MARK.encode_utf16().count() + QUOTE.len() + marked);
     let mut units = 0;
     let mut cut = text.len();
     for (offset, ch) in text.char_indices().rev() {
@@ -225,17 +233,27 @@ pub fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
         0
     };
     let mut start = cut + skip;
+    // Between a thinking response's two marks: it keeps both.
+    if text[..start].ends_with(vendetta_protocol::THINKING) {
+        start -= vendetta_protocol::THINKING.len_utf8();
+    }
     let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
     let quoted = start > line_start && text[line_start..].starts_with(QUOTE);
-    // A cut at or inside a thinking response keeps it marked, ahead of the ellipsis.
-    let thinking =
-        text[start..].starts_with(THINKING) || vendetta_protocol::inside_thinking(text, start);
-    if text[start..].starts_with(THINKING) {
-        start += THINKING.len_utf8();
-    }
+    // A cut at or inside a response keeps its marks, ahead of the ellipsis.
+    let words = vendetta_protocol::response_of(&text[start..]).2;
+    let held = match text.len() - words.len() {
+        next if next > start => {
+            let held = start..next;
+            start = next;
+            Some(held)
+        }
+        _ => vendetta_protocol::response_marks(text, start).inspect(|held| {
+            start = start.max(held.end);
+        }),
+    };
+    let marks = held.map_or_else(String::new, |held| format!("\u{2029}{}", &text[held]));
     format!(
-        "{}{MARK}{}{}",
-        if thinking { "\u{2029}\u{FDD0}" } else { "" },
+        "{marks}{MARK}{}{}",
         if quoted { QUOTE } else { "" },
         &text[start..]
     )
@@ -986,6 +1004,15 @@ pub trait Transport: Send {
     /// True when shown.
     fn input_cancellable(&mut self, _destination: &Destination, _message_id: &str) -> Result<bool> {
         Ok(false)
+    }
+    /// Which row of the message log the owner's message is, none for one it never had.
+    fn input_row(
+        &mut self,
+        _destination: &Destination,
+        _message_id: &str,
+        _row: Option<&vendetta_protocol::rpc::conversation::GivenRow>,
+    ) -> Result<()> {
+        Ok(())
     }
     /// Shows on the owner's waiting message what it waits for, in words, until
     /// its delivery is next told. True when shown.

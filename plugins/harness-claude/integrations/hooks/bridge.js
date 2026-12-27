@@ -802,6 +802,7 @@ export class NativeBridge {
       const approval = ask.plan?.shown ? { id: ask.id, tool: ask.tool, input: {}, full: {}, whole: false, plan: ask.plan.shown, reason: null } : { id: ask.id, tool: ask.tool, input: ask.shownInput, full: ask.full, whole: ask.whole, reason: ask.reason,
         ...(ask.agent === null ? {} : { agent: this.maker(ask.agent) }),
         ...(ask.remote && this.askedCall(toolUseId)?.interrupt ? {} : { terminal: true }) };
+      approval.call = toolUseId;
       left -= JSON.stringify(approval).length;
       if (told.length && left < 0) break;
       told.push(approval);
@@ -1113,8 +1114,12 @@ export class NativeBridge {
     return [...this.asks.values()].some(ask => ask.shown);
   }
   question() {
-    const entries = [...this.tools.values()].filter(t => t.wire && t.visible && t.race.winner === null);
-    return entries.length === 1 ? entries[0].wire : null;
+    return this.asked()?.[1].wire ?? null;
+  }
+  // The one question shown, with its call's id.
+  asked() {
+    const entries = [...this.tools].filter(([, t]) => t.wire && t.visible && t.race.winner === null);
+    return entries.length === 1 ? entries[0] : null;
   }
   snapshot() {
     const question = this.question();
@@ -1122,7 +1127,7 @@ export class NativeBridge {
     // A root question open too shows first: the helper takes an approval only as one.
     const approvals = state === 'approval' ? this.approvals() : [];
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state,
-      can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
+      can_submit: this.canSubmit(), question, ...(question ? { question_call: this.asked()[0] } : {}), todos: this.tasks.snapshot(), todos_supported: true,
       tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), 
       subagents: this.suspended ? [] : this.subagents(), usage: this.usage,
       ...(this.effort ? { effort: this.effort } : {}),

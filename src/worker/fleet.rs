@@ -1984,6 +1984,48 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     send(&link, on_agent(key, method, params))
 }
 
+/// How long another worker has to tell its manager an update before it is asked
+/// again, under the same request ID: the relay's other notices wait meanwhile.
+const TELL_TIME: Duration = Duration::from_secs(5);
+
+// Asked again for as long as an update is kept, that worker still knows its ID.
+const _: () = assert!(
+    vendetta_agents::agents::relay::KEEP.as_millis()
+        < crate::control::requests::KEPT_MS.unsigned_abs() as u128
+);
+
+/// Asks `manager`'s worker once to tell it the team update `text`, under `id`.
+pub fn tell_manager(manager: &str, text: &str, id: &str) -> vendetta_agents::agents::relay::Told {
+    use vendetta_agents::agents::relay::Told;
+    let Some(link) = link() else {
+        // One that left its coordinator reaches no other worker's manager again.
+        return match vendetta_base::enrollment::worker_id() {
+            Some(_) => Told::Away {
+                why: UNLINKED.into(),
+                may_have_run: false,
+            },
+            None => Told::Refused(UNLINKED.into()),
+        };
+    };
+    let params = json!({"manager": manager, "text": text, "update": true,
+        "name": vendetta_protocol::prompt_lines::Own::TeamUpdate.name()});
+    let call = FleetCall {
+        request_id: Some(id.to_owned()),
+        ..on_agent(manager, "team_update", params)
+    };
+    match one_call::send_once(&link, &call, TELL_TIME) {
+        Ok(answer) => match answer["refused"].as_str() {
+            Some(why) => Told::Refused(why.to_owned()),
+            None => Told::Taken,
+        },
+        Err(error) if one_call::settles(&error) => Told::Refused(format!("{error:#}")),
+        Err(error) => Told::Away {
+            may_have_run: one_call::cut_off(&error) || one_call::still_runs(&error),
+            why: format!("{error:#}"),
+        },
+    }
+}
+
 /// Another worker deleted one of its agents at this worker's call: the
 /// fleet's kept listings name it still, and that worker's event saying so
 /// may come after the answer, so they are asked again.

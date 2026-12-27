@@ -6,6 +6,7 @@ use super::{
 };
 use serde_json::{Value, json};
 use vendetta_protocol::prompt_lines::Own;
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 /// How one prompt names the conversation it goes to.
 pub(super) struct Named {
@@ -15,6 +16,8 @@ pub(super) struct Named {
     pub(super) waited: bool,
 }
 
+/// Why a manager was not told: no such agent is listed.
+pub(super) const MANAGER_NOT_RUNNING: &str = "The manager is not running";
 /// How long a new manager has to take its brief.
 pub(super) const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `create_agent` waits for a new agent to take its first message
@@ -22,6 +25,15 @@ pub(super) const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const FIRST_PROMPT_WAIT: Duration = Duration::from_secs(30);
 /// How often a held first message's or brief's agent is looked at.
 pub(super) const HELD_CHECK: Duration = Duration::from_secs(1);
+
+/// A new agent's first message.
+#[derive(Clone, Copy)]
+pub(in crate::control) struct First<'a> {
+    pub(super) text: &'a str,
+    pub(super) images: &'a [vendetta_media::Image],
+    /// Its sender's own id of it.
+    pub(super) request: Option<&'a str>,
+}
 
 /// What became of a new agent's first message, or a new manager's brief,
 /// at its launch.
@@ -387,7 +399,7 @@ impl Control {
                     if update && vendetta_agents::agents::bindings::hold_for_wake(manager, text)? {
                         return Ok(None);
                     }
-                    return Ok(Some("The manager is not running".into()));
+                    return Ok(Some(MANAGER_NOT_RUNNING.into()));
                 };
                 let id = agent["id"].as_str().unwrap_or_default().to_owned();
                 keyed = agent["conversation_key"]
@@ -416,7 +428,7 @@ impl Control {
                         json!({"id": id, "text": text, "require_idle": false}),
                     )?
                 } else {
-                    control.send_image(&id, images, text)?
+                    control.send_image(&id, images, text, None)?
                 };
                 if sent["submitted"] == true {
                     if loud {
@@ -777,8 +789,13 @@ impl Control {
                 );
             }
         };
-        match self.send_first(&id, prompt, provider, &images) {
-            Ok(()) => (key, Handoff::Sent),
+        let first = First {
+            text: prompt,
+            images: &images,
+            request: None,
+        };
+        match self.send_first(&id, provider, &first) {
+            Ok(_) => (key, Handoff::Sent),
             Err(reason) => (key, Handoff::NotSent(reason)),
         }
     }
@@ -819,14 +836,13 @@ impl Control {
                     .as_ref()
                     .map(|(server, pane)| (server.as_str(), pane.as_str()));
                 loop {
-                    let delivered = control.deliver_first(
-                        &key,
-                        pane,
-                        Some(&prompt),
-                        &images,
-                        false,
-                        Duration::ZERO,
-                    );
+                    let first = First {
+                        text: &prompt,
+                        images: &images,
+                        request: None,
+                    };
+                    let delivered =
+                        control.deliver_first(&key, pane, &first, false, Duration::ZERO);
                     if let Some(conversation) = &delivered.conversation_key {
                         vendetta_agents::agents::held::rekey(hold, conversation);
                     }
@@ -864,14 +880,17 @@ impl Control {
     pub(super) fn send_first(
         &mut self,
         id: &str,
-        prompt: &str,
         provider: &str,
-        images: &[vendetta_media::Image],
-    ) -> std::result::Result<(), String> {
-        let prompt = workflows::with_preamble(self, id, prompt);
+        first: &First<'_>,
+    ) -> std::result::Result<Option<GivenRow>, String> {
+        let text = workflows::with_preamble(self, id, first.text);
+        let first = &First {
+            text: &text,
+            ..*first
+        };
         let mut id = id.to_owned();
         for _ in 0..3 {
-            match self.send_first_once(&id, &prompt, provider, images) {
+            match self.send_first_once(&id, provider, first) {
                 // Refused before anything was typed: unavailable, or its handle stale.
                 Err((reason, why))
                     if (json!(reason) == json!(InputBlockReason::Unavailable)
@@ -886,7 +905,7 @@ impl Control {
                 sent => return sent.map_err(|(_, why)| why),
             }
         }
-        self.send_first_once(&id, &prompt, provider, images)
+        self.send_first_once(&id, provider, first)
             .map_err(|(_, why)| why)
     }
 
@@ -908,33 +927,39 @@ impl Control {
     pub(super) fn send_first_once(
         &mut self,
         id: &str,
-        prompt: &str,
         provider: &str,
-        images: &[vendetta_media::Image],
-    ) -> std::result::Result<(), (String, String)> {
+        first: &First<'_>,
+    ) -> std::result::Result<Option<GivenRow>, (String, String)> {
+        let First {
+            text: prompt,
+            images,
+            request,
+        } = *first;
         let sent = if images.is_empty()
             || vendetta_agents::agents::harness::capabilities(provider).native_images
         {
             if images.is_empty() {
                 self.call(
                     "send_message",
-                    json!({"id": id, "text": prompt, "require_idle": false}),
+                    json!({"id": id, "text": prompt, "require_idle": false, "request": request}),
                 )
             } else {
-                self.send_image(id, images, prompt)
+                self.send_image(id, images, prompt, request)
             }
         } else {
             vendetta_people::people::sandboxes::inside::photo_prompt(images, prompt).and_then(
                 |prompt| {
                     self.call(
                         "send_message",
-                        json!({"id": id, "text": prompt, "require_idle": false}),
+                        json!({"id": id, "text": prompt, "require_idle": false, "request": request}),
                     )
                 },
             )
         };
         match sent {
-            Ok(sent) if sent["submitted"] == true => Ok(()),
+            Ok(sent) if sent["submitted"] == true => {
+                Ok(serde_json::from_value(sent["row"].clone()).unwrap_or_default())
+            }
             Ok(sent) => Err((
                 sent["reason"].as_str().unwrap_or_default().to_owned(),
                 InputBlockReason::told(&sent)
@@ -980,8 +1005,7 @@ impl Control {
         &mut self,
         key: &str,
         pane: Option<(&str, &str)>,
-        prompt: Option<&str>,
-        images: &[vendetta_media::Image],
+        first: &First<'_>,
         brief: bool,
         wait: Duration,
     ) -> vendetta_protocol::rpc::launch::Delivered {
@@ -993,6 +1017,7 @@ impl Control {
             outcome,
             reason,
             conversation_key: conversation,
+            row: None,
         };
         loop {
             let found = self
@@ -1032,7 +1057,9 @@ impl Control {
                         .flatten();
                     if let Some(status) = status {
                         if status["input_ready"] == true {
-                            if brief && let Some(sent) = self.brief_deferred(&agent, prompt, images)
+                            let asked = Some(first.text).filter(|text| !text.is_empty());
+                            if brief
+                                && let Some(sent) = self.brief_deferred(&agent, asked, first.images)
                             {
                                 return match sent {
                                     Ok(()) => done(FirstOutcome::Sent, None, conversation),
@@ -1064,13 +1091,20 @@ impl Control {
                                     }
                                 }
                             };
-                            let text = prompt.unwrap_or_default();
-                            if text.is_empty() && images.is_empty() {
+                            if first.text.is_empty() && first.images.is_empty() {
                                 return done(FirstOutcome::Ready, None, conversation);
                             }
-                            return match self.send_first(&id, text, provider, images) {
-                                Ok(()) => done(FirstOutcome::Sent, None, conversation),
-                                Err(why) => done(FirstOutcome::Refused, Some(why), conversation),
+                            return match self.send_first(&id, provider, first) {
+                                Ok(row) => Delivered {
+                                    row,
+                                    ..done(FirstOutcome::Sent, None, conversation)
+                                },
+                                Err(why) => {
+                                    if let Some(request) = first.request {
+                                        vendetta_agents::agents::message_log::give_up(request);
+                                    }
+                                    done(FirstOutcome::Refused, Some(why), conversation)
+                                }
                             };
                         }
                         match status["input_blocked_reason"].as_str() {

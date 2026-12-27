@@ -97,16 +97,19 @@ pub struct Entry {
     pub settings: toml::Table,
 }
 
+impl Entry {
+    /// Whether it applies to a worker named `name`, on `os`, tagged `tags`.
+    pub fn selects(&self, name: &str, os: &str, tags: &[String]) -> bool {
+        self.on.as_ref().is_none_or(|on| on.selects(name, os, tags))
+    }
+}
+
 /// The shared layer `entries` give a worker named `name` on `os` tagged
 /// `tags`: each selecting entry in order, a later one winning per key.
 pub fn resolve(entries: &[Entry], name: &str, os: &str, tags: &[String]) -> toml::Table {
     let mut layer = toml::Table::new();
     for entry in entries {
-        if entry
-            .on
-            .as_ref()
-            .is_none_or(|on| on.selects(name, os, tags))
-        {
+        if entry.selects(name, os, tags) {
             vendetta_protocol::config::merge(&mut layer, entry.settings.clone());
         }
     }

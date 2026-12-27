@@ -200,7 +200,9 @@ impl Session {
         } else {
             (method, params, None)
         };
-        if let Err(error) = super::auth::refuse_linked(control, &method) {
+        let allowed = super::auth::refuse_linked(control, &method)
+            .and_then(|()| super::auth::refuse_log(peer, &method));
+        if let Err(error) = allowed {
             respond(writer, &mut *reply_buf, id, Err(error))?;
             return Ok(());
         }
@@ -597,5 +599,10 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
     {
         return control.call("send_image", serde_json::to_value(&request)?);
     }
-    control.send_image(&request.id, &images, &request.text)
+    control.send_image(
+        &request.id,
+        &images,
+        &request.text,
+        request.request.as_deref(),
+    )
 }
