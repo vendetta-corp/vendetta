@@ -186,10 +186,12 @@ impl Session {
             (method, params, None)
         };
         // Another worker's whole call is taken as the call it holds.
+        control.set_for_agent(false);
         let (method, mut params, whole) = if method == "fleet_call" {
             match crate::worker::one_call::arrived(coordinator, params) {
                 Ok(mut call) => {
-                    let params = call.params.take();
+                    let mut params = call.params.take();
+                    control.set_for_agent(crate::worker::one_call::for_agent(&mut params));
                     (call.method.clone(), params, Some(call))
                 }
                 Err(error) => {

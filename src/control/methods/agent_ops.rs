@@ -412,10 +412,7 @@ impl Control {
             // A schedule or a shell is no owner either.
             if !self.is_owner()? {
                 return Ok(Closed {
-                    reason: Some(
-                        "declared: its project's vendetta.toml keeps it running; only the owner stops it"
-                            .into(),
-                    ),
+                    reason: Some(vendetta_agents::agents::bindings::OWNER_STOPS.into()),
                     ..rejected()
                 });
             }

@@ -11,6 +11,9 @@
 pub enum Asker {
     /// Whoever may make it of this worker's own agents.
     Anyone,
+    /// As [`Self::Anyone`], but only the owner of a declared agent: the worker
+    /// that runs it is told when it is not the owner who asks, and decides.
+    Undeclared,
     /// The owner, or this worker itself.
     OwnerOrWorker,
     Owner,
@@ -29,7 +32,8 @@ pub enum Reach {
     /// or a secret request, which these may ask of another's.
     Given(Asker),
     /// It runs on the worker `at` names, for the owner only (`jobs` for this
-    /// worker's agents too), else on this one.
+    /// worker's agents too, and what `[owner] agents_may` names where both
+    /// workers let agents), else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),
@@ -55,7 +59,7 @@ pub const NAMES: &[&str] = &[
 /// The tracking issue of the calls that do not reach the whole fleet.
 const FLEET_GAPS: u32 = 949;
 
-use Asker::{Anyone, Owner, OwnerOrWorker};
+use Asker::{Anyone, Owner, OwnerOrWorker, Undeclared};
 use Reach::{Agent, At, Fleet, Gap, Given, Here};
 
 /// The reads of what an agent does now and whether it is there: small ones, so
@@ -110,7 +114,6 @@ const TABLE: &[(Reach, &[&str])] = &[
         &[
             "agent_place",
             "answer_agent_question",
-            "close_agent",
             "close_idle_agent",
             "idle_agent_status",
             "interrupt_agent",
@@ -124,13 +127,15 @@ const TABLE: &[(Reach, &[&str])] = &[
             "read_agent_progress",
             "read_agent_question",
             "read_agent_todos",
-            "restart_agent",
-            "resume_agent",
             "send_image",
-            "send_message",
             "wait_for_agent",
         ],
     ),
+    (
+        Agent(ID, Undeclared),
+        &["close_agent", "resume_agent", "send_message"],
+    ),
+    (Agent(ID, OwnerOrWorker), &["restart_agent"]),
     (
         Agent(ID_OR_CONVERSATION, Anyone),
         &["agent_commands", "agent_info", "rename_agent"],

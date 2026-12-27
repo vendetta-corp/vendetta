@@ -175,8 +175,7 @@ fn send_once(
     {
         return Ok(serde_json::to_value(Sent {
             reason: Some(SendRefusal::Other(
-                "declared: its project's vendetta.toml keeps it running; only the owner stops it"
-                    .into(),
+                vendetta_agents::agents::bindings::OWNER_STOPS.into(),
             )),
             ..Sent::refused(&args.id)
         })?);

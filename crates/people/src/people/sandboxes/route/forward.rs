@@ -214,8 +214,7 @@ fn declared_guard(
     {
         return Ok(None);
     }
-    const KEPT: &str =
-        "declared: its project's vendetta.toml keeps it running; only the owner stops it";
+    use vendetta_agents::agents::bindings::OWNER_STOPS;
     let id = text(args, "id").to_owned();
     let owner = control.is_owner()?;
     match method {
@@ -230,7 +229,7 @@ fn declared_guard(
             vendetta_protocol::rpc::agents::Closed {
                 id,
                 rejected: true,
-                reason: Some(KEPT.into()),
+                reason: Some(OWNER_STOPS.into()),
                 ..Default::default()
             },
         )?)),
@@ -250,7 +249,7 @@ fn declared_guard(
         "send_message" if !owner && vendetta_agents::agents::prompts::quits(text(args, "text")) => {
             use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
             Ok(Some(serde_json::to_value(Sent {
-                reason: Some(SendRefusal::Other(KEPT.into())),
+                reason: Some(SendRefusal::Other(OWNER_STOPS.into())),
                 ..Sent::refused(&id)
             })?))
         }
@@ -258,13 +257,9 @@ fn declared_guard(
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
         "resume_agent" => {
-            use vendetta_agents::agents::bindings::OWNER_RESUMES;
-            control.require_owner(method).context(OWNER_RESUMES)?;
-            // Another worker's link has the owner's rights, whoever asks there.
-            ensure!(
-                args["for_agent"] != true,
-                "{OWNER_RESUMES}: asked for one who is not the owner"
-            );
+            control
+                .require_owner(method)
+                .context(vendetta_agents::agents::bindings::OWNER_RESUMES)?;
             let claim = vendetta_agents::agents::bindings::claim_owner_resume(&refs)?;
             let result = resume(control, links, target, args);
             if let Some(claim) = &claim {

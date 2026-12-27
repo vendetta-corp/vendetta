@@ -115,6 +115,31 @@ pub(crate) fn speaks(method: &str) -> bool {
     words(method).is_some()
 }
 
+/// The argument a call carries that is made for one who is not the owner: the
+/// worker that runs it holds it to what an agent of its own may.
+const FOR_AGENT: &str = "for_agent";
+
+/// [`send`] for one who is not the owner on this worker.
+pub(crate) fn send_for_agent(link: &Arc<Link>, mut call: FleetCall) -> Result<Value> {
+    call.params[FOR_AGENT] = json!(true);
+    send(link, call).map_err(|error| {
+        let old = format!("{error:#}").contains(&format!("unknown field `{FOR_AGENT}`"));
+        match old {
+            true => anyhow::anyhow!("worker_unsupported: that computer needs the update"),
+            false => error,
+        }
+    })
+}
+
+/// Takes from an arrived call's arguments whether it is for one who is not the
+/// owner.
+pub(crate) fn for_agent(params: &mut Value) -> bool {
+    let said = params
+        .as_object_mut()
+        .and_then(|args| args.remove(FOR_AGENT));
+    said == Some(json!(true))
+}
+
 /// A call that came over the coordinator's link, or a refusal of any other's.
 pub(crate) fn arrived(coordinator: bool, params: Value) -> Result<FleetCall> {
     ensure!(coordinator, "fleet_call is only the coordinator's");
