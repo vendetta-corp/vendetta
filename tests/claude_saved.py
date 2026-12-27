@@ -567,6 +567,11 @@ def main():
                 with contextlib.suppress(Exception):
                     ask(key, 'close_agent', {})
 
+            def end(key):
+                # A worker just started lists it in a moment.
+                wait(lambda: (claudes() or {}).get(key), lambda: f'{key} is not listed')
+                assert ask(key, 'close_agent', {})['terminated'], key
+
             def take_back(key, request):
                 def asked():
                     with contextlib.suppress(OSError, EOFError):
@@ -585,14 +590,14 @@ def main():
                     text, request = f'SAVEDMSG {number}', str(uuid.uuid4())
                     sent[request] = number
                     if number - 9500 >= CLOSED - 2:
-                        assert ask(key, 'close_agent', {})['terminated'], key
+                        end(key)
                         say(key, request, text)
-                        time.sleep(chance.uniform(0, 4))  # sleep-ok: anywhere from the row to the message read
+                        time.sleep(chance.uniform(0, (4, .5)[number % 2]))  # sleep-ok: anywhere from the row to the message read
                         take_back(key, request)
                         continue
                     elif number % 3 == 2:
                         say(key, request, text)
-                        assert ask(key, 'close_agent', {})['terminated'], key
+                        end(key)
                         shut.append(key)
                     else:
                         threading.Thread(target=close, args=(key,), daemon=True).start()

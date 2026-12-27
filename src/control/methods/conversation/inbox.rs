@@ -1087,7 +1087,7 @@ fn start_again(control: &mut Control, conversation: &str) {
             return;
         }
     };
-    let last_try = started.times >= TRIES;
+    let (last_try, since_ms) = (started.times >= TRIES, started.at_ms);
     // On the disk before anything starts.
     if !last.starts(started).is_ok_and(|noted| noted) {
         return;
@@ -1103,7 +1103,7 @@ fn start_again(control: &mut Control, conversation: &str) {
         None => Err(anyhow::anyhow!("Its conversation is no longer saved")),
     };
     match resumed {
-        Ok(()) => started_for(control, conversation, last),
+        Ok(()) => started_for(control, conversation, last, since_ms),
         Err(error) if last_try => worker_note(
             conversation,
             &format!("The agent could not be started for a message: {error:#}"),
@@ -1112,10 +1112,42 @@ fn start_again(control: &mut Control, conversation: &str) {
     }
 }
 
-/// Looks once more at `message` when the agent just started for it is listed: its owner may have
-/// taken it back, or deleted the chat, while nothing could be stopped yet. A start that surely
+/// Ends the agent just started for `message`, aside, which its owner took back: it has nothing else
+/// to do.
+fn unwanted(control: &Control, message: &Message) {
+    let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED).as_millis() as i64;
+    let lately = |starts: &Starts| {
+        let ago = vendetta_protocol::now_ms_i64().saturating_sub(starts.at_ms);
+        starts.times > 0 && (0..limit).contains(&ago)
+    };
+    let Some(starts) = message.kept.starts.clone().filter(lately) else {
+        return;
+    };
+    let (terminals, message) = (control.terminals.clone(), message.clone());
+    let spawned = vendetta_instance::Builder::new()
+        .name("inbox-unwanted".into())
+        .spawn(move || {
+            let conversation = message.conversation_key();
+            // Whoever starts it now looks itself.
+            let Some(_claim) = Claim::of_restart(&conversation) else {
+                return;
+            };
+            let open = vendetta_agents::agents::handle::Open {
+                local_only: true,
+                ..Default::default()
+            };
+            let mut control = Control::opened(terminals, open);
+            started_for(&mut control, &conversation, &message, starts.at_ms);
+        });
+    if let Err(error) = spawned {
+        eprintln!("Waiting messages: {error}");
+    }
+}
+
+/// Looks once more at `message` when the agent started for it at `since_ms` is listed: its owner may
+/// have taken it back, or deleted the chat, while nothing could be stopped yet. A start that surely
 /// ended is over at once.
-fn started_for(control: &mut Control, conversation: &str, message: &Message) {
+fn started_for(control: &mut Control, conversation: &str, message: &Message, since_ms: i64) {
     let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED);
     let since = Instant::now();
     let pause = vendetta_protocol::scaled(Duration::from_millis(300));
@@ -1146,6 +1178,10 @@ fn started_for(control: &mut Control, conversation: &str, message: &Message) {
         let another = |other: &Message| other.conversation_key() == conversation;
         if messages.iter().any(another) || !deleted && !taken_back {
             return soon(conversation);
+        }
+        // Whoever wrote to it in its terminal goes on with it.
+        if inbox::went_since(&message.harness, &message.session, since_ms).unwrap_or(true) {
+            return;
         }
         // Once it takes input: refused before, and while someone uses it.
         let closed = control.close_agent(&id, true);
@@ -1188,7 +1224,13 @@ pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled
             return Ok(None);
         };
         let taken_back = match message.state {
-            State::Waiting => message.settle(State::Cancelled, None)?,
+            State::Waiting => {
+                let taken_back = message.settle(State::Cancelled, None)?;
+                if taken_back && let Some(now) = inbox::find(prompt)? {
+                    unwanted(control, &now);
+                }
+                taken_back
+            }
             State::Given => {
                 let (Some(target), Some(command)) = (message.target(), &message.attempt) else {
                     return answer(Some("uncertain"));
