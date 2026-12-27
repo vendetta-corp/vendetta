@@ -148,14 +148,14 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
     ] {
         assert!(told.contains(&text), "{text}\n{told}");
     }
-    let prompts = team.worker.call("prompts", json!({})).unwrap();
-    assert!(
+    // Its record may come after its text.
+    wait("the feed's prompt recorded as the worker's own", || {
+        let prompts = team.worker.call("prompts", json!({})).unwrap();
         prompts["prompts"].as_array().unwrap().iter().any(|prompt| {
             prompt["conversation_key"] == key["master"].as_str()
                 && prompt["origin"] == json!({"kind": "worker", "name": "Command feed"})
-        }),
-        "{prompts}"
-    );
+        })
+    });
     settle("top");
 
     // An unmuted member alerts the owner itself, so the Master hears of it too.
