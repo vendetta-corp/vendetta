@@ -472,6 +472,14 @@ pub(super) fn resume(
 
 /// A sandbox conversation's deletion plan: the sandbox's own, and the host's
 /// topics and chats bound to its wrapped keys.
+/// Has the sandbox, which hears the host's owner ask whoever asked here, refuse
+/// what is kept there to one who does not speak for them.
+pub(super) fn unless_kept(control: &dyn Handle, args: &mut Value) {
+    if !control.decides_for_owner() {
+        args["unless_kept"] = json!(true);
+    }
+}
+
 pub(super) fn plan_deletion(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -485,7 +493,9 @@ pub(super) fn plan_deletion(
         "Unknown history handle; call list_history first"
     );
     // The sandbox's plan goes back to it as it came; the rest is wrapped.
-    let mut inner = forward_raw(links, &target, "plan_history_deletion", args.clone())?;
+    let mut asked = args.clone();
+    unless_kept(control, &mut asked);
+    let mut inner = forward_raw(links, &target, "plan_history_deletion", asked)?;
     let inner_plan = inner["plan"].take();
     wrap(&target.sandbox, &mut inner);
     inner["plan"] = inner_plan;
@@ -552,6 +562,7 @@ pub(super) fn delete_history(
         "delete_history",
         serde_json::to_value(DeleteHistory {
             plan: args.plan["inner"].clone(),
+            unless_kept: args.unless_kept || !control.decides_for_owner(),
         })?,
         Duration::from_secs(60),
     )?;

@@ -200,6 +200,7 @@ pub(crate) fn run(
         .next()
         .is_some();
     crate::control::server::begin_listing();
+    vendetta_agents::agents::message_log::begin();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);

@@ -96,8 +96,7 @@ impl Resumed {
             Self::Host { target, server } => {
                 agent.sandbox.is_none()
                     && agent.server_key.as_deref() == Some(server.as_str())
-                    && format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane)
-                        == *target
+                    && agent.target() == *target
             }
             Self::Sandbox { name, process } => {
                 agent
@@ -200,6 +199,10 @@ pub enum Pending {
         /// Its topic is deleted once the agent has exited.
         #[serde(default)]
         delete: bool,
+        /// The owner kept it already when they asked: a mark set since stops
+        /// the deletion.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        kept: bool,
     },
     DeleteTopic {
         sequence: i64,

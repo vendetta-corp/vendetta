@@ -427,7 +427,9 @@ fn delete_controls_and_reactions_over_the_bot_api() {
 
     // Yes answers the press and resolves its controls before the agent ends
     // and its topic goes; pressing it again deletes nothing more.
-    // The worker plans no history deletion here: the topic goes on its own.
+    // The worker plans no history deletion here: the topic of one kept already as
+    // that was asked goes on its own.
+    harness.lock().agents[0]["kept"] = json!(true);
     harness.lock().refuse_history_plan = true;
     let start = bot.lock().calls.len();
     let pressed = click(&bot, &confirmed, "Yes, delete", 42, 77);

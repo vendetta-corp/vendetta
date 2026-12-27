@@ -320,7 +320,7 @@ A message to a deleted chat is refused.
 - `/delete` (after **Yes, delete** on Telegram) SIGTERMs the exact agent once; its topic
   is deleted after it has exited. On Telegram and in the app, a `/delete` whose agent has
   not exited after 15 minutes is given up, and the chat says so. If the conversation was
-  resumed meanwhile, nothing is deleted. Auto-delete and ephemeral chats delete topics the same
+  resumed or kept meanwhile, nothing is deleted. Auto-delete and ephemeral chats delete topics the same
   way ([Keeping and deleting](/using/agents/#keeping-and-deleting)).
 - Deleting a topic in Telegram itself does not stop the agent: the Bot API reports no
   such event.
