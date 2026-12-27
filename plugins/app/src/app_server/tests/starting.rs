@@ -2048,10 +2048,10 @@ fn a_saved_first_message_goes_from_its_computer_and_outlasts_a_long_start() {
     let topic = create_saved(&mut socket);
     // Its agent runs: the start is over, and its message still waits there.
     wait_until("the start's end", || start(&fixture, &topic).is_none());
-    assert_eq!(
-        first(&fixture, &topic).receipt,
-        Some(wire::Receipt::Waiting)
-    );
+    let waits = first(&fixture, &topic);
+    assert_eq!(waits.receipt, Some(wire::Receipt::Waiting));
+    // Named as the log names a row of the inbox, so that the chat shows it once.
+    assert_eq!(waits.sources, [carried(&fixture, &topic)]);
     taken.store(true, Ordering::SeqCst);
     wait_until("the message taken", || {
         first(&fixture, &topic).receipt == Some(wire::Receipt::Read)

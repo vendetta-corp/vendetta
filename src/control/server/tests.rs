@@ -2495,7 +2495,7 @@ fn a_message_that_a_full_disk_hides_is_neither_refused_nor_unknown() {
     let again = json!({"id": "gone", "text": "words", "request": "device-1"});
     let error = owner.call("send_message", again).unwrap_err();
     assert_eq!(error.to_string(), "the disk is full");
-    // A photo's words and a first message are not saved, so they don't ask for it.
+    // A photo's words are not saved, so they don't ask for it.
     owner.past_inbox = true;
     let past = json!({"id": "gone", "text": "words", "request": "device-1"});
     let past = owner.call("send_message", past);

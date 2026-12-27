@@ -205,8 +205,11 @@ fn name_row(shared: &Shared, topic: &str) {
     let Ok(chat) = state.agent_chat(topic) else {
         return;
     };
-    let source = vendetta_protocol::given_source(&chat);
-    state.first_row(&shared.hub, topic, Some(&GivenRow { source, ts_ms: 0 }));
+    let row = GivenRow {
+        source: chat,
+        ts_ms: 0,
+    };
+    state.first_row(&shared.hub, topic, Some(&row));
     drop(state);
     shared.hub.changed.notify_all();
 }
@@ -852,11 +855,15 @@ fn deliver(
             .then(|| vendetta_protocol_rt::process::uuid().ok())
             .flatten(),
     };
-    if let Some(request) = &request {
-        let source = vendetta_protocol::given_source(request);
-        let row = GivenRow { source, ts_ms: 0 };
-        shared.hub.lock().first_row(&shared.hub, topic, Some(&row));
-        shared.hub.changed.notify_all();
+    match &request {
+        Some(_) if saved => name_row(shared, topic),
+        Some(request) => {
+            let source = vendetta_protocol::given_source(request);
+            let row = GivenRow { source, ts_ms: 0 };
+            shared.hub.lock().first_row(&shared.hub, topic, Some(&row));
+            shared.hub.changed.notify_all();
+        }
+        None => {}
     }
     let mut current = StartPhase::Waiting;
     let mut since = Instant::now();

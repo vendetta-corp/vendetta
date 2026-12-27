@@ -406,6 +406,7 @@ mod tests {
             .unwrap();
             let launched = harness
                 .launch(&LaunchRequest {
+                    session: None,
                     choice: Choice {
                         model: Some("big".into()),
                         effort: Some("high".into()),
