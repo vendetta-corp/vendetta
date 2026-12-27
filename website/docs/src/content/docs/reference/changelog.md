@@ -10,6 +10,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 ## Latest changes
 
 - The first message of a new Claude chat is saved before Claude starts. After a restart of Vendetta in between, the start goes on and the message goes once; if Claude can't start, the chat says that it was not sent.
+- A picture an agent sends with its reply no longer leaves its `![…](/path)` in the text: the reply shows the picture's description, or its file's name.
 - A message sent while an agent is between two steps, or while Claude checks a command, waits and goes by itself instead of failing. The chat says what it waits for. `/stop` waits the same way. If the agent exits meanwhile, the message restores the conversation.
 - After Escape in Claude's terminal, your message from the apps, Telegram, or Discord continues the chat, as if you typed it there. A draft in the terminal's message box stays. Messages from agents and schedules still don't go through until you write.
 - A Claude agent that stays unknown after an update reads its state again by itself. If it can't, it is restarted at rest, in the same conversation. An agent you started by hand is left alone, and its chat says what you can do; so is one whose login was renewed.
