@@ -974,14 +974,19 @@ fn resumed_while_deleted(chat_moves: bool) {
                     .lock()
                     .unwrap()
                     .push((conversation.clone(), from.clone(), "t5".into()));
-                second = Some(a.0.start_agent(&a.0.dir, SESSION));
+                if !chat_moves {
+                    second = Some(a.0.start_agent(&a.0.dir, SESSION));
+                }
             }
             answer(&service, question, &chats);
-            if let (3, true, Some(second)) = (asks, chat_moves, &second) {
+            if asks == 3 && chat_moves {
+                // The next try looked for a running agent before this one is up, and asks after.
+                let again = a.0.start_agent(&a.0.dir, SESSION);
                 let to = from
-                    .replace(&first.pid.to_string(), &second.pid.to_string())
-                    .replace(&first.start, &second.start);
+                    .replace(&first.pid.to_string(), &again.pid.to_string())
+                    .replace(&first.start, &again.start);
                 chats.lock().unwrap()[0].1 = to;
+                second = Some(again);
             }
         }
         (deleting.join().unwrap(), second.expect("asked thrice"))
