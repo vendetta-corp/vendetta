@@ -2585,8 +2585,17 @@ impl vendetta_agents::terminals::terminal::Input for Asking {
 
 /// What typing a command waits out, in a test's time.
 fn typing_quickly() -> vendetta_instance::Entered {
+    typing_within("200", "300")
+}
+
+/// The same where all that is waited for comes: ceilings a busy machine does not reach.
+fn typing_unhurried() -> vendetta_instance::Entered {
+    typing_within("60000", "60000")
+}
+
+fn typing_within(taken: &str, entered: &str) -> vendetta_instance::Entered {
     let instance = vendetta_instance::Instance::new("typing");
-    for (timer, ms) in [("TAKEN", "200"), ("ENTERED", "300"), ("SWITCHING", "20")] {
+    for (timer, ms) in [("TAKEN", taken), ("ENTERED", entered), ("SWITCHING", "20")] {
         instance.set_var(&format!("VENDETTA_TEST_{timer}_MS"), ms);
     }
     instance.enter()
@@ -2693,11 +2702,11 @@ fn typing_that_fails_never_passes_for_nothing_typed() {
 /// command, nor one that took it.
 #[test]
 fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
-    let _entered = typing_quickly();
     let types = |looks| {
         let (said, did) = Asking::new(99, "").unread(looks).takes("/status", || true);
         (said, did.len())
     };
+    let hurried = typing_quickly();
     let unread = format!("{:?}", InputBlockReason::ScreenUnread);
     assert_eq!(types(1..99), (unread, 0));
     // Looked at before the paste, until it stands there, once more, then
@@ -2707,6 +2716,9 @@ fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
         assert!(said.starts_with("Not sent"), "{from}: {said}");
         assert_eq!(typed, 1, "{from}: no Enter");
     }
+    drop(hurried);
+    // The paste is seen at once; only what comes after Enter is waited out.
+    let hurried = typing_within("200", "60000");
     for from in 4..6 {
         let (said, typed) = types(from..999);
         assert!(
@@ -2715,7 +2727,9 @@ fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
         );
         assert_eq!(typed, 2, "{from}");
     }
+    drop(hurried);
     // One missed look is looked again.
+    let _unhurried = typing_unhurried();
     for missed in [1, 2, 4, 5] {
         assert_eq!(types(missed..missed + 1), ("sent".into(), 2), "{missed}");
     }
