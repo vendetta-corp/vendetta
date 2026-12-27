@@ -2141,3 +2141,254 @@ fn deleting_a_starting_chat_takes_its_saved_message_back() {
             .any(|cancel| cancel["prompt"] == chat.as_str())
     });
 }
+
+/// A voice note's launch whose answer is lost: its computer saved the words, and the agent runs.
+fn lost_launch(then: impl FnOnce(&Fixture, &mut Client, &str, &Mutex<Vec<(String, Value)>>)) {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("speech.sock");
+    let chat = Mutex::new(String::new());
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "service_call" if params["method"] == "transcribe" => Some(Ok(
+            json!({"text":"Ship the release","seconds":1,"cut":false}),
+        )),
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => {
+            *chat.lock().unwrap() = params["chat"].as_str().unwrap().to_owned();
+            None
+        }
+        "list_agents" => {
+            let chat = chat.lock().unwrap().clone();
+            Some(Ok(
+                json!({"agents":[{"id":"a","chat":chat,"process_key":"proc-1",
+                "conversation_key":begun_for(&json!(chat))}]}),
+            ))
+        }
+        "process_gone" => Some(Ok(json!({"gone":false}))),
+        "prompts" => Some(Ok(json!({"prompts":[]}))),
+        "cancel_prompt" => Some(Ok(json!({"prompt":params["prompt"],"cancelled":true}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent"}))),
+        "delete_agent" => Some(Ok(json!({}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let samples = 8_000u32;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend_from_slice(&8_000u32.to_le_bytes());
+    wav.extend_from_slice(&16_000u32.to_le_bytes());
+    wav.extend_from_slice(b"\x02\0\x10\0data");
+    wav.extend_from_slice(&(samples * 2).to_le_bytes());
+    wav.resize(wav.len() + samples as usize * 2, 0);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"v","action":"create","args":{"cwd":"/tmp","project":"p",
+            "provider":"claude","attachments":[{"kind":"voice","mime":"audio/wav","data":STANDARD.encode(&wav)}]}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    let topic = reply["value"]["topic"].as_str().unwrap().to_owned();
+    wait_until("the failed start", || {
+        start(&fixture, &topic).is_some_and(|start| start["phase"] == "failed")
+    });
+    then(&fixture, &mut socket, &topic, &calls);
+}
+
+#[test]
+fn a_voice_note_sent_again_after_a_lost_launch_keeps_its_name() {
+    lost_launch(|fixture, socket, topic, calls| {
+        write(
+            socket,
+            json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
+        );
+        wait_until("the start's end", || start(fixture, topic).is_none());
+        let chat = carried(fixture, topic);
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(of(&calls, "deliver_first")[0]["request"], chat.as_str());
+    });
+}
+
+#[test]
+fn deleting_a_chat_whose_launch_was_lost_ends_its_agent_and_message() {
+    lost_launch(|fixture, socket, topic, calls| {
+        let chat = carried(fixture, topic);
+        write(
+            socket,
+            json!({"type":"agents","request":"d","action":"delete","args":{"topic":topic}}),
+        );
+        next_of(socket, "agents_result");
+        wait_until("the agent's end", || {
+            !of(&calls.lock().unwrap(), "delete_agent").is_empty()
+        });
+        let calls = calls.lock().unwrap().clone();
+        let cancelled = of(&calls, "cancel_prompt");
+        assert!(
+            cancelled
+                .iter()
+                .all(|cancel| cancel["prompt"] == chat.as_str())
+        );
+        assert!(!cancelled.is_empty());
+        assert_eq!(
+            of(&calls, "delete_agent")[0]["agent"],
+            begun_for(&json!(chat))
+        );
+    });
+}
+
+/// Claude stops at a dialog, and its owner quits it there. Only of a process does the worker say
+/// that it is gone.
+#[test]
+fn an_agent_that_quits_at_its_first_dialog_fails_its_start() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let asked = AtomicUsize::new(0);
+    let saved = Mutex::new(String::new());
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => {
+            *saved.lock().unwrap() = params["chat"].as_str().unwrap().to_owned();
+            Some(Ok(
+                json!({"checked":true,"conversation_key":begun_for(&params["chat"])}),
+            ))
+        }
+        "create_agent" => started(params),
+        "deliver_first" => {
+            let chat = json!(saved.lock().unwrap().clone());
+            Some(Ok(match asked.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    json!({"outcome":"needs_you","reason":"A dialog in its terminal waits for you.",
+                    "conversation_key":begun_for(&chat)})
+                }
+                _ if params["agent"] == "proc-1" => json!({"outcome":"gone",
+                    "reason":"The agent exited before it took input"}),
+                _ => {
+                    // sleep-ok: the stand-in worker's call waits a while for the agent
+                    thread::sleep(Duration::from_millis(100));
+                    json!({"outcome":"waiting","reason":"The agent has not started yet"})
+                }
+            }))
+        }
+        "process_gone" => Some(Ok(json!({"gone":true}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let topic = create_saved(&mut socket);
+    wait_until("the start's end", || {
+        start(&fixture, &topic).is_none_or(|start| start["phase"] == "failed")
+    });
+    assert_eq!(
+        start(&fixture, &topic).expect("a failed start")["retry"],
+        true
+    );
+    let calls = calls.lock().unwrap().clone();
+    let mut asked = of(&calls, "deliver_first").into_iter();
+    assert!(asked.all(|call| call["agent"] == "proc-1"));
+}
+
+/// A create whose check nobody answered makes no chat, and leaves no message behind for one.
+#[test]
+fn a_check_without_an_answer_takes_its_message_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let tries = AtomicUsize::new(0);
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" => None,
+        // The computer is back at the second try.
+        "cancel_prompt" if tries.fetch_add(1, Ordering::SeqCst) == 0 => None,
+        "cancel_prompt" => Some(Ok(json!({"prompt":params["prompt"],"cancelled":true}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp","project":"p",
+            "provider":"claude","prompt":"Ship the release"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert!(reply["value"]["topic"].is_null(), "{reply}");
+    wait_until("the second cancel", || {
+        of(&calls.lock().unwrap(), "cancel_prompt").len() > 1
+    });
+    let calls = calls.lock().unwrap().clone();
+    let chat = &of(&calls, "create_agent")[0]["chat"];
+    let cancelled = of(&calls, "cancel_prompt");
+    assert!(cancelled.iter().all(|cancel| cancel["prompt"] == *chat));
+}
+
+/// A saved first message whose agent is asked for by `deliver`, given how often and by which key.
+fn saved_start(
+    directory: &tempfile::TempDir,
+    deliver: impl Fn(usize, &str, &Value) -> Value + Send + Sync + 'static,
+) -> (Arc<Mutex<Vec<(String, Value)>>>, Fixture) {
+    let socket_path = directory.path().join("control.sock");
+    let asked = AtomicUsize::new(0);
+    let saved = Mutex::new(Value::Null);
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => {
+            *saved.lock().unwrap() = params["chat"].clone();
+            Some(Ok(
+                json!({"checked":true,"conversation_key":begun_for(&params["chat"])}),
+            ))
+        }
+        "create_agent" => started(params),
+        "deliver_first" => {
+            let key = params["agent"].as_str().unwrap();
+            let times = asked.fetch_add(1, Ordering::SeqCst);
+            Some(Ok(deliver(times, key, &saved.lock().unwrap())))
+        }
+        "list_agents" => Some(Ok(
+            json!({"agents":[{"id":"b","chat":*saved.lock().unwrap(),
+            "process_key":"proc-2","conversation_key":begun_for(&saved.lock().unwrap())}]}),
+        )),
+        "cancel_prompt" => Some(Ok(json!({"prompt":params["prompt"],"cancelled":true}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    (calls, fixture)
+}
+
+#[test]
+fn an_agent_restarted_before_it_took_input_gets_its_first_message() {
+    let directory = tempfile::tempdir().unwrap();
+    let (calls, fixture) = saved_start(&directory, |_, key, _| match key {
+        "proc-1" => json!({"outcome":"gone"}),
+        _ => json!({"outcome":"sent"}),
+    });
+    let (mut socket, _, _) = pair(&fixture);
+    let topic = create_saved(&mut socket);
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    assert_eq!(first(&fixture, &topic).receipt, Some(wire::Receipt::Read));
+    let calls = calls.lock().unwrap().clone();
+    let asked = of(&calls, "deliver_first");
+    assert_eq!(asked.last().unwrap()["agent"], "proc-2");
+}
+
+/// Once the start is over there is no Retry: the message says itself that it did not go.
+#[test]
+fn an_agent_that_quits_after_its_start_drops_its_first_message() {
+    let directory = tempfile::tempdir().unwrap();
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let quits = over.clone();
+    let (calls, fixture) = saved_start(&directory, move |_, _, _| {
+        // sleep-ok: the stand-in worker's call waits a while for the agent
+        thread::sleep(Duration::from_millis(50));
+        match quits.load(Ordering::SeqCst) {
+            true => json!({"outcome":"gone","reason":"The agent exited before it took input"}),
+            false => json!({"outcome":"waiting"}),
+        }
+    });
+    let (mut socket, _, _) = pair(&fixture);
+    let topic = create_saved(&mut socket);
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    assert_eq!(
+        first(&fixture, &topic).receipt,
+        Some(wire::Receipt::Waiting)
+    );
+    over.store(true, Ordering::SeqCst);
+    wait_until("the message's end", || {
+        first(&fixture, &topic).receipt == Some(wire::Receipt::Dropped)
+    });
+    assert_eq!(of(&calls.lock().unwrap(), "cancel_prompt").len(), 1);
+}
