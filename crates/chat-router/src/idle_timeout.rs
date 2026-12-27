@@ -911,7 +911,7 @@ impl Router {
                 topic.conversation_key == key
                     && !topic.deleted
                     && !topic.superseded
-                    && topic.destination.as_ref() == Some(&update.destination)
+                    && self.chat_of(topic, &update.destination)
             });
             let listed = agents.iter().find(|agent| agent.conversation_key == key);
             let alone = listed.is_some_and(|agent| unique(&agents, agent));

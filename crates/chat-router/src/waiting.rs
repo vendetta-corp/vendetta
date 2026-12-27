@@ -559,7 +559,12 @@ impl Router {
                 topic.conversation_key == key && !topic.deleted && !topic.superseded
             });
         let destination = self.waiting_destination(key);
-        let bound = index.filter(|index| self.state.topics[*index].destination == destination);
+        let bound = index.filter(|index| {
+            let topic = &self.state.topics[*index];
+            destination
+                .as_ref()
+                .is_some_and(|chat| self.chat_of(topic, chat))
+        });
         let Some(index) = bound else {
             // Its chat was deleted, or is another conversation's now.
             let dropped = self.drop_waiting(key)?;

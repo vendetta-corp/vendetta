@@ -711,12 +711,12 @@ impl Router {
     }
 
     /// Whether `update` can wait behind the agent's permission dialog: any
-    /// message of the chat the agent is bound to, never a press or a
-    /// question's answer.
+    /// message of a chat that is the agent's, never a press or a question's
+    /// answer.
     pub(super) fn holds_behind_approval(&self, index: usize, update: &Incoming) -> bool {
         update.callback.is_none()
             && update.reply_to.is_none()
-            && self.state.topics[index].destination.as_ref() == Some(&update.destination)
+            && self.chat_of(&self.state.topics[index], &update.destination)
     }
 
     fn hold_behind(&mut self, update: &Incoming, agent: &Agent, until: &str) -> Result<()> {
