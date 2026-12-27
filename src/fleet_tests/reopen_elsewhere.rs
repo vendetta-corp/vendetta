@@ -93,7 +93,11 @@ fn writer(worker: &Worker, folder: &str, state: &str) -> Value {
             .cloned()
     };
     wait(
-        || format!("the declared agent {state}: {:?}", listed()),
+        || {
+            let [files, projects] =
+                ["project_files", "list_projects"].map(|of| worker.call(of, json!({})));
+            format!("the declared agent {state} in {folder}: {files}, of {projects}")
+        },
         || listed().filter(|agent| agent["state"] == state),
     )
 }
@@ -189,19 +193,20 @@ fn a_declared_agent_of_another_worker_is_resumed_by_the_owner_alone() {
     let b_id = b.join(&coordinator, "b");
     let lead = a.0.start_agent(&a.0.dir, "a-lead");
     let theirs = b.0.start_agent(&b.0.dir, "b-bystander");
-    // An agent in the checkout files its project.
+    // An agent in the checkout files its project. B may list this repository's
+    // file before it: its tmux session starts in the test's folder.
     b.owner("create_agent", json!({"provider": "fixture", "cwd": shop}));
+    let folder = shop.to_str().unwrap();
     let file = wait(
         || "B reads the project file".into(),
         || {
             b.call("project_files", json!({}))["files"]
                 .as_array()?
                 .iter()
-                .find(|file| file["hash"].is_string())
+                .find(|file| file["folder"] == folder && file["hash"].is_string())
                 .cloned()
         },
     );
-    let folder = file["folder"].as_str().unwrap();
     b.owner(
         "trust_project",
         json!({"folder": folder, "trusted": true, "hash": file["hash"]}),
