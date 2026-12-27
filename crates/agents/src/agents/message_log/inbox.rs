@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Condvar, Mutex, PoisonError, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Row, Source};
 pub use vendetta_message_log::{Error, State};
@@ -24,14 +24,17 @@ use vendetta_protocol::InputBlockReason;
 
 /// How long a sender waits for a log that a worker just started has yet to open.
 const OPENS: Duration = Duration::from_secs(5);
+/// How long a log that does not open is waited for at all: past one more try (`AGAIN`), nobody can
+/// say when it will.
+const GIVEN_UP: Duration = Duration::from_secs(120);
 /// In a row's data: what giving it needs besides its words.
 const KEPT: &str = "kept";
 
 enum Open {
     /// No log is kept in this process, as in a sandbox's.
     Nowhere,
-    /// Not yet, or not at this moment.
-    Soon,
+    /// Not yet, or not at this moment, since then.
+    Soon(Instant),
     Yes(Weak<Mutex<Log>>),
     Full,
     /// Damaged, or a later release's.
@@ -52,7 +55,12 @@ fn is(open: Open) {
 
 /// This process opens a log soon.
 pub(super) fn expected() {
-    is(Open::Soon);
+    is(Open::Soon(Instant::now()));
+}
+
+/// Whether a log expected since `since` may still open in a moment.
+fn is_awaited(since: Instant) -> bool {
+    since.elapsed() < vendetta_protocol::deadline("MESSAGE_LOG_GIVEN_UP", GIVEN_UP)
 }
 
 /// `log` takes messages.
@@ -63,11 +71,14 @@ pub(super) fn opened(log: &Arc<Mutex<Log>>) {
 
 /// It takes none for now, as `error` says.
 pub fn closed(error: &Error) {
-    is(match error {
-        Error::DiskFull => Open::Full,
-        Error::Damaged | Error::Newer(_) => Open::Never,
-        _ => Open::Soon,
-    });
+    let mut open = OPEN.0.lock().unwrap_or_else(PoisonError::into_inner);
+    *open = match (error, &*open) {
+        (Error::DiskFull, _) => Open::Full,
+        (Error::Damaged | Error::Newer(_), _) => Open::Never,
+        (_, Open::Soon(since)) => Open::Soon(*since),
+        _ => Open::Soon(Instant::now()),
+    };
+    OPEN.1.notify_all();
 }
 
 /// The open log, waited for a little while a worker just started opens it.
@@ -75,7 +86,7 @@ pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
     let wait = vendetta_protocol::deadline("MESSAGE_LOG_OPEN", OPENS);
     let open = OPEN.0.lock().unwrap_or_else(PoisonError::into_inner);
     let soon = |open: &mut Open| match open {
-        Open::Nowhere | Open::Soon => true,
+        Open::Nowhere | Open::Soon(_) => true,
         Open::Yes(log) => log.strong_count() == 0,
         Open::Full | Open::Never => false,
     };
@@ -85,7 +96,7 @@ pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
         Open::Yes(log) => log.upgrade().ok_or(Error::InUse),
         Open::Full => Err(Error::DiskFull),
         Open::Never => Err(Error::Damaged),
-        Open::Nowhere | Open::Soon => Err(Error::InUse),
+        Open::Nowhere | Open::Soon(_) => Err(Error::InUse),
     }
 }
 
@@ -220,7 +231,7 @@ pub fn find(request: &str) -> Result<Option<Message>, Error> {
 pub fn peek(request: &str) -> Result<Option<Message>, Error> {
     let soon = matches!(
         &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
-        Open::Nowhere | Open::Soon
+        Open::Nowhere | Open::Soon(_)
     );
     if soon {
         Err(Error::InUse)
@@ -230,21 +241,24 @@ pub fn peek(request: &str) -> Result<Option<Message>, Error> {
 }
 
 /// Whether the log is not open now, as after a start or on a full disk: what it holds is not known.
+/// Not for one that did not open for long: nobody can wait for that.
 pub fn hidden() -> bool {
     match &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) {
         Open::Yes(log) => log.strong_count() == 0,
-        Open::Soon | Open::Full => true,
+        Open::Soon(since) => is_awaited(*since),
+        Open::Full => true,
         Open::Nowhere | Open::Never => false,
     }
 }
 
-/// [`log`] for a message that goes past the inbox: none where none is kept.
+/// [`log`] for a message that goes past the inbox: none where none is kept, or opens.
 fn log_to_note() -> Result<Option<Arc<Mutex<Log>>>, Error> {
-    let nowhere = matches!(
-        &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
-        Open::Nowhere
-    );
-    if nowhere {
+    let none = match &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) {
+        Open::Nowhere => true,
+        Open::Soon(since) => !is_awaited(*since),
+        _ => false,
+    };
+    if none {
         return Ok(None);
     }
     match log() {

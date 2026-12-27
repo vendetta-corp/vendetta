@@ -366,6 +366,46 @@ fn a_message_past_the_inbox_waits_for_the_log_to_open() {
     assert!(given.is_some());
 }
 
+/// Its folder can't be opened, as with wrong permissions or a failing disk: that it can't be told
+/// what the log holds ends, however often it is tried, and nothing waits for it any more.
+#[test]
+fn a_log_that_never_opens_is_waited_for_only_so_long() {
+    let desk = Desk::new("log-given-never");
+    let _entered = desk.instance.enter();
+    let agent = agent(true);
+    let limit = Duration::from_millis(300);
+    let limits = [("GIVEN_UP", limit), ("OPEN", Duration::from_secs(60))];
+    for (name, limit) in limits {
+        let name = format!("VENDETTA_TEST_MESSAGE_LOG_{name}_MS");
+        desk.instance.set_var(&name, limit.as_millis().to_string());
+    }
+    fs::create_dir_all(directory().parent().unwrap()).unwrap();
+    fs::write(directory(), "no folder").unwrap();
+    let room = Room {
+        accept: 0,
+        delete: 0,
+    };
+    inbox::expected();
+    let started = Instant::now();
+    assert!(inbox::hidden());
+    while inbox::hidden() {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        inbox::closed(&Log::open(&directory(), room).err().unwrap());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.elapsed() >= limit);
+    // It would wait a minute for a log that may still open.
+    let mut send = Sending::of(Some("photo".into()));
+    assert!(send.give(&agent.0, &agent.1, "words").unwrap().is_none());
+    assert!(started.elapsed() < Duration::from_secs(30));
+    // Open after all, it is as any other, also when it closes again.
+    fs::remove_file(directory()).unwrap();
+    drop(desk.giving());
+    assert!(inbox::hidden());
+    inbox::closed(&Error::InUse);
+    assert!(inbox::hidden());
+}
+
 /// A new agent's first message is tried once; one the harness may have got is not refused by that.
 #[test]
 fn a_message_given_up_is_refused_when_it_waits_and_only_then() {
