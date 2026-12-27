@@ -399,7 +399,7 @@ fn an_entry_a_device_took_for_the_owners_message_shows_again() {
         };
         // The newest prompts are read first.
         let newest = entry(now + 18, 3);
-        app.show_prompts(&destination, std::slice::from_ref(&newest), true)
+        app.show_prompts(&destination, &[], std::slice::from_ref(&newest), true)
             .unwrap();
         told(&mut phone);
         assert_eq!(phone.list(&chat).len(), 1);
@@ -903,6 +903,56 @@ fn snapshot_keeps_newest_live_messages_after_late_history_backfill() {
     assert_eq!(texts.first().map(String::as_str), Some("History 7"));
 }
 
+/// An agent that went on by itself for some turns, and then takes a prompt: that is the only one
+/// among the newest entries, and lacks nothing before it where a reply before it shows.
+#[test]
+fn a_prompt_after_turns_of_the_agents_own_leaves_the_history_as_it_is() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let chat = destination.thread.clone().unwrap();
+    let now = crate::app_devices::now_ms();
+    let entry = |owner: bool, at: u64| crate::HistoryEntry {
+        source: None,
+        owner,
+        text: format!("Message {at}"),
+        ts_ms: now - 60_000 + at as i64,
+        key: at,
+        response: false,
+        thinking: false,
+        anchor: None,
+        origin: None,
+        files: Vec::new(),
+    };
+    app.show_history(&destination, &[entry(true, 0)]).unwrap();
+    hub.lock().set_history_read(&chat);
+    let replies: Vec<_> = (1..6).map(|at| entry(false, at)).collect();
+    let prompt = [entry(true, 6)];
+    // None of those replies came here: what was said before them may lack.
+    let lacks = || hub.lock().histories.state(&chat).is_some();
+    assert!(
+        !app.show_prompts(&destination, &replies, &prompt, true)
+            .unwrap()
+    );
+    assert!(lacks());
+    hub.lock().set_history_read(&chat);
+    for reply in &replies {
+        app.set_record(Some(vendetta_protocol::relayed::Record {
+            ts_ms: reply.ts_ms,
+            key: reply.key,
+            source: None,
+        }));
+        let text = rendered(json!({"text": reply.text, "format": "markdown"}));
+        app.send_tracked(&destination, &text).unwrap();
+    }
+    app.set_record(None);
+    let next = [entry(true, 7)];
+    assert!(
+        app.show_prompts(&destination, &replies, &next, true)
+            .unwrap()
+    );
+    assert!(!lacks());
+}
+
 /// What an app got while its chat was in doubt closes no gap: many turns ended at once, the app
 /// got the newest prompts, or its own, and the replies, late and thus placed after the prompts
 /// recorded since, and lost its connection before the rest was read. Nor does the owner's own from
@@ -966,7 +1016,7 @@ fn turns_that_ended_at_once_leave_no_hole_in_an_app_that_connects_again() {
         match got {
             Got::Prompts => {
                 let newest: Vec<_> = [134, 136, 138].map(entry).into();
-                assert!(!app.show_prompts(&destination, &newest, true).unwrap());
+                assert!(!app.show_prompts(&destination, &[], &newest, true).unwrap());
             }
             Got::Own => {
                 hub.lock().set_history_lacking(&chat);

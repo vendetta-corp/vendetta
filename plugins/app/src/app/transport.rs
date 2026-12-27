@@ -1280,15 +1280,20 @@ impl Transport for App {
     fn show_prompts(
         &mut self,
         destination: &Destination,
+        before: &[crate::HistoryEntry],
         entries: &[crate::HistoryEntry],
         goes_on: bool,
     ) -> Result<bool> {
-        let oldest = entries.first().map(|entry| {
-            let topic = Self::topic_key(destination)?;
-            let shown = self.hub.lock().shown_ids(&topic);
-            anyhow::Ok(shown.contains(&history::history_id(entry.ts_ms, entry.key).to_string()))
-        });
-        let joined = oldest.unwrap_or(Ok(true))?;
+        let joined = match entries.first() {
+            Some(oldest) => {
+                let topic = Self::topic_key(destination)?;
+                let shown = self.hub.lock().shown_ids(&topic);
+                let id = |entry: &crate::HistoryEntry| history::history_id(entry.ts_ms, entry.key);
+                let mut until = before.iter().chain([oldest]);
+                until.any(|entry| shown.contains(&id(entry).to_string()))
+            }
+            None => true,
+        };
         if goes_on && !joined {
             // Said first: an app doesn't take these for all there is up to them.
             self.history_lacking(destination);
