@@ -1558,7 +1558,8 @@ than the topic's now is not drawn, but an open card.
   that row waits up to 250 ms for it. Later than that, while the message waits, or when other news came
   just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
   `message` has the files of all. While a row has no `n`, the live message, if
-  held, is drawn in its place, with Cancel and Send now. A slash command that
+  held, is drawn in its place, with Cancel and Send now: last until its `receipt` is `read`, and from then on
+  above every piece without a row that came after that. A slash command that
   is saved as a row names it like any message; one that is not names none.
 - **What the row draws** is its own `message`, whole. What that lacks it takes from the live messages
   that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, a tool's

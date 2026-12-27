@@ -578,6 +578,67 @@ fn a_waiting_message_is_the_live_one_in_the_rows_place() {
 }
 
 #[test]
+fn a_message_its_agent_has_stands_above_what_came_after_with_no_place_for_its_row() {
+    let row_of = |key: u64, source: &str, text: &str, state: &str| {
+        let mut row = said(key, "message", source, text);
+        (row.n, row.state) = (None, Some(state.into()));
+        row
+    };
+    let sent = |id: &str, source: &str, text: &str, receipt: &str, ms: i64| {
+        live(
+            json!({"id": id, "from": "owner", "format": "plain", "text": text,
+            "sources": [source], "said": [ms], "receipt": receipt}),
+        )
+    };
+    let first = [row_of(1, "u1", "First?", "given")];
+    let mut chat = Drawing::new();
+    let asked = sent("50", "u1", "First?", "read", 1000);
+    let one = turn("51", json!(["One."]), json!(["a/0"]), json!([2000]));
+    let shown = ["50: First?", "51~0: One."];
+    assert_eq!(chat.says(&first, &[asked.clone(), one.clone()]), shown);
+    // The same opened anew, and with nothing known of when the reply was said.
+    let anew = &mut Drawing::new();
+    assert_eq!(anew.says(&first, &[asked.clone(), one.clone()]), shown);
+    let unknown = turn("51", json!(["One."]), json!(["a/0"]), json!([0]));
+    let anew = &mut Drawing::new();
+    assert_eq!(anew.says(&first, &[asked.clone(), unknown]), shown);
+
+    // One sent meanwhile stays last until its agent has it, and is then above what comes next.
+    let rows = [first[0].clone(), row_of(2, "u2", "Second?", "waiting")];
+    let waits = sent("52", "u2", "Second?", "waiting", 2500);
+    let two = turn(
+        "51",
+        json!(["One.", "Two."]),
+        json!(["a/0", "a/1"]),
+        json!([2000, 3000]),
+    );
+    let shown = ["50: First?", "51~0: One.", "51~1: Two.", "52: Second?"];
+    let live = [asked.clone(), two.clone(), waits];
+    assert_eq!(chat.says(&rows, &live), shown);
+    let read = sent("52", "u2", "Second?", "read", 2500);
+    let live = [asked.clone(), two, read.clone()];
+    assert_eq!(chat.says(&rows, &live), shown);
+    let three = turn(
+        "51",
+        json!(["One.", "Two.", "Three."]),
+        json!(["a/0", "a/1", "a/2"]),
+        json!([2000, 3000, 4000]),
+    );
+    let live = [asked, three, read];
+    let with = [&shown[..], &["51~2: Three."]].concat();
+    assert_eq!(chat.says(&rows, &live), with);
+    // Their rows come, and nothing moves.
+    let rows = [
+        said(1, "message", "u1", "First?"),
+        said(3, "reply", "a/0", "One."),
+        said(4, "reply", "a/1", "Two."),
+        said(5, "message", "u2", "Second?"),
+        said(6, "reply", "a/2", "Three."),
+    ];
+    assert_eq!(chat.says(&rows, &live), with);
+}
+
+#[test]
 fn a_row_takes_from_the_live_message_what_the_log_lacks() {
     let mut chat = Drawing::new();
     let rows = [

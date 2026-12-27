@@ -43,6 +43,9 @@ pub struct Memory {
     /// When it asked to be drawn again.
     due_ms: Option<i64>,
     waits: Waits,
+    /// The messages their agent has whose rows have no place yet, by their source: the drawing each
+    /// was first so in.
+    taken: HashMap<String, u64>,
 }
 
 /// What came live and has no row.
@@ -63,6 +66,8 @@ struct Waits {
 #[derive(Clone, Debug)]
 struct Waited {
     seen_ms: i64,
+    /// The first drawing that had it.
+    first: u64,
     /// It gets none; and where it stays: under the row of this place.
     passed: Option<u64>,
     /// The last drawing that had it.
@@ -75,6 +80,7 @@ impl Waits {
         if !self.all.contains_key(key) {
             let new = Waited {
                 seen_ms: self.now_ms,
+                first: self.drawing,
                 passed: None,
                 drawing: 0,
             };
@@ -216,6 +222,8 @@ enum Put {
     /// Its pictures, after those of the one drawn as the row.
     Beside(usize),
     Interrupted,
+    /// The row of this key, which its agent has and the log gave no place yet.
+    Taken(u64),
 }
 
 /// What a drawing took from the live messages for a row or before it, by their stamps.
@@ -265,7 +273,8 @@ struct Composer<'a> {
     carded: HashSet<&'a str>,
     /// What stands before each row, and after the last.
     slots: BTreeMap<usize, Vec<Put>>,
-    /// After all those: cards with no row, then the waiting rows, then this device's own.
+    /// After all those: cards with no row, then the rows their agent does not have yet, then this
+    /// device's own.
     last: Vec<usize>,
     own: Vec<usize>,
     marks: Vec<(usize, Mark)>,
@@ -352,6 +361,7 @@ impl<'a> Composer<'a> {
                 } => Mark::Piece(stamp(live), piece, unlogged),
                 Put::Beside(live) => Mark::Beside(stamp(live)),
                 Put::Interrupted => Mark::Interrupted,
+                Put::Taken(_) => unreachable!("put by `take_places`"),
             },
         ));
         self.slots.entry(slot).or_default().push(put);
@@ -536,6 +546,7 @@ impl<'a> Composer<'a> {
                 }
             }
         }
+        self.take_places(memory);
         let drawing = memory.waits.drawing;
         (memory.waits.all).retain(|_, waited| waited.drawing == drawing);
         if memory.ids.len() > 2 * memory.kept + 64 {
@@ -546,6 +557,58 @@ impl<'a> Composer<'a> {
             memory.kept = memory.ids.len();
         }
         memory.waits.again_ms
+    }
+
+    /// Puts the messages their agent has, but the log gave no place yet, among what else has none:
+    /// above all that came after it had them. One it does not have yet stays last.
+    fn take_places(&mut self, memory: &mut Memory) {
+        let (places, live) = (self.places, self.live);
+        let drawing = memory.waits.drawing;
+        let was = std::mem::take(&mut memory.taken);
+        let mut from = 0;
+        for place in &places.all[places.end..] {
+            let source = self.of.rows[&place.key].source.as_deref();
+            let Some(source) = source else { continue };
+            let sent = self.whole.get(source).map(|all| all[0]);
+            let is_read = |at: &usize| live[*at].message.receipt == Some(wire::Receipt::Read);
+            let Some(sent) = sent.filter(is_read) else {
+                continue;
+            };
+            let taken = was.get(source).copied().unwrap_or(drawing);
+            memory.taken.insert(source.to_owned(), taken);
+            let said_ms = live[sent].pieces[0].said_ms;
+            let is_after = |put: &Put| {
+                let (at, key, piece_ms) = match *put {
+                    Put::Whole(at) => (at, &live[at].message.id, 0),
+                    Put::Piece {
+                        live: at, piece, ..
+                    } => {
+                        let piece = &live[at].pieces[piece];
+                        (
+                            at,
+                            piece.source.as_ref().unwrap_or(&piece.id),
+                            piece.said_ms,
+                        )
+                    }
+                    Put::Beside(_) | Put::Interrupted | Put::Taken(_) => return false,
+                };
+                let first = memory
+                    .waits
+                    .all
+                    .get(key)
+                    .map_or(drawing, |waited| waited.first);
+                // Both by the clock of the chat's own computer.
+                match piece_ms != 0 && said_ms != 0 {
+                    true => piece_ms > said_ms && first >= taken,
+                    false => (first, at) > (taken, sent),
+                }
+            };
+            let slot = self.slots.entry(places.end).or_default();
+            let at = slot[from..].iter().position(is_after);
+            let at = at.map_or(slot.len(), |at| from + at);
+            slot.insert(at, Put::Taken(place.key));
+            from = at + 1;
+        }
     }
 
     /// For each live message a row that comes later in the log, if one is here: of what the agent
@@ -647,6 +710,7 @@ impl<'a> Composer<'a> {
                 }))
             }
             Put::Interrupted => Unit::Interrupted,
+            Put::Taken(_) => unreachable!("drawn as a row"),
         }
     }
 
@@ -661,7 +725,7 @@ impl<'a> Composer<'a> {
         }
     }
 
-    /// A message that waits for its agent: as it came live, with what can be done about it.
+    /// A message whose row has no place yet: as it came live, with what can be done about it.
     fn waiting_row(&self, row: &LogRow, memory: &mut Memory) -> Vec<Unit> {
         let source = row.source.as_deref().unwrap_or_default();
         let Some(live) = self.whole.get(source) else {
@@ -775,9 +839,17 @@ impl<'a> Composer<'a> {
             messages,
             lines,
         };
+        let mut taken = HashSet::new();
         for at in from..=end {
             stops.note(at, at == end, &out.state, out.messages, out.lines.len());
             for put in self.slots.get(&at).into_iter().flatten() {
+                if let Put::Taken(row) = put {
+                    taken.insert(*row);
+                    for unit in self.waiting_row(&self.of.rows[row], memory) {
+                        out.add(unit, memory);
+                    }
+                    continue;
+                }
                 out.add(self.unit(*put), memory);
             }
             if at == end {
@@ -796,7 +868,8 @@ impl<'a> Composer<'a> {
         for live in &self.last {
             out.add(self.unit(Put::Whole(*live)), memory);
         }
-        for place in &self.places.all[end..] {
+        let waiting = self.places.all[end..].iter();
+        for place in waiting.filter(|place| !taken.contains(&place.key)) {
             for unit in self.waiting_row(&self.of.rows[&place.key], memory) {
                 out.add(unit, memory);
             }
