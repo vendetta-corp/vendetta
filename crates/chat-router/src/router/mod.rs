@@ -970,7 +970,12 @@ impl Router {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
-                Some(refused) => refused.into(),
+                Some(refused) => {
+                    if let Some(line) = refused.log_line(self.transport.platform(), name) {
+                        eprintln!("{line}");
+                    }
+                    refused.into()
+                }
                 None => delivery_diagnostics::ControlFailure::new(&error).into(),
             }),
         }

@@ -48,6 +48,8 @@ const NOTE_BYTES: u64 = 64 * 1024;
 pub struct Found {
     /// Its key here, which names its sandbox.
     conversation: String,
+    /// Which sandbox of that name: another once one was removed with all it had.
+    made: String,
     project: String,
     title: String,
     updated_ms: i64,
@@ -56,8 +58,9 @@ pub struct Found {
 
 impl Found {
     /// The conversation `inner`, the sandbox's own key of it; none of one no log is kept of.
+    /// `made` tells `sandbox` from an earlier one of its name.
     pub fn new(
-        sandbox: &str,
+        (sandbox, made): (&str, &str),
         inner: &str,
         project: String,
         title: &str,
@@ -71,6 +74,7 @@ impl Found {
         let title = title.chars().filter(|c| !c.is_control());
         Some(Self {
             conversation: sandbox_key(sandbox, inner)?,
+            made: made.to_owned(),
             project,
             title: title.take(TITLE).collect(),
             updated_ms: updated_ms.clamp(0, chrono::Utc::now().timestamp_millis()),
@@ -139,6 +143,9 @@ fn keeps_log(harness: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Note {
     conversation: String,
+    /// [`Found::made`] of the sandbox its copies are from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    made: String,
     #[serde(default)]
     project: String,
     #[serde(default)]
@@ -219,6 +226,11 @@ impl Copy {
     fn is_deleted(&self, found: &Found) -> bool {
         let ran_since = |deleted_ms| found.live && found.updated_ms > deleted_ms;
         self.note.deleted_ms.is_some_and(|at| !ran_since(at))
+    }
+
+    /// Whether its copies are of an earlier sandbox of that name: they take nothing of this one.
+    fn is_of_another(&self, found: &Found) -> bool {
+        !self.files.is_empty() && self.note.made != found.made
     }
 
     fn save(&self) -> io::Result<()> {
@@ -347,6 +359,10 @@ pub fn is_due(found: &Found) -> bool {
         let Some(copy) = store.copies.get_mut(&found.conversation) else {
             return Ok(true);
         };
+        if copy.is_of_another(found) {
+            copy.live = false;
+            return Ok(false);
+        }
         if copy.is_deleted(found) {
             return Ok(false);
         }
@@ -395,8 +411,9 @@ pub struct Asked {
 /// What to ask the sandbox for next of `found`; none once it is all here, or takes no more.
 pub fn ask(found: &Found) -> io::Result<Option<Asked>> {
     with(|store| {
-        let Some(copy) = (store.begin(found)?).filter(|copy| !copy.full && !copy.is_deleted(found))
-        else {
+        let takes =
+            |copy: &&mut Copy| !copy.full && !copy.is_deleted(found) && !copy.is_of_another(found);
+        let Some(copy) = store.begin(found)?.filter(takes) else {
             return Ok(None);
         };
         let inner = sandbox_identity(&copy.note.conversation).map(|(_, inner)| inner);
@@ -468,6 +485,7 @@ pub fn take(found: &Found, asked: &Asked, part: &TranscriptBytes) -> Result<Took
         let now = chrono::Utc::now().timestamp_millis();
         let note = Note {
             conversation: copy.note.conversation.clone(),
+            made: found.made.clone(),
             project: found.project.clone(),
             title: found.title.clone(),
             updated_ms: match all && !found.live {
