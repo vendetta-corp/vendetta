@@ -140,7 +140,9 @@ const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src '
  * page's height once the frame has a width: a frame not yet laid out is 0 px
  * wide, and the page would measure every word on a line of its own. It
  * says when the page's code may have scrolled the chat around it without the owner's
- * press (`PAGE_SCROLL`), so the host can put it back. It says once it is drawn (`shown`), and
+ * press (`PAGE_SCROLL`), so the host can put it back. It says once it is drawn (`shown`), its
+ * saved state read if it asked for it by then, and refuses a save until a load it asked for has
+ * answered: a press before that would write an empty page over what was saved. It
  * clicks what the owner pressed when the host got that press instead of it (`press`). Until the
  * host says that the page is `seen`, no key reaches it, nor one held since: its code may take the
  * focus. It runs in strict mode and keeps its own copies of the browser functions it uses.
@@ -163,8 +165,9 @@ if(typeof text!=="string"||!text.trim())return Promise.reject(new Error("vendett
 if(!touched||now()-touched>window_)return Promise.reject(new Error("vendetta.send works only within 5 seconds of a tap or key press on the page"));
 return call("send",{text:text});
 }
-function save(value){var json;try{json=JSON.stringify(value)}catch(e){return Promise.reject(new Error("vendetta.state.save takes plain JSON"))}if(json===undefined)return Promise.reject(new Error("vendetta.state.save takes plain JSON"));return call("save",{json:json})}
-function load(){return call("load",{})}
+function save(value){if(asked&&!loaded)return Promise.reject(new Error("The page's saved state has not loaded yet"));var json;try{json=JSON.stringify(value)}catch(e){return Promise.reject(new Error("vendetta.state.save takes plain JSON"))}if(json===undefined)return Promise.reject(new Error("vendetta.state.save takes plain JSON"));return call("save",{json:json})}
+var asked=false,settled=false,loaded=false,drawn=false,told=false;
+function load(){asked=true;var c=call("load",{});c.then(function(){settled=loaded=true;shown()},function(){settled=true;shown()});return c}
 function onchange(f){if(typeof f!=="function")throw new TypeError("vendetta.state.onchange takes a function");listeners.push(f);return function(){var i=listeners.indexOf(f);if(i>=0)listeners.splice(i,1)}}
 var api={send:send,state:Object.freeze({load:load,save:save,onchange:onchange})};
 window.vendetta=Object.freeze(api);
@@ -174,8 +177,9 @@ function size(){if(!innerWidth)return;tell({method:"height",height:Math.ceil(doc
 document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(/^(https?|mailto|tel):/i.test(h)){a.target="_blank";a.rel="noopener noreferrer";return}e.preventDefault();if(h.charAt(0)==="#"){var t=target(h);if(t===document.documentElement)scrollTo(0,0);else if(t)t.scrollIntoView()}},true);
 document.addEventListener("submit",function(e){var b=e.submitter,m=b&&b.getAttribute("formmethod")||Element.prototype.getAttribute.call(e.target,"method")||"";if(m.toLowerCase()!=="dialog")e.preventDefault()},true);
 addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)});
-function shown(){tell({method:"shown"})}
-try{new PerformanceObserver(function(l,o){o.disconnect();shown()}).observe({type:"paint",buffered:true})}catch(e){addEventListener("load",shown)}
+function shown(){if(told||!drawn||asked&&!settled)return;told=true;tell({method:"shown"})}
+function draw(){drawn=true;shown()}
+try{new PerformanceObserver(function(l,o){o.disconnect();draw()}).observe({type:"paint",buffered:true})}catch(e){addEventListener("load",draw)}
 })();`;
 }
 

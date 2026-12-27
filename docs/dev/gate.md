@@ -1,8 +1,8 @@
 # The gate
 
 What `python3 tests/run.py --changed main --run` runs. Owner's rule: a member's check before
-merging takes at most about a minute and stays light; Deploy runs a smoke, nightly ([nightly.md](nightly.md)) the heavy work. Setting up a
-machine to run it: [machine-setup.md](machine-setup.md); build costs: [build-speed.md](build-speed.md).
+merging takes at most about a minute and stays light; Deploy runs a smoke, nightly ([nightly.md](nightly.md)) the heavy work. Machine:
+[machine-setup.md](machine-setup.md); build costs: [build-speed.md](build-speed.md).
 
 ## What it runs
 

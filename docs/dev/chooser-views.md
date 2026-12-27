@@ -1,6 +1,6 @@
 # Chooser: the preview's chat, Chats' menus, profiles
 
-The rest of the chooser: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
+Also: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
 
 ## Behavior to preserve
 

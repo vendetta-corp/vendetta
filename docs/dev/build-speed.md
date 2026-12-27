@@ -1,6 +1,6 @@
 # Build speed
 
-Where Rust build time goes and the rules that keep it down. The gate's own costs: [gate.md](gate.md).
+The gate's own costs: [gate.md](gate.md).
 
 ## Where time goes
 

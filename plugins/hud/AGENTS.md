@@ -1,6 +1,6 @@
 # HUD
 
-Rules for `plugins/hud` and `crates/hyprland-ui`. Command sections' format:
+Also `crates/hyprland-ui`. Command sections' format:
 `docs/hud-sections.md`. On macOS the app draws the cards
 (`plugins/dictation-macos/Sources/VendettaDictation/HUD.swift`, protocol `HUDProtocol.swift`)
 from `renderer.rs`'s private socket and sends back clicks, minimizing, and place; it never
@@ -8,7 +8,7 @@ runs a click itself.
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - The HUD never takes the keyboard and takes the pointer only over its cards.
 - One `[plugins.hud]` serves every desktop with the same settings and meaning; `platform` is

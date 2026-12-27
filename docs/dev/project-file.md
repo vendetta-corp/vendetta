@@ -1,6 +1,6 @@
 # Project files
 
-Rules for the worker's side of `vendetta.toml` (`projects::file`, `projects::reconcile`). User docs: docs/project-file.md; wire: docs/protocol.md "Project files".
+The worker's side of `vendetta.toml` (`projects::file`, `projects::reconcile`). User docs: docs/project-file.md; wire: docs/protocol.md "Project files".
 
 ## Teams
 

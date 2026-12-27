@@ -1,7 +1,7 @@
 # Tools: the library of skills and MCP servers
 
-Rules for `plugins/tools`, `crates/library`, `src/tools/`, `src/control/methods/library.rs`.
-User docs: `docs/skills-and-tools.md`. The Claude login is the Claude proxy's.
+`plugins/tools`, `crates/library`, `src/tools/`, `src/control/methods/library.rs`.
+User docs: `docs/skills-and-tools.md`.
 
 ## Where things live
 

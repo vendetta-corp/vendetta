@@ -1,6 +1,6 @@
 # Claude proxy
 
-Rules for `plugins/claude-proxy` (the admin's Claude, Codex, and Antigravity logins) and
+`plugins/claude-proxy` (the admin's Claude, Codex, and Antigravity logins) and
 `claude_proxy`.
 
 ## Where things live
@@ -15,7 +15,7 @@ Rules for `plugins/claude-proxy` (the admin's Claude, Codex, and Antigravity log
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 ### Claude login
 
