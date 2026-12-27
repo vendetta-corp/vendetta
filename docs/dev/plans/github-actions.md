@@ -81,7 +81,8 @@ jobs:
    anything prints them.
 3. **The action** installs tmux, the harness and Vendetta, joins, starts the worker, and waits. The
    spec's `version` is the release of the worker that asks, and the runner installs that one; a worker
-   that is no release sends none, and the runner takes the action's own `@VERSION`. It has
+   that is no release sends its `commit`, and the runner takes GitHub's build of that, else the newest green
+   one of main. It has
    tmux keep the first agent's pane (`remain-on-exit`), and so the exit code (`pane_dead_status`) for it
    to read. tmux and the worker start without the job's own files (`GITHUB_ENV` and the like), whose
    content the log shows, and without what gets its OIDC token. A wrapper around the harness does not work: Vendetta takes the wrapper for the agent.

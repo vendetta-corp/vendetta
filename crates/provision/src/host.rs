@@ -70,11 +70,11 @@ pub struct HostSpec {
     pub repository: Option<String>,
     /// The release of Vendetta a run's machine installs: that of the worker
     /// asking (`v1.2.3`). None when that is no release: the machine then
-    /// takes the one its own setup names, else `commit`.
+    /// goes by `commit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     /// The commit the worker asking was built from, when it is no release: a
-    /// run's machine installs GitHub's build of it.
+    /// run's machine installs GitHub's build of it, else the newest of main.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
     /// The worker's config, written as `~/.config/vendetta/config.toml`
