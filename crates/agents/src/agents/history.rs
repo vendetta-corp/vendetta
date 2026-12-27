@@ -898,10 +898,40 @@ fn observed_in(dir: &Path, entry: &Entry) -> bool {
 
 /// The name of the journal of what was observed of `entry`'s process.
 fn observation(entry: &Entry) -> String {
-    format!(
-        "observed-{}-{}-{}",
-        entry.provider, entry.pid, entry.process_start
-    )
+    observation_of(&entry.provider, entry.pid, &entry.process_start)
+}
+
+fn observation_of(provider: &str, pid: u32, process_start: &str) -> String {
+    format!("observed-{provider}-{pid}-{process_start}")
+}
+
+/// Records those of a listing's agents, by `process_keys`, that no journal was observed of yet:
+/// one that ends before anybody asks for the history ran among them all the same.
+pub fn sight<'a>(
+    process_keys: impl Iterator<Item = &'a str>,
+    panes: &[Pane],
+    unplaced: &[Discovered],
+) {
+    let dir = directory();
+    let new: std::collections::HashSet<(u32, &str)> = process_keys
+        .filter_map(vendetta_protocol::process_identity)
+        .filter(|(_, provider, pid, start)| {
+            let name = observation_of(provider, *pid, start);
+            !dir.join(format!("{name}.json")).exists()
+        })
+        .map(|(_, _, pid, start)| (pid, start))
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    for mut entry in live_entries(panes, unplaced) {
+        if new.contains(&(entry.pid, entry.process_start.as_str())) {
+            if entry.updated_ms == 0 {
+                entry.updated_ms = chrono::Utc::now().timestamp_millis();
+            }
+            observe(&dir, &entry);
+        }
+    }
 }
 
 /// Records a live agent's observation, as [`append`] does, unless its
