@@ -205,6 +205,7 @@ impl ChatView {
 
     /// Opens a chat: its draft in the composer, read, its commands asked for.
     pub(crate) fn open_chat(&mut self, topic: &str) {
+        self.leave_saved();
         if let Some(open) = self.model.open.clone().filter(|open| open != topic) {
             self.previous_chat = Some(open);
         }

@@ -583,6 +583,9 @@ impl Model {
             self.previews_asked.remove(blob);
             return;
         }
+        if self.fetch_logged(blob) {
+            return;
+        }
         let request = self.next_id("preview");
         self.outbox
             .push(json!({"type": "fetch", "blob": blob, "request": request}));

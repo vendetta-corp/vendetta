@@ -65,6 +65,7 @@ impl ChatView {
         icons: &IconSet,
         hints: (String, String),
     ) {
+        self.leave_saved();
         self.panel_hint = Some(hints);
         self.list_area = Rect::default();
         self.transcript_area = Rect::default();
@@ -140,7 +141,11 @@ impl ChatView {
                 body.inner(Margin::new(2, 1)),
             );
         } else {
-            let open = self.model.open.is_some();
+            let saved = self.model.log.shown;
+            if saved {
+                self.see_saved();
+            }
+            let open = self.reading().is_some();
             let (list_area, chat_area) = if compact {
                 if open && self.focus != Focus::List && self.focus != Focus::Search {
                     (None, Some(body))
@@ -155,7 +160,11 @@ impl ChatView {
             };
             self.list_area = list_area.unwrap_or_default();
             self.transcript_area = Rect::default();
-            if let Some(area) = list_area {
+            if let Some(mut area) = list_area.filter(|_| saved) {
+                // The ages end short of the chat beside.
+                area.width -= u16::from(chat_area.is_some());
+                self.draw_saved_list(frame, area, icons, now);
+            } else if let Some(area) = list_area {
                 list::draw(
                     frame,
                     area,
@@ -172,7 +181,9 @@ impl ChatView {
                 );
             }
             if let Some(area) = chat_area {
-                if open {
+                if saved {
+                    self.draw_saved_chat(frame, area, now);
+                } else if open {
                     self.draw_chat(frame, area, icons, now);
                 } else {
                     self.draw_no_chat(frame, area);
@@ -205,8 +216,13 @@ impl ChatView {
     }
 
     pub(super) fn top_line(&self) -> Line<'static> {
+        let saved = self.model.log.shown;
+        let (title, query) = match saved {
+            true => ("All chats", &self.model.log.query),
+            false => ("Chats", &self.filter.query),
+        };
         let mut spans = vec![Span::styled(
-            "Chats",
+            title,
             Style::default().fg(FG).add_modifier(Modifier::BOLD),
         )];
         spans.push(Span::styled(
@@ -239,7 +255,7 @@ impl ChatView {
                 Style::default().fg(color),
             ));
         }
-        if !matches!(self.start, Start::Planning(_) | Start::Off(_)) {
+        if !saved && !matches!(self.start, Start::Planning(_) | Start::Off(_)) {
             let (need, unread) = self.waiting_counts();
             if need > 0 {
                 spans.push(Span::styled(
@@ -254,16 +270,13 @@ impl ChatView {
                 ));
             }
         }
-        if self.focus == Focus::Search || !self.filter.query.is_empty() {
-            spans.push(Span::styled(
-                format!("  /{}", self.filter.query),
-                Style::default().fg(FG),
-            ));
+        if self.focus == Focus::Search || !query.is_empty() {
+            spans.push(Span::styled(format!("  /{query}"), Style::default().fg(FG)));
             if self.focus == Focus::Search {
                 spans.push(Span::styled("▏", Style::default().fg(FG)));
             }
         }
-        if let Some(project) = &self.filter.project {
+        if let Some(project) = self.filter.project.as_ref().filter(|_| !saved) {
             spans.push(Span::styled(
                 format!("  {project}"),
                 Style::default().fg(MUTED),
@@ -334,8 +347,15 @@ impl ChatView {
                 "Enter send · Alt+Enter new line · Ctrl+Enter/Alt+Q queue · Esc leave".into()
             }
             Focus::Search => "Type to filter · Enter keep · Esc clear".into(),
+            _ if self.model.log.shown => self.saved_hints(),
             Focus::Chat => self.chat_hints(),
-            Focus::List => "1–9 open · Tab needs you · / search · n new · Ctrl+G agents · Ctrl+O terminal · ? keys".into(),
+            Focus::List => {
+                let all = self.keys.label(ChatAction::AllChats);
+                let all = all.map_or(String::new(), |key| format!("{key} all chats · "));
+                format!(
+                    "1–9 open · Tab needs you · / search · n new · {all}Ctrl+G agents · Ctrl+O terminal · ? keys"
+                )
+            }
         }
     }
 
@@ -349,32 +369,12 @@ impl ChatView {
                 .min_by_key(String::len)
                 .unwrap_or_default()
         };
-        let lines = vec![
-            Line::styled(
-                "No chat open",
-                Style::default().fg(FG).add_modifier(Modifier::BOLD),
-            ),
-            Line::default(),
-            Line::styled(
-                format!(
-                    "1–9 opens a chat · {} the next needing you · {} a new agent",
-                    label(ChatAction::NextWaiting),
-                    label(ChatAction::NewAgent),
-                ),
-                Style::default().fg(MUTED),
-            ),
-        ];
-        let top = area.height.saturating_sub(lines.len() as u16) / 3;
-        frame.render_widget(
-            Paragraph::new(lines)
-                .alignment(ratatui::layout::Alignment::Center)
-                .wrap(Wrap { trim: true }),
-            Rect {
-                y: area.y + top,
-                height: area.height - top,
-                ..area
-            },
+        let hint = format!(
+            "1–9 opens a chat · {} the next needing you · {} a new agent",
+            label(ChatAction::NextWaiting),
+            label(ChatAction::NewAgent),
         );
+        draw_note(frame, area, "No chat open", &hint);
     }
 
     /// An open chat with nothing to show yet, as the apps say it.
@@ -708,21 +708,50 @@ impl ChatView {
             // Built again with the match selected.
             return self.draw_transcript(frame, area, topic, now);
         }
+        let earlier = self.drawn.as_ref().is_some_and(|drawn| drawn.earlier);
+        let older = self.model.chat.has_older(Some(&topic.id));
+        // Asked for as it opens, or once the link is back.
+        let bare = older && self.model.chat.list(&topic.id).is_empty();
+        // A history being read, or not read, says so alone below.
+        let note = ((earlier || older) && !(bare && topic.history.is_some())).then(|| {
+            if bare {
+                "Loading messages…"
+            } else if self.model.chat.loading_older(Some(&topic.id)) {
+                "Loading earlier messages…"
+            } else {
+                "PgUp for earlier messages"
+            }
+        });
+        let empty = (!older).then(|| self.empty_note(topic)).flatten();
+        let above = self.history_note(topic).into_iter().collect();
+        let new = self.model.chat.unread(Some(&topic.id));
+        self.paint(frame, area, &topic.id, empty, note, above, new);
+    }
+
+    /// Paints the lines built of the chat `key` as far as they are scrolled: `empty` where there
+    /// are none, `older` over the first, `above` over all, and below, while scrolled, how many
+    /// are `new`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn paint(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        key: &str,
+        empty: Option<(String, String)>,
+        older: Option<&'static str>,
+        above: Vec<Line<'static>>,
+        new: usize,
+    ) {
         let Some(drawn) = &self.drawn else {
             return;
         };
         let lines = &drawn.transcript.lines;
-        let scroll = self
-            .model
-            .chats
-            .get(&topic.id)
-            .map_or(0, |ui| ui.view.scroll);
+        let scroll = self.model.chats.get(key).map_or(0, |ui| ui.view.scroll);
         let height = area.height as usize;
         let end = lines.len().saturating_sub(scroll);
         let start = end.saturating_sub(height);
         if lines.is_empty()
-            && !self.model.chat.has_older(Some(&topic.id))
-            && let Some((title, words)) = self.empty_note(topic)
+            && let Some((title, words)) = empty
         {
             let top = area.height.saturating_sub(2) / 3;
             frame.render_widget(
@@ -750,21 +779,10 @@ impl ChatView {
             shown.insert(0, line);
             origin.insert(0, None);
         };
-        let older = self.model.chat.has_older(Some(&topic.id));
-        // Asked for as it opens, or once the link is back.
-        let bare = older && self.model.chat.list(&topic.id).is_empty();
-        // A history being read, or not read, says so alone below.
-        if start == 0 && (drawn.earlier || older) && !(bare && topic.history.is_some()) {
-            let note = if bare {
-                "Loading messages…"
-            } else if self.model.chat.loading_older(Some(&topic.id)) {
-                "Loading earlier messages…"
-            } else {
-                "PgUp for earlier messages"
-            };
+        if let Some(note) = older.filter(|_| start == 0) {
             note_above(&mut shown, Line::styled(note, Style::default().fg(MUTED)));
         }
-        if let Some(note) = self.history_note(topic) {
+        for note in above.into_iter().rev() {
             note_above(&mut shown, note);
         }
         frame.render_widget(Paragraph::new(shown), area);
@@ -784,7 +802,7 @@ impl ChatView {
             };
             frame.render_widget(Clear, below);
             // What arrived since it was last read, as the apps' jump badge.
-            let what = match self.model.chat.unread(Some(&topic.id)) {
+            let what = match new {
                 0 => "↓ Newest".to_owned(),
                 1 => "↓ 1 new".to_owned(),
                 count => format!("↓ {count} new"),
@@ -960,6 +978,29 @@ impl ChatView {
             inner,
         );
     }
+}
+
+/// Words where no chat is open.
+pub(super) fn draw_note(frame: &mut Frame, area: Rect, title: &str, hint: &str) {
+    let lines = vec![
+        Line::styled(
+            title.to_owned(),
+            Style::default().fg(FG).add_modifier(Modifier::BOLD),
+        ),
+        Line::default(),
+        Line::styled(hint.to_owned(), Style::default().fg(MUTED)),
+    ];
+    let top = area.height.saturating_sub(lines.len() as u16) / 3;
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(ratatui::layout::Alignment::Center)
+            .wrap(Wrap { trim: true }),
+        Rect {
+            y: area.y + top,
+            height: area.height - top,
+            ..area
+        },
+    );
 }
 
 /// How many rows `text` takes wrapped at word boundaries to `width` columns.

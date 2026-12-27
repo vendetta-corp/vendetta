@@ -25,6 +25,7 @@ pub(crate) mod presence;
 mod queue;
 pub(crate) mod reader;
 mod reading;
+mod saved;
 pub(crate) mod session;
 mod snooze;
 pub(crate) mod transcript;
@@ -540,23 +541,31 @@ impl ChatView {
             }
         }
         self.model.ask_busy_tool_details_again();
+        self.model.log_again();
         let delivered = self.deliver();
         self.settle(changed) || delivered
     }
 
     fn absorb(&mut self, incoming: session::Incoming, changed: &mut Changed) {
         let applied = self.model.apply(incoming);
-        if applied.open {
+        // Only what the chat on screen shows is built again.
+        if if self.model.log.shown {
+            applied.log
+        } else {
+            applied.open
+        } {
             self.generation += 1;
         }
         changed.list |= applied.list;
         changed.open |= applied.open;
         changed.link |= applied.link;
+        changed.log |= applied.log;
     }
 
     /// Sends what the model asked to and keeps the list and read markers up
     /// with what changed; true when something changed to draw.
     fn settle(&mut self, mut changed: Changed) -> bool {
+        self.model.log_ask();
         self.flush();
         if changed.any() {
             self.refresh_menu();

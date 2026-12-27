@@ -38,18 +38,18 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 
 ### Keys
 
-- `[tui.keys.chat]` binds by the kit's action IDs. A key two actions take, or 1–9, is refused at config load (so `vendetta tui check` refuses it). Moving actions never act in the message box, whose editing chords keep their meaning. The footer comes from the bindings.
+- `[tui.keys.chat]` binds by the kit's action IDs. A key two actions take, or 1–9, is refused at config load (so `vendetta tui check` refuses it). Moving actions never act in the message box, whose editing chords keep their meaning.
 - The chooser asks for modified keys (`CSI > 4;2 m`). tmux's `extended-keys-format xterm` sends `CSI 27;…~`, and two Escapes in one read must stay two: both need the patched crossterm in `third_party/crossterm` (`PATCHES.md`). An Alt+Esc (tmux's quick Esc Esc) becomes two Escapes everywhere but a pane being typed into (`event_loop::escapes`).
 - `@` offers the apps' mentions (a shared chat's people, the message's photos, agents by the kit's `mentions::agents`, open tasks); the send carries `mentions` only for names the text still holds. Naming a person warns (`NOTE_WARNING`) and Enter sends `notes add`: text only, no reply, never queued.
 - Tab/Shift+Tab open the next chat needing the owner by `waiting::next` over every chat, whatever the search shows: `waits_on_owner`, then unread finished turn, then any unread; never a muted chat's unread. None: "Nothing else needs you."
 - Own-message actions match the apps' menu: Send now and Cancel on a waiting one; Send again (with reply, files, mentions) and Discard on a failed or refused one. Only the newest `SENDS_KEPT` sends keep their files and mentions, in memory only; a refused send from before a restart without held files offers only Discard. An open menu follows its message and closes when it is gone.
-- Toasts go after 4 s, warnings after 9 s, as the apps'.
 - Ctrl+o opens an agent in one of this machine's terminals; one in a sandbox, shared, or on another worker shows read-only in the preview; one in no pane says where it runs.
 
 ### List
 
 - A row ends with its age and shows its last words (`row_preview`) on a second line when every row fits, else after the title; nothing while it needs the owner or shows a draft.
-- The top line counts chats needing the owner and others' unread replies. Footer keys drop from the end; `? keys` always shows.
+- The top line counts chats needing the owner and others' unread replies.
+- All chats (`saved.rs`) reads the message log through the kit's `LogBook`, in memory only, and lays out only what shows.
 
 ## Validation
 

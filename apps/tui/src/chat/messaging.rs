@@ -411,7 +411,7 @@ impl ChatView {
     }
 
     pub(super) fn select_message(&mut self, by: isize) {
-        let Some(topic) = self.model.open.clone() else {
+        let Some(topic) = self.reading() else {
             return;
         };
         let Some(drawn) = &self.drawn else {
@@ -493,7 +493,7 @@ impl ChatView {
 
     /// shows more of the messages held, then asks Vendetta for older ones.
     pub(super) fn scroll(&mut self, by: isize) {
-        let Some(topic) = self.model.open.clone() else {
+        let Some(topic) = self.reading() else {
             return;
         };
         let (total, earlier) = self
@@ -509,6 +509,8 @@ impl ChatView {
             if earlier {
                 ui.window += model::WINDOW;
                 self.generation += 1;
+            } else if self.model.log.shown {
+                self.older_saved();
             } else {
                 self.model.load_older(&topic);
             }

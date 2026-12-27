@@ -59,7 +59,15 @@ pub struct LogNotice {
     pub again: bool,
 }
 
+/// How a touch app's notice says it can be tried again.
+const TAP: &str = " · tap to retry";
+
 impl LogNotice {
+    /// Its title for an app where nothing is tapped, which says itself how it is tried again.
+    pub fn untapped(&self) -> &str {
+        self.title.strip_suffix(TAP).unwrap_or(&self.title)
+    }
+
     fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -160,7 +168,7 @@ impl LogBook {
             )));
         }
         if stand.failed && stand.read {
-            let text = "The newest messages couldn't be read · tap to retry";
+            let text = format!("The newest messages couldn't be read{TAP}");
             above.push(LogNotice::new(text).again());
         } else if online && stand.catching_up && !empty {
             above.push(LogNotice::new("Catching up").loading());
