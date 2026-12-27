@@ -32,7 +32,11 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   `start_declared`, `adopt_declared`), a deletion (`delete_agent`, `delete_history`,
   `delete_selection`), `sharing_set` and `sharing_search`, `credential_sync`,
   `credential_approve` and `credential_forget`, making, starting, stopping, updating or
-  destroying a [host](#hosts), and `sandbox_project_remove`.
+  destroying a [host](#hosts), `sandbox_project_remove` and `sandbox_recreate`,
+  `project_set`, `keep_agents`, a change to [people](#people) (`people_add`,
+  `people_connect`, `people_rename`, `people_master`, `people_update`, `people_remove`), and
+  the [coordinator](#coordinator)'s `coordinator_invite`, `coordinator_remove`,
+  `rollout_start` and `worker_set_icon`.
 - **Not an agent**: any process of yours that no agent of this worker runs, with no
   agent among it and its ancestors. A provider whose environment names another state
   directory, as an owned test's does, is another worker's. Reads and colours (`overview`,
@@ -1056,7 +1060,7 @@ idle and not exempt (past means the next check).
 
 | Method | Notes |
 |---|---|
-| `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's and supervised plugins' alone; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. A list may name agents of this host, its sandboxes, and other workers: each keeps its own, and an error says what each did: unknown, refused, or changed. |
+| `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The [owner](#who-may-call)'s alone; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. A list may name agents of this host, its sandboxes, and other workers: each keeps its own, and an error says what each did: unknown, refused, or changed. |
 | `ephemeral_agents {agents, ephemeral}` | Makes conversations named by conversation or process key ephemeral, or no longer: `{agents: [conversation_key], ephemeral}`, then `agents` and `history`. The owner's alone, as `keep_agents`; refuses the Master, and, changing nothing, a key no live agent or recorded conversation has (one to clear may be any ephemeral key). `vendetta agent ephemeral AGENT…` and `--off` call it. |
 | `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, ephemeral_after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, ephemeral, deletes_ms?}`, stopped ephemeral conversations among them whether or not auto-delete is on, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (one of its managers is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `vendetta agent auto-delete --dry-run` calls it. |
 
