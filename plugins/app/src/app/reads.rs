@@ -33,7 +33,10 @@ impl State {
         self.save()?;
         let mut cleared = Vec::new();
         for (topic, upto) in moved {
-            self.emit(json!({"type": "read", "topic": topic, "upto": upto.to_string()}));
+            if let Some(topic) = topic {
+                self.place_all_read(topic);
+            }
+            self.emit_read(topic, upto);
             cleared.push(crate::apns::Cleared {
                 topic: topic.map(str::to_owned),
                 upto: Some(upto.to_string()),

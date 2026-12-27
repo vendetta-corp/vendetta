@@ -409,6 +409,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
     .unwrap();
     let prompt = hub.lock().incoming.back().unwrap().text.clone().unwrap();
     let entry = crate::HistoryEntry {
+        source: None,
         owner: true,
         text: prompt,
         ts_ms: crate::app_devices::now_ms(),

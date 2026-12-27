@@ -36,6 +36,7 @@ impl Rig {
 
     fn entries(&self, range: Range<u64>) -> Vec<crate::HistoryEntry> {
         let entry = |at: u64| crate::HistoryEntry {
+            source: None,
             owner: at.is_multiple_of(2),
             text: format!("Message {at}"),
             ts_ms: self.start + at as i64 * 1000,

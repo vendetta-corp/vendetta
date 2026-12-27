@@ -9,8 +9,6 @@ most=${FETCH_MOST:-720}
 trap '[ -e "$dir/done" ] || touch "$dir/failed"' EXIT
 left() { echo $((most - (SECONDS - began))); }
 mkdir -p "$dir"
-# They take some five minutes, and the repository has 1000 questions an hour for all its jobs.
-sleep "${FETCH_FIRST:-210}"
 while [ "$(left)" -gt 0 ]; do
   # Those of an earlier day are listed after they are gone.
   ready=$(timeout 30 gh api "$run/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | .name] | contains(["programs-1", "programs-2"])')
@@ -35,6 +33,8 @@ while [ "$(left)" -gt 0 ]; do
     [ "$over" != built ] || gone=$((gone + 1))
     [ "$gone" -lt 2 ] || { echo 'the programs are gone'; exit 1; }
   fi
-  sleep "${FETCH_EVERY:-12}"
+  # They take some five minutes, and a job may begin after that. Seldom at first: the repository has 1000
+  # questions an hour for all its jobs.
+  [ $((SECONDS - began)) -lt "${FETCH_SOON:-210}" ] && sleep "${FETCH_FIRST:-30}" || sleep "${FETCH_EVERY:-12}"
 done
 echo "none in $most s"

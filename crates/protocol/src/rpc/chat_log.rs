@@ -89,6 +89,10 @@ pub struct LogChat {
     pub at_ms: i64,
     /// Read up to here.
     pub read_n: i64,
+    /// Its newest message or reply, by what a chat list says of it: outside a run of routine team
+    /// updates, unless it has only those. Its text is cut to 2,000 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<LogRow>,
 }
 
 /// Up to `limit` rows (50, 200 at most) before the place `before`, or the newest. A page of long
@@ -165,6 +169,28 @@ pub struct LogFile {
     pub hash: String,
     pub size: i64,
     pub media_type: String,
+}
+
+/// One row of a chat: the one `key` names, or the last with a place that was said by `until_ms`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatLogRow {
+    #[serde(default)]
+    pub worker: String,
+    pub chat: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<i64>,
+}
+
+request!(ChatLogRow = "chat_log_row" => OneLogRow);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct OneLogRow {
+    /// None where there is no such row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<LogRow>,
 }
 
 /// What is new after a place: whole rows of the chats `open` (32 at most), the others in short.
