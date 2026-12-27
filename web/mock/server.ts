@@ -916,7 +916,8 @@ const served = Bun.serve<J>({
         ws.close();
         return void handle(ws, frame);
       }
-      const key = `${frame.type}.${frame.action}`;
+      // `log.earlier`: a page of the log before the newest one.
+      const key = frame.type === "log" && frame.args?.before !== undefined && "log.earlier" in failures ? "log.earlier" : `${frame.type}.${frame.action}`;
       const respond = () =>
         key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key].message, ...(failures[key].reason && { reason: failures[key].reason }) })) : handle(ws, frame);
       const lag = delays[key] ?? delays[frame.type] ?? 0;

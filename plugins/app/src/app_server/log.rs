@@ -148,6 +148,10 @@ fn delete(shared: &Shared, worker: &str, chat: &str) -> Result<Value> {
     // It may take a while, and other reads go on.
     let deleted: Value =
         connect(shared)?.call_timeout("delete_agent", json!({"agent": agent}), run_time())?;
+    if deleted["rejected"] == true {
+        let reason = deleted["reason"].as_str().unwrap_or("It was refused");
+        bail!("{reason}. Nothing was deleted.");
+    }
     Ok(json!({"deleted": deleted["deleted"], "message": deleted["continues"]}))
 }
 
@@ -190,6 +194,7 @@ fn computers(shared: &Shared) -> Result<wire::LogComputers> {
             at: computer.at.map(place),
             as_of: computer.as_of_ms,
             failed: computer.failed,
+            earlier: computer.earlier,
         });
     Ok(wire::LogComputers {
         computers: computers.collect(),

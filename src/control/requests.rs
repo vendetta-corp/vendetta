@@ -4,7 +4,10 @@
 //! lost connection) is answered with its first result and runs nothing.
 //! Each is saved, `Running`, before it runs; a refusal is forgotten, as it
 //! ran nothing; a `Running` left by a restart answers uncertain. IDs and
-//! results only: never a prompt's text. Kept a day, at most 1024.
+//! results only: never a prompt's text. Kept a day, at most 1024. A call of
+//! another worker's (`fleet_call`) is remembered whatever its method, and its
+//! refusal too; what a method not among those answers, and why one was
+//! refused, is kept in memory alone.
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +25,8 @@ const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
 /// A connection's thread, watched by no heartbeat; within the protocol
 /// client's re-ask timeout.
 const WAIT: Duration = Duration::from_secs(30);
+/// Said of a command asked again while its first ask runs.
+pub(crate) const STILL_RUNS: &str = "is still running; ask again under the same ID for its result";
 /// The longest error text kept.
 const MAX_ERROR: usize = 1024;
 
@@ -42,10 +47,31 @@ enum Outcome {
     Done {
         result: Value,
     },
+    /// Another worker's whole call that failed so: never saved.
+    Failed {
+        error: String,
+    },
     /// Its outcome is uncertain, as this says.
     Uncertain {
         error: String,
     },
+}
+
+impl Request {
+    /// As the file has it: the answer of a method not in
+    /// [`vendetta_protocol_rt::RETRIED`] may hold what is never saved, and so
+    /// may any error, so after a restart that command is one whose outcome is
+    /// unknown.
+    fn saved(&self) -> Self {
+        let mut saved = self.clone();
+        let retried = vendetta_protocol_rt::RETRIED.contains(&self.method.as_str());
+        match self.outcome {
+            Outcome::Done { .. } if !retried => saved.outcome = Outcome::Running,
+            Outcome::Failed { .. } => saved.outcome = Outcome::Running,
+            _ => {}
+        }
+        saved
+    }
 }
 
 /// The worker's retried commands, saved in `path` (none in tests).
@@ -72,6 +98,9 @@ pub(crate) struct Ticket {
     ledger: Arc<Ledger>,
     method: String,
     id: String,
+    /// Another worker's whole call: asked again only after a cut, so its first
+    /// answer is its answer, a refusal too.
+    whole: bool,
     finished: bool,
 }
 
@@ -95,16 +124,20 @@ pub(crate) fn open_worker() -> Arc<Ledger> {
 }
 
 /// Takes `request_id` out of a retried method's `params`, checked: what the
-/// call does under it. `None` for other methods, a call without one, or
-/// outside the worker, where it just runs.
-pub(crate) fn begin(method: &str, params: &mut Value) -> Result<Option<Begin>> {
-    if !vendetta_protocol_rt::RETRIED.contains(&method) {
-        return Ok(None);
-    }
-    let Some(id) = params
+/// call does under it, or under `whole`, another worker's for its whole call.
+/// `None` for other methods, a call without one, or outside the worker, where
+/// it just runs.
+pub(crate) fn begin(
+    method: &str,
+    params: &mut Value,
+    whole: Option<String>,
+) -> Result<Option<Begin>> {
+    let own = params
         .as_object_mut()
-        .and_then(|object| object.remove("request_id"))
-    else {
+        .filter(|_| vendetta_protocol_rt::RETRIED.contains(&method))
+        .and_then(|object| object.remove("request_id"));
+    let of_whole = whole.is_some();
+    let Some(id) = whole.map(Value::String).or(own) else {
         return Ok(None);
     };
     let Some(id) = id
@@ -116,10 +149,14 @@ pub(crate) fn begin(method: &str, params: &mut Value) -> Result<Option<Begin>> {
     let Some(ledger) = INSTALLED.get() else {
         return Ok(None);
     };
-    ledger.begin(method, id).map(Some)
+    let mut begun = ledger.begin(method, id)?;
+    if let Begin::Run(ticket) = &mut begun {
+        ticket.whole = of_whole;
+    }
+    Ok(Some(begun))
 }
 
-use vendetta_protocol::now_ms_i64 as now_ms;
+use vendetta_protocol::{WORKER_STARTING, now_ms_i64 as now_ms};
 
 /// An error that leaves the outcome unknown: a lost link's, or one that says so.
 fn uncertain(error: &anyhow::Error) -> bool {
@@ -179,7 +216,8 @@ impl Ledger {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let raw = serde_json::to_vec(requests)?;
+        let saved: Vec<Request> = requests.iter().map(Request::saved).collect();
+        let raw = serde_json::to_vec(&saved)?;
         if sync {
             return vendetta_protocol_rt::write_private(path, &raw);
         }
@@ -203,14 +241,14 @@ impl Ledger {
             match found {
                 None => break,
                 Some(Outcome::Done { result }) => return Ok(Begin::Answer(Ok(result))),
-                Some(Outcome::Uncertain { error }) => {
+                Some(Outcome::Failed { error } | Outcome::Uncertain { error }) => {
                     return Ok(Begin::Answer(Err(anyhow!("{error}"))));
                 }
                 Some(Outcome::Running) => {
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
                         return Ok(Begin::Answer(Err(anyhow!(
-                            "{method} under request_id {id} is still running; ask again under the same ID for its result"
+                            "{method} under request_id {id} {STILL_RUNS}"
                         ))));
                     }
                     #[cfg(test)]
@@ -244,6 +282,7 @@ impl Ledger {
             ledger: self.clone(),
             method: method.to_owned(),
             id: id.to_owned(),
+            whole: false,
             finished: false,
         }))
     }
@@ -273,11 +312,12 @@ impl Ledger {
 impl Ticket {
     /// Records how the command ended: a result is kept, as is an uncertain
     /// error; a refusal (`rejected`) or any other error ran nothing, and is
-    /// forgotten so the same command may run again.
+    /// forgotten so the same command may run again. Of a whole call these are
+    /// kept too, but for a worker's that was only starting.
     pub(crate) fn finish(mut self, result: &Result<Value>) {
         self.finished = true;
         let outcome = match result {
-            Ok(value) if value["rejected"] == true => None,
+            Ok(value) if value["rejected"] == true && !self.whole => None,
             Ok(value) => Some(Outcome::Done {
                 result: value.clone(),
             }),
@@ -287,7 +327,11 @@ impl Ticket {
                     self.method
                 )),
             }),
-            Err(_) => None,
+            Err(error) => Some(format!("{error:#}"))
+                .filter(|said| self.whole && !said.starts_with(WORKER_STARTING))
+                .map(|said| Outcome::Failed {
+                    error: bounded(said),
+                }),
         };
         self.ledger.end(&self.method, &self.id, outcome);
     }
@@ -317,6 +361,33 @@ mod tests {
 
     fn ledger(directory: &tempfile::TempDir) -> Arc<Ledger> {
         Arc::new(Ledger::open(Some(directory.path().join(FILE))).unwrap())
+    }
+
+    /// What a method outside `RETRIED` answers may be a file's words or a
+    /// prompt's: its caller hears it again, and the file never holds it.
+    #[test]
+    fn another_workers_call_is_remembered_and_its_answer_never_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = ledger(&directory);
+        let Begin::Run(ticket) = first.begin("cancel_prompt", "a").unwrap() else {
+            panic!("asked before");
+        };
+        ticket.finish(&Ok(json!({"text": "private words"})));
+        let Begin::Answer(again) = first.begin("cancel_prompt", "a").unwrap() else {
+            panic!("ran again");
+        };
+        assert_eq!(again.unwrap()["text"], "private words");
+        let saved = std::fs::read_to_string(directory.path().join(FILE)).unwrap();
+        assert!(
+            saved.contains("cancel_prompt") && !saved.contains("private"),
+            "{saved}"
+        );
+        // After a restart it ran, and how it went is unknown: never run again.
+        let Begin::Answer(after) = ledger(&directory).begin("cancel_prompt", "a").unwrap() else {
+            panic!("ran again");
+        };
+        let after = after.unwrap_err().to_string();
+        assert!(after.contains("uncertain"), "{after}");
     }
 
     fn run(ledger: &Arc<Ledger>, id: &str) -> Ticket {
@@ -410,15 +481,34 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_calls_refusal_is_its_answer_and_is_never_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = ledger(&directory);
+        let whole = |id| {
+            let mut ticket = run(&ledger, id);
+            ticket.whole = true;
+            ticket
+        };
+        whole("a").finish(&Err(anyhow!("No file private.txt")));
+        let again = answer(&ledger, "a").unwrap_err().to_string();
+        assert_eq!(again, "No file private.txt");
+        let saved = std::fs::read_to_string(directory.path().join(FILE)).unwrap();
+        assert!(!saved.contains("private"), "{saved}");
+        // One that only started ran nothing, and runs when asked again.
+        whole("b").finish(&Err(anyhow!("{WORKER_STARTING}: not yet")));
+        run(&ledger, "b");
+    }
+
+    #[test]
     fn request_ids_are_checked_and_taken_out() {
         let mut params = json!({"id":"x","request_id":"a\nb"});
-        assert!(begin("send_message", &mut params).is_err());
+        assert!(begin("send_message", &mut params, None).is_err());
         let mut params = json!({"id":"x","request_id":"r"});
         // Outside the worker it just runs, without the field.
-        assert!(begin("send_message", &mut params).unwrap().is_none());
+        assert!(begin("send_message", &mut params, None).unwrap().is_none());
         assert_eq!(params, json!({"id":"x"}));
         let mut params = json!({"request_id":"r"});
-        assert!(begin("list_agents", &mut params).unwrap().is_none());
+        assert!(begin("list_agents", &mut params, None).unwrap().is_none());
         assert_eq!(params, json!({"request_id":"r"}));
     }
 }

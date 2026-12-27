@@ -153,15 +153,20 @@ fn computers(coordinator: &Coordinator, params: Value) -> Result<Value> {
             Some(known) => Some(known.last_seen_ms),
             None => Some(changed_ms(logs, &worker)),
         };
-        let at = logs.with(&worker, |copied| Source::Copy(copied).place());
+        let at = logs.with(&worker, |copied| {
+            Ok((Source::Copy(copied).place()?, copied.lost()?))
+        });
         if let Err(error) = &at {
             eprintln!("Coordinator: worker {worker}'s message log copy can't be read: {error}");
         }
+        let failed = at.is_err();
+        let (at, earlier) = at.unwrap_or_default();
         computers.push(LogComputer {
             worker,
             as_of_ms,
-            failed: at.is_err(),
-            at: at.unwrap_or_default(),
+            failed,
+            at,
+            earlier,
         });
     }
     Ok(serde_json::to_value(ChatLogs { computers })?)

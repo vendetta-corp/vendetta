@@ -275,11 +275,11 @@ fn an_agent_on_a_run_reaches_no_agent_elsewhere_and_makes_no_host() {
         }
         for worker in ["a", "svc-y"] {
             refused(
-                "fleet_create",
-                json!({"worker": worker, "params": {"provider": "fixture", "cwd": shop}}),
+                "fleet_call",
+                json!({"worker": worker, "method": "create_agent", "params": {"provider": "fixture", "cwd": shop}}),
             );
             refused(
-                "fleet_host",
+                "fleet_call",
                 json!({"worker": worker, "method": "jobs", "params": {}}),
             );
         }

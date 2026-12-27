@@ -183,7 +183,7 @@ impl LogBook {
         } else if online && stand.catching_up && !empty {
             above.push(LogNotice::new("Catching up").loading());
         }
-        if stand.jumped {
+        if stand.jumped > 0 {
             let text = "So much is new here that the chat moved to its newest messages.";
             above.push(LogNotice::new(text));
         }

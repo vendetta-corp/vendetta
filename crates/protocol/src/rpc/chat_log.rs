@@ -31,6 +31,10 @@ pub struct LogComputer {
     /// Its copy can't be read now; the others can.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
+    /// How many logs it lost are read here with it. Another number than before: list its chats
+    /// again, as these name changes to none.
+    #[serde(default)]
+    pub earlier: u32,
 }
 
 /// A place in a log's changes. A reader keeps it as it got it and gives it back.
