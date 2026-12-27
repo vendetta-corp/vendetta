@@ -915,6 +915,9 @@ def programs_cases():
                 for n, end in enumerate(ends, 1)]}) + "';;")
             one, two = ('programs-1', False), ('programs-2', False)
             got = fetch(f'case "$*" in {lists(one, two)} {gives} esac')
+            began = time.monotonic()
+            now = fetch(f'case "$*" in {lists(one, two)} {gives} esac', FETCH_FIRST='30')
+            check('and at once when they are there already', now == got and time.monotonic() - began < 15, str(now))
             check('the programs are fetched once both parts are there', got == {'done', 'programs-1.tar.zst', 'programs-2.tar.zst'}, str(got))
             for name, there in {'one part': (one,), 'a part whose time is over': (one, ('programs-2', True)),
                                 'one part twice': (one, one), 'none': ()}.items():
