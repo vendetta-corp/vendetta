@@ -117,6 +117,7 @@ pub const OF_THE_OWNER: &[&str] = &[
     "delete_agent",
     "delete_history",
     "delete_selection",
+    "ephemeral_agents",
     "host_create",
     "host_destroy",
     "host_start",

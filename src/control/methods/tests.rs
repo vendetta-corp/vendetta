@@ -481,11 +481,11 @@ const ANY_PLUGIN: &str = "
     create_agent create_schedule credential_list delete_bound_chats delete_schedule
     deletions_list deletions_recover_prepared deletions_transition deliver_first
     deliver_notifications dictation_state disable_schedule edit_prompt enable_schedule
-    ephemeral_agents expose_public expose_report expose_sync expose_targets fleet_resources
-    focus_agent focus_sandbox_agent focus_window git_login git_report git_targets
-    harness_call harness_logo harnesses hello hold_alerts host_calls host_list host_options
-    host_reply host_take idle_agent_status interrupt_agent jobs kill_agent launch_options
-    lease_fence leave_share list_agents list_history list_order list_projects list_releases
+    expose_public expose_report expose_sync expose_targets fleet_resources focus_agent
+    focus_sandbox_agent focus_window git_login git_report git_targets harness_call
+    harness_logo harnesses hello hold_alerts host_calls host_list host_options host_reply
+    host_take idle_agent_status interrupt_agent jobs kill_agent launch_options lease_fence
+    leave_share list_agents list_history list_order list_projects list_releases
     list_sandboxes list_schedules list_tmux_sessions list_workers live live_end live_set
     master_feed master_location mcp_list mute_agents notification_delivered notifications
     notify_reply open_project overview owner_agents page_state people people_overview

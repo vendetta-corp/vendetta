@@ -40,7 +40,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   `delete_selection`), `sharing_set` and `sharing_search`, `credential_sync`,
   `credential_approve` and `credential_forget`, making, starting, stopping, updating or
   destroying a [host](#hosts), `sandbox_project_remove` and `sandbox_recreate`,
-  `project_set`, `keep_agents`, a change to [people](#people) (`people_add`,
+  `project_set`, `keep_agents`, `ephemeral_agents`, a change to [people](#people) (`people_add`,
   `people_connect`, `people_rename`, `people_master`, `people_update`, `people_remove`), and
   the [coordinator](#coordinator)'s `coordinator_invite`, `coordinator_remove`,
   `rollout_start` and `worker_set_icon`.
