@@ -202,5 +202,12 @@ mod delta_tests {
         let none = said(1, &[], &[]);
         assert!(progress_delta(&none, &said(2, &["", "2", ""], &[0, 6, 0])).is_none());
         assert!(progress_delta(&before, &said(2, &[], &[])).is_none());
+        // Nor can an update say of which chat in the log the first ones are.
+        let mut empty = said(1, &[], &[]);
+        (empty.responses, empty.same) = (Vec::new(), Vec::new());
+        let mut first = said(2, &["1", "2", "3"], &[5, 6, 7]);
+        assert!(progress_delta(&empty, &first).is_some());
+        first.log_chat = Some("c".into());
+        assert!(progress_delta(&empty, &first).is_none());
     }
 }

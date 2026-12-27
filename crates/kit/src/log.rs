@@ -218,6 +218,9 @@ struct Held {
     /// The app asked for older ones.
     #[serde(skip)]
     older: bool,
+    /// The place those on their way were asked for before.
+    #[serde(skip)]
+    below: Option<u64>,
     /// What was here before it was read again, shown until that reaches as far up.
     #[serde(skip)]
     before: Option<Before>,
@@ -633,7 +636,13 @@ impl LogBook {
                     }
                     "changes"
                 }
-                About::Newest(..) | About::Older(..) => "page",
+                About::Newest(..) => "page",
+                About::Older(worker, chat) => {
+                    if let Some(held) = self.held_mut(worker, chat) {
+                        held.below = args.before;
+                    }
+                    "page"
+                }
                 About::Delete(..) => "delete",
             };
             self.under_way.insert(id.clone(), (about, open));
@@ -978,6 +987,13 @@ impl LogBook {
             return Changed::default();
         };
         if older {
+            // Rows moved meanwhile, and the oldest here is further on than what these end at: those
+            // between are in neither. They are asked for again, from there.
+            let below = held.below.take();
+            let oldest = held.oldest().unwrap_or(u64::MAX);
+            if held.at.is_some() && below.is_some_and(|below| oldest > below) {
+                return Changed::default();
+            }
             held.older = false;
             // Read again from its newest meanwhile.
             if held.at.is_none() {

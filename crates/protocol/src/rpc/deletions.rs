@@ -133,6 +133,9 @@ pub struct AutoDeleted {
 pub struct PlanHistoryDeletion {
     /// Its history handle.
     pub id: String,
+    /// As [`super::teams::DeleteAgent::unless_kept`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unless_kept: bool,
 }
 
 request!(PlanHistoryDeletion = "plan_history_deletion" => HistoryDeletionPlan);
@@ -207,6 +210,9 @@ pub struct SelectionDeleted {
 pub struct DeleteHistory<P = Value> {
     /// The plan `plan_history_deletion` gave, as it gave it.
     pub plan: P,
+    /// As [`super::teams::DeleteAgent::unless_kept`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unless_kept: bool,
 }
 
 impl<P: Serialize> Request for DeleteHistory<P> {

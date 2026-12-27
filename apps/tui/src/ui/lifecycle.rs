@@ -321,7 +321,14 @@ pub(in crate::ui) fn deletion_request(
     sandbox_plan: Option<&serde_json::Value>,
 ) -> Result<(&'static str, serde_json::Value)> {
     match sandbox_plan {
-        Some(plan) => Ok((<DeleteHistory>::METHOD, DeleteHistory { plan }.params()?)),
+        Some(plan) => Ok((
+            <DeleteHistory>::METHOD,
+            DeleteHistory {
+                plan,
+                unless_kept: false,
+            }
+            .params()?,
+        )),
         None => {
             anyhow::ensure!(
                 !deletion
@@ -345,7 +352,10 @@ pub(in crate::ui) fn restore(
 ) -> Result<TerminalRef> {
     let server = crate::server::shared(socket)?;
     let id = history_id(&server, entry)?;
-    let receipt = server.request(&ResumeAgent { id })?;
+    let receipt = server.request(&ResumeAgent {
+        id,
+        for_agent: false,
+    })?;
     restored(&receipt, |key| {
         crate::sandboxes_ui::focus(socket, server_key, key)
     })
@@ -360,7 +370,10 @@ pub(in crate::ui) fn resume_shared(
 ) -> Result<()> {
     let server = crate::server::shared(socket)?;
     let id = history_id(&server, entry)?;
-    server.request(&ResumeAgent { id })?;
+    server.request(&ResumeAgent {
+        id,
+        for_agent: false,
+    })?;
     Ok(())
 }
 

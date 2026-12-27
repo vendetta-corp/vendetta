@@ -455,9 +455,11 @@ impl State {
     }
 
     /// The chat's first message, by what the message log is to call it.
-    pub(crate) fn first_row(&mut self, topic: &str, row: Option<&GivenRow>) {
+    pub(crate) fn first_row(&mut self, hub: &Hub, topic: &str, row: Option<&GivenRow>) {
         if let Some(id) = self.run(topic).and_then(|run| run.message.clone()) {
-            self.input_row(&Some(topic.to_owned()), &id, row);
+            let topic = Some(topic.to_owned());
+            self.input_row(&topic, &id, row);
+            hub.note_sent(self, &topic, &id);
         }
     }
 
