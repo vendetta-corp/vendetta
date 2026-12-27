@@ -216,7 +216,9 @@ fn is_of_a_row(message: &Message) -> bool {
             || matches!(
                 message.delivery,
                 Some(Delivery::Rejected | Delivery::Failed)
-            );
+            )
+            // Whether its agent gets it is not said yet.
+            || message.delivery == Some(Delivery::Queued) && message.receipt.is_none();
         return message.note.is_none() && !is_kept;
     }
     let is_said = matches!(message.format, Format::Markdown | Format::Progress);
