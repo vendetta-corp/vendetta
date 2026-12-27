@@ -86,14 +86,31 @@ impl Agents {
         }
     }
 
-    /// Worker `id` answered that it deleted `key`, which its list may say only
-    /// after: whoever asked reads the list next. The conversation may run again
-    /// in another process, which is listed.
-    pub(super) fn deleted(&self, id: &str, key: &str) {
+    /// The processes worker `id` lists now in the conversation `key` names, by
+    /// its own key or a process's: those a deletion asked for next ends.
+    pub(super) fn processes(&self, id: &str, key: &str) -> Vec<String> {
+        let workers = self.0.lock().unwrap();
+        let Some(list) = workers.get(id).map(|worker| &worker.list) else {
+            return Vec::new();
+        };
+        let named: Vec<_> = list.last().filter(|entry| is(entry, key)).collect();
+        let its = |entry: &&Entry| {
+            let conversation = entry.get("conversation_key");
+            is(entry, key)
+                || conversation.is_some()
+                    && (named.iter()).any(|named| named.get("conversation_key") == conversation)
+        };
+        let its = list.last().filter(its).filter_map(process);
+        its.map(str::to_owned).collect()
+    }
+
+    /// Worker `id` answered that it deleted the conversation `processes` ran
+    /// when it was asked, which its list may say only after: whoever asked
+    /// reads the list next. One that runs it again since is listed.
+    pub(super) fn deleted(&self, id: &str, processes: Vec<String>) {
         if let Some(worker) = self.0.lock().unwrap().get_mut(id) {
-            let Worker { list, deleted, .. } = worker;
-            let gone = list.last().filter(|entry| is(entry, key));
-            deleted.extend(gone.filter_map(process).map(str::to_owned));
+            worker.deleted.extend(processes);
+            worker.drop_told();
         }
     }
 
@@ -247,9 +264,12 @@ mod tests {
         };
         let run = |process: &str, state: &str| json!([{"process_key": process, "conversation_key": "c", "state": state}]);
         let one = |state: &str| run("p", state);
+        let asked = || agents.processes("lab", "c");
         agents.linked("lab", &link, PROTOCOL);
         agents.told("lab", "lab", &link, teller.line(&one("1"), false).unwrap());
-        agents.deleted("lab", "c");
+        assert_eq!(agents.processes("lab", "p"), ["p"]);
+        assert!(agents.processes("lab", "other").is_empty());
+        agents.deleted("lab", asked());
         assert_eq!(listed(), 0);
         // Looked at before it was deleted, told after.
         agents.told("lab", "lab", &link, teller.line(&one("2"), false).unwrap());
@@ -259,14 +279,16 @@ mod tests {
         agents.told("lab", "lab", &link, teller.line(&one("3"), true).unwrap());
         assert_eq!(listed(), 1);
         // Resumed before its worker looked again: its list never lacked it.
-        agents.deleted("lab", "c");
+        agents.deleted("lab", asked());
         assert_eq!(listed(), 0);
-        agents.told(
-            "lab",
-            "lab",
-            &link,
-            teller.line(&run("next", "4"), false).unwrap(),
-        );
+        let next = teller.line(&run("next", "4"), false).unwrap();
+        agents.told("lab", "lab", &link, next);
+        assert_eq!(listed(), 1);
+        // Resumed, and told so, before the answer to the deletion is read.
+        let ended = asked();
+        let last = teller.line(&run("last", "5"), false).unwrap();
+        agents.told("lab", "lab", &link, last);
+        agents.deleted("lab", ended);
         assert_eq!(listed(), 1);
     }
 

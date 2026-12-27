@@ -209,7 +209,8 @@ impl Router {
     /// having been told of it for long.
     pub(super) fn quieted(&self) {
         for id in self.agents.quieted() {
-            eprintln!("Coordinator: worker {id} tells nothing of its agents, though it is linked");
+            let name = self.registry.name(&id).unwrap_or_default();
+            eprintln!("Coordinator: {name} tells nothing of its agents, though it is linked");
             self.event(&id, Event::Agents);
         }
     }
@@ -389,8 +390,13 @@ impl Router {
         let agent = (call.key.as_deref())
             .and_then(worker_identity)
             .map(|(_, inner)| inner.to_owned());
+        // One that runs it again may be told before the answer is read.
+        let ends = match &agent {
+            Some(key) if method == "delete_agent" => self.agents.processes(to, key),
+            _ => Vec::new(),
+        };
         let asked = serde_json::to_value(FleetCall {
-            key: agent.clone(),
+            key: agent,
             worker: None,
             master: false,
             request_id: call.request_id.map(|id| scoped(caller, &id)),
@@ -408,13 +414,7 @@ impl Router {
             passed(&mut lease, "fleet_call", asked, within)
         })?;
         if method == "delete_agent" && answer["deleted"] == true {
-            for key in agent
-                .iter()
-                .map(String::as_str)
-                .chain(answer["agent"].as_str())
-            {
-                self.agents.deleted(to, key);
-            }
+            self.agents.deleted(to, ends);
         }
         // The caller's own keys stay its own, and of what a worker has itself
         // one call answers with a key.
