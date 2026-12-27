@@ -1,7 +1,7 @@
 // A live chat drawn from the message log (docs/app-protocol.md, "A live chat from the log"), against the mock's
 // `/log/…`: its rows and what comes live as one chat, the list, reading and replying. What is drawn when is the kit's
 // (crates/kit/src/live_log_tests.rs).
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { all, mock, openApp, reloadApp, screen, sentFrames, waitFor, within } from "../test/app";
 
 const CHAT = "c-parity";
@@ -99,6 +99,31 @@ test("marks what never got its row", async () => {
   await row({ kind: "reply", text: "Next.", source: "a/2" });
   const mark = await within(main()).findByText("Not in the message log");
   expect(mark.closest(".chat__item")).toHaveTextContent("A lost reply.");
+});
+
+test("says of nothing that it has no row for the time offline, and has its minute anew once back", async () => {
+  const { store } = await open();
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  const mark = () => within(main()).queryByText("Not in the message log");
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+  onTestFinished(async () => {
+    vi.useRealTimers();
+    await mock("/link?clear");
+  });
+  await say({ text: "On its way.", sources: ["a/1"], said: [Date.now()] });
+  await waitFor(() => expect(shown()).toContain("On its way."));
+  await mock("/link?refuse&drop");
+  await waitFor(() => expect(store.isOnline).toBe(false));
+  await vi.advanceTimersByTimeAsync(130_000);
+  expect(shown()).toContain("On its way.");
+  expect(mark()).toBeNull();
+  await mock("/link?clear");
+  const asked = sentFrames(["log"]).length;
+  await vi.advanceTimersByTimeAsync(20_000);
+  await waitFor(() => expect(sentFrames(["log"]).slice(asked).some((frame) => frame.action === "changes")).toBe(true));
+  expect(mark()).toBeNull();
+  await vi.advanceTimersByTimeAsync(65_000);
+  await waitFor(() => expect(mark()).toBeInTheDocument());
 });
 
 test("reads up to the newest row, in the chat and from the list", async () => {
