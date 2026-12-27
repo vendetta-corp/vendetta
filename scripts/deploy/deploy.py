@@ -37,6 +37,8 @@ TARGETS = {
     "Darwin arm64": "aarch64-apple-darwin",
 }
 # What two versions must agree on, by the file that says it.
+LINK = "crates/protocol/src/rpc/coordinator.rs", r"const LINK_PROTOCOL: u32 = (\d+)"  # what a coordinator speaks at most
+CALLS = LINK[0], r"const CALLS_PROTOCOL: u32 = (\d+)"  # what calls between computers need of all, the coordinator too
 LOG = "crates/message-log/src/lib.rs", r"const FORMAT: i64 = \d+"  # the message log and its reader
 SILENT = "it did not answer"
 RUN = uuid.uuid4().hex  # this deploy, in each machine's state
@@ -131,7 +133,7 @@ def damaged(folder):
 
 
 def says(commit, what):
-    """The numbers COMMIT's source says of LOG; None when that cannot be read."""
+    """The numbers COMMIT's source says of LINK, CALLS or LOG; None when that cannot be read."""
     path, wanted = what
     try:
         return re.findall(wanted, gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{{owner}}/{{repo}}/contents/{path}?ref={commit}"))
@@ -278,9 +280,10 @@ class Host:
             if now["workers"] is None:
                 bad.append("the coordinator does not answer")
             else:
-                linked = [worker["id"] for worker in now["workers"] if worker.get("state") == "linked"]
+                # One that speaks too old a link for calls is linked all the same.
+                linked = [worker["id"] for worker in now["workers"] if worker.get("state") in ("linked", "needs_update")]
                 if lost := [worker.get("name") or worker["id"] for worker in was["workers"] or []
-                            if worker.get("state") == "linked" and worker["id"] not in linked]:
+                            if worker.get("state") in ("linked", "needs_update") and worker["id"] not in linked]:
                     bad.append("the coordinator no longer sees " + ", ".join(lost))
         else:
             was_linked, linked = ((facts["link"] or {}).get("state") == "linked" for facts in (was, now))
@@ -356,21 +359,20 @@ class Host:
         found = []
         for whose, age, agents in re.findall(r"^@@box (\w+) (\w+)\n(.*)$", self.host_sh("boxes", "", 300) + "\n", re.M):
             try:
-                states = [agent["state"] for agent in json.loads(agents)["agents"]] if whose == "person" else []
-                busy = whose != "unknown" and sum(state not in ("idle", "exited") for state in states)
+                busy = sum(agent["state"] not in ("idle", "exited") for agent in json.loads(agents)["agents"])
             except (ValueError, KeyError, TypeError):
                 busy = None
-            found.append((whose, age, None if whose == "unknown" else busy))
+            found.append((whose, age, busy))
         return found
 
-    def rest(self):
-        """Raises unless people's agents rest: from the install on until their sandboxes are moved, a message to
-        one is refused."""
-        busy = [busy for _, _, busy in self.boxes()]
+    def rest(self, everyone):
+        """Raises unless people's agents rest, with EVERYONE those in the owner's sandboxes too: from the install on
+        until their sandboxes are moved, a message to one is refused."""
+        busy = [busy for whose, _, busy in self.boxes() if everyone or whose != "own"]
         if None in busy:
-            raise Failed("whether people's agents rest is unknown: a sandbox does not say")
+            raise Failed("whether the agents in sandboxes rest is unknown: a sandbox does not say")
         if any(busy):
-            raise Failed(f"{sum(busy)} agents of people are at work: deploy once they rest")
+            raise Failed(f"{sum(busy)} agents in {"" if everyone else "people's "}sandboxes are at work: deploy once they rest")
 
     def sandboxes(self, commit, installed, wait):
         """Brings people along after an install, and with WAIT stays until no sandbox runs an old image. Workers move
@@ -488,6 +490,15 @@ def behind(coordinator, computers, commit):
         time.sleep(min(3, SETTLE / 5))
 
 
+def cut_off(commit, runs):
+    """Whether calls between computers on COMMIT are refused while the coordinator stays on what RUNS run."""
+    calls = says(commit, CALLS)
+    if calls == []:
+        return False  # it has no such limit
+    spoken = [says(host.before["commit"], LINK) if host.before["commit"] else None for host in runs]
+    return not calls or any(not one or int(one[0]) < int(calls[0]) for one in spoken)
+
+
 def back(hosts, commit, off):
     """Puts back what ran before COMMIT, the coordinator first: beside older computers a newer one's messages are
     refused."""
@@ -545,6 +556,8 @@ def deploy(args):
         if host.open:
             host.say("a deploy did not end here: it is done again, and checked")
     computers = [host for host in hosts if not host.coordinator]
+    # Whether the computers cannot call each other from their install on until the coordinator's.
+    apart = cut_off(commit, [host for host in hosts if host.coordinator] or hosts)
     hosts = [host for host in hosts if host.before["commit"] != commit or host.before["replaced"] or host.open]
     if not args.commit:
         for host in [host for host in hosts if host.before["commit"] and not host.open and older(commit, host.before["commit"])]:
@@ -557,6 +570,8 @@ def deploy(args):
     # The computers, their sandboxes, and the coordinator once none is old: an old worker refuses what a new
     # coordinator sends. A computer that speaks a newer link speaks an older one to an old coordinator.
     parts = [[host for host in hosts if not host.coordinator], [host for host in hosts if host.coordinator]]
+    if off and apart:
+        raise Failed(f"nothing changed anywhere: from {commit[:9]} on, computers call each other only through a coordinator as new, and {', '.join(off)} did not answer")
     if off and parts[1]:
         off |= {host.name: f"the coordinator goes last, and {', '.join(off)} did not answer" for host in parts[1]}
         hosts = parts[0]
@@ -569,11 +584,13 @@ def deploy(args):
     if bad := damaged(folder):
         raise Failed(f"{bad} does not match SHA256SUMS: nothing changed anywhere")
     say("deploy", "downloaded and checked")
+    asked = [host for host in parts[0] if apart or int(host.before["people"] or 0)]
+    if together(asked, lambda host: host.rest(apart))[1]:
+        raise Failed("nothing installed anywhere")
     _, failed = together(hosts, lambda host: host.take(commit, folder, args.repair))
     if failed:
         raise Failed("nothing installed anywhere")
-    _, failed = together([host for host in hosts if int(host.before["people"] or 0)], Host.rest)
-    if failed:
+    if together(asked, lambda host: host.rest(apart))[1]:  # once more, as copying takes its time
         raise Failed("nothing installed anywhere")
 
     done = []
@@ -588,10 +605,17 @@ def deploy(args):
                        lambda host: host.sandboxes(commit, host in done, bool(parts[1]) and not failed))
     failed |= late
     for host in parts[1]:
-        if why := ", ".join(f"{name} is not done" for name in failed) or behind(host, computers, commit):
+        try:
+            why = ", ".join(f"{name} is not done" for name in failed) or behind(host, computers, commit)
+        except (Failed, OSError) as error:
+            why = str(error)
+        if why:
             off[host.name] = f"the coordinator goes last: {why}"
         else:
             _, failed = together([host], install)
+    held = [host.name for host in parts[1] if host not in done]
+    if apart and held and any(host in done or host.before["commit"] == commit for host in computers):
+        say("deploy", f"the computers on {commit[:9]} cannot call each other until {held[0]} is on it too: run this again, or go back with --back {commit[:9]}")
     together(hosts, Host.look)  # its own failure is said, and fails nothing
     if not (failed or off) and not args.archives:
         for old in CACHE.iterdir():

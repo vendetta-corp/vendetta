@@ -44,7 +44,9 @@ ssh = "me@coordinator.example"
 - **A machine is off:** it is left out and named, and the deploy ends with an error; run it again later.
 - **The coordinator** is found by itself. It stays as it is, and is named, while a computer it knows is older or off, or a
   sandbox still runs the old image because its agents are at work: those would refuse the messages a newer one sends.
-  Run the deploy again later.
+  Run the deploy again later. Where a version's calls between computers need a newer coordinator, nothing is
+  installed while a machine is off or an agent in any sandbox is at work, and a deploy that ends without the coordinator
+  says that the updated computers cannot call each other until it is run again, or put back.
 - **People** on a machine are updated after it (`vendetta people update`), once the commit's `sandbox-image`
   run has ended. While one of their agents is at work, nothing is installed anywhere.
 - **A coordinator's machine** gets only the programs it already has in `~/.local/bin`: to serve the

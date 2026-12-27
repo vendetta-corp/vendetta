@@ -30,6 +30,7 @@ SSH = """#!/bin/bash
 export HOME="$T/$1" XDG_RUNTIME_DIR="$T"
 case "$2" in *" $(cat "$T/drop" 2>/dev/null || echo none) "*)
     rm "$T/drop"; bash -c "cd; $2" >/dev/null 2>&1 & sleep 1; kill -9 $!; exit 255;; esac
+[ ! -e "$T/gone" ] || [ "$1" != edge ] || ! grep -q "built from bbb" "$T/lap/.local/bin/vendetta" || exit 255
 [ ! -e "$T/refuse" ] || { echo "ssh: connect to host 100.64.0.7 port 22: Connection refused by me@lap.net" >&2; [ "$2" = true ] || exit 255; }
 case "$2" in *" look "*) [ ! -e "$T/hang" ] || { echo "$1" >> "$T/hung"; exec sleep 60; };; esac  # sleep-ok: hangs until it is given up
 exec bash -c "cd; $2"
@@ -108,7 +109,7 @@ case "$*" in
     "coordinator workers --json")
         ! { [ -e "$T/mute" ] && grep -q "built from $(cat "$T/mute")" "$0"; } || exit 1
         printf '['; for h in desk lap air me; do
-            printf '%s{"id": "%s", "state": "linked", "revision": "%s"}' "$c" $h "$(sed -n 's/^# built from //p' "$T/$h/.local/bin/vendetta")"; c=,
+            printf '%s{"id": "%s", "state": "%s", "revision": "%s"}' "$c" $h "$([ -e "$T/old link" ] && echo needs_update || echo linked)" "$(sed -n 's/^# built from //p' "$T/$h/.local/bin/vendetta")"; c=,
         done; printf ']';;
     "notify status") echo "running (PID 1; plugins: app=STATE)";;
     "agent list") echo '{"agents": [{"process_key": "k", "pid": 1, "provider": "codex"}]}';;
@@ -145,6 +146,8 @@ if sys.argv[1] == "run":
     name = sys.argv[sys.argv.index("-n") + 1]; to = sys.argv[-1]
     open(t + "/downloads", "a").write(sys.argv[3] + " " + name + "\\n"); shutil.copytree(t + "/" + name, to, dirs_exist_ok=True)
 elif "/message-log/" in path: print(f"const FORMAT: i64 = {2 if path[-40:] in said['log2'] else 1};")
+elif "/coordinator.rs" in path and path[-40:] in said["calls"]: print("pub const LINK_PROTOCOL: u32 = 8;\\npub const CALLS_PROTOCOL: u32 = 8;")
+elif "/contents/" in path: print("pub const LINK_PROTOCOL: u32 = 7;")
 elif "/compare/" in path: old, new = path.split("/")[-1].split("..."); print(json.dumps({"status": "ahead" if old < new else "behind"}))
 elif "head_sha=" in path: print(json.dumps({"workflow_runs": said["runs"][path.split("head_sha=")[1][:40]]}))
 elif "/artifacts" in path: print(json.dumps({"artifacts": [{"expired": path[-40:] in said["expired"]}]}))
@@ -248,11 +251,11 @@ def main() -> None:
         for commit in (OLD, NEW, BAD):
             archives(top, commit)
 
-        def said(log2=(), checks="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
+        def said(log2=(), calls=(), checks="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
             def runs(checks):
                 return [{"path": f".github/workflows/{name}.yml", "status": "completed", "conclusion": state, "id": 2}
                         for name, state in (("after-merge", checks), ("sandbox-image", image))]
-            (top / "gh.json").write_text(json.dumps({"log2": log2, "expired": expired, "merged": merged, "runs": {
+            (top / "gh.json").write_text(json.dumps({"log2": log2, "calls": calls, "expired": expired, "merged": merged, "runs": {
                 OLD: runs("success"), NEW: runs(checks), BAD: runs("success"), RED: runs("failure")}}))
 
         def deploy(*args, ok=True):
@@ -325,7 +328,7 @@ def main() -> None:
         # A person's agent is at work, or is not known to rest: between the install and its sandbox's move a message
         # to it would be refused.
         box.write_text(f"person {sources(OLD)} running\n")
-        assert "1 agents of people are at work" in deploy(ok=False)
+        assert "1 agents in people's sandboxes are at work" in deploy(ok=False)
         box.write_text(f"person {sources(OLD)} idle\n")
         for silent, says in (("no word", "a sandbox does not say"), ("no podman", "podman does not answer")):
             (top / silent).touch()
@@ -374,6 +377,13 @@ def main() -> None:
         assert sources(NEW) in box.read_text() and "people updated" in out, out
         all_run(NEW, OLD)
         own.write_text(f"own {sources(NEW)}\n")
+        # Its connection is lost by then: it is named, and the others are looked at all the same.
+        (top / "gone").touch()
+        deploy("--back", NEW, "--host", "lap")
+        out = deploy(*awake, ok=False)
+        assert "edge         NOT DEPLOYED: the coordinator goes last: facts: the connection was lost" in out, out
+        assert f"lap          no deploy is open; the last, {NEW[:9]}: install ended" in out, out
+        (top / "gone").unlink()
         # So would a computer the coordinator sees that no one asked for, and one it does not list.
         write(top / "odd", f'[{{"id": "x", "name": "old one", "state": "offline", "revision": "{OLD}"}},'
               f'{{"id": "edge", "name": "beside it", "state": "linked", "revision": "{OLD}"}}]')
@@ -468,6 +478,33 @@ def main() -> None:
         assert "left alone" in deploy()
         all_run(NEW)
 
+        # A deploy that installs nothing leaves the way back from the one before.
+        said()
+        box.write_text(f"person {sources(NEW)} running\n")
+        assert "nothing installed anywhere" in deploy(BAD, *awake, ok=False)
+        box.write_text(f"person {sources(NEW)} idle\n")
+        (top / "full").touch()
+        assert "the disk is too full" in deploy(BAD, *awake, ok=False)
+        (top / "full").unlink()
+        back_to_old()
+        # From NEW on, computers call each other only through a coordinator as new: all machines are on and every
+        # sandbox rests, or nothing changes; and one that ends without the coordinator says what that means.
+        said(calls=[NEW])
+        out = deploy(ok=False)
+        assert "computers call each other only through a coordinator as new, and asleep did not answer" in out, out
+        own.write_text(f"own {sources(OLD)} running\n")
+        assert "1 agents in sandboxes are at work" in deploy(*awake, ok=False)
+        all_run(OLD)
+        own.write_text(f"own {sources(OLD)} idle\n")
+        out = deploy(*awake, ok=False)
+        assert f"cannot call each other until edge is on it too: run this again, or go back with --back {NEW[:9]}" in out, out
+        all_run(NEW, OLD)
+        # A coordinator that calls them linked, but too old for calls, sees them all the same.
+        own.write_text(f"own {sources(NEW)} idle\n")
+        (top / "old link").touch()
+        assert "all done" in deploy(*awake)
+        (top / "old link").unlink()
+        said()
         # A version that may change the message log's format: SQLite's copy, made with the worker stopped.
         back_to_old()
         said(log2=[NEW])
