@@ -1333,6 +1333,11 @@ fn a_receipt_is_void_for_good_once_its_conversation_runs_again() {
         entry.session_file = transcript.to_string_lossy().into_owned();
         entry
     };
+    let later = |pid: u32, session: &str| {
+        let mut entry = ran(pid, session);
+        entry.updated_ms += 1000;
+        entry
+    };
     let delete = |pid: u32, session: &str| {
         let mut entry = ran(pid, session);
         entry.exited = true;
@@ -1351,10 +1356,10 @@ fn a_receipt_is_void_for_good_once_its_conversation_runs_again() {
     let both = both.each_ref().map(String::as_str);
     assert_eq!(deleted_for_good(&both).unwrap(), [key("second")]);
     // The process that was deleted voids nothing, late as its word may be.
-    void_receipts(&dir, &ran(base, "second"), |_| true);
+    void_receipts(&dir, &later(base, "second"));
     assert!(deleted("second"));
     // Another runs it: what it wrote goes, and the receipt stays void.
-    append(&dir, "hook", &ran(base + 1, "second")).unwrap();
+    append(&dir, "hook", &later(base + 1, "second")).unwrap();
     assert!(!deleted("second"));
     let journal = |pid: u32| dir.join(format!("hook-codex-{pid}-99.json"));
     fs::remove_file(journal(base + 1)).unwrap();
@@ -1418,6 +1423,20 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
         append(&dir, "hook", &ran(true, session)).unwrap();
     }
     assert!(!ran(true, "left").process_exited() && !gone());
+    // What the running one's hooks last said of each, which a worker reads again
+    // at its start.
+    let state = crate::agents::hooks::directory();
+    let status = |session: &str| -> HookRecord {
+        serde_json::from_value(serde_json::json!({
+            "provider": "codex", "pid": pid, "process_start": start, "session_id": session,
+            "state": "idle", "detail": "", "updated_ms": ran(true, session).updated_ms,
+            "cwd": "", "heartbeat_ms": 0,
+        }))
+        .unwrap()
+    };
+    let old = status("left");
+    old.write(&state).unwrap();
+    status("other").write(&state).unwrap();
     let mut ended = ran(false, "left");
     ended.exited = true;
     let made = lifecycle::prepare(&receipts, &[(ended, Vec::new())]).unwrap();
@@ -1430,14 +1449,23 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     assert!(gone());
     append(&dir, "hook", &ran(true, "other")).unwrap();
     assert!(gone());
+    assert!(!old.file(&state).exists() && status("other").file(&state).exists());
+    // Read again all the same, it is no later run.
+    assert!(!hook_journaled(&old));
+    record_hook(&old).unwrap();
+    assert!(gone() && conversation_deleted("codex", "left").unwrap());
     // It goes back: used from here on, also once its journal dropped the record.
-    append(&dir, "hook", &ran(true, "left")).unwrap();
-    assert_eq!(sessions(), ["left", "other"]);
+    let mut back = ran(true, "left");
+    back.updated_ms += 1000;
+    append(&dir, "hook", &back).unwrap();
+    assert!(!gone() && !conversation_deleted("codex", "left").unwrap());
     assert!(!gone());
     for file in fs::read_dir(&dir).unwrap().flatten() {
-        fs::remove_file(file.path()).unwrap();
+        if file.file_name() != "deleted.json" {
+            fs::remove_file(file.path()).unwrap();
+        }
     }
-    assert!(!gone());
+    assert!(!gone() && !conversation_deleted("codex", "left").unwrap());
 }
 
 #[test]

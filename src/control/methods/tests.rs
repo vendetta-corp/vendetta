@@ -2638,6 +2638,42 @@ fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
     }
 }
 
+/// The routers delete the chats it names, and the Changes page closes their changes.
+#[test]
+fn deletions_list_leaves_out_a_conversation_that_ran_again() {
+    vendetta_layers_testing::serve();
+    let (_dir, mut control) = plugin_control(true);
+    let entry = serde_json::from_value(json!({"boot": "earlier", "server": "", "pane": "",
+        "tmux_session": "", "provider": "fixture", "pid": 42, "process_start": "99",
+        "session_id": "used", "state": "idle", "detail": "", "updated_ms": 1, "title": "",
+        "project": "", "tab": "", "cwd": "", "session_file": ""}))
+    .unwrap();
+    let folder = vendetta_agents::agents::lifecycle::directory();
+    let made = vendetta_agents::agents::lifecycle::prepare(&folder, &[(entry, vec![])]).unwrap();
+    let mut listed = |id: &str| {
+        let requests = control.call_local("deletions_list", json!({})).unwrap()["requests"].clone();
+        requests
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["id"] == id)
+    };
+    let id = &made[0].id;
+    assert!(listed(id));
+    let path = folder.join(format!("lifecycle/{id}.json"));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["ran_again"] = json!(true);
+    let changed = path.with_extension("tmp");
+    std::fs::write(&changed, request.to_string()).unwrap();
+    std::fs::set_permissions(
+        &changed,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+    std::fs::rename(changed, path).unwrap();
+    assert!(!listed(id));
+}
+
 #[test]
 fn deletions_list_skips_requests_when_since_matches_generation() {
     vendetta_layers_testing::serve();

@@ -537,13 +537,13 @@ pub fn deleted_for_good(keys: &[&str]) -> Result<Vec<String>> {
     Ok(deleted.into_keys().map(str::to_owned).collect())
 }
 
-/// Voids the receipts that `older` takes of a deletion of the conversation
-/// `entry`, whose process ran it again ([`lifecycle::ran_again`]).
-fn void_receipts(dir: &Path, entry: &Entry, older: impl Fn(&lifecycle::Request) -> bool) {
+/// Voids the receipts of a deletion of the conversation `entry` that another
+/// process ran again since ([`lifecycle::ran_again`]).
+fn void_receipts(dir: &Path, entry: &Entry) {
     let Some(state) = dir.parent().filter(|_| !entry.session_id.is_empty()) else {
         return;
     };
-    if let Err(error) = lifecycle::ran_again(&state.join("notifications"), entry, older) {
+    if let Err(error) = lifecycle::ran_again(&state.join("notifications"), entry) {
         eprintln!("A deleted conversation runs again, and its receipt can't say so: {error:#}");
     }
 }
@@ -641,6 +641,14 @@ fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Resu
     let Some(last) = last.filter(|_| !session_id.is_empty()) else {
         return Ok(false);
     };
+    if let Some(state) = dir.parent() {
+        let requests = lifecycle::list(&state.join("notifications"))?;
+        let key = vendetta_protocol::conversation_key("", provider, 0, "", session_id);
+        let mut receipts = lifecycle::carried_out(&requests, &key).peekable();
+        if receipts.peek().is_some() && receipts.all(|request| request.ran_again) {
+            return Ok(false);
+        }
+    }
     let later = load_newest_where(dir, now, usize::MAX, Window::Any, |entry| {
         entry.provider == provider && entry.session_id == session_id && entry.updated_ms > last
     });
@@ -768,6 +776,7 @@ pub(crate) fn delete_from(
         });
     }
     let mut journals = Vec::new();
+    let mut left_by = Vec::new();
     let mut ran = vec![(entry.agent_key(), entry.session_id.clone())];
     let mut listed = std::collections::HashSet::new();
     let mut unread = false;
@@ -791,6 +800,7 @@ pub(crate) fn delete_from(
                 .as_ref()
                 .is_some_and(|last| last.same_process(saved) && !last.same_conversation(entry));
             if left && saved.same_conversation(entry) && !saved.process_exited() {
+                left_by.push(saved.clone());
                 return false;
             }
             if saved.same_process(entry)
@@ -845,6 +855,12 @@ pub(crate) fn delete_from(
         };
         // Keep journal lock files: a delayed writer may already hold that inode.
         save(dir, name, &entries)?;
+    }
+    // Its last status there would be journaled anew once the worker starts again.
+    if let Some(state) = dir.parent() {
+        for left in &left_by {
+            crate::agents::hooks::forget(state, left);
+        }
     }
     lock.0.sync_all()?;
     Ok(gone)
@@ -932,10 +948,7 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
             return Ok(Appended::Written);
         }
     }
-    // It runs this one from here on, for the first time or again.
-    if (entries.last()).is_none_or(|last| last.session_id != entry.session_id) {
-        void_receipts(dir, &entry, |_| true);
-    }
+    void_receipts(dir, &entry);
     entries.push(entry);
     if entries.len() > JOURNAL_LIMIT {
         entries.drain(..entries.len() - JOURNAL_LIMIT);
@@ -1111,9 +1124,7 @@ fn prune_kept(path: &Path) {
     }) {
         // The last that shows its conversations ran.
         if let Some(dir) = path.parent() {
-            for entry in &entries {
-                void_receipts(dir, entry, |request| request.is_before(entry));
-            }
+            entries.iter().for_each(|entry| void_receipts(dir, entry));
         }
         let _ = fs::remove_file(path);
     }
@@ -1164,6 +1175,13 @@ pub fn recorded_of(keys: &[&str]) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Whether a process ran the conversation of `request` after that was made.
+pub(super) fn ran_since(dir: &Path, request: &lifecycle::Request) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut records = recorded_in(dir, &request.conversation_key, now).into_iter();
+    records.any(|entry| request.is_before(&entry))
 }
 
 fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
