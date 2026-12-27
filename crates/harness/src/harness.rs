@@ -59,13 +59,18 @@ pub trait Harness: Send + Sync {
         unsupported("history")
     }
     /// When the transcript was last written, if its newest turn is over and
-    /// nothing it was given since goes on; `None` when that is not certain.
-    fn turn_over(&self, _session: &SessionRef) -> Result<Option<i64>> {
+    /// nothing it was given since goes on, nor any of `read.work`; `None` when that is not certain.
+    fn turn_over(&self, _read: &TurnOverRead) -> Result<Option<i64>> {
         unsupported("turn_over")
     }
     /// The next part of the transcript as the message log keeps it; `None` without a transcript.
     fn log_part(&self, _read: &LogRead) -> Result<Option<LogPart>> {
         unsupported("log_part")
+    }
+    /// Whether anybody said anything to the conversation after a time, whoever: false only when
+    /// every record since is known to be nobody's words, an error when that can't be told.
+    fn said_since(&self, _since: &SaidSince) -> Result<bool> {
+        unsupported("said_since")
     }
     /// The newest few messages; `None` without a transcript.
     fn peek(&self, _session: &SessionRef) -> Result<Option<Peek>> {

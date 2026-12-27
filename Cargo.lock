@@ -4655,6 +4655,7 @@ dependencies = [
  "vendetta-link",
  "vendetta-list-order",
  "vendetta-media",
+ "vendetta-message-log",
  "vendetta-people",
  "vendetta-plugins",
  "vendetta-projects",
@@ -4879,6 +4880,7 @@ dependencies = [
  "vendetta-handover",
  "vendetta-instance",
  "vendetta-link",
+ "vendetta-message-log",
  "vendetta-people",
  "vendetta-plugins",
  "vendetta-projects",
@@ -5415,6 +5417,7 @@ version = "0.3.0"
 dependencies = [
  "rusqlite",
  "rustix",
+ "serde",
  "sha2",
  "tempfile",
  "vendetta-safe-fs",
@@ -5890,6 +5893,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "vendetta-plugin-rt",
  "vendetta-protocol",
  "vendetta-protocol-rt",
@@ -6198,6 +6202,16 @@ dependencies = [
  "vendetta-plugin-rt",
  "vendetta-protocol",
  "vendetta-protocol-rt",
+]
+
+[[package]]
+name = "vendetta-web"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "flate2",
+ "tempfile",
 ]
 
 [[package]]

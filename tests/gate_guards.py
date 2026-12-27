@@ -13,6 +13,7 @@ Run: python3 tests/gate_guards.py
 """
 
 import contextlib
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -806,6 +807,8 @@ def cache_cases():
     check('one that cannot be dropped does not stop the rest', code == 1 and len(tried) == 2 and 'Dropped: 1 caches' in said.getvalue(),
           said.getvalue())
     check('what stays for now is told', goes([old, new], run('09:00'), stays=True) == [old['key']])
+    debs = [cache('apt-vm ' + digit * 64 + run, made) for digit, run, made in (('a', '-7-1', '01:00'), ('a', '-8-1', '02:00'))]
+    check('an older copy of the packages goes too', goes([*debs[:1], {**debs[1], 'last_accessed_at': at('11:00')}]) == [debs[0]['key']])
     others = [cache('v0-rust-gate-Linux-x64-11111111-aaaaaaaa', '01:00'), cache(name + 'cccccccc', '01:00', version='w'),
               cache('v0-rust-web-Linux-x64-e55c3c94-aaaaaaaa', '01:00'), cache('bun-1', '01:00'), cache('bun-2', '02:00')]
     check('another cache, environment or version is not a copy', goes([new, *others]) == [])
@@ -848,17 +851,152 @@ def retry_cases():
         (root / 'debs').mkdir()
         (root / 'apt-get').write_text(f'#!/bin/sh\nn=$(ls {root}/debs | wc -l)\n[ $n -lt "$2" ] || exec sleep 50\n'  # sleep-ok: stopped after a second
                                       f'head -c 9000 /dev/urandom > {root}/debs/$n\n[ $n -ge 3 ] || exec sleep 50\n')  # sleep-ok: the same
-        slow = lambda most: subprocess.run([ROOT / '.github/scripts/retry', 'sudo', 'apt-get', 'install', most], capture_output=True,
+        slow = lambda most, **more: subprocess.run([ROOT / '.github/scripts/retry', 'sudo', 'apt-get', 'install', most], capture_output=True,
                                            text=True, timeout=60, env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_LIMIT': '1',
-                                                                       'RETRY_PAUSE': '0', 'RETRY_APT': f'{root}/debs'}).returncode
+                                                                       'RETRY_PAUSE': '0', 'RETRY_APT': f'{root}/debs', **more}).returncode
         check('an apt that gets further each time goes on', slow('9') == 0 and len(list((root / 'debs').iterdir())) == 4)
         for file in (root / 'debs').iterdir():
             file.unlink()
         check('one that stops getting further is given up', slow('2') == 1 and len(list((root / 'debs').iterdir())) == 2)
+        many = slow('9', RETRY_TOTAL='0')
+        check('nor does one that gets further go on past the time for all', many == 1 and len(list((root / 'debs').iterdir())) == 3)
         (root / 'root').unlink()
         check('what hangs, twice', tried('exec sleep 50') == (1, 2))  # sleep-ok: stopped after a second
         check('what hangs under sudo is stopped by root', tried('exec sleep 50', 'sudo') == (1, 2)  # sleep-ok: the same
               and (root / 'root').read_text() == 'timeout\ntimeout\n')
+
+
+def programs_cases():
+    """The tests' programs, which two jobs build and the others take (tests/fixtures/itest_build.py, fetch-programs)."""
+    from fixtures import itest_build
+    if shutil.which('cargo'):
+        built = itest_build.packages()
+        check('the fake provisioner is built with the default packages', 'vendetta-provision-fake' in built and 'vendetta' in built
+              and 'vendetta-hud' not in built)
+        # tests/fleet_vm.py packs a release of this build. `-` is a script; `when=` needs GTK, which a runner lacks.
+        named = [line.split() for line in (ROOT / 'integrations/plugins.txt').read_text().splitlines() if line.startswith('bin ')]
+        made = {program for programs in built.values() for program in programs}
+        gone = [words[1] for words in named if '-' not in words[2:] and not any(word.startswith('when=') for word in words) and words[1] not in made]
+        check('the tests build every program integrations/plugins.txt names (default-members in Cargo.toml)', len(named) > 30 and not gone, str(gone))
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        parts, there = root / 'parts', root / 'itest'
+        parts.mkdir()
+        out, itest_build.OUT = itest_build.OUT, there
+        try:
+            (parts / 'failed').touch()
+            check('with no programs to come a job builds them', itest_build.fetched(parts) is False and not there.exists())
+            (parts / 'failed').unlink()
+            if shutil.which('zstd'):
+                for name in ('one', 'two'):
+                    (root / name).write_text(name)
+                    subprocess.run(['tar', '--zstd', '-cf', str(parts / f'{name}.tar.zst'), '-C', str(root), name], check=True)
+                (parts / 'done').touch()
+                check('both parts are taken', itest_build.fetched(parts) is True and {p.name for p in there.iterdir()} == {'one', 'two'})
+                (parts / 'done').unlink()
+        finally:
+            itest_build.OUT = out
+        # `gh` as GitHub answers: both parts there, then none and a job that failed.
+        gh = root / 'gh'
+
+        def fetch(text, **more):
+            gh.write_text(f'#!/bin/bash\n{text}\n')
+            gh.chmod(0o755)
+            into = root / f'into{len(list(root.iterdir()))}'
+            subprocess.run([ROOT / '.github/scripts/fetch-programs', into], capture_output=True, timeout=60, env={
+                **os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'FETCH_FIRST': '0', 'FETCH_EVERY': '0', 'GITHUB_REPOSITORY': 'o/r', 'GITHUB_RUN_ID': '1', **more})
+            return {path.name for path in into.iterdir()} - {'new'}
+        if shutil.which('timeout'):
+            gives = '*download*) for d; do :; done; for n in 1 2; do mkdir -p "$d/programs-$n"; touch "$d/programs-$n/programs-$n.tar.zst"; done;;'
+            lists = lambda *names: ('*artifacts*) jq -r "$4" <<< \'' + json.dumps({'artifacts': [
+                {'name': name, 'expired': expired} for name, expired in names]}) + "';;")
+            jobs = lambda *ends: ('*jobs*) jq -r "$4" <<< \'' + json.dumps({'jobs': [
+                {'name': f'nightly / programs {n}/2', 'status': 'completed' if end else 'in_progress', 'conclusion': end}
+                for n, end in enumerate(ends, 1)]}) + "';;")
+            one, two = ('programs-1', False), ('programs-2', False)
+            got = fetch(f'case "$*" in {lists(one, two)} {gives} esac')
+            check('the programs are fetched once both parts are there', got == {'done', 'programs-1.tar.zst', 'programs-2.tar.zst'}, str(got))
+            for name, there in {'one part': (one,), 'a part whose time is over': (one, ('programs-2', True)),
+                                'one part twice': (one, one), 'none': ()}.items():
+                got = fetch(f'case "$*" in {lists(*there)} {jobs("success", "success")} {gives} esac')
+                check(f'{name} is not taken for the set', got == {'failed'}, str(got))
+            got = fetch(f'case "$*" in {lists(one)} {jobs("success", "failure")} {gives} esac')
+            check('a job that failed to build them ends the wait', got == {'failed'}, str(got))
+            began = time.monotonic()
+            got = fetch(f'case "$*" in {lists(one)} {jobs("success", None)} {gives} esac', FETCH_MOST='2', FETCH_EVERY='0.2')
+            check('and so does the time for all', got == {'failed'} and time.monotonic() - began < 15, str(got))
+
+
+def packages_cases():
+    """Ubuntu's packages from the cache (.github/scripts/packages, packages-check), with an apt that writes down
+    what it is asked and a gpgv that takes only what says it is signed."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        debs, lists, kept, mirror = root / 'var/cache/apt/archives', root / 'var/lib/apt/lists', root / 'kept', root / 'mirror'
+        for path in (debs, lists, root / 'bin', mirror):
+            path.mkdir(parents=True)
+        digest = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        start, deb = 'mirror_dists_noble_', 'tool_1%3a2-3_amd64.deb'
+        index = f'Package: other\nVersion: 1\nArchitecture: all\nSHA256: {digest("other")}\n\nPackage: tool\nArchitecture: amd64\nVersion: 1:2-3\nSHA256: {digest("tool")}\n'
+        release = lambda suite, key: (f'-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nSuite: {suite}\nSHA256:\n {digest(index)} {len(index)} main/binary-amd64/Packages\n'
+                                      f'-----BEGIN PGP SIGNATURE-----\n{key}\n-----END PGP SIGNATURE-----\n')
+        for name, text in {f'{start}InRelease': release('noble', 'ubuntu'), f'{start}main_binary-amd64_Packages': index, deb: 'tool',
+                           f'{start}main_i18n_Translation-en': 'words', 'other_dists_noble_InRelease': release('noble', 'another'),
+                           'other_dists_noble_main_binary-amd64_Packages': index}.items():
+            (mirror / name).write_text(text)
+        stub = {'sudo': 'exec "$@"', 'timeout': 'while case $1 in -k) shift;; [0-9]*) ;; *) false;; esac; do shift; done; exec "$@"', 'dpkg': 'exit 0',
+                'gpgv': 'for file; do :; done; grep -qx ubuntu "$file" || exit 1; case "$*" in *--output*) cat "$file";; esac',
+                'apt-get': f'echo "$*" >> {root}/asked; case "$*" in update*) cp {mirror}/*_dists_* {lists}; touch {lists}/lock;; '
+                           f'*--no-download*) [ -e "{debs}/{deb}" ];; install*) cp "{mirror}/{deb}" {debs};; autoclean*) rm -f {debs}/old*;; esac'}
+        for name, text in stub.items():
+            (root / 'bin' / name).write_text(f'#!/bin/bash\n{text}\n')
+            (root / 'bin' / name).chmod(0o755)
+
+        def install(whole):
+            """What apt was asked, and what the cache's text had become when it was."""
+            (root / 'asked').write_text('')
+            (root / 'output').write_text('')
+            for path in [*debs.iterdir(), *lists.iterdir()]:
+                path.unlink()
+            done = subprocess.run([ROOT / '.github/scripts/packages', kept, 'tool'], capture_output=True, text=True, timeout=60, env={
+                **os.environ, 'PATH': f'{root}/bin:{os.environ["PATH"]}', 'PACKAGES_VAR': f'{root}/var', 'WHOLE': whole, 'RETRY_PAUSE': '0',
+                'GITHUB_OUTPUT': f'{root}/output'})
+            return done.returncode, [line.split()[0] + ' --no-download' * ('--no-download' in line) for line in (root / 'asked').read_text().splitlines()]
+        fresh = ['update', 'install', 'autoclean']
+        holds = lambda: {str(path.relative_to(kept)): path.read_text() for path in kept.rglob('*') if path.is_file()}
+        saves = lambda: (root / 'output').read_text() == 'kept=true\n'
+        whole = {f'debs/{deb}': 'tool', f'lists/{start}InRelease': release('noble', 'ubuntu'), f'lists/{start}main_binary-amd64_Packages': index}
+        check("with no cache packages come from the mirror, and are kept with Ubuntu's lists", install('') == (0, fresh) and holds() == whole and saves(), str(sorted(holds())))
+        check("with this list's cache no mirror is asked, and it is not saved again", install('true') == (0, ['install --no-download']) and not saves())
+        check('an older cache is brought up to date', install('false') == (0, fresh) and holds() == whole)
+
+        def spoilt(what, name, text):
+            path = kept / name
+            path.unlink(missing_ok=True)
+            path.symlink_to(text) if isinstance(text, Path) else path.write_text(text)
+            for exact in ('true', 'false'):
+                there = holds()
+                got = install(exact)
+                check(f'a cache with {what} is replaced' + (', whole or not' if exact == 'false' else ''),
+                      got == (0, fresh) and holds() == whole and saves(), f'{got} {sorted(there)}')
+                path.unlink(missing_ok=True)
+                path.symlink_to(text) if isinstance(text, Path) else path.write_text(text)
+            path.unlink()
+            install('')
+        (root / 'bin/apt-get').write_text((root / 'bin/apt-get').read_text().replace('*--no-download*)', '*--no-download*) false && '))
+        got = install('true')
+        check('a cache that apt does not take is replaced too', got == (0, ['install --no-download', *fresh]) and holds() == whole and saves(), str(got))
+        packages = f'lists/{start}main_binary-amd64_Packages'
+        spoilt('another package of the same size', f'debs/{deb}', 'took')
+        spoilt("another of Ubuntu's under this name", f'debs/{deb}', 'other')
+        spoilt('a package no list names', 'debs/more_1_amd64.deb', 'tool')
+        spoilt('a list its InRelease does not name', packages, index.replace('1:2-3', '1:2-4'))
+        spoilt('a list with no InRelease', 'lists/mirror_dists_noble-updates_main_binary-amd64_Packages', index)
+        spoilt('an InRelease of another key', f'lists/{start}InRelease', release('noble', 'another'))
+        spoilt('one of another suite', f'lists/{start}InRelease', release('noble-updates', 'ubuntu'))
+        spoilt('one with more after its signature', f'lists/{start}InRelease', release('noble', 'ubuntu') + 'more\n')
+        spoilt('any other file', 'lists/extended_states', 'x')
+        spoilt('a link', f'debs/{deb}', mirror / deb)
 
 
 def tools_cases():
@@ -907,6 +1045,8 @@ def creds_cases():
 
 def main():
     creds_cases()
+    programs_cases()
+    packages_cases()
     tools_cases()
     temporary_folder_cases()
     sleeps_cases()

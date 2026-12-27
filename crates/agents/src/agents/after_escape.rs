@@ -18,7 +18,8 @@ const LOOKS: Duration = Duration::from_millis(100);
 
 /// The Mod of the agent, as this asks it.
 trait Prompt {
-    /// Puts `text` alone in the prompt, answering the id it goes by.
+    /// Puts `text` alone in the prompt, answering the id it goes by; `Busy`
+    /// while someone types there.
     fn put(&self, text: &str) -> Result<String>;
     /// Whether it stands there alone, nothing typed beside it.
     fn alone(&self, id: &str) -> Result<bool>;
@@ -93,7 +94,12 @@ fn enter_with(
         return Err(STOPPED);
     }
     let input = host.pin(pane).map_err(|_| STOPPED)?;
-    let id = prompt.put(text).map_err(|_| STOPPED)?;
+    let id = prompt
+        .put(text)
+        .map_err(|error| match error.downcast_ref::<InputBlockReason>() {
+            Some(InputBlockReason::Busy) => InputBlockReason::Busy,
+            _ => STOPPED,
+        })?;
     let limit = vendetta_protocol::deadline("ESCAPED", WAIT);
     // Its shell line, or another view, is no prompt to press Enter at.
     let shown = within(limit, || stands(agent, pane, host).then_some(())).is_some() && free();
@@ -159,13 +165,17 @@ mod tests {
         fate: Option<Delivery>,
         entered: bool,
         alone: Option<bool>,
+        refuses: Option<InputBlockReason>,
         calls: Mutex<Vec<String>>,
     }
 
     impl Prompt for Fake<'_> {
         fn put(&self, text: &str) -> Result<String> {
             self.calls.lock().unwrap().push(format!("put {text}"));
-            Ok("id".into())
+            match self.refuses {
+                Some(why) => Err(why.into()),
+                None => Ok("id".into()),
+            }
         }
         fn alone(&self, _: &str) -> Result<bool> {
             self.alone.ok_or_else(|| anyhow::anyhow!("unknown"))
@@ -253,6 +263,7 @@ mod tests {
                 fate,
                 entered,
                 alone: Some(true),
+                refuses: None,
                 calls: Mutex::default(),
             };
             let agent = &pane.agents[0];
@@ -274,6 +285,7 @@ mod tests {
                 fate: read,
                 entered,
                 alone,
+                refuses: None,
                 calls: Mutex::default(),
             };
             let agent = &pane.agents[0];
@@ -282,12 +294,34 @@ mod tests {
             assert!(host.typed().is_empty(), "{alone:?} {entered}");
             assert_eq!(prompt.calls.lock().unwrap().join(", "), "put hello, back");
         }
+        // Refused by the Mod, the prompt was never touched.
+        for (why, answer) in [
+            (InputBlockReason::Busy, InputBlockReason::Busy),
+            (InputBlockReason::TerminalPrompt, STOPPED),
+        ] {
+            let host = Stub::new(Some(BOX));
+            let pane = shown_in(&format!("escaped refused {why:?}"), "idle");
+            let prompt = Fake {
+                host: &host,
+                fate: read,
+                entered: false,
+                alone: Some(true),
+                refuses: Some(why),
+                calls: Mutex::default(),
+            };
+            let agent = &pane.agents[0];
+            let got = enter_with(&prompt, agent, Some(&pane), &host, &mut None, "hello");
+            assert_eq!(got, Err(answer));
+            assert!(host.typed().is_empty());
+            assert_eq!(prompt.calls.lock().unwrap().join(", "), "put hello");
+        }
         let host = Stub::new(Some(BOX));
         let prompt = Fake {
             host: &host,
             fate: read,
             entered: true,
             alone: Some(true),
+            refuses: None,
             calls: Mutex::default(),
         };
         let agent = &shown_in("escaped nowhere", "idle").agents[0];

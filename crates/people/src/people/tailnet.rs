@@ -41,7 +41,7 @@ const PATH_MAX: usize = 128;
 /// a plugin's public path.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct Target {
-    /// `admin`, `instance:NAME`, `coordinator`, `coordinator-app`, or
+    /// `admin`, `instance:NAME`, `coordinator`, `coordinator-app`, `web`, or
     /// `public:PLUGIN:NAME`.
     pub(super) id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -350,6 +350,7 @@ pub fn app_address() -> ui::Address {
     ui::Address {
         url: Some(in_use(moved.as_ref(), &endpoint.public_url)),
         port: endpoint.port(),
+        web_address: endpoint.web_address,
     }
 }
 
@@ -395,9 +396,35 @@ pub(super) fn current_targets() -> Result<Vec<Target>> {
             public: false,
         });
     }
+    targets.extend(web_target());
     targets.extend(coordinator_targets());
     targets.extend(public_targets());
     Ok(targets)
+}
+
+/// Whether the plugin that exposes has a `key` (a Service name, which may be empty).
+fn exposing_names(config: &vendetta_base::config::Config, key: &str) -> bool {
+    vendetta_plugins::enabled_plugins(&config.plugins).any(|(name, plugin)| {
+        plugin.manifest(name).exposes
+            && plugin
+                .settings::<toml::Table>()
+                .is_ok_and(|table| table.contains_key(key))
+    })
+}
+
+/// Where `vendetta-web` listens on this host (`crates/web`).
+const WEB_PORT: u16 = 8742;
+
+/// This host's `vendetta-web`, while the plugin that exposes has a `web` key.
+fn web_target() -> Option<Target> {
+    let config = vendetta_base::config::load_current().ok()?;
+    exposing_names(&config, "web").then(|| Target {
+        id: "web".into(),
+        instance: None,
+        port: WEB_PORT,
+        path: None,
+        public: false,
+    })
 }
 
 /// This host's coordinator, at its `listen` port, and its app
@@ -410,12 +437,7 @@ fn coordinator_targets() -> Vec<Target> {
     let Ok(config) = vendetta_base::config::load_current() else {
         return Vec::new();
     };
-    let named = vendetta_plugins::enabled_plugins(&config.plugins).any(|(name, plugin)| {
-        plugin.manifest(name).exposes
-            && plugin
-                .settings::<toml::Table>()
-                .is_ok_and(|table| table.contains_key("coordinator"))
-    });
+    let named = exposing_names(&config, "coordinator");
     let path = vendetta_base::settings::coordinator_file::config_path();
     if !named || !path.exists() {
         return Vec::new();

@@ -139,6 +139,7 @@
   line-height: 1.25;
 }
 .pairing__intro p,
+.pairing__with,
 .pairing__error {
   color: var(--ink-2);
   font-size: var(--text-sm);
@@ -146,6 +147,13 @@
 }
 .pairing__error {
   color: var(--tone-alarm-ink);
+}
+.pairing__with {
+  overflow-wrap: anywhere;
+}
+.pairing__error pre {
+  overflow-x: auto;
+  margin-block: var(--space-xs);
 }
 .pairing .form {
   gap: var(--space-sm);

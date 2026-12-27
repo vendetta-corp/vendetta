@@ -226,6 +226,29 @@ fn live_activity(entry: &Value, prompts: &HashMap<String, (i64, bool)>) -> (Acti
     (if idle { Activity::Idle } else { Activity::Busy }, since)
 }
 
+/// Each schedule's id, provider, and the session it reuses or targets.
+pub(super) fn schedules() -> Result<Vec<(String, String, String)>> {
+    let records = vendetta_scheduler::records()?;
+    let named = records.iter().filter_map(|record| {
+        Some((
+            record.schedule.id.clone(),
+            record.schedule.provider.clone(),
+            record.target()?.to_owned(),
+        ))
+    });
+    Ok(named.collect())
+}
+
+/// The conversations with a deletion request, but for those that ran again
+/// after their deletion: they are like any other.
+pub(super) fn requested() -> anyhow::Result<HashSet<String>> {
+    let requests = crate::agents::lifecycle::list(&crate::agents::lifecycle::directory())?;
+    let standing = requests.iter().filter(|request| !request.ran_again);
+    Ok(standing
+        .map(|request| request.conversation_key.clone())
+        .collect())
+}
+
 /// Everything a verdict needs, read once for a listing or a pass.
 pub(super) struct Judge {
     pub(super) policy: Arc<Policy>,
@@ -236,7 +259,6 @@ pub(super) struct Judge {
     ephemeral: Arc<crate::agents::kept::Kept>,
     declared: Result<crate::agents::bindings::Store, String>,
     teams: Result<Arc<crate::agents::teams::Teams>, String>,
-    /// Each schedule's id, provider, and the session it reuses or targets.
     schedules: Result<Vec<(String, String, String)>, String>,
     /// The conversations with a deletion request in the lifecycle journal.
     requested: Result<HashSet<String>, String>,
@@ -261,20 +283,6 @@ impl Judge {
         master: Option<&str>,
         live: HashSet<String>,
     ) -> Self {
-        let schedules = vendetta_scheduler::records()
-            .map(|records| {
-                records
-                    .iter()
-                    .filter_map(|record| {
-                        Some((
-                            record.schedule.id.clone(),
-                            record.schedule.provider.clone(),
-                            record.target()?.to_owned(),
-                        ))
-                    })
-                    .collect()
-            })
-            .map_err(|error| format!("Schedules: {error:#}"));
         Self {
             policy,
             enabled,
@@ -284,15 +292,8 @@ impl Judge {
             declared: crate::agents::bindings::store()
                 .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::agents::teams::checked().map_err(|error| format!("Teams: {error}")),
-            schedules,
-            requested: crate::agents::lifecycle::list(&crate::agents::lifecycle::directory())
-                .map(|requests| {
-                    requests
-                        .iter()
-                        .map(|request| request.conversation_key.clone())
-                        .collect()
-                })
-                .map_err(|error| format!("Deletion requests: {error:#}")),
+            schedules: schedules().map_err(|error| format!("Schedules: {error:#}")),
+            requested: requested().map_err(|error| format!("Deletion requests: {error:#}")),
             master: master.map(str::to_owned),
             live,
         }

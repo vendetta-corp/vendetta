@@ -39,6 +39,8 @@ pub(crate) struct Kit {
     pub(crate) capabilities: Capabilities,
     /// Whether registrations and removals are refused unless this worker owns the home.
     pub(crate) guarded: bool,
+    /// Where transcripts gone from the path the worker knows were found, by their ids.
+    pub(crate) moved: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
 
 impl Deref for Kit {
@@ -132,6 +134,7 @@ impl Served {
                 id: declaration.id.to_string(),
                 capabilities: Capabilities::declared(&declaration.capabilities),
                 guarded: true,
+                moved: Arc::default(),
             },
             indexes: Mutex::default(),
             located: Mutex::default(),
@@ -278,11 +281,13 @@ impl Harness for Served {
         )
     }
 
-    fn turn_over(&self, session: &SessionRef) -> Result<Option<i64>> {
+    fn turn_over(&self, read: &TurnOverRead) -> Result<Option<i64>> {
         transcripts::turn_over(
             self.transcripts()?,
-            &session.session_id,
-            session.hint.as_deref(),
+            &read.session.session_id,
+            read.session.hint.as_deref(),
+            &read.work,
+            read.started_ms,
         )
     }
 
@@ -293,6 +298,10 @@ impl Harness for Served {
             self.kit.id
         );
         transcripts::log_part(self.transcripts()?, read)
+    }
+
+    fn said_since(&self, since: &SaidSince) -> Result<bool> {
+        transcripts::said_since(self.transcripts()?, since)
     }
 
     fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {

@@ -464,8 +464,8 @@ pub struct Router {
     /// chat, the newest listing of each conversation reported shown.
     shown: Option<HashMap<String, i64>>,
     chats: chats::Chats,
-    /// The app endpoint's `public_url`, for web links to references.
-    web_url: Option<String>,
+    /// Where web links to the app endpoint open, for references and changes.
+    web: Option<vendetta_protocol::WebClient>,
 }
 
 impl Router {
@@ -659,14 +659,14 @@ impl Router {
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),
-            web_url: None,
+            web: None,
         })
     }
 
-    /// The app endpoint's `public_url`: references that open nowhere else
+    /// Where the app endpoint's web links open: references that open nowhere else
     /// link to the web client there.
-    pub(crate) fn configure_web_links(&mut self, public_url: Option<String>) {
-        self.web_url = public_url;
+    pub(crate) fn configure_web_links(&mut self, web: Option<vendetta_protocol::WebClient>) {
+        self.web = web;
     }
 
     /// The worker holds agents' alerts until this transport reports their chat

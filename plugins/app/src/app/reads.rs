@@ -150,7 +150,7 @@ impl State {
         if clear.is_empty() || self.push.is_empty() {
             return;
         }
-        let notice = crate::apns::Notice::clearing(clear, self.unread());
+        let notice = crate::apns::Notice::clearing(clear, self.unread(), self.worker_id.clone());
         for push in &self.push {
             let _ = push.try_send(notice.clone());
         }
@@ -312,6 +312,7 @@ pub(super) fn notify_as(state: &mut State, message: &wire::Message, alerting: bo
         body,
         topic,
         fleet_key,
+        worker: state.worker_id.clone(),
         question,
         flagged,
         badge,
@@ -382,6 +383,7 @@ pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &s
         body: format!("{author}: {}", message.text),
         topic,
         fleet_key,
+        worker: state.worker_id.clone(),
         question: false,
         flagged: false,
         badge: state.unread(),

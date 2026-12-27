@@ -314,7 +314,7 @@ install_web() (
         fi
         return 0
     fi
-    (cd -- "$source" && bun install --frozen-lockfile --ignore-scripts >/dev/null && bun run build >/dev/null)
+    build_web "$source"
     fi
     mkdir -p -- "$(dirname -- "$destination")"
     staging="$(mktemp -d -- "${destination}.tmp.XXXXXXXX")"
@@ -331,6 +331,24 @@ install_web() (
         mv -- "$staging" "$destination"
     fi
 )
+
+build_web() (
+    cd -- "$1" && bun install --frozen-lockfile --ignore-scripts >/dev/null && bun run build >/dev/null
+)
+
+# Before a cargo build of PACKAGES: with vendetta-web among them, builds the web client in this
+# checkout and names it for crates/web/build.rs to pack.
+web_to_pack() {
+    [[ " $* " == *" vendetta-web "* ]] || return 0
+    local missing
+    missing="$(web_missing web)"
+    if [[ -n "$missing" ]]; then
+        printf 'vendetta-web holds the web client, which needs:\n%s\n' "$(sed 's/^/  - /' <<<"$missing")" >&2
+        return 1
+    fi
+    build_web web || return 1
+    export VENDETTA_WEB_DIST="$PWD/web/dist"
+}
 
 # The official apps (docs/marketplace.md) beside the web client; the owner's own,
 # in `marketplace/local`, stay.
@@ -745,6 +763,7 @@ obtain_binaries() (
     for package in "$@"; do
         args+=(-p "$package")
     done
+    web_to_pack "$@"
     cargo build --release --locked "${args[@]}" >&2
     release_dir
 )
@@ -777,10 +796,19 @@ install_record() {
     printf '%s/vendetta/install.toml\n' "${XDG_CONFIG_HOME:-$HOME/.config}"
 }
 
-# KEY's string in the install record FILE; nothing when absent.
+# KEY's string in the install record FILE; nothing when absent. A line in another form fails: read as
+# nothing, `plugins` would remove them all.
 record_value() {
     [[ -f "$1" ]] || return 0
-    sed -n "s/^$2 = \"\\(.*\\)\"\$/\\1/p" "$1" | sed 's/\\"/"/g; s/\\\\/\\/g' | head -n 1
+    local line
+    line="$(grep -E "^[[:space:]]*$2[[:space:]]*=" "$1" | head -n 1)" || true
+    [[ -n "$line" ]] || return 0
+    if ! grep -qE "^$2 = \"([^\"\\]|\\\\.)*\"\$" <<<"$line"; then
+        printf '%s: cannot read "%s". Write it as %s = "...", with nothing after it.\n' "$1" "$line" "$2" >&2
+        return 1
+    fi
+    line="${line#*\"}"
+    sed 's/\\"/"/g; s/\\\\/\\/g' <<<"${line%\"}"
 }
 
 # Writes the install record FILE: the groups chosen, and the checkout and commit built from,
@@ -880,13 +908,13 @@ uninstall() (
     fi
     local name
     if [[ "$system" == Darwin ]]; then
-        for name in notify schedule coordinator auth-broker; do
+        for name in notify schedule coordinator web auth-broker; do
             launchctl bootout "gui/$(id -u)/dev.vendetta.$name" >/dev/null 2>&1 || true
             rm -f -- "$HOME/Library/LaunchAgents/dev.vendetta.$name.plist"
         done
     else
         local units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" reload=""
-        for name in notify schedule coordinator auth-broker; do
+        for name in notify schedule coordinator web auth-broker; do
             if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
                 systemctl --user disable --now "vendetta-$name.service" >/dev/null 2>&1 || true
                 reload=1
@@ -983,8 +1011,8 @@ main() {
         chosen="$(all_plugins "$groups")"
     elif [[ -n "$asked" ]]; then
         chosen="$plugins"
-    elif [[ -f "$record" ]] && grep -q '^plugins = ' "$record"; then
-        chosen="$(record_value "$record" plugins)"
+    elif [[ -f "$record" ]] && grep -qE '^[[:space:]]*plugins[[:space:]]*=' "$record"; then
+        chosen="$(record_value "$record" plugins)" || return 1
     else
         chosen="$(default_plugins "$groups")"
         if [[ -e "$bin/vendetta" ]]; then

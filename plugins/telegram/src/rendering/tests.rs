@@ -446,7 +446,7 @@ fn a_progress_card_is_bold_lines_with_linked_items_and_literal_text() {
         ],
     }))
     .unwrap();
-    let card = |public_url| {
+    let card = |web| {
         let markdown = vendetta_chat_router::router::progress::card_markdown(
             &progress,
             |reference| {
@@ -455,7 +455,7 @@ fn a_progress_card_is_bold_lines_with_linked_items_and_literal_text() {
                     reference.hash
                 ))
             },
-            public_url,
+            web,
         );
         render(&markdown, Format::Markdown)
     };
@@ -464,7 +464,8 @@ fn a_progress_card_is_bold_lines_with_linked_items_and_literal_text() {
         card(None)[0].payload["text"],
         "Progress 1/2\n\nBuild\n✓ Fix *login* [x]\n\nRelease\n○ Ship_it"
     );
-    let rendered = card(Some("wss://vendetta.example:8443/v1"));
+    let web = vendetta_protocol::WebClient::new("wss://vendetta.example:8443/v1", None);
+    let rendered = card(web.as_ref());
     assert_eq!(rendered.len(), 1);
     assert_eq!(
         rendered[0].payload["text"],

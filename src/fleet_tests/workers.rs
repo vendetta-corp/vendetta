@@ -153,8 +153,8 @@ fn a_worker_asks_again_for_the_coordinators_app_address() {
     wait(
         || "A has the address, still on its first link".into(),
         || {
-            let told = std::fs::read_to_string(&kept).ok()?;
-            (told == "\"wss://fleet-app.example/v1\"").then_some(())
+            let told: Value = serde_json::from_slice(&std::fs::read(&kept).ok()?).ok()?;
+            (told["app_url"] == "wss://fleet-app.example/v1").then_some(())
         },
     );
 }

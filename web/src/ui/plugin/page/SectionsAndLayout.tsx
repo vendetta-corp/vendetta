@@ -2,7 +2,7 @@
 import { ArrowLeft, ArrowUpRight, ChevronRight, ListFilter } from "lucide-react";
 import { useId, useState } from "react";
 import { type UiAsk, type UiNode, type UiPage, childrenOf, readOf } from "../../../kit/ui";
-import { readLocal, writeLocal } from "../../../model/storage";
+import { readHere, writeHere } from "../../../model/storage";
 import { uiBusyKey } from "../../../model/slices/ui";
 import { store, useApp } from "../../../model/store";
 import { Button, ProviderIcon, cx } from "../../common";
@@ -197,15 +197,15 @@ const drawsSomething = (c: PageContext, key: string): boolean => !c.vis.blank.ha
 /** The sections open on this page on this device, by key: a `collapsed` one stays open as left. */
 const openKey = (plugin: string, page: string) => `ui:${plugin}:${page}:open`;
 function sectionOpen(plugin: string, page: string, key: string): boolean {
-  const kept = readLocal<unknown>(openKey(plugin, page), null);
+  const kept = readHere<unknown>(openKey(plugin, page), null);
   return Array.isArray(kept) && kept.includes(key);
 }
 function keepSectionOpen(plugin: string, page: string, key: string, open: boolean) {
-  const kept = readLocal<unknown>(openKey(plugin, page), null);
+  const kept = readHere<unknown>(openKey(plugin, page), null);
   const keys = new Set(Array.isArray(kept) ? kept.filter((k): k is string => typeof k === "string") : []);
   if (open) keys.add(key);
   else keys.delete(key);
-  writeLocal(openKey(plugin, page), keys.size ? [...keys] : null);
+  writeHere(openKey(plugin, page), keys.size ? [...keys] : null);
 }
 
 export function SectionNode({ k, node }: { k: string; node: UiNode }) {
