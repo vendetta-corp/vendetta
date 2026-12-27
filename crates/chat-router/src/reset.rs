@@ -614,7 +614,10 @@ impl Router {
             }
         };
         let Some(agent) = agent else {
-            return Ok(Terminated::Exited { continues: None });
+            return Ok(Terminated::Exited {
+                continues: None,
+                kept: true,
+            });
         };
         if self.state.topics[index].process_key != agent.process_key {
             self.bind_process(index, &agent);
@@ -624,6 +627,7 @@ impl Router {
             .replace(Pending::Terminate {
                 sequence,
                 delete: !stop,
+                kept: agent.kept,
             });
         self.save()?;
         // Told already, from elsewhere: `settle_exits` finishes it.
@@ -655,7 +659,10 @@ impl Router {
         );
         self.state.topics[index].pending = None;
         self.save()?;
-        Ok(Terminated::Exited { continues })
+        Ok(Terminated::Exited {
+            continues,
+            kept: agent.kept,
+        })
     }
 
     /// The topic's agent, when it may be ended now; none when it has exited
@@ -817,8 +824,8 @@ impl Router {
     pub(super) fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
         match self.terminate_topic(index, sequence, None)? {
             Terminated::Refused => Ok(()),
-            Terminated::Exited { .. } => {
-                let done = self.delete_exited(index, sequence);
+            Terminated::Exited { kept, .. } => {
+                let done = self.delete_exited(index, sequence, !kept);
                 // Its worker went before it was asked to delete anything.
                 match done.as_ref().err().and_then(sandboxes::refused) {
                     Some(why) => self.not_deleted(index, &why.to_string()),
@@ -842,14 +849,20 @@ impl Router {
     }
 
     /// Deletes the topic and conversation of an agent that has exited, and
-    /// drops what still waited for it.
-    pub(super) fn delete_exited(&mut self, index: usize, sequence: i64) -> Result<()> {
+    /// drops what still waited for it. With `unless_kept` one the owner keeps
+    /// by now stays: they marked it after they asked.
+    pub(super) fn delete_exited(
+        &mut self,
+        index: usize,
+        sequence: i64,
+        unless_kept: bool,
+    ) -> Result<()> {
         let key = self.state.topics[index].conversation_key.clone();
         self.drop_waiting(&key)?;
         // The owner's /delete deletes the conversation as the chooser's x
         // does: its history entry, and through each router's deletion
         // request every topic and chat bound to it, this one included.
-        match self.delete_conversation(index, sequence)? {
+        match self.delete_conversation(index, sequence, unless_kept)? {
             Conversation::Deleted => Ok(()),
             Conversation::Runs => self.kept_running(index),
             Conversation::Refused(why) => self.not_deleted(index, &why),
@@ -885,7 +898,12 @@ impl Router {
     /// Deletes the topic's exited conversation, unless another process runs it
     /// now: through the worker's own confirmed history deletion, or, another
     /// worker's, through that worker's. A failed deletion is never retried.
-    fn delete_conversation(&mut self, index: usize, sequence: i64) -> Result<Conversation> {
+    fn delete_conversation(
+        &mut self,
+        index: usize,
+        sequence: i64,
+        unless_kept: bool,
+    ) -> Result<Conversation> {
         let topic = &self.state.topics[index];
         let (key, process_key) = (topic.conversation_key.clone(), topic.process_key.clone());
         // Its exit reaches the history with the worker's next scan.
@@ -916,7 +934,7 @@ impl Router {
             return Ok(Conversation::Unrecorded);
         };
         let elsewhere = vendetta_protocol::worker_identity(&key).is_some();
-        let (method, args) = if elsewhere {
+        let (method, mut args) = if elsewhere {
             ("delete_agent", json!({"agent": key, "exited": true}))
         } else {
             let Ok(planned) = self.call("plan_history_deletion", json!({"id": id})) else {
@@ -928,6 +946,9 @@ impl Router {
             };
             ("delete_history", json!({"plan": planned["plan"]}))
         };
+        if unless_kept {
+            args["unless_kept"] = json!(true);
+        }
         // A late deletion's intent ends here; the claim explains an
         // interruption from now on, as it does for a direct /delete.
         let topic = &mut self.state.topics[index];
@@ -1039,8 +1060,12 @@ pub(super) fn runs_again(entries: &[Value], key: &str, process_key: &str) -> boo
 pub(super) enum Terminated {
     /// It was not signaled; its topic was told why.
     Refused,
-    /// It exited; `continues` is why what it was doing goes on without it.
-    Exited { continues: Option<String> },
+    /// It exited; `continues` is why what it was doing goes on without it, and
+    /// `kept` whether it was kept when that was asked.
+    Exited {
+        continues: Option<String>,
+        kept: bool,
+    },
     /// It was signaled and still runs; its topic waits for it to exit.
     /// `continues` as for an exit.
     Stopping { continues: Option<String> },

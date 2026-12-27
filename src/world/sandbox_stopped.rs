@@ -328,6 +328,31 @@ fn a_conversation_kept_in_a_sandbox_is_deleted_by_the_owner_alone() {
         .as_agent(&owner, "keep_agents", json!({"agents": keys, "kept": true}))
         .unwrap();
 
+    // Declared by the host's list, which the sandbox was not told of: kept as it
+    // is, it stays whichever refuses it.
+    wait("the host refuses a declared one to a manager", || {
+        use vendetta_agents::agents::bindings;
+        let declared = json!([{"folder": "/shop", "id": "one", "provider": "fixture",
+            "cwd": "/shop", "conversation_key": keys[0], "spec": {}}]);
+        let declared = serde_json::from_value(declared).unwrap();
+        let declare = |agents| {
+            host.worker
+                .run(|| {
+                    bindings::update(|store| {
+                        store.agents = agents;
+                        Ok(())
+                    })
+                })
+                .unwrap();
+        };
+        declare(declared);
+        let args = json!({"agent": keys[0], "for_manager": true});
+        let refused = host.worker.as_agent(&owner, "delete_agent", args).unwrap();
+        declare(Vec::new());
+        assert_eq!(refused["rejected"], true, "{refused}");
+        refused["reason"].as_str().unwrap().contains("declares it")
+    });
+
     let args = json!({"agent": keys[0], "exited": true});
     let kept = host
         .worker

@@ -436,3 +436,102 @@ fn another_worker_is_told_whom_a_deletion_is_for() {
         .unwrap();
     assert_eq!(said(), (false, true), "its manager's");
 }
+
+/// A mark set once the agent was told to stop still keeps its chat, one in the
+/// history or not: the marks are read under their own lock as it would go.
+#[test]
+fn a_chat_kept_while_its_agent_stops_stays() {
+    use vendetta_agents::agents::kept;
+    let worker = Worker::start("a", "");
+    for replied in [true, false] {
+        let folder = worker.0.dir.join(format!("stops-{replied}"));
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        let run = worker.0.start_agent(&folder, &format!("stops-{replied}"));
+        if replied {
+            worker.0.reply(&run, "Done.");
+        }
+        worker.0.status(&run, json!({"state": "idle"}));
+        let conversation = wait(
+            || "listed idle".into(),
+            || {
+                let agents = worker.call("list_agents", json!({}))["agents"].clone();
+                let mut agents = agents.as_array()?.iter();
+                let idle = |agent: &&Value| agent["pid"] == run.pid && agent["state"] == "idle";
+                Some(agents.find(idle)?["conversation_key"].as_str()?.to_owned())
+            },
+        );
+        let args = json!({"agent": conversation});
+        // The owner, so that no mark was there when it was asked.
+        let kept = thread::scope(|scope| {
+            let mut asked = None;
+            worker
+                .0
+                .run(|| {
+                    kept::update(|kept| {
+                        asked = Some(scope.spawn(|| worker.owner("delete_agent", args.clone())));
+                        wait(
+                            || "it stopped".into(),
+                            || (!alive(run.pid as i32)).then_some(()),
+                        );
+                        // Long enough for its exit to reach the history.
+                        thread::sleep(Duration::from_secs(1));
+                        kept::set(kept, std::slice::from_ref(&conversation), true)
+                    })
+                })
+                .unwrap();
+            asked.unwrap().join().unwrap()
+        });
+        assert_eq!(kept["rejected"], true, "{kept}");
+        let reason = kept["reason"].as_str().unwrap();
+        assert!(
+            reason.contains("stopped") && reason.contains("stays"),
+            "{kept}"
+        );
+        let marks = worker.0.run(kept::current);
+        assert!(marks.contains(&conversation), "its mark went");
+        if replied {
+            assert_eq!(history(&worker, &conversation).len(), 1);
+        }
+    }
+}
+
+/// A mark that waited for a deletion to end is refused: the chat is gone.
+#[test]
+fn a_mark_that_comes_after_the_deletion_is_refused() {
+    use vendetta_agents::agents::kept;
+    let worker = Worker::start("a", "");
+    let (run, conversation) = agent(&worker, "late");
+    end(&worker, &run, &conversation);
+    let caller = worker.0.owner();
+    let late = thread::scope(|scope| {
+        let mut late = None;
+        worker
+            .0
+            .run(|| {
+                kept::update(|_| {
+                    let keep = json!({"agents": [conversation], "kept": true});
+                    let worker = &worker;
+                    late =
+                        Some(scope.spawn(move || worker.0.as_agent(&caller, "keep_agents", keep)));
+                    // It has read the listing, and waits for the marks.
+                    thread::sleep(Duration::from_secs(2));
+                    let entry = vendetta_agents::agents::history::recorded(&conversation);
+                    let mut entry = entry.into_iter().next().unwrap();
+                    entry.exited = true;
+                    let state = vendetta_agents::agents::lifecycle::directory();
+                    let entries = [(entry.clone(), Vec::new())];
+                    let made = vendetta_agents::agents::lifecycle::prepare(&state, &entries)?;
+                    vendetta_agents::agents::history::delete(&entry)?;
+                    for request in &made {
+                        vendetta_agents::agents::lifecycle::recover_prepared(&state, request)?;
+                    }
+                    Ok(())
+                })
+            })
+            .unwrap();
+        late.unwrap().join().unwrap()
+    });
+    let late = format!("{:#}", late.unwrap_err());
+    assert!(late.contains("Unknown agent"), "{late}");
+    assert!(!worker.0.run(kept::current).contains(&conversation));
+}

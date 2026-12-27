@@ -68,7 +68,7 @@ pub(super) enum Told {
 }
 
 const KEPT: &str = "It is kept; stop keeping it first";
-const DECLARED: &str = "Its project's vendetta.toml declares it; only the owner deletes it";
+const KEPT_MEANWHILE: &str = "It was stopped, but its chat stays: it was kept meanwhile";
 
 /// Whether anything was said to `conversation` after `asked_ms`, or waits to be; an error is that
 /// it can't be told.
@@ -131,7 +131,7 @@ impl Control {
                     ));
                 }
                 if vendetta_agents::agents::bindings::is_declared(key, "") {
-                    return Ok(rejected(DECLARED));
+                    return Ok(rejected(vendetta_protocol::rpc::teams::DECLARED));
                 }
             }
             // That worker hears the owner ask, whoever asked here, and alone knows what
@@ -170,7 +170,8 @@ impl Control {
             // Its chats on this worker's own plugins are this worker's to
             // delete once that worker deleted it.
             if deleted.deleted
-                && let Some(topics) = self.delete_orphaned_chats(&deleted.agent, Told::NotYet)?
+                && let Some(topics) =
+                    self.delete_orphaned_chats(&deleted.agent, Told::NotYet, false)?
             {
                 deleted.topics = Some(deleted.topics.unwrap_or(0) + topics);
             }
@@ -218,7 +219,7 @@ impl Control {
         let managed = caller.is_some() || asked.for_manager;
         if managed {
             if vendetta_agents::agents::bindings::is_declared(&conversation, "") {
-                return Ok(rejected(DECLARED));
+                return Ok(rejected(vendetta_protocol::rpc::teams::DECLARED));
             }
         } else if !exited && self.master_conversation(&conversation)? {
             return Ok(rejected("The Master is never deleted; stop it instead"));
@@ -238,7 +239,8 @@ impl Control {
             .flatten()
             .filter(|entry| entry["conversation_key"] == conversation.as_str())
             .filter_map(|entry| entry["process_key"].as_str());
-        if !(exited && !asked.unless_kept && self.decides_for_owner())
+        let unless_kept = !exited || asked.unless_kept || !self.decides_for_owner();
+        if unless_kept
             && (vendetta_agents::agents::kept::is_kept(&kept, &conversation, "")
                 || processes.any(|process| kept.contains(process)))
         {
@@ -271,10 +273,11 @@ impl Control {
         if exited && !running.is_empty() {
             return Ok(rejected("It runs again"));
         }
-        let (topics, continues) = match self.stop_and_delete(&conversation, &running, true)? {
-            Ok(deleted) => deleted,
-            Err(reason) => return Ok(rejected(reason)),
-        };
+        let (topics, continues) =
+            match self.stop_and_delete(&conversation, &running, true, unless_kept)? {
+                Ok(deleted) => deleted,
+                Err(reason) => return Ok(rejected(reason)),
+            };
         Ok(vendetta_protocol::rpc::teams::AgentDeleted {
             agent: conversation,
             deleted: true,
@@ -293,12 +296,14 @@ impl Control {
     /// the history never records, leaves only Vendetta's own state, its
     /// teams and mutes among it, to forget; one whose history entry is gone
     /// leaves that and its chats. The number of chats and topics, and
-    /// why what it was doing goes on; why, when it left the conversation alone.
+    /// why what it was doing goes on; why, when it left the conversation alone:
+    /// with `unless_kept`, one kept by the time it would go stays, stopped.
     pub(crate) fn stop_and_delete(
         &mut self,
         conversation: &str,
         running: &[Value],
         settled: bool,
+        unless_kept: bool,
     ) -> Result<std::result::Result<(usize, Option<String>), &'static str>> {
         let mut continues = None;
         for agent in running {
@@ -327,6 +332,26 @@ impl Control {
                 ));
             }
         }
+        match self.delete_stopped(conversation, running, unless_kept) {
+            Ok(topics) => Ok(Ok((topics, continues))),
+            Err(error) if error.is::<vendetta_agents::agents::deletion::NowKept>() => {
+                Ok(Err(if running.is_empty() {
+                    KEPT
+                } else {
+                    KEPT_MEANWHILE
+                }))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// [`Self::stop_and_delete`] once `running` were stopped: the number of chats and topics.
+    fn delete_stopped(
+        &mut self,
+        conversation: &str,
+        running: &[Value],
+        unless_kept: bool,
+    ) -> Result<usize> {
         // Its exit reaches the history with the next scan.
         let deadline = Instant::now() + Duration::from_secs(5);
         let entry = loop {
@@ -352,16 +377,22 @@ impl Control {
                     // Its history entry is gone, aged out or deleted, but
                     // chats are still bound to it: they go as an exited
                     // conversation's do.
-                    if let Some(topics) = self.delete_orphaned_chats(conversation, Told::NotYet)? {
-                        return Ok(Ok((topics, continues)));
+                    if let Some(topics) =
+                        self.delete_orphaned_chats(conversation, Told::NotYet, unless_kept)?
+                    {
+                        return Ok(topics);
                     }
                     let processes: Vec<String> = running
                         .iter()
                         .filter_map(|agent| agent["process_key"].as_str())
                         .map(str::to_owned)
                         .collect();
-                    vendetta_agents::agents::deletion::forgotten(conversation, processes);
-                    return Ok(Ok((0, continues)));
+                    vendetta_agents::agents::deletion::forgotten(
+                        conversation,
+                        processes,
+                        unless_kept,
+                    )?;
+                    return Ok(0);
                 }
                 if recorded.iter().all(|entry| entry.exited) {
                     found = recorded.into_iter().next();
@@ -379,8 +410,13 @@ impl Control {
         };
         let plan = vendetta_agents::agents::deletion::exited(&self.terminals.server_key()?, entry)?;
         let topics = plan.entries[0].1.len();
-        vendetta_agents::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
-        Ok(Ok((topics, continues)))
+        vendetta_agents::agents::deletion::carry_out(
+            &plan,
+            &self.terminals,
+            self.caller(),
+            unless_kept,
+        )?;
+        Ok(topics)
     }
 
     /// Deletes the chats still bound to `conversation`, which no live agent
@@ -390,6 +426,7 @@ impl Control {
         &mut self,
         conversation: &str,
         told: Told,
+        unless_kept: bool,
     ) -> Result<Option<usize>> {
         let orphaned = vendetta_agents::agents::lifecycle::orphaned(conversation)?;
         if orphaned.is_empty() {
@@ -415,9 +452,15 @@ impl Control {
                 &plan,
                 &self.terminals,
                 self.caller(),
+                unless_kept,
             )?;
         } else {
-            vendetta_agents::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
+            vendetta_agents::agents::deletion::carry_out(
+                &plan,
+                &self.terminals,
+                self.caller(),
+                unless_kept,
+            )?;
         }
         Ok(Some(topics))
     }
@@ -536,6 +579,16 @@ impl Control {
             .filter_map(|value| value["process_key"].as_str().map(str::to_owned))
             .collect();
         store.update(|keys| {
+            // Deleted while this waited for the marks' lock: no mark brings it back.
+            if on {
+                let named: Vec<&str> = conversations.iter().map(String::as_str).collect();
+                if let Some(gone) = history::deleted_for_good(&named)
+                    .unwrap_or_default()
+                    .first()
+                {
+                    bail!("Unknown agent {gone}");
+                }
+            }
             vendetta_agents::agents::kept::set(keys, &conversations, on)?;
             if !on {
                 vendetta_agents::agents::kept::set(keys, &processes, false)?;

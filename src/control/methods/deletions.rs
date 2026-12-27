@@ -60,12 +60,12 @@ fn delete_bound_chats(control: &mut Control, name: &str, arguments: Value) -> Re
             Fate::Unsure => Ok(None),
             Fate::Gone if mine => Ok(Some(
                 control
-                    .delete_orphaned_chats(key, Told::Already)?
+                    .delete_orphaned_chats(key, Told::Already, false)?
                     .unwrap_or(0),
             )),
             Fate::Gone => {
                 let wrapped = vendetta_protocol::worker_key(worker, key).context("Invalid key")?;
-                let topics = control.delete_orphaned_chats(&wrapped, Told::Already)?;
+                let topics = control.delete_orphaned_chats(&wrapped, Told::Already, false)?;
                 Ok(Some(topics.unwrap_or(0)))
             }
         }
@@ -255,6 +255,7 @@ fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Resu
         &args.plan,
         &control.terminals,
         control.caller(),
+        !control.decides_for_owner(),
     )?;
     Ok(serde_json::to_value(SelectionDeleted { continues })?)
 }
@@ -336,7 +337,12 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
         "This conversation or its chats changed; review the deletion again"
     );
     control.require_kept_deletion(name, &fresh, args.unless_kept)?;
-    vendetta_agents::agents::deletion::carry_out(&fresh, &control.terminals, control.caller())?;
+    vendetta_agents::agents::deletion::carry_out(
+        &fresh,
+        &control.terminals,
+        control.caller(),
+        args.unless_kept || !control.decides_for_owner(),
+    )?;
     Ok(serde_json::to_value(
         vendetta_protocol::rpc::deletions::HistoryDeleted {},
     )?)

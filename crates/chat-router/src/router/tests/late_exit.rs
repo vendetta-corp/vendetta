@@ -503,6 +503,38 @@ fn a_collected_input_refused_before_it_was_sent_says_so() {
     assert_eq!(said(&harness, "uncertain"), 0);
 }
 
+/// A conversation the owner keeps once they sent /delete stays; one they kept
+/// already goes, as they asked for that one.
+#[test]
+fn a_conversation_kept_after_its_deletion_was_asked_stays() {
+    for before in [false, true] {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        harness.lock().agents[0]["kept"] = json!(before);
+        router.tick().unwrap();
+        harness.lock().close_stopping = true;
+        say(&mut router, &harness, 10, "/delete");
+        router.handle(&delete_click(&router, true)).unwrap();
+        exit(&harness);
+        harness.lock().history[0]["kept"] = json!(true);
+        router.tick().unwrap();
+        let deleted = harness.lock().lifecycle.clone();
+        assert!(router.state.topics[0].pending.is_none());
+        if before {
+            assert_eq!(deleted, ["conversation deleted"]);
+            continue;
+        }
+        assert!(deleted.is_empty(), "{deleted:?}");
+        assert!(!router.state.topics[0].deleted);
+        assert_eq!(
+            said(
+                &harness,
+                "nothing was deleted: the owner keeps this conversation"
+            ),
+            1
+        );
+    }
+}
+
 #[test]
 fn a_late_deletion_that_fails_is_said_and_not_tried_again() {
     let (directory, harness, mut router) = stopping("/delete");

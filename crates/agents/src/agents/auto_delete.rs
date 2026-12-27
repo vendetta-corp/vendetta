@@ -644,7 +644,7 @@ pub(super) fn pass(
         };
         let conversation = crate::agents::lifecycle::conversation(&entry);
         let result = crate::agents::deletion::exited(&server, entry).and_then(|plan| {
-            crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id())
+            crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id(), true)
         });
         match result {
             Ok(_) => {

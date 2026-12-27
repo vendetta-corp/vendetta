@@ -231,6 +231,16 @@ fn delete_member(
     if led {
         args["for_manager"] = json!(true);
     }
+    // Declared by this host's own list too, as the sandbox was last told it.
+    if args["for_manager"] == true && vendetta_agents::agents::bindings::is_declared(&key, "") {
+        use vendetta_protocol::rpc::teams::{AgentDeleted, DECLARED};
+        return Ok(Some(serde_json::to_value(AgentDeleted {
+            agent: key,
+            rejected: true,
+            reason: Some(DECLARED.into()),
+            ..AgentDeleted::default()
+        })?));
+    }
     let result = match forward_keys(control, links, "delete_agent", &args, fields, led) {
         // One its sandbox no longer knows, such as a Master that ended before
         // its first turn, whose chats remain here: the host deletes those.
