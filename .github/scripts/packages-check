@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""packages-check DIR: whether what .github/scripts/packages keeps in DIR is Ubuntu's: each InRelease in lists/ is
+signed by its key, each Packages is the one its InRelease names, each package in debs/ the one a Packages names,
+and nothing else is there. Says what is not, and fails."""
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import unquote
+
+KEYRING = os.environ.get('PACKAGES_KEYRING', '/usr/share/keyrings/ubuntu-archive-keyring.gpg')
+# apt's name for SUITE's file: the mirror, then its path, with _ for /.
+LIST = re.compile(r'(.+_dists_([a-z-]+)_)(InRelease|\w+_binary-\w+_Packages)')
+
+
+def files(folder):
+    """FOLDER's files; nothing but plain files may be in it."""
+    if folder.is_symlink() or not folder.is_dir():
+        sys.exit(f'packages-check: no folder {folder.name}')
+    found = sorted(folder.iterdir())
+    for path in found:
+        if path.is_symlink() or not path.is_file():
+            sys.exit(f'packages-check: not a plain file: {path.name!r}')
+    return found
+
+
+def sha256(path):
+    with path.open('rb') as file:
+        return hashlib.file_digest(file, 'sha256').hexdigest()
+
+
+def signed(path, suite):
+    """{file: SHA-256} of an InRelease, from the text its signature covers."""
+    lines = path.read_text().rstrip('\n').split('\n')
+    whole = (lines[0] == '-----BEGIN PGP SIGNED MESSAGE-----' and lines[-1] == '-----END PGP SIGNATURE-----'
+             and sum(line.startswith('-----BEGIN PGP') for line in lines) == 2)
+    said = subprocess.run(['gpgv', '-q', '--keyring', KEYRING, '--output', '-', str(path)], capture_output=True, text=True)
+    if not whole or said.returncode:
+        sys.exit(f'packages-check: not signed by Ubuntu: {path.name!r}')
+    if f'Suite: {suite}' not in said.stdout.splitlines():
+        sys.exit(f'packages-check: of another suite: {path.name!r}')
+    hashes = re.search(r'^SHA256:\n((?: .*\n?)+)', said.stdout, re.M)
+    return {name: digest for digest, _, name in map(str.split, hashes[1].splitlines())} if hashes else {}
+
+
+def main():
+    folder = Path(sys.argv[1])
+    lists, debs = files(folder / 'lists'), files(folder / 'debs')
+    if not lists or not debs:
+        sys.exit('packages-check: empty')
+    releases, indexes = {}, []
+    for path in lists:
+        name = LIST.fullmatch(path.name)
+        if not name:
+            sys.exit(f'packages-check: no list of apt\'s: {path.name!r}')
+        if name[3] == 'InRelease':
+            releases[name[1]] = signed(path, name[2])
+        else:
+            indexes.append((path, name[1], name[3].replace('_', '/')))
+    # PACKAGE_VERSION_ARCHITECTURE.deb, with %3a for a colon.
+    wanted = {path: tuple(map(unquote, path.name.removesuffix('.deb').split('_'))) for path in debs}
+    names, known = {name[0] for name in wanted.values()}, {}
+    for path, release, name in indexes:
+        if releases.get(release, {}).get(name) != sha256(path):
+            sys.exit(f'packages-check: not what its InRelease names: {path.name!r}')
+        for entry in path.read_text().split('\n\n'):
+            if entry.startswith('Package: ') and entry[9:].split('\n', 1)[0] in names:
+                field = dict(re.findall(r'^(Package|Version|Architecture|SHA256): (.*)$', entry, re.M))
+                known.setdefault((field['Package'], field['Version'], field['Architecture']), set()).add(field.get('SHA256'))
+    for path, name in wanted.items():
+        if not path.name.endswith('.deb') or sha256(path) not in known.get(name, ()):
+            sys.exit(f'packages-check: not what the lists name: {path.name!r}')
+    print(f'packages-check: {len(debs)} packages and {len(lists)} lists are Ubuntu\'s')
+
+
+if __name__ == '__main__':
+    main()
