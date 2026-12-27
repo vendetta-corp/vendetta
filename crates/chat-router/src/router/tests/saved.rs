@@ -966,7 +966,7 @@ fn ended(harness: &Arc<Mutex<Harness>>, closed: bool) {
     let agent = &mut h.resumed_agents.as_mut().unwrap()[0];
     (agent["state"], agent["saves_messages"]) = (json!("idle"), json!(true));
     if closed {
-        h.ended.insert("process-a".into(), "stopped".into());
+        h.ended.insert("process-a".into(), "stopped");
     }
     if let Some(receipt) = &mut h.input_receipt {
         receipt["id"] = json!("archive-a");

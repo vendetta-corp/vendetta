@@ -296,7 +296,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     };
     // Sent after its agent ended, or a stop of it began.
     let ended = past.is_some() && control.agent_ended(&args.id) || is_stopping(&process);
-    kept.starts = (ended && kept.owners).then(|| Starts {
+    kept.starts = (ended && kept.owners).then_some(Starts {
         after: process,
         times: 0,
         at_ms: 0,
