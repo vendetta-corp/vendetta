@@ -135,7 +135,7 @@ pub fn denying<'a>(
 }
 
 /// `logins` of a start of `harness` on `place`, where the ones in `fallen` fell
-/// back to its own as the coordinator lacks them: one a rule denies as its own
+/// back to its own as the coordinator lacks them: one whose fall a rule denies
 /// is the coordinator's again.
 pub fn unfallen(
     rules: Rules<'_>,
@@ -151,8 +151,22 @@ pub fn unfallen(
             rule.login.get(login) == Some(&Login::Own)
                 && start.logins.get(login) == Some(&Login::Own)
         });
-        let Some(login) = denied else { break };
-        start.logins.insert(*login, Login::Coordinator);
+        if let Some(login) = denied {
+            start.logins.insert(*login, Login::Coordinator);
+            continue;
+        }
+        // The rule names none of them, as where another's exception no longer
+        // matches: the first that lets it start goes back, else all.
+        for back in fallen.chunks(1).chain([fallen]) {
+            let mut tried = start.clone();
+            for login in back {
+                tried.logins.insert(*login, Login::Coordinator);
+            }
+            if denying(rules, place, harness, &tried).is_none() {
+                return tried.logins;
+            }
+        }
+        break;
     }
     start.logins
 }
@@ -541,6 +555,30 @@ mod tests {
         assert_eq!(after(&[(Claude, Own)], &[Codex]), [Own, Own]);
         assert_eq!(after(&[(Claude, Coordinator)], &[Claude]), [Own, Own]);
         assert_eq!(after(&[], &[Claude, Codex]), [Own, Own]);
+    }
+
+    /// Nor does a fall take a start out of the exception that allowed it.
+    #[test]
+    fn a_fallen_login_is_put_back_where_only_an_exception_allows_the_coordinators() {
+        use Login::{Coordinator, Own};
+        let after = |allowed: &[(LoginProvider, Login)]| {
+            let rules = [
+                rule(true, &["*"], None),
+                Rule {
+                    login: allowed.iter().copied().collect(),
+                    ..rule(false, &["omp"], None)
+                },
+            ];
+            let start = Logins::from([(Claude, Own), (Codex, Own)]);
+            let logins = unfallen(own(&rules), &mac(), "omp", start, &[Claude, Codex]);
+            [logins[&Claude], logins[&Codex]]
+        };
+        assert_eq!(after(&[(Claude, Coordinator)]), [Coordinator, Own]);
+        assert_eq!(after(&[(Codex, Coordinator)]), [Own, Coordinator]);
+        let both = [(Claude, Coordinator), (Codex, Coordinator)];
+        assert_eq!(after(&both), [Coordinator, Coordinator]);
+        // Nothing to put back lets it start: as it fell.
+        assert_eq!(after(&[(Native, Coordinator)]), [Own, Own]);
     }
 
     #[test]

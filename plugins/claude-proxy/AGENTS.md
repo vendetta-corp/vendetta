@@ -71,8 +71,9 @@ The owner's rules: change only when asked; add new ones here.
 - agy: `CLOUD_CODE_URL`, `USER_INFO_OVERRIDE_URL`, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, and the
   key (`vendetta-agy-…`) in agy's token file with a far expiry, so agy never refreshes it. A
   token file holding another login is never touched (agy then runs on it, unbridged); the key
-  leaves once the host is set to its own login, never because the coordinator signed out. The proxy reads only token and expiry, never
-  writes the keyring or file, and forwards only `POST /v1internal:METHOD` for `agy::METHODS`
+  leaves once the host is set to its own login, or an agy starts on its own (also one that fell
+  back), which could not sign in beside it; the coordinator's sign-out alone leaves it. The proxy
+  reads only token and expiry, never writes the keyring or file, and forwards only `POST /v1internal:METHOD` for `agy::METHODS`
   and `GET /userinfo`.
 - A target gets Codex and agy only where its `codex` and `agy` flags say: the host's agents
   always, a sandbox only by its own sharing entry, never by being shared Claude. The plugin
