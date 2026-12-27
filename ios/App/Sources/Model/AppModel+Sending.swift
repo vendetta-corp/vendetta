@@ -444,13 +444,18 @@ extension AppModel {
 
     /// The sends a restart lost (`lost`), each sent again once under its own
     /// client ID with its attachments; one this device can no longer send
-    /// shows as not sent, with why. One already on its way here is left to go.
+    /// shows as not sent, with why. One already on its way here is left to go,
+    /// its files first (`lostUploading`).
     func takeLost(_ events: [JSON]) {
         var seen: Set<String> = []
         for event in events where event["type"] == "lost" {
             for lost in event["sends"].array ?? [] {
-                guard let client = lost["client_id"].string, seen.insert(client).inserted,
-                    unanswered[client] == nil, uploadTasks[client] == nil, !lostUnsendable.contains(client),
+                guard let client = lost["client_id"].string, seen.insert(client).inserted else { continue }
+                if uploadTasks[client] != nil {
+                    lostUploading.insert(client)
+                    continue
+                }
+                guard unanswered[client] == nil, !lostUnsendable.contains(client),
                     let message = state.sent(clientId: client, in: lost["topic"].string)
                         ?? state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first
                 else { continue }
@@ -572,6 +577,7 @@ extension AppModel {
         }
         change { $0.discard(clientId: client) }
         unanswered[client] = nil
+        lostUploading.remove(client)
         forgetAttempt(client)
         localUploads[client] = nil
         release(message)

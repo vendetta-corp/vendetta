@@ -431,9 +431,11 @@ extension AppModel {
         state.sent(clientId: client, in: topic).flatMap { [.sending, .failed].contains($0.delivery) ? nil : $0 }
     }
 
-    /// Whether the chat shows Vendetta took the message as its files went up again: it is answered, and neither goes nor fails.
+    /// Whether the chat shows Vendetta took the message as its files went up again: it is answered, and neither goes nor
+    /// fails. Not one a restart lost meanwhile. Asked once, as the upload ends.
     private func takenMeanwhile(_ client: String, in topic: String?) -> Bool {
-        guard let taken = shownTaken(client, in: topic) else { return false }
+        guard lostUploading.remove(client) == nil, let taken = shownTaken(client, in: topic) else { return false }
+        unanswered[client] = nil
         forgetAttempt(client)
         letSleep(client)
         settleSend(client, .accepted(taken.id))
