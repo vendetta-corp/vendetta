@@ -621,6 +621,8 @@ fn binders_running(serving: &[(String, String)]) -> Result<()> {
 pub struct ChatsChanged {
     /// Every chat confirmed is still there, beside others.
     pub added: bool,
+    /// Those bound now, each with its process.
+    pub now: Vec<crate::agents::deletion::SeenChat>,
 }
 
 impl std::fmt::Display for ChatsChanged {
@@ -642,7 +644,14 @@ pub(super) fn chats_unchanged(
     }
     // One gone from any of them may be with a process the conversation runs in again.
     let added = pairs.all(|(now, confirmed)| confirmed.iter().all(|chat| now.contains(chat)));
-    Err(ChatsChanged { added })
+    let now = now.iter().zip(confirmed).flat_map(|(now, (entry, _))| {
+        let process = process(entry);
+        now.iter().map(move |chat| (process.clone(), chat.clone()))
+    });
+    Err(ChatsChanged {
+        added,
+        now: now.collect(),
+    })
 }
 
 pub fn prepare(directory: &Path, entries: &[(Entry, Vec<TopicRef>)]) -> Result<Vec<Request>> {
