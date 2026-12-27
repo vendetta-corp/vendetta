@@ -633,8 +633,7 @@ impl Router {
             Err(error) => {
                 delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
                 self.active()?;
-                if sandboxes::refused(&error).is_some() {
-                    self.release_refused(update, &error)?;
+                if self.release_known(update, &error)? {
                     None
                 } else {
                     if !self.state.topics.iter().any(|topic| {
