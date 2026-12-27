@@ -52,10 +52,9 @@ impl Hub {
             wire::Message::new(String::new(), topic.clone(), from, row.at_ms, kind, text)
         };
         let mut message = (message.flatten()).or_else(|| (!row.files.is_empty()).then(bare))?;
-        let id = |key: i64| format!("{}.{key}", row.chat);
-        message.id = id(row.key);
+        message.id = format!("{}.{}", row.chat, row.key);
         message.history = true;
-        message.reply_to = row.about.map(id);
+        message.reply_to = row.about.map(|key| format!("{}.{key}", row.chat));
         message.client_id = row.request.clone();
         message.receipt = match row.state.as_deref() {
             Some("waiting" | "given") => Some(wire::Receipt::Waiting),
