@@ -4,7 +4,6 @@ import * as chat from "../../kit/chatState";
 import type { Message } from "../../kit/models";
 import { type ServerLink, hostOf, serverLink } from "../../kit/serverLink";
 import { pairing } from "../../kit/support";
-import { apart } from "../apart";
 import { allKept } from "../local";
 import { type Place, choose, here, placeAt, placeHere } from "../servers";
 import { type HeldSend, heldSends, persistence } from "../storage";
@@ -32,7 +31,7 @@ export class ServersSlice {
    * with, and one with a pairing code, asks first.
    */
   serverLink(this: AppStore): boolean {
-    const link = apart ? serverLink(location.hash) : undefined;
+    const link = serverLink(location.hash);
     if (!link) return false;
     // The pairing page: loaded again, it is filled in from the link.
     if (!this.hasCredentials) {
@@ -61,7 +60,7 @@ export class ServersSlice {
 
   /** What a web link opens on this page's own server, `#/ROUTE`; none for another server's link, or one that pairs. */
   ownRoute(this: AppStore, link: ServerLink): string | undefined {
-    return !link.code && (link.host === hostOf(this.server ?? "") || (apart && placeAt(link.host)?.key === here)) ? link.hash : undefined;
+    return !link.code && (link.host === hostOf(this.server ?? "") || placeAt(link.host)?.key === here) ? link.hash : undefined;
   }
 
   /**

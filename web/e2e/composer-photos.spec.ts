@@ -67,7 +67,7 @@ test("removing a draft's last attachment forgets it", async ({ page }) => {
   await expect(tray(page)).toHaveCount(0);
   // The removal is written to this device's storage before the page goes.
   await expect.poll(() => page.evaluate(() => new Promise<number>((resolve) => {
-    const open = indexedDB.open("vendetta-drafts");
+    const open = indexedDB.open("vendetta-drafts.mock");
     open.onsuccess = () => {
       const count = open.result.transaction("attachments").objectStore("attachments").count();
       count.onsuccess = () => (open.result.close(), resolve(count.result));

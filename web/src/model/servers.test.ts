@@ -27,11 +27,10 @@ class Kept implements Storage {
 const HUB = "wss://hub.example/v1";
 let reloads = 0;
 
-/** A page load, in the same tab unless `tab` is new; `apart` as `vendetta-web` serves it. */
-async function page({ tab = false, apart = true, hash = "#/" } = {}) {
+/** A page load, in the same tab unless `tab` is new. */
+async function page({ tab = false, hash = "#/" } = {}) {
   location.hash = hash;
   if (tab) vi.stubGlobal("sessionStorage", new Kept());
-  vi.stubGlobal("document", { documentElement: { dataset: apart ? { apart: "" } : {} } });
   vi.resetModules();
   return import("./servers");
 }
@@ -253,15 +252,5 @@ describe("the servers a page at its own address keeps", () => {
     servers.pairNext({ url: "wss://other.example/v1", code: "CODE" });
     servers.credentials.clear();
     expect((await page()).nextPairing()).toBeUndefined();
-  });
-
-  it("leaves a page a host serves as it was: one pairing, under the names it always had", async () => {
-    const servers = await page({ apart: false });
-    servers.credentials.save({ server: HUB, token: "t" });
-    servers.writeHere("drafts", { root: "kept" });
-    expect(Object.keys(localStorage).sort()).toEqual(["vendetta.credentials", "vendetta.drafts"]);
-    const again = await page({ apart: false });
-    expect(again.credentials.load()).toEqual({ server: HUB, token: "t" });
-    expect(again.placeHere()).toBeUndefined();
   });
 });

@@ -1,15 +1,15 @@
 // The web client's service worker: it shows the server's Web Push notices,
-// as the iPhone app shows its pushes, and a click opens the chat. For a page at
-// an address of its own (`sw.js?keep`, src/model/apart.ts) it also keeps a copy
-// of the app, which opens while that server is off; for any other it keeps nothing.
+// as the iPhone app shows its pushes, and a click opens the chat. It also keeps a
+// copy of the app, which opens while the server of the page is off.
 
-const KEEP = new URL(self.location.href).searchParams.has("keep");
 // The build writes these three (vite.config.ts), so each build is a new worker:
 const BUILD = "";
 /** the app's files, kept together as one set; */
 const APP = [];
 /** and those only voice needs, large ones, each kept once used. */
 const LATER = [];
+/** Vite's dev server lists none, and there it keeps nothing. */
+const KEEP = APP.length > 0;
 
 const CACHE = `app-${BUILD}`;
 const VOICE = "voice";
@@ -114,11 +114,10 @@ function inFront(client) {
 const ASK = 400;
 
 /**
- * Whether the page in `client` shows the push itself. Only a page at an address of its own can be on
- * another server than the push came from; one that does not answer shows nothing.
+ * Whether the page in `client` shows the push itself: it may be on another server than the push came
+ * from. One that does not answer shows nothing.
  */
 function shows(client, topic, fleetKey) {
-  if (!KEEP) return true;
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = (event) => resolve(event.data === true);

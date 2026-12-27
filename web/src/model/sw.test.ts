@@ -45,8 +45,8 @@ async function answered(request: Request): Promise<Response> {
   return name in server ? new Response(server[name]) : new Response("", { status: 404 });
 }
 
-/** One build's worker, registered as `sw.js` with `query`. */
-function worker(build: string, query = "?keep") {
+/** One build's worker. */
+function worker(build: string) {
   const source = readFileSync("public/sw.js", "utf8")
     .replace('const BUILD = "";', `const BUILD = "${build}";`)
     .replace("const APP = [];", `const APP = ["./", "assets/app-${build}.js"];`)
@@ -55,7 +55,7 @@ function worker(build: string, query = "?keep") {
   const shown: string[] = [];
   const handlers: Record<string, (event: unknown) => void> = {};
   const self = {
-    location: { href: `${SITE}sw.js${query}` },
+    location: { href: `${SITE}sw.js` },
     skipWaiting: vi.fn(),
     clients: { claim: vi.fn(async () => {}), matchAll: async (): Promise<unknown[]> => windows },
     registration: { scope: SITE, showNotification: async (title: string) => void shown.push(title) },
@@ -116,8 +116,6 @@ describe("a push", () => {
       const shown = await worker("a").push(answers.map(client));
       expect(shown, JSON.stringify(answers)).toHaveLength(notices);
     }
-    // A page a host serves has no other server to be on: it is not asked.
-    expect(await worker("a", "").push([client()])).toHaveLength(0);
   });
 
   it("opens, clicked, in a tab of its server before one on another", async () => {
@@ -204,11 +202,7 @@ describe("the kept copy of the app", () => {
     expect(await d.open("assets/app-a.js")).toBe("script a");
   });
 
-  it("is kept only for a page at its own address, and only that address's files", async () => {
-    const plain = worker("a", "");
-    await plain.install();
-    expect([...caches.sets.keys()]).toEqual([]);
-    expect(await plain.open("", "navigate")).toBeUndefined();
+  it("holds only that address's files", async () => {
     const a = worker("a");
     await a.install();
     expect(await a.open("elsewhere", "navigate")).toBeUndefined();

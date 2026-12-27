@@ -1,7 +1,7 @@
 //! The page at this endpoint's own address, where the web app once was: it sends old links and
 //! bookmarks on to the web app's address ([`vendetta_protocol::WebClient`]), or says how to run one. The
 //! web app itself is a program of its own (`crates/web`). It asks for the icon to tell a server that
-//! refuses its address from one that is off (`answers` in `web/src/model/apart.ts`). Anything
+//! refuses its address from one that is off (`answers` in `web/src/model/hosts.ts`). Anything
 //! asking to upgrade goes on to the WebSocket handshake.
 use anyhow::{Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};

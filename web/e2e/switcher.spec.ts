@@ -14,7 +14,7 @@ test("a chat opened inside a folded project and team is shown selected in the li
   await expect(shown).toHaveClass(/is-selected/);
   await expect(shown).toBeInViewport();
   // Its project and team stay unfolded.
-  expect(await page.evaluate(() => [localStorage.getItem("vendetta.collapsedProjects"), localStorage.getItem("vendetta.foldedTeams")])).toEqual(["[]", "[]"]);
+  expect(await page.evaluate(() => [localStorage.getItem("vendetta.mock.collapsedProjects"), localStorage.getItem("vendetta.mock.foldedTeams")])).toEqual(["[]", "[]"]);
   await page.goBack();
   await expect(page).toHaveURL(/#\/topic\/t4$/);
   await expect(row(page, "Checkout copy")).toHaveClass(/is-selected/);

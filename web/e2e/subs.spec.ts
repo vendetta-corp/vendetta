@@ -8,7 +8,7 @@ async function open(page: Page, route = "#/topic/t4", features: { transcription?
   await fetch(`${MOCK}/reset`);
   if (features.transcription) await fetch(`${MOCK}/features?transcription=true`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: "mock-token" }])));
   await page.goto("/" + route);
   await page.reload();
   await online(page);

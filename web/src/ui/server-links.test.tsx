@@ -20,7 +20,7 @@ beforeEach(() => {
   Object.defineProperty(location, "reload", { configurable: true, value: reload });
 });
 
-const open = (route: string) => openApp(route, { apart: true, prefs: { servers: JSON.stringify(SERVERS), server: '"one"' } });
+const open = (route: string) => openApp(route, { prefs: { servers: JSON.stringify(SERVERS), server: '"one"' } });
 const line = () => document.querySelector(".server-line");
 const chosen = () => localStorage.getItem("vendetta.server");
 

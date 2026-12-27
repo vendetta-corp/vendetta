@@ -19,7 +19,6 @@ import { type UiContribution } from "../kit/ui";
 import { type KeptVoice } from "../kit/voice";
 import type * as Wire from "../kit/wire";
 import { AlertPlayer } from "./alerts";
-import { apart } from "./apart";
 import { CommandLine } from "./commandLine";
 import { MarkStore } from "./marks";
 import { MediaGrants } from "./media";
@@ -475,7 +474,7 @@ export class AppStore {
       this.device = stored.device;
     }
     // Another tab ended this pairing: what this one shows goes with it.
-    if (apart && stored)
+    if (stored)
       window.addEventListener("storage", ({ key }) => {
         if (this.over || (key !== null && key !== "vendetta.servers") || placeHere()) return;
         this.over = true;

@@ -399,12 +399,11 @@ describe("messages", () => {
 
   it("takes a pairing link or a code in one field, as iOS does", () => {
     const link = "vendetta://pair?url=wss://a.example.ts.net/v1&code=ABCDE-FGHJK-LMNPQ-RSTUV";
-    expect(enteredPairing(link, "", undefined)).toEqual({ url: "wss://a.example.ts.net/v1", code: "ABCDEFGHJKLMNPQRSTUV" });
-    expect(enteredPairing(link, "b.example.ts.net", "wss://c.example.ts.net/v1")?.url).toBe("wss://a.example.ts.net/v1");
-    expect(enteredPairing("abcde fghjk lmnpq rstuv", "b.example.ts.net", "wss://c.example.ts.net/v1")?.url).toBe("wss://b.example.ts.net/v1");
-    expect(enteredPairing("abcde fghjk lmnpq rstuv", "", "wss://c.example.ts.net/v1")?.url).toBe("wss://c.example.ts.net/v1");
-    expect(enteredPairing("abcde fghjk lmnpq rstuv", "", undefined)).toBeUndefined();
-    expect(enteredPairing("short", "", "wss://c.example.ts.net/v1")).toBeUndefined();
+    expect(enteredPairing(link, "")).toEqual({ url: "wss://a.example.ts.net/v1", code: "ABCDEFGHJKLMNPQRSTUV" });
+    expect(enteredPairing(link, "b.example.ts.net")?.url).toBe("wss://a.example.ts.net/v1");
+    expect(enteredPairing("abcde fghjk lmnpq rstuv", "b.example.ts.net")?.url).toBe("wss://b.example.ts.net/v1");
+    expect(enteredPairing("abcde fghjk lmnpq rstuv", "")).toBeUndefined();
+    expect(enteredPairing("short", "b.example.ts.net")).toBeUndefined();
   });
 
   it("parses pairing links", () => {

@@ -10,7 +10,7 @@ test("pairs with a code and shows the chat list", async ({ page }) => {
   await page.getByRole("button", { name: "Pair", exact: true }).click();
   await expect(row(page, "Master")).toBeVisible();
   await expect(row(page, "Web client parity")).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("vendetta.credentials")!).token)).toBe("mock-token");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("vendetta.servers")!)[0].token)).toBe("mock-token");
 });
 
 test("refuses a wrong pairing code", async ({ page }) => {

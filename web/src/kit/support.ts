@@ -25,14 +25,9 @@ export function pairing(server: string, code: string): PairingLink | undefined {
 }
 
 /** What the owner entered by hand: a whole pairing link in the code field (it carries its
- * server), else the code with the server typed under "Another server", else with `last`. */
-export function enteredPairing(code: string, server: string, last: string | undefined): PairingLink | undefined {
-  return found(kit.linkEnteredPairing(code, server, last, LOOPBACK_PLAIN));
-}
-
-/** The endpoint on this page's own origin, where the messaging plugin serves the app. */
-export function sameOriginServer(location: Location): string {
-  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1`;
+ * server), else the code with the server typed under Server. */
+export function enteredPairing(code: string, server: string): PairingLink | undefined {
+  return found(kit.linkEnteredPairing(code, server, undefined, LOOPBACK_PLAIN));
 }
 
 /**
