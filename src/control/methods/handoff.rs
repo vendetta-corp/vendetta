@@ -16,6 +16,8 @@ pub(super) struct Named {
     pub(super) waited: bool,
 }
 
+/// Why a manager was not told: no such agent is listed.
+pub(super) const MANAGER_NOT_RUNNING: &str = "The manager is not running";
 /// How long a new manager has to take its brief.
 pub(super) const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `create_agent` waits for a new agent to take its first message
@@ -397,7 +399,7 @@ impl Control {
                     if update && vendetta_agents::agents::bindings::hold_for_wake(manager, text)? {
                         return Ok(None);
                     }
-                    return Ok(Some("The manager is not running".into()));
+                    return Ok(Some(MANAGER_NOT_RUNNING.into()));
                 };
                 let id = agent["id"].as_str().unwrap_or_default().to_owned();
                 keyed = agent["conversation_key"]

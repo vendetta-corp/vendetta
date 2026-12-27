@@ -1,6 +1,7 @@
 //! Alert routing, message and HUD formatting, transcript reply lookup,
 //! sandbox alert budgets, and activity feed entries.
 
+use super::EXPIRY;
 use super::transitions::{Awaiting, Observed};
 use crate::control::server::Server;
 use std::{
@@ -765,6 +766,43 @@ impl Router<'_> {
             members_left: 0,
             fallback: None,
         }
+    }
+
+    /// The owner's alert for an event no manager took that a restart left without
+    /// one: none for an exit, nor for an approval, which alerted them at once.
+    pub(super) fn kept_alert(
+        &self,
+        event: &relay::Event<()>,
+        listed: &HashMap<String, Observed>,
+    ) -> Option<Alert> {
+        let activity = match event.kind {
+            relay::Kind::Finished => Activity::Completed,
+            relay::Kind::Question => Activity::Input,
+            relay::Kind::Error => Activity::Error,
+            relay::Kind::Limited => Activity::Limited,
+            relay::Kind::Approval | relay::Kind::Exited => return None,
+        };
+        let listed = listed.get(&event.process);
+        let title = shown_title(&event.title, &event.member, listed);
+        let master = listed.is_some_and(|listed| listed.master);
+        let pane = listed.map_or("", |listed| listed.pane.as_str());
+        let message = Message::from_parts(
+            &event.provider,
+            activity,
+            &title,
+            &event.member,
+            None,
+            master,
+            self.settings,
+        )?;
+        let named = (title.as_str(), event.project.as_str(), pane);
+        Some(Alert {
+            key: event.member.clone(),
+            updated_ms: event.at_ms,
+            message: Arc::new(message),
+            hud: hud_notice(&event.provider, activity, named, master, &event.text),
+            expiry: EXPIRY,
+        })
     }
 
     /// Alerts the owner, unless a sandbox's agents spent their budget: it

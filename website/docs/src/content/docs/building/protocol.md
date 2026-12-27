@@ -2636,7 +2636,8 @@ says who speaks, for `send_message`, `send_image`, `create_agent`, and `deliver_
 asking worker decided it; without one the words are `unconfirmed`. The worker that runs the call
 keeps its answer under `request_id`, a refusal too, whatever its method, as for
 [retried commands](#retried-commands), and gives it to the same asking worker alone. A refusal,
-and the answer of a method not listed there, is never saved: after a restart it is uncertain.
+and the answer of a method not listed there (but for `team_update`), is never saved: after a
+restart it is uncertain.
 
 A worker on a [host](#hosts) another worker made is refused each of these `provisioned_host:`,
 and reaches no other worker, but for what is its own: `coordinator_app`, `lease_acquire`
@@ -2808,7 +2809,8 @@ from the copy it last heard, never its saved file. A
 worker's first link adds what it held alone with `shared_merge {store, value}`. While the
 coordinator is down, a change is refused `coordinator_unreachable`. A team update for a
 manager on another worker goes there as `team_update {manager, text, update, name,
-request?}`, which only the coordinator's link may call. From a [host](#hosts) another worker
+request?}`, which only the coordinator's link may call. An `update` for a manager not running
+is refused `worker_starting` in that worker's first 3 minutes: ask again. From a [host](#hosts) another worker
 made, the coordinator passes on a team update alone, to a manager with an agent of that host
 in its team, six a minute, and adds `host`; the manager gets the text quoted. A manager's `create_agent {place}`
 on another worker adds the agent to its team, muted, and answers `team` and `muted`; it
