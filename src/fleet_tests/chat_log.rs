@@ -99,15 +99,16 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
         b.0.as_agent(&one, "chat_log_page", page.clone()),
     );
 
-    // The one before `/clear` is in no list of agents, and goes alone.
+    // The newer one goes alone: the one its process left by `/clear` is still listed and read.
     let there = |key: &str| vendetta_protocol::worker_key(&id, key).unwrap();
-    let deleted = app.call("delete_agent", json!({"agent": there(&before)}));
+    let deleted = app.call("delete_agent", json!({"agent": there(&after)}));
     assert_eq!(deleted.unwrap()["deleted"], true);
     let log = b.state().join("log");
-    gone("the chat before /clear", || {
-        holds(&log, "said-before-clear") || copies.holds("said-before-clear")
+    gone("the chat after /clear", || {
+        holds(&log, "said-after-clear") || copies.holds("said-after-clear")
     });
-    copies.same(&b, &id, &["said-after-clear", "said-while-reading"]);
+    copies.same(&b, &id, &["said-before-clear"]);
+    let page = json!({"worker": id, "chat": chat(&after)});
     assert!(app.call("chat_log_page", page).is_err());
 
     // Off, its copy is there still, and can be deleted.
@@ -116,13 +117,12 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
         || "B is off".into(),
         || listed(&app)[0]["as_of_ms"].as_i64().map(drop),
     );
-    let page = json!({"worker": id, "chat": chat(&after)});
+    let page = json!({"worker": id, "chat": chat(&before)});
     let copied: LogPage = ask(&app, "chat_log_page", page);
-    let said = ["Go", "said-after-clear", "Go", "said-while-reading"];
-    assert_eq!(texts(&copied), said);
-    let deleted = app.call("delete_agent", json!({"agent": there(&after)}));
+    assert_eq!(texts(&copied), ["Go", "said-before-clear"]);
+    let deleted = app.call("delete_agent", json!({"agent": there(&before)}));
     assert_eq!(deleted.unwrap()["deleted"], true);
-    assert!(!copies.holds("said-after-clear"));
+    assert!(!copies.holds("said-before-clear"));
     let chats: LogChats = ask(&app, "chat_log_chats", json!({"worker": id}));
     assert_eq!(chats.chats, []);
 }

@@ -94,8 +94,8 @@ impl Control {
         let (key, exited) = (asked.agent.as_str(), asked.exited);
         // Before anything that takes a while: it would seem asked later. An earlier time only keeps
         // more.
-        let ago = asked.asked_ms_ago;
-        let ago = ago.map(|ago| chrono::Utc::now().timestamp_millis() - ago.max(0));
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let ago = asked.asked_ms_ago.map(|ago| now_ms - ago.max(0));
         let asked_ms = ago.into_iter().chain(asked.asked_at_ms).min();
         let rejected = |reason: &str| vendetta_protocol::rpc::teams::AgentDeleted {
             agent: key.to_owned(),
@@ -153,7 +153,11 @@ impl Control {
                 Err(error)
                     if caller.is_none()
                         && error.to_string().starts_with("worker_unreachable")
-                        && crate::worker::fleet::delete_later(key, exited) =>
+                        && crate::worker::fleet::delete_later(
+                            key,
+                            exited,
+                            asked_ms.unwrap_or(now_ms),
+                        ) =>
                 {
                     vendetta_protocol::rpc::teams::AgentDeleted {
                         agent: key.to_owned(),

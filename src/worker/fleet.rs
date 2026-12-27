@@ -2013,13 +2013,13 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     )
 }
 
-/// Leaves the owner's deletion of `key`, whose worker is not linked, with the
+/// Leaves the owner's deletion of `key` at `asked_at_ms`, whose worker is not linked, with the
 /// coordinator; whether it took it.
-pub fn delete_later(key: &str, exited: bool) -> bool {
+pub fn delete_later(key: &str, exited: bool, asked_at_ms: i64) -> bool {
     let Some(link) = link() else {
         return false;
     };
-    let asked = json!({"agent": key, "exited": exited});
+    let asked = json!({"agent": key, "exited": exited, "asked_at_ms": asked_at_ms});
     match ask(&link, "fleet_delete_later", asked, CALL_TIME) {
         Ok(_) => true,
         Err(error) => {

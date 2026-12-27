@@ -1494,7 +1494,7 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
   with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
   far. `anew`: read that computer's chats again.
 - `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
-- `delete {worker, chat}` → `{deleted, message?}`: everywhere, as Delete does.
+- `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does.
 
 A row has `key`, its name, which never changes; `n`, its place, absent while a message waits; and
 `rev`: a later one replaces the row with its `key`. Order is by `n`, then the waiting ones by `key`.
