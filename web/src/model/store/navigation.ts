@@ -1,6 +1,5 @@
 // Navigation: routes, deep links, push targets, endpoint carry-switch, sidebar focus, and view projection.
 import * as chat from "../../kit/chatState";
-import { type CarryTopic } from "../../kit/connect";
 import { type Ref, type Reference, parseReference, withoutReferenceLink } from "../../kit/references";
 import { readable } from "../../kit/serverLink";
 import { chatVisit, projectVisit, withVisit } from "../../kit/switcher";
@@ -349,39 +348,6 @@ export class NavigationSlice {
   managerNameOf(this: AppStore, topic: string): string | undefined {
     const first = managersOf(this.state, topic).find((id) => !this.state.topics[id].master);
     return first ? this.state.topics[first].title : undefined;
-  }
-
-  carryTopics(this: AppStore): CarryTopic[] {
-    return Object.values(this.state.topics).map((topic) => ({ id: topic.id, fleet_key: topic.fleetKey }));
-  }
-
-  /** Whether chat `topic` is open and waits for the new endpoint to name it. */
-  carrying(this: AppStore, topic: string | undefined): boolean {
-    return this.route.kind === "topic" && this.route.topic === topic && (this.switching || this.carryWaiting.has(topic ?? ""));
-  }
-
-  /** Moves the open chat and the drafts to the new endpoint's chats of the same conversations.
-   *  A just-started endpoint may name a chat only after its snapshot: it stays open, its draft
-   *  kept, until a later change names it, and closes after the kit's `carryWaitMs`. */
-  carry(this: AppStore, moves: string | undefined) {
-    if (!moves) return;
-    const { opens, waiting, drafts } = JSON.parse(moves) as { opens: Record<string, string | null>; waiting: string[]; drafts: Record<string, string> };
-    this.carryWaiting = new Set(waiting);
-    if (JSON.stringify(drafts) !== JSON.stringify(this.drafts)) {
-      this.drafts = drafts;
-      writeHere("drafts", drafts);
-    }
-    const open = this.route.kind === "topic" ? this.route.topic : undefined;
-    if (open && open in opens && opens[open] !== open) this.show(opens[open] ? { kind: "topic", topic: opens[open] } : { kind: "home" }, true);
-    this.changed();
-  }
-
-  /** The wait for chats the new endpoint did not name ran out: those still unnamed close. */
-  carryGiveUp(this: AppStore) {
-    const gone = this.carrySwitch.giveUp().filter((id) => !this.state.topics[id]);
-    this.carryWaiting = new Set();
-    if (this.route.kind === "topic" && this.route.topic !== undefined && gone.includes(this.route.topic)) this.show({ kind: "home" }, true);
-    this.changed();
   }
 
   /** The address that changed, as the screen shown. */

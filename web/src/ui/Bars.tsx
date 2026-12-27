@@ -1,5 +1,5 @@
 // Lines around the chat: connection, find, the queue, and the listening player.
-import { ChevronDown, ChevronUp, GripVertical, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, Server, SkipBack, Trash2, WifiOff, X } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
 import { queuedEdited, queuedShown } from "../kit/mentions";
@@ -13,7 +13,6 @@ import { Button, Dialog, Spinner, cx } from "./common";
 export function ConnectionBanner() {
   const link = useApp((s) => s.link);
   const refreshing = useApp((s) => s.isRefreshing);
-  const direct = useApp((s) => s.direct);
   const outdated = useApp((s) => s.workerOutdated);
   const shutOut = useApp((s) => s.shutOut);
   const misses = useApp((s) => s.misses);
@@ -33,15 +32,8 @@ export function ConnectionBanner() {
         <Spinner size={14} label="Refreshing" /> Refreshing
       </div>
     );
-  // The coordinator is not answering: a worker serves directly, until it is back.
   // An install replaced the worker's binary while it ran: it asks for a restart.
-  if (link.kind === "online" && (direct || outdated))
-    return (
-      <>
-        {direct && <DirectBanner name={direct.name} />}
-        {outdated && <OutdatedBanner />}
-      </>
-    );
+  if (link.kind === "online" && outdated) return <OutdatedBanner />;
   if (link.kind === "online" || link.kind === "idle") return null;
   if (shutOut && link.kind !== "refused") return <ShutOutBanner host={shutOut} />;
   // Said until it answers, through each new try: one that was online may only have blinked.
@@ -94,25 +86,6 @@ function ShutOutBanner({ host }: { host: string }) {
       {open && (
         <Dialog title="Allow this page" onClose={() => setOpen(false)}>
           <AllowPage host={host} />
-        </Dialog>
-      )}
-    </>
-  );
-}
-
-/** "Direct to NAME", which says why when tapped, as iOS does. */
-function DirectBanner({ name }: { name: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button type="button" className="banner banner--button" role="status" onClick={() => setOpen(true)}>
-        <Server size={14} aria-hidden /> Direct to {name}
-      </button>
-      {open && (
-        <Dialog title={`Direct to ${name}`} onClose={() => setOpen(false)}>
-          <p>
-            Your coordinator isn't answering, so this browser talks to {name} directly. It moves back once the coordinator answers.
-          </p>
         </Dialog>
       )}
     </>

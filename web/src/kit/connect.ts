@@ -8,17 +8,11 @@ export type { WorkerAddress };
 /** What stands in a chat's message box while its sandbox `name` is down. */
 export const sandboxDownNote = (name: string): string => kit.sandboxDownNote(name);
 
-/** When the kit would go to a worker by itself, in ms: the iPhone app does, the web app never asks. */
-export const ConnectTimers = { fallback: 10_000, retry: 30_000 };
-
 export class Endpoints {
   private inner: kit.Endpoints;
 
-  constructor(
-    readonly coordinator: string,
-    timers: { fallback: number; retry: number } = ConnectTimers,
-  ) {
-    this.inner = new kit.Endpoints(coordinator, timers.fallback, timers.retry);
+  constructor(readonly coordinator: string) {
+    this.inner = new kit.Endpoints(coordinator);
   }
 
   /** The `workers` a `welcome`, `snapshot`, or `workers` event carried; absent reads as none. */
@@ -71,10 +65,4 @@ export class Endpoints {
   load(saved: string): boolean {
     return this.inner.load(saved);
   }
-}
-
-/** A chat as a switch of endpoints needs it. */
-export interface CarryTopic {
-  id: string;
-  fleet_key?: string;
 }

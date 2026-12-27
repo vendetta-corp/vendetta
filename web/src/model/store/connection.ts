@@ -15,15 +15,11 @@ import { pushesFromHere, pushesOn } from "../servers";
 import { type Credentials, type LinkState, type NetworkPath, Session, pathReconnects } from "../session";
 import { base64ToBlob, credentials, draftAttachments, heldSends, keptVoice, persistence, readHere, writeHere, writeLocal } from "../storage";
 import { uploads as uploaded } from "../upload";
-import { testMs } from "../words";
 import type { AppStore } from "../store";
-import { FETCH_PREFIX, type LostSend, PAGE_SEND_DROPPED, PASSED_ON, REQUESTS, UNCONFIRMED, currentPath } from "./types";
+import { FETCH_PREFIX, type LostSend, PAGE_SEND_DROPPED, PASSED_ON, REQUESTS, currentPath } from "./types";
 
 /** How long unpairing waits for the browser to end its push subscription. */
 const UNSUBSCRIBE_MS = 5000;
-
-/** The owner chooses the server: a silent coordinator is waited for. */
-const NEVER = { fallback: Number.POSITIVE_INFINITY, retry: Number.POSITIVE_INFINITY };
 
 export class ConnectionSlice {
   /** Reads the history held again shortly, once for a burst of chat changes. */
@@ -62,29 +58,22 @@ export class ConnectionSlice {
     this.shutOut = undefined;
     this.misses = 0;
     // A coordinator's workers, kept from the last run.
-    const endpoints = new Endpoints(url, NEVER);
+    const endpoints = new Endpoints(url);
     this.endpoints = endpoints;
     const saved = readHere<string | null>("endpoints", null);
     if (saved) endpoints.load(saved);
-    this.direct = null;
     this.coordinator = endpoints.hasWorkers();
     this.pairedWorker = endpoints.pairedWorker();
     const session = new Session({
       url,
       endpoints,
-      onEndpoint: (direct) => {
+      onEndpoint: () => {
         writeHere("endpoints", endpoints.save());
         const coordinator = endpoints.hasWorkers();
         const paired = endpoints.pairedWorker();
-        if (direct?.id === this.direct?.id && coordinator === this.coordinator && paired === this.pairedWorker) return;
-        // Another endpoint: its snapshot names the same chats by other ids.
-        if (direct?.id !== this.direct?.id) {
-          this.carrySwitch.switched(JSON.stringify(this.carryTopics()));
-          this.switching = true;
-        }
+        if (coordinator === this.coordinator && paired === this.pairedWorker) return;
         // A worker that names no `self_worker` any more left its coordinator: its fleet goes.
         if (this.pairedWorker && !paired) this.takeWorkers([]);
-        this.direct = direct;
         this.coordinator = coordinator;
         this.pairedWorker = paired;
         this.changed();
@@ -242,7 +231,7 @@ export class ConnectionSlice {
 
   /** The first connection failed: whether its host is off, or refuses this page. */
   async askShutOut(this: AppStore) {
-    const server = this.direct?.url ?? this.server;
+    const server = this.server;
     if (this.wasOnline || !server || !(await answers(server)) || this.wasOnline) return;
     this.shutOut = new URL(server).host;
     this.changed();
@@ -327,8 +316,7 @@ export class ConnectionSlice {
   /**
    * Sends, stops, and interrupts the last connection wrote and heard nothing
    * of go again once, under the same IDs: Vendetta answers one it had with its
-   * first reply and runs nothing twice. Another server never had them, and would
-   * run what the last one ran already: there they read as not confirmed.
+   * first reply and runs nothing twice.
    */
   sendUnanswered(this: AppStore) {
     for (const [clientId, held] of [...this.unanswered]) {
@@ -337,18 +325,13 @@ export class ConnectionSlice {
         this.unanswered.delete(clientId);
         continue;
       }
-      if (held.server !== this.direct?.id) {
-        this.unanswered.delete(clientId);
-        this.failLocal(clientId, UNCONFIRMED);
-        continue;
-      }
       held.again = true;
       void this.sendOwned(held.frame, clientId, true);
     }
     for (const [id, pending] of [...this.requests]) {
       if (!pending.again || pending.again.sent) continue;
       pending.again.sent = true;
-      if (pending.again.server !== this.direct?.id || !this.sendFrame(pending.again.frame)) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
+      if (!this.sendFrame(pending.again.frame)) this.settle(id, { kind: "uncertain", message: REQUESTS.dropped });
     }
   }
 
@@ -404,17 +387,6 @@ export class ConnectionSlice {
     this.state = next;
     // A chat that moved project ends the hand fold made under its old one.
     if (next !== stateBefore) this.syncOverride();
-    if (frame.type === "snapshot" && this.switching) {
-      this.switching = false;
-      this.carry(this.carrySwitch.landed(JSON.stringify(this.carryTopics()), JSON.stringify(this.drafts)));
-      if (this.carrySwitch.isWaiting()) {
-        clearTimeout(this.carryTimer);
-        this.carryTimer = setTimeout(() => this.carryGiveUp(), testMs("CARRY", kit.carryWaitMs()));
-      }
-    } else if (this.carryWaiting.size && this.state.topics !== topicsBefore) {
-      this.carry(this.carrySwitch.named(JSON.stringify(this.carryTopics()), JSON.stringify(this.drafts)));
-      if (!this.carrySwitch.isWaiting()) clearTimeout(this.carryTimer);
-    }
     if (this.state.topics !== topicsBefore) {
       this.openPendingPush();
       this.noteRunning();
@@ -485,8 +457,7 @@ export class ConnectionSlice {
     if (frame.type === "welcome") this.fetchAgain();
     if (frame.type === "welcome" || frame.type === "snapshot") void this.sendHeld();
     this.settleHeld();
-    // A worker that stands in for the paired server may not know a chat just started.
-    if (events.some((event) => (event.type === "snapshot" && !this.direct) || event.type === "topic_deleted")) this.forgetGone(stateBefore);
+    if (events.some((event) => event.type === "snapshot" || event.type === "topic_deleted")) this.forgetGone(stateBefore);
     this.reconcileKept();
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();
@@ -526,7 +497,7 @@ export class ConnectionSlice {
           break;
         case "sendFailed":
           this.unanswered.delete(effect.clientId);
-          this.noteWent(effect.clientId, undefined, true);
+          this.noteWent(effect.clientId, true);
           // Kept at once: a failed note must survive the page closing right after.
           this.flush();
           this.showToast(effect.message, true);
