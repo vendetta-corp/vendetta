@@ -1,6 +1,6 @@
 # Agents and launches
 
-Rules for discovering, launching, and controlling agents (`agents`, `src/control/methods*`, `integrations/`), auto-delete, project files (`projects`), schedules (`crates/scheduler`, `crates/projects/src/scheduling*`), and webhooks. Also: `teams.md` (teams, mutes, relay), `usage-limits.md`, `deletion.md`, `restart.md`, `placement.md`, `chats.md` (Chats, the Master), `projects.md`.
+Discovering, launching, and controlling agents (`agents`, `src/control/methods*`, `integrations/`), auto-delete, project files (`projects`), schedules (`crates/scheduler`, `crates/projects/src/scheduling*`), and webhooks. Also: `teams.md` (teams, mutes, relay), `usage-limits.md`, `deletion.md`, `restart.md`, `placement.md`, `chats.md` (Chats, the Master), `projects.md`.
 
 ## Where things live
 
@@ -14,7 +14,7 @@ Rules for discovering, launching, and controlling agents (`agents`, `src/control
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked, and add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - Every Vendetta launch (`vendetta agent create`, the TUI, schedules, Telegram, Master startup) uses one launcher: a fresh native pane in the real project's owned `Agents` window, index zero, same tmux socket. No hidden backing servers or projection terminals.
 - Keep physical session/window/pane IDs separate from managed ownership, which is tied to PID and start time.
@@ -32,6 +32,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
 - An agent sets only its own plan; the newer of it and the harness's list shows, in memory while its process runs that conversation.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place while live, resumed once exited, replaced only after the owner deleted it or its provider lost it.
 - Webhooks listen only on loopback, answer before the run, run a schedule only while enabled, pass a body only as fenced untrusted data for that run, never store or log it, never retry.
+- A message sent with a `request` is on the disk before its sender hears it was accepted (`control::methods::conversation::inbox`). Its row alone says where it stands: note a give before it, the outcome after. What may have arrived keeps its id.
 
 ## Validation
 

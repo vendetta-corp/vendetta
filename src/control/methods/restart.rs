@@ -3,6 +3,7 @@
 //! now; the prompts its bridge held, and after a refused login the prompt that
 //! failed, sent again once it takes input.
 
+use super::conversation::inbox;
 use super::*;
 use vendetta_agents::agents::handle::{BY_HAND, NO_LAUNCH, RestartBy};
 use vendetta_agents::agents::stopping;
@@ -11,9 +12,8 @@ use vendetta_protocol::rpc::agents::{EndedBy, RestartAgent, Restarted};
 
 pub(super) const METHODS: &[Method] = &[("restart_agent", restart_agent)];
 
-fn restart_agent(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+fn restart_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: RestartAgent = serde_json::from_value(arguments)?;
-    control.require_owner_or_worker(name)?;
     Ok(serde_json::to_value(control.restart(
         &args.id,
         RestartBy::Owner { force: args.force },
@@ -195,7 +195,7 @@ impl Control {
         {
             return Ok(stopped_first());
         }
-        let resend = self.withdraw_for_restart(id, failed_since);
+        let (resend, waiting) = self.withdraw_for_restart(id, failed_since);
         let keys = [conversation.as_str(), process_key.as_str()];
         // A declared agent is paused while it stops, so its project file's
         // reconciler starts none beside the resume.
@@ -248,7 +248,8 @@ impl Control {
             return Ok(stopped_first());
         };
         agents_launched();
-        let resent = resend.len();
+        inbox::soon(&conversation);
+        let resent = resend.len() + waiting;
         if !resend.is_empty() {
             vendetta_agents::agents::restarts::resend(
                 self.terminals.socket().to_owned(),
@@ -333,7 +334,7 @@ impl Control {
             return Ok(None);
         }
         let claim = match declared {
-            Some(keys) => vendetta_agents::agents::bindings::claim_owner_resume(keys)?,
+            Some(keys) => vendetta_agents::agents::bindings::claim_resume(keys)?,
             None => None,
         };
         // Its exit is confirmed: the entry is the exited conversation's.
@@ -344,7 +345,7 @@ impl Control {
                 .as_ref()
                 .err()
                 .map(|error| format!("the restart's resume may have started it ({error:#})"));
-            let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
+            let _ = vendetta_agents::agents::bindings::settle_resume(claim, failed);
         }
         let receipt = receipt.map_err(|error| {
             error.context(
@@ -381,14 +382,15 @@ impl Control {
     }
 
     /// The prompts a restart sends again: each its bridge still held,
-    /// withdrawn so it never runs twice, after the one a refused login failed.
+    /// withdrawn so it never runs twice, after the one a refused login failed;
+    /// and how many more wait in the inbox, which gives them itself.
     fn withdraw_for_restart(
         &mut self,
         id: &str,
         failed_since: Option<i64>,
-    ) -> Vec<vendetta_agents::agents::prompts::Held> {
+    ) -> (Vec<vendetta_agents::agents::prompts::Held>, usize) {
         let (Some(prompts), Some(target)) = (self.prompts.clone(), self.prompt_target(id)) else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
         let (held, failed) = {
             let prompts = prompts.lock().unwrap();
@@ -398,6 +400,7 @@ impl Control {
             )
         };
         let mut resend = Vec::new();
+        let mut waiting = 0;
         if let Some(failed) = failed {
             prompts.lock().unwrap().forget_text(&failed.id);
             resend.push(failed);
@@ -405,6 +408,11 @@ impl Control {
         for held in held {
             // One the bridge no longer holds reached the agent, or is going.
             if vendetta_agents::agents::prompts::withdraw(&target, &held.command).is_ok() {
+                if held.kept {
+                    inbox::waits_for_restart(self, &held.id);
+                    waiting += 1;
+                    continue;
+                }
                 prompts
                     .lock()
                     .unwrap()
@@ -412,7 +420,7 @@ impl Control {
                 resend.push(held);
             }
         }
-        resend
+        (resend, waiting)
     }
 
     /// Sends `text` to agent `id` as `origin` sent it first, through

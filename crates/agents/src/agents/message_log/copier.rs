@@ -43,6 +43,8 @@ const SUMS: usize = 25;
 const LOG_REST: u32 = 1;
 const FILES_REST: u32 = 3;
 const LONGEST_REST: Duration = Duration::from_secs(5);
+/// The most bytes of files a second, however fast the link: the first copy takes hours unnoticed.
+const FILES_RATE: u32 = 500_000;
 
 #[derive(Default)]
 struct Wake {
@@ -86,7 +88,7 @@ pub(super) fn files_changed() {
 /// The copy is to be compared, once it has caught up.
 pub(super) fn compare(now: Instant) {
     let wanted = vendetta_base::enrollment::worker_id().is_some();
-    found(|found| found.ask_copy(wanted, now));
+    found(|found| found.ask_copy(wanted, link().is_some(), now));
     changed(false);
 }
 
@@ -276,6 +278,11 @@ impl From<anyhow::Error> for Stop {
     }
 }
 
+/// How long a piece of so many bytes takes, with its rest, at the least.
+fn files_rest(bytes: usize) -> Duration {
+    Duration::from_secs(bytes as u64) / FILES_RATE
+}
+
 /// The link, for files: behind everything else.
 struct Line<'a> {
     link: &'a Arc<Link>,
@@ -288,7 +295,11 @@ impl Way for Line<'_> {
     type Stop = Stop;
 
     fn ask(&mut self, method: &str, params: Value) -> std::result::Result<Value, Stop> {
-        ask_rested(self.link, method, params, FILES_REST)
+        let least = files_rest(params["data"].as_str().map_or(0, str::len));
+        let began = Instant::now();
+        let answer = ask_rested(self.link, method, params, FILES_REST)?;
+        std::thread::sleep(least.saturating_sub(began.elapsed()));
+        Ok(answer)
     }
 
     fn first(&mut self) -> std::result::Result<(), Stop> {
@@ -504,9 +515,7 @@ pub(super) fn known(log: &Log, gone: &[Gone]) -> vendetta_message_log::Result<Ve
             chat => chat?,
         };
         if let (Some(harness), Some(session)) = (&gone.harness, &gone.conversation) {
-            known.push(vendetta_protocol::conversation_key(
-                "", harness, 0, "", session,
-            ));
+            known.push(vendetta_protocol::logged_key(harness, session));
         }
     }
     Ok(known)
@@ -594,6 +603,15 @@ impl Pass<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fast_link_sends_files_no_faster_than_the_limit() {
+        assert_eq!(
+            files_rest(FILES_RATE as usize / 4),
+            Duration::from_millis(250)
+        );
+        assert_eq!(files_rest(0), Duration::ZERO);
+    }
 
     #[test]
     fn files_that_wait_hold_up_nothing_of_the_log() {

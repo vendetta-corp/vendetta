@@ -1038,7 +1038,7 @@ Options:
 
 ```text
 Prints the `list_agents` answer as JSON:
-{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}
+{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, log_chat, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}], partial}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1138,7 +1138,7 @@ Options:
 
 ```text
 Prints the `list_history` answer as JSON:
-{deleted: [{conversation_key}], entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, detail, early_keys, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
+{deleted: [{conversation_key}], entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, detail, early_keys, ephemeral, exited, id, kept, log_chat, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1590,7 +1590,7 @@ Options:
 
 ```text
 Prints the `wait_for_agent` answer as JSON:
-{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
+{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, saves_messages, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
 ```
 
 ### `vendetta agent create`
@@ -3542,7 +3542,7 @@ Options:
 
 ### `vendetta sandbox remove`
 
-Remove a sandbox's container
+Remove a sandbox's container. What the history here already has of its chats stays until you delete each chat
 
 ```text
 vendetta sandbox remove [OPTIONS] <NAME>
@@ -3555,7 +3555,7 @@ Arguments:
 
 ```text
 Options:
-      --purge            Also delete its volumes (login, transcripts, history, ~/projects) and its clone
+      --purge            Also delete its volumes (login, its own transcripts and history, ~/projects) and its clone
       --force            With --purge, even when work would be lost: branches not fetched, what is not committed, not pushed or on no branch, or what could not be read
 ```
 
@@ -4087,6 +4087,19 @@ The enrolled workers, linked or not
 
 ```text
 vendetta coordinator workers [OPTIONS]
+```
+
+```text
+Options:
+      --json             Print JSON
+```
+
+### `vendetta coordinator compare`
+
+Compare the lists this coordinator joins itself with today's answers, which one worker gives for all: counts, keys, and the fields that differ
+
+```text
+vendetta coordinator compare [OPTIONS]
 ```
 
 ```text

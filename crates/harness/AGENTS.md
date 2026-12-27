@@ -1,6 +1,6 @@
 # Harness contract
 
-Rules for `crates/harness` and the `plugins/harness-*` serving it; calls: `docs/protocol.md`.
+`crates/harness` and the `plugins/harness-*` serving it; calls: `docs/protocol.md`.
 
 - A harness plugin never reads or writes another plugin's files; a target's folder comes from
   `tools_register`.

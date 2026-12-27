@@ -817,7 +817,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, text?, reply_to?, reply_entry?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
@@ -863,6 +863,9 @@ run again: `agents` `projects`, `options`, `history`, `conversation`, `project_c
 `history`, and `preview`. One refused before it ran (`send_failed`, `error`) is
 not kept, so it may go again under the same ID. One still running when the
 server restarted answers `uncertain`. IDs are kept for a day.
+A text send whose `client_id` is a UUID (32 to 64 letters, digits, `-`, `_`) is also saved under
+it on the computer of an agent that saves its messages: sent again, it is that message for as long
+as its chat is kept.
 
 `sent` means the message is on its way to the agent, not that the agent has
 read it. Until the server has passed it on (`delivered`), it is held in memory
@@ -914,8 +917,9 @@ accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
 A reply to an open question card or prompt answers it, one to media sends that media along,
 and one to any other text gives the agent up to 2,000 characters of that text as
-quoted context. A `reply_to` the server no longer holds fails the send, except
-with [marks](#marks). Any other message sent while the agent waits on a question or an approval
+quoted context. A live message's ID is its own server's, so for an agent's final reply (`anchor`) `reply_entry` names the transcript
+entry it stands for as well, and the server looks for that when it holds no `reply_to`. A send that was lost in a restart and
+went again is found under its earlier IDs too. One it holds neither of fails the send, except with [marks](#marks). Any other message sent while the agent waits on a question or an approval
 is held with `receipt: waiting` and goes, in order, once the question is answered or
 cancelled, or the call that asked for approval has ended; a worker restart while it is held reports it unsent.
 
@@ -1497,12 +1501,15 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 
 - `computers` → `{computers: [{worker, name?, at?, as_of?, failed?, earlier}]}`: `as_of` is when one that can't be
   reached was last there; one that `failed` can't be read now. `earlier` counts the logs it lost that are read
-  here with it: when it differs from before, read its `chats` again.
+  here with it: when it differs from before, here or in `changes`,
+  read its `chats` again.
 - `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
-  one's `[ts, id]`. A chat has `topic` when there is an app chat of it.
-- `page {worker, chat, before?, limit?}` → `{rows, more, at}`: the newest rows, or those before the
-  place `before`.
-- `changes {worker, at, open}` → `{rows, chats, gone, at, more}`: what is new after the place `at`,
+  one's `[ts, id]`. `fleet_key` names a chat's conversation, as a live chat's does: of two with one, the
+  later told is it, the other from a log that was lost.
+- `page {worker, chat, before?, limit?, missing?}` → `{rows, more, at}`: the newest rows, or those before the
+  place `before`. `missing`: so many were missing between those the app had, and it reads the chat
+  again, once for the same gap; the server's log says so.
+- `changes {worker, at, open}` → `{rows, chats, gone, at, more, earlier}`: what is new after the place `at`,
   with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
   far. `anew`: read that computer's chats again.
 - `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
@@ -2026,7 +2033,7 @@ fetch it again after reconnecting. A `/read` and its answer, which starts `Termi
 clients show the screen apart from the chat.
 
 `stop {topic}` ends the live agent behind a chat with the core's guarded shutdown
-(`close_agent`): one SIGTERM to its exact process, refused while a question or
+(`close_agent`): one SIGTERM to the process that runs it now, refused while a question or
 approval is open, then a confirmed exit. Nothing is typed into its terminal or added
 to the chat. It replies `{continues?}` once the agent exited; the chat's `topic`
 event then shows `exited`, and a later prompt there resumes the conversation.
@@ -2183,7 +2190,9 @@ each page this script API:
   device sees the same. A page of another worker or a sandbox has it there,
   beside the agent's own file: `save` answers once it is written there and is
   refused while that worker or sandbox is out of reach, when `load` answers with
-  the last value read from it.
+  the last value read from it. On the web a page that asked for its state stays
+  covered until it has it (at most 1.5 s), and its `save` is refused until a `load`
+  has answered, so an early press never replaces what was saved.
 - `vendetta.state.onchange(callback)` calls `callback(value)` with the page's new
   saved value each time it changes while the page is open: the agent rewrote the
   file, or another device saved. Never for this page's own `save`. It returns a

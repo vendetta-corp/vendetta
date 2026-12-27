@@ -153,6 +153,8 @@ impl Log {
             id: id.into(),
             n: rows.filter_map(|row| row.n).max().unwrap_or(0),
             ts: self.chats[id].1,
+            // An ID here is its conversation's name and, in a log made anew, which log's it is.
+            fleet_key: id.split('#').next().map(str::to_owned),
             ..LogChat::default()
         }
     }
@@ -221,6 +223,7 @@ impl Log {
                         .collect(),
                     at: Some(self.place(to)),
                     more,
+                    earlier: Some(self.lost.len() as u32),
                     ..LogChanges::default()
                 })
             }
@@ -532,6 +535,42 @@ fn a_log_not_as_far_keeps_what_is_here_and_another_log_is_read_anew() {
     app.shows(&other, 1);
 }
 
+/// The new log has a chat only once its transcript was read, under another ID.
+#[test]
+fn a_log_made_anew_lists_no_chat_twice() {
+    let names = [CHAT, "old", "older"];
+    // How many chats the new log has when the app hears of it, and one answer brings.
+    for (there, most) in [(0, 1000), (1, 1000), (1, 1), (2, 1), (3, 1), (3, 1000)] {
+        let mut log = Log::new(1);
+        log.say("old");
+        log.say("older");
+        let mut app = App::open(&mut log);
+        let mut new = Log::new(0);
+        (new.epoch, new.most) = ("new".into(), most);
+        let unread = names.map(|name| format!("{name}#new"));
+        unread[..there].iter().for_each(|id| new.say(id));
+        let mut unread = unread[there..].iter();
+        app.book.told(Some(HERE));
+        for _ in 0..30 {
+            for ask in app.book.asks() {
+                app.answer(&mut new, &ask);
+                let kept = app.book.kept().into_iter();
+                let kept: Vec<_> = kept.map(|kept| kept.chat.fleet_key).collect();
+                let named: BTreeSet<_> = kept.iter().collect();
+                assert_eq!(kept.len(), named.len(), "{there} {most}: {kept:?}");
+                if let Some(id) = unread.next() {
+                    new.say(id);
+                    app.book.told(Some(HERE));
+                }
+            }
+        }
+        assert!(app.settle(&mut new).is_empty());
+        let kept: BTreeSet<_> = app.kept().into_iter().collect();
+        assert_eq!(kept, new.chats.keys().cloned().collect());
+        assert!(app.book.rows(HERE, CHAT).is_empty());
+    }
+}
+
 /// The coordinator has a chat of a log its computer lost; the computer has it no more. No change says
 /// so: the app has it while it reads there, and one that is behind changes nothing meanwhile.
 #[test]
@@ -564,6 +603,37 @@ fn a_chat_only_a_lost_log_had_is_listed_where_that_is_read() {
     app.settle(&mut log);
     assert_eq!(app.kept(), ["newer", CHAT]);
     assert!(!app.told(&mut log).contains(&"chats"));
+}
+
+/// Which lost logs are read there is as of the changes, not of when the computers were listed.
+#[test]
+fn a_lost_logs_chats_are_listed_once_whenever_they_come() {
+    let mut log = Log::new(1);
+    let mut app = App::open(&mut log);
+    let mut copy = log.copied();
+    app.book.connected();
+    app.asked.clear();
+    for ask in app.book.asks() {
+        app.answer(&mut copy, &ask);
+        // The coordinator begins a new copy after the first answer.
+        copy.lost = vec![LogChat {
+            id: "lost".into(),
+            ..LogChat::default()
+        }];
+    }
+    assert_eq!(app.asked, ["computers", "changes"]);
+    app.settle(&mut copy);
+    assert_eq!(app.kept(), [CHAT, "lost"]);
+    // Opened again, it hears of the changes first.
+    app.book = LogBook::restored(&app.book.saved());
+    app.book.connected();
+    app.asked.clear();
+    for ask in app.book.asks().iter().rev() {
+        app.answer(&mut copy, ask);
+    }
+    assert_eq!(app.asked, ["changes", "computers"]);
+    assert!(!app.settle(&mut copy).contains(&"chats"));
+    assert_eq!(app.kept(), [CHAT, "lost"]);
 }
 
 /// A page of the list that was read before the changes that came first is older than those.
@@ -1128,6 +1198,121 @@ fn earlier_rows_asked_for_before_rows_moved_leave_no_hole() {
     app.answer(&mut log, &page);
     app.settle(&mut log);
     app.shows(&log, 60);
+}
+
+/// Rows missing between others, by whatever fault, come when the chat is read again: on the next
+/// change, or when it is opened with a gap that was kept on the device.
+#[test]
+fn a_chat_that_lacks_a_row_is_read_again_once() {
+    let mut log = Log::new(120);
+    let mut app = App::open(&mut log);
+    let lose = |app: &mut App| {
+        let held = app.book.held_mut(HERE, CHAT).unwrap();
+        held.rows
+            .retain(|_, row| ![Some(100), Some(101)].contains(&row.n));
+    };
+    lose(&mut app);
+    log.say(CHAT);
+    app.book.told(Some(HERE));
+    let ask = app.book.asks().remove(0);
+    app.answer(&mut log, &ask);
+    // What is here stays shown.
+    assert_eq!(app.book.rows(HERE, CHAT).len(), 49);
+    let ask = app.book.asks().remove(0);
+    assert_eq!((ask.action, ask.args.missing), ("page", Some(2)));
+    app.answer(&mut log, &ask);
+    app.settle(&mut log);
+    app.shows(&log, 100);
+
+    lose(&mut app);
+    app.book = LogBook::restored(&app.book.saved());
+    app.book.connected();
+    app.book.open(HERE, CHAT);
+    app.settle(&mut log);
+    app.shows(&log, 100);
+    // Whole, it is not read again.
+    app.book.close(HERE, CHAT);
+    app.book.open(HERE, CHAT);
+    assert!(app.settle(&mut log).is_empty());
+}
+
+fn says_missing(app: &App) -> bool {
+    let above = app.book.says(HERE, CHAT, true, false, "").above;
+    above.iter().any(|notice| notice.title.contains("missing"))
+}
+
+fn pages(asked: &[&str]) -> usize {
+    asked.iter().filter(|action| **action == "page").count()
+}
+
+#[test]
+fn a_gap_of_one_server_goes_once_another_has_the_rows() {
+    let mut whole = Log::new(60);
+    let mut copy = Log::new(60);
+    copy.rows.retain(|row| row.n != Some(40));
+    let mut app = App::open(&mut copy);
+    assert!(says_missing(&app));
+    // One that lacks them too is asked once each time.
+    app.book.connected();
+    assert_eq!(pages(&app.settle(&mut copy)), 1);
+    assert!(says_missing(&app));
+    app.book.connected();
+    app.settle(&mut whole);
+    app.shows(&whole, 60);
+    assert!(!says_missing(&app));
+}
+
+#[test]
+fn a_gap_above_the_rows_a_closed_chat_keeps_is_not_said() {
+    let mut log = Log::new(400);
+    log.rows.retain(|row| row.n != Some(200));
+    let mut app = App::open(&mut log);
+    let scroll = |app: &mut App, log: &mut Log| {
+        for _ in 0..10 {
+            app.book.older(HERE, CHAT);
+            app.settle(log);
+        }
+    };
+    assert!(!says_missing(&app));
+    scroll(&mut app, &mut log);
+    assert!(says_missing(&app));
+    app.book.close(HERE, CHAT);
+    app.book.open(HERE, CHAT);
+    assert!(!says_missing(&app));
+    assert_eq!(pages(&app.settle(&mut log)), 0);
+    scroll(&mut app, &mut log);
+    assert!(says_missing(&app));
+}
+
+#[test]
+fn a_gap_the_log_has_is_read_for_once_and_said() {
+    let mut log = Log::new(60);
+    log.rows.retain(|row| row.n != Some(40));
+    let mut app = App::open(&mut log);
+    assert_eq!(pages(&app.asked), 2);
+    assert!(says_missing(&app));
+    for _ in 0..3 {
+        log.say(CHAT);
+        assert_eq!(pages(&app.told(&mut log)), 0);
+        app.book.close(HERE, CHAT);
+        app.book.open(HERE, CHAT);
+        assert_eq!(pages(&app.settle(&mut log)), 0);
+    }
+    assert!(says_missing(&app));
+    // Another one is another matter; and it is said no more once the log has them.
+    log.rows.retain(|row| row.n != Some(50));
+    app.book.held_mut(HERE, CHAT).unwrap().rows.remove(&50);
+    log.say(CHAT);
+    assert!(pages(&app.told(&mut log)) > 0);
+    log.rows.retain(|row| row.n > Some(50));
+    log.epoch = "anew".into();
+    app.told(&mut log);
+    assert!(says_missing(&app));
+    let mut whole = Log::new(60);
+    whole.epoch = "whole".into();
+    app.told(&mut whole);
+    app.shows(&whole, 50);
+    assert!(!says_missing(&app));
 }
 
 /// A computer's log and its copy, and an app that goes between them: whatever comes when, and

@@ -78,9 +78,11 @@ pub(super) fn look(keeper: &mut Keeper, now: Instant) -> Instant {
     Instant::now() + next
 }
 
-/// The listed conversations without a chat in the log whose transcript is there.
+/// The listed conversations without a chat in the log whose transcript is there. Not a sandbox's:
+/// what is copied out of it may be of any form.
 fn not_kept(keeper: &Keeper) -> BTreeMap<String, Look> {
-    let without = (keeper.targets.iter()).filter(|(key, _)| !keeper.chats.contains_key(*key));
+    let without = (keeper.targets.iter())
+        .filter(|(key, _)| !keeper.chats.contains_key(*key) && !super::is_sandboxes(key));
     let mut found = BTreeMap::new();
     for (key, target) in without {
         let Some(there) = target.path.as_deref().and_then(stamp) else {

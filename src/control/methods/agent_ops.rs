@@ -406,19 +406,9 @@ impl Control {
             })?;
             anyhow::Ok(ended.and_then(|ended| ended.continues(idle)))
         };
-        // A declared agent the owner stops is paused; nobody else stops one.
+        // A declared agent stopped is paused, whoever stops it.
         let keys = self.identity_keys(id)?;
         let continues = if vendetta_agents::agents::bindings::is_declared(&keys.0, &keys.1) {
-            // A schedule or a shell is no owner either.
-            if !self.is_owner()? {
-                return Ok(Closed {
-                    reason: Some(
-                        "declared: its project's vendetta.toml keeps it running; only the owner stops it"
-                            .into(),
-                    ),
-                    ..rejected()
-                });
-            }
             let paused = vendetta_agents::agents::bindings::pause(&[&keys.0, &keys.1])?;
             // Not stopped after all: not paused either.
             terminate().inspect_err(|_| {
@@ -431,6 +421,7 @@ impl Control {
             terminate()?
         }
         .map(str::to_owned);
+        super::conversation::inbox::stopped(self, &keys.0);
         // Still running past the wait: it is stopping, and may be force stopped.
         if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
             return Ok(Closed {
@@ -850,12 +841,15 @@ impl Control {
         // no path on this disk.
         if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
             let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
-            let before = std::mem::replace(&mut self.as_written, true);
+            let before = (
+                std::mem::replace(&mut self.as_written, true),
+                std::mem::replace(&mut self.past_inbox, true),
+            );
             let sent = self.call(
                 "send_message",
                 json!({"id": id, "text": prompt, "request": request}),
             );
-            self.as_written = before;
+            (self.as_written, self.past_inbox) = before;
             return sent;
         }
         let start = &self

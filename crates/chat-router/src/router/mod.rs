@@ -109,6 +109,8 @@ mod input;
 mod late_exit;
 #[path = "../names.rs"]
 pub mod names;
+#[path = "../owed.rs"]
+mod owed;
 #[path = "../pages.rs"]
 mod pages;
 #[path = "../progress.rs"]
@@ -122,7 +124,7 @@ mod reset;
 #[path = "../running.rs"]
 mod running;
 #[path = "../sandboxes.rs"]
-mod sandboxes;
+pub(crate) mod sandboxes;
 #[path = "../secrets.rs"]
 mod secrets;
 #[path = "../session_wizard.rs"]
@@ -425,6 +427,8 @@ pub struct Router {
     /// Whether a plugin serves tasks, and when `services` last said so.
     tasks_served: std::cell::Cell<Option<(Instant, bool)>>,
     personal_master: Option<(String, String)>,
+    /// The last listing was of a worker that just started, and may lack agents that run.
+    partial_listing: bool,
     /// This endpoint's worker in its coordinator's fleet, as `coordinator_status`
     /// last said: links name its own agents by it. None in the coordinator's
     /// app, where every key says its computer.
@@ -445,6 +449,10 @@ pub struct Router {
     /// Processes whose permission dialog the owner answered from the app: the
     /// approval is over, whatever they report next; memory only.
     answered_approvals: HashSet<String>,
+    /// When each computer was last asked for what the process before left on its way.
+    owed_asked: HashMap<String, Instant>,
+    /// What each of them asked now is to answer.
+    owed_answers: HashMap<String, std::sync::mpsc::Receiver<owed::Answer>>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
     /// When each uncertain fence or notice intent was first seen.
@@ -499,6 +507,7 @@ impl Router {
             albums: Vec::new(),
             idle_stops: Vec::new(),
             held_inputs: Vec::new(),
+            owed: Vec::new(),
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
@@ -507,6 +516,7 @@ impl Router {
         });
         let state = state.repaired(transport.as_ref())?;
         let mut state = state;
+        state.reclaim();
         // What an agent waits on whose card or notice the transport no longer
         // shows, as the app's after a restart, is shown again: its message is
         // forgotten, so the next look at it finds it new. Its answer, if any
@@ -549,6 +559,8 @@ impl Router {
             transcriber: transcriber.map(Arc::from),
             spoken: Vec::new(),
             sending: Vec::new(),
+            owed_asked: HashMap::new(),
+            owed_answers: HashMap::new(),
             #[cfg(any(test, feature = "testing"))]
             send_inline_wait: Duration::from_millis(500),
             #[cfg(not(any(test, feature = "testing")))]
@@ -639,6 +651,7 @@ impl Router {
             deferred_inputs: Vec::new(),
             tasks_served: std::cell::Cell::new(None),
             personal_master: None,
+            partial_listing: false,
             fleet_id: None,
             personal_finals: HashMap::new(),
             outbound_finals: HashMap::new(),

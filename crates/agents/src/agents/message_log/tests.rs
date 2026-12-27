@@ -2,6 +2,7 @@
 
 mod found;
 mod given;
+mod sandboxes;
 
 use super::*;
 use serde_json::{Value, json};
@@ -26,6 +27,7 @@ impl Desk {
         let folder = tempfile::tempdir().unwrap();
         let instance = Instance::new(name);
         instance.set_var("XDG_STATE_HOME", folder.path().join("state"));
+        instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
         Self {
             folder,
             instance,
@@ -151,6 +153,8 @@ impl Desk {
             title: "Title".into(),
             updated_ms: 1,
             live,
+            created_ms: None,
+            later: false,
             process: None,
         };
         BTreeMap::from([(key(), target)])
@@ -558,6 +562,91 @@ fn it_reads_what_the_history_lists_until_it_is_deleted() {
     keeper.step().unwrap();
     assert!(matches!(keeper.log().chat(&chat.id), Err(Error::Gone)));
     assert!(transcript.exists());
+}
+
+/// The history is listed once a minute; the worker's list of its agents has a new chat's project
+/// and title at once, and gets the log's name of the chat.
+#[test]
+fn a_chat_is_named_as_soon_as_its_agent_is() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-named");
+    let _entered = desk.instance.enter();
+    let room = Room {
+        accept: 0,
+        delete: 0,
+    };
+    let mut keeper = Keeper::new(Log::open(&directory(), room).unwrap()).unwrap();
+    Desk::until_idle(&mut keeper);
+    desk.listed();
+    let agent = |project: &str, title: &str| json!({"provider": "fixture", "session_id": "listed", "project": project, "title": title});
+    let marked = || {
+        let mut agents = [
+            agent("", ""),
+            json!({"provider": "fixture", "session_id": "other"}),
+        ];
+        let mut elsewhere = agent("", "");
+        elsewhere["worker"] = "another".into();
+        mark(&mut agents);
+        mark(std::slice::from_mut(&mut elsewhere));
+        assert!(agents[1]["log_chat"].is_null() && elsewhere["log_chat"].is_null());
+        agents[0]["log_chat"].as_str().map(str::to_owned)
+    };
+    assert_eq!(marked(), None);
+
+    // One the keeper has not heard of is looked for now, not at the next listing.
+    listed(&[agent("desk", "")]);
+    Desk::until_idle(&mut keeper);
+    let key = ("fixture".to_owned(), "listed".to_owned());
+    let chat = keeper.chats[&key].clone();
+    assert_eq!(chat.project.as_deref(), Some("desk"));
+    assert_eq!(chat.title.as_deref(), Some("Listed"));
+    assert_eq!(marked(), Some(chat.id.clone()));
+
+    // A title found after the last line needs no further one.
+    let (rest, before) = (keeper.next_list, keeper.log().position().unwrap().rev);
+    listed(&[agent("desk", "Named later")]);
+    keeper.step().unwrap();
+    assert_eq!(keeper.next_list, rest);
+    let now = keeper.log().chat(&chat.id).unwrap();
+    assert_eq!(now.title.as_deref(), Some("Named later"));
+    assert!(keeper.log().position().unwrap().rev > before);
+
+    // An empty name takes none away.
+    listed(&[agent("", "")]);
+    keeper.step().unwrap();
+    assert_eq!(keeper.chats[&key].project.as_deref(), Some("work"));
+
+    drop(keeper);
+    let keeper = Keeper::new(Log::open(&directory(), room).unwrap()).unwrap();
+    assert_eq!(marked(), Some(chat.id));
+    let mut keeper = keeper;
+    keeper.delete(&key).unwrap();
+    assert_eq!(marked(), None);
+}
+
+/// A message to a conversation makes its chat beside the keeper, which then has nothing to change in it.
+#[test]
+fn a_chat_made_for_a_message_is_marked_once_the_keeper_finds_it() {
+    let desk = Desk::new("log-made");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let key = ("fixture".to_owned(), "made".to_owned());
+    let made = inbox::chat_for(&key, 100).unwrap();
+    keeper.log().put_chat(&made).unwrap();
+    let target = Target {
+        path: None,
+        project: String::new(),
+        title: String::new(),
+        updated_ms: 100,
+        live: true,
+        created_ms: None,
+        later: false,
+        process: None,
+    };
+    assert_eq!(keeper.chat(&key, &target, None).unwrap(), made.id);
+    let mut agents = [json!({"provider": "fixture", "session_id": "made"})];
+    mark(&mut agents);
+    assert_eq!(agents[0]["log_chat"], made.id.as_str());
 }
 
 /// A full disk leaves the transcripts for later, so that deleting still has room; nothing is lost.

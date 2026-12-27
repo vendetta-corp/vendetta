@@ -99,7 +99,7 @@ struct Saved {
     copied: Option<Position>,
     copied_ms: i64,
     app_ms: i64,
-    /// For how long the copy was asked for and did not go on.
+    /// For how long the copy was asked for on a link that was up, and did not go on.
     stood_ms: i64,
     /// When the owner was last told of records without words.
     words_ms: i64,
@@ -301,13 +301,14 @@ impl Findings {
         self.copy.refused = refused;
     }
 
-    /// The copy is to be compared once it has caught up. `wanted` where there is a coordinator.
-    pub(super) fn ask_copy(&mut self, wanted: bool, now: Instant) {
+    /// The copy is to be compared once it has caught up. `wanted` where there is a coordinator; one
+    /// that is not `linked`, as while its computer is off, takes none, and that is not wrong.
+    pub(super) fn ask_copy(&mut self, wanted: bool, linked: bool, now: Instant) {
         self.copy.asked = true;
         let before = self.copy.looked.replace(now);
         if !wanted || self.copy.refused {
             self.saved.stood_ms = 0;
-        } else if let Some(before) = before {
+        } else if let Some(before) = before.filter(|_| linked) {
             let stood = now.saturating_duration_since(before).as_millis();
             self.saved.stood_ms += i64::try_from(stood).unwrap_or(DAY_MS);
         }
@@ -673,11 +674,12 @@ mod tests {
     #[test]
     fn a_copy_that_stands_still_for_a_day_is_found() {
         let mut clock = Clock::new();
-        let hour = |clock: &mut Clock, hour: u64, wanted: bool| {
+        let looks = |clock: &mut Clock, hour: u64, wanted: bool, linked: bool| {
             let now = clock.at(hour * 60);
-            clock.findings.ask_copy(wanted, now);
+            clock.findings.ask_copy(wanted, linked, now);
             !clock.findings.of(Kind::Stuck).is_empty()
         };
+        let hour = |clock: &mut Clock, hour: u64, wanted| looks(clock, hour, wanted, true);
         assert!(!(0..24).any(|n| hour(&mut clock, n, true)));
         assert!(hour(&mut clock, 24, true));
         clock.findings.copy_goes(false);
@@ -686,5 +688,8 @@ mod tests {
         assert!(!(26..80).any(|n| hour(&mut clock, n, false)));
         clock.findings.copy_goes(true);
         assert!(!(80..130).any(|n| hour(&mut clock, n, true)));
+        // Nor while its computer is off, however long.
+        clock.findings.copy_goes(false);
+        assert!(!(130..200).any(|n| looks(&mut clock, n, true, false)));
     }
 }

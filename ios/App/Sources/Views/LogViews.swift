@@ -226,7 +226,7 @@ struct LogChatView: View {
     private func older() { if let view { model.log.older(view) } }
 
     @ToolbarContentBuilder private func toolbar(_ says: LogSays?) -> some ToolbarContent {
-        let live = says?.chat?.topic.flatMap { model.listing.topics[$0] == nil ? nil : $0 }
+        let live = says?.chat.flatMap(model.liveChat)
         ToolbarItem(placement: .principal) {
             VStack(spacing: 1) {
                 Text(says?.title ?? "").font(.system(size: 16, weight: .semibold)).foregroundStyle(Quiet.ink).lineLimit(1)

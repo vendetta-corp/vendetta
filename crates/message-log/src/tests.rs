@@ -119,6 +119,66 @@ fn a_message_takes_its_place_when_the_agent_has_read_it() {
 }
 
 #[test]
+fn a_message_read_as_a_row_of_its_own_is_one_with_it() {
+    let (_folder, mut log) = log();
+    log.append("a", &[entry("one", Kind::Message)], None)
+        .unwrap();
+    let mut sent = message("one");
+    sent.content.at_ms += 1;
+    sent.content.data = Some("{}".into());
+    let sent = log.accept("a", &sent).unwrap();
+    // It waits; and what was read before it was sent is another.
+    assert!(
+        log.join("a", sent.key, Read::Since(sent.at_ms))
+            .unwrap()
+            .is_none()
+    );
+    log.give("a", sent.key, None).unwrap();
+    assert!(
+        log.join("a", sent.key, Read::Since(sent.at_ms))
+            .unwrap()
+            .is_none()
+    );
+    let mut read = entry("stored", Kind::Message);
+    read.content.text = "one".into();
+    read.content.at_ms = sent.at_ms + 1;
+    log.append("a", &[read.clone(), entry("answer", Kind::Reply)], None)
+        .unwrap();
+    let at = log.position().unwrap();
+    let one = log
+        .join("a", sent.key, Read::Since(sent.at_ms))
+        .unwrap()
+        .unwrap();
+    assert_eq!((one.n, one.state), (Some(2), Some(State::Read)));
+    assert_eq!((one.at_ms, one.data.as_deref()), (sent.at_ms, Some("{}")));
+    assert_eq!(log.sent("one").unwrap().unwrap().key, one.key);
+    let page = log.page("a", None, 10).unwrap();
+    assert!(page.waiting.is_empty());
+    let shown = page.rows.iter().filter(|row| !row.erased);
+    let shown: Vec<_> = shown
+        .map(|row| (row.n.unwrap(), row.text.clone()))
+        .collect();
+    assert_eq!(shown, text(&[(1, "one"), (2, "one"), (3, "answer")]));
+    // A copy hears of the emptied row first, which has the request no more.
+    let changes = log.changes(Some(&at), 9, usize::MAX).unwrap().changes;
+    let rows = changes.iter().map(|change| match change {
+        Change::Row(row) => (row.key, row.request.clone()),
+        _ => panic!("only rows changed"),
+    });
+    let rows: Vec<_> = rows.collect();
+    assert_eq!(rows, [(sent.key, None), (one.key, Some("one".into()))]);
+    // The session read again changes nothing.
+    let at = log.position().unwrap();
+    log.append("a", &[read], None).unwrap();
+    assert!(
+        log.join("a", one.key, Read::Since(one.at_ms))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(log.position().unwrap(), at);
+}
+
+#[test]
 fn sending_twice_adds_nothing() {
     let (_folder, mut log) = log();
     let first = log.accept("a", &message("one")).unwrap();
@@ -176,6 +236,45 @@ fn states_go_one_way_but_the_session_has_the_last_word() {
 
     let reply = log.settle("a", 2, Cancelled, None);
     assert!(matches!(reply, Err(Error::NoRow)));
+}
+
+#[test]
+fn a_message_is_edited_while_it_waits_and_given_until_its_fate() {
+    let (_folder, mut log) = log();
+    let of = Chat {
+        conversation: Some("session".into()),
+        ..chat("a")
+    };
+    log.put_chat(&of).unwrap();
+    let key = log.accept("a", &message("r1")).unwrap().key;
+    log.settle("a", key, State::Waiting, Some("busy")).unwrap();
+    let edited = log.edit("a", key, "other words").unwrap();
+    assert_eq!(
+        (edited.state, &*edited.text),
+        (Some(State::Waiting), "other words")
+    );
+    let given = log.give("a", key, Some("{}")).unwrap();
+    assert_eq!(
+        (given.state, &*given.text, given.why, given.data.as_deref()),
+        (Some(State::Given), "other words", None, Some("{}"))
+    );
+    let settled = |done| matches!(done, Err(Error::Settled(State::Given)));
+    assert!(settled(log.edit("a", key, "too late")));
+    // Given again, another way.
+    log.give("a", key, None).unwrap();
+    let sent = log.sent("r1").unwrap().unwrap();
+    assert_eq!(sent, log.page("a", None, 0).unwrap().waiting.remove(0));
+    let later = log.accept("a", &message("r2")).unwrap();
+    assert_eq!(log.unsettled().unwrap(), [sent, later]);
+    log.settle("a", key, State::Refused, None).unwrap();
+    assert_eq!(log.unsettled().unwrap().len(), 1);
+    assert!(matches!(
+        log.give("a", key, None),
+        Err(Error::Settled(State::Refused))
+    ));
+    assert!(log.sent("r3").unwrap().is_none());
+    let found = log.chat_of(&of.harness, "session");
+    assert_eq!(found.unwrap(), Some(of));
 }
 
 #[test]

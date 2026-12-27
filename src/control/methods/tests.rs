@@ -1382,7 +1382,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 179);
+    assert_eq!(seen.len(), 181);
 }
 
 #[test]
@@ -1419,6 +1419,7 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
         .to_string();
     assert!(error.starts_with("invalid icon:"), "{error}");
     for (method, arguments) in [
+        ("coordinator_compare", json!({})),
         ("coordinator_invite", json!({"name": "arch"})),
         ("coordinator_remove", json!({"id": "00112233aabbccdd"})),
         ("list_releases", json!({})),
@@ -2090,6 +2091,39 @@ fn who_calls_is_answered_the_same_way_by_every_method_that_asks() {
     let caller = control.call("caller_identity", json!({})).unwrap();
     assert_eq!(caller["owner"], true, "no agent runs this test: {caller}");
     assert!(!control.take_starting());
+}
+
+/// Another worker asks for a manager as the owner, whom nothing declared stops.
+#[test]
+fn a_declared_agent_is_refused_to_its_manager_on_another_worker() {
+    use vendetta_agents::agents::{bindings, teams};
+    vendetta_layers_testing::serve();
+    let (dir, instance) = crate::world::worker::folders("declared");
+    let _entered = instance.enter();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut link = Control::new(host)
+        .owner(vendetta_agents::agents::owner::Owner::Always)
+        .coordinator_link(true)
+        .linked_owner(true);
+    let key = vendetta_protocol::conversation_key("boot", "fixture", 7, "11", "declared");
+    let declared = json!([{"folder": "/shop", "id": "writer", "provider": "fixture",
+        "cwd": "/shop", "conversation_key": key, "spec": {}}]);
+    let declared = serde_json::from_value(declared).unwrap();
+    bindings::update(|store| {
+        store.agents = declared;
+        Ok(())
+    })
+    .unwrap();
+    teams::update(|teams| teams.assign("lead", std::slice::from_ref(&key))).unwrap();
+    let answer = link
+        .call("delete_agent", json!({"agent": key, "for_manager": true}))
+        .unwrap();
+    assert_eq!(answer["rejected"], true, "{answer}");
+    assert!(
+        answer["reason"].as_str().unwrap().contains("declares it"),
+        "{answer}"
+    );
 }
 
 #[test]

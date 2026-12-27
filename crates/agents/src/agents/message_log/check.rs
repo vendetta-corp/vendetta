@@ -218,9 +218,10 @@ fn drawn(log: &Log, chat: &str, apps: &[Drawn], most: usize) -> Result<Vec<(Draw
             }
             if !after.as_ref().is_some_and(takes_back)
                 && matches!(row.kind, Kind::Message | Kind::Reply | Kind::Thinking)
-                && !is(&row, |data| {
-                    data["command"] == true || data["unshown"] == true
-                })
+                && !is(&row, |data| data["unshown"] == true)
+                // A text saved as a command may be none its harness knows: then history has it.
+                && (!is(&row, |data| data["command"] == true)
+                    || Drawn::of(row.kind, &row.text).is_some_and(|one| apps.contains(&one)))
             {
                 let id = |row: &Row| row.source.as_ref().map(|source| source.id.clone());
                 let given = |row: &Row| row.kind == Kind::Message && row.request.is_some();

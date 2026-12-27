@@ -8,7 +8,7 @@
 //! there is seen, also while the file is being sent. A file its harness removed, or left empty,
 //! stays in the copy.
 
-use super::{Key, session};
+use super::{Key, is_sandboxes, sandboxes, session};
 use crate::agents::harness_link;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
@@ -134,7 +134,12 @@ impl Files {
 
     /// Sends what is new of the chats to be looked at.
     pub(super) fn copy<W: Way>(&mut self, way: &mut W) -> Result<(), W::Stop> {
-        while let Some((key, look)) = self.next() {
+        loop {
+            // New rows go before the next chat too, not only before its next piece.
+            way.first()?;
+            let Some((key, look)) = self.next() else {
+                return Ok(());
+            };
             if let Err(stop) = self.chat(way, &key, &look) {
                 *self.failed.entry(key.clone()).or_default() += 1;
                 // Unless it is to be looked at anew already.
@@ -143,16 +148,21 @@ impl Files {
             }
             self.failed.remove(&key);
         }
-        Ok(())
     }
 
     fn chat<W: Way>(&mut self, way: &mut W, key: &Key, look: &Look) -> Result<(), W::Stop> {
         // One that fails is asked again at the next look; its words may quote the files.
-        let Ok(harness) = harness_link::link(&key.0) else {
-            return Ok(());
+        let files = if is_sandboxes(key) {
+            sandboxes::session_files(key).ok()
+        } else {
+            let session = session(key, look.transcript.as_deref());
+            let harness = harness_link::link(&key.0);
+            harness
+                .and_then(|harness| harness.get().session_files(&session))
+                .ok()
+                .flatten()
         };
-        let session = session(key, look.transcript.as_deref());
-        let Ok(Some(files)) = harness.get().session_files(&session) else {
+        let Some(files) = files else {
             return Ok(());
         };
         self.why = None;

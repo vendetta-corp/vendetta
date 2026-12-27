@@ -20,6 +20,9 @@ request!(ListAgents = "list_agents" => AgentList);
 pub struct AgentList {
     #[serde(default, deserialize_with = "readable")]
     pub agents: Vec<crate::AgentInfo>,
+    /// The worker just started: agents whose terminal or harness has not connected yet are missing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 fn readable<'de, D: serde::Deserializer<'de>>(
@@ -485,7 +488,7 @@ pub struct Killed {
     pub reason: Option<String>,
 }
 
-/// Restart: the owner's alone. Stops the exact process and resumes its
+/// Restart. Stops the exact process and resumes its
 /// conversation in its place on the harness build a launch starts now,
 /// declared agents too; prompts its bridge still held are sent again once.
 /// Refused while a turn runs, a question or approval is open, unless `force`.
@@ -713,6 +716,9 @@ pub struct Described {
     pub choice_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_ms: Option<i64>,
+    /// Its worker saves a message sent with a `request` before it gives it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saves_messages: bool,
     /// When its conversation was created: the first time its worker saw it,
     /// its transcript's creation where it has one, else its process's start;
     /// the same across restarts and resumes. Absent when unknown.
@@ -816,6 +822,9 @@ pub struct HistoryListing {
     pub created_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<crate::Declared>,
+    /// Its worker's message log's name of its chat; absent while the log has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_chat: Option<String>,
     /// Supervised plugins' annotations, by plugin, then key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub annotations: BTreeMap<String, BTreeMap<String, Value>>,

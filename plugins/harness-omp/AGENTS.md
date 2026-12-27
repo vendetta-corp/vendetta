@@ -1,7 +1,5 @@
 # omp harness
 
-Rules for `plugins/harness-omp`.
-
 ## Files
 
 - `integrations/omp.ts`: the extension. It imports `./.vendetta/interactive.ts`, which `install`
@@ -15,7 +13,7 @@ Rules for `plugins/harness-omp`.
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - A root session's system prompt gets the `vendetta` skill line and the owner's workflows
   (`vendetta workflow mine`, at most every 30 s, last text kept on failure) in

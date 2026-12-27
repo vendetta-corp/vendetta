@@ -34,6 +34,7 @@ mod prompt_lines;
 mod remote_services_people;
 pub(crate) mod sandbox;
 mod sandbox_agents;
+mod sandbox_chats;
 mod sandbox_declared_recreate;
 mod sandbox_host_agents;
 mod sandbox_host_calls;

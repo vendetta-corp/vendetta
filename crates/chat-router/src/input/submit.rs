@@ -446,11 +446,15 @@ impl Router {
         self.state.topics[index].pending = Some(Pending::Input {
             sequence: update.sequence,
         });
+        if !images.is_empty() || Self::request_of(update, &current).is_none() {
+            self.disown(update.sequence);
+        }
         self.save()?;
         self.active()?;
         delivery_event(DeliveryEvent::Dispatching, update, None);
         let update = &with_request(update)?;
-        self.name_row(update, &current, &prompt);
+        let saved = images.is_empty() && Self::request_of(update, &current).is_some();
+        self.name_row(update, &current, &prompt, saved);
         if !images.is_empty() {
             let receipt = self
                 .control
@@ -480,7 +484,14 @@ impl Router {
                 receipt,
             )
         } else {
-            self.dispatch_send_message(update, &key, &current, &prompt, voice_transcript, cut)
+            self.dispatch_send_message(
+                (update, saved),
+                &key,
+                &current,
+                &prompt,
+                voice_transcript,
+                cut,
+            )
         }
     }
 }

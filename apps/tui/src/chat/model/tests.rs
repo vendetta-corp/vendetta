@@ -478,6 +478,50 @@ fn a_send_made_offline_says_it_was_not_sent() {
     assert_eq!(sends(&mut model), 1);
 }
 
+/// A live message's ID is its own server's; a reply, and Send again on it, name its entry too.
+#[test]
+fn a_reply_names_the_entry_its_message_stands_for() {
+    let mut model = online(&fixture("sync.json")[..1]);
+    let live = |id: &str, entry: Option<&str>| {
+        let mut message = json!({"id": id, "topic": "t1", "from": "agent", "ts": 5, "kind": "text",
+                                 "format": "markdown", "text": id});
+        if let Some(entry) = entry {
+            message["copy_of"] = json!(entry);
+            message["anchor"] = json!("a1");
+        }
+        Incoming::Frame(json!({"type": "message", "seq": 40, "message": message}))
+    };
+    model.apply(live("700", Some("5500")));
+    let folder = tempfile::tempdir().unwrap();
+    let clip = [file(folder.path(), "clip.mp4", b"12345678")];
+    let client = model.send("t1", "see", Some("700"), &clip, &[]).unwrap();
+    let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
+    model.apply(status(&upload, 8, 8, true));
+    model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": client, "message": "Not sent"}),
+    ));
+    let message = model.chat.find_local(&client).unwrap().clone();
+    let first = sent(&mut model);
+    model.send_again(&message);
+    model.apply(status(&upload, 8, 8, true));
+    for frames in [first, sent(&mut model)] {
+        let send = frames.iter().find(|f| f["type"] == "send").unwrap();
+        assert_eq!(send["reply_to"], "700");
+        assert_eq!(send["reply_entry"], "5500");
+    }
+    // A notice sent with a reply has its entry, and is not it.
+    let notice = json!({"id": "701", "topic": "t1", "from": "agent", "ts": 6, "kind": "text",
+                            "format": "plain", "text": "Converting", "copy_of": "5500"});
+    model.apply(Incoming::Frame(
+        json!({"type": "message", "seq": 41, "message": notice}),
+    ));
+    model.send("t1", "why", Some("701"), &[], &[]).unwrap();
+    assert!(sent(&mut model)[0].get("reply_entry").is_none());
+    // One of no known entry goes by its ID alone.
+    model.send("t1", "and", Some("102"), &[], &[]).unwrap();
+    assert!(sent(&mut model)[0].get("reply_entry").is_none());
+}
+
 #[test]
 fn a_confirmed_send_is_not_sent_again() {
     let mut model = online(&fixture("sync.json")[..1]);

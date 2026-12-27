@@ -260,6 +260,27 @@ fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
     assert!(!app.input_delivery(&destination, &mine, None).unwrap());
 }
 
+/// After a restart the messages are gone here, and the router says anew what waits: what for is
+/// told by id, to the devices that hold the message and in the next snapshot, for as long as it waits.
+#[test]
+fn a_message_from_before_a_restart_says_what_it_waits_for() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let why = "Waiting: the agent's computer doesn't answer";
+    let held = |hub: &Hub| {
+        let state = hub.lock();
+        let held = state.followed(&destination.thread, "7")?;
+        Some((held.receipt, held.reason.clone()))
+    };
+    let waiting = Some(wire::Receipt::Waiting);
+    assert!(!app.input_waits(&destination, "7", why).unwrap());
+    app.input_delivery(&destination, "7", waiting).unwrap();
+    assert!(app.input_waits(&destination, "7", why).unwrap());
+    assert_eq!(held(&hub), Some((waiting, Some(why.into()))));
+    app.input_delivery(&destination, "7", None).unwrap();
+    assert_eq!(held(&hub), None);
+}
+
 /// A Stop follows what was sent before it, also what the router already holds.
 #[test]
 fn a_stop_is_queued_behind_what_waits_in_its_chat() {
@@ -624,6 +645,29 @@ fn a_send_lost_in_a_restart_before_the_router_took_it_runs_again() {
     let delivered = app.poll(Some(offset), &[], &[]).unwrap();
     assert_eq!(delivered.len(), 1);
     assert_eq!(delivered[0].message_id.as_deref(), Some(again.as_str()));
+}
+
+/// What a lost send became is known for as long as the chat holds that message.
+#[test]
+fn what_a_lost_send_became_is_let_go_with_its_message() {
+    let (_directory, hub, mut app) = hub();
+    let topic = topic(&mut app).thread;
+    let message = |id: String| {
+        let (kind, from) = (Kind::Text, Sender::Owner);
+        wire::Message::new(id, topic.clone(), from, 1, kind, "words".into())
+    };
+    let mut state = hub.lock();
+    state.push_message(message("2".into()));
+    state.note_again("1".into(), "2");
+    for id in 3..=MAX_TOPIC_MESSAGES + 1 {
+        state.push_message(message(id.to_string()));
+    }
+    assert_eq!(state.reply_target(&topic, "1".into(), None), "2");
+    state.push_message(message("9000000".into()));
+    assert!(state.went_again.is_empty(), "past what the chat keeps");
+    state.note_again("1".into(), "9000000");
+    state.drop_messages(topic.as_deref().unwrap());
+    assert!(state.went_again.is_empty(), "with the chat");
 }
 
 #[test]

@@ -383,12 +383,15 @@ fn the_app_and_this_computer_are_compared_both_ways() {
         history,
     };
     let elsewhere = vendetta_protocol::worker_key(&"ab".repeat(8), &key("theirs"));
+    let boxed = vendetta_protocol::sandbox_key("box", &key("inside"));
     let mut chats = vec![
         chat("1", key("listed"), Shown),
         chat("2", key("nowhere"), Shown),
         chat("3", key("live"), Lacks),
         // Another computer's are that one's to check.
         chat("4", elsewhere.expect("a worker's key"), Lacks),
+        // And a sandbox's may be stopped.
+        chat("6", boxed.expect("a sandbox's key"), Lacks),
     ];
     let agents = ["live", "unseen"].map(|session| json!({"conversation_key": key(session)}));
     constant::compare(&chats, &agents, Instant::now());

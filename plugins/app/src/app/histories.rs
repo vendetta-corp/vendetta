@@ -211,6 +211,7 @@ impl State {
     /// A chat lets go of its oldest message.
     pub(super) fn let_go(&mut self, message: &wire::Message) {
         self.copies.remove(&message.id);
+        self.went_again.retain(|_, last| *last != message.id);
         if let Some(topic) = &message.topic
             && !self.histories.let_go.contains(topic)
         {
@@ -223,6 +224,7 @@ impl State {
         let gone = self.messages.remove(&Some(topic.to_owned()));
         for message in gone.into_iter().flatten() {
             self.copies.remove(&message.id);
+            self.went_again.retain(|_, last| *last != message.id);
         }
         self.histories.forget(topic);
     }

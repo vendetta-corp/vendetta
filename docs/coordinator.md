@@ -731,13 +731,13 @@ Each of your computers copies its message log here, so your chats outlive it: co
 with Claude, with their pictures, readable by the coordinator's user alone. Claude's session files are
 copied too, whole: the transcript, its subagents, large tool outputs, the task list, uploaded files, and the
 versions `/rewind` goes back to. They hold everything tools gave back. They stay when Claude has cleaned up
-its own. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
+its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
 delete the chat. While its computer is off a chat can't be deleted: delete it once the computer is
 back. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.
-Only your own app reads the messages, and nothing reads the session files yet. Other people's chats and those of hosts your workers made are not copied.
+Only your own app reads the messages, and nothing reads the session files yet. Chats in your own sandboxes are copied as well. Other people's chats and those of hosts your workers made are not copied.
 About once an hour each computer checks that its chats are whole in its log, in the copy here and in its app.
 What stays missing for over 30 minutes is one alert, and its worker's log names the chats.
 

@@ -348,7 +348,7 @@ impl Router {
             let ended = self.terminate_topic(index, update.sequence, Some(&update.destination))?;
             let (stopping, continues) = match ended {
                 reset::Terminated::Refused => return Ok(None),
-                reset::Terminated::Exited { continues } => (None, continues),
+                reset::Terminated::Exited { continues, .. } => (None, continues),
                 reset::Terminated::Stopping { continues } => {
                     let then = if root || !self.state.topics[index].session_known {
                         "Messages sent here before it has exited are refused."

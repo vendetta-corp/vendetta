@@ -134,7 +134,13 @@ impl Router {
             let Some(pending) = &topic.pending else {
                 continue;
             };
-            if matches!(pending, Pending::Reply { .. }) {
+            // A message still being sent is not given up: it ends with its send.
+            let sent = matches!(pending, Pending::Input { .. })
+                && topic
+                    .destination
+                    .as_ref()
+                    .is_some_and(|destination| self.sending_pending(destination));
+            if sent || matches!(pending, Pending::Reply { .. }) {
                 continue;
             }
             let key = serde_json::to_string(&(

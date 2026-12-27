@@ -49,7 +49,7 @@ pub struct Open {
 /// Who restarts an agent, and what for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestartBy {
-    /// The owner; with `force` mid-turn or with a question open.
+    /// The owner or an agent; with `force` mid-turn or with a question open.
     Owner { force: bool },
     /// The worker, onto what the harness loads now.
     Worker,

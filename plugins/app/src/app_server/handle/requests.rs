@@ -136,6 +136,10 @@ pub(super) fn handle_send(
             "Send 1 to {} marks",
             crate::marks::MAX_MARKS
         );
+        let reply_to = send.reply_to.map(|id| {
+            let state = shared.hub.lock();
+            state.reply_target(&topic, id, send.reply_entry.as_deref())
+        });
         shared.hub.submit(OwnerInput {
             client_id: client_id.clone(),
             device: Some(device.to_owned()),
@@ -146,7 +150,7 @@ pub(super) fn handle_send(
                 .filter(|text| !text.trim().is_empty())
                 .map(|text| with_references(shared, text, mentions, &kinds))
                 .transpose()?,
-            reply_to: send.reply_to,
+            reply_to,
             progress_item: send.progress_item,
             attachments,
             page: send.page,

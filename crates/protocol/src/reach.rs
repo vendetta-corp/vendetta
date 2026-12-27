@@ -29,7 +29,8 @@ pub enum Reach {
     /// or a secret request, which these may ask of another's.
     Given(Asker),
     /// It runs on the worker `at` names, for the owner only (`jobs` for this
-    /// worker's agents too), else on this one.
+    /// worker's agents too, and what `[owner] agents_may` names where both
+    /// workers let agents), else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),
@@ -165,7 +166,10 @@ const TABLE: &[(Reach, &[&str])] = &[
         &["conversation_unsaved"],
     ),
     (Given(Anyone), &["prompts"]),
-    (Given(OwnerOrWorker), &["cancel_alert", "cancel_prompt"]),
+    (
+        Given(OwnerOrWorker),
+        &["cancel_alert", "cancel_prompt", "edit_prompt"],
+    ),
     (Given(Owner), &["secret_decide"]),
     // Listings merged across the workers.
     (
@@ -222,6 +226,7 @@ const TABLE: &[(Reach, &[&str])] = &[
     (
         Fleet,
         &[
+            "coordinator_compare",
             "coordinator_invite",
             "coordinator_remove",
             "coordinator_status",
@@ -440,6 +445,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "schedule_upsert",
             "set_declared",
             "team_update",
+            "transcript_part",
         ],
     ),
     // docs/dev/coordinator.md, "Behavior to preserve".
@@ -636,6 +642,7 @@ mod tests {
             "record_prompt",
             "report_shown",
             "team_update",
+            "transcript_part",
         ],
         // An agent's, which its handler sends on or the coordinator records.
         &[
