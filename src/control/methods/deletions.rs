@@ -1,6 +1,6 @@
 //! Deletions: the owner's confirmed deletions, the core's journal, and the auto-delete plan.
 
-use super::deletion_ops::Told;
+use super::deletion_ops::{Deleting, Told};
 use super::*;
 use vendetta_protocol::rpc::control::Done;
 use vendetta_protocol::rpc::deletions::{
@@ -329,7 +329,9 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
         args.plan.only_one_conversation(),
         "A history deletion deletes one exited conversation"
     );
-    let entry = control.exited_history(&args.plan.entries[0].0)?;
+    let listed = &args.plan.entries[0].0;
+    let _turn = Deleting::begin(&vendetta_agents::agents::lifecycle::conversation(listed));
+    let entry = control.exited_history(listed)?;
     let fresh = vendetta_agents::agents::deletion::exited(&control.terminals.server_key()?, entry)?;
     ensure!(
         serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
