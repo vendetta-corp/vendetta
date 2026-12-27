@@ -9,6 +9,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- [Chats in the chooser](/using/chooser/#chats) opens on the coordinator when it runs an app, so a computer that is away doesn't take its chats with it. What you pick with Ctrl+t is remembered.
 - The first message of a new Claude chat is saved before Claude starts. After a restart of Vendetta in between, the start goes on and the message goes once; if Claude can't start, the chat says that it was not sent.
 - A picture an agent sends with its reply no longer leaves its `![…](/path)` in the text: the reply shows the picture's description, or its file's name.
 - A message sent while an agent is between two steps, or while Claude checks a command, waits and goes by itself instead of failing. The chat says what it waits for. `/stop` waits the same way. If the agent exits meanwhile, the message restores the conversation.

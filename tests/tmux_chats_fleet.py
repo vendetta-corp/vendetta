@@ -12,7 +12,7 @@ public URL, so the chooser in A's tmux reaches the coordinator's app through
 `VENDETTA_TUI_APP_URL` and a token paired there: it lists B's chat with B's worker
 named, opens it, and sends a message that reaches B's agent once and is answered. One
 started with `--host b` can't reach B's made-up address: it offers the others, and connects
-to the one picked.
+to the one picked, which the choosers after it open on.
 Ctrl+o on B's chat goes to the switcher with B's agent selected, its preview the
 screen B reads through the coordinator, labelled read-only; Alt+v switches it to the
 agent's chat. A second chooser on A, paired with A itself, sends to B's agent as well.
@@ -333,6 +333,7 @@ def main():
                  shlex.join([str(TUI), '--socket', str(a['sock']), '--config', str(a['config']), '--chats'])],
                 env=a['env'], capture_output=True, text=True, check=True).stdout.strip()
             own = Pane(a['tmux'], window, client)
+            own.shows('Chats  on this computer', description='The computer picked last was not remembered')
             listed = own.until(lambda text: row_of(text, 'a-project') and row_of(text, 'b-project')
                                and ('Unreachable' not in row_of(text, 'b-project')) == reached,
                                lambda: f'A\'s own chooser did not list B\'s chat, reached: {reached}: {log("a")}', 60_000)

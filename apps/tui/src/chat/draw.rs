@@ -227,14 +227,17 @@ impl ChatView {
             title,
             Style::default().fg(FG).add_modifier(Modifier::BOLD),
         )];
-        spans.push(Span::styled(
-            format!("  on {}", self.place()),
-            Style::default().fg(if self.elsewhere().is_some() {
-                crate::dialog::BLUE
-            } else {
-                MUTED
-            }),
-        ));
+        let place = self.place();
+        if !place.is_empty() {
+            spans.push(Span::styled(
+                format!("  on {place}"),
+                Style::default().fg(if self.on_another_computer().is_some() {
+                    crate::dialog::BLUE
+                } else {
+                    MUTED
+                }),
+            ));
+        }
         let link = match (&self.start, &self.model.link) {
             (_, Link::Waiting(_)) if self.elsewhere().is_some() => {
                 Some((self.link_words(), YELLOW))
