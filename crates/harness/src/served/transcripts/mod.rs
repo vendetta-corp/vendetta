@@ -215,6 +215,7 @@ mod history;
 mod log;
 mod progress;
 mod scan;
+mod session_files;
 #[cfg(test)]
 mod tests;
 
@@ -226,6 +227,7 @@ use progress::{append_progress_reasoning, append_progress_suffix};
 #[cfg(test)]
 use scan::{attach_images, reads_owner_upload};
 use scan::{baseline, scan};
+pub(crate) use session_files::session_files;
 
 pub(crate) fn prepare_input(
     provider: &Kit,
