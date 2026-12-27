@@ -79,15 +79,23 @@ fn serve_bound_topics(socket: &std::path::Path, service: &str) -> vendetta_proto
     client
 }
 
-fn answer_calls(client: &vendetta_protocol_rt::Client, name: &str, chats: &Chats) {
+/// The next question which chats are bound, unless none comes `within` this.
+fn asked(
+    client: &vendetta_protocol_rt::Client,
+    name: &str,
+    within: Duration,
+) -> Option<(u64, Value)> {
     let Ok(Some(vendetta_protocol::Event::ServiceCall { call, service })) =
-        client.next_event(Duration::from_millis(100))
+        client.next_event(within)
     else {
-        return;
+        return None;
     };
     assert_eq!(service, name);
     let taken = client.call("service_take", json!({"call": call})).unwrap();
-    let args = &taken["args"];
+    Some((call, taken["args"].clone()))
+}
+
+fn answer(client: &vendetta_protocol_rt::Client, (call, args): (u64, Value), chats: &Chats) {
     let topics: Vec<Value> = chats
         .lock()
         .unwrap()
@@ -110,6 +118,12 @@ fn answer_calls(client: &vendetta_protocol_rt::Client, name: &str, chats: &Chats
             json!({"call": call, "result": {"topics": topics}}),
         )
         .unwrap();
+}
+
+fn answer_calls(client: &vendetta_protocol_rt::Client, name: &str, chats: &Chats) {
+    if let Some(question) = asked(client, name, Duration::from_millis(100)) {
+        answer(client, question, chats);
+    }
 }
 
 #[test]
@@ -585,4 +599,81 @@ fn a_delete_from_another_worker_of_a_conversation_with_chats_alone_reaches_the_a
         request["topics"][0]["destination"]["thread"], "t2",
         "{request}"
     );
+}
+
+/// The same chats are deleted by two at once, as by a Delete and by the
+/// coordinator that hears of it: the second waits for the first, then sees
+/// that they go.
+#[test]
+fn two_deletions_of_the_same_chats_at_once_are_one() {
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let path = |name: &str| scratch.path().join(name);
+    let (bridge, socket) = (path("bridge.py"), path("chats.sock"));
+    std::fs::write(&bridge, BRIDGE).unwrap();
+    let worker = Worker::start(
+        "a",
+        &format!(
+            "[plugins.chats]\ncommand = [\"python3\", {:?}, {:?}]\n",
+            bridge.to_str().unwrap(),
+            socket.to_str().unwrap()
+        ),
+    );
+    // Neither runs or is in the history: their chats alone are left.
+    let process = vendetta_protocol::process_key("boot", "fixture", 7, "11");
+    let [alone, twice] = ["alone", "twice"]
+        .map(|name| vendetta_protocol::conversation_key("boot", "fixture", 7, "11", name));
+    let chats: Chats = Arc::new(Mutex::new(vec![
+        (alone.clone(), process.clone(), "t1".into()),
+        (twice.clone(), process, "t2".into()),
+    ]));
+    let service = serve_bound_topics(&socket, "chats");
+    let delete = |key: &str| {
+        let deleted = worker.owner("delete_agent", json!({"agent": key}));
+        assert_eq!(deleted["deleted"], true, "{deleted}");
+    };
+
+    thread::scope(|scope| {
+        // One deletion's last question comes once it saw that no other deletes
+        // these chats, right before it starts.
+        let first = scope.spawn(|| delete(&alone));
+        let mut questions = 0;
+        while !first.is_finished() {
+            if let Some(question) = asked(&service, "chats", Duration::from_millis(100)) {
+                questions += 1;
+                answer(&service, question, &chats);
+            }
+        }
+        assert!(questions > 0);
+
+        // The second is asked for while the first waits right there.
+        let first = scope.spawn(|| delete(&twice));
+        let mut last = None;
+        for _ in 0..questions {
+            if let Some(question) = last.take() {
+                answer(&service, question, &chats);
+            }
+            last = asked(&service, "chats", WAIT);
+            assert!(last.is_some(), "it asks less than the one before");
+        }
+        let second = scope.spawn(|| delete(&twice));
+        while !second.is_finished()
+            && let Some(question) = asked(&service, "chats", Duration::from_secs(1))
+        {
+            answer(&service, question, &chats);
+        }
+        let waits = !second.is_finished();
+        answer(&service, last.unwrap(), &chats);
+        while !(first.is_finished() && second.is_finished()) {
+            answer_calls(&service, "chats", &chats);
+        }
+        assert!(waits, "both deleted the same chats at once");
+    });
+
+    let listed = service.call("deletions_list", json!({})).unwrap();
+    let mut requests = listed["requests"].as_array().unwrap().clone();
+    requests.retain(|request| request["conversation_key"] == twice.as_str());
+    let [request] = &requests[..] else {
+        panic!("{listed}")
+    };
+    assert_eq!(request["state"], "ready", "{request}");
 }

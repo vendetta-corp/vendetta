@@ -68,8 +68,7 @@ pub(super) enum Told {
 }
 
 vendetta_instance::instance_local! {
-    /// Held from seeing which chats are being deleted until those that are not
-    /// are.
+    /// Held from reading which chats are bound until they are being deleted.
     static DELETING: std::sync::Mutex<()> = const { std::sync::Mutex::new(()) };
 }
 
@@ -403,6 +402,9 @@ impl Control {
         conversation: &str,
         told: Told,
     ) -> Result<Option<usize>> {
+        // The coordinator asks for the same as a Delete here goes on: one at a
+        // time, and the next reads what is bound once the one before is done.
+        let _one = DELETING.lock().unwrap_or_else(|poison| poison.into_inner());
         let orphaned = vendetta_agents::agents::lifecycle::orphaned(conversation)?;
         if orphaned.is_empty() {
             return Ok(None);
@@ -414,9 +416,7 @@ impl Control {
             orphaned,
         )?;
         // Deleted here already, as when its agent was deleted through this
-        // worker: its plugin's router has them still to take. The coordinator
-        // asks for the same as that delete goes on, so one at a time.
-        let _one = DELETING.lock().unwrap_or_else(|poison| poison.into_inner());
+        // worker: its plugin's router has them still to take.
         let going = vendetta_agents::agents::lifecycle::on_their_way(None)?;
         plan.entries
             .retain(|(_, bound)| bound.iter().any(|topic| !going.contains(topic)));
