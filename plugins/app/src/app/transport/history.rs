@@ -260,6 +260,7 @@ impl App {
                 id: message_id.to_owned(),
                 receipt: delivery,
                 cancellable: false,
+                reason: None,
             });
             drop(state);
             self.hub.changed.notify_all();
@@ -327,7 +328,16 @@ impl App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let Some(message) = state.message_mut(&topic, message_id) else {
-            return Ok(false);
+            let Some(mut held) = state.followed(&topic, message_id).cloned() else {
+                return Ok(false);
+            };
+            if held.reason.as_deref() != Some(why) {
+                held.reason = Some(why.into());
+                state.follow_by_id(held);
+                drop(state);
+                self.hub.changed.notify_all();
+            }
+            return Ok(true);
         };
         if message.from != Sender::Owner || message.receipt != Some(wire::Receipt::Waiting) {
             return Ok(false);

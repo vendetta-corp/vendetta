@@ -225,6 +225,7 @@
         {
           "cancellable": true,
           "id": "401",
+          "reason": "Waiting: the agent's computer doesn't answer",
           "receipt": "waiting",
           "topic": "t1"
         }
@@ -233,6 +234,7 @@
     {
       "cancellable": true,
       "id": "402",
+      "reason": "Waiting: the agent's computer doesn't answer",
       "receipt": "waiting",
       "seq": 2,
       "topic": "t1",

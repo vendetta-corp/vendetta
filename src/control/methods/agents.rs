@@ -304,6 +304,12 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         object.remove("local");
     }
     empty(&arguments)?;
+    // Asked before it looks: one that became whole meanwhile is asked for again.
+    let partial = crate::control::server::listing_partial();
+    let listing = |agents: Vec<Value>| match partial {
+        true => json!({"agents": agents, "partial": true}),
+        false => json!({"agents": agents}),
+    };
     let (_, panes) = control.snapshot()?;
     let master = control.master_project();
     let moved = vendetta_agents::agents::master_start::moved(control.terminals.socket())
@@ -362,7 +368,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
                 obj.insert("id".into(), Value::String(id));
             }
         }
-        return Ok(json!({"agents": values}));
+        return Ok(listing(values));
     }
     let pid_info = control.recent_pid_info();
     let mut agents = Vec::new();
@@ -461,7 +467,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
             agents.clone(),
         ));
     }
-    Ok(json!({"agents":agents}))
+    Ok(listing(agents))
 }
 
 fn read_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

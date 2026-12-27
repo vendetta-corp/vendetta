@@ -223,6 +223,8 @@ pub struct Harness {
     pub resume_state_path: Option<PathBuf>,
     pub after_read: Option<Vec<Value>>,
     pub fail_discovery: bool,
+    /// The worker just started and has not found the agents' terminals.
+    pub partial_listing: bool,
     /// After so many listings more, one fails, as on a connection that ended.
     pub fail_listing_after: Option<usize>,
     pub fail_input: bool,
@@ -288,6 +290,8 @@ pub struct Harness {
     pub calls: Vec<(String, Value)>,
     /// The `request` of each `send_message` that has one, in order; `calls` has them without it.
     pub sent_as: Vec<String>,
+    /// The messages whose devices were told to send them again.
+    pub lost: Vec<String>,
     /// Each retried command's method and `request_id`, asks again included;
     /// `calls` has them without it.
     pub request_ids: Vec<(String, String)>,
@@ -309,6 +313,8 @@ pub struct Harness {
     pub history_refused_once_stopped: Option<&'static str>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
+    /// Processes proven gone, apart from that.
+    pub gone_processes: Vec<String>,
     /// The conversations `list_history` says were deleted for good.
     pub deleted: HashSet<String>,
     /// Every chat has a reply the owner has not read, or a message of theirs waiting.
@@ -484,6 +490,14 @@ pub fn destination(thread: Option<&str>) -> Destination {
 }
 
 impl Harness {
+    /// Whether the owner's message is marked waiting: as the app's hub, which takes Cancel and a
+    /// reason for no other, and after a restart knows of none until it is marked again.
+    pub fn shows_waiting(&self, message: &str) -> bool {
+        let mut shown = self.input_deliveries.iter().rev();
+        let last = shown.find(|(id, _)| id == message);
+        last.is_some_and(|(_, last)| *last == Some(crate::app_wire::Receipt::Waiting))
+    }
+
     /// The owner's messages were handed over: `change_before_send` takes hold.
     pub fn handed_over(&mut self) {
         if let Some((matching, changed)) = self.change_before_send.take() {
