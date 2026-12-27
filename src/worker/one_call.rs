@@ -105,7 +105,7 @@ pub(crate) fn still_runs(error: &anyhow::Error) -> bool {
 
 /// The argument of `method` that holds words for an agent, which are written
 /// as whoever speaks where they arrive.
-fn words(method: &str) -> Option<&'static str> {
+pub(crate) fn words(method: &str) -> Option<&'static str> {
     match method {
         "send_message" | "send_image" => Some("text"),
         "create_agent" | "deliver_first" => Some("prompt"),

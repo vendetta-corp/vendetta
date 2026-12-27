@@ -147,6 +147,7 @@ fn asked(
 type Asks<'a> = dyn Fn(&Named) -> Value + 'a;
 
 #[test]
+#[ignore = "nightly: tests/map.toml runs it"]
 fn an_agent_may_ask_the_same_on_each_worker() {
     timers(&[
         ("AGENT_SCAN", "250"),
@@ -177,6 +178,8 @@ fn an_agent_may_ask_the_same_on_each_worker() {
     // Each ends once it is dropped.
     let running = std::cell::RefCell::new(Vec::new());
     let quit = |named: &Named| json!({"id": named.conversation, "text": "/exit"});
+    let first_quit =
+        |named: &Named| json!({"agent": named.conversation, "prompt": "/exit", "wait_ms": 10_000});
     let mut differ = Vec::new();
 
     for (here, there) in [(&sides[0], &sides[1]), (&sides[1], &sides[0])] {
@@ -214,6 +217,14 @@ fn an_agent_may_ask_the_same_on_each_worker() {
             &quit,
             &mut differ
         ));
+        assert!(!asked(
+            here,
+            there,
+            &there.declared,
+            "deliver_first",
+            &first_quit,
+            &mut differ
+        ));
         // One of its own for each worker that asks.
         let mut ends = |method: &str, args: &Asks| {
             let own = fresh(&format!("{method}-own"));
@@ -228,12 +239,58 @@ fn an_agent_may_ask_the_same_on_each_worker() {
             }
         };
         ends("send_message", &quit);
+        ends("deliver_first", &first_quit);
         for method in ENDS {
             ends(method, &|named: &Named| named.args(method, &["id"]));
         }
         writer(there.worker, &there.checkout, "running");
     }
     assert!(differ.is_empty(), "{differ:#?}");
+}
+
+/// A member its manager closed on another worker is not one to remind it of.
+#[test]
+fn a_member_closed_from_another_worker_is_settled() {
+    timers(&[
+        ("COORDINATOR_POLL", "100"),
+        ("AGENT_SCAN", "100"),
+        ("RELAY_WINDOW", "200"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    let b = Worker::with_tmux("b", None, |_| String::new());
+    let a_id = a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let lead = a.0.start_agent(&a.0.dir, "lead");
+    // The fixture harness is served once per process: it finds B's transcripts.
+    let home = b.0.agents_dir().join("fixture-home");
+    a.0.instance.set_var("FIXTURE_AGENT_DIR", home);
+    let (member, own) = agent(&b, "member");
+    let manager = vendetta_protocol::worker_key(&a_id, &lead.key()).unwrap();
+    Named::on(&b, &manager);
+    let known = vendetta_protocol::worker_key(&b_id, &own).unwrap();
+    Named::on(&a, &known);
+    b.owner(
+        "assign_agents",
+        json!({"manager": manager, "members": [own]}),
+    );
+    b.owner("mute_agents", json!({"agents": [own], "muted": true}));
+    b.0.status(&member, json!({"state": "running", "detail": "Working"}));
+    b.0.seen_running(&member);
+    b.0.reply(&member, "Its turn");
+    b.0.status(&member, json!({"state": "idle", "detail": "Done"}));
+    let waits = || {
+        b.0.run(|| vendetta_agents::agents::relay::names(&manager, &own))
+    };
+    wait(
+        || "its manager is told of the turn".into(),
+        || waits().then_some(()),
+    );
+    let closed =
+        a.0.as_agent(&lead, "close_agent", json!({"id": known}))
+            .unwrap();
+    assert_ne!(closed["rejected"], true, "{closed}");
+    assert!(!waits(), "a closed member is still one to remind of");
 }
 
 /// An agent cancels the alert of its own chat on whichever worker set it, and

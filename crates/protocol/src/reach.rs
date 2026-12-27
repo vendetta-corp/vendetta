@@ -159,7 +159,7 @@ const TABLE: &[(Reach, &[&str])] = &[
         Agent(&["agents"], Owner),
         &["ephemeral_agents", "keep_agents"],
     ),
-    (Agent(&["agent"], Anyone), &["deliver_first"]),
+    (Agent(&["agent"], Undeclared), &["deliver_first"]),
     (Agent(&["process_key"], Anyone), &["process_gone"]),
     (
         Agent(&["previous", "current"], Anyone),

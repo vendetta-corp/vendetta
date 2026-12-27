@@ -275,6 +275,29 @@ fn declared_guard(
     }
 }
 
+/// The refusal of a `deliver_first` that quits a declared agent, from anyone but
+/// the owner. Another agent's quit goes by its key alone: a pane may hold another.
+pub(super) fn first_quit(control: &mut dyn Handle, args: &mut Value) -> Result<Option<Value>> {
+    use vendetta_agents::agents::{bindings, prompts};
+    use vendetta_protocol::rpc::launch::{Delivered, FirstOutcome};
+    if !prompts::quits(text(args, "prompt")) || control.worker_caller() || control.is_owner()? {
+        return Ok(None);
+    }
+    if bindings::is_declared(text(args, "agent"), "") {
+        return Ok(Some(serde_json::to_value(Delivered {
+            outcome: FirstOutcome::Refused,
+            reason: Some(bindings::OWNER_STOPS.into()),
+            conversation_key: None,
+            row: None,
+        })?));
+    }
+    if let Some(args) = args.as_object_mut() {
+        args.remove("pane");
+        args.remove("server_key");
+    }
+    Ok(None)
+}
+
 /// A prompt for a sandbox agent as the agent gets it: as `prompt_lines` writes
 /// it, and in a shared conversation after the worker's line naming who sent it
 /// (docs/protocol.md, "Who sent a prompt"), but for a slash command.

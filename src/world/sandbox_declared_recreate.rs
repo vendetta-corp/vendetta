@@ -107,6 +107,19 @@ fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated
             })
     });
 
+    // Only the owner quits one, in whatever call.
+    let bystander = host.worker.start_agent(&host.worker.dir, "bystander");
+    for agent in &before {
+        for key in ["conversation_key", "process_key"] {
+            let quit = json!({"agent": agent[key], "prompt": "/exit", "wait_ms": 10});
+            let quit = host.worker.as_agent(&bystander, "deliver_first", quit);
+            let quit = quit.unwrap();
+            assert_eq!(quit["outcome"], "refused", "{quit}");
+            let why = quit["reason"].as_str().unwrap();
+            assert!(why.starts_with("declared: "), "{quit}");
+        }
+    }
+
     host.sandbox(Command::Stop {
         name: NAME.into(),
         of: Of::default(),

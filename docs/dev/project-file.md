@@ -39,7 +39,7 @@ A watched worker thread, active while any trusted file declares something.
 - The owner's `close_agent` and the chooser's confirmed close set `paused` before the signal (cleared if refused). The owner's deletion sets `paused` and drops `session_id` and both keys.
 - Refused for a declared agent: `close_agent` and `/exit`, `/quit`, `/q`, `/bye` sends from anyone but the owner and the apps (schedules included), `close_idle_agent`, a manager's `delete_agent`, and `rename_agent`.
 - `resume_agent` of a declared conversation is the owner's alone (idle-stop wakes aside): it clears pause or failure and holds the fence for that resume.
-- The same rule on each worker: a call for one who is not the owner carries `for_agent` to the worker that has the agent, which refuses as for its own (`fleet::undeclared`). An agent a file placed on another worker is declared only on the worker that runs the file, so the asking worker looks there first.
+- The same on each worker (`fleet::undeclared`). An agent a file placed on another worker is declared only where the file runs: the asking worker looks there first.
 
 ## File schedules
 

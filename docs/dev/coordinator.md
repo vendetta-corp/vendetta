@@ -61,11 +61,11 @@ These rules are the owner's: change them only when asked.
 - A call that changes something carries a request id, scoped to the asking worker, and is asked
   again when it is cut off. A read is named in `scan::changes_nothing`, so it takes none.
   `secret_decide` is sent once: a second decision is the owner's.
-- A change to what workers ask each other raises `LINK_PROTOCOL` and `CALLS_PROTOCOL` together.
+- A change to what workers ask each other raises `LINK_PROTOCOL` and `CALLS_PROTOCOL` together, but for
+  a field older versions refuse (`deny_unknown_fields`).
 - Each worker checks its caller first as for its sandboxes' agents (the table's `Asker`,
-  `origin_for_sandbox` for prompts), since the other runs the call as its owner. What an agent may ask
-  of some agents only (`Asker::Undeclared`), or in the owner's place, goes with `for_agent`
-  (`one_call::send_for_agent`): nobody is the owner there.
+  `origin_for_sandbox` for prompts), since the other runs the call as its owner. One made
+  for an agent that is only the owner's of some goes with `for_agent`: nobody is the owner there.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).
 - Coordinator owner methods take rule 1 of the owner check only; a coordinator has no viewports.
 - Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.

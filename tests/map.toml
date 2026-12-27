@@ -154,6 +154,13 @@ paths = ["plugins/app/src/app/**", "crates/chat-router/src/histories.rs", "crate
 note = "More random orders of lost links, restarts, turns, opens and retries than the gate's three; a failure prints its seed."
 
 [[test]]
+run = "cargo test -p vendetta --bin vendetta an_agent_may_ask_the_same_on_each_worker -- --ignored"
+tier = "nightly"
+paths = ["src/fleet_tests/same_rule.rs", "src/worker/{fleet,one_call}.rs", "crates/protocol/src/reach.rs", "src/control/methods/auth.rs"]
+test_code = true
+note = "Every call about an agent asked by an agent beside it and by one on another worker, in both directions: both may, or neither."
+
+[[test]]
 run = "cargo test --workspace --locked --doc"
 tier = "nightly"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]

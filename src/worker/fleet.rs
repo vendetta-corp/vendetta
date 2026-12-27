@@ -1948,12 +1948,18 @@ fn undeclared(
     args: &Value,
 ) -> Result<Option<Value>> {
     use vendetta_agents::agents::{bindings, prompts};
-    let words = name == "send_message";
-    if words && !prompts::quits(text(args, "text"))
+    let first = name == "deliver_first";
+    if one_call::words(name).is_some_and(|words| !prompts::quits(text(args, words)))
         || control.worker_caller()
         || control.is_owner()?
     {
-        return by_id(control, link, name, args, false);
+        return match first {
+            true => by_keys(control, link, name, args, &["agent"]),
+            false => by_id(control, link, name, args, false),
+        };
+    }
+    if first {
+        return first_quit(control, link, args).map(Some);
     }
     let id = text(args, "id");
     if let Some(target) = control.fleet_target(id) {
@@ -1989,6 +1995,38 @@ fn undeclared(
     by_id(control, link, name, args, true)
 }
 
+/// A `deliver_first` that quits its agent, for one who is not the owner, as
+/// [`undeclared`]. Its key alone names the agent: a pane may hold another.
+fn first_quit(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+    use vendetta_agents::agents::bindings;
+    use vendetta_protocol::rpc::launch::{Delivered, FirstOutcome};
+    let key = text(args, "agent");
+    let refused = |why: &str| {
+        Ok(serde_json::to_value(Delivered {
+            outcome: FirstOutcome::Refused,
+            reason: Some(why.to_owned()),
+            conversation_key: None,
+            row: None,
+        })?)
+    };
+    let Some(agent) = control.known_agent(key) else {
+        return refused("No agent listed here has that key");
+    };
+    let conversation = text(&agent, "conversation_key");
+    if bindings::is_declared(conversation, text(&agent, "process_key"))
+        || placed_by_file(link, conversation)
+    {
+        return refused(bindings::OWNER_STOPS);
+    }
+    let mut args = args.clone();
+    if let Some(args) = args.as_object_mut() {
+        args.remove("pane");
+        args.remove("server_key");
+    }
+    let call = signed(control, None, on_agent(key, "deliver_first", args))?;
+    one_call::send_for_agent(link, call)
+}
+
 /// Whether a project file another linked worker runs keeps `conversation`.
 fn placed_by_file(link: &Arc<Link>, conversation: &str) -> bool {
     files_elsewhere(fleet(link, "project_files", &json!({})))
@@ -1996,7 +2034,7 @@ fn placed_by_file(link: &Arc<Link>, conversation: &str) -> bool {
         .flat_map(|file| &file.agents)
         .any(|agent| {
             agent.conversation_key.as_deref() == Some(conversation)
-                && !["superseded", "untrusted"].contains(&&*agent.state)
+                && !matches!(agent.state, "superseded" | "untrusted")
         })
 }
 

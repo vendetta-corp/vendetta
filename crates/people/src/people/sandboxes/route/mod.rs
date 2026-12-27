@@ -291,6 +291,9 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
                 .as_str()
                 .is_some_and(|key| sandbox_identity(key).is_some())
             {
+                if let Some(refused) = forward::first_quit(control, &mut args)? {
+                    return Ok(Some(refused));
+                }
                 write_words(control, &mut args, "prompt")?;
             }
             return teams::keys_call(control, &links, name, &args, &["agent"]);

@@ -171,6 +171,9 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
         c.0.as_agent(&caller, "close_agent", json!({"id": bound}))
             .unwrap();
     assert_eq!(closed["rejected"], true, "{closed}");
+    let quit = json!({"agent": bound, "prompt": "/exit", "wait_ms": 10});
+    let quit = c.0.as_agent(&caller, "deliver_first", quit).unwrap();
+    assert_eq!(quit["outcome"], "refused", "{quit}");
     super::coordinator::leave(&c);
     drop(c);
     // B's other agent, the one that filed the project, with its own record.
