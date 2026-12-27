@@ -490,7 +490,7 @@ fn a_resumed_agent_that_ends_at_once_is_not_waited_for() {
         exited = entry(&host, &agent["conversation_key"]).unwrap_or(Value::Null);
         exited["exited"] == true
     });
-    // Its agents' folder: the resumed one ends once it has reported.
+    // In its agents' folder: the resumed one reports and ends, never listed.
     std::fs::write(host.home(NAME).join(".local/state/world/ends"), "").unwrap();
     let began = std::time::Instant::now();
     let resumed = host
