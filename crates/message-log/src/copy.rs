@@ -352,6 +352,12 @@ impl Copied {
         Ok(())
     }
 
+    /// How many copies of logs its home had before are kept.
+    pub fn lost(&self) -> Result<u32> {
+        let earlier = numbers(&self.folder)?.into_iter();
+        Ok(earlier.filter(|no| *no < self.no).count() as u32)
+    }
+
     /// The copies before this one, the latest first: there is hardly ever one, so they are opened
     /// each time.
     pub(crate) fn earlier(&self) -> Result<Vec<Log>> {

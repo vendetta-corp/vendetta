@@ -194,6 +194,7 @@ fn computers(shared: &Shared) -> Result<wire::LogComputers> {
             at: computer.at.map(place),
             as_of: computer.as_of_ms,
             failed: computer.failed,
+            earlier: computer.earlier,
         });
     Ok(wire::LogComputers {
         computers: computers.collect(),

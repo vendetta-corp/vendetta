@@ -246,7 +246,8 @@ export interface SecretChange {
 }
 
 /**
- * What a confirmation applies: config's secrets, or what agents may do.
+ * What a confirmation applies: config's secrets, or what agents may do in
+ * the owner's place.
  */
 export interface SecretConfirm {
 	/** What the card names after "asks you to confirm", in the server's words. */
@@ -2233,6 +2234,11 @@ export interface LogComputer {
 	as_of?: number;
 	/** Its log can't be read now; the others can. */
 	failed?: boolean;
+	/**
+	 * How many logs it lost are read here with it: with another number than before its chats are
+	 * listed again.
+	 */
+	earlier?: number;
 }
 
 /** `computers`' answer. */
