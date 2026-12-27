@@ -3,7 +3,7 @@
 //! `type`, which [`tagged`] adds; the schema names each frame's type. Not
 //! `#[typeshare]`: clients build and read these frames by hand.
 
-use crate::{Mark, PageMark, ProgressItemTarget, Refusal};
+use crate::{Mark, PageMark, ProgressItemTarget, Refusal, Rev};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Number, Value};
@@ -135,7 +135,8 @@ pub struct SendRequest {
     pub topic: Option<String>,
     #[serde(default)]
     pub text: Option<String>,
-    /// A message in the same chat, or one response of a running turn as `{id}~{index}`.
+    /// A message in the same chat, one response of a running turn as `{id}~{index}`, or a log
+    /// row as its message's ID, `CHAT.KEY`.
     #[serde(default)]
     pub reply_to: Option<String>,
     #[serde(default)]
@@ -237,6 +238,8 @@ pub struct ReadRequest {
     pub topic: Option<String>,
     #[serde(default)]
     pub upto: Option<String>,
+    #[serde(default)]
+    pub n: Option<Rev>,
     /// Up to 2000 chats.
     #[serde(default)]
     pub reads: Option<Vec<ReadMark>>,
@@ -250,6 +253,10 @@ pub struct ReadMark {
     /// The message ID read up to.
     #[serde(default)]
     pub upto: Option<String>,
+    /// In a chat with a `log`, the place of the newest row read; beside `upto`, which is then the
+    /// newest live message that is no row.
+    #[serde(default)]
+    pub n: Option<Rev>,
 }
 
 // Blobs and media.

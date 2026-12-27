@@ -1509,6 +1509,35 @@ question, approval or notice has a `name` instead, and `failed` once it ended.
 `log {worker?}` tells a connection that asked for the log that `worker`'s, or any, has something new:
 once, until it asks again.
 
+#### A live chat from the log
+
+The server sends none of this yet. A chat whose topic has `log` `{worker, chat}` is drawn from that
+chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
+leaves it out, the chat is drawn from `messages` as above.
+
+- **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
+  `history` messages are never drawn, nor one with `sources` said before the oldest row held: its row
+  is further up. Nothing is drawn before the chat's newest page is read, but open cards.
+- **What is said.** A row has a `source`. A live message names in `sources` the rows it becomes: one
+  for each of `responses` (`""` for none), one for a final reply. A piece goes when a row with that
+  `source` is held, never by its words. A tool line's row has the line's [key](#tool-details) as
+  its `source`; `tool_detail` takes it from a row too.
+- **The owner's message** goes when a row's `request` is its `client_id`.
+- **Cards.** A question's or permission dialog's message has `call`, the key of the call that asks. It
+  stands after that call's row, or last while there is none, and always shows while open. Closed, it goes
+  once the row has `failed` (a question, a plan) or a `decision` row has that `call`.
+- **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
+  `{call, allowed, by}`, `by` `owner` or `rule`. What the call was given is on its own row.
+- **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
+  last row not said later.
+- **The list.** `snapshot.lines` and the event `chat_line` `{topic, preview?, active_ms, unread, read_n}`,
+  whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
+  words and open cards come live for every chat, and show in place of `preview`.
+- **Reading.** `read` takes `n`, the place of the newest row read, beside `upto`, the newest live
+  message that is no row. The `read` event has both.
+- **Naming a row.** `reply_to` takes `CHAT.KEY`. `agents conversation` answers a link with `log`,
+  also where no app chat has the conversation.
+
 ### Providers
 
 What a person connects is plugin UI ([Plugin UI](#plugin-ui), [slots](dev/plugin-ui-providers.md)),

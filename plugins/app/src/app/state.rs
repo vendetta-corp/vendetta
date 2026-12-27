@@ -120,6 +120,7 @@ pub(super) fn progress_delta(
         message.responses.clear();
         message.same.clear();
         message.thinking.clear();
+        message.sources.clear();
         message.links.clear();
         message.refs.clear();
         message.edits.clear();
@@ -173,6 +174,7 @@ pub(super) fn progress_delta(
         from: u32::try_from(from).ok()?,
         responses: after.responses[from..].to_vec(),
         same: after.same[from..].to_vec(),
+        sources: after.sources.get(from..).unwrap_or_default().to_vec(),
         thinking: after.thinking.clone(),
         links: after.links.clone(),
         refs: after.refs.clone(),
@@ -347,6 +349,7 @@ impl State {
     ) -> wire::Snapshot {
         let (messages, joined) = self.snapshot_messages(known);
         wire::Snapshot {
+            lines: Vec::new(),
             epoch: self.epoch.clone(),
             seq: self.seq,
             device: device.to_owned(),

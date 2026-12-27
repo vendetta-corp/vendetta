@@ -13,6 +13,7 @@ impl State {
             .as_deref()
             .and_then(|group| self.group_label(group));
         wire::Topic {
+            log: None,
             id: topic.id.clone(),
             title: wire::clean_title(name, project.as_deref()),
             state,

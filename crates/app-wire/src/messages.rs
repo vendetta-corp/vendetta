@@ -24,6 +24,13 @@ pub struct Message {
     /// Which `responses` are the agent's thinking, by index, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thinking: Vec<u32>,
+    /// The log rows this becomes, by their `source`: the row takes its place, and nothing is matched
+    /// by words. A running turn has one for each of `responses`, `""` where there is none; that is
+    /// the row of its text, and each tool line's own row has the line's key ([`EDIT_MARK`]). Each
+    /// message of a final reply names the reply's one row. Empty where the chat has no `log`, and
+    /// on what never becomes a row, as a notice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
     /// The code changes a running turn's tool calls make, live and in
     /// memory only: each `key` is the one the tool line of a `responses`
     /// entry carries ([`EDIT_MARK`]). Never sent to a device that turned live
@@ -56,6 +63,13 @@ pub struct Message {
     /// A request for a secret, on the message holding its buttons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<SecretCard>,
+    /// The tool call a question or a permission dialog is about, by its key, on their message (not
+    /// in `approval`, which an older app would refuse whole). The card stands after the row with
+    /// that `source`, or last while there is none, and is always drawn while it is open. Once
+    /// closed it goes when its row says how: a question's or plan's by its `failed`, a permission
+    /// dialog's by a `decision` row with this `call`. Absent where the harness names no call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
     /// The agent waits for a typed reply to this message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply_prompt: bool,
@@ -217,6 +231,9 @@ pub struct ProgressDelta {
     pub responses: Vec<String>,
     /// The content keys of `responses`, one each.
     pub same: Vec<String>,
+    /// The `sources` of `responses`, one each; empty where the chat has no `log`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
     /// Every response that is thinking, by index, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thinking: Vec<u32>,
@@ -433,6 +450,7 @@ impl Message {
             bold: Vec::new(),
             responses: Vec::new(),
             thinking: Vec::new(),
+            sources: Vec::new(),
             edits: Vec::new(),
             edits_link: None,
             progress: None,
@@ -443,6 +461,7 @@ impl Message {
             answered: None,
             approval: None,
             secret: None,
+            call: None,
             reply_prompt: false,
             reply_to: None,
             blobs: Vec::new(),
