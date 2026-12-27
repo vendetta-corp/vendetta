@@ -1,12 +1,12 @@
 // A running agent's model and effort from its Usage & context: switched where its
 // provider takes that live, queued behind a running turn, refused with the reason.
 import { expect, test } from "vitest";
-import { all, mock, openApp, screen, waitFor, within } from "../test/app";
+import { all, chatTitle, mock, openApp, screen, waitFor, within } from "../test/app";
 
 /** Opens a chat's Usage & context, and gives its Model region and the page's user. */
 async function usage(topic: string, title: string) {
   const { user, store } = await openApp(`#/topic/${topic}`);
-  await user.click(within(screen.getByRole("main", { name: title })).getByRole("button", { name: "More" }));
+  await user.click(chatTitle(title));
   await user.click(await screen.findByRole("menuitem", { name: "Usage & context" }));
   const dialog = await screen.findByRole("dialog", { name: title });
   await within(dialog).findByRole("region", { name: "Model" });

@@ -31,6 +31,7 @@ test("a line in the info window, the status untouched, gone once it reloads; not
   await notes.click();
   const head = page.getByRole("main", { name: "Release notes" }).locator(".chat__head");
   await head.locator(".chat__about").click();
+  await page.getByRole("menuitem", { name: "Details" }).click();
   const note = page.getByRole("dialog", { name: "About Release notes" }).getByText("Loads its new tools when it is idle");
   await expect(note).toBeVisible();
   // Never a state: the header still says it needs approval.

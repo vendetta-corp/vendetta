@@ -94,7 +94,7 @@ test("while its sandbox is down a chat's menus and window offer nothing its agen
     await waitFor(() => expect(screen.queryAllByRole("menuitem")).toHaveLength(0));
     return names;
   };
-  const bar = () => items(() => user.click(within(main()).getByRole("button", { name: /^More/ })));
+  const bar = () => items(() => user.click(main().querySelector<HTMLElement>(".chat__about")!));
   const listed = () => items(() => user.pointer({ keys: "[MouseRight]", target: row("Pantry sync") }));
   const window = async () => {
     const buttons = within(await openAbout(user, "Pantry sync")).queryAllByRole("button", { name: /^(Restart|Stop agent)$/ }).map((b) => b.textContent);

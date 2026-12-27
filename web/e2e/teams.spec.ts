@@ -47,6 +47,16 @@ test("a chat's title bar gives a long name its whole first line, and says its ma
   });
   expect(fits).toMatchObject({ clear: true, below: true });
   expect(fits.height).toBeLessThan(80);
+  // Its menu, under it, begins with the whole name: over several lines, none of it cut or outside the window.
+  await head.locator(".chat__about").click();
+  const whole = page.locator(".menu .menu__name");
+  await expect(whole).toHaveText("Port the web client to every screen the app has, ".repeat(4).trim());
+  const shown = await whole.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight, lines: el.clientHeight / parseFloat(getComputedStyle(el).lineHeight), selects: getComputedStyle(el).userSelect }));
+  expect(shown).toMatchObject({ cut: false, selects: "text" });
+  expect(shown.lines).toBeGreaterThan(2);
+  const [menu, title] = [(await page.locator(".menu").boundingBox())!, (await head.locator(".chat__title").boundingBox())!];
+  expect(Math.abs(menu.x - title.x)).toBeLessThanOrEqual(1);
+  expect(menu.y).toBeGreaterThanOrEqual(title.y + title.height);
 });
 
 test("a muted manager's title bar has its state before its name and the bell right after it", async ({ page }) => {

@@ -1,6 +1,6 @@
 // A chat deleted while its computer is off stays, says what it waits for, and is taken back; one its computer kept says why.
 import { expect, test } from "vitest";
-import { agentsSent, mock, openApp, row, screen, waitFor, within } from "../test/app";
+import { agentsSent, chatTitle, mock, openApp, row, screen, waitFor, within } from "../test/app";
 
 const off = { before: async () => void (await mock("/fleet?on"), await mock("/on-workers?vm=t5"), await mock("/fleet?vm=unreachable")) };
 const chat = () => within(screen.getByRole("main", { name: "Product photos" }));
@@ -13,7 +13,7 @@ const toast = (text: string | RegExp) => waitFor(() => expect(document.querySele
 
 test("deleted while its computer is off, a chat waits for it and is taken back", async () => {
   const { user } = await openApp("#/topic/t5", off);
-  await user.click(await chat().findByRole("button", { name: "More" }));
+  await user.click(await waitFor(() => chatTitle("Product photos")));
   await user.click(await screen.findByRole("menuitem", { name: "Delete agent and chat…" }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
   await toast("Product photos will be deleted when vm is back");

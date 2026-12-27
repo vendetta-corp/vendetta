@@ -4,7 +4,7 @@
 // under its branch, each row naming its folder and branch (mock/projects.ts).
 // How a narrow row cuts its folder is layout: e2e/places.spec.ts.
 import { expect, test } from "vitest";
-import { agentsSent, all, go, launched, mock, newAgent, newChatScreen, openAbout, openApp, poll, recordId, screen, waitFor, within } from "../test/app";
+import { agentsSent, all, chatTitle, go, launched, mock, newAgent, newChatScreen, openAbout, openApp, poll, recordId, screen, waitFor, within } from "../test/app";
 
 const PHONE = { width: 390, height: 844 };
 
@@ -557,7 +557,8 @@ test("the panel of a chat on a run draws its mark, and of one starting says so a
   await user.click(newChatScreen().getByRole("button", { name: "Start the agent in vendetta" }));
   await waitFor(() => expect(document.querySelector(".start")).toHaveTextContent("Waiting for github-vendetta…"));
   const asked = infos.length;
-  await user.click(document.querySelector<HTMLElement>(".chat__about")!);
+  await user.click(chatTitle());
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
   const starting = await waitFor(() => document.querySelector<HTMLElement>(".about-sheet") ?? Promise.reject(new Error("no sheet")));
   expect(starting).toHaveTextContent("Waiting for github-vendetta…");
   expect(starting).not.toHaveTextContent(/no conversation|Not recorded/);
