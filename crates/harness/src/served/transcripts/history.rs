@@ -14,7 +14,9 @@ use super::progress::agent_text;
 use super::scan::{attach_images, continued, links_continued, sent_back_maybe};
 use super::{complete_end, stamp};
 use crate::wire::{HistoryContent, HistoryEntry};
-use crate::{Background, HiddenInput, NotYet, ParseContext, ProgressItem, TurnEvent, hash_bytes};
+use crate::{
+    Background, HiddenInput, NotYet, OtherForm, ParseContext, ProgressItem, TurnEvent, hash_bytes,
+};
 
 const HISTORY_SCAN_BYTES: [u64; 2] = [4 * 1024 * 1024, 32 * 1024 * 1024];
 /// How far back a page before a time is looked for.
@@ -659,6 +661,15 @@ pub(super) fn history_response(provider: &Kit, value: &Value) -> Option<String> 
 
 /// The text of a real user prompt; command wrappers, reminders, and empty input are not prompts.
 pub(super) fn history_prompt(provider: &Kit, value: &Value) -> Option<String> {
+    let others = provider.other_forms(value);
+    if !others.is_empty() {
+        return others.into_iter().find_map(|other| match other {
+            OtherForm::Prompt {
+                text, shown: true, ..
+            } if !text.is_empty() => Some(text),
+            _ => None,
+        });
+    }
     if !provider.is_logged_prompt(value) {
         return None;
     }

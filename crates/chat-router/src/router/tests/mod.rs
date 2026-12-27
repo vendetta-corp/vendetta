@@ -43,6 +43,7 @@ mod idle;
 mod late_exit;
 mod left_chats;
 mod loading;
+mod main_chat;
 mod master_start;
 mod muted_chats;
 mod new_session;

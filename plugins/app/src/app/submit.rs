@@ -853,7 +853,21 @@ impl Hub {
         let asks = target.secret.as_ref().is_some_and(|secret| {
             secret.ask.is_some() && secret.choices.iter().any(|choice| choice.data == data)
         });
+        // Why a plan is rejected: optional, and with nothing else.
+        let rejects = data.ends_with(":reject")
+            && target
+                .approval
+                .as_ref()
+                .is_some_and(|approval| approval.plan);
         let value = match value {
+            Some(words) if rejects => {
+                ensure!(
+                    words.0.chars().count() <= vendetta_protocol::relayed::MAX_PLAN_WORDS,
+                    "What you wrote is too long"
+                );
+                (!words.0.trim().is_empty())
+                    .then(|| vendetta_protocol::secrets::SecretValue::new(words.0))
+            }
             Some(_) if !asks => anyhow::bail!("Only an ask's choice takes a value"),
             Some(value) => {
                 ensure!(!value.0.is_empty(), "Type the value first");

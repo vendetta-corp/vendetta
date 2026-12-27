@@ -75,6 +75,9 @@ impl Router {
             }
             crate::trace::phase("reconcile");
             self.sync_chats(agents);
+            if let Err(error) = self.drop_deleted() {
+                blocked.push(say("chats deleted elsewhere", &error));
+            }
             self.transport.unrecorded().agents_listed(agents);
             crate::trace::phase("sync_chats");
             self.read_histories(agents);

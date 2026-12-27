@@ -558,16 +558,29 @@ impl Router {
         destination: &Destination,
         sequence: i64,
     ) -> Result<()> {
+        // Loading keeps only what names the topic's own chat, which then tells of
+        // it: the Master's also for what the main chat sent.
+        let own = self
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.conversation_key == key && !topic.deleted && !topic.superseded);
+        let destination = own
+            .and_then(|topic| topic.destination.clone())
+            .unwrap_or_else(|| destination.clone());
         match self
             .state
             .held_inputs
             .iter_mut()
             .find(|receipt| receipt.conversation_key == key)
         {
-            Some(receipt) => receipt.sequences.push(sequence),
+            Some(receipt) => {
+                let place = receipt.sequences.partition_point(|held| *held < sequence);
+                receipt.sequences.insert(place, sequence);
+            }
             None => self.state.held_inputs.push(HeldReceipt {
                 conversation_key: key.into(),
-                destination: destination.clone(),
+                destination,
                 sequences: vec![sequence],
                 recovery_notified: false,
             }),
@@ -596,13 +609,7 @@ impl Router {
         self.state
             .held_inputs
             .retain(|receipt| receipt.conversation_key != key);
-        self.state.held_inputs.push(HeldReceipt {
-            conversation_key: key.into(),
-            destination: update.destination.clone(),
-            sequences: vec![update.sequence],
-            recovery_notified: false,
-        });
-        self.save()?;
+        self.record_held_input(key, &update.destination, update.sequence)?;
         let mut retained = update.clone();
         if let Some((_, process)) = &mut retained.album_target {
             // prompt_target has verified the exact resume launch receipt.
@@ -640,26 +647,7 @@ impl Router {
             self.rejected_input(update, Refusal::HeldFull, full)?;
             return Ok(false);
         }
-        match self
-            .state
-            .held_inputs
-            .iter_mut()
-            .find(|receipt| receipt.conversation_key == key)
-        {
-            Some(receipt) => {
-                let place = receipt
-                    .sequences
-                    .partition_point(|held| *held < update.sequence);
-                receipt.sequences.insert(place, update.sequence);
-            }
-            None => self.state.held_inputs.push(HeldReceipt {
-                conversation_key: key.into(),
-                destination: update.destination.clone(),
-                sequences: vec![update.sequence],
-                recovery_notified: false,
-            }),
-        }
-        self.save()?;
+        self.record_held_input(key, &update.destination, update.sequence)?;
         // Tried and held again, it waits on as before.
         let wait = self.waited.take_if(|(waited, _)| waited == key);
         let wait = wait.map(|(_, wait)| wait).unwrap_or_default();
@@ -901,9 +889,17 @@ impl Router {
                 continue;
             }
             // Held prompts wait behind a marked send being transcribed or a send
-            // currently confirming off-thread.
+            // currently confirming off-thread, of this chat or another of the
+            // conversation's.
             let destination = update.destination.clone();
-            if self.spoken_pending(&destination) || self.sending_ahead(&destination)?.is_some() {
+            if self.spoken_pending(&destination)
+                || self.spoken.iter().any(|send| send.key == key)
+                || self
+                    .sending_first(|send| {
+                        send.key == key || send.update.destination == destination
+                    })?
+                    .is_some()
+            {
                 continue;
             }
             let held = &self.held_prompts[&key];
@@ -912,7 +908,7 @@ impl Router {
                 topic.conversation_key == key
                     && !topic.deleted
                     && !topic.superseded
-                    && topic.destination.as_ref() == Some(&update.destination)
+                    && self.chat_of(topic, &update.destination)
             });
             let listed = agents.iter().find(|agent| agent.conversation_key == key);
             let alone = listed.is_some_and(|agent| unique(&agents, agent));

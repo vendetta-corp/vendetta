@@ -459,10 +459,12 @@ fn approval_card(topic: &Topic, message: &Message, beside: bool) -> Option<Prior
         ) || b.text.to_lowercase().starts_with("deny")
     });
     let others = || (0..buttons.len()).filter(|at| Some(*at) != deny);
+    // A plan is approved, or rejected with words, where it is read: in its chat.
+    let deny = deny.filter(|_| !approval.plan);
     let allow = others()
         .find(|at| buttons[*at].text.to_lowercase().contains("allow"))
         .or_else(|| others().next())
-        .filter(|_| !approval.partial);
+        .filter(|_| !approval.partial && !approval.plan);
     let call = chat_row::held(approval);
     let code = call.detail.as_deref().map(chat_row::on_one_line);
     // Its arguments stand beneath what it wants; without one, all that is known of it.
@@ -484,6 +486,7 @@ fn approval_card(topic: &Topic, message: &Message, beside: bool) -> Option<Prior
     };
     let said_all = whole && chat_row::says_all(approval);
     let ends = match (&allow, said_all) {
+        _ if approval.plan => "Open its chat to answer it",
         (None, _) if approval.partial => "Open its chat to allow it",
         (_, true) if beside => "Answer it on its card",
         (_, true) => "Say allow or deny",
@@ -510,7 +513,7 @@ fn approval_card(topic: &Topic, message: &Message, beside: bool) -> Option<Prior
         ),
         text,
         tool: Some(call.name).filter(|tool| !tool.is_empty()),
-        call: Some(crate::approval::card(approval)),
+        call: (!approval.plan).then(|| crate::approval::card(approval)),
         code,
         allow: allow.map(|at| button(buttons[at])),
         deny: deny.map(|at| button(buttons[at])),

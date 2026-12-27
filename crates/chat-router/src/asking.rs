@@ -733,12 +733,12 @@ impl Router {
     }
 
     /// Whether `update` can wait behind the agent's permission dialog: any
-    /// message of the chat the agent is bound to, never a press or a
-    /// question's answer.
+    /// message of a chat that is the agent's, never a press or a question's
+    /// answer.
     pub(super) fn holds_behind_approval(&self, index: usize, update: &Incoming) -> bool {
         update.callback.is_none()
             && update.reply_to.is_none()
-            && self.state.topics[index].destination.as_ref() == Some(&update.destination)
+            && self.chat_of(&self.state.topics[index], &update.destination)
     }
 
     fn hold_behind(&mut self, update: &Incoming, agent: &Agent, until: &str) -> Result<()> {
@@ -1072,9 +1072,15 @@ impl Router {
         let last = parts.last_mut().context("Approval has no visible text")?;
         last.payload["approval"] = serde_json::to_value(open.card())?;
         if !open.terminal {
+            // A plan's own names: what presses Allow beside a line of a call
+            // never approves a plan that isn't shown there.
+            let [(allow, allows), (deny, denies)] = match open.plan {
+                Some(_) => [("Approve", "approve"), ("Reject", "reject")],
+                None => [("Allow once", "allow"), ("Deny", "deny")],
+            };
             last.payload["reply_markup"] = json!({"inline_keyboard": [[
-                {"text": "Allow once", "callback_data": format!("a:{token}:allow")},
-                {"text": "Deny", "callback_data": format!("a:{token}:deny")},
+                {"text": allow, "callback_data": format!("a:{token}:{allows}")},
+                {"text": deny, "callback_data": format!("a:{token}:{denies}")},
             ]]});
         }
         Ok((token, parts))
@@ -1265,14 +1271,21 @@ impl Router {
     pub(super) fn approval_callback(&mut self, update: &Incoming) -> Result<()> {
         let callback = update.callback.as_ref().context("Missing approval press")?;
         let fields: Vec<&str> = callback.data.split(':').collect();
-        let allow = match fields.as_slice() {
-            ["a", _, "allow"] => true,
-            ["a", _, "deny"] => false,
+        let (allow, plan) = match fields.as_slice() {
+            ["a", _, "allow"] => (true, false),
+            ["a", _, "deny"] => (false, false),
+            ["a", _, "approve"] => (true, true),
+            ["a", _, "reject"] => (false, true),
             _ => {
                 self.callback_refusal(update, "Unknown approval control. Nothing was sent.");
                 return Ok(());
             }
         };
+        let words = update.secret_value.as_ref().map(|words| words.expose());
+        if words.is_some() && (allow || !plan) {
+            self.callback_refusal(update, "Words go only with Reject. Nothing was sent.");
+            return Ok(());
+        }
         let token = fields[1];
         let pressed = self
             .state
@@ -1316,10 +1329,11 @@ impl Router {
             self.callback_refusal(update, unanswerable_notice(&answerable));
             return Ok(());
         };
-        let answer = self.call(
-            "answer_agent_approval",
-            json!({"id": agent.id, "approval_id": menu.id, "allow": allow}),
-        );
+        let mut asked = json!({"id": agent.id, "approval_id": menu.id, "allow": allow});
+        if let Some(words) = words {
+            asked["words"] = json!(words);
+        }
+        let answer = self.call("answer_agent_approval", asked);
         // Refused before it reached the agent: the card is as open as it was.
         if let Err(error) = &answer
             && let Some(refused) = sandboxes::refused(error)
@@ -1358,7 +1372,15 @@ impl Router {
                 if self.state.topics[index].approvals.is_empty() {
                     self.answered_approvals.insert(agent.process_key.clone());
                 }
-                self.callback_notice(update, if allow { "Allowed" } else { "Denied" });
+                self.callback_notice(
+                    update,
+                    match (plan, allow) {
+                        (true, true) => "Approved",
+                        (true, false) => "Rejected",
+                        (false, true) => "Allowed",
+                        (false, false) => "Denied",
+                    },
+                );
             }
             Ok(_) => {
                 let answerable = answerable.unwrap_or_else(|| Answerable::no_longer(Why::Closed));

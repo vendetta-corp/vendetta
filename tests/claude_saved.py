@@ -131,7 +131,7 @@ class Device:
         self.ids, self.refused = {}, collections.Counter()
         self.unsent, self.sent, self.resent = {}, {}, 0
         self.client = None
-        self.over = False
+        self.over = self.held = False
         self.lock = threading.Lock()
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -142,8 +142,16 @@ class Device:
 
     def post(self, request, text):
         with contextlib.suppress(OSError):
-            if self.client:
+            if self.client and not self.held:
                 self.client.send({'type': 'send', 'client_id': request, 'topic': self.chat, 'text': text})
+
+    def hold(self, held):
+        """Holds what it sends, or sends what it held: to a dead Claude it would have the router
+        resume it, beside the one the test starts."""
+        with self.lock:
+            self.held = held
+            for request, text in self.unsent.items():
+                self.post(request, text)
 
     def run(self):
         while not self.over:
@@ -349,6 +357,7 @@ def main():
             return next((agent for agent in control.call('list_agents')['agents']
                          if agent['provider'] == 'claude' and agent.get('saves_messages')), None)
         agent = wait(saving, lambda: f'Claude was not listed:\n{screen()}')
+        key = agent['conversation_key']
         first = {}
         for command in COMMANDS:
             for text in (command, f'behind {command[1:]}'):
@@ -367,7 +376,7 @@ def main():
         pair.send({'type': 'pair', 'device_name': 'Owned test device',
                    'code': re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)})
         token = pair.until(lambda frame: frame['type'] == 'paired', 'paired')['token']
-        hashed = hashlib.sha256(agent['conversation_key'].encode()).hexdigest()[:32]
+        hashed = hashlib.sha256(key.encode()).hexdigest()[:32]
 
         def chat_in(frame):
             topics = [*frame.get('topics', []), *([frame['topic']] if frame['type'] == 'topic' else [])]
@@ -392,6 +401,15 @@ def main():
         def claude():
             pid = tmux('display-message', '-p', '-t', pane[0], '#{pane_pid}')
             return int(pid) if pid else None
+
+        def listed_again():
+            """The new Claude is listed, and it alone."""
+            with contextlib.suppress(Exception):
+                control = owned_worker.Control(env, 'claude-saved-again')
+                with contextlib.closing(control.socket):
+                    listed = [agent for agent in control.call('list_agents')['agents']
+                              if agent['conversation_key'] == key]
+                return len(listed) == 1 and listed[0]['pid'] == claude()
 
         while sender.is_alive():
             time.sleep(chance.uniform(.2, 3))
@@ -428,10 +446,14 @@ def main():
                 pid = claude()
                 if pid is None:
                     continue
+                device.hold(True)
+                time.sleep(.3)  # sleep-ok: what the app has goes on to Claude or its row
                 os.kill(pid, signal.SIGKILL)
                 wait(lambda: claude() is None or screen() == '', lambda: 'Claude did not end')
                 start_claude()
                 wait(lambda: '❯' in screen(), lambda: f'Claude did not start again:\n{screen()}')
+                wait(listed_again, lambda: f'Claude was not listed again:\n{screen()}')
+                device.hold(False)
             killed[what] += 1
         sender.join()
         if failures:

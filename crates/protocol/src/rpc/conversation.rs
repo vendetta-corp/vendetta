@@ -596,13 +596,16 @@ pub struct QuestionAnswered {
     pub reason: Option<String>,
 }
 
-/// Allows or denies an agent's approval request.
+/// Allows or denies an agent's approval request, or approves or rejects its plan.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerAgentApproval {
     pub id: String,
     pub approval_id: String,
     pub allow: bool,
+    /// Why a plan is rejected, which its agent reads: for nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
 }
 
 request!(AnswerAgentApproval = "answer_agent_approval" => ApprovalAnswered);

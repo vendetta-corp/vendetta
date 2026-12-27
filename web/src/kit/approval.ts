@@ -26,6 +26,8 @@ export interface ApprovalCard {
   args_folded: string | null;
   /** Some of the call is not on the card: what it says of that, and what its Allow asks first. */
   partial: { note: string; confirm: string } | null;
+  /** The plan it asks to approve, whole, in Markdown; its card shows this and no call. */
+  plan: string | null;
   reason: string | null;
   /** The subagent whose call asks, by its task. */
   agent: string | null;

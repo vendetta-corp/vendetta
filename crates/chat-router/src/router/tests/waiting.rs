@@ -417,17 +417,13 @@ fn a_root_message_waits_for_a_restarting_master() {
         router.tick().unwrap();
         assert_eq!(master_launch_count(&harness), 0, "{own_chat}");
         assert!(resume_calls(&harness).is_empty());
-        assert_eq!(router.held_prompts.len(), usize::from(own_chat));
-        assert_eq!(
-            said(&harness, "The Master is restarting."),
-            usize::from(!own_chat)
-        );
+        assert_eq!(router.held_prompts.len(), 1, "{own_chat}");
         runs_again(&harness);
         for _ in 0..3 {
             router.tick().unwrap();
         }
         let sent = sent_prompts(&harness);
-        assert_eq!(sent.len(), usize::from(own_chat), "{sent:?}");
+        assert_eq!(sent.len(), 1, "{own_chat} {sent:?}");
         assert_eq!(master_launch_count(&harness), 0);
         if own_chat {
             continue;

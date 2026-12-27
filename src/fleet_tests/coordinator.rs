@@ -42,7 +42,7 @@ fn linked(worker: &Worker) -> Option<Value> {
     Some(worker.status()).filter(|status| status["state"] == "linked")
 }
 
-fn leave(worker: &Worker) {
+pub(super) fn leave(worker: &Worker) {
     worker
         .0
         .run(|| crate::worker::coordinator::leave(Some(worker.0.config().to_owned())))
