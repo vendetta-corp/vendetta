@@ -146,7 +146,7 @@ impl State {
             (!meta.deleted).then(|| AppChat {
                 topic: topic.clone(),
                 conversation_key: key.clone(),
-                loading: self.history_unread(topic),
+                history: self.histories.stands(topic),
             })
         });
         Ok(chats.collect())

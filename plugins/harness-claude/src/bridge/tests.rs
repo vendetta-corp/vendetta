@@ -49,6 +49,7 @@ fn host() -> Host {
         },
         seq: 0,
         snapshot: Some(Snapshot {
+            question_call: None,
             v: 1,
             seq: 1,
             session_id: "session".into(),
@@ -641,7 +642,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     // The main loop's and a subagent's, each answered on its own.
     let subagents = "e".repeat(32);
     let open = json!([
-        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null},
+        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,"call":"toolu_1"},
         {"id":subagents,"tool":"Bash","input":{"command":"rm -f y"},"reason":null,"agent":"Review"},
     ]);
     host.control("/state", &state(2, open)).unwrap();
@@ -657,6 +658,10 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .unwrap();
     assert_eq!(inspected["approvals"][0]["id"], id);
     assert_eq!(inspected["approvals"][1]["agent"], "Review");
+    // The key its tool line and its row in the message log have.
+    let key = vendetta_harness::edits::key_of("toolu_1");
+    assert_eq!(inspected["approvals"][0]["call"], key);
+    assert!(inspected["approvals"][1].get("call").is_none());
     let answer = |host: &Host, approval_id: &str, allow: bool, words: Option<&str>| {
         host.operation(
             External {

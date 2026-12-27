@@ -1,8 +1,10 @@
 //! What the constant check ([`super::constant`]) found, until it is mended: said in the worker's log
-//! once it stays, and to the owner once it stays long, once each. By ids and counts alone.
+//! once it stays, and to the owner once it stays long, once each. By ids and counts alone. It is
+//! kept over a restart, and so is what could not be compared, which is not said to be well.
 //!
 //! Only the time this computer was awake counts, so a night's sleep makes nothing old.
 
+use super::check::Lost;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,6 +19,8 @@ const LONG: Duration = Duration::from_secs(30 * 60);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// The first daily line comes after an hour: it says that the check runs.
 const FIRST_LINE_MS: i64 = 60 * 60 * 1000;
+/// What was not looked at for this long is not waited for.
+const LEFT: Duration = Duration::from_secs(60 * 60);
 /// The most ids a line names.
 const NAMED: usize = 20;
 const MAX_FILE: u64 = 1024 * 1024;
@@ -28,8 +32,12 @@ pub(super) enum Kind {
     History,
     /// Records of the log lack their words.
     Words,
+    /// A conversation with a transcript, and no chat in the log.
+    NotKept,
     /// The coordinator's copy and the log differ.
     Copy,
+    /// The copy as a whole does not go on.
+    Stuck,
     /// A conversation that runs, and that the app has no chat of.
     NoChat,
     /// A chat of the app that waits for its history.
@@ -44,7 +52,9 @@ impl Kind {
         match self {
             Self::History => "chats that differ from their history",
             Self::Words => "chats with records that lack their words",
+            Self::NotKept => "conversations missing from the log",
             Self::Copy => "chats not whole in the coordinator's copy",
+            Self::Stuck => "the coordinator's copy has not gone on for a day",
             Self::NoChat => "running conversations without a chat in the app",
             Self::Loading => "chats in the app still without their history",
             Self::NoConversation => "chats in the app whose conversation is gone",
@@ -53,6 +63,26 @@ impl Kind {
 
     fn told(self) -> bool {
         self != Self::NoConversation
+    }
+
+    /// Whether its ids are the log's own chats.
+    fn of_chats(self) -> bool {
+        matches!(self, Self::History | Self::Words | Self::Copy)
+    }
+}
+
+/// What a look saw of one thing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Look {
+    Right,
+    Wrong,
+    /// It cannot be said now. What was found before stays found, and grows no older.
+    Unknown,
+}
+
+impl From<bool> for Look {
+    fn from(wrong: bool) -> Self {
+        if wrong { Self::Wrong } else { Self::Right }
     }
 }
 
@@ -65,10 +95,21 @@ struct Saved {
     began_ms: i64,
     /// When the last daily line was.
     line_ms: i64,
-    /// Up to where the coordinator's copy was compared.
+    /// Up to where the coordinator's copy was compared, and when that and the app last were.
     copied: Option<Position>,
-    /// What the owner was told and is not mended.
+    copied_ms: i64,
+    app_ms: i64,
+    /// For how long the copy was asked for and did not go on.
+    stood_ms: i64,
+    /// When the owner was last told of records without words.
+    words_ms: i64,
+    /// What is not mended, and what of that the owner was told.
+    found: BTreeSet<Name>,
     told: BTreeSet<Name>,
+    /// Which entry a chat's log lacks.
+    lost: BTreeMap<String, Lost>,
+    /// What could not be compared since it last was.
+    missed: BTreeSet<Name>,
 }
 
 struct Open {
@@ -82,9 +123,23 @@ pub(super) struct Findings {
     /// Whether there is an owner to tell.
     tells: bool,
     saved: Saved,
+    /// Those found since the start, and since when.
     open: BTreeMap<Name, Open>,
     /// What was compared since the last daily line.
     compared: BTreeSet<Name>,
+    /// The chats of the app that waited for their history at the last look.
+    pub(super) waited: BTreeSet<String>,
+    copy: Copy,
+}
+
+/// What the copier and the check tell each other.
+#[derive(Default)]
+struct Copy {
+    /// It is to be compared.
+    asked: bool,
+    /// The coordinator takes no log from this computer.
+    refused: bool,
+    looked: Option<Instant>,
 }
 
 /// Lines for the worker's log, and what to tell the owner.
@@ -112,6 +167,8 @@ impl Findings {
             saved,
             open: BTreeMap::new(),
             compared: BTreeSet::new(),
+            waited: BTreeSet::new(),
+            copy: Copy::default(),
         }
     }
 
@@ -126,8 +183,10 @@ impl Findings {
     /// `id` was looked at `now`, and is `wrong` or not.
     pub(super) fn looked(&mut self, kind: Kind, id: &str, wrong: bool, now: Instant) {
         let name = (kind, id.to_owned());
+        self.saved.missed.remove(&name);
         self.compared.insert(name.clone());
         if wrong {
+            self.saved.found.insert(name.clone());
             let new = Open {
                 since: now,
                 last: now,
@@ -139,53 +198,138 @@ impl Findings {
         }
     }
 
-    /// `all` there are of `kind` were looked at, each wrong or not.
-    pub(super) fn looked_at_all(&mut self, kind: Kind, all: &BTreeMap<String, bool>, now: Instant) {
-        for id in self.of(kind) {
-            if !all.contains_key(&id) {
-                self.mended(&(kind, id));
+    /// `id` could not be compared.
+    pub(super) fn missed(&mut self, kind: Kind, id: &str) {
+        self.saved.missed.insert((kind, id.to_owned()));
+    }
+
+    /// There is nothing any more to compare `id` with.
+    pub(super) fn let_go(&mut self, kind: Kind, id: &str) {
+        let name = (kind, id.to_owned());
+        self.saved.missed.remove(&name);
+        self.mended(&name);
+    }
+
+    /// `all` there are of `kind` were looked at.
+    pub(super) fn looked_at_all(&mut self, kind: Kind, all: &BTreeMap<String, Look>, now: Instant) {
+        let there = |(of, id): &Name| *of != kind || all.contains_key(id);
+        self.keep(there);
+        for (id, look) in all {
+            match look {
+                Look::Unknown => {
+                    self.open.remove(&(kind, id.clone()));
+                    self.missed(kind, id);
+                }
+                look => self.looked(kind, id, *look == Look::Wrong, now),
             }
-        }
-        for (id, wrong) in all {
-            self.looked(kind, id, *wrong, now);
         }
     }
 
     fn mended(&mut self, name: &Name) {
         self.open.remove(name);
+        self.saved.found.remove(name);
         self.saved.told.remove(name);
+        if name.0 == Kind::History {
+            self.saved.lost.remove(&name.1);
+        }
+    }
+
+    fn keep(&mut self, which: impl Fn(&Name) -> bool) {
+        self.open.retain(|name, _| which(name));
+        self.saved.found.retain(&which);
+        self.saved.told.retain(&which);
+        self.saved.missed.retain(&which);
     }
 
     /// Those of `kind` found and not mended, to be looked at again.
     pub(super) fn of(&self, kind: Kind) -> BTreeSet<String> {
-        let found = self.open.keys().chain(&self.saved.told);
-        let found = found.filter(|(of, _)| *of == kind);
+        let found = self.saved.found.iter().filter(|(of, _)| *of == kind);
         found.map(|(_, id)| id.clone()).collect()
+    }
+
+    /// Those of `kind` that could not be compared when they last were to be.
+    pub(super) fn missed_of(&self, kind: Kind) -> BTreeSet<String> {
+        let missed = self.saved.missed.iter().filter(|(of, _)| *of == kind);
+        missed.map(|(_, id)| id.clone()).collect()
+    }
+
+    pub(super) fn lost(&self, chat: &str) -> Option<Lost> {
+        self.saved.lost.get(chat).copied()
+    }
+
+    /// The log lacks this of `chat`, over a restart too.
+    pub(super) fn loses(&mut self, chat: &str, lost: Lost) {
+        if self.saved.lost.insert(chat.to_owned(), lost) != Some(lost) {
+            self.save();
+        }
     }
 
     /// The chat `id` was deleted.
     pub(super) fn forget(&mut self, id: &str) {
-        self.open.retain(|(_, of), _| of != id);
-        self.saved.told.retain(|(_, of)| of != id);
+        self.keep(|(_, of)| of != id);
+        self.saved.lost.remove(id);
+    }
+
+    /// The log has these chats alone: one deleted as the worker ended is among none.
+    pub(super) fn only_chats(&mut self, chats: &BTreeSet<&str>) {
+        self.keep(|(kind, id)| !kind.of_chats() || chats.contains(id.as_str()));
+        self.saved.lost.retain(|id, _| chats.contains(id.as_str()));
     }
 
     pub(super) fn copied(&self) -> Option<&Position> {
         self.saved.copied.as_ref()
     }
 
-    pub(super) fn copied_to(&mut self, at: Position) {
+    pub(super) fn copied_to(&mut self, at: Position, now_ms: i64) {
         self.saved.copied = Some(at);
+        self.saved.copied_ms = now_ms;
         self.save();
     }
 
-    fn tells(&self, now_ms: i64) -> bool {
-        self.tells && now_ms - self.saved.began_ms >= DAY_MS
+    /// The copy went on, or has all there is; or its coordinator refuses this computer's.
+    pub(super) fn copy_goes(&mut self, refused: bool) {
+        self.saved.stood_ms = 0;
+        self.copy.refused = refused;
+    }
+
+    /// The copy is to be compared once it has caught up. `wanted` where there is a coordinator.
+    pub(super) fn ask_copy(&mut self, wanted: bool, now: Instant) {
+        self.copy.asked = true;
+        let before = self.copy.looked.replace(now);
+        if !wanted || self.copy.refused {
+            self.saved.stood_ms = 0;
+        } else if let Some(before) = before {
+            let stood = now.saturating_duration_since(before).as_millis();
+            self.saved.stood_ms += i64::try_from(stood).unwrap_or(DAY_MS);
+        }
+        let stuck = self.saved.stood_ms >= DAY_MS;
+        self.looked(Kind::Stuck, "all", stuck, now);
+    }
+
+    /// Whether the copy is still to be compared, once.
+    pub(super) fn copy_asked(&mut self) -> bool {
+        std::mem::take(&mut self.copy.asked)
+    }
+
+    pub(super) fn app_compared(&mut self, now_ms: i64) {
+        self.saved.app_ms = now_ms;
+    }
+
+    /// Whether the owner is to be told of `name` once it lasted.
+    fn tells(&self, name: &Name, now_ms: i64) -> bool {
+        self.tells
+            && now_ms - self.saved.began_ms >= DAY_MS
+            && name.0.told()
+            && !self.saved.told.contains(name)
+            // A new form of record may come up in one chat after another.
+            && (name.0 != Kind::Words || now_ms - self.saved.words_ms >= DAY_MS)
     }
 
     /// Whether something found is still to be said or told: it is looked at again sooner.
-    pub(super) fn waits(&self, now_ms: i64) -> bool {
+    pub(super) fn waits(&self, now_ms: i64, now: Instant) -> bool {
         self.open.iter().any(|(name, open)| {
-            !open.said || self.tells(now_ms) && name.0.told() && !self.saved.told.contains(name)
+            now.saturating_duration_since(open.last) < LEFT
+                && (!open.said || self.tells(name, now_ms))
         })
     }
 
@@ -193,16 +337,14 @@ impl Findings {
     pub(super) fn say(&mut self, now_ms: i64) -> Said {
         let mut said = Said::default();
         let daily = now_ms - self.saved.line_ms >= DAY_MS;
-        let tells = self.tells(now_ms);
         let mut new: BTreeMap<Kind, Vec<&str>> = BTreeMap::new();
         let mut long: BTreeMap<Kind, usize> = BTreeMap::new();
-        for (name, open) in &mut self.open {
-            let lasted = open.last.duration_since(open.since);
-            if lasted >= STAYS && (daily || !open.said) {
-                open.said = true;
+        let lasted = |open: &Open| open.last.duration_since(open.since);
+        for (name, open) in &self.open {
+            if lasted(open) >= STAYS && (daily || !open.said) {
                 new.entry(name.0).or_default().push(&name.1);
             }
-            if lasted >= LONG && tells && name.0.told() && !self.saved.told.contains(name) {
+            if lasted(open) >= LONG && self.tells(name, now_ms) {
                 *long.entry(name.0).or_default() += 1;
                 said.told.push(name.clone());
             }
@@ -219,21 +361,12 @@ impl Findings {
             ));
         }
         if daily {
-            let count = |kind| self.compared.iter().filter(|(of, _)| *of == kind).count();
-            let what = if new.is_empty() {
-                "all is well"
-            } else {
-                "the above differ"
-            };
-            said.lines.push(format!(
-                "Message log check: {what}; compared since the last such line: {} chats with their \
-                 history, {} with the coordinator's copy, {} of the app",
-                count(Kind::History),
-                count(Kind::Copy),
-                count(Kind::Loading)
-            ));
+            said.lines.push(self.daily(!new.is_empty()));
             self.compared.clear();
             self.saved.line_ms = now_ms;
+        }
+        for open in self.open.values_mut() {
+            open.said |= lasted(open) >= STAYS;
         }
         if !long.is_empty() {
             let found = long
@@ -245,8 +378,56 @@ impl Findings {
         said
     }
 
+    /// The daily line: what was compared, what was not, and that all is well only if all was.
+    fn daily(&self, above: bool) -> String {
+        let count = |kind| self.compared.iter().filter(|(of, _)| *of == kind).count();
+        // Never compared is 0.
+        let since = self.saved.line_ms.max(1);
+        let mut missed = Vec::new();
+        for (kind, what) in [
+            (Kind::History, "chats with their history"),
+            (Kind::NotKept, "conversations with the log"),
+            (Kind::Copy, "chats with the coordinator's copy"),
+            (Kind::Loading, "chats the app is still to read"),
+            (Kind::NoConversation, "chats of the app with the history"),
+        ] {
+            let of = self.saved.missed.iter().filter(|name| name.0 == kind);
+            match of.filter(|name| !self.compared.contains(name)).count() {
+                0 => {}
+                count => missed.push(format!("{count} {what}")),
+            }
+        }
+        if self.saved.copied_ms < since {
+            missed.push("the coordinator's copy as a whole".into());
+        }
+        if self.saved.app_ms < since {
+            missed.push("the app".into());
+        }
+        let what = if above {
+            "the above differ"
+        } else if self.saved.found.is_empty() && missed.is_empty() {
+            "all is well"
+        } else {
+            "nothing is known to stay wrong"
+        };
+        let missed = match missed.is_empty() {
+            true => String::new(),
+            false => format!("; not compared: {}", missed.join(", ")),
+        };
+        format!(
+            "Message log check: {what}; compared since the last such line: {} chats with their \
+             history, {} with the coordinator's copy, {} of the app{missed}",
+            count(Kind::History),
+            count(Kind::Copy),
+            count(Kind::Loading)
+        )
+    }
+
     /// The owner was told of these.
-    pub(super) fn told(&mut self, said: Said) {
+    pub(super) fn told(&mut self, said: Said, now_ms: i64) {
+        if said.told.iter().any(|name| name.0 == Kind::Words) {
+            self.saved.words_ms = now_ms;
+        }
         self.saved.told.extend(said.told);
     }
 }
@@ -288,12 +469,19 @@ mod tests {
             self.findings = Findings::open(self.folder.path().join("check.json"), 5, true);
         }
 
+        fn everything_compared(&mut self, now_ms: i64) {
+            let at = r#"{"epoch": "one", "rev": 1, "seen": 1}"#;
+            let at = serde_json::from_str(at).unwrap();
+            self.findings.copied_to(at, now_ms);
+            self.findings.app_compared(now_ms);
+        }
+
         /// Says and tells, as the check does; the lines but for the daily one, and the alert.
         fn say(&mut self, now_ms: i64) -> (Vec<String>, Option<String>) {
             let mut said = self.findings.say(now_ms);
             let lines = std::mem::take(&mut said.lines);
             let alert = said.alert.clone();
-            self.findings.told(said);
+            self.findings.told(said, now_ms);
             let lines = lines.into_iter().filter(|line| !line.contains("since"));
             (lines.collect(), alert)
         }
@@ -307,7 +495,7 @@ mod tests {
         clock.wrong(Kind::Copy, "a", 0);
         clock.wrong(Kind::Copy, "passing", 0);
         assert_eq!(clock.say(later), (vec![], None));
-        assert!(clock.findings.waits(later));
+        assert!(clock.findings.waits(later, clock.at(1)));
         let now = clock.at(10);
         clock.findings.looked(Kind::Copy, "passing", false, now);
         clock.wrong(Kind::Copy, "a", 10);
@@ -318,7 +506,7 @@ mod tests {
         clock.wrong(Kind::Copy, "a", 30);
         let alert = "chats not whole in the coordinator's copy: 1";
         assert_eq!(clock.say(later), (vec![], Some(alert.into())));
-        assert!(!clock.findings.waits(later));
+        assert!(!clock.findings.waits(later, clock.at(30)));
 
         // Not again, after a restart either, and it is still looked at.
         clock.restart();
@@ -342,15 +530,17 @@ mod tests {
         clock.wrong(Kind::Loading, "7", 60);
         let (lines, alert) = clock.say(HOUR_MS);
         assert_eq!((lines.len(), alert), (1, None));
-        assert!(!clock.findings.waits(HOUR_MS));
-        assert!(clock.findings.waits(2 * DAY_MS));
+        assert!(!clock.findings.waits(HOUR_MS, clock.at(60)));
+        assert!(clock.findings.waits(2 * DAY_MS, clock.at(60)));
+        // Not looked at for long, it is not waited for.
+        assert!(!clock.findings.waits(2 * DAY_MS, clock.at(130)));
         assert!(clock.say(2 * DAY_MS).1.is_some());
     }
 
     #[test]
     fn a_chat_whose_conversation_is_gone_is_said_and_never_told() {
         let mut clock = Clock::new();
-        let gone = BTreeMap::from([("7".to_owned(), true)]);
+        let gone = BTreeMap::from([("7".to_owned(), Look::Wrong)]);
         for minutes in [0, 60] {
             let now = clock.at(minutes);
             clock
@@ -359,7 +549,7 @@ mod tests {
         }
         let (lines, alert) = clock.say(2 * DAY_MS);
         assert_eq!((lines.len(), alert), (1, None));
-        assert!(!clock.findings.waits(2 * DAY_MS));
+        assert!(!clock.findings.waits(2 * DAY_MS, clock.at(60)));
         let now = clock.at(70);
         clock
             .findings
@@ -374,6 +564,7 @@ mod tests {
         for id in ["a", "b", "a"] {
             clock.findings.looked(Kind::History, id, false, now);
         }
+        clock.everything_compared(HOUR_MS / 2);
         assert_eq!(clock.findings.say(HOUR_MS / 2), Said::default());
         let said = clock.findings.say(HOUR_MS + 1).lines;
         assert_eq!(said.len(), 1);
@@ -388,5 +579,105 @@ mod tests {
         let said = clock.findings.say(2 * DAY_MS + HOUR_MS).lines;
         assert_eq!(said.len(), 2);
         assert!(said[0].ends_with("lack their words: 1 (a)") && said[1].contains("the above"));
+    }
+
+    #[test]
+    fn all_is_well_only_when_all_was_compared() {
+        let mut clock = Clock::new();
+        let line = |clock: &mut Clock, day: i64| {
+            let said = clock.findings.say(day * DAY_MS + HOUR_MS + 1).lines;
+            assert_eq!(said.len(), 1);
+            said.into_iter().next().unwrap()
+        };
+        let said = line(&mut clock, 0);
+        assert!(!said.contains("all is well"));
+        assert!(said.ends_with("not compared: the coordinator's copy as a whole, the app"));
+
+        // One that could not be compared is named by number, over a restart too, until it was.
+        clock.everything_compared(DAY_MS);
+        clock.findings.missed(Kind::History, "a");
+        let now = clock.at(0);
+        let app = BTreeMap::from([("7".to_owned(), Look::Unknown), ("8".into(), Look::Right)]);
+        clock.findings.looked_at_all(Kind::Loading, &app, now);
+        clock.restart();
+        assert_eq!(clock.findings.missed_of(Kind::History), ["a".into()].into());
+        let said = line(&mut clock, 1);
+        let missed = "not compared: 1 chats with their history, 1 chats the app is still to read";
+        assert!(
+            !said.contains("all is well") && said.ends_with(missed),
+            "{said}"
+        );
+        clock.everything_compared(2 * DAY_MS);
+        let now = clock.at(10);
+        clock.findings.looked(Kind::History, "a", false, now);
+        clock
+            .findings
+            .looked_at_all(Kind::Loading, &BTreeMap::new(), now);
+        assert!(line(&mut clock, 2).contains("all is well"));
+        // Nor with something wrong that is too new to be named.
+        clock.everything_compared(3 * DAY_MS);
+        clock.wrong(Kind::Copy, "a", 20);
+        assert!(line(&mut clock, 3).contains("nothing is known to stay wrong"));
+    }
+
+    #[test]
+    fn what_was_found_is_known_after_a_restart_with_the_entry_missing() {
+        let mut clock = Clock::new();
+        let lost: Lost = serde_json::from_str(r#"{"ts_ms": 5, "kind": "reply"}"#).unwrap();
+        clock.wrong(Kind::History, "a", 0);
+        clock.findings.loses("a", lost);
+        // Saved as it was found, not at the next look.
+        let path = clock.folder.path().join("check.json");
+        clock.findings = Findings::open(path, 5, true);
+        assert_eq!(clock.findings.of(Kind::History), ["a".into()].into());
+        assert_eq!(clock.findings.lost("a"), Some(lost));
+        // What cannot be looked at stays found, and grows no older.
+        clock.wrong(Kind::History, "a", 0);
+        clock.wrong(Kind::Loading, "7", 0);
+        let unknown = BTreeMap::from([("7".to_owned(), Look::Unknown)]);
+        let now = clock.at(20);
+        clock.findings.looked_at_all(Kind::Loading, &unknown, now);
+        clock.wrong(Kind::Loading, "7", 40);
+        assert_eq!(clock.say(3 * DAY_MS), (vec![], None));
+        assert_eq!(clock.findings.of(Kind::Loading), ["7".into()].into());
+
+        clock.findings.only_chats(&["b"].into());
+        assert!(clock.findings.of(Kind::History).is_empty());
+        assert_eq!(clock.findings.lost("a"), None);
+        assert_eq!(clock.findings.of(Kind::Loading).len(), 1);
+    }
+
+    #[test]
+    fn records_without_words_are_told_once_a_day_at_most() {
+        let mut clock = Clock::new();
+        let mut found = |id: &str, minutes: u64, now_ms: i64| {
+            clock.wrong(Kind::Words, id, minutes);
+            clock.wrong(Kind::Words, id, minutes + 30);
+            let told = clock.say(now_ms).1.is_some();
+            (told, clock.findings.waits(now_ms, clock.at(minutes + 30)))
+        };
+        let day = 3 * DAY_MS;
+        assert_eq!(found("a", 0, day), (true, false));
+        // Another chat's wait for the next day, and nothing is looked at sooner for them.
+        assert_eq!(found("b", 60, day + HOUR_MS), (false, false));
+        assert_eq!(found("b", 120, day + DAY_MS), (true, false));
+    }
+
+    #[test]
+    fn a_copy_that_stands_still_for_a_day_is_found() {
+        let mut clock = Clock::new();
+        let hour = |clock: &mut Clock, hour: u64, wanted: bool| {
+            let now = clock.at(hour * 60);
+            clock.findings.ask_copy(wanted, now);
+            !clock.findings.of(Kind::Stuck).is_empty()
+        };
+        assert!(!(0..24).any(|n| hour(&mut clock, n, true)));
+        assert!(hour(&mut clock, 24, true));
+        clock.findings.copy_goes(false);
+        assert!(!hour(&mut clock, 25, true));
+        // Never without a coordinator, or with one that takes none.
+        assert!(!(26..80).any(|n| hour(&mut clock, n, false)));
+        clock.findings.copy_goes(true);
+        assert!(!(80..130).any(|n| hour(&mut clock, n, true)));
     }
 }

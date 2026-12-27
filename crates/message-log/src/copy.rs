@@ -8,7 +8,7 @@
 use crate::{
     Log, Room,
     delete::{PART, hide, never_had},
-    is_gone,
+    is_gone, sessions,
     types::*,
     write::write_chat,
 };
@@ -30,7 +30,8 @@ const COPIED: &str = "CREATE TABLE IF NOT EXISTS copied (
     epoch TEXT NOT NULL,
     rev   INTEGER NOT NULL,
     seen  INTEGER NOT NULL,
-    past  TEXT NOT NULL              -- the openings before it, as JSON
+    -- The openings before it, as JSON. A coordinator set back to a version that had none names none.
+    past  TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS told (rev INTEGER NOT NULL);
 INSERT INTO told SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM told);";
@@ -71,6 +72,8 @@ pub struct Copied {
     room: Room,
     /// Files that rows name and whose bytes are not here, by size.
     missing: BTreeMap<String, u64>,
+    /// Session files that were not all there when it was opened.
+    pub short: usize,
 }
 
 impl Copied {
@@ -85,7 +88,7 @@ impl Copied {
     }
 
     fn open_no(folder: &Path, no: u32, room: Room) -> Result<Self> {
-        let now = Log::open(&folder.join(no.to_string()), room)?;
+        let mut now = Log::open(&folder.join(no.to_string()), room)?;
         now.db.execute_batch(COPIED)?;
         // A copy begun before places named the openings before them.
         let past = "SELECT 1 FROM pragma_table_info('copied') WHERE name = 'past'";
@@ -93,7 +96,10 @@ impl Copied {
             let add = "ALTER TABLE copied ADD COLUMN past TEXT NOT NULL DEFAULT '[]'";
             now.db.execute_batch(add)?;
         }
+        now.db.execute_batch(sessions::TABLES)?;
         now.db.execute_batch(SMALL)?;
+        let short = sessions::check(&mut now)?;
+        sessions::sweep(&now)?;
         let mut missing = BTreeMap::new();
         {
             let mut files = now.db.prepare("SELECT hash, size FROM file")?;
@@ -111,6 +117,7 @@ impl Copied {
             no,
             room,
             missing,
+            short,
         })
     }
 
@@ -135,6 +142,10 @@ impl Copied {
     /// The copy itself, to read.
     pub fn log(&self) -> &Log {
         &self.now
+    }
+
+    pub(crate) fn log_mut(&mut self) -> &mut Log {
+        &mut self.now
     }
 
     /// The place in its home's changes up to which all is here.
@@ -164,7 +175,10 @@ impl Copied {
     /// Takes the changes that follow on where it stands, all or none, but nothing of a chat that was
     /// deleted here. Others are [`Error::NotNext`], and with too little room it takes none.
     pub fn take(&mut self, changes: &Changes) -> Result<()> {
-        if self.stands()? != changes.from {
+        // A computer set back to a version that names no openings before its place gives none back.
+        let place =
+            |at: &Option<Position>| at.as_ref().map(|at| (at.epoch.clone(), at.rev, at.seen));
+        if place(&self.stands()?) != place(&changes.from) {
             return Err(Error::NotNext);
         }
         self.now.disk.accepts()?;
@@ -210,7 +224,7 @@ impl Copied {
         writing.commit()?;
         self.missing.append(&mut named);
         if wipe {
-            self.now.with_room(Log::finish_deletes)?;
+            self.now.with_room(finish)?;
         }
         Ok(())
     }
@@ -348,6 +362,12 @@ impl Copied {
         Ok(())
     }
 
+    /// How many copies of logs its home had before are kept.
+    pub fn lost(&self) -> Result<u32> {
+        let earlier = numbers(&self.folder)?.into_iter();
+        Ok(earlier.filter(|no| *no < self.no).count() as u32)
+    }
+
     /// The copies before this one, the latest first: there is hardly ever one, so they are opened
     /// each time.
     pub(crate) fn earlier(&self) -> Result<Vec<Log>> {
@@ -362,6 +382,8 @@ impl Copied {
             }
             match Log::open(&self.folder.join(no.to_string()), room) {
                 Ok(log) => {
+                    // One made before session files has no tables of them, and deleting looks there.
+                    log.db.execute_batch(sessions::TABLES)?;
                     log.db.execute_batch(SMALL)?;
                     earlier.push(log);
                 }
@@ -403,8 +425,14 @@ fn drop_all(log: &mut Log, gone: &[Gone], earlier: bool) -> Result<()> {
             }
         }
         writing.commit()?;
-        log.finish_deletes()
+        finish(log)
     })
+}
+
+/// Removes what deleted chats leave behind.
+fn finish(log: &mut Log) -> Result<()> {
+    sessions::sweep(log)?;
+    log.finish_deletes()
 }
 
 /// Drops the chat `gone` names, and with `by_conversation`, or when its home had no chat of the

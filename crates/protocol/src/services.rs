@@ -62,9 +62,19 @@ pub const APP_CHATS: &str = "app_chats";
 pub struct AppChat {
     pub topic: String,
     pub conversation_key: String,
-    /// It waits for its earlier messages, or they could not be read.
-    #[serde(default)]
-    pub loading: bool,
+    pub history: AppHistory,
+}
+
+/// A chat's earlier messages in the app ([`AppChat`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppHistory {
+    #[default]
+    Shown,
+    /// They have their turn yet: chats nobody opened are read one at a time.
+    Waits,
+    /// They could not be read, or an app opened the chat and waits for them.
+    Lacks,
 }
 
 /// An exited chat the apps list ([`ENDED_CHATS`]), whatever its age or worker.

@@ -15,6 +15,9 @@ mod read;
 mod reader;
 #[cfg(test)]
 mod reader_tests;
+#[cfg(test)]
+mod session_tests;
+mod sessions;
 mod sums;
 #[cfg(test)]
 mod tests;
@@ -23,6 +26,7 @@ mod write;
 
 pub use copy::{Copied, Stands, Want};
 pub use disk::{Fill, Room, Watch};
+pub use sessions::{NewPiece, PIECE, Piece, SessionCopy, hash, pack};
 pub use sums::{Sum, Sums};
 pub use types::*;
 

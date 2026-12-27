@@ -3,9 +3,15 @@
 //! sleeps until the log changes or the link comes up. A person's log goes to nobody.
 //!
 //! Deletions are told ahead of the rest, so they wait neither for a long first copy nor for room on
-//! a full disk.
+//! a full disk. The harness's own files come last ([`super::files`]), and hold up nothing of the log
+//! when they fail.
 
-use super::{constant::found, findings::Kind, forget};
+use super::{
+    constant::{found, now_ms},
+    files::{Files, Way},
+    findings::Kind,
+    forget,
+};
 use anyhow::Context;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -17,11 +23,13 @@ use std::{
 use vendetta_base::link::{Link, ask, link};
 use vendetta_message_log::{Error, Gone, Log, Position, Stands, Sums, Want};
 
-/// What comes shortly after a change goes with it.
+/// What comes shortly after a change goes with it: a big read's, and what is being said now.
 const GATHER: Duration = Duration::from_secs(2);
+const GATHER_SAID: Duration = Duration::from_millis(200);
 /// After a failure, doubled up to the longest; a new link is tried at once.
 const AGAIN: Duration = Duration::from_secs(5);
 const LONGEST: Duration = Duration::from_secs(10 * 60);
+const YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 /// A batch: changes, and the bytes their rows say after which it ends.
 const CHANGES: usize = 500;
 const BYTES: usize = 512 * 1024;
@@ -30,14 +38,19 @@ const CALL: Duration = Duration::from_secs(60);
 const OPENS: Duration = Duration::from_secs(60);
 /// The chats compared with the copy in one call.
 const SUMS: usize = 25;
-/// The coordinator is a small computer: it rests as long as it worked.
+/// The coordinator is a small computer: it rests as long as it worked, and three times as long
+/// after a piece of a file, which leaves the link to others too.
+const LOG_REST: u32 = 1;
+const FILES_REST: u32 = 3;
 const LONGEST_REST: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Wake {
     changed: bool,
+    /// By what is said now, not by reading transcripts in.
+    said: bool,
     linked: bool,
-    compare: bool,
+    files: bool,
 }
 
 vendetta_instance::instance_local! {
@@ -58,24 +71,30 @@ pub fn linked() {
     wake(|wake| wake.linked = true);
 }
 
-/// There is something to copy, or to hear from the coordinator.
-pub fn changed() {
-    wake(|wake| wake.changed = true);
+/// There is something to copy, or to hear from the coordinator; `said` just now, it goes sooner.
+pub fn changed(said: bool) {
+    wake(|wake| {
+        wake.changed = true;
+        wake.said |= said;
+    });
+}
+
+pub(super) fn files_changed() {
+    wake(|wake| wake.files = true);
 }
 
 /// The copy is to be compared, once it has caught up.
-pub(super) fn compare() {
-    wake(|wake| {
-        wake.changed = true;
-        wake.compare = true;
-    });
+pub(super) fn compare(now: Instant) {
+    let wanted = vendetta_base::enrollment::worker_id().is_some();
+    found(|found| found.ask_copy(wanted, now));
+    changed(false);
 }
 
 /// `log` is the one to copy from.
 pub(super) fn opened(log: &Arc<Mutex<Log>>) {
     *OPEN.0.lock().unwrap_or_else(|poison| poison.into_inner()) = Arc::downgrade(log);
     OPEN.1.notify_all();
-    changed();
+    changed(false);
 }
 
 /// The log, waited for while a worker just started has yet to open it; none where none was ever
@@ -105,98 +124,245 @@ pub(super) fn start() -> std::io::Result<()> {
 }
 
 /// Why a pass ended before all was copied.
-enum Stop {
+pub(super) enum Stop {
     /// Tried again after a while, and at the next link.
     Failed(anyhow::Error),
     /// At the next link only: this coordinator takes no log from this computer.
     Refused,
     Full,
+    /// The copy lost the files of some chats.
+    Anew,
 }
 
-fn run() {
-    let gather = vendetta_protocol::timer("MESSAGE_LOG_COPY", GATHER);
-    let mut pause: Option<Duration> = None;
-    let mut told = String::new();
-    let mut told_gone = 0;
-    let mut compare = false;
-    while !vendetta_instance::ended() {
-        let woke = rest(pause);
-        if woke.linked {
-            told_gone = 0;
-        }
-        compare |= woke.compare;
-        std::thread::sleep(gather);
-        // The next link wakes it.
-        let Some(link) = link() else {
-            pause = None;
-            continue;
-        };
-        let done = copy(&link, &mut told_gone).and_then(|at| {
-            if let Some(at) = at.filter(|_| compare) {
-                compare_copy(&link, &at)?;
-                compare = false;
-            }
-            Ok(())
-        });
+/// The log, or the harness's files: when it goes again after a failure, and what was said of that.
+#[derive(Default)]
+struct Turn {
+    /// With how long that was put off.
+    again: Option<(Instant, Duration)>,
+    told: String,
+}
+
+impl Turn {
+    fn due(&self) -> bool {
+        self.again.is_none_or(|(at, _)| at <= Instant::now())
+    }
+
+    /// Takes how it went on a link that is `closed` by now: then the next one wakes it.
+    fn went(&mut self, done: std::result::Result<(), Stop>, closed: bool, full: &str) {
         let (next, said) = match done {
-            Ok(()) => (None, String::new()),
+            // Another copy than before: `pass` went on with it.
+            Ok(()) | Err(Stop::Anew) => (None, String::new()),
             Err(Stop::Refused) => (Some(Duration::MAX), String::new()),
-            Err(Stop::Full) => (
-                Some(LONGEST),
-                "the coordinator's disk is full; the copy waits".into(),
-            ),
-            Err(Stop::Failed(_)) if link.closed() => (None, String::new()),
+            Err(Stop::Full) => (Some(LONGEST), full.to_owned()),
+            Err(Stop::Failed(_)) if closed => (None, String::new()),
             Err(Stop::Failed(error)) => {
-                let next = pause.map_or(AGAIN, |pause| pause.saturating_mul(2).min(LONGEST));
+                let last = self.again.map(|(_, last)| last);
+                let next = last.map_or(AGAIN, |last| last.saturating_mul(2).min(LONGEST));
                 (Some(next), format!("copying to the coordinator: {error:#}"))
             }
         };
-        pause = next;
-        if !said.is_empty() && said != told {
+        // A clock's range is less than the longest duration.
+        self.again = next.map(|next| (Instant::now() + next.min(YEAR), next));
+        if !said.is_empty() && said != self.told {
             eprintln!("Message log: {said}");
         }
-        told = said;
+        self.told = said;
     }
 }
 
-/// Sleeps until the link comes up, or the log changes, but no sooner than `pause` for that.
-fn rest(pause: Option<Duration>) -> Wake {
+fn run() {
+    // Below the worker's other threads, as its keeper is.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
+    let mut files = Files::default();
+    let gather = vendetta_protocol::timer("MESSAGE_LOG_COPY", GATHER);
+    let (mut log, mut own) = (Turn::default(), Turn::default());
+    let mut told_gone = 0;
+    while !vendetta_instance::ended() {
+        let woken = rest(&log, &own);
+        std::thread::sleep(match woken.said && log.again.is_none() {
+            true => gather.min(GATHER_SAID),
+            false => gather,
+        });
+        if woken.linked {
+            files.ask_again();
+            told_gone = 0;
+        }
+        // The next link wakes it.
+        let Some(link) = link() else {
+            (log.again, own.again) = (None, None);
+            continue;
+        };
+        // Files alone need no word of the log: the coordinator is not asked for nothing.
+        let changed = log.again.is_some() || woken.linked || woken.changed;
+        let due = woken.linked || own.due();
+        let (copied, sent) = pass(&link, &mut files, &mut told_gone, changed, due);
+        let closed = link.closed();
+        log.went(
+            copied,
+            closed,
+            "the coordinator's disk is full; the copy waits",
+        );
+        if let Some(sent) = sent {
+            let full = "the coordinator's disk has no room for session files; they wait";
+            own.went(sent, closed, full);
+        }
+    }
+}
+
+/// Sleeps until there is something to do. After the log failed that is a new link, or its time;
+/// files that wait hold up nothing of the log.
+fn rest(log: &Turn, own: &Turn) -> Wake {
+    let until = log.again.or(own.again).map(|(at, _)| at);
     let mut wake = WAKE.0.lock().unwrap_or_else(|poison| poison.into_inner());
-    match pause {
-        None => {
-            wake = (WAKE.1)
-                .wait_while(wake, |wake| !(wake.changed || wake.linked))
-                .unwrap_or_else(|poison| poison.into_inner());
+    loop {
+        let ready = wake.linked
+            || log.again.is_none() && (wake.changed || wake.files && own.again.is_none());
+        let left = until.map(|until| until.saturating_duration_since(Instant::now()));
+        if ready || left.is_some_and(|left| left.is_zero()) {
+            return std::mem::take(&mut *wake);
         }
-        Some(pause) => {
-            // A clock's range is less than the longest duration.
-            let pause = pause.min(Duration::from_secs(365 * 24 * 60 * 60));
-            let waited = WAKE.1.wait_timeout_while(wake, pause, |wake| !wake.linked);
-            wake = waited.unwrap_or_else(|poison| poison.into_inner()).0;
+        wake = match left {
+            None => WAKE.1.wait(wake),
+            Some(left) => (WAKE.1.wait_timeout(wake, left))
+                .map(|(wake, _)| wake)
+                .map_err(|poison| std::sync::PoisonError::new(poison.into_inner().0)),
         }
+        .unwrap_or_else(|poison| poison.into_inner());
     }
-    std::mem::take(&mut *wake)
 }
 
-/// Compares the copy with the log, both as they were at `at`, where the copy stands: the chats
-/// changed since the last time, and those found to differ then.
-fn compare_copy(link: &Arc<Link>, at: &Position) -> std::result::Result<(), Stop> {
-    let (from, mut chats) = found(|found| (found.copied().cloned(), found.of(Kind::Copy)));
+/// Copies the log, if that `changed`, and then the harness's files, if they are `due`; how each
+/// went, the files only when they had their turn.
+fn pass(
+    link: &Arc<Link>,
+    files: &mut Files,
+    told_gone: &mut i64,
+    changed: bool,
+    due: bool,
+) -> (
+    std::result::Result<(), Stop>,
+    Option<std::result::Result<(), Stop>>,
+) {
+    if changed {
+        match copy_whole(link, told_gone) {
+            Ok(true) => files.ask_again(),
+            Ok(false) => {}
+            Err(stop) => return (Err(stop), None),
+        }
+    }
+    if !due {
+        return (Ok(()), None);
+    }
+    let mut line = Line {
+        link,
+        told_gone,
+        log_failed: false,
+    };
+    loop {
+        match files.copy(&mut line) {
+            Err(Stop::Anew) => files.ask_again(),
+            Err(stop) if line.log_failed => return (Err(stop), None),
+            sent => return (Ok(()), Some(sent)),
+        }
+    }
+}
+
+impl From<anyhow::Error> for Stop {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// The link, for files: behind everything else.
+struct Line<'a> {
+    link: &'a Arc<Link>,
+    told_gone: &'a mut i64,
+    /// What ended the pass was the log, which went first.
+    log_failed: bool,
+}
+
+impl Way for Line<'_> {
+    type Stop = Stop;
+
+    fn ask(&mut self, method: &str, params: Value) -> std::result::Result<Value, Stop> {
+        ask_rested(self.link, method, params, FILES_REST)
+    }
+
+    fn first(&mut self) -> std::result::Result<(), Stop> {
+        let changed = {
+            let mut wake = WAKE.0.lock().unwrap_or_else(|poison| poison.into_inner());
+            std::mem::take(&mut wake.changed)
+        };
+        if !changed {
+            return Ok(());
+        }
+        match copy_whole(self.link, self.told_gone) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(Stop::Anew),
+            Err(stop) => {
+                self.log_failed = true;
+                Err(stop)
+            }
+        }
+    }
+
+    fn full(&self) -> Stop {
+        Stop::Full
+    }
+}
+
+/// Copies the log, and compares the copy when that was asked for. One that cannot be compared is
+/// copied all the same, and asked for again at the next look.
+fn copy_whole(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<bool, Stop> {
+    let done = copy(link, told_gone);
+    match &done {
+        Ok(_) => {
+            let asked = found(|found| {
+                found.copy_goes(false);
+                found.copy_asked()
+            });
+            if asked {
+                let _ = compare_copy(link);
+            }
+        }
+        Err(Stop::Refused) => found(|found| found.copy_goes(true)),
+        Err(_) => {}
+    }
+    done
+}
+
+/// Compares the copy with the log, both as they were where the copy stands: the chats changed since
+/// the last time, and those found to differ or passed over then.
+fn compare_copy(link: &Arc<Link>) -> std::result::Result<(), Stop> {
+    let (from, mut chats) = found(|found| {
+        let mut chats = found.of(Kind::Copy);
+        chats.append(&mut found.missed_of(Kind::Copy));
+        (found.copied().cloned(), chats)
+    });
     let log = open()?;
     chats.extend(lock(&log).changed_after(from.as_ref()).map_err(failed)?);
     let chats: Vec<String> = chats.into_iter().collect();
-    for part in chats.chunks(SUMS) {
-        let there: Sums = match ask_rested(link, "log_sums", json!({ "chats": part })) {
-            // A coordinator that cannot say it yet.
-            Err(Stop::Refused) => return Ok(()),
-            there => serde_json::from_value(there?).map_err(failed)?,
-        };
-        if there.at.as_ref() != Some(at) {
-            return Ok(());
-        }
-        same(&lock(&log), at, part, &there).map_err(failed)?;
+    let mut first: Option<Position> = None;
+    // Asked of no chat, it says where it stands.
+    for part in chats
+        .chunks(SUMS)
+        .chain(chats.is_empty().then_some(&[][..]))
+    {
+        let there = ask_rested(link, "log_sums", json!({ "chats": part }), LOG_REST)?;
+        let there: Sums = serde_json::from_value(there).map_err(failed)?;
+        let at = there.at.clone().context("the copy stands nowhere")?;
+        let log = lock(&log);
+        // An error where the log is another one by now.
+        log.changes(Some(&at), 0, 0).map_err(failed)?;
+        same(&log, &at, part, &there).map_err(failed)?;
+        first.get_or_insert(at);
     }
-    found(|found| found.copied_to(at.clone()));
+    if let Some(at) = first {
+        found(|found| found.copied_to(at, now_ms()));
+    }
     Ok(())
 }
 
@@ -215,7 +381,10 @@ pub(super) fn same(
                 continue;
             }
             // What changed since is still to be copied: the next time compares it.
-            Ok(here) if here.newest > at.rev => continue,
+            Ok(here) if here.newest > at.rev => {
+                found(|found| found.missed(Kind::Copy, chat));
+                continue;
+            }
             here => here?,
         };
         // One deleted there is told by the copy itself.
@@ -225,16 +394,17 @@ pub(super) fn same(
     Ok(())
 }
 
-/// Copies until nothing is left to copy, and answers where the copy stands. `told_gone` is the
-/// newest deletion told ahead on this link, so that a copy with no room for the rest is not told
-/// them all at every pass.
-fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<Option<Position>, Stop> {
+/// Copies the log until nothing is left to copy; whether the copy has lost files it had. `told_gone`
+/// is the newest deletion told ahead on this link, so that a copy with no room for the rest is not
+/// told them all at every pass.
+fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<bool, Stop> {
     let mut pass = Pass {
         link,
         told_gone,
         whole: HashSet::new(),
     };
     let mut stands = pass.call("log_at", json!({}))?;
+    let mut lost = stands.at.is_none();
     loop {
         while !stands.gone.is_empty() {
             stands = pass.settle(&stands)?;
@@ -252,12 +422,19 @@ fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<Option<Pos
         stands = match step {
             Err(Error::Elsewhere(_)) => {
                 *pass.told_gone = 0;
+                lost = true;
                 pass.call("log_anew", json!({}))?
             }
             Err(error) => return Err(failed(error)),
             Ok(step) if !step.changes.is_empty() => {
                 let step = serde_json::to_value(step).map_err(failed)?;
-                pass.call("log_copy", json!({ "changes": step }))?
+                let before = stands.at.as_ref().map(|at| at.rev);
+                let stands = pass.call("log_copy", json!({ "changes": step }))?;
+                // Refused over and over, it goes nowhere.
+                if stands.at.as_ref().map(|at| at.rev) > before {
+                    found(|found| found.copy_goes(false));
+                }
+                stands
             }
             Ok(_) if !stands.wants.is_empty() => {
                 for want in &stands.wants {
@@ -265,7 +442,7 @@ fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<Option<Pos
                 }
                 pass.call("log_at", json!({}))?
             }
-            Ok(_) => return Ok(stands.at),
+            Ok(_) => return Ok(lost),
         };
     }
 }
@@ -286,6 +463,28 @@ pub(super) fn opened_log() -> Option<Arc<Mutex<Log>>> {
 
 pub(super) fn lock(log: &Mutex<Log>) -> MutexGuard<'_, Log> {
     log.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Asks the coordinator, and rests `times` as long as that took.
+fn ask_rested(
+    link: &Arc<Link>,
+    method: &str,
+    params: Value,
+    times: u32,
+) -> std::result::Result<Value, Stop> {
+    let began = Instant::now();
+    let answer = ask(link, method, params, CALL).map_err(|error| {
+        let said = error.to_string();
+        let refused = said.starts_with(vendetta_protocol::rpc::hosts::PROVISIONED_HOST)
+            || said.starts_with("Unknown method");
+        if refused {
+            Stop::Refused
+        } else {
+            Stop::Failed(error)
+        }
+    })?;
+    std::thread::sleep((began.elapsed() * times).min(LONGEST_REST));
+    Ok(answer)
 }
 
 /// The conversations of those of `gone` whose chat the log has. One it cannot say that of is an
@@ -313,26 +512,9 @@ struct Pass<'a> {
     whole: HashSet<String>,
 }
 
-/// Asks the coordinator, and rests.
-fn ask_rested(link: &Arc<Link>, method: &str, params: Value) -> std::result::Result<Value, Stop> {
-    let began = Instant::now();
-    let answer = ask(link, method, params, CALL).map_err(|error| {
-        let said = error.to_string();
-        let refused = said.starts_with(vendetta_protocol::rpc::hosts::PROVISIONED_HOST)
-            || said.starts_with("Unknown method");
-        if refused {
-            Stop::Refused
-        } else {
-            Stop::Failed(error)
-        }
-    })?;
-    std::thread::sleep(began.elapsed().min(LONGEST_REST));
-    Ok(answer)
-}
-
 impl Pass<'_> {
     fn ask(&self, method: &str, params: Value) -> std::result::Result<Value, Stop> {
-        ask_rested(self.link, method, params)
+        ask_rested(self.link, method, params, LOG_REST)
     }
 
     fn call(&self, method: &str, params: Value) -> std::result::Result<Stands, Stop> {
@@ -399,5 +581,46 @@ impl Pass<'_> {
                 _ => return Ok(()),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_that_wait_hold_up_nothing_of_the_log() {
+        let failed = || Err(Stop::Failed(anyhow::anyhow!("no")));
+        let soon = |turn: &mut Turn| {
+            turn.again.as_mut().unwrap().0 = Instant::now() + Duration::from_millis(50);
+        };
+        let (mut log, mut own) = (Turn::default(), Turn::default());
+        own.went(failed(), false, "");
+        assert_eq!(own.again.unwrap().1, AGAIN);
+        own.went(failed(), false, "");
+        assert_eq!(own.again.unwrap().1, AGAIN * 2);
+        assert!(!own.due());
+        // A new message goes at once, and the files still wait.
+        changed(false);
+        assert!(rest(&log, &own).changed);
+        assert!(!own.due());
+        // More files wake nothing before their time.
+        files_changed();
+        soon(&mut own);
+        let began = Instant::now();
+        let woken = rest(&log, &own);
+        assert!(woken.files && !woken.changed && began.elapsed() >= Duration::from_millis(30));
+        assert!(own.due());
+        // After the log failed, only its own time or a new link.
+        log.went(failed(), false, "");
+        soon(&mut log);
+        changed(false);
+        assert!(rest(&log, &own).changed && log.due());
+        log.went(Err(Stop::Refused), false, "");
+        linked();
+        assert!(rest(&log, &own).linked);
+        // On a link that closed it waits for the next.
+        log.went(failed(), true, "");
+        assert!(log.again.is_none());
     }
 }

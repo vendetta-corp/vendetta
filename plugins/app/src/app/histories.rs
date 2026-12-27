@@ -15,6 +15,7 @@ use super::known::Known;
 use super::state::{older_limit, older_result, order_key};
 use super::*;
 use vendetta_app_wire::copies::{Copies, EARLY_MS, Shown, pair};
+use vendetta_protocol::services::AppHistory;
 
 /// How recently a chat was active for its history to be read before an app opens it.
 const RECENT_MS: i64 = 24 * 60 * 60 * 1000;
@@ -80,6 +81,17 @@ impl Histories {
 
     pub(super) fn state(&self, topic: &str) -> Option<wire::TopicHistory> {
         self.unread.get(topic).copied()
+    }
+
+    /// The same, as the worker's check hears of it.
+    pub(super) fn stands(&self, topic: &str) -> AppHistory {
+        match self.state(topic) {
+            None => AppHistory::Shown,
+            Some(wire::TopicHistory::Retrying) if !self.opened.iter().any(|open| open == topic) => {
+                AppHistory::Waits
+            }
+            Some(_) => AppHistory::Lacks,
+        }
     }
 
     pub(super) fn missing(&self, topic: &str) -> bool {

@@ -1,4 +1,5 @@
-//! The copies of the workers' message logs, one database a worker (docs/dev/coordinator.md).
+//! The copies of the workers' message logs with their session files, a folder a worker
+//! (docs/dev/coordinator.md).
 //!
 //! A worker writes its own copy, on its link, and nobody else's; only the owner's app reads them
 //! ([`reading`]), and its worker may compare how many rows it has and which. Each batch comes with
@@ -19,9 +20,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, Room, Watch};
+use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, NewPiece, Room, Watch};
 
-/// Below this much free no rows and files are taken, so the coordinator's own state still fits.
+/// Below this much free no rows and files are taken, so the coordinator's own state still fits; and
+/// below twice this no session files, so that the messages go on longest.
 /// Each copy sets a little aside for deleting.
 const ROOM: Room = Room {
     accept: 2_000_000_000,
@@ -75,7 +77,16 @@ impl MessageLogs {
         let mut open = lock(&open);
         let copied = match &mut *open {
             Some(copied) => copied,
-            none => none.insert(Copied::open(&self.folder.join(worker), self.room)?),
+            none => {
+                let copied = none.insert(Copied::open(&self.folder.join(worker), self.room)?);
+                if copied.short > 0 {
+                    eprintln!(
+                        "Coordinator: {} session files in worker {worker}'s copy were not whole; what is missing is asked for again",
+                        copied.short
+                    );
+                }
+                copied
+            }
         };
         let done = work(copied);
         if let Err(error) = &done
@@ -136,6 +147,51 @@ impl MessageLogs {
                 let sums = self.with(id, |copied| copied.sums(&params.chats))?;
                 return Ok(serde_json::to_value(sums)?);
             }
+            "log_session_at" => {
+                let params: Session = read(params, method)?;
+                let files = match self.with(id, |copied| copied.session_files(&params.chat)) {
+                    Err(Error::NoChat | Error::Gone) => None,
+                    files => Some(files?),
+                };
+                return Ok(json!({ "files": files }));
+            }
+            "log_session_pieces" => {
+                let params: SessionPieces = read(params, method)?;
+                let pieces = self.with(id, |copied| {
+                    copied.session_pieces(&params.chat, &params.name)
+                })?;
+                return Ok(json!({ "pieces": pieces }));
+            }
+            "log_session_put" => {
+                let params: SessionPut = read(params, method)?;
+                let packed = params
+                    .data
+                    .map(|data| STANDARD.decode(data))
+                    .transpose()
+                    .map_err(|_| unread(method))?;
+                let piece = packed.as_ref().map(|packed| NewPiece {
+                    hash: &params.hash,
+                    packed,
+                });
+                let put = self.with(id, |copied| {
+                    copied.put_session(
+                        &params.chat,
+                        &params.name,
+                        params.from,
+                        piece.as_ref(),
+                        params.modified,
+                    )
+                });
+                let full = matches!(put, Err(Error::DiskFull));
+                let taken = match put {
+                    Err(Error::DiskFull | Error::NotNext | Error::NoChat | Error::Gone) => false,
+                    put => {
+                        put?;
+                        true
+                    }
+                };
+                return Ok(json!({"taken": taken, "full": full}));
+            }
             "log_anew" => {
                 eprintln!(
                     "Coordinator: worker {id}'s message log is another than before; a new copy begins"
@@ -189,6 +245,30 @@ struct File {
     data: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct Session {
+    chat: String,
+}
+
+#[derive(Deserialize)]
+struct SessionPieces {
+    chat: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct SessionPut {
+    chat: String,
+    name: String,
+    from: u64,
+    /// Of the piece unpacked, and the piece; none when the file only ends sooner.
+    #[serde(default)]
+    hash: String,
+    data: Option<String>,
+    /// With the last piece.
+    modified: Option<i64>,
+}
+
 fn read<T: DeserializeOwned>(params: Value, method: &str) -> Result<T> {
     serde_json::from_value(params).map_err(|_| unread(method))
 }
@@ -227,7 +307,7 @@ fn watch_disk(coordinator: &Coordinator, id: &str) {
             return;
         }
     };
-    let Ok(link) = coordinator.router.link(id) else {
+    let Some(link) = coordinator.router.linked(id) else {
         return;
     };
     let what = match fill {

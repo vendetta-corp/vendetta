@@ -21,6 +21,7 @@ use vendetta_app_wire::{
     TimerState, ToolDetail, ToolStatus,
 };
 use vendetta_kit::approval::{self, GroupPlace};
+use vendetta_kit::log_view::{LogLine, LogLineKind};
 use vendetta_kit::models::{self, Delivery, Format, Kind, Message, Sender};
 use vendetta_kit::rows::{self, ChatRows, RowsOptions};
 use vendetta_kit::transcript::line as run_line;
@@ -158,6 +159,23 @@ pub(crate) fn transcript(
     options: &RowsOptions,
 ) -> Transcript {
     let rows = rows::chat_rows(messages, options);
+    drawn(messages, &rows, &[], view, width, now_ms, options.running)
+}
+
+/// `rows` of `messages` drawn, with the message log's `quiet` lines between them.
+pub(crate) fn drawn(
+    messages: &[Message],
+    rows: &ChatRows,
+    quiet: &[LogLine],
+    view: &TranscriptView,
+    width: u16,
+    now_ms: i64,
+    running: bool,
+) -> Transcript {
+    let mut under: HashMap<Option<&str>, Vec<&LogLine>> = HashMap::new();
+    for line in quiet {
+        under.entry(line.after.as_deref()).or_default().push(line);
+    }
     take_links();
     let room = usize::from(width).saturating_sub(2 * GUTTER).max(16);
     let inner = match view.cap {
@@ -167,7 +185,7 @@ pub(crate) fn transcript(
     let margin = (room - inner) / 2;
     let mut out = Drawing {
         view,
-        rows: &rows,
+        rows,
         all: messages,
         width: inner,
         now_ms,
@@ -188,6 +206,7 @@ pub(crate) fn transcript(
     if rows.earlier {
         out.lines.push(Line::styled("↑ Earlier messages", dim()));
     }
+    out.quiet(under.get(&None));
     // The row before's message, while it can head a run; the day it ended.
     let mut previous: Option<&Message> = None;
     let mut last_day: Option<i64> = None;
@@ -226,8 +245,9 @@ pub(crate) fn transcript(
         if !row_spanned {
             out.spans.push((row.id.clone(), start..out.lines.len()));
         }
+        out.quiet(under.get(&Some(row.id.as_str())));
     }
-    if options.running {
+    if running {
         let since = models::turn_start(
             messages,
             view.turn_started_ms,
@@ -326,6 +346,29 @@ impl Drawing<'_> {
     /// A clock drawn here next reads differently at `at`.
     fn ticks(&mut self, at: i64) {
         self.changes_at = Some(self.changes_at.map_or(at, |soonest| soonest.min(at)));
+    }
+
+    /// Lines of what draws no message, together, apart from the rows around them.
+    fn quiet(&mut self, lines: Option<&Vec<&LogLine>>) {
+        let Some(lines) = lines else {
+            return;
+        };
+        if !self.lines.is_empty() {
+            self.lines.push(Line::default());
+        }
+        for line in lines {
+            let mark = match line.kind {
+                LogLineKind::Tools => "⚙",
+                LogLineKind::Question => "?",
+                LogLineKind::Approval => "!",
+                LogLineKind::Note => "·",
+            };
+            let mut words = format!("{mark} {}", line.lead);
+            if !line.what.is_empty() {
+                words.push_str(&format!("  {}", line.what));
+            }
+            self.one_line(vec![Span::styled(plain(&words), dim())]);
+        }
     }
 
     fn text(&mut self, text: &str, style: Style) {

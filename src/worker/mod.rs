@@ -12,13 +12,16 @@ pub(crate) mod config_show;
 pub(crate) mod coordinator;
 pub(crate) mod credentials;
 pub(crate) mod fleet;
+pub(crate) mod fleet_agents;
 pub(crate) mod heap;
 pub(crate) mod leases;
 pub(crate) mod live;
 pub(crate) mod notifications;
+pub(crate) mod one_call;
 pub(crate) mod origin;
 pub(crate) mod proxies;
 pub(crate) mod relay;
+mod shared_launch;
 pub(crate) mod shared_settings;
 pub(crate) mod status;
 

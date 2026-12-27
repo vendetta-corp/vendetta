@@ -196,6 +196,7 @@ fn a_transcript_is_read_on_after_a_restart_and_written_once() {
     assert_eq!(first[2].text, "Bash");
     assert_eq!(tool["failed"], true);
     assert_eq!(tool["input"]["command"], format!("echo {MARK} one"));
+    assert_eq!(tool["line"], format!("⏺ Bash(echo {MARK} one)"));
     let chat = keeper.chats[&key()].clone();
     assert_eq!(chat.title.as_deref(), Some("Title"));
     let read_to = |keeper: &Keeper| {
@@ -340,7 +341,7 @@ fn the_log_agrees_with_the_apps_and_a_difference_shows_no_words() {
     assert_eq!(apps.len(), 6);
     assert_eq!(check::compare(&keeper.log(), &chat, &apps).unwrap(), None);
     keeper.check(&desk.claude, &key()).unwrap();
-    assert!(keeper.differing.is_empty());
+    assert!(found::of(findings::Kind::History).is_empty());
 
     // One the log has otherwise.
     apps[4].text.push_str(" more");
@@ -512,7 +513,7 @@ fn a_chat_read_by_an_earlier_reader_gets_its_missing_words_in_their_place() {
         assert_eq!(keeper.log().position().unwrap(), at, "read again only once");
     }
     keeper.check(&desk.claude, &key()).unwrap();
-    assert!(keeper.differing.is_empty());
+    assert!(found::of(findings::Kind::History).is_empty());
     assert_eq!(keeper.wordless[&key()], 0);
 }
 
@@ -539,7 +540,8 @@ fn it_reads_what_the_history_lists_until_it_is_deleted() {
     assert_eq!(chat.title.as_deref(), Some("Listed"));
     let page = keeper.log().page(&chat.id, None, 9).unwrap();
     assert_eq!(kinds(&page.rows), [Kind::Message, Kind::Reply]);
-    assert!(keeper.checked.contains_key(&key) && keeper.differing.is_empty());
+    assert!(keeper.checked.contains_key(&key));
+    assert!(found::of(findings::Kind::History).is_empty());
     assert!(!found.exists());
 
     // As a deletion does: its entry goes, and then what Vendetta holds of it.
@@ -613,6 +615,50 @@ fn a_comparison_waits_for_its_harness() {
     keeper.step().unwrap();
     assert!(keeper.next_whole > Instant::now());
     assert!(keeper.step().unwrap() > Duration::from_secs(1));
+}
+
+#[test]
+fn what_a_client_just_read_is_read_into_the_log_at_once() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-said");
+    let _entered = desk.instance.enter();
+    let transcript = desk.listed();
+    let mut keeper = desk.keeper();
+    keeper.targets.clear();
+    Desk::until_idle(&mut keeper);
+    let later = Instant::now() + LIST;
+    (keeper.next_list, keeper.next_look) = (later, later);
+    let chat = keeper.chats.values().next().unwrap().id.clone();
+    let rows = |keeper: &Keeper| keeper.log().page(&chat, None, 50).unwrap().rows.len();
+    let before = rows(&keeper);
+    let more = json!({"type": "message", "id": "3", "message": {"role": "assistant",
+        "content": [{"type": "text", "text": "and more"}], "stopReason": "stop"}});
+    let mut file = fs::File::options().append(true).open(transcript).unwrap();
+    writeln!(file, "{more}").unwrap();
+    keeper.step().unwrap();
+    assert!(keeper.idle);
+    assert_eq!(rows(&keeper), before, "no look is due");
+    said("fixture", "listed");
+    let began = Instant::now();
+    rest(LIST, keeper.idle);
+    assert!(began.elapsed() < LIST, "it ends an idle rest");
+    keeper.step().unwrap();
+    assert_eq!(rows(&keeper), before + 1);
+
+    // The rest after work, which bounds how much is done, is had whole.
+    said("fixture", "listed");
+    let began = Instant::now();
+    rest(Duration::from_millis(50), false);
+    assert!(began.elapsed() >= Duration::from_millis(50));
+    keeper.step().unwrap();
+
+    // One that no list has yet is listed for early, a few times.
+    for time in 0..=UNLISTED {
+        keeper.next_list = later;
+        said("fixture", "just begun");
+        keeper.step().unwrap();
+        assert_eq!(keeper.next_list < later, time < UNLISTED, "{time}");
+    }
 }
 
 #[test]

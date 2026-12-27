@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
 use vendetta_harness::valid_model;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Harness {
     /// The program its agents run, then its leading arguments; unset, the
     /// harness's id on `PATH`.
@@ -69,7 +69,7 @@ pub struct Configuration {
     pub providers: BTreeMap<String, Overrides>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// `[harnesses] default`: the provider preselected for new launches when
     /// none is chosen; unset, the first launchable one.

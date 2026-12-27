@@ -16,7 +16,7 @@ Hosts a worker makes, as VMs or runs (`hosts`, docs/hosts.md). Read with `sandbo
 - A contained worker's text to another's agent is never the receiving worker's own words: `Router::team_update` checks the team and marks the host, and the receiver quotes every line under a heading of its own (`relay::from_host`).
 - A join proves no key, and any worker can learn another's: a made host's code is refused for a key the coordinator knows or knew, but that host's own (`Registry::enroll`).
 - What it makes the coordinator keep is bounded: a new store or field it fills needs a bound of its own, far under a link line and the store's limit, and an entry in `serve::remove_worker`.
-- Its `shared_set` is checked by `Shared::beyond`, and its part's size by `Shared::crowded`; during an owner's `fleet_create` its agent may join the team (`Stores::joining`).
+- Its `shared_set` is checked by `Shared::beyond`, and its part's size by `Shared::crowded`; during an owner's `create_agent` there its agent may join the team (`Stores::joining`).
 - Over its allowance (`Stores::serve_made`), `shared::update` waits there and makes the change again. One that a listing makes again anyway takes `update_now`, which never waits.
 - The receiving worker checks again (`control::server::auth::refuse_linked`): of `secret_*` only approval cards pass the link; they and `host_*` need an owner's worker.
 - Destroy and update are refused while its worker's agents run (`host_busy`), by the host's own word: stop it first. A run already over goes.

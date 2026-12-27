@@ -33,6 +33,9 @@ vendetta-terminal = { path = "../terminal" }
 vendetta-ui-common = { path = "../ui-common" }
 vendetta-tmux = { path = "../tmux" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 vendetta-protocol-rt = { path = "../protocol-rt", features = ["test-hooks"] }

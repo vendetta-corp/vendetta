@@ -596,6 +596,24 @@ export interface Message {
 	/** Which `responses` are the agent's thinking, by index, ascending. */
 	thinking?: number[];
 	/**
+	 * The log rows this becomes, by their `source`: the row takes its place, and nothing is matched
+	 * by words. A running turn has one for each of `responses`, `""` where there is none; that is
+	 * the row of its text, and each tool line's own row has the line's key ([`EDIT_MARK`]). Each
+	 * message of a final reply names the reply's one row. An owner's message names its own from before
+	 * the agent gets it where the harness's bridge tells the log, else once it was read. Empty on what never becomes a row, as a notice.
+	 */
+	sources?: string[];
+	/**
+	 * When each of `sources` was said, as the row will have it in `ts`: by the clock of the
+	 * computer the chat runs on, unlike this message's own `ts`. 0 where that is not known.
+	 */
+	said?: number[];
+	/**
+	 * The chat in the log that `sources` and `call` are of, its `LogChat::id`: a chat can get
+	 * another, and what was said before that is not in it.
+	 */
+	log_chat?: string;
+	/**
 	 * The code changes a running turn's tool calls make, live and in
 	 * memory only: each `key` is the one the tool line of a `responses`
 	 * entry carries ([`EDIT_MARK`]). Never sent to a device that turned live
@@ -621,6 +639,14 @@ export interface Message {
 	approval?: Approval;
 	/** A request for a secret, on the message holding its buttons. */
 	secret?: SecretCard;
+	/**
+	 * The tool call a question or a permission dialog is about, by its key, on their message (not
+	 * in `approval`, which an older app would refuse whole) and on the `answered` one. The card
+	 * stands after the row with that `source`, or last while there is none, and is always drawn
+	 * while it is open. Once closed it goes with that row's `failed` or a `decision` row with this
+	 * `call`. Absent where the harness names no call.
+	 */
+	call?: string;
 	/** The agent waits for a typed reply to this message. */
 	reply_prompt?: boolean;
 	reply_to?: string;
@@ -743,6 +769,10 @@ export interface ProgressDelta {
 	responses: string[];
 	/** The content keys of `responses`, one each. */
 	same: string[];
+	/** The `sources` of `responses`, one each; empty where none has one. */
+	sources?: string[];
+	/** The `said` of `responses`, one each, as `sources`. */
+	said?: number[];
 	/** Every response that is thinking, by index, ascending. */
 	thinking?: number[];
 	/** The message's web links and references after the change, in full. */
@@ -1093,6 +1123,14 @@ export interface StaleBuild {
 	installed?: string;
 }
 
+/** A chat's place in the log. */
+export interface ChatInLog {
+	/** Its computer, as `computers` names it; empty for one with no coordinator. */
+	worker: string;
+	/** `LogChat::id`. */
+	chat: string;
+}
+
 /** Why a chat may lack messages (`Topic::history`). */
 export type TopicHistory = "failed" | "retrying" | "missing" | "unconnected";
 
@@ -1290,6 +1328,13 @@ export interface Topic {
 	 * state, never history.
 	 */
 	stale_build?: StaleBuild;
+	/**
+	 * The chat is kept in the message log: an app draws it from there, and of what comes live only
+	 * what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
+	 * keeps no log, it runs in a sandbox, someone else shares it, or the server took this back, which
+	 * it may do at any time.
+	 */
+	log?: ChatInLog;
 	/**
 	 * Its conversation's history could not be read from its transcript
 	 * (`failed`), or is not read yet, as after a restart or `retry_history`
@@ -1643,6 +1688,28 @@ export interface Harnesses {
 	harnesses: Harness[];
 }
 
+/**
+ * What a list says of a chat with a `log`, which an app may never have opened: in the snapshot's
+ * `lines` and the `chat_line` event, whole each time. What is live is not in it, as an app has
+ * that of every chat: it says a running turn's newest words and an open card in place of `preview`.
+ */
+export interface ChatLine {
+	topic: string;
+	/** The newest message outside a folded routine run, in one line; absent while there is none. */
+	preview?: string;
+	/** When that was said, else when the chat was made. */
+	active_ms: number;
+	/**
+	 * Messages past what was read that count, in a muted chat only what sounds despite that. All
+	 * of them, live ones too: an app adds none.
+	 */
+	unread: number;
+	/** Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row. */
+	read_n: number;
+	/** The chat in the log all this is of, its `LogChat::id`. */
+	log_chat: string;
+}
+
 /** Whether the coordinator hears a worker, as its registry says. */
 export type WorkerState = "linked" | "unreachable";
 
@@ -1742,6 +1809,8 @@ export interface Snapshot {
 	queues: Queue[];
 	/** The Progress of each chat that has one. */
 	progress?: AgentProgress[];
+	/** What the list says of each chat with a `log`. */
+	lines?: ChatLine[];
 	/**
 	 * The chats whose older messages the server holds past the snapshot's
 	 * [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
@@ -1829,7 +1898,12 @@ export interface Welcome {
 export interface LinkedChat {
 	/** The app chat of the conversation the link names. */
 	topic?: string;
-	/** Without one, why, in words to show. */
+	/**
+	 * The conversation in the message log, also where no app chat has it. The reply a link names
+	 * is the row whose message has its `anchor`.
+	 */
+	log?: ChatInLog;
+	/** Without either, why, in words to show. */
 	reason?: string;
 }
 
@@ -2234,6 +2308,11 @@ export interface LogComputer {
 	as_of?: number;
 	/** Its log can't be read now; the others can. */
 	failed?: boolean;
+	/**
+	 * How many logs it lost are read here with it: with another number than before its chats are
+	 * listed again.
+	 */
+	earlier?: number;
 }
 
 /** `computers`' answer. */
@@ -2264,6 +2343,22 @@ export interface LogChats {
 	more?: boolean;
 }
 
+/**
+ * How a permission dialog ended. What the call was given is on the call's own row alone, which
+ * `about` names. A subagent's call has no row in the chat: then `about` is absent, and the row's
+ * `name` is the tool. A dialog nobody is known to have answered has no row.
+ */
+export interface LogDecision {
+	/** The call's key: its row's `source`, and the card's `call`. Absent where it is not known. */
+	call?: string;
+	allowed: boolean;
+	/**
+	 * `owner`, here or in the agent's terminal, or `rule`, one the owner or the harness set, with
+	 * nobody asked. Of any other, say only what was decided.
+	 */
+	by: string;
+}
+
 /** A stored picture or file, read with `file`. */
 export interface LogFile {
 	hash: string;
@@ -2280,16 +2375,26 @@ export interface LogRow {
 	n?: number;
 	rev: number;
 	/**
-	 * `message`, `reply`, `thinking`, `tool`, `question`, `approval`, `answer`, `file`, `notice`
-	 * or `place`.
+	 * What the harness's record of it is called, the same however often it is read: a tool call's
+	 * key, as its line in a running turn has it and `tool_detail` takes it; of anything else, an
+	 * ID only compared with a live message's `sources`. A message given to the agent has its own
+	 * from the start, also while it waits. Absent on what neither says.
+	 */
+	source?: string;
+	/**
+	 * `message`, `reply`, `thinking`, `tool`, `question`, `approval` (a plan), `answer`, `file`,
+	 * `decision`, `notice` or `place`.
 	 */
 	kind: string;
 	/** Of a message: `waiting`, `given`, `read`, `cancelled`, `refused` or `may_have_arrived`. */
 	state?: string;
 	why?: string;
-	/** The key of the row it replies to or answers. */
+	/** The key of the row it replies to or answers, or whose call it decides. */
 	about?: number;
-	/** The ID its device gave a message. */
+	/**
+	 * What a message was sent under: the `client_id` of one an app sent and that was saved before its
+	 * agent got it, else an ID of the log's own.
+	 */
 	request?: string;
 	ts: number;
 	/** What it said was deleted. */
@@ -2298,8 +2403,15 @@ export interface LogRow {
 	message?: Message;
 	/** The tool's name, or what a notice says. */
 	name?: string;
+	/**
+	 * A tool call's whole line, `⏺ Bash(cargo test)`, as a running turn shows it but without its
+	 * key, which is the row's `source`. Absent where only the tool's name is known.
+	 */
+	line?: string;
 	/** How a tool call ended; absent while it runs. */
 	failed?: boolean;
+	/** Of a `decision`: how a permission dialog ended; `ts` says when. */
+	decision?: LogDecision;
 	files?: LogFile[];
 }
 

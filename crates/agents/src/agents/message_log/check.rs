@@ -1,6 +1,7 @@
 //! Compares the end of a chat in the log with the history the apps are given. It says where they
 //! part, by kinds and sizes, never what either holds.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashSet, fmt};
 use vendetta_harness::{
@@ -14,6 +15,8 @@ const ENTRIES: usize = crate::agents::transcripts::MAX_HISTORY_ENTRIES;
 /// Where history cuts an entry's text.
 const TEXT_BYTES: usize = 32 * 1024;
 const ROWS: usize = 200;
+/// How far apart the log and the history may time the same entry.
+const SKEW_MS: i64 = 60 * 1000;
 
 /// A read of all that the apps may ask for.
 pub(super) fn whole(session: SessionRef) -> HistoryRead {
@@ -54,6 +57,14 @@ impl Drawn {
     }
 }
 
+/// An entry the log lacks, by when it was and its kind: enough to find it in the history again,
+/// and nothing of what it says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Lost {
+    ts_ms: i64,
+    kind: Kind,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Difference {
     /// How many of the newest entries agree.
@@ -85,7 +96,7 @@ pub(super) fn compare(log: &Log, chat: &str, apps: &[HistoryEntry]) -> Result<Op
     let apps = given(apps);
     let kept: Vec<Drawn> = apps.iter().map(|(entry, _)| *entry).collect();
     let ours = drawn(log, chat, &kept, kept.len())?;
-    let mut ours = ours.into_iter().rev();
+    let mut ours = ours.into_iter().rev().map(|(entry, _)| entry);
     for (agree, (apps, ts_ms)) in apps.into_iter().rev().enumerate() {
         let log = ours.next();
         if log != Some(apps) {
@@ -101,24 +112,66 @@ pub(super) fn compare(log: &Log, chat: &str, apps: &[HistoryEntry]) -> Result<Op
 }
 
 impl Difference {
-    /// Whether both are about the same entry.
-    pub(super) fn same(&self, other: &Self) -> bool {
-        (self.apps, self.ts_ms) == (other.apps, other.ts_ms)
-    }
-
-    /// The history up to the entry, which newer ones may have pushed out of what is given at once.
-    pub(super) fn read(&self, session: SessionRef) -> HistoryRead {
-        HistoryRead {
-            before_ms: Some(self.ts_ms),
-            ..whole(session)
+    pub(super) fn lost(&self) -> Lost {
+        Lost {
+            ts_ms: self.ts_ms,
+            kind: self.apps.kind,
         }
     }
+}
 
-    /// Whether `apps` still has the entry, and the log has it nowhere. Reads all of the chat.
-    pub(super) fn stays(&self, log: &Log, chat: &str, apps: &[HistoryEntry]) -> Result<bool> {
-        Ok(given(apps).contains(&(self.apps, self.ts_ms))
-            && !drawn(log, chat, &[self.apps], usize::MAX)?.contains(&self.apps))
+impl Lost {
+    /// Whether the history, asked by `ask`, still has the entry and the log has it less often. None
+    /// when the history cannot be asked. Reads all of the chat.
+    pub(super) fn stays(
+        &self,
+        log: &Log,
+        chat: &str,
+        session: &SessionRef,
+        ask: impl Fn(&HistoryRead) -> Option<Vec<HistoryEntry>>,
+    ) -> Result<Option<bool>> {
+        // Up to the entry, which newer ones may have pushed out of what is given at once; and with
+        // what was said right after it, which may be the same words again.
+        for until in [self.ts_ms + SKEW_MS, self.ts_ms] {
+            let Some(apps) = ask(&HistoryRead {
+                before_ms: Some(until),
+                ..whole(session.clone())
+            }) else {
+                return Ok(None);
+            };
+            let apps = given(&apps);
+            let is =
+                |(entry, ts_ms): &&(Drawn, i64)| (entry.kind, *ts_ms) == (self.kind, self.ts_ms);
+            if !apps.iter().any(|entry| is(&entry)) {
+                continue;
+            }
+            let kept: Vec<Drawn> = apps.iter().map(|(entry, _)| *entry).collect();
+            let ours = drawn(log, chat, &kept, usize::MAX)?;
+            let ours = between(&ours, apps[0].1 - SKEW_MS, until + SKEW_MS);
+            let times = |of: &[Drawn], entry| of.iter().filter(|one| *one == entry).count();
+            let mut entries = apps.iter().filter(is).map(|(entry, _)| entry);
+            return Ok(Some(
+                entries.any(|entry| times(&kept, entry) > times(&ours, entry)),
+            ));
+        }
+        Ok(Some(false))
     }
+}
+
+/// Those of `ours` from `from` to `until`, and rather more than fewer. A message has the time it was
+/// sent at, long before the harness took it perhaps and never after: it goes with what is around it.
+fn between(ours: &[(Drawn, i64)], from: i64, until: i64) -> Vec<Drawn> {
+    let timed = |(entry, ts_ms): &(Drawn, i64)| entry.kind != Kind::Message && *ts_ms > 0;
+    let first = ours.iter().position(|one| timed(one) && one.1 >= from);
+    let last = ours.iter().rposition(|one| timed(one) && one.1 <= until);
+    let start = first.and_then(|at| ours[..at].iter().rposition(timed));
+    let start = start.map_or(0, |before| before + 1);
+    let end = last.and_then(|at| Some(at + 1 + ours[at + 1..].iter().position(timed)?));
+    let end = end.unwrap_or(ours.len());
+    let sent = ours[start.min(end)..end].iter();
+    sent.filter(|(entry, ts_ms)| entry.kind != Kind::Message || *ts_ms <= until)
+        .map(|(entry, _)| *entry)
+        .collect()
 }
 
 /// How many of the chat's records should have words in the log and have none.
@@ -147,8 +200,9 @@ fn given(apps: &[HistoryEntry]) -> Vec<(Drawn, i64)> {
         .collect()
 }
 
-/// At least the newest `most` things the log's rows draw as history does, oldest first.
-fn drawn(log: &Log, chat: &str, apps: &[Drawn], most: usize) -> Result<Vec<Drawn>> {
+/// At least the newest `most` things the log's rows draw as history does, and when they were, oldest
+/// first.
+fn drawn(log: &Log, chat: &str, apps: &[Drawn], most: usize) -> Result<Vec<(Drawn, i64)>> {
     let mut found = Vec::new();
     // Messages the harness was given as one, last first: the apps draw them so.
     let mut one: Vec<Row> = Vec::new();
@@ -172,7 +226,7 @@ fn drawn(log: &Log, chat: &str, apps: &[Drawn], most: usize) -> Result<Vec<Drawn
                 if given(&row) {
                     one.push(row.clone());
                 } else {
-                    found.extend(Drawn::of(row.kind, &row.text));
+                    found.extend(Drawn::of(row.kind, &row.text).map(|entry| (entry, row.at_ms)));
                 }
             }
             after = Some(row);
@@ -187,13 +241,13 @@ fn drawn(log: &Log, chat: &str, apps: &[Drawn], most: usize) -> Result<Vec<Drawn
 }
 
 /// Rows of one record, last first: drawn as one where the apps draw them so, else each.
-fn as_drawn(rows: &[Row], apps: &[Drawn]) -> Vec<Drawn> {
+fn as_drawn(rows: &[Row], apps: &[Drawn]) -> Vec<(Drawn, i64)> {
     let texts: Vec<&str> = rows.iter().rev().map(|row| row.text.as_str()).collect();
     match Drawn::of(Kind::Message, &texts.join("\n\n")) {
-        Some(one) if apps.contains(&one) => vec![one],
+        Some(one) if apps.contains(&one) => vec![(one, rows[0].at_ms)],
         _ => rows
             .iter()
-            .filter_map(|row| Drawn::of(row.kind, &row.text))
+            .filter_map(|row| Some((Drawn::of(row.kind, &row.text)?, row.at_ms)))
             .collect(),
     }
 }
