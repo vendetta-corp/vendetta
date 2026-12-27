@@ -794,13 +794,26 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
 }
 
 fn bridge_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
-    crate::agents::interactive::deliveries(&bridged(target), &target.start)
+    let told = crate::agents::interactive::told(&bridged(target), &target.start)?;
+    Ok(told.fates)
 }
 
 /// Withdraws a prompt its bridge holds as `command`, as
 /// [`crate::agents::interactive::withdraw`] says.
 pub fn withdraw(target: &Target, command: &str) -> Result<()> {
     crate::agents::interactive::withdraw(&bridged(target), &target.start, command)
+}
+
+/// The agent process `pid` with this session, as the bridge's client names it.
+pub(super) fn session_agent(provider: &str, pid: u32, session_id: &str) -> Option<Agent> {
+    Some(bridged(&Target {
+        boot: String::new(),
+        provider: provider.parse().ok()?,
+        pid,
+        start: String::new(),
+        session_id: session_id.to_owned(),
+        conversation_key: String::new(),
+    }))
 }
 
 /// The exact process a prompt went to, as the bridge's client names it.

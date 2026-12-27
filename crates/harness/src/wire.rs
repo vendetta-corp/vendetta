@@ -219,6 +219,9 @@ pub enum LogSaid {
         /// History leaves it out, for the form it is stored in.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unshown: bool,
+        /// Vendetta's Mod gave it, by the record's mark.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        given: bool,
     },
     Reply {
         text: String,
