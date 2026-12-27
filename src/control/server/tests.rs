@@ -1216,6 +1216,61 @@ fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
     assert!(report("tools_report").contains("tools_report takes"));
 }
 
+/// The plugins that relay the owner answer a permission dialog, as each one's
+/// table makes it; no other plugin, whatever its table says.
+#[test]
+fn a_permission_dialog_is_answered_by_the_owners_own_apps() {
+    vendetta_layers_testing::serve();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let supervision = Supervision::default();
+    let server = Server::bind(
+        directory.path().join("control/test.sock"),
+        directory.path().join("no-tmux"),
+        supervision.clone(),
+    )
+    .unwrap();
+    let pid = std::process::id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let calls = [
+        (
+            "answer_agent_approval",
+            json!({"id": "none", "approval_id": "a".repeat(32), "allow": true}),
+        ),
+        (
+            "answer_agent_dialog",
+            json!({"id": "none", "dialog_id": "d".repeat(32), "option": 0}),
+        ),
+    ];
+    for (name, table, answers) in [
+        ("app", "", true),
+        ("telegram", "", true),
+        ("discord", "", true),
+        ("telegram", "command = ['/bin/true']", false),
+        ("tailscale", "", false),
+        ("mine", "command = ['/bin/true']", false),
+        (
+            "mine",
+            "command = ['/bin/true']\napproves_secrets = true",
+            false,
+        ),
+    ] {
+        let plugin: vendetta_plugins::Plugin = toml::from_str(table).unwrap();
+        supervision.trust(name, plugin.manifest(name), pid, start.clone());
+        let client = Client::connect(server.path(), name).unwrap();
+        for (method, params) in &calls {
+            match client.call(method, params.clone()) {
+                // Past the check: that agent is not there.
+                Ok(answer) => assert!(answers && answer["rejected"] == true, "{name}: {answer}"),
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    assert!(!answers && error.contains("owner_only:"), "{name}: {error}");
+                }
+            }
+        }
+        supervision.revoke(pid, &start);
+    }
+}
+
 /// Set in the copy of this test binary the test below runs as the caller.
 const SECRETS_CLIENT: &str = "VENDETTA_TEST_SECRETS_CLIENT";
 /// The code that copy is refused with.

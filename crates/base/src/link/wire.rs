@@ -156,10 +156,10 @@ pub enum Own {
         version: u64,
         records: Vec<vendetta_schedule::Record>,
     },
-    /// `coordinator.toml`'s `[[shared]]` entries and `[[placement]]` rules,
-    /// whole, at link and whenever they change; `name` is the worker's own at
-    /// the coordinator, which `on.worker` selects. The worker resolves them
-    /// into `shared.toml`.
+    /// `coordinator.toml`'s `[[shared]]` entries that select this worker, and
+    /// every `[[placement]]` rule, at link and whenever they or its tags
+    /// change; `name` is the worker's own at the coordinator, which
+    /// `on.worker` selects. The worker resolves them into `shared.toml`.
     SharedSettings {
         version: u64,
         name: String,

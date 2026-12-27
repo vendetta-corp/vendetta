@@ -15,6 +15,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+XCODE = "2730"  # as the app names the one of ios-app.yml
 NEW, GONE, FORK = "b" * 40, "c" * 40, "d" * 40
 GH = """#!/usr/bin/env python3
 import json, os, shutil, sys
@@ -28,10 +29,12 @@ elif "/ios-app.yml/runs" in path: print(json.dumps({"workflow_runs": runs}))
 elif "head_sha=" in path:
     assert "event=push&branch=main" in path
     print(json.dumps({"workflow_runs": [] if "head_sha=dddd" in path else [{"path": ".github/workflows/after-merge.yml", "status": "completed", "conclusion": "success"}]}))
+elif path.endswith("/jobs"): print(json.dumps({"jobs": [{"id": 7, "steps": [] if os.path.exists(t + "/no mac") else [{}]}]}))
+elif path.endswith("/check-runs/7/annotations"): print(json.dumps([{"message": open(t + "/no mac").read()}]))
 elif "/artifacts" in path: print(json.dumps({"artifacts": [{"expired": os.path.exists(t + "/expired")}]}))
 elif "/actions/runs/" in path:
     run = next(run for run in runs if run["id"] == int(path.split("/")[-1]))
-    run |= {"status": "completed", "conclusion": open(t + "/ends").read()}
+    run |= {"status": "completed", "conclusion": open(t + "/ends").read(), "html_url": "url"}
     json.dump(runs, open(t + "/runs.json", "w")); print(json.dumps(run))
 elif "/contents/ios/VERSION" in path: print("1.1")
 elif "/commits/" in path: print(json.dumps({"sha": path[-40:]}))
@@ -66,6 +69,7 @@ def main() -> None:
         top = Path(folder).resolve()
         for name in ("iphone.py", "deploy.py", "host.sh"):
             write(top / "repo/scripts/deploy" / name, (ROOT / "scripts/deploy" / name).read_text())
+        write(top / "repo/.github/workflows/ios-app.yml", (ROOT / ".github/workflows/ios-app.yml").read_text())
         write(top / "repo/ios/scripts/sign-ipa.sh", SIGN)
         write(top / "repo/ios/scripts/testflight-upload.py", UPLOAD)
         write(top / "bin/gh", GH)
@@ -83,7 +87,7 @@ def main() -> None:
         app = "Payload/Vendetta.app"
         with zipfile.ZipFile(built / "Vendetta.ipa", "w") as ipa:
             for part, bundle in ((app, "dev.app"), (f"{app}/PlugIns/Share.appex", "dev.app.share")):
-                ipa.writestr(f"{part}/Info.plist", plistlib.dumps({"CFBundleIdentifier": bundle, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.1.0"}))
+                ipa.writestr(f"{part}/Info.plist", plistlib.dumps({"CFBundleIdentifier": bundle, "CFBundleVersion": "1", "CFBundleShortVersionString": "1.1.0", "DTXcode": XCODE}))
             ipa.writestr(f"{app}/Kit.bundle/Info.plist", plistlib.dumps({"CFBundleVersion": "7"}))
             program = zipfile.ZipInfo(f"{app}/Vendetta")
             program.external_attr = (stat.S_IFREG | 0o755) << 16
@@ -133,6 +137,13 @@ def main() -> None:
         out = iphone(NEW, ok=False)
         assert "90168: Invalid package at ~" in out and "is in TestFlight" not in out, out
         (top / "refuses").unlink()
+        # Nor is one built with another Xcode than the workflow takes now: nothing is signed.
+        workflow = top / "repo/.github/workflows/ios-app.yml"
+        text = workflow.read_text()
+        workflow.write_text(text.replace("XCODE: '", "XCODE: '9"))
+        out = iphone(NEW, ok=False)
+        assert "built with Xcode 2730, not 9" in out and "gh run delete 2" in out and "1181" not in out, out
+        workflow.write_text(text)
         # A commit of a fork, or one without a green check on main is never built.
         assert "ddddddddd is not green on main: after-merge.yml: did not run" in iphone(FORK, ok=False) and asked() == 2
         # Uploaded, but Apple is not done with it: no failure, as another run would upload it again.
@@ -157,6 +168,8 @@ def main() -> None:
             time.sleep(0.05)  # sleep-ok: looks again
         (top / "ends").write_text("cancelled")
         assert "the build is cancelled: url" in iphone(GONE, ok=False)
+        (top / "no mac").write_text("The job was not acquired by Runner of type hosted even after multiple attempts")
+        assert "GitHub had no Mac free and gave up" in iphone(GONE, ok=False)
         config.write_text(config.read_text().replace("signing_dir", "other"))
         assert "has no signing_dir" in iphone(NEW, ok=False)
         assert not (top / "uploaded.ipa").exists()

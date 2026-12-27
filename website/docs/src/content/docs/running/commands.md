@@ -651,6 +651,7 @@ Options:
       --deny               Deny it
       --scope <SCOPE>      session (the default), once, project, or always [possible values: session, once, project, always]
       --minutes <MINUTES>  A project grant's minutes (480 by default, at most 7 days)
+      --also <ID>          Another computer's request the same card stands for, as `vendetta secret requests` prints it; can be repeated
 ```
 
 ### `vendetta secret grants`
@@ -902,7 +903,7 @@ Options:
 
 ### `vendetta owner confirm`
 
-Review and confirm [owner] agents\_may as it stands, and changed launch settings the coordinator shares (a harness's args and env). From an agent, asks the owner on a card in its chat; exits 75 with the request while they have not answered
+Review and confirm [owner] agents\_may as it stands, and changed launch settings the coordinator shares (a harness's args and env). From an agent, waits for the owner's answer on their card; exits 75 with the request while they have not answered
 
 ```text
 vendetta owner confirm [OPTIONS]

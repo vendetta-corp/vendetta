@@ -16,8 +16,8 @@ pub fn secret_card_words(card: &str, harnesses: &str) -> Option<String> {
 }
 
 #[wasm_bindgen(js_name = secretTimeLeft)]
-pub fn secret_time_left(expires_ms: f64, now_ms: f64) -> String {
-    secret_card::time_left(expires_ms as i64, now_ms as i64)
+pub fn secret_time_left(expires_ms: Option<f64>, now_ms: f64) -> String {
+    secret_card::time_left(expires_ms.map(|at| at as i64), now_ms as i64)
 }
 
 /// One text rule for secret cards: text without its format characters, set

@@ -425,6 +425,10 @@ extension AppModel {
             if feed.homeMarkable != before { marked = true }
             updated.append(key)
         }
+        if every || changes.chats.contains(ChatState.rootKey) {
+            let own = chat.waitingCards()
+            if own != ownCards { ownCards = own }
+        }
         // Every screen's rows, a pushed project's too: their unread is the home list's (`homeUnread`).
         refreshLooks(updated)
         if !changes.topics.isEmpty || changes.groups || changes.list { covers = [:] }
