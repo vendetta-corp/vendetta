@@ -1459,7 +1459,9 @@ mod tests {
     fn notices_stay_with_their_owner() {
         let notice = format!("{} WORDS", vendetta_protocol::prompt_lines::SECRETS);
         let mut read = json!({"supported": true, "messages": [
-            {"owner": true, "text": notice, "key": 1}, {"owner": true, "text": "Go", "key": 2},
+            {"owner": true, "text": notice, "key": 1},
+            {"owner": true, "text": vendetta_protocol::prompt_lines::TEAM_UPDATE, "key": 4},
+            {"owner": true, "text": "Go", "key": 2},
             {"owner": false, "text": "Done", "key": 3}]});
         super::super::log::keep_notices(&mut read);
         let texts: Vec<_> = (read["messages"].as_array().unwrap().iter())

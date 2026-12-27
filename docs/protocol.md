@@ -859,7 +859,7 @@ sandbox that has that name now, not of a removed one. Any other chat, or one the
 `share_none`; among those `open` its id is in `gone`. Rows have messages and their sender, replies and
 their pictures, thinking, questions, answers, and of a tool call its name, `line`, and end. Every other
 row is of kind `withheld`, with its `key`, `n`, `rev`, and `at_ms` alone. So is a message its agent has not
-read yet. `chat_log_file` names the `chat` whose reply has the picture.
+read yet, and a team update, which no person sees. `chat_log_file` names the `chat` whose reply has the picture.
 
 ### A sandbox's transcripts
 

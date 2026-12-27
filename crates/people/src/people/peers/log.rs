@@ -157,7 +157,7 @@ fn listed() -> ChatLogs {
     }
 }
 
-/// Takes what Vendetta told a shared agent about a secret out of `answer`: notices stay with their
+/// Takes the notices to a shared agent, and its team updates, out of `answer`: they stay with their
 /// owner. Of a prompt it is the text, of a listed agent what it is called and says.
 pub(super) fn keep_notices(answer: &mut Value) {
     match answer {
@@ -165,7 +165,7 @@ pub(super) fn keep_notices(answer: &mut Value) {
             // A prompt that was nothing else draws nothing.
             items.retain(|item| {
                 let text = item["text"].as_str().filter(|_| item["owner"] == true);
-                text.and_then(prompt_lines::without_secrets).as_deref() != Some("")
+                text.and_then(prompt_lines::without_notices).as_deref() != Some("")
             });
             items.iter_mut().for_each(keep_notices);
         }
@@ -177,7 +177,7 @@ pub(super) fn keep_notices(answer: &mut Value) {
                         if is_prompt && name == "text"
                             || ["title", "detail"].contains(&name.as_str()) =>
                     {
-                        if let Some(rest) = prompt_lines::without_secrets(text) {
+                        if let Some(rest) = prompt_lines::without_notices(text) {
                             *text = rest;
                         }
                     }

@@ -28,7 +28,7 @@ The owner's rules: change only when asked; add new ones here.
 ### Shared chats
 
 - A shared chat's log is read at the sharer's worker (`peers/log.rs`), which checks every call, and is kept nowhere else. `message_log/shared.rs` lists what crosses: what is new there stays with the sharer until listed. Withheld rows keep their place.
-- "Not shared" and "no such chat" are said in the same words. Notices stay with their owner.
+- "Not shared" and "no such chat" are said in the same words. Notices stay with their owner; a person sees no team updates.
 
 ### Sharing
 

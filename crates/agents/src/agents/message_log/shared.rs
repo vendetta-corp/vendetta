@@ -5,21 +5,23 @@
 use serde_json::{Map, Value};
 use vendetta_message_log::Row;
 use vendetta_protocol::{
-    prompt_lines::without_secrets,
+    prompt_lines::{Own, read, without_notices},
     rpc::chat_log::{LogRow, WITHHELD},
 };
 
 /// Said alike of a chat that is not shared, or no longer, and of one there is none of.
 pub const NOT_SHARED: &str = "share_none: this is not shared with you, or no longer";
 
-/// Takes what a list may not say of a message out of it.
+/// Takes what a list may not say of a message out of it; a team update stays one, which the list
+/// passes over.
 pub(super) fn empty(row: &mut Row) {
     if row.kind == vendetta_message_log::Kind::Message {
         row.files.clear();
         if !is_taken(row.state.map(|state| state.as_str())) {
             row.text.clear();
         }
-        if let Some(rest) = without_secrets(&row.text) {
+        let is_update = read(&row.text) == Some(Own::TeamUpdate.origin());
+        if let Some(rest) = without_notices(&row.text).filter(|_| !is_update) {
             row.text = rest;
         }
     }
@@ -56,7 +58,11 @@ pub(super) fn row(row: LogRow) -> LogRow {
             if is("command") || is("unshown") || !is_taken(row.state.as_deref()) {
                 return withheld;
             }
-            if let Some(rest) = without_secrets(&said) {
+            let sender = &data["origin"];
+            if sender["kind"] == "worker" && sender["name"] == Own::TeamUpdate.name() {
+                return withheld;
+            }
+            if let Some(rest) = without_notices(&said) {
                 if rest.is_empty() {
                     return withheld;
                 }
