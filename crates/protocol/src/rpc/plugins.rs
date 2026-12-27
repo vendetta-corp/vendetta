@@ -650,6 +650,9 @@ pub struct PromptState {
     /// Whether `cancel_prompt` may still withdraw it.
     #[serde(default, skip_serializing_if = "off")]
     pub cancellable: bool,
+    /// Why a saved message is not given to its agent yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<crate::InputBlockReason>,
     pub changed_ms: i64,
     pub origin: super::conversation::Origin,
     /// Its text's hash, never the text.

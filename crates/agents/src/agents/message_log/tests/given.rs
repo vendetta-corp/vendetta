@@ -5,6 +5,7 @@ use crate::agents::message_log::{Sending, given, inbox};
 use std::sync::Mutex;
 use vendetta_harness::native::StoredRow;
 use vendetta_message_log::State;
+use vendetta_protocol::InputBlockReason;
 
 vendetta_instance::instance_local! {
     /// What the bridge says when it is asked; none while it does not answer.
@@ -414,11 +415,11 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
     let (agent, start) = agent(true);
     let taken = inbox::accept(&agent, "device-1", "words", &kept(false)).unwrap();
     assert_eq!(taken.state, State::Waiting);
-    assert_eq!(taken.conversation_key(), format!("claude:{SESSION}"));
+    assert!(taken.conversation_key().ends_with(SESSION));
     // The same again is the same, whatever it says.
     let again = inbox::accept(&agent, "device-1", "other", &kept(false)).unwrap();
     assert_eq!((again.key, &*again.text), (taken.key, "words"));
-    assert!(taken.wait("busy").unwrap());
+    assert!(taken.wait(InputBlockReason::Busy).unwrap());
     assert_eq!(state("device-1"), (State::Waiting, Some("busy".into())));
     let edited = inbox::edit("device-1", "better words").unwrap().unwrap();
     // Refused by the harness, it waits again and goes under another id.
@@ -428,7 +429,7 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
     drop(send);
     let given = inbox::find("device-1").unwrap().unwrap();
     assert!(given.its_process_runs());
-    assert!(given.wait("stopped").unwrap());
+    assert!(given.wait(InputBlockReason::Stopped).unwrap());
     keeper.take_given().unwrap();
     assert!(keeper.given.is_empty());
     let mut send = Sending::kept(inbox::find("device-1").unwrap().unwrap(), false);

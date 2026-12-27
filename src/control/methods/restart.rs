@@ -3,6 +3,7 @@
 //! now; the prompts its bridge held, and after a refused login the prompt that
 //! failed, sent again once it takes input.
 
+use super::conversation::inbox;
 use super::*;
 use vendetta_agents::agents::handle::{BY_HAND, RestartBy};
 use vendetta_agents::agents::stopping;
@@ -190,7 +191,7 @@ impl Control {
         {
             return Ok(stopped_first());
         }
-        let resend = self.withdraw_for_restart(id, failed_since);
+        let (resend, waiting) = self.withdraw_for_restart(id, failed_since);
         let keys = [conversation.as_str(), process_key.as_str()];
         // A declared agent is paused while it stops, so its project file's
         // reconciler starts none beside the resume.
@@ -243,7 +244,8 @@ impl Control {
             return Ok(stopped_first());
         };
         agents_launched();
-        let resent = resend.len();
+        inbox::soon(&conversation);
+        let resent = resend.len() + waiting;
         if !resend.is_empty() {
             vendetta_agents::agents::restarts::resend(
                 self.terminals.socket().to_owned(),
@@ -369,14 +371,15 @@ impl Control {
     }
 
     /// The prompts a restart sends again: each its bridge still held,
-    /// withdrawn so it never runs twice, after the one a refused login failed.
+    /// withdrawn so it never runs twice, after the one a refused login failed;
+    /// and how many more wait in the inbox, which gives them itself.
     fn withdraw_for_restart(
         &mut self,
         id: &str,
         failed_since: Option<i64>,
-    ) -> Vec<vendetta_agents::agents::prompts::Held> {
+    ) -> (Vec<vendetta_agents::agents::prompts::Held>, usize) {
         let (Some(prompts), Some(target)) = (self.prompts.clone(), self.prompt_target(id)) else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
         let (held, failed) = {
             let prompts = prompts.lock().unwrap();
@@ -386,6 +389,7 @@ impl Control {
             )
         };
         let mut resend = Vec::new();
+        let mut waiting = 0;
         if let Some(failed) = failed {
             prompts.lock().unwrap().forget_text(&failed.id);
             resend.push(failed);
@@ -393,6 +397,11 @@ impl Control {
         for held in held {
             // One the bridge no longer holds reached the agent, or is going.
             if vendetta_agents::agents::prompts::withdraw(&target, &held.command).is_ok() {
+                if held.kept {
+                    inbox::waits_for_restart(self, &held.id);
+                    waiting += 1;
+                    continue;
+                }
                 prompts
                     .lock()
                     .unwrap()
@@ -400,7 +409,7 @@ impl Control {
                 resend.push(held);
             }
         }
-        resend
+        (resend, waiting)
     }
 
     /// Sends `text` to agent `id` as `origin` sent it first, through

@@ -431,6 +431,7 @@ impl Control {
             terminate()?
         }
         .map(str::to_owned);
+        super::conversation::inbox::stopped(self, &keys.0);
         // Still running past the wait: it is stopping, and may be force stopped.
         if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
             return Ok(Closed {

@@ -3,6 +3,7 @@
 use super::super::*;
 use std::cell::Cell;
 use vendetta_agents::agents::message_log::Sending;
+use vendetta_agents::agents::prompts::NotWithdrawn;
 use vendetta_harness::wire::Took;
 use vendetta_protocol::rpc::control::{
     AgentPlace, Caller, CallerIdentity, Flagged, NotifyReply, WorkTree,
@@ -17,22 +18,32 @@ use vendetta_protocol::rpc::conversation::{
 /// closed with Esc and the message sent then, its receipt naming the panel;
 /// and to an agent stopped with Escape there, it is entered at its prompt,
 /// which only the owner's input goes on from.
+/// One sent under a `request` is saved first where its agent's are.
 pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    let mut typing_lock = None;
+    let args = serde_json::from_value(arguments.clone())?;
+    if let Some(sent) = super::inbox::take(control, name, &args)? {
+        return Ok(serde_json::to_value(sent)?);
+    }
     // However often it is given here, it is one message.
-    let mut message = Sending::default();
-    let mut sent = send_once(
-        control,
-        name,
-        arguments.clone(),
-        &mut typing_lock,
-        &mut message,
-    )?;
+    deliver(control, name, arguments, &mut Sending::default())
+}
+
+/// Gives a message to its agent, now or not at all.
+pub(super) fn deliver(
+    control: &mut Control,
+    name: &str,
+    arguments: Value,
+    message: &mut Sending,
+) -> Result<Value> {
+    let mut typing_lock = None;
+    let mut sent = send_once(control, name, arguments.clone(), &mut typing_lock, message)?;
     let refused =
         |sent: &Value, reason: InputBlockReason| sent["reason"] == serde_json::json!(reason);
     if refused(&sent, InputBlockReason::TerminalPrompt)
-        && control.is_owner()?
-        && control.require_owner_decision(name).is_ok()
+        && match control.saved_owners {
+            Some(owners) => owners,
+            None => control.is_owner()? && control.require_owner_decision(name).is_ok(),
+        }
         && let Some((pane, agent, start)) = typed_target(control, &arguments)
         && let Some(panel) = vendetta_agents::agents::dialogs::close_panel(
             &agent,
@@ -42,18 +53,12 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
             Some(&mut typing_lock),
         )?
     {
-        sent = send_once(
-            control,
-            name,
-            arguments.clone(),
-            &mut typing_lock,
-            &mut message,
-        )?;
+        sent = send_once(control, name, arguments.clone(), &mut typing_lock, message)?;
         sent["closed_panel"] = serde_json::json!(panel);
     }
     if refused(&sent, InputBlockReason::Stopped) {
         let args = serde_json::from_value(arguments)?;
-        if let Some(entered) = enter_stopped(control, name, args, &mut typing_lock, &mut message)? {
+        if let Some(entered) = enter_stopped(control, name, args, &mut typing_lock, message)? {
             return Ok(entered);
         }
     }
@@ -76,6 +81,9 @@ pub(in crate::control::methods) fn owners_own(
     name: &str,
     claimed: Option<&vendetta_agents::agents::prompts::Origin>,
 ) -> Result<bool> {
+    if let Some(owners) = control.saved_owners {
+        return Ok(owners);
+    }
     Ok(!control.worker_caller()
         && (claimed.is_some() || !control.relays_decided_origins())
         && (!control.is_coordinator_link() || control.is_linked_owner())
@@ -138,6 +146,29 @@ fn enter_stopped(
     Ok(Some(serde_json::to_value(receipt)?))
 }
 
+/// An agent quitting a declared agent would only have it resumed, and five
+/// quits read as a crash loop: only the owner stops one. The refusal, from
+/// every source but the owner's own clients, schedules included.
+pub(super) fn declared_quit(control: &Control, id: &str, text: &str) -> Result<Option<Sent>> {
+    let declared = quits(text)
+        && !match control.saved_owners {
+            Some(owners) => owners,
+            None => control.is_owner()?,
+        }
+        && control
+            .identity_keys(id)
+            .is_ok_and(|(conversation, process)| {
+                vendetta_agents::agents::bindings::is_declared(&conversation, &process)
+            });
+    Ok(declared.then(|| Sent {
+        reason: Some(SendRefusal::Other(
+            "declared: its project's vendetta.toml keeps it running; only the owner stops it"
+                .into(),
+        )),
+        ..Sent::refused(id)
+    }))
+}
+
 fn send_once(
     control: &mut Control,
     _name: &str,
@@ -155,21 +186,8 @@ fn send_once(
     if !control.already_written() {
         args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
-    // An agent quitting a declared agent would only have it resumed,
-    // and five quits read as a crash loop: only the owner stops one.
-    // From every source but the owner's own clients, schedules included.
-    if quits(&args.text)
-        && !control.is_owner()?
-        && let Ok((conversation, process)) = control.identity_keys(&args.id)
-        && vendetta_agents::agents::bindings::is_declared(&conversation, &process)
-    {
-        return Ok(serde_json::to_value(Sent {
-            reason: Some(SendRefusal::Other(
-                "declared: its project's vendetta.toml keeps it running; only the owner stops it"
-                    .into(),
-            )),
-            ..Sent::refused(&args.id)
-        })?);
+    if let Some(quit) = declared_quit(control, &args.id, &args.text)? {
+        return Ok(serde_json::to_value(quit)?);
     }
     let valid_text = vendetta_protocol::text_ok(&args.text, 64 * 1024);
     let ready = if valid_text {
@@ -1205,6 +1223,11 @@ pub(super) fn cancel_prompt(control: &mut Control, name: &str, arguments: Value)
         })?)
     };
     let withdrawable = prompts.lock().unwrap().withdrawable(&args.prompt);
+    if (withdrawable == Err(NotWithdrawn::Unknown) || prompts.lock().unwrap().is_kept(&args.prompt))
+        && let Some(cancelled) = super::inbox::cancel(control, &args.prompt)?
+    {
+        return Ok(serde_json::to_value(cancelled)?);
+    }
     let (target, command) = match withdrawable {
         Ok(held) => held,
         Err(why) => return refused(why.reason()),

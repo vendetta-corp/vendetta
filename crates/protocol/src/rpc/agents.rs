@@ -716,6 +716,9 @@ pub struct Described {
     pub choice_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_ms: Option<i64>,
+    /// Its worker saves a message sent with a `request` before it gives it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saves_messages: bool,
     /// When its conversation was created: the first time its worker saw it,
     /// its transcript's creation where it has one, else its process's start;
     /// the same across restarts and resumes. Absent when unknown.

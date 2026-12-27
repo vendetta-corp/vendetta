@@ -7,15 +7,19 @@ use super::{
     given::{ATTEMPT, attempt_of, data_with, message_of},
     session_key,
 };
-use crate::agents::{discovery::Agent, prompts::Origin};
+use crate::agents::{
+    discovery::Agent,
+    prompts::{Origin, Target},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
-pub use vendetta_message_log::State;
-use vendetta_message_log::{Chat, Content, Entry, Error, Kind, Log, Message as Sent, Row, Source};
+use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Row, Source};
+pub use vendetta_message_log::{Error, State};
+use vendetta_protocol::InputBlockReason;
 
 /// How long a sender waits for a log that a worker just started has yet to open.
 const OPENS: Duration = Duration::from_secs(5);
@@ -130,7 +134,7 @@ pub struct Message {
     pub text: String,
     pub at_ms: i64,
     pub state: State,
-    /// Why it waits: an `InputBlockReason`, or a word of [`Message::wait`]'s caller.
+    /// Why it waits: an [`InputBlockReason`]; or why it was refused.
     pub why: Option<String>,
     pub kept: Kept,
     /// What it was last given under.
@@ -206,6 +210,19 @@ pub fn find(request: &str) -> Result<Option<Message>, Error> {
     }
 }
 
+/// As [`find`], waiting for no log that is not open yet.
+pub fn peek(request: &str) -> Result<Option<Message>, Error> {
+    let soon = matches!(
+        &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
+        Open::Soon
+    );
+    if soon {
+        Err(Error::InUse)
+    } else {
+        find(request)
+    }
+}
+
 /// The messages whose fate is still open, in the order they were taken.
 pub fn unsettled() -> Result<Vec<Message>, Error> {
     let log = log()?;
@@ -215,9 +232,33 @@ pub fn unsettled() -> Result<Vec<Message>, Error> {
     read.filter_map(Result::transpose).collect()
 }
 
+/// `why` as a row has it.
+pub fn code(why: InputBlockReason) -> String {
+    let code = serde_json::to_value(why).unwrap_or_default();
+    code.as_str().unwrap_or_default().to_owned()
+}
+
 impl Message {
     pub fn conversation_key(&self) -> String {
         vendetta_protocol::conversation_key("", &self.harness, 0, "", &self.session)
+    }
+
+    /// Why it waits, as a client is told.
+    pub fn reason(&self) -> Option<InputBlockReason> {
+        serde_json::from_value(self.why.as_deref()?.into()).ok()
+    }
+
+    /// The process it was last given to.
+    pub fn target(&self) -> Option<Target> {
+        let (pid, start) = self.kept.to.clone()?;
+        Some(Target {
+            boot: vendetta_ui_common::process::boot_id().to_owned(),
+            provider: self.harness.parse().ok()?,
+            pid,
+            start,
+            session_id: self.session.clone(),
+            conversation_key: self.conversation_key(),
+        })
     }
 
     /// Whether the process it was last given to still runs.
@@ -245,8 +286,8 @@ impl Message {
     }
 
     /// It surely did not reach its agent, and goes once `why` is over.
-    pub fn wait(&self, why: &str) -> Result<bool, Error> {
-        self.settle(State::Waiting, Some(why))
+    pub fn wait(&self, why: InputBlockReason) -> Result<bool, Error> {
+        self.settle(State::Waiting, Some(&code(why)))
     }
 
     /// Its harness ran it, and wrote nothing of it: a panel's answer, which only Vendetta gave.

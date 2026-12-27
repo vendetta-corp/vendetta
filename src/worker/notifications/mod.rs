@@ -297,6 +297,11 @@ pub(crate) fn run(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;
+    // Messages saved before they are given.
+    crate::control::methods::start_inbox(
+        config.tmux_socket(),
+        control.as_ref().map(Server::scans),
+    )?;
     // First messages and briefs the last worker held and never sent.
     vendetta_agents::agents::held::recover();
     // Private folders `vendetta secret exec` left when killed.

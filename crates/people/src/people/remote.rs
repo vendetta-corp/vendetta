@@ -73,8 +73,9 @@ const KEY_FIELDS: [&str; 5] = [
 
 /// The arguments that name a prompt or a secret request by the id its listing
 /// gives, by method.
-const PROMPT_ARGS: [(&str, &str); 4] = [
+const PROMPT_ARGS: [(&str, &str); 5] = [
     ("cancel_prompt", "prompt"),
+    ("edit_prompt", "prompt"),
     ("interrupt_agent", "held"),
     ("prompts", "prompts"),
     ("secret_decide", "request"),
@@ -84,7 +85,12 @@ const PROMPT_ARGS: [(&str, &str); 4] = [
 pub fn answers_prompts(method: &str) -> bool {
     matches!(
         method,
-        "send_message" | "send_image" | "cancel_prompt" | "secret_requests" | "prompts"
+        "send_message"
+            | "send_image"
+            | "cancel_prompt"
+            | "edit_prompt"
+            | "secret_requests"
+            | "prompts"
     )
 }
 
@@ -179,7 +185,7 @@ impl Wrapping {
         };
         let named = |entry: &mut Value| rename(entry, "prompt");
         match method {
-            "send_message" | "send_image" | "cancel_prompt" => named(value),
+            "send_message" | "send_image" | "cancel_prompt" | "edit_prompt" => named(value),
             "secret_requests" => {
                 let requests = value.get_mut("requests").and_then(Value::as_array_mut);
                 for request in requests.into_iter().flatten() {

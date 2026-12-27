@@ -78,6 +78,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::deletions::DeleteBoundChats>(),
         typed::<rpc::agents::BindSessionProfile>(),
         typed::<rpc::conversation::CancelPrompt>(),
+        typed::<rpc::conversation::EditPrompt>(),
         typed::<rpc::overview::CanvasColor>(),
         typed::<rpc::desktop::ChooserFocusMaster>(),
         typed::<rpc::desktop::ChooserShown>(),

@@ -620,6 +620,7 @@ pub(super) fn cancel_alert(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
 
 /// This worker's prompts and its sandboxes', as `args` ask.
 pub(super) fn prompts(hub: &Mutex<Hub>, args: &rpc_plugins::ListPrompts) -> rpc_plugins::Prompts {
+    use vendetta_agents::agents::message_log::inbox;
     use vendetta_people::people::sandboxes::route::{prompts_by_id, sandbox_prompts};
     let own = hub.lock().unwrap().prompts.clone();
     let conversation = args.conversation_key.as_deref();
@@ -633,6 +634,23 @@ pub(super) fn prompts(hub: &Mutex<Hub>, args: &rpc_plugins::ListPrompts) -> rpc_
         let (theirs, silent) = prompts_by_id(ids);
         prompts.extend(theirs);
         unanswered = silent;
+        // One forgotten here is as the log has it.
+        for id in ids {
+            if prompts.iter().any(|prompt| prompt.prompt == *id) || unanswered.contains(id) {
+                continue;
+            }
+            match inbox::peek(id) {
+                Ok(message) => {
+                    prompts.extend(
+                        message
+                            .as_ref()
+                            .and_then(vendetta_agents::agents::prompts::of_row),
+                    );
+                }
+                Err(inbox::Error::InUse) => unanswered.push(id.clone()),
+                Err(_) => {}
+            }
+        }
     } else {
         prompts.extend(sandbox_prompts());
     }
