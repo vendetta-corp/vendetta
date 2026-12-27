@@ -96,7 +96,7 @@ fn a_copy_of_an_earlier_version_is_read_and_goes_on() {
     let mut pair = pair();
     say(&mut pair.home, "a", "before");
     pair.copy(100, 1);
-    for begun in [true, false] {
+    for (begun, rows) in [(true, 1), (false, 2)] {
         let old = "CREATE TABLE old AS SELECT epoch, rev, seen FROM copied; DROP TABLE copied;
              CREATE TABLE copied (epoch TEXT NOT NULL, rev INTEGER NOT NULL, seen INTEGER NOT NULL);";
         pair.copy.now.db.execute_batch(old).unwrap();
@@ -109,7 +109,7 @@ fn a_copy_of_an_earlier_version_is_read_and_goes_on() {
         assert_eq!(pair.copy.position().unwrap().is_some(), begun);
         assert_eq!(pair.copy.answer().unwrap().at.is_some(), begun);
         let page = pair.copy.log().read_page("a", None, 9, 9000);
-        assert_eq!(page.unwrap().rows.len(), 1);
+        assert_eq!(page.unwrap().rows.len(), rows);
         if begun {
             say(&mut pair.home, "a", "after");
             pair.copy(100, 1);
