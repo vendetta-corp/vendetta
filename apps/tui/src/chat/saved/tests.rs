@@ -316,6 +316,11 @@ fn the_first_message_is_reached_below_notices_that_take_lines() {
     // Down again it moves at once.
     press(&mut view, KeyCode::PageDown);
     assert!(!screen(&mut view, width, height).contains("words 1."));
+    // In a window that shows it whole, it stands at its end, as reading it takes.
+    let scrolled = |view: &ChatView| view.model.chats.values().any(|ui| ui.view.scroll > 0);
+    assert!(scrolled(&view));
+    screen(&mut view, 120, 200);
+    assert!(!scrolled(&view));
 }
 
 #[test]

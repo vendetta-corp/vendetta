@@ -750,8 +750,14 @@ impl ChatView {
         // The notes above take lines: scrolled past the top by as many, the first shows below them.
         self.notes = above.len() + usize::from(older.is_some());
         let top = (lines.len() + self.notes).saturating_sub(height);
-        let scroll = self.model.chats.get(key).map_or(0, |ui| ui.view.scroll);
-        let scroll = scroll.min(top);
+        let view = self.model.chats.get_mut(key).map(|ui| &mut ui.view);
+        let scroll = view.map_or(0, |view| {
+            // In a window enlarged until everything fits, the end is what shows.
+            if top == 0 && !lines.is_empty() {
+                view.scroll = 0;
+            }
+            view.scroll.min(top)
+        });
         let end = lines.len().saturating_sub(scroll);
         let start = end.saturating_sub(height);
         if lines.is_empty()
