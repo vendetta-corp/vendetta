@@ -109,6 +109,8 @@ function setup(context: Plugin.Context) {
   let mutating = false;
   let left: string | undefined;
   let bridge: InteractiveBridge | undefined;
+  /** Its bridge takes requests, or never will. */
+  let listening = false;
   /** Told of each session that comes on screen. */
   let arrived: ((session: string | undefined) => void) | undefined;
   let pending: { form: FormInfo; fingerprint: string; question: Question } | undefined;
@@ -223,8 +225,13 @@ function setup(context: Plugin.Context) {
     }
     if (session !== left) { pending = undefined; retired.clear(); }
     left = session;
+    if (!bridge) {
+      bridge = createInteractiveBridge({ identity, inspect, answer, image: submit, text: submit, interrupt, end, subagents });
+      void bridge.ready.then(() => { listening = true; bear(count => count + 1); });
+    }
+    // Read as ready, it is sent messages at once.
+    if (!listening) return;
     reporter.publish(session ?? "", status(session));
-    bridge ??= createInteractiveBridge({ identity, inspect, answer, image: submit, text: submit, interrupt, end, subagents });
     arrived?.(session);
   }
 
@@ -234,8 +241,7 @@ function setup(context: Plugin.Context) {
 
   /** The agent, only while the screen still shows the session its record names. */
   function identity(): Identity | null {
-    const current = disposed ? null : reporter.identity();
-    return current && current.session_id === shown() ? current : null;
+    return disposed ? null : reporter.identity(shown());
   }
 
   function current(expected: Identity): string {

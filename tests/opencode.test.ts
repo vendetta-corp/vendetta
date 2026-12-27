@@ -31,13 +31,13 @@ const records = (dir: string): Record<string, Signal> => Object.fromEntries(
 /** A terminal, a process of its own, whose service has `state`. */
 async function terminal(dir: string, state: State, names: string[] = []) {
   const waiting: (() => void)[] = [];
-  const calls: Call[] = [], reads: Call[] = [];
+  const calls: Call[] = [], reads: Call[] = [], early: string[] = [];
   const child: Subprocess = Bun.spawn([process.execPath, "--preload", join(root, "tests/interactive-helper.ts"),
     join(root, "tests/fixtures/opencode_terminal.ts"), JSON.stringify(state), ...names], {
     cwd: dir, stdio: ["ignore", "inherit", "inherit"],
     env: { ...process.env, XDG_STATE_HOME: dir, TMUX: "", TMUX_PANE: "", VENDETTA_TEST_OPENCODE_NAME_MS: "20" },
     ipc: (message: any) => { if (message.call) calls.push({ method: message.call, input: message.input });
-      else if (message.read) reads.push({ method: message.read, input: message.input }); else waiting.shift()?.(); },
+      else if (message.read) reads.push({ method: message.read, input: message.input }); else { early.push(...message.early ?? []); waiting.shift()?.(); } },
   });
   ends.push(async () => { child.kill(); await child.exited; });
   await new Promise<void>(done => waiting.push(done));
@@ -46,7 +46,7 @@ async function terminal(dir: string, state: State, names: string[] = []) {
   const mine = () => Object.entries(records(dir)).filter(([, record]) => record.pid === child.pid);
   const signal = (): Signal => { const found = mine(); expect(found).toHaveLength(1); return found[0][1]; };
   return {
-    pid: child.pid, calls, reads, send, signal, files: () => mine().map(([name]) => name),
+    pid: child.pid, calls, reads, early, send, signal, files: () => mine().map(([name]) => name),
     show: (next: State) => send({ state: next }),
     stop: async () => { child.send({ stop: true }); expect(await child.exited).toBe(0); },
     /** One request on its private channel, as the worker makes it. */
@@ -439,6 +439,12 @@ test("the running subagents of its own session are listed", async () => {
   const listed = (await at.ask("tools")).subagents!;
   expect(listed.map(each => [each.id, each.status])).toEqual([["ses_run", "running"], ["ses_ask", "waiting"]]);
   expect(listed[0]).toMatchObject({ description: "Find it", kind: "explore", model: "m", started_ms: 1 });
+});
+
+test("a terminal is told of only once it takes messages", async () => {
+  const at = await terminal(folder("early"), showing("ses_a", { ses_a: {} }));
+  expect(at.early).toEqual([]);
+  expect(at.signal()).toMatchObject({ session_id: "ses_a", state: "idle" });
 });
 
 test("a terminal whose process cannot be named at first is told of once it can", async () => {

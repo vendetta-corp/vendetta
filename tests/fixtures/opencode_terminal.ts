@@ -2,6 +2,8 @@
 // it, over a context shaped as `@opencode/plugin/tui` 2.6's. The test sends the state its
 // service would (`State`) and hears each call the plugin makes to the service.
 import terminal from "../../plugins/harness-opencode/integrations/vendetta/tui";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { kernel } from "../../crates/harness/integrations/interactive";
 import { changed } from "./solid";
 
@@ -90,13 +92,25 @@ const context = {
   } },
 };
 
+const records = () => {
+  try { return readdirSync(join(process.env.XDG_STATE_HOME!, "vendetta")).filter(name => name.endsWith(".json")); } catch { return []; }
+};
+/** Once its bridge is open, and what waited for that is done. */
+const settled = async () => {
+  const listeners = (globalThis as any)[Symbol.for("vendetta.interactive.listeners")] as Map<string, { ready: Promise<void> }>;
+  await Promise.all([...listeners.values()].map(({ ready }) => ready));
+  await new Promise(setImmediate);
+};
 const dispose = await (terminal.setup as unknown as (context: object) => () => void)(context);
-process.on("message", (message: Message) => {
+process.on("message", async (message: Message) => {
   if (message.state) { state = message.state; changed(); }
   if (message.started) tell("session.execution.started", { sessionID: message.started });
   if (message.created) tell("session.created", message.created);
   if (message.fail !== undefined) fail = message.fail;
   if (message.stop) { dispose(); process.disconnect!(); }
-  else process.send!({ took: true });
+  else { await settled(); process.send!({ took: true }); }
 });
-process.send!({ took: true });
+// Its record, if it wrote one before its bridge was open.
+const early = records();
+await settled();
+process.send!({ took: true, early });

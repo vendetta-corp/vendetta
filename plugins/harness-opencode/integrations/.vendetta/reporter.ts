@@ -45,10 +45,10 @@ export function createReporter() {
       return /^\d+$/.test(processStart);
     },
 
-    /** The agent as its record names it. */
-    identity(): Identity | null {
-      return session === undefined ? null
-        : { provider: "opencode", pid: process.pid, process_start: processStart, session_id: session };
+    /** The agent as its record names it, or will: while it shows `shown`, and none once the record is another's. */
+    identity(shown: string | undefined): Identity | null {
+      return shown === undefined || session !== undefined && session !== shown ? null
+        : { provider: "opencode", pid: process.pid, process_start: processStart, session_id: shown };
     },
 
     publish(id: string, status: Status) {
