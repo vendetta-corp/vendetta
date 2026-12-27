@@ -663,7 +663,7 @@ impl Registry {
                 made_by: maker.map(|maker| maker.name.clone()),
                 run: record.run.is_some(),
                 link_protocol,
-                cut_off: link_protocol < LINK_PROTOCOL_MIN,
+                cut_off: link_protocol < CALLS_PROTOCOL,
             }
         })
         .collect()

@@ -342,6 +342,33 @@ mod tests {
         Arc::new(Ledger::open(Some(directory.path().join(FILE))).unwrap())
     }
 
+    /// What a method outside `RETRIED` answers may be a file's words or a
+    /// prompt's: its caller hears it again, and the file never holds it.
+    #[test]
+    fn another_workers_call_is_remembered_and_its_answer_never_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = ledger(&directory);
+        let Begin::Run(ticket) = first.begin("cancel_prompt", "a").unwrap() else {
+            panic!("asked before");
+        };
+        ticket.finish(&Ok(json!({"text": "private words"})));
+        let Begin::Answer(again) = first.begin("cancel_prompt", "a").unwrap() else {
+            panic!("ran again");
+        };
+        assert_eq!(again.unwrap()["text"], "private words");
+        let saved = std::fs::read_to_string(directory.path().join(FILE)).unwrap();
+        assert!(
+            saved.contains("cancel_prompt") && !saved.contains("private"),
+            "{saved}"
+        );
+        // After a restart it ran, and how it went is unknown: never run again.
+        let Begin::Answer(after) = ledger(&directory).begin("cancel_prompt", "a").unwrap() else {
+            panic!("ran again");
+        };
+        let after = after.unwrap_err().to_string();
+        assert!(after.contains("uncertain"), "{after}");
+    }
+
     fn run(ledger: &Arc<Ledger>, id: &str) -> Ticket {
         match ledger.begin("send_message", id).unwrap() {
             Begin::Run(ticket) => ticket,

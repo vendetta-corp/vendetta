@@ -518,6 +518,19 @@ pub fn sort_overview(board: &mut Value) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_whole_call_has_the_time_its_method_takes() {
+        let time = |method| run_time(method, &Value::Null);
+        for page in ["page_state", "read_page", "save_page_state"] {
+            assert_eq!(time(page), PAGE, "{page}");
+        }
+        assert_eq!(time("prompts"), Duration::from_secs(10));
+        for slow in ["sandbox_stop", "run_schedule", "create_agent"] {
+            assert_eq!(time(slow), FLEET.long, "{slow}");
+        }
+        assert!(wait_time("jobs", &Value::Null) > time("jobs"));
+    }
+
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     struct Key(&'static str, bool);
 

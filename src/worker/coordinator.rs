@@ -589,10 +589,9 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             fast_retry = true;
             continue;
         }
-        if was_linked {
-            // Try the newest protocol again on the next reconnect in case the coordinator upgraded.
-            hello_protocol = LINK_PROTOCOL;
-        }
+        // The newest again at the next: said older than it is, to a coordinator
+        // that was updated meanwhile, this worker would seem to need the update.
+        hello_protocol = LINK_PROTOCOL;
         if let Err(error) = &result {
             eprintln!("Coordinator link ({url}): {error:#}");
         }

@@ -14,8 +14,8 @@ use vendetta_protocol::rpc::conversation::{Origin, OriginKind};
 use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, FleetCall, WORKER_UNCERTAIN};
 use vendetta_protocol_rt::{deadline, uncertain};
 
-/// How long a call that was cut off is asked again for, within the time it has:
-/// a worker that restarts links again by then. `VENDETTA_TEST_FLEET_REASK_MS`
+/// How long a call that was cut off is asked again for while nothing answers,
+/// within the time it has: a worker that restarts links again by then. `VENDETTA_TEST_FLEET_REASK_MS`
 /// in a test.
 const REASK: Duration = Duration::from_secs(10);
 /// How often it is asked while the link, or the worker's, is still down.
@@ -32,7 +32,7 @@ pub(crate) fn send_once(link: &Arc<Link>, call: &FleetCall, within: Duration) ->
 /// under it, and the worker that ran it gives its first answer.
 pub(crate) fn send(first: &Arc<Link>, mut call: FleetCall) -> Result<Value> {
     let within = wait_time(&call.method, &call.params);
-    let began = Instant::now();
+    let end = Instant::now() + deadline::within(within);
     if !crate::control::methods::changes_nothing(&call.method) {
         call.request_id = Some(vendetta_protocol_rt::process::uuid()?);
     }
@@ -40,17 +40,22 @@ pub(crate) fn send(first: &Arc<Link>, mut call: FleetCall) -> Result<Value> {
         Err(error) if call.request_id.is_some() && cut_off(&error) => error,
         answer => return answer,
     };
-    let until =
-        (began + within).min(Instant::now() + vendetta_protocol::deadline("FLEET_REASK", REASK));
+    let reask = vendetta_protocol::deadline("FLEET_REASK", REASK);
+    let mut until = Instant::now() + reask;
     loop {
-        let left = deadline::within(until.saturating_duration_since(Instant::now()));
-        if left <= AGAIN {
+        std::thread::sleep(AGAIN);
+        let now = Instant::now();
+        if now >= end.min(until) {
             return Err(error);
         }
-        std::thread::sleep(AGAIN);
         let Some(link) = link() else { continue };
-        match send_once(&link, &call, left - AGAIN) {
-            Err(again) if !settles(&again) => {}
+        match send_once(&link, &call, end - now) {
+            Err(again) if !settles(&again) => {
+                // Reached, and it runs there: its answer is worth the wait.
+                if still_runs(&again) {
+                    until = Instant::now() + reask;
+                }
+            }
             answer => return answer,
         }
     }
@@ -74,7 +79,12 @@ fn settles(error: &anyhow::Error) -> bool {
     !cut_off(error)
         && !error.is::<Unsent>()
         && !on_the_way.iter().any(|code| said.starts_with(code))
-        && !said.contains(crate::control::requests::STILL_RUNS)
+        && !still_runs(error)
+}
+
+/// Whether the worker asked again says that the first ask runs there.
+fn still_runs(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains(crate::control::requests::STILL_RUNS)
 }
 
 /// The argument of `method` that holds words for an agent, which are written
@@ -132,4 +142,56 @@ pub(crate) fn taken(
         }
     }
     Ok(params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_coordinators_link_brings_a_whole_call_and_names_no_worker() {
+        let call = json!({"method": "close_agent", "params": {}, "key": "k"});
+        assert!(arrived(true, call.clone()).is_ok());
+        let refused = arrived(false, call).unwrap_err().to_string();
+        assert!(refused.contains("only the coordinator's"), "{refused}");
+        let elsewhere = json!({"method": "jobs", "worker": "other"});
+        assert!(arrived(true, elsewhere).is_err());
+    }
+
+    #[test]
+    fn only_the_answer_of_the_worker_that_ran_it_settles_a_call_asked_again() {
+        let said = |text: &str| anyhow::anyhow!("{text}");
+        for on_the_way in [
+            "worker_uncertain: the link ended; it may have run",
+            "worker_unreachable: b is not linked to the coordinator now",
+            "coordinator_unreachable: the link is down",
+            "close_agent under request_id 1 is still running; ask again under the same ID for its result",
+        ] {
+            assert!(!settles(&said(on_the_way)), "{on_the_way}");
+        }
+        assert!(settles(&said(
+            "Agent closed or restarted; refresh list_agents"
+        )));
+        assert!(settles(&said(
+            "close_agent is uncertain: it ran at most once"
+        )));
+    }
+
+    #[test]
+    fn words_nobody_signed_are_unconfirmed() {
+        let list = |_: &str, _: Value| -> Result<Value> { unreachable!("no agent is named") };
+        let call = |method: &str, params| FleetCall {
+            method: method.into(),
+            params,
+            ..Default::default()
+        };
+        let claims = json!({"text": "hi", "origin": {"kind": "owner"}});
+        let sent = taken(call("send_message", claims), list).unwrap();
+        assert_eq!(sent["origin"]["kind"], "unconfirmed");
+        let line = vendetta_protocol::prompt_lines::Own::TeamUpdate.line();
+        for (method, field) in [("create_agent", "prompt"), ("send_image", "text")] {
+            let taken = taken(call(method, json!({field: line})), list).unwrap();
+            assert_eq!(taken[field], format!("> {line}"), "{method}");
+        }
+    }
 }

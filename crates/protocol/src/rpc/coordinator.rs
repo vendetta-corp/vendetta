@@ -813,8 +813,8 @@ pub struct RolloutLeftOut {
     /// The link protocol it last linked with; for one that has not linked, the
     /// coordinator's as it was left out.
     pub link_protocol: u32,
-    /// The coordinator's release no longer speaks `link_protocol`: it links
-    /// again once updated. Known once the coordinator runs the release.
+    /// Calls no longer go over `link_protocol`: it is reached again once
+    /// updated. Known once the coordinator runs the release.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_off: bool,
 }
