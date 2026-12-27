@@ -551,9 +551,10 @@ by variable: a worker can give a shared variable another value, but not remove i
 already running takes a change at its next restart.
 
 Changed `args` and `env` wait for you on each worker, a removal too; until then it goes on with
-the last ones you confirmed there. `vendetta owner confirm` on that worker shows every argument
-and variable that changes, values included, and so does the card in the Vendetta app when an
-agent there runs it.
+the last ones you confirmed there. Have an agent on that worker run `vendetta owner confirm`: a
+card in its chat, in the Vendetta app on any device or the chooser on any of your workers, shows
+every argument and variable that changes, values included, and takes your confirm for that
+worker. In a terminal there, the same command asks you directly.
 
 Both are passed as written, so one named as a credential, such as `ANTHROPIC_API_KEY` or
 `--api-key`, is refused, a `pass://` reference too: set it in that worker's own `config.toml`.

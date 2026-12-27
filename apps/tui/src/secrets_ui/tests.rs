@@ -218,12 +218,6 @@ fn an_ask_is_typed_then_sent_and_a_confirmation_lists_its_changes() {
                 "hash": "trust_project", "changes": [
                 {"title": "trust_project (new)", "detail": "agents can trust a project's vendetta.toml"}]},
             "scopes": ["once"]},
-        {"id": "r7", "access": "confirm", "at_ms": 4000, "expires_ms": 603_000,
-            "requester": {"kind": "agent", "conversation_key": "c:four", "title": "Fourth worker"},
-            "confirm": {"subject": "owner_agents", "title": "what agents may do",
-                "hash": ";1f", "changes": [
-                {"title": "claude args once confirmed", "detail": "\"--one\""}]},
-            "scopes": ["once"]},
     ]}))
     .unwrap()
     .requests;
@@ -238,20 +232,12 @@ fn an_ask_is_typed_then_sent_and_a_confirmation_lists_its_changes() {
     assert_eq!(two.answers, ["Confirm", "Deny"]);
     let three = &asks["c:three"];
     assert_eq!(three.headline, "Asks you to confirm what agents may do");
-    assert!(
-        three.place.contains("[owner] agents_may"),
-        "{}",
-        three.place
-    );
+    assert!(three.place.contains("in your place"), "{}", three.place);
     assert_eq!(
         three.details,
         ["trust_project (new): agents can trust a project's vendetta.toml"]
     );
-    assert_eq!(three.answers, ["Confirm", "Deny"]);
-    // Launch settings are read whole elsewhere, so only denied here.
-    let four = &asks["c:four"];
-    assert!(four.place.contains("vendetta owner confirm"));
-    assert_eq!(four.answers, ["Deny"]);
+    assert_eq!(three.answers, ["Read and confirm…", "Deny"]);
 
     let (call, log) = recorder(Ok(json!({})));
     // Typing opens first; nothing is sent without a value.

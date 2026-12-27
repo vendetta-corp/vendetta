@@ -52,18 +52,19 @@ pub(crate) enum Choice {
     Deny,
     /// An ask's: type the value, masked, then send it.
     Answer,
+    /// A confirmation of what agents may do: read whole, then confirmed.
+    Read,
     /// A save's other vaults, to pick one before allowing.
     Vault,
 }
 
 /// A request's answers in the card's order, the keys as on an approval:
 /// 1 its default scope, 2 Deny, then its other scopes with Always last (it
-/// asks first), then, for a save with a choice, the vault. Launch settings
-/// are only denied: a card's lines are cut here, so the owner confirms them
-/// where they show whole.
+/// asks first), then, for a save with a choice, the vault. What agents may
+/// do is read whole before it is confirmed: a card's lines are cut.
 pub(crate) fn choices(request: &SecretRequest) -> Vec<Choice> {
-    if launches(request) {
-        return vec![Choice::Deny];
+    if confirms_agents(request) {
+        return vec![Choice::Read, Choice::Deny];
     }
     if request.access == Access::Ask {
         return vec![Choice::Answer, Choice::Deny];
@@ -124,11 +125,30 @@ fn is_command(request: &SecretRequest) -> bool {
         .is_some_and(|confirm| confirm.subject == ConfirmSubject::Command)
 }
 
-fn launches(request: &SecretRequest) -> bool {
+fn confirms_agents(request: &SecretRequest) -> bool {
     request
         .confirm
         .as_ref()
-        .is_some_and(|confirm| confirm.launches())
+        .is_some_and(|confirm| confirm.subject == ConfirmSubject::OwnerAgents)
+}
+
+/// All a confirmation applies, to read before the yes: its question, and each
+/// change, a title over its detail.
+pub(crate) fn reading(request: &SecretRequest) -> crate::approvals::Reading {
+    let confirm = request.confirm.as_ref();
+    let title = confirm.map_or("", |confirm| confirm.title.as_str());
+    let place = match &request.requester {
+        Actor::Agent(agent) => agent.worker.as_deref(),
+        _ => None,
+    };
+    let place = place.map_or(String::new(), |worker| format!(" on {worker}"));
+    let changes = confirm.iter().flat_map(|confirm| &confirm.changes);
+    crate::approvals::Reading::lines(
+        format!("Confirm {title}{place}?"),
+        changes
+            .map(|change| (change.title.clone(), change.detail.clone()))
+            .collect(),
+    )
 }
 
 /// A choice's words on `request`'s card.
@@ -148,6 +168,7 @@ pub(crate) fn label(choice: Choice) -> String {
         Choice::Allow(Scope::Project) => format!("Project, {}", hours(DEFAULT_PROJECT_MINUTES)),
         Choice::Allow(Scope::Always) => "Always…".into(),
         Choice::Deny => "Deny".into(),
+        Choice::Read => "Read and confirm…".into(),
         Choice::Vault => "Other vault…".into(),
     }
 }
@@ -268,11 +289,8 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
                     confirm.map_or("config's secrets", |confirm| confirm.title.as_str())
                 ),
                 match confirm.map(|confirm| confirm.subject) {
-                    _ if launches(request) => {
-                        "read it whole and confirm it with vendetta owner confirm"
-                    }
                     Some(ConfirmSubject::OwnerAgents) => {
-                        "config.toml · [owner] agents_may: what agents do in your place"
+                        "what agents do in your place, and what they launch with"
                     }
                     Some(ConfirmSubject::Command) => "owner-only command · runs once, as you",
                     _ => "config.toml · what it lets agents and plugins read",
@@ -376,6 +394,7 @@ pub(crate) fn decide_with(
         Choice::Answer if value.is_some() => (true, None),
         Choice::Answer => return Err("Type the value first.".into()),
         Choice::Deny => (false, None),
+        Choice::Read => return Err("Read it first.".into()),
         Choice::Vault => return Err("Pick the vault first.".into()),
     };
     let vault = match (allow, save_vault(request, picked)) {

@@ -993,17 +993,8 @@ pub struct ConfirmTarget {
     pub subject: ConfirmSubject,
     /// What the card names: `subject`'s title.
     pub title: String,
-    /// `owner_agents`': the names, and after a `;` the launch settings.
     pub hash: String,
     pub changes: Vec<ConfigChange>,
-}
-
-impl ConfirmTarget {
-    /// Whether it confirms the coordinator's changed launch settings, which
-    /// the owner reads whole before they allow them.
-    pub fn launches(&self) -> bool {
-        self.subject == ConfirmSubject::OwnerAgents && self.hash.contains(';')
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -105,7 +105,9 @@ fn apply((name, entries, placement): &Told) -> bool {
         );
         vendetta_people::secrets::worker().alert(
             "Vendetta",
-            "The coordinator's shared launch settings changed; confirm with `vendetta owner confirm`",
+            &format!(
+                "Shared launch settings wait for you on {name}: have an agent there run `vendetta owner confirm`, and confirm on its card"
+            ),
         );
     }
     true
