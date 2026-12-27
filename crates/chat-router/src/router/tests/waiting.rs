@@ -417,17 +417,13 @@ fn a_root_message_waits_for_a_restarting_master() {
         router.tick().unwrap();
         assert_eq!(master_launch_count(&harness), 0, "{own_chat}");
         assert!(resume_calls(&harness).is_empty());
-        assert_eq!(router.held_prompts.len(), usize::from(own_chat));
-        assert_eq!(
-            said(&harness, "The Master is restarting."),
-            usize::from(!own_chat)
-        );
+        assert_eq!(router.held_prompts.len(), 1, "{own_chat}");
         runs_again(&harness);
         for _ in 0..3 {
             router.tick().unwrap();
         }
         let sent = sent_prompts(&harness);
-        assert_eq!(sent.len(), usize::from(own_chat), "{sent:?}");
+        assert_eq!(sent.len(), 1, "{own_chat} {sent:?}");
         assert_eq!(master_launch_count(&harness), 0);
         if own_chat {
             continue;
@@ -595,6 +591,39 @@ fn what_waits_for_an_agent_that_exited_restores_the_conversation() {
     assert_eq!(resume_calls(&harness).len(), 1);
     assert!(cancelled(&harness).is_empty());
     assert_eq!(said(&harness, "dropped"), 0);
+}
+
+/// An album was taken before its agent is looked for. A worker that just started, and may not list
+/// all agents yet, says nothing of whether it exited: the album waits, and restores it after.
+#[test]
+fn an_album_for_an_exited_agent_waits_for_a_worker_that_just_started() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    exited(&harness);
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.partial_listing = true;
+    }
+    let topic = &router.state.topics[0];
+    let mut album = rich_update(1, topic.destination.clone().unwrap());
+    album.text = Some("the album".into());
+    album.media_group_id = Some("album".into());
+    album.album_target = Some((topic.conversation_key.clone(), topic.process_key.clone()));
+    router.dispatch_collected_input(&album).unwrap();
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    assert!(resume_calls(&harness).is_empty());
+    assert_eq!(said(&harness, "dropped"), 0, "{:?}", sent_text(&harness));
+    harness.lock().partial_listing = false;
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    let sent = sent_prompts(&harness);
+    assert_eq!(sent.len(), 1, "{sent:?} {:?}", sent_text(&harness));
+    assert!(sent[0].contains("the album"), "{sent:?}");
+    assert_eq!(resume_calls(&harness).len(), 1);
 }
 
 /// Once for each message: one whose agent exits again starts no third.

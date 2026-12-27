@@ -4,6 +4,7 @@
 //! the host asks the sandbox for each conversation by its key, never judging
 //! one gone from a listing that no longer holds it.
 
+use super::create_photos::PNG;
 use super::sandbox::Host;
 use super::wait;
 use serde_json::{Value, json};
@@ -107,6 +108,21 @@ fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated
             })
     });
 
+    // Any agent may quit one, in whatever call: these hear it and run on.
+    let bystander = host.worker.start_agent(&host.worker.dir, "bystander");
+    for agent in &before {
+        let key = &agent["conversation_key"];
+        let quit = json!({"agent": key, "prompt": "/exit", "wait_ms": 10_000});
+        let quit = host.worker.as_agent(&bystander, "deliver_first", quit);
+        let quit = quit.unwrap();
+        assert_eq!(quit["outcome"], "sent", "{quit}");
+        let picture = json!({"id": key, "text": "/exit",
+            "images": [{"mime_type": "image/png", "data": PNG}]});
+        let quit = host.worker.as_agent(&bystander, "send_image", picture);
+        let quit = quit.unwrap();
+        assert_eq!(quit["submitted"], true, "{quit}");
+    }
+
     host.sandbox(Command::Stop {
         name: NAME.into(),
         of: Of::default(),
@@ -155,8 +171,7 @@ fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated
     });
     assert_eq!(host.agents(NAME).len(), 2, "{:?}", host.agents(NAME));
 
-    // While the host waits for a harness enabled just now, the owner's close waits too.
-    let asks = host.worker.owner();
+    // While the host waits for a harness enabled just now, a close waits too.
     host.worker.run(|| {
         use vendetta_agents::agents::harness_plugins::{await_declared, configure, undeclared};
         let kept = vendetta_protocol_rt::state_directory().join("harnesses");
@@ -167,10 +182,18 @@ fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated
     let helper = declared(&host, "helper").unwrap()["conversation_key"].clone();
     let closed = host
         .worker
-        .as_agent(&asks, "close_agent", json!({"id": helper}))
+        .as_agent(&bystander, "close_agent", json!({"id": helper}))
         .unwrap();
     assert_eq!(closed["terminated"], true, "{closed}");
-    wait("the helper the owner closed is paused", || {
+    wait("the helper an agent closed is paused", || {
         states(&host, &folder).contains(&("helper".to_owned(), "paused".to_owned()))
+    });
+    wait("an agent resumes it", || {
+        host.worker
+            .as_agent(&bystander, "resume_agent", json!({"id": helper}))
+            .is_ok()
+    });
+    wait("the resumed helper reads running", || {
+        states(&host, &folder).contains(&("helper".to_owned(), "running".to_owned()))
     });
 }

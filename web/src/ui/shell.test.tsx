@@ -226,6 +226,37 @@ test("Home shows what needs you as cards that answer in place, Unread rows, and 
   await waitFor(() => expect(presses.length).toBe(1));
 });
 
+test("what waits in the computers' own settings tops Needs you, is counted with it, and goes once answered", async () => {
+  const { user } = await openApp("#/");
+  const main = await waitFor(() => home());
+  const count = () => Number(main.getByRole("heading", { name: /^Needs you/ }).textContent?.match(/\d+/)?.[0]);
+  await waitFor(() => expect(count()).toBeGreaterThan(0));
+  const before = count();
+  await mock("/secret?kind=computers");
+  const card = await main.findByTestId("secret-card");
+  expect(card.getAttribute("aria-label")?.replace(/[\u2068\u2069]/g, "")).toBe("mac and box ask you to confirm what agents may do");
+  expect(within(card).getByText(/claude args once confirmed/)).toBeInTheDocument();
+  // It waits until it is decided: no time is left on it.
+  expect(within(card).queryByTestId("secret-left")).toBeNull();
+  expect(count()).toBe(before + 1);
+  const presses = sentFrames(["press"]);
+  await user.click(within(card).getByRole("button", { name: "Confirm" }));
+  await waitFor(() => expect(presses.length).toBe(1));
+  await waitFor(() => expect(main.queryByTestId("secret-card")).toBeNull());
+  expect(count()).toBe(before);
+});
+
+test("on a phone the computers' own card tops the list, and the Inbox tab counts it", async () => {
+  await openApp("#/", { width: 390, height: 844 });
+  const inbox = () => Number(within(screen.getByRole("navigation", { name: "Screens" })).getByRole("button", { name: /^Inbox/ }).querySelector(".tabbar__badge")?.textContent);
+  await waitFor(() => expect(inbox()).toBeGreaterThan(0));
+  const before = inbox();
+  await mock("/secret?kind=computers");
+  const list = await screen.findByRole("region", { name: "Your computers" });
+  expect(within(list).getByTestId("secret-card")).toBeInTheDocument();
+  await waitFor(() => expect(inbox()).toBe(before + 1));
+});
+
 test("Home says All caught up when nothing waits and nothing is unread", async () => {
   const { user } = await openApp("#/");
   const main = await waitFor(() => home());

@@ -709,6 +709,10 @@ fn agreed(losing: &[cli::Loss]) -> Vec<String> {
     agreed
 }
 
+/// What a removal leaves here of a sandbox's chats.
+pub(super) const LOG_STAYS: &str =
+    "What the history already has of its chats stays until you delete each chat";
+
 /// The plan names its project, whether its folder goes, and a digest of the
 /// lines, each conversation's by its process: removal goes ahead only while they
 /// are the same. The container,
@@ -771,6 +775,7 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
             format!("Its conversation {title}, which runs: it stops, then goes with its chats and topics")
         });
     }
+    lines.push(LOG_STAYS.to_owned());
     lines.push(format!(
         "Its volumes {}, {}, and {}: its Claude login, transcripts, history, installed tools, and ~/projects",
         sandbox.claude_volume, sandbox.state_volume, sandbox.tools_volume

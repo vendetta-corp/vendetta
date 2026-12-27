@@ -1,13 +1,13 @@
 # Claude
 
-Rules for the Claude Mod (`integrations/`), its helper (`src/bridge.rs`) and installer
+The Claude Mod (`integrations/`), its helper (`src/bridge.rs`) and installer
 (`src/install.rs`), and the worker's side of native bridges (`agents::native`,
 `crates/harness/src/native.rs`). Native records live in `records_directory`
 (tmpfs); a failed write logs once to `native-failures.log` and the helper stays up. The worker
 re-reads only woken records.
 `integrations/master` is the Master's launcher (no MCP servers).
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 ## Mod and helper
 
@@ -84,6 +84,8 @@ The owner's rules: change them only when asked; add new ones here.
   before they start.
 - Each prompt is reported read once it joins or enters input, dropped when refused; never sent
   again. `withdraw` only while held, through the same versioned write a join races with.
+- The Mod keeps the ids it took (`taken`): one that comes again is told how it stands, never run.
+  It says so (`keeps_ids`): a saved message goes to no Mod that doesn't, and waits for its reload.
 - Reject remote `/new` and `/clear` before input or durable reset intent; never forward them
   as model text. Keep observing local `/clear`.
 - A built-in that opens a panel never runs from Vendetta: an info-only one run bare is
@@ -96,17 +98,18 @@ The owner's rules: change them only when asked; add new ones here.
 ## Questions, approvals, dialogs
 
 Only the owner answers. Agents, the Master, schedules, Telegram, and Discord never answer a
-permission dialog or other dialog, or close a panel.
+plan or other dialog, or close a panel.
 
 - AskUserQuestion: a note goes in `annotations[question].notes`, a multi-select's words after
   its picks; an answer it cannot take settles `invalid`, the question open. Cancelling needs a
-  confirmed native abort and tool settlement.
+  confirmed abort and tool settlement.
 - Every open permission dialog, a subagent's too, is told as one of `approvals` and answered by
-  its id (`answer_agent_approval`, supervised plugins and the chooser): the call ends refused, or
+  its id (`answer_agent_approval`, the owner's apps and the chooser): the call ends refused, or
   unrun, its identical repeat approved once in the same loop, where Claude would ask, within
-  2 minutes of its next whole response (an hour in all), in that turn or Vendetta's continuation
-  (`approvals.js`). Person-only and capped dialogs are the terminal's: told (`terminal`), never
-  answered. A second one moves the record (`approval_ms`), so it is read and alerts.
+  2 minutes of its next whole response (an hour in all), in that turn or its continuation
+  (`approvals.js`). A second one moves the record (`approval_ms`), so it is read and alerts.
+- A plan (`plans.js`) is answered in its hook; a changed one has a new id; Claude sets the mode.
+  Person-only and capped dialogs are only told (`terminal`).
 - Never answer trust dialogs. Managed launches pre-accept trust for the git root (or
   directory) via `hasTrustDialogAccepted` under Claude's config lock and set
   `hasCompletedOnboarding` only where absent; on failure Claude asks. Installing never
@@ -114,8 +117,8 @@ permission dialog or other dialog, or close a panel.
 - A command unsettled while a dialog holds Claude's keys, or sent during one, settles
   `terminal` (`terminal_prompt`), never queued.
 - Dialogs the Mod did not raise (Claude's confirmations, MCP elicitations) are published as
-  `dialog`, reading `input`. The owner alone answers from a chat (`answer_agent_dialog`,
-  supervised plugins and the chooser) by keys: a digit, a one-field MCP form, else off the
+  `dialog`, reading `input`. The owner answers in chat (`answer_agent_dialog`)
+  by keys: a digit, a one-field MCP form, else off the
   screen (`blocker.rs`). The worker types through its pinned-pane guard, only once the dialog
   has shown 150 ms; one still open after is the terminal's, never typed again. Esc only on
   the owner's tap, or unasked on a show-only view (`/mcp`, settings) when the owner's message

@@ -140,7 +140,8 @@ def main():
             labels = [option['label'] for option in shown['options']]
             assert labels[0].startswith('Switch to Opus') and labels[1].startswith('Edit prompt'), shown
             held = control.call('send_message', {'id': asking['id'], 'text': 'NEVER UNDER A DIALOG'})
-            assert held.get('reason') == 'terminal_prompt', held
+            assert held.get('delivery') == 'waiting' and held.get('reason') == 'terminal_prompt', held
+            assert control.call('cancel_prompt', {'prompt': held['prompt']}).get('cancelled') is True, held
             tmux('send-keys', '-t', 'refused', 'Escape')
             wait(lambda: agent('refused', 'idle'), lambda: f"refused: still asking:\n{screen('refused')}", timeout=5)
             print("PASS Claude's own refusal dialog reads as input with its choices, and closes at once")

@@ -27,7 +27,7 @@ pub fn open_with(
     let script = move |name: &str, args: Value| -> Result<Value> {
         let mut harness = control_harness.lock();
         let mut noted = args.clone();
-        if name == "send_message" {
+        if matches!(name, "send_message" | "send_image") {
             let request = noted.as_object_mut().unwrap().remove("request");
             let request = request.map(|request| request.as_str().unwrap().to_owned());
             harness.sent_as.extend(request);
@@ -395,6 +395,9 @@ pub fn open_with(
                     }
                     return Ok(json!({"agents":listing}));
                 }
+                if harness.partial_listing {
+                    return Ok(json!({"agents":[],"partial":true}));
+                }
                 Ok(json!({"agents":harness.agents}))
             }
             "idle_agent_status" => Ok(json!({
@@ -412,10 +415,12 @@ pub fn open_with(
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
                 }
+                let named = args["conversation_keys"].as_array().into_iter().flatten();
+                let mut named = named
+                    .chain([&args["conversation_key"]])
+                    .filter_map(Value::as_str);
                 if let Some(refusal) = &harness.history_refusal
-                    && args["conversation_key"]
-                        .as_str()
-                        .is_some_and(|key| vendetta_protocol::worker_identity(key).is_some())
+                    && named.any(|key| vendetta_protocol::worker_identity(key).is_some())
                 {
                     bail!("{refusal}");
                 }
@@ -428,6 +433,12 @@ pub fn open_with(
                     entries.retain(|entry| entry["conversation_key"] == key);
                 }
                 let mut listing = json!({"entries":entries});
+                if args["conversation_keys"].is_array() && !harness.deleted.is_empty() {
+                    let deleted = harness.deleted.iter();
+                    listing["deleted"] = deleted
+                        .map(|key| json!({"conversation_key": key}))
+                        .collect();
+                }
                 // A relay asked by a list says when a worker did not answer.
                 if args["conversation_keys"].is_array()
                     && harness
@@ -469,7 +480,8 @@ pub fn open_with(
                 let elsewhere = vendetta_protocol::worker_identity(key)
                     .is_some_and(|(worker, _)| harness.fleet_id.as_deref() != Some(worker));
                 let mut gone = json!({
-                    "gone": harness.gone.0 && !elsewhere,
+                    "gone": (harness.gone.0 || harness.gone_processes.iter().any(|gone| gone == key))
+                        && !elsewhere,
                     "project_removed": harness.gone.1 && !elsewhere,
                 });
                 if let Some(ended) = harness.ended.get(key) {
@@ -483,6 +495,19 @@ pub fn open_with(
                 if let Some(reply) = harness.delete_agent_reply.clone() {
                     return reply.map_err(anyhow::Error::msg);
                 }
+                let its = |entry: &&Value| entry["conversation_key"] == args["agent"];
+                if args["unless_kept"] == true
+                    && harness
+                        .history
+                        .iter()
+                        .find(its)
+                        .is_some_and(|its| its["kept"] == true)
+                {
+                    return Ok(
+                        json!({"agent": args["agent"], "deleted": false, "rejected": true,
+                        "reason": "It is kept; stop keeping it first"}),
+                    );
+                }
                 harness.lifecycle.push("conversation deleted");
                 harness
                     .history
@@ -491,6 +516,9 @@ pub fn open_with(
             }
             "plan_history_deletion" => {
                 ensure!(!harness.refuse_history_plan, "Refuses a live agent");
+                if harness.history_taken {
+                    harness.history.clear();
+                }
                 let entry = harness
                     .history
                     .iter()
@@ -505,8 +533,18 @@ pub fn open_with(
                     harness.lifecycle.push("deletion failed");
                     anyhow::bail!("Deletion journal is full");
                 }
-                harness.lifecycle.push("conversation deleted");
                 let key = args["plan"]["conversation_key"].clone();
+                let its = |entry: &&Value| entry["conversation_key"] == key;
+                let kept = harness
+                    .history
+                    .iter()
+                    .find(its)
+                    .is_some_and(|its| its["kept"] == true);
+                ensure!(
+                    args["unless_kept"] != true || !kept,
+                    "owner_only: the owner keeps this conversation"
+                );
+                harness.lifecycle.push("conversation deleted");
                 harness
                     .history
                     .retain(|entry| entry["conversation_key"] != key);
@@ -693,7 +731,7 @@ pub fn open_with(
                 Ok(json!({"id":id,"answered":true,"allow":args["allow"]}))
             }
             "read_agent_question" => Ok(json!({
-                "id":args["id"],"question":harness.questions.get(args["id"].as_str().unwrap()),
+                "id":args["id"],"call":harness.question_call,"question":harness.questions.get(args["id"].as_str().unwrap()),
                 "images_supported":harness.native_images.contains(args["id"].as_str().unwrap()),
             })),
             "answer_agent_question" => {

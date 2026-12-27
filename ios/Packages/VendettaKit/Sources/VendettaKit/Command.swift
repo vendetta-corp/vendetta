@@ -6,6 +6,13 @@ extension ChatState {
     /// newest first. `away`: the hosts out of reach, whose agents would not hear one.
     public func priorityCards(away: [String] = []) -> [PriorityCard] { engine.engine.priorityCards(away: away) }
 
+    /// The open cards a computer raised itself: they wait outside every agent's chat, so Needs you holds them.
+    public func waitingCards() -> [Message] {
+        let ids = engine.engine.waitingCards()
+        guard !ids.isEmpty, let root = messages[Self.rootKey] else { return [] }
+        return ids.compactMap { id in root.first { $0.id == id } }
+    }
+
     /// A message's agent lines, as its Markdown writes them: shown as rows in command mode.
     public func agentLines(_ message: Message) -> [AgentLine] {
         engine.engine.commandAgentLines(topic: message.topic, id: message.id)

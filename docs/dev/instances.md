@@ -1,6 +1,6 @@
 # Instances: several workers in one process
 
-A test may run a host and its sandbox's worker, or a coordinator and its workers, in one nextest process. Each is a `vendetta_instance::Instance`; a thread working for one has entered it.
+A test may run a host and its sandbox's worker, or a coordinator and its workers. Each is a `vendetta_instance::Instance`; a thread working for one has entered it.
 
 ## Rules
 

@@ -183,6 +183,7 @@ mod tests {
     fn agent(pid: u32, state: State, title: &str) -> AgentInfo {
         AgentInfo {
             early_keys: Vec::new(),
+            log_chat: None,
             chat: None,
             process_key_spent: false,
             provider: serde_json::from_value(serde_json::json!("claude")).unwrap(),
@@ -225,6 +226,7 @@ mod tests {
             session_id: String::new(),
             cwd: Default::default(),
             question_pending: false,
+            saves_messages: false,
             starting: false,
             bridge_stale_ms: None,
             limit_resets_ms: None,

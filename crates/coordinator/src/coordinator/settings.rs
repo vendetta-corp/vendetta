@@ -1,7 +1,7 @@
 //! What `coordinator.toml` gives every joined worker: its `[[shared]]`
 //! settings and `[[placement]]` rules, reread with `master_worker`, a new
-//! version whenever they change, which `serve.rs` sends each link
-//! (`shared_settings`).
+//! version whenever they change, which `session.rs` sends each link
+//! (`shared_settings`): of the entries, those that select its worker.
 
 use std::{path::PathBuf, sync::Mutex};
 use vendetta_base::settings::{placement::Rule, shared::Entry};
@@ -64,6 +64,21 @@ impl SharedSettings {
     pub fn held(&self) -> Held {
         self.held.lock().unwrap().clone()
     }
+
+    /// What they are for a worker named `name`, on `os`, tagged `tags`: the
+    /// entries that select it alone, and every rule.
+    pub fn held_for(&self, name: &str, os: &str, tags: &[String]) -> Held {
+        let held = self.held.lock().unwrap();
+        let entries = held.entries.iter();
+        Held {
+            version: held.version,
+            entries: entries
+                .filter(|entry| entry.selects(name, os, tags))
+                .cloned()
+                .collect(),
+            placement: held.placement.clone(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -94,5 +109,34 @@ mod tests {
         assert!(settings.version() > second);
         assert!(settings.held().entries.is_empty());
         assert_eq!(settings.held().placement.len(), 1);
+    }
+
+    #[test]
+    fn a_worker_is_told_the_entries_that_select_it() {
+        let config = super::super::Config::parse(
+            "[[shared]]\nsettings.harnesses.claude.env.FOR = 'all'\n\
+             [[shared]]\non = { worker = 'a' }\nsettings.harnesses.claude.env.FOR = 'a'\n\
+             [[shared]]\non = { os = 'macos' }\nsettings.harnesses.claude.env.FOR = 'macos'\n\
+             [[shared]]\non = { tag = 'gpu', os = 'linux' }\nsettings.harnesses.claude.env.FOR = 'gpu'\n\
+             [[placement]]\ndeny = '*'\n",
+        )
+        .unwrap();
+        let settings = SharedSettings::new(PathBuf::new(), config.shared, config.placement);
+        let told = |name: &str, os: &str, tags: &[&str]| -> Vec<String> {
+            let tags: Vec<String> = tags.iter().map(|tag| (*tag).to_owned()).collect();
+            let held = settings.held_for(name, os, &tags);
+            assert_eq!(
+                (held.version, held.placement.len()),
+                (settings.version(), 1)
+            );
+            let entries = held.entries.iter();
+            entries
+                .map(|entry| &entry.settings["harnesses"]["claude"]["env"]["FOR"])
+                .map(|whom| whom.as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(told("a", "linux", &[]), ["all", "a"]);
+        assert_eq!(told("b", "macos", &["gpu"]), ["all", "macos"]);
+        assert_eq!(told("b", "linux", &["gpu"]), ["all", "gpu"]);
     }
 }

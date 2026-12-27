@@ -1,7 +1,7 @@
 ---
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run, or run on demand, and schedules for that project."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -131,11 +131,14 @@ soon after starting is marked failed and you are told; it waits for you to start
 again.
 
 - **Stopping** a declared agent from the chooser or the app pauses it: it is not
-  restarted until you start it again. Agents, managers, and the apps' idle timeouts
-  cannot stop one.
+  restarted until you or an agent start it again. An agent that stops one pauses it
+  too. One the file placed on another computer is not paused: stopped, it is resumed.
+  The apps' idle timeouts cannot stop one, unless the file placed it on another
+  computer; it is then resumed.
 - **Deleting** its conversation pauses it too; its next start is a fresh
   conversation with its brief. Auto-delete never deletes one.
-- **`name`** is its name everywhere; rename it in the file, as clients refuse to.
+- **`name`** is its name everywhere; rename it in the file, as clients refuse to. One the
+  file placed on another computer they do rename; the file stays as it is.
 - **`model`** and **`effort`** apply from its next start or resume. A member without
   them takes its manager's team choices, else its workflows' `[team]`.
 - **`provider`** or **`cwd`** changed, or the agent removed from the file: the

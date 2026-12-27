@@ -14,18 +14,15 @@ impl ChatView {
     /// The message `.` and `C` act on: the selected one, else the newest
     /// with text.
     fn target(&self) -> Option<Message> {
-        let topic = self.model.open.as_deref()?;
         let selected = self
             .model
             .chats
-            .get(topic)
+            .get(&self.reading()?)
             .and_then(|ui| ui.view.selected.clone());
         match selected {
-            Some(id) => self.model.chat.shown(Some(topic), &id),
+            Some(id) => self.held_message(&id),
             None => self
-                .model
-                .chat
-                .list(topic)
+                .held()
                 .iter()
                 .rev()
                 .find(|m| m.from == Sender::Agent && !m.text.trim().is_empty())
@@ -50,6 +47,11 @@ impl ChatView {
     /// What a message's menu offers now: its own entries follow its
     /// delivery, receipt, and the agent's turn.
     fn menu_entries(&self, message: &Message) -> Vec<actions::Entry> {
+        let mut entries = actions::entries(message, actions::opens_here());
+        if self.model.log.shown {
+            entries.retain(|entry| entry.act != Act::Reply);
+            return entries;
+        }
         let topic = self
             .model
             .open
@@ -57,7 +59,6 @@ impl ChatView {
             .and_then(|topic| self.model.topic(topic));
         let working =
             topic.is_some_and(|topic| self.model.state_of(topic) == Some(AgentState::Running));
-        let mut entries = actions::entries(message, actions::opens_here());
         // A read-only chat's own messages are reading alone: nothing goes from here.
         if topic.is_some_and(|topic| self.model.unreachable(topic).is_some()) {
             return entries;
@@ -75,12 +76,7 @@ impl ChatView {
         let Some(menu) = &self.menu else {
             return;
         };
-        let found = self
-            .model
-            .open
-            .clone()
-            .and_then(|topic| self.model.chat.shown(Some(&topic), &menu.message));
-        let Some(message) = found else {
+        let Some(message) = self.held_message(&menu.message) else {
             self.menu = None;
             return;
         };
@@ -137,18 +133,12 @@ impl ChatView {
                 });
             }
             Act::Read => {
-                let Some(topic) = self.model.open.clone() else {
-                    return;
-                };
-                let Some(found) = self.model.chat.shown(Some(&topic), message) else {
+                let Some(found) = self.held_message(message) else {
                     return;
                 };
                 let who = match found.from {
                     Sender::Owner => "You".to_owned(),
-                    _ => self
-                        .model
-                        .topic(&topic)
-                        .map_or_else(|| "Agent".to_owned(), |t| t.title.clone()),
+                    _ => self.held_title().unwrap_or_else(|| "Agent".to_owned()),
                 };
                 self.reader = Some(match &found.approval {
                     // An approval's text only sums it up: all it asks.
@@ -187,7 +177,7 @@ impl ChatView {
     }
 
     pub(super) fn start_find(&mut self) {
-        if self.model.open.is_none() {
+        if self.reading().is_none() {
             return;
         }
         self.find = Some(Find::new());
@@ -265,12 +255,9 @@ impl ChatView {
     }
 
     fn search(&mut self) {
-        let Some(topic) = self.model.open.clone() else {
-            return;
-        };
-        let messages = self.model.chat.list(&topic).to_vec();
-        if let Some(find) = self.find.as_mut() {
-            find.search(&messages);
+        if let Some(mut find) = self.find.take() {
+            find.search(self.held());
+            self.find = Some(find);
         }
     }
 
@@ -284,7 +271,7 @@ impl ChatView {
         else {
             return;
         };
-        if let Some(topic) = self.model.open.clone() {
+        if let Some(topic) = self.reading() {
             self.model.ui(&topic).view.selected = Some(id.clone());
         }
         self.reveal = Some(id);

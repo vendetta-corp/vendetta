@@ -6,8 +6,8 @@
 // says only how long each was). A press answers it once; the settling edit
 // drops the command.
 //   /secret-values      the lengths of the values asks were answered with, in order
-//   /secret?kind=read|save|many|sneaky|ask|confirm|owner|command[&topic=T][&state=allowed|denied|expired|closed][&quiet]
-//                       a card, live unless `quiet`; settled when `state` names how
+//   /secret?kind=read|save|many|sneaky|ask|confirm|owner|computers|command[&topic=T][&state=allowed|denied|expired|closed][&quiet]
+//                       a card, live unless `quiet`; settled when `state` names how; `computers` in the root chat
 //   /secret/settle?request=ID&state=S[&scope=SC][&quiet]   it ends elsewhere, or expires; `quiet` tells no device
 
 import { add, messages } from "./world";
@@ -90,16 +90,35 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
       };
     case "owner":
       return {
-        text: "Deploy bot asks you to confirm what agents may do in your place",
+        text: "Deploy bot asks you to confirm what agents may do",
         secret: {
           ...base,
           access: "confirm",
           requester: { name: "Deploy bot", provider: "claude", project: "vendetta" },
           confirm: {
-            title: "what agents may do in your place",
+            title: "what agents may do",
             changes: [
               { title: "workflow_install", detail: "agents can install a workflow, whose instructions then reach your agents and teams" },
               { title: "trust_project (new)", detail: "agents can trust a project's vendetta.toml, which lets it start agents and schedules" },
+              { title: "Never", detail: "agents never approve permission prompts, secret requests and grants, change the secrets policy or vault settings, or confirm this list" },
+            ],
+          },
+          choices: [{ scope: "once", label: "Confirm", data: `s:${request}:scope:once` }],
+        },
+      };
+    case "computers":
+      // What waits in two computers' own settings: no agent asks, and it waits until it is decided.
+      return {
+        text: "mac and box ask you to confirm what agents may do",
+        secret: {
+          ...base,
+          expires_ms: undefined,
+          access: "confirm",
+          requester: { name: "", computers: ["mac", "box"] },
+          confirm: {
+            title: "what agents may do",
+            changes: [
+              { title: "claude args once confirmed", detail: "\"--one\" \"--two\"" },
               { title: "Never", detail: "agents never approve permission prompts, secret requests and grants, change the secrets policy or vault settings, or confirm this list" },
             ],
           },
@@ -164,7 +183,7 @@ function settledAs(message: J, decision: J): J {
 }
 
 /** Adds a card to a chat; `state` adds one that already ended so. */
-export function addSecretCard(kind: string, topic: string, state?: string, quiet = false): J {
+export function addSecretCard(kind: string, topic: string | undefined, state?: string, quiet = false): J {
   const request = `req-${++requests}`;
   const { secret, text } = cardOf(kind, request);
   let message = add({ topic, from: "agent", ts: Date.now(), text, format: "plain", secret, buttons: buttonsOf(secret) });
@@ -207,7 +226,8 @@ export function pressSecret(ws: any, message: J, data: string, vault?: string, t
 export function secretCardRoute(url: URL): Response | undefined {
   if (url.pathname === "/secret-values") return Response.json(answeredLengths);
   if (url.pathname === "/secret") {
-    const message = addSecretCard(url.searchParams.get("kind") ?? "read", url.searchParams.get("topic") ?? "t1", url.searchParams.get("state") ?? undefined, url.searchParams.has("quiet"));
+    const kind = url.searchParams.get("kind") ?? "read";
+    const message = addSecretCard(kind, kind === "computers" ? undefined : (url.searchParams.get("topic") ?? "t1"), url.searchParams.get("state") ?? undefined, url.searchParams.has("quiet"));
     return new Response(message.secret.request);
   }
   if (url.pathname === "/secret/settle") {

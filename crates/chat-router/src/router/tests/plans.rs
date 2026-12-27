@@ -265,6 +265,32 @@ fn a_card_posted_mid_turn_ends_the_turns_progress_message() {
 }
 
 #[test]
+fn what_goes_on_below_a_card_keeps_its_source_and_time() {
+    let (_directory, harness, mut router) = fixture("running");
+    let said = |text: &str, pieces: Value| {
+        commentary(&harness, "turn-1", "");
+        let mut harness = harness.lock();
+        let last = harness.commentary.back_mut().unwrap();
+        last["text"] = json!(text);
+        last["pieces"] = pieces;
+    };
+    let text = "\n\n\u{2029}\u{FDD0}Looking";
+    let piece = json!({"at": text.len() - 7, "source": "record", "ts_ms": 5});
+    said(text, json!([piece]));
+    router.tick().unwrap();
+    harness.lock().todos = Some(items(&[("Fix login", "pending")]));
+    // A tool line says no time.
+    said("\n\n⏺ Bash(ls)", json!([]));
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let live = router.live_text.values().next().unwrap();
+    let (thinking, piece, words) = vendetta_protocol::response_of(&live.text);
+    let piece = piece.unwrap();
+    assert_eq!((thinking, words.trim()), (true, "⏺ Bash(ls)"));
+    assert_eq!((piece.source.as_str(), piece.ts_ms), ("record", 5));
+}
+
+#[test]
 fn progress_command_sends_the_card_or_says_why_not() {
     let (_directory, harness, mut router) = fixture("idle");
     router.configure_progress(vendetta_protocol::ProgressContent {

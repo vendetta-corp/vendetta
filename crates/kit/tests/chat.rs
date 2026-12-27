@@ -1139,6 +1139,43 @@ fn a_message_the_server_follows_by_id_keeps_its_card_and_cancel() {
     assert!(cards(&chat).is_empty());
 }
 
+/// What a held message waits for comes in an edit, or by its id from a server that no longer holds
+/// it; it goes with the wait, and why one was refused stays.
+#[test]
+fn a_held_message_shows_what_it_waits_for() {
+    let reason = |chat: &Chat| chat.find(Some("t1"), "101").unwrap().reason.clone();
+    let mut chat = Chat::new();
+    chat.apply(&restarted("e1", &[waits("101")]));
+    assert_eq!(reason(&chat), None);
+    let mut edited = waits("101");
+    edited["rev"] = json!(2);
+    edited["reason"] = json!("between two steps");
+    chat.apply(&json!({"type": "edit", "seq": 2, "topic": "t1", "message": edited}));
+    assert_eq!(reason(&chat).as_deref(), Some("between two steps"));
+    let mut again = restarted("e2", &[]);
+    again["waiting"] =
+        json!([{"topic": "t1", "id": "101", "receipt": "waiting", "reason": "away"}]);
+    chat.apply(&again);
+    assert_eq!(reason(&chat).as_deref(), Some("away"));
+    let told = |seq: u64, receipt: &str, why: Option<&str>| json!({"type": "receipt", "seq": seq, "topic": "t1", "id": "101", "receipt": receipt, "reason": why});
+    chat.apply(&told(2, "waiting", Some("still away")));
+    assert_eq!(reason(&chat).as_deref(), Some("still away"));
+    chat.apply(&told(3, "read", None));
+    assert_eq!(reason(&chat), None);
+    chat.apply(&told(4, "waiting", Some("away")));
+    chat.apply(&restarted("e3", &[]));
+    assert_eq!(reason(&chat), None);
+
+    let mut refused = waits("101");
+    let mut chat = Chat::new();
+    refused["outcome"] = json!("rejected");
+    refused["reason"] = json!("no room");
+    refused["receipt"] = Value::Null;
+    chat.apply(&restarted("e4", &[refused]));
+    chat.apply(&told(2, "read", None));
+    assert_eq!(reason(&chat).as_deref(), Some("no room"));
+}
+
 /// A server from before `waiting` says nothing of a message past those its snapshot carries:
 /// that one keeps its card, and one the snapshot leaves out from among them loses it.
 #[test]

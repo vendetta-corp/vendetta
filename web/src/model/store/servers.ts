@@ -14,6 +14,8 @@ import { UNCONFIRMED, routePath } from "./types";
 
 /** How long after it first went a send goes by itself: past a day its server forgets it had it, and would run it twice. */
 const KNOWN_MS = 23 * 60 * 60 * 1000;
+/** Further ahead than this, it was timed by a clock since set right: how long ago it was is not known. */
+const AHEAD_MS = 60 * 1000;
 
 /** The owner's messages Vendetta has not confirmed: on their way, or failed. */
 const unsent = (state: chat.ChatState): Message[] =>
@@ -155,7 +157,15 @@ export class ServersSlice {
   /** Whether a send may go by itself: it never went, or its server still knows it and would run it once. */
   mayRepeat(this: AppStore, id: string): boolean {
     const first = this.firstSent.get(id);
-    return first?.at === undefined || (first.device === this.device && Date.now() - first.at < KNOWN_MS);
+    if (first?.at === undefined) return true;
+    const ago = Date.now() - first.at;
+    return first.device === this.device && ago > -AHEAD_MS && ago < KNOWN_MS;
+  }
+
+  /** `mayRepeat`, by the server that serves now: the send went to no other. */
+  knownHere(this: AppStore, id: string): boolean {
+    const server = this.direct?.id ?? "";
+    return this.mayRepeat(id) && !this.firstSent.get(id)?.to?.some((to) => to !== server);
   }
 
   /** Forgets the sends held that Vendetta has by now, and the `ended` one: answered, or discarded. */
@@ -198,8 +208,8 @@ export class ServersSlice {
       if (!this.isOnline || this.leaving) break;
       const message = chat.findLocal(this.state, id);
       if (message?.delivery === "sending") {
-        this.byItself.add(id);
-        const why = this.mayRepeat(id) ? await this.sendAgain(message, id) : UNCONFIRMED;
+        this.askAgain.add(id);
+        const why = this.knownHere(id) ? await this.sendAgain(message, id) : UNCONFIRMED;
         if (why) this.failLocal(id, why);
       }
       if (!this.leaving) this.held.delete(id);

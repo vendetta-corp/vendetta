@@ -9,7 +9,7 @@ extension WireSecretCard {
         let json = (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return secretCardWords(card: json, harnesses: KnownHarnesses.json)
             ?? SecretCardWords(
-                agent: secretQuoted(text: requester.name), verb: "", what: "a secret", provider: "Secret",
+                lead: "Agent", agent: secretQuoted(text: requester.name), verb: "", what: "a secret", provider: "Secret",
                 requester: "", items: [], save: nil, vaults: [], decidedVault: nil, origin: nil, askLabel: nil, wordsLabel: nil,
                 reason: nil, command: nil, changes: [], alwaysTitle: "", alwaysMessage: "", outcome: nil)
     }
@@ -60,6 +60,6 @@ final class SecretWordsCache: @unchecked Sendable {
 }
 
 extension WireSecretCard {
-    /// How long it stays open, as of `now`.
-    public func left(now: Date) -> String { SecretWordsCache.shared.left(expires_ms, now: now) }
+    /// How long it stays open, as of `now`; nothing for one that waits until it is decided.
+    public func left(now: Date) -> String { expires_ms.map { SecretWordsCache.shared.left($0, now: now) } ?? "" }
 }

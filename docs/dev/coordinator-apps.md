@@ -1,13 +1,12 @@
 # Coordinator: apps, relay, and pushes
 
-The coordinator's own app and ntfy plugins, relayed through a linked worker, the devices and
-pushes they share with workers, and the apps' fallback when the coordinator is down. Read
+Also the devices workers share with it, and the apps' fallback when it is down. Read
 `coordinator.md` first. Contracts: docs/protocol.md, "Coordinator", and docs/app-protocol.md,
 "Workers"; the apps' side is `apps.md`.
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked.
+The owner's rules: change only when asked.
 
 - When the coordinator is down, apps reach the workers directly with the same token (the
   `workers` list). An empty `workers`, as after a restart, never clears the list an app knows.
@@ -57,7 +56,9 @@ worker (the Master's first) and are served there, in the worker's process, as pl
   coordinator (`fleet_chats_deleted`; `deleted-untold.json` until answered), which keeps them
   (`deleted-chats.json`) until the worker its app is on deleted their chats. One whose worker does
   not answer waits; one that runs again in a process the deletion never knew keeps its chats and
-  marks.
+  marks. Every other app finds out by itself: of a chat no listing has, its router asks the
+  chat's worker (`list_history`'s `deleted`, one question per worker, and again right before the chat goes), and of
+  a removed worker the coordinator answers. One that left is only away.
 - A worker's newer link closes its older one at once; a reused channel number belongs to the
   newest stream alone.
 

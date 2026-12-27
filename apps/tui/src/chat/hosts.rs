@@ -20,6 +20,8 @@ pub(crate) struct Host {
     /// This computer, reached at its own app.
     pub here: bool,
     pub linked: bool,
+    /// Linked by a Vendetta too old for calls to go there.
+    pub needs_update: bool,
 }
 
 impl Host {
@@ -54,6 +56,7 @@ pub(crate) fn known(control: &Client) -> Result<Vec<Host>> {
             url: url(&status),
             here: false,
             linked: status["state"] == "linked",
+            needs_update: false,
         });
     }
     hosts.push(Host {
@@ -62,6 +65,7 @@ pub(crate) fn known(control: &Client) -> Result<Vec<Host>> {
         url: None,
         here: true,
         linked: true,
+        needs_update: false,
     });
     let listed = control.call("list_workers", json!({}))?;
     let mut others: Vec<Host> = listed["workers"]
@@ -76,6 +80,7 @@ pub(crate) fn known(control: &Client) -> Result<Vec<Host>> {
             url: url(worker),
             here: false,
             linked: worker["state"] == "linked",
+            needs_update: worker["state"] == "needs_update",
         })
         .collect();
     others.sort_by_key(|host| host.name.to_lowercase());
@@ -196,7 +201,9 @@ impl Picker {
             if host.place() == now {
                 line.push_str(" · chosen");
             }
-            if !host.linked {
+            if host.needs_update {
+                line.push_str(" · needs the update");
+            } else if !host.linked {
                 line.push_str(" · unreachable");
             } else if host.no_app().is_some() {
                 line.push_str(" · no app");
@@ -240,11 +247,13 @@ impl ChatView {
     pub(crate) fn leave(&mut self) -> Option<Option<String>> {
         if matches!(self.start, Start::Planning(_) | Start::Off(_)) {
             // Left again before it linked again: as it was.
-            self.left?;
+            if !self.left {
+                return None;
+            }
         } else {
             self.poll();
             self.model.leave();
-            self.left = Some(super::now_ms());
+            self.left = true;
         }
         self.save_drafts();
         self.dialog = None;
@@ -414,6 +423,7 @@ pub(crate) mod tests {
                     {"id": "w3", "name": "Pi", "state": "linked", "app_url": "wss://pi.example/v1"},
                     {"id": "w1", "name": "box", "state": "linked", "app_url": "wss://box.example/v1"},
                     {"id": "w2", "name": "attic", "state": "unreachable"},
+                    {"id": "w5", "name": "barn", "state": "needs_update"},
                     {"id": "w4", "name": "job", "state": "linked", "run": "github"}
                 ]}),
             );
@@ -432,7 +442,7 @@ pub(crate) mod tests {
         let places: Vec<String> = hosts.iter().map(Host::place).collect();
         assert_eq!(
             places,
-            ["the coordinator", "this computer", "attic", "Pi"],
+            ["the coordinator", "this computer", "attic", "barn", "Pi"],
             "a run is not offered"
         );
         for (wanted, id) in [
@@ -467,9 +477,10 @@ pub(crate) mod tests {
         assert!(body.contains("› 1. the coordinator\n"), "{body}");
         assert!(body.contains("2. box (this computer) · chosen\n"), "{body}");
         assert!(body.contains("3. attic · unreachable\n"), "{body}");
+        assert!(body.contains("4. barn · needs the update\n"), "{body}");
         assert_eq!(picker.key(KeyCode::Char('3').into()), Picked::Stay);
         assert!(picker.body("").contains("no app to connect to on attic"));
-        let Picked::Connect(pi) = picker.key(KeyCode::Char('4').into()) else {
+        let Picked::Connect(pi) = picker.key(KeyCode::Char('5').into()) else {
             panic!("not picked");
         };
         assert_eq!(pi.id, "w3");

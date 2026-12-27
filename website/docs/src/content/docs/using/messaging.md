@@ -135,6 +135,8 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
 
 - **Text** goes to the topic's agent while it is idle, ready, or running, as a
   normal prompt and never an interrupt. In the root chat it goes to the Master.
+  While the agent waits for an approval, or Vendetta can't tell what it is doing, the
+  message waits and then goes by itself.
   Telegram reacts 👍 when the agent accepts a message and 👎 when it rejects one.
   A message the agent accepted but will never read, as when Claude drops it after
   Escape in its terminal or Codex's turn is stopped before it, turns 👎 with a "Not delivered" notice (Discord gives
@@ -169,7 +171,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   what was accepted. Answering locally removes the buttons. While the agent's worker
   can't be reached, its card stays open and a press says why nothing was sent.
 - **Approvals** are never offered in Telegram or Discord: answer a permission dialog in
-  the terminal, or a Claude Code or omp one in the [apps](/using/apps/#questions-and-approvals).
+  the terminal, or a Claude Code or omp one, plans too, in the [apps](/using/apps/#questions-and-approvals).
   A message sent meanwhile waits until the call it asks about is done; `/stop` drops it.
   Antigravity's permission prompt, read off its terminal, comes to every chat as a
   card with its own options, as below.
@@ -318,7 +320,7 @@ A message to a deleted chat is refused.
 - `/delete` (after **Yes, delete** on Telegram) SIGTERMs the exact agent once; its topic
   is deleted after it has exited. On Telegram and in the app, a `/delete` whose agent has
   not exited after 15 minutes is given up, and the chat says so. If the conversation was
-  resumed meanwhile, nothing is deleted. Auto-delete and ephemeral chats delete topics the same
+  resumed or kept meanwhile, nothing is deleted. Auto-delete and ephemeral chats delete topics the same
   way ([Keeping and deleting](/using/agents/#keeping-and-deleting)).
 - Deleting a topic in Telegram itself does not stop the agent: the Bot API reports no
   such event.

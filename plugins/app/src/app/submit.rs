@@ -527,10 +527,7 @@ impl Hub {
                 });
             } else if question {
                 reply_to = Some(target.clone());
-            } else if message.kind == Kind::Text
-                && message.blobs.is_empty()
-                && !message.text.trim().is_empty()
-            {
+            } else if message.kind == Kind::Text && !message.text.trim().is_empty() {
                 reply_text = Some(crate::ReplyText {
                     text: message.text.clone(),
                     owner: message.from == Sender::Owner,
@@ -681,7 +678,13 @@ impl Hub {
             });
             update.sequence = state.next_id() as i64;
         }
+        let id = &input.client_id;
+        // One that long is no other device's too.
+        let own =
+            id.len() >= 32 && vendetta_protocol::rpc::conversation::SendMessage::is_request(id);
+        let alone = updates.len() == 1;
         let first = &mut updates[0];
+        first.request = (own && alone).then(|| id.clone());
         first.text = match (&page, &input.text, &input.page_marks) {
             (_, text, Some(marked)) => {
                 Some(crate::page_marks::prompt(text.as_deref(), &marked.block))
@@ -736,6 +739,7 @@ impl Hub {
         // Saved before it goes on: the same send again is answered with it
         // while it waits for the router, and once the router has taken it.
         if let Some(device) = &input.device {
+            let before = state.command(device, &input.client_id);
             state.record_command(
                 device,
                 &input.client_id,
@@ -745,6 +749,9 @@ impl Hub {
                     topic: message.topic.clone(),
                 },
             )?;
+            if let Some(ledger::Outcome::Lost { message: lost, .. }) = before {
+                state.note_again(lost, &message_id);
+            }
         }
         message.client_id = Some(input.client_id);
         message.reply_to = input.reply_to;
@@ -847,7 +854,21 @@ impl Hub {
         let asks = target.secret.as_ref().is_some_and(|secret| {
             secret.ask.is_some() && secret.choices.iter().any(|choice| choice.data == data)
         });
+        // Why a plan is rejected: optional, and with nothing else.
+        let rejects = data.ends_with(":reject")
+            && target
+                .approval
+                .as_ref()
+                .is_some_and(|approval| approval.plan);
         let value = match value {
+            Some(words) if rejects => {
+                ensure!(
+                    words.0.chars().count() <= vendetta_protocol::relayed::MAX_PLAN_WORDS,
+                    "What you wrote is too long"
+                );
+                (!words.0.trim().is_empty())
+                    .then(|| vendetta_protocol::secrets::SecretValue::new(words.0))
+            }
             Some(_) if !asks => anyhow::bail!("Only an ask's choice takes a value"),
             Some(value) => {
                 ensure!(!value.0.is_empty(), "Type the value first");

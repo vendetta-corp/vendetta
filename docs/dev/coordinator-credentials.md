@@ -1,12 +1,12 @@
 # Coordinator: synced credentials
 
-How a credential the owner syncs reaches each worker sealed. Read `coordinator.md` first.
+Read `coordinator.md` first.
 Secrets on one worker: `worker.md`; the Claude proxy's use of a synced login:
 `plugins/claude-proxy/AGENTS.md`.
 
 ## Sealed credentials
 
-These rules are the owner's: change them only when asked.
+The owner's rules: change only when asked.
 
 - A credential stays on its worker unless the owner syncs it (`vendetta secret sync add`).
   The coordinator keeps `credentials/NAME.json` (`{name, version, data, keys}`), never a data

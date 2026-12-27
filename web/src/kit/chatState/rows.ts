@@ -3,6 +3,7 @@ import * as kit from "../rust";
 import { type AgentState, type ChatRow, type Message, type Resolution, type Topic, needsAttention } from "../models";
 import type * as Wire from "../wire";
 import { type ChatState, engineReading, key } from "./engine";
+import { find } from "./messages";
 
 /** `read`, once per state and chat: every row asks on each change of the store, and the state rarely changes. */
 function once<T>(read: (state: ChatState, topic: string | undefined, agent: AgentState) => T) {
@@ -128,6 +129,12 @@ export function priorityCardsJson(state: ChatState, away: string[]): string {
 /** The same for every agent, a team's members too. */
 export function openCardsJson(state: ChatState, away: string[]): string {
   return engineReading(state)?.openCards(away) ?? "[]";
+}
+
+/** The open cards a computer raised itself (docs/app-protocol.md, "Secret requests"): they wait outside every agent's chat, so Needs you holds them. */
+export function waitingCards(state: ChatState): Message[] {
+  const ids = engineReading(state)?.waitingCards() ?? [];
+  return ids.flatMap((id) => find(state, undefined, id) ?? []);
 }
 
 /** What the server's voice reads of a message: a turn's responses without its thinking, else its text. */
@@ -267,7 +274,7 @@ function pastIndex(starts: readonly number[], ts: number): number {
 }
 
 /** Where the reader's days start, from the day of `messages`' oldest to the one after their newest, by the local calendar, whatever a day's length. */
-export function dayStarts(messages: readonly Message[]): number[] {
+export function dayStarts(messages: readonly Pick<Message, "ts">[]): number[] {
   if (!messages.length) return [];
   let oldest = Infinity;
   let newest = -Infinity;
@@ -297,17 +304,21 @@ const NO_ROWS: ChatRows = { start: 0, earlier: false, shown: [], rows: [], inter
 export function rows(state: ChatState, topic: string | undefined, options: RowsOptions): ChatRows {
   const engine = engineReading(state);
   if (!engine) return NO_ROWS;
-  const drawn = JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(state.messages[key(topic)] ?? [])))) as {
-    start: number;
-    earlier: boolean;
-    shown: Message[];
-    looks: MessageLook[];
-    rows: { id: string; messages: number[]; day: boolean }[];
-    status: Message | null;
-    threads: KitThread[];
-    interrupted: string[];
-    routine: (Omit<RoutineRun, "looks"> & { looks: MessageLook[] })[];
-  };
+  return chatRows(JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(state.messages[key(topic)] ?? [])))));
+}
+
+/** The kit's rows (`wasm_chat::rows_json`) as the views take them. */
+export function chatRows(drawn: {
+  start: number;
+  earlier: boolean;
+  shown: Message[];
+  looks: MessageLook[];
+  rows: { id: string; messages: number[]; day: boolean }[];
+  status: Message | null;
+  threads: KitThread[];
+  interrupted: string[];
+  routine: (Omit<RoutineRun, "looks"> & { looks: MessageLook[] })[];
+}): ChatRows {
   const shown = threaded(drawn.shown, drawn.threads);
   return {
     start: drawn.start,

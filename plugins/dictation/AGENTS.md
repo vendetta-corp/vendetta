@@ -1,6 +1,6 @@
 # Dictation and speech
 
-Rules for dictation (`plugins/dictation`, `crates/dictation`, `plugins/dictation-hyprland`,
+Dictation (`plugins/dictation`, `crates/dictation`, `plugins/dictation-hyprland`,
 `plugins/dictation-macos`) and speech (`plugins/speech`, `crates/transcription`,
 `crates/voice`). The core links neither speech crate: it calls the `speech` service.
 `plugins/dictation-macos` is the Vendetta macOS app (Swift), which also draws the HUD's cards;
@@ -8,7 +8,7 @@ its CI is `.forgejo/workflows/dictation-macos.yml`.
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - Dictation submits only to the agent the focused terminal shows as recording starts, as the
   worker's `agent_in_window` finds it, never by asking a terminal; with none focused, the

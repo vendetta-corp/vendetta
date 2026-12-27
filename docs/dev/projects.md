@@ -1,6 +1,6 @@
 # Projects
 
-Rules for projects as records across places (`projects::{registry,branch,placement,placing}`, `people::sandboxes::places`, `src/control/methods/projects.rs`). Contract: docs/protocol.md, "Projects". The project file: [project-file.md](project-file.md). Read with `agents.md`, and `people.md` for sandboxes.
+Projects as records across places (`projects::{registry,branch,placement,placing}`, `people::sandboxes::places`, `src/control/methods/projects.rs`). Contract: docs/protocol.md, "Projects". The project file: [project-file.md](project-file.md). Read with `agents.md`, and `people.md` for sandboxes.
 
 ## Where things live
 
@@ -11,13 +11,13 @@ Rules for projects as records across places (`projects::{registry,branch,placeme
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked.
+The owner's rules: change only when asked.
 
 ### What makes one project
 
 - A project is a record: one repository, many checkouts, its agents wherever they run. A place is `host` or a sandbox's name (with a coordinator also `WORKER`, `WORKER/SANDBOX`).
 - Identity is the origin's normalized URL, else the default branch's upstream remote's. A remote naming another repository on this host takes that one's id. No remote: `local:PLACE:DIGEST`, never cloned elsewhere. Never a folder's name: two repositories of one name are two projects.
-- A sandbox is its own project: its clone is `local:SANDBOX:DIGEST` (`places::own_id`), named after the sandbox, whatever its remote, so a checkout here of the same repository is another project. Listing, groups, settings, trust, schedules, and places key it by that id; its repository folder here is that project too. Its record keeps the clone's `origin`, outlives the sandbox (a launch re-makes it), and never runs on `host`. Another repository cloned inside keeps its own id. A person's Chats sandbox and attached sandboxes have none.
+- A sandbox is its own project: its clone is `local:SANDBOX:DIGEST` (`places::own_id`), named after the sandbox, whatever its remote: a checkout here of the same repository is another project. Everything (listing, groups, settings, trust, schedules, places) keys it by that id; its repository folder here is that project too. Its record keeps the clone's `origin`, outlives the sandbox (a launch re-makes it), and never runs on `host`. Another repository cloned inside keeps its own id. A person's Chats sandbox and attached sandboxes have none.
 - `vendetta sandbox project add --existing DIR` on a checkout takes it over (`registry::take_over`): a record left with no checkout goes, the sandbox's project taking its name and colour, unless something names it. `registry::taken_over` runs before unused records go. Messaging moves that group's chats, ended ones too.
 - A sandbox's project numbered after its sandbox (`home-2`) takes the sandbox's name once no record holds it.
 - An agent joins by its cwd. Worktrees are checkouts of one project; each row shows its checkout's folder and branch. A tmux session never names a project. A cwd in no repository is in Chats (`chats.md`).
@@ -26,7 +26,7 @@ These rules are the owner's: change them only when asked.
 
 - A launch on a place with no checkout clones the origin there (the place's git proxy, or providers in a sandbox), or is refused before anything starts: `local:`, an origin unreachable from there, or a person's sandbox given no git. Clones are jobs; the launch is asked again after.
 - A sandbox's clone is always its sandbox's own project. A project's own container is no place of it: a launch there goes through the sandbox's project. A sandbox running another project is never offered.
-- No place given: the project's `default_place`, `host` unless set. Filing a sandbox's clone never moves another project's default. A default on a sandbox that neither holds the project nor is its own goes back to `host` at that sandbox's next report; until then it reads and runs as `host`.
+- No place given: the project's `default_place`, `host` unless set. Filing a sandbox's clone never moves another project's default. A default on a sandbox that neither holds the project nor is its own reads and runs as `host`, and becomes it at that sandbox's next report.
 
 ### Messaging groups
 
@@ -35,5 +35,5 @@ These rules are the owner's: change them only when asked.
 
 ### Project file and placement
 
-- The project file is read from the pushed `origin/<default branch>` through git objects, never the working tree: a branch or uncommitted edit changes no declared agent. Trust is per project id; a new id waits for the owner.
-- A declared agent's `on` selects by `os`, `tag`, and `place`, all of which must match. Every sandbox reports `os`; owner tags are sandbox settings. A random pick sticks across restarts until its place is gone or the selector changes. No match leaves it `waiting_place`, alerted once.
+- The project file is read from the pushed `origin/<default branch>` through git objects, never a branch or the working tree. Trust is per project id; a new id waits for the owner.
+- A declared agent's `on` must match in all it names of `os`, `tag`, and `place`. Every sandbox reports `os`; owner tags are sandbox settings. A random pick sticks across restarts until its place is gone or the selector changes. No match leaves it `waiting_place`, alerted once.

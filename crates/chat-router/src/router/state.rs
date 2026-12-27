@@ -3,8 +3,8 @@
 use super::{
     DashboardPage, Destination, HistoryCursor, MAX_PROJECTS, MAX_QUESTION_MENUS, MAX_STATE_BYTES,
     MAX_TOPICS, NOFOLLOW, NONBLOCK, NoticeIntent, Pending, ProjectGroup, Router, SpokenReceipt,
-    StatusReceipt, Topic, Transport, UpdateClaim, album, chats, cursors, idle_timeout, recovery,
-    sandboxes, secrets, session_wizard, writes,
+    StatusReceipt, Topic, Transport, UpdateClaim, album, chats, cursors, idle_timeout, owed,
+    recovery, sandboxes, secrets, session_wizard, writes,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,9 @@ pub struct State {
     pub(super) idle_stops: Vec<idle_timeout::Stop>,
     #[serde(default)]
     pub(super) held_inputs: Vec<idle_timeout::HeldReceipt>,
+    /// Messages on their way to their workers: ids alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) owed: Vec<owed::Owed>,
     /// Marked sends being transcribed: never their audio or transcripts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) spoken: Vec<SpokenReceipt>,
@@ -624,6 +627,7 @@ impl State {
                 "Invalid pending messaging update"
             );
         }
+        ensure!(self.valid_owed(), "Invalid messages on their way");
         ensure!(
             self.notices.len() <= MAX_TOPICS + 1,
             "Too many unresolved notices"

@@ -250,6 +250,7 @@ impl Harness for Served {
             tools: result.tools,
             subagents,
             edits: result.edits,
+            pieces: result.pieces,
             turn_id: result.turn_id,
             schedule_run: result.schedule_run,
             reset: result.reset,
@@ -298,6 +299,15 @@ impl Harness for Served {
             self.kit.id
         );
         transcripts::log_part(self.transcripts()?, read)
+    }
+
+    fn session_files(&self, session: &SessionRef) -> Result<Option<SessionFiles>> {
+        ensure!(
+            self.kit.keeps_log(),
+            "unsupported: {} has no message log yet",
+            self.kit.id
+        );
+        transcripts::session_files(self.transcripts()?, session)
     }
 
     fn said_since(&self, since: &SaidSince) -> Result<bool> {

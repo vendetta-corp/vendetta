@@ -380,10 +380,19 @@ fn agents_read_secrets_as_their_grants_say() {
                                               "minutes": 7 * 24 * 60 + 1}),
         )
         .expect_err("a project grant over a week");
-    let decided = owner(
-        "secret_decide",
-        json!({"request": card["id"], "allow": true, "scope": "project", "minutes": 5}),
-    );
+    // As `vendetta secret decide` decides and says it.
+    let args = json!({"request": card["id"], "allow": true, "scope": "project", "minutes": 5});
+    let said = vendetta_secrets::cli::decide(
+        &|method, params| world.secret(None, method, params),
+        serde_json::from_value(args).unwrap(),
+        |label| panic!("asked for {label}"),
+    )
+    .unwrap()
+    .outcome;
+    let decided = json!({"grant": said
+        .strip_prefix("Allowed: grant ")
+        .and_then(|grant| grant.strip_suffix('.'))
+        .unwrap_or_else(|| panic!("{said}"))});
     let grant = grants(None)
         .into_iter()
         .find(|grant| grant["id"] == decided["grant"])

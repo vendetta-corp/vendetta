@@ -162,10 +162,6 @@ impl Screen {
             return;
         };
         match action {
-            Some(Action::Down) => allowing.reading.scroll(1),
-            Some(Action::Up) => allowing.reading.scroll(-1),
-            Some(Action::PageDown) => allowing.reading.page(true),
-            Some(Action::PageUp) => allowing.reading.page(false),
             Some(Action::Confirm) if allowing.reading.read() => {
                 if let Some(Allowing { agent, request, .. }) = self.allowing.take()
                     && self.answering.is_none()
@@ -174,11 +170,32 @@ impl Screen {
                 }
             }
             Some(Action::Cancel | Action::Quit) => self.allowing = None,
-            _ => {}
+            action => allowing.reading.key(action),
         }
     }
 
     // MARK: Secrets
+
+    /// A key while a confirmation is read: its yes counts once its end showed.
+    pub(super) fn confirming_key(&mut self, action: Option<Action>) {
+        let Some((_, reading)) = &mut self.confirming else {
+            return;
+        };
+        match action {
+            Some(Action::Confirm) if reading.read() => {
+                // As it was read: a worker that came to the card since is not confirmed.
+                if let Some((request, _)) = self.confirming.take()
+                    && self.deciding.is_none()
+                {
+                    let yes =
+                        crate::secrets_ui::Choice::Allow(vendetta_protocol::secrets::Scope::Once);
+                    self.send_decision(request, yes);
+                }
+            }
+            Some(Action::Cancel | Action::Quit) => self.confirming = None,
+            action => reading.key(action),
+        }
+    }
 
     pub(super) fn open_menu(&mut self, at: Option<(u16, u16)>) {
         if self.shows_requests() {

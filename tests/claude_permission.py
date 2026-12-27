@@ -6,7 +6,7 @@ and a synthetic loopback model. The main loop runs a shell command that asks for
 permission; then it starts a background subagent whose shell command asks after
 the main turn has ended. While each dialog is open Vendetta lists the agent as
 needing approval, says which call asks (a subagent's with its task, for the
-terminal alone) and refuses input; the test declines each dialog with Escape,
+terminal alone) and holds a message; the test declines each dialog with Escape,
 as the owner would in the terminal, and the session reads idle again. A subagent's
 call allowed there reads as an approval no more while it still runs. In auto mode, where Claude's check asks and its review lets the
 command run, the session reads running while it runs, never unknown (#225).
@@ -169,10 +169,10 @@ def main():
             agent = claude()
             return agent if agent and agent['state'] == expected else None
 
-        def refused(agent):
-            frame = rpc.receive(rpc.send('send_message', {'id': agent['id'], 'text': 'SYNTHETIC REFUSED'}))
-            assert frame.get('error') or frame['result'].get('submitted') is not True, frame
-            assert 'approval' in json.dumps(frame).lower(), frame
+        def waits(agent):
+            held = call('send_message', {'id': agent['id'], 'text': 'SYNTHETIC HELD'})
+            assert held.get('delivery') == 'waiting' and 'approval' in held['reason'], held
+            assert call('cancel_prompt', {'prompt': held['prompt']}).get('cancelled') is True, held
 
         def asks(reason, command, **told):
             wait(lambda: DIALOG in screen(), lambda: f'No permission dialog {reason}:\n{screen()}', timeout=60)
@@ -181,7 +181,7 @@ def main():
             [shown] = call('read_agent_approval', {'id': agent['id']})['approvals']
             assert shown['tool'] == 'Bash' and shown['full']['command'] == command, shown
             assert {key: shown[key] for key in ('agent', 'terminal') if key in shown} == told, shown
-            refused(agent)
+            waits(agent)
             # Declined, as in the terminal; the dialog is never approved.
             tmux('send-keys', '-t', 'permission', 'Escape')
             wait(lambda: DIALOG not in screen(), lambda: f'The dialog {reason} stayed open:\n{screen()}')

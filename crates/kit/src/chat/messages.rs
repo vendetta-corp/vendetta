@@ -55,6 +55,18 @@ pub struct Asking {
     pub whole: bool,
 }
 
+/// The message `id` names among those `find` knows, as a chat shows it (`Chat::shown`).
+pub fn named<'a>(id: &str, find: impl Fn(&str) -> Option<&'a Message>) -> Option<Message> {
+    if let Some(message) = find(id) {
+        return Some(message.clone());
+    }
+    let (held, index) = id.rsplit_once('~')?;
+    let index: usize = index.parse().ok()?;
+    let message = find(held)?;
+    let count = message.responses.as_ref().map_or(0, Vec::len);
+    (index < count).then(|| message.displayed().swap_remove(index))
+}
+
 impl Chat {
     // MARK: Messages
 
@@ -77,6 +89,30 @@ impl Chat {
             .values()
             .flatten()
             .find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
+    }
+
+    /// The owner's send in a chat set aside (`unclaimed`), which no chat shows.
+    pub fn find_aside(&self, client_id: &str) -> Option<&Message> {
+        let mut aside = self.state.unclaimed.values().flatten();
+        aside.find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
+    }
+
+    /// [`Self::find_local`], or [`Self::find_aside`].
+    pub fn find_send(&self, client_id: &str) -> Option<&Message> {
+        self.find_local(client_id)
+            .or_else(|| self.find_aside(client_id))
+    }
+
+    /// The transcript entry message `id` of a chat stands for, which every server names alike: a
+    /// reply names it too (`reply_entry`), as a live message's ID is its own server's. Only for an
+    /// agent's final reply: a notice sent with it has the same entry.
+    pub fn reply_entry(&self, topic: Option<&str>, id: &str) -> Option<&str> {
+        let message = self.find(topic, id)?;
+        if message.history || message.from != Sender::Agent || message.anchor.is_none() {
+            return None;
+        }
+        let entry = message.copy_of.as_deref();
+        entry.or_else(|| message.copies.ids().next())
     }
 
     /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each
@@ -240,14 +276,7 @@ impl Chat {
     /// A message as the chat shows it: a held one, or by `id~index` one of
     /// a running turn's responses (`Message::displayed`).
     pub fn shown(&self, topic: Option<&str>, id: &str) -> Option<Message> {
-        if let Some(message) = self.find(topic, id) {
-            return Some(message.clone());
-        }
-        let (held, index) = id.rsplit_once('~')?;
-        let index: usize = index.parse().ok()?;
-        let message = self.find(topic, held)?;
-        let count = message.responses.as_ref().map_or(0, Vec::len);
-        (index < count).then(|| message.displayed().swap_remove(index))
+        named(id, |id| self.find(topic, id))
     }
 
     /// The prose a shown message reads aloud; with `tool_calls` hidden, a

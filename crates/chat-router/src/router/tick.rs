@@ -75,6 +75,9 @@ impl Router {
             }
             crate::trace::phase("reconcile");
             self.sync_chats(agents);
+            if let Err(error) = self.drop_deleted() {
+                blocked.push(say("chats deleted elsewhere", &error));
+            }
             self.transport.unrecorded().agents_listed(agents);
             crate::trace::phase("sync_chats");
             self.read_histories(agents);
@@ -93,6 +96,7 @@ impl Router {
             self.state.update = None;
             self.save()?;
         }
+        self.settle_owed()?;
         self.recover_spoken()?;
         self.recover_held_inputs()?;
         if let Ok(agents) = &discovery
@@ -177,8 +181,11 @@ impl Router {
                     destination: update.destination.clone(),
                 });
             }
-            if owned_update && !self.was_left(update) {
-                delivery_event(DeliveryEvent::Received, update, None);
+            if owned_update {
+                if !self.was_left(update) {
+                    delivery_event(DeliveryEvent::Received, update, None);
+                }
+                self.owe(update);
             }
             // Album identity/deferred receipts and the consumed offset must
             // enter the same checkpoint; a crash must not expose partial siblings.

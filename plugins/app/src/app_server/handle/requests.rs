@@ -136,6 +136,10 @@ pub(super) fn handle_send(
             "Send 1 to {} marks",
             crate::marks::MAX_MARKS
         );
+        let reply_to = send.reply_to.map(|id| {
+            let state = shared.hub.lock();
+            state.reply_target(&topic, id, send.reply_entry.as_deref())
+        });
         shared.hub.submit(OwnerInput {
             client_id: client_id.clone(),
             device: Some(device.to_owned()),
@@ -146,7 +150,7 @@ pub(super) fn handle_send(
                 .filter(|text| !text.trim().is_empty())
                 .map(|text| with_references(shared, text, mentions, &kinds))
                 .transpose()?,
-            reply_to: send.reply_to,
+            reply_to,
             progress_item: send.progress_item,
             attachments,
             page: send.page,
@@ -245,7 +249,11 @@ pub(super) fn handle_press(
     Ok(None)
 }
 
-pub(super) fn handle_read(shared: &Shared, value: &Value) -> Result<Option<Value>> {
+pub(super) fn handle_read(
+    shared: &Arc<Shared>,
+    connection: u64,
+    value: &Value,
+) -> Result<Option<Value>> {
     let read: wire::ReadRequest = read_frame(value, "Invalid read marker")?;
     let marker = |topic: &Option<String>, upto: &Option<String>| {
         let upto = upto
@@ -269,6 +277,11 @@ pub(super) fn handle_read(shared: &Shared, value: &Value) -> Result<Option<Value
     };
     shared.hub.lock().mark_reads(&reads)?;
     shared.hub.changed.notify_all();
+    log::compare(
+        shared,
+        connection,
+        reads.into_iter().filter_map(|(topic, _)| topic),
+    );
     Ok(None)
 }
 

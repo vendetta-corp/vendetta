@@ -16,8 +16,8 @@ pub fn secret_card_words(card: &str, harnesses: &str) -> Option<String> {
 }
 
 #[wasm_bindgen(js_name = secretTimeLeft)]
-pub fn secret_time_left(expires_ms: f64, now_ms: f64) -> String {
-    secret_card::time_left(expires_ms as i64, now_ms as i64)
+pub fn secret_time_left(expires_ms: Option<f64>, now_ms: f64) -> String {
+    secret_card::time_left(expires_ms.map(|at| at as i64), now_ms as i64)
 }
 
 /// One text rule for secret cards: text without its format characters, set
@@ -130,12 +130,12 @@ pub fn launch_deletion_words(titles: &str) -> String {
 }
 
 /// The toast once deletions are done, as JSON `{text, tone, stays}`; `deleted` is a
-/// JSON list of `{title, continues?}`.
+/// JSON list of `{title, continues?}`, `stayed` of `{title, why, uncertain?}`.
 #[wasm_bindgen(js_name = launchDeletionOutcome)]
-pub fn launch_deletion_outcome(deleted: &str, total: u32, error: Option<String>) -> String {
+pub fn launch_deletion_outcome(deleted: &str, stayed: &str) -> String {
     let deleted: Vec<launch::DeletedChat> = serde_json::from_str(deleted).unwrap_or_default();
-    serde_json::to_string(&launch::deletion_outcome(&deleted, total, error.as_deref()))
-        .unwrap_or_default()
+    let stayed: Vec<launch::StayedChat> = serde_json::from_str(stayed).unwrap_or_default();
+    serde_json::to_string(&launch::deletion_outcome(&deleted, &stayed)).unwrap_or_default()
 }
 
 /// The toast after an `agents` action, as JSON `{text, tone, stays}`; `subject` is JSON.

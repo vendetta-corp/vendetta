@@ -42,7 +42,7 @@ fn linked(worker: &Worker) -> Option<Value> {
     Some(worker.status()).filter(|status| status["state"] == "linked")
 }
 
-fn leave(worker: &Worker) {
+pub(super) fn leave(worker: &Worker) {
     worker
         .0
         .run(|| crate::worker::coordinator::leave(Some(worker.0.config().to_owned())))
@@ -93,14 +93,22 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         launching.path().join("terminal"),
         launching.path().join("fixture"),
     );
+    // Each system's `script` gives a command a terminal in its own way.
+    let script = match cfg!(target_os = "macos") {
+        true => "script -q /dev/null \"$@\"",
+        false => "setsid script -qec \"$*\" /dev/null",
+    };
     for (script, text) in [
         (
             &terminal,
-            "#!/bin/sh\ncd \"$2\" && shift 3 && setsid script -qec \"$*\" /dev/null </dev/null >/dev/null 2>&1 &\n".to_owned(),
+            format!("#!/bin/sh\ncd \"$2\" && shift 3 && {script} </dev/null >/dev/null 2>&1 &\n"),
         ),
         (
             &fixture,
-            format!("#!/bin/sh\nexec \"$(cat '{}.path')\" \"$@\"\n", fixture.display()),
+            format!(
+                "#!/bin/sh\nexec \"$(cat '{}.path')\" \"$@\"\n",
+                fixture.display()
+            ),
         ),
     ] {
         std::fs::write(script, text).unwrap();

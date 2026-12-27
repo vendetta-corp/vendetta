@@ -4,24 +4,33 @@
 //! every worker together. A worker with no `[coordinator]` table answers
 //! `coordinator_status` with `off` and refuses the rest.
 
-use super::request;
+use super::{conversation::Origin, request};
 use crate::BuildInfo;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
-/// The worker ↔ coordinator link's protocol. Every link speaks 6 or 7:
+/// The worker ↔ coordinator link's protocol, by what each number added.
 /// 2: the coordinator's proxies, as pipes (`connect`) and the welcome's
 /// `proxies`. 3: one proxy target per sandbox and host, each pipe naming
 /// its `target`, and `proxy_folders`. 5: a worker's `sandboxes`, and
 /// targets named `sandbox:`. 6: a worker's `plugins_state` and the
 /// coordinator's `installs`. 7: resumable pipes across worker and
-/// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`).
+/// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`). 8: a
+/// call about another worker's agent is one [`FleetCall`]. 9: a worker's
+/// live agents, only those that changed (`agents`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 7;
+pub const LINK_PROTOCOL: u32 = 9;
+/// The oldest link protocol calls between workers go over: a worker that
+/// speaks an older one hears of the coordinator alone, its update first.
+pub const CALLS_PROTOCOL: u32 = 8;
 
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
 /// A call that reached another worker, whose answer did not come: it may have run.
 pub const WORKER_UNCERTAIN: &str = "worker_uncertain";
+/// Said of a call for a worker that was removed: it never comes back under its id.
+pub const WORKER_REMOVED: &str = "worker_unreachable: its worker is not one of the coordinator's";
 /// A coordinator's method called on a worker.
 pub const NOT_COORDINATOR: &str = "not_coordinator";
 /// A write under a lease whose epoch is no longer the job's.
@@ -29,6 +38,38 @@ pub const LEASE_STALE: &str = "lease_stale";
 /// A release whose signature or digest does not check, or whose publisher
 /// the worker does not trust.
 pub const RELEASE_REFUSED: &str = "release_refused";
+
+/// One whole call between workers, `fleet_call`: on this one, for this agent,
+/// do this. The asking worker sends it to the coordinator, which sends it to
+/// the one it names with that worker's own keys. It names an agent or
+/// conversation by `key`, a worker by `worker`, or the Master's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FleetCall {
+    pub method: String,
+    #[serde(default)]
+    pub params: Value,
+    /// The agent's process key, or with `history` its conversation's. A
+    /// handle (`id`) among `params` is found again by it where it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history: bool,
+    /// The worker's id, or its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// The worker that runs the Master, which the coordinator knows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub master: bool,
+    /// Who speaks, for a call with words for an agent, as the asking worker
+    /// decided it; without one the words are nobody's known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+    /// The worker that runs the call remembers its answer by this: asked
+    /// again, it gives that and runs nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+}
 
 /// A worker id: 16 lowercase hex digits, given by the coordinator at join.
 pub fn valid_worker_id(id: &str) -> bool {
@@ -44,6 +85,9 @@ pub fn valid_worker_id(id: &str) -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum WorkerState {
     Linked,
+    /// Linked, by a Vendetta older than [`CALLS_PROTOCOL`]: it hears of its
+    /// update, and no other worker reaches it.
+    NeedsUpdate,
     #[default]
     Unreachable,
 }
@@ -703,6 +747,78 @@ pub struct RolloutStart {
 
 request!(RolloutStart = "rollout_start" => Rollout);
 
+/// Compare the lists the coordinator joins from its workers' own with the
+/// answers one worker gives for all. The owner, on the coordinator.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorCompare {}
+
+request!(CoordinatorCompare = "coordinator_compare" => Comparison);
+
+/// Counts, keys, and field names alone: no title and no message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Comparison {
+    /// The worker that gave today's answers.
+    pub relay: String,
+    pub lists: Vec<ListComparison>,
+    /// What each worker was asked for its lists, by its id.
+    pub reads: BTreeMap<String, ReadCost>,
+    /// The CPU time the coordinator used meanwhile, for everything it does.
+    pub cpu_ms: u64,
+    pub took_ms: u64,
+}
+
+/// One list as both have it. A difference counts once it is there before and
+/// after today's answer is read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ListComparison {
+    /// The method that answers it.
+    pub list: String,
+    pub today: usize,
+    pub joined: usize,
+    /// Rows both have, looked at field by field.
+    pub compared: usize,
+    /// Rows left out of the comparison: of a worker whose rows are not its
+    /// present ones, of people who share with the worker that answered, and
+    /// today's notes from before the reading began.
+    pub apart: usize,
+    /// Keys only today's answer has.
+    pub missing: Vec<String>,
+    /// Keys only the joined list has.
+    pub extra: Vec<String>,
+    /// The keys whose rows differ, by field.
+    pub fields: BTreeMap<String, Vec<String>>,
+    /// Alerts and Live Activities whose number the app has today is another in
+    /// the joined list, by that one.
+    pub renumbered: Vec<String>,
+    /// The workers whose rows are not their present ones.
+    pub behind: Vec<ListReads>,
+    /// Why there is nothing to compare with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
+/// How a worker's rows in a joined list stand.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ListReads {
+    pub id: String,
+    /// When they were last its present ones, unless they are now or it never
+    /// gave any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of_ms: Option<i64>,
+    /// Why they are not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// What a worker was asked.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ReadCost {
+    pub asked: u64,
+    /// How long it took to answer, together.
+    pub took_ms: u64,
+}
+
 /// The current or last rollout. Any client, on the coordinator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -776,8 +892,8 @@ pub struct RolloutLeftOut {
     /// The link protocol it last linked with; for one that has not linked, the
     /// coordinator's as it was left out.
     pub link_protocol: u32,
-    /// The coordinator's release no longer speaks `link_protocol`: it links
-    /// again once updated. Known once the coordinator runs the release.
+    /// Calls no longer go over `link_protocol`: it is reached again once
+    /// updated. Known once the coordinator runs the release.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_off: bool,
 }

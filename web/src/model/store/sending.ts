@@ -9,7 +9,7 @@ import { type SendDelivery } from "../session";
 import { keptVoice, writeHere } from "../storage";
 import { UploadFailed, UploadStopped, uploads as uploaded } from "../upload";
 import type { AppStore } from "../store";
-import { type LostSend, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, uploadId, uploads } from "./types";
+import { type LostSend, CHAT_AWAY, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, uploadId, uploads } from "./types";
 
 export class SendingSlice {
   /** Sends a message as the owner; `page` names the page it came from. Returns its client ID. */
@@ -33,17 +33,33 @@ export class SendingSlice {
       else if (replyTo) frame.progress_item = { plan: replyTo.plan, item: replyTo.item };
       if (page) frame.page = page.blob;
       if (attachments.length) {
+        // Taken meanwhile, it goes no more, in a chat a snapshot set aside too; one a restart lost
+        // does, and one found nowhere.
+        const going = () => {
+          const shown = chat.findLocal(this.state, clientId);
+          return shown ? shown.delivery === "sending" : (chat.asideSending(this.state, clientId) ?? true);
+        };
         try {
           await this.uploadFiles(attachments, (fraction) => this.setUploading(clientId, fraction), clientId);
         } catch (error) {
+          this.lostUploading.delete(clientId);
           this.setUploading(clientId, undefined);
           // Stopped by the owner, or failed: it waits, failed, for Send again, which resumes it.
           if (this.leaving) this.held.add(clientId);
-          else if (chat.findLocal(this.state, clientId)?.delivery === "sending") this.failLocal(clientId, error instanceof UploadStopped ? "Upload stopped" : error instanceof UploadFailed ? error.message : "It could not be uploaded.");
+          else if (going()) this.failLocal(clientId, error instanceof UploadStopped ? "Upload stopped" : error instanceof UploadFailed ? error.message : "It could not be uploaded.");
           return;
         }
         this.setUploading(clientId, undefined);
         frame.attachments = await uploads(attachments);
+        if (!this.lostUploading.delete(clientId) && !going()) return;
+        // Its chat may have another ID by now, or none while it is set aside.
+        const shown = chat.findLocal(this.state, clientId);
+        if (shown) frame.topic = shown.topic ?? null;
+        else if (chat.asideSending(this.state, clientId) !== undefined) return this.failLocal(clientId, CHAT_AWAY);
+      }
+      if (typeof replyTo === "string") {
+        const entry = chat.replyEntry(this.state, (frame.topic as string | null) ?? undefined, replyTo);
+        if (entry) frame.reply_entry = entry;
       }
       await this.sendOwned(frame, clientId);
     })();
@@ -89,16 +105,17 @@ export class SendingSlice {
    * at once when it could not go: offline, it was not sent; a failed write may
    * have reached Vendetta, so it is unconfirmed. One written whose connection
    * drops before Vendetta answers goes again once on the next (`again`) to the
-   * same `server`, the worker serving directly or none. By itself it goes for a day
-   * at most (`mayRepeat`), an upload before it included; then it waits for the owner.
+   * same `server`, the worker serving directly or none, for a day at most (`mayRepeat`).
+   * One this server would have known as its files began to go up (`askAgain`) waits for
+   * the owner when the one serving now would not.
    */
   async sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
-    const byItself = this.byItself.delete(clientId) || again;
+    const known = this.askAgain.delete(clientId) ? this.knownHere(clientId) : !again || this.mayRepeat(clientId);
     if (this.leaving) {
       this.held.add(clientId);
       return "notSent";
     }
-    if (byItself && !this.mayRepeat(clientId)) {
+    if (!known) {
       this.unanswered.delete(clientId);
       this.failLocal(clientId, UNCONFIRMED);
       return "notSent";
@@ -243,7 +260,8 @@ export class SendingSlice {
     try {
       if (message.delivery === "failed" && message.clientId) {
         // If Vendetta got it before the link dropped, it answers with that message and runs nothing twice.
-        this.byItself.delete(message.clientId);
+        if (this.knownHere(message.clientId)) this.askAgain.add(message.clientId);
+        else this.askAgain.delete(message.clientId);
         const why = await this.sendAgain(message, message.clientId);
         if (why) this.showToast(why, true);
       } else if (message.pageMarks?.length) {
@@ -373,6 +391,7 @@ export class SendingSlice {
       const clientId = lost?.client_id;
       if (typeof clientId !== "string" || lost.id == null || seen.has(clientId)) continue;
       seen.add(clientId);
+      if (this.uploading.has(clientId)) this.lostUploading.add(clientId);
       // Already on its way, or said it cannot go: Vendetta says `lost` on every connection until it arrives.
       if (this.held.has(clientId) || this.unanswered.has(clientId) || this.uploading.has(clientId) || this.retrying.has(clientId) || this.lostUnsendable.has(clientId)) continue;
       // Only the stale copy: one already going again is a local one.
@@ -380,7 +399,8 @@ export class SendingSlice {
       const copy = chat.find(this.state, lost.topic ?? undefined, id) ?? chat.findLocal(this.state, clientId);
       if (!copy || copy.id !== id || copy.from !== "owner") continue;
       this.retrying.add(clientId);
-      this.byItself.delete(clientId);
+      this.askAgain.delete(clientId);
+      if (copy.blobs.length) this.lostUploading.add(clientId);
       let why: string | undefined;
       try {
         why = await this.sendAgain(copy, clientId);
@@ -388,6 +408,7 @@ export class SendingSlice {
         this.retrying.delete(clientId);
       }
       if (!why) continue;
+      this.lostUploading.delete(clientId);
       this.lostUnsendable.add(clientId);
       this.failLocal(clientId, "Not sent");
       this.showToast(`Vendetta restarted before your message reached its agent. ${why}`, true);

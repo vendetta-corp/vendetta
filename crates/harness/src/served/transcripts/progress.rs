@@ -15,14 +15,15 @@ use std::{
 };
 
 use super::super::Kit;
+use super::log::{record_source, stamp_ms, words_part};
 use super::scan::run_boundary;
 use super::{MAX_LINE_BYTES, NOFOLLOW, NONBLOCK, anchor};
-use crate::wire::ToolCall;
-use crate::{MAX_SCAN_BYTES, ProgressItem, TurnEvent, hash_bytes};
+use crate::wire::{ToolCall, row_source};
+use crate::{MAX_SCAN_BYTES, ParseContext, ProgressItem, TurnEvent, hash_bytes};
 use vendetta_protocol::relayed::{EditStatus, LiveEdit};
 use vendetta_protocol::{
-    MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES, ProgressContent, THINKING,
-    trim_progress,
+    MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES, Piece, ProgressContent,
+    SOURCE_MARK, THINKING, take_pieces, trim_progress,
 };
 
 pub(crate) struct ProgressResult {
@@ -32,6 +33,8 @@ pub(crate) struct ProgressResult {
     /// none open its newest call, done.
     pub(crate) tools: Vec<ToolCall>,
     pub(crate) edits: Vec<LiveEdit>,
+    /// Which records the text's responses are from, when edits are asked for.
+    pub(crate) pieces: Vec<Piece>,
     pub(crate) turn_id: Option<String>,
     pub(crate) schedule_run: Option<String>,
     pub(crate) reset: bool,
@@ -191,7 +194,12 @@ pub(crate) fn read_progress(
     // A baseline is already at the last committed record. An incomplete last
     // record remains unconsumed until its newline arrives.
     scan_progress(&mut file, len, provider, &mut cursor, &mut accum, content)?;
-    let ProgressAccum { text, edits, reset } = accum;
+    let ProgressAccum {
+        mut text,
+        edits,
+        reset,
+    } = accum;
+    let pieces = take_pieces(&mut text);
     ensure!(
         provider
             .session_metadata_file(&mut file, session_id)
@@ -222,6 +230,7 @@ pub(crate) fn read_progress(
         text,
         tools,
         edits,
+        pieces,
         turn_id: cursor.turn_id,
         schedule_run: cursor.schedule_run,
         reset,
@@ -334,7 +343,13 @@ fn scan_progress(
             // assistant record may contain reasoning as well as its final.
             // Previously closed turns must never admit stray later records.
             if cursor.offset >= cursor.baseline_end && cursor.turn_id.is_some() && !cursor.closed {
-                append_progress(provider, &value, text, content);
+                let context = ParseContext {
+                    line_start: cursor.offset,
+                    line_hash: hash_bytes(&line),
+                    blob_root: None,
+                    text_end: usize::MAX,
+                };
+                append_progress(provider, &value, &context, text, content);
                 if content.tool_calls {
                     let marking = content
                         .edits
@@ -394,30 +409,48 @@ fn progress_turn(provider: &Kit, value: &Value, offset: u64, cursor: &mut Progre
     false
 }
 
-fn append_progress(provider: &Kit, value: &Value, text: &mut String, selected: ProgressContent) {
+fn append_progress(
+    provider: &Kit,
+    value: &Value,
+    context: &ParseContext<'_>,
+    text: &mut String,
+    selected: ProgressContent,
+) {
     let mut commentary_started = false;
+    let mut thoughts = 0;
+    let mark = |part| {
+        if !(selected.edits && selected.separate_responses) {
+            return String::new();
+        }
+        Piece {
+            at: 0,
+            source: row_source(&record_source(provider, value, context), part),
+            ts_ms: stamp_ms(value).unwrap_or(0),
+        }
+        .mark()
+    };
     for item in provider.progress_items(value) {
         match item {
             ProgressItem::Thinking(part) if selected.reasoning && !part.is_empty() => {
+                let blank = part.trim().is_empty();
                 let part = agent_text(part);
                 if selected.separate_responses {
-                    append_progress_thinking(text, &part);
+                    let mark = if blank { String::new() } else { mark(thoughts) };
+                    append_progress_thinking(text, &mark, &part);
                 } else {
                     append_progress_reasoning(text, &part);
                 }
                 commentary_started = false;
+                thoughts += u32::from(!blank);
             }
             ProgressItem::Commentary(part) if selected.commentary && !part.is_empty() => {
                 if !commentary_started {
                     // Include separators in deltas across successive polls too.
-                    append_progress_suffix(
-                        text,
-                        if selected.separate_responses {
-                            "\n\n\u{2029}"
-                        } else {
-                            "\n\n"
-                        },
-                    );
+                    let start = match selected.separate_responses {
+                        true => format!("\n\n\u{2029}{}", mark(words_part(provider, value))),
+                        false => "\n\n".into(),
+                    };
+                    append_progress_suffix(text, &start);
                     commentary_started = true;
                 }
                 append_progress_suffix(text, &agent_text(part));
@@ -427,11 +460,11 @@ fn append_progress(provider: &Kit, value: &Value, text: &mut String, selected: P
     }
 }
 
-/// Agent text without the thinking and edit markers, so only Vendetta places them.
+/// Agent text without the markers, so only Vendetta places them.
 pub(super) fn agent_text(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.contains([THINKING, vendetta_protocol::relayed::EDIT_MARK]) {
-        text.replace([THINKING, vendetta_protocol::relayed::EDIT_MARK], "")
-            .into()
+    const MARKS: [char; 3] = [THINKING, vendetta_protocol::relayed::EDIT_MARK, SOURCE_MARK];
+    if text.contains(MARKS) {
+        text.replace(MARKS, "").into()
     } else {
         text.into()
     }
@@ -588,12 +621,12 @@ pub(super) fn append_progress_reasoning(text: &mut String, part: &str) {
     trim_progress(text);
 }
 
-/// Reasoning as a separate response: U+2029 and the thinking marker begin it,
+/// Reasoning as a separate response: U+2029, the thinking marker and its record's `mark` begin it,
 /// and U+2029 ends it so what follows is not thinking.
-fn append_progress_thinking(text: &mut String, part: &str) {
+fn append_progress_thinking(text: &mut String, mark: &str, part: &str) {
     const START: &str = "\n\n\u{2029}";
     const END: &str = "\u{2029}";
-    let room = MAX_PROGRESS_TEXT_BYTES - START.len() - THINKING.len_utf8() - END.len();
+    let room = MAX_PROGRESS_TEXT_BYTES - START.len() - THINKING.len_utf8() - mark.len() - END.len();
     let mut start = part.len().saturating_sub(room);
     while !part.is_char_boundary(start) {
         start += 1;
@@ -603,6 +636,7 @@ fn append_progress_thinking(text: &mut String, part: &str) {
     }
     text.push_str(START);
     text.push(THINKING);
+    text.push_str(mark);
     text.push_str(&part[start..]);
     text.push_str(END);
     trim_progress(text);

@@ -534,7 +534,7 @@ struct WebRow<'a> {
 }
 
 /// What a chat draws (`rows::ChatRows`), in the web's shapes.
-fn rows_json(list: &[Message], day_starts: &[i64], drawn: &rows::ChatRows) -> String {
+pub(crate) fn rows_json(list: &[Message], day_starts: &[i64], drawn: &rows::ChatRows) -> String {
     let day = crate::row_look::day_of(day_starts);
     let days = crate::row_look::days(drawn, &day);
     let out = json!({
@@ -616,6 +616,20 @@ impl WebChatEngine {
         self.chat
             .find_local(client_id)
             .is_some_and(|m| m.may_run_twice(server.as_deref()))
+    }
+
+    /// The transcript entry a reply to a message names beside its ID.
+    #[wasm_bindgen(js_name = replyEntry)]
+    pub fn reply_entry(&self, topic: Option<String>, id: &str) -> Option<String> {
+        let entry = self.chat.reply_entry(topic.as_deref(), id)?;
+        Some(entry.to_owned())
+    }
+
+    /// Whether a send in a chat set aside still waits for Vendetta; none when it is in none.
+    #[wasm_bindgen(js_name = asideSending)]
+    pub fn aside_sending(&self, client_id: &str) -> Option<bool> {
+        let message = self.chat.find_aside(client_id)?;
+        Some(message.delivery == Some(Delivery::Sending))
     }
 
     /// Sends still unconfirmed fail; the report's `failed` lists their client IDs.

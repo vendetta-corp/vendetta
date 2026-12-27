@@ -2,6 +2,7 @@
 //! delivering, and editing messages, and polling owner input.
 use super::*;
 use vendetta_chat_router::Capabilities;
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 impl App {
     pub(crate) fn connect(
@@ -244,6 +245,12 @@ impl App {
         let record = self.record.as_ref();
         body.copy_of =
             record.map(|record| history::history_id(record.ts_ms, record.key).to_string());
+        if let Some(record) = record
+            && let Some(source) = &record.source
+        {
+            body.sources = vec![source.clone()];
+            body.said = vec![record.ts_ms];
+        }
         state.push_message(body);
         drop(state);
         self.hub.changed.notify_all();
@@ -274,6 +281,8 @@ pub(super) struct Content {
     bold: Vec<[u32; 2]>,
     responses: Vec<String>,
     thinking: Vec<u32>,
+    sources: Vec<String>,
+    said: Vec<i64>,
     edits: Vec<wire::LiveEdit>,
     edits_link: Option<String>,
     progress: Option<wire::Progress>,
@@ -283,6 +292,8 @@ pub(super) struct Content {
     answered: Option<wire::Answered>,
     approval: Option<wire::Approval>,
     secret: Option<wire::SecretCard>,
+    /// The tool call a card asks for, by its key.
+    call: Option<String>,
 }
 
 impl Content {
@@ -294,6 +305,14 @@ impl Content {
         message.bold = self.bold;
         message.responses = self.responses;
         message.thinking = self.thinking;
+        // Only a running turn's text names its rows itself; a reply's and a card's stay.
+        if message.format == TextFormat::Progress {
+            message.sources = self.sources;
+            message.said = self.said;
+        }
+        if self.call.is_some() {
+            message.call = self.call;
+        }
         message.edits = self.edits;
         message.edits_link = self.edits_link;
         message.progress = self.progress;
@@ -326,6 +345,7 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
         && text.contains([
             '\u{2029}',
             vendetta_protocol::THINKING,
+            vendetta_protocol::SOURCE_MARK,
             vendetta_chat_router::app_wire::EDIT_MARK,
         ]) {
         wire::responses(&std::mem::take(&mut text))
@@ -368,6 +388,8 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .unwrap_or_default(),
         responses: responses.responses,
         thinking: responses.thinking,
+        sources: responses.sources,
+        said: responses.said,
         edits: parse("edits")?
             .map(serde_json::from_value)
             .transpose()
@@ -399,6 +421,7 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .map(serde_json::from_value)
             .transpose()
             .context("Invalid secret card")?,
+        call: payload["call"].as_str().map(str::to_owned),
     })
 }
 
@@ -662,6 +685,17 @@ impl Transport for App {
                 .unwrap_or_else(|poison| poison.into_inner())
                 .0;
         }
+    }
+
+    fn input_lost(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        request: &str,
+    ) -> Result<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        Ok(state.send_lost(request, message_id, &topic))
     }
 
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {
@@ -1207,6 +1241,21 @@ impl Transport for App {
         self.input_delivery(destination, message_id, delivery)
     }
 
+    fn input_row(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        row: Option<&GivenRow>,
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        state.input_row(&topic, message_id, row);
+        self.hub.note_sent(&state, &topic, message_id);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
     fn input_cancellable(&mut self, destination: &Destination, message_id: &str) -> Result<bool> {
         self.input_cancellable(destination, message_id)
     }
@@ -1338,6 +1387,10 @@ impl Transport for App {
         self.hub.lock().opened_histories()
     }
 
+    fn owner_not_done(&self, destination: &Destination) -> bool {
+        self.hub.lock().owner_not_done(destination)
+    }
+
     fn unread_histories(&self) -> (Vec<Destination>, usize) {
         let now = crate::app_devices::now_ms();
         self.hub.lock().unread_histories(now)
@@ -1423,3 +1476,4 @@ impl Transport for App {
 mod alerts;
 mod chats;
 mod history;
+pub(super) use history::entry_message;
