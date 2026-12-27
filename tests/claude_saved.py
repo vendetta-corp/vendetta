@@ -116,6 +116,8 @@ def main():
     print(f'{COUNT} messages, seed {SEED}', flush=True)
     root = Path(tempfile.mkdtemp(prefix='vt-cs-')).resolve()
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
+    # Claude dies in the middle of its calls here.
+    server.handle_error = lambda *_: None
     threading.Thread(target=server.serve_forever, daemon=True).start()
     socket = str(root / 'tmux.sock')
     workers = []
