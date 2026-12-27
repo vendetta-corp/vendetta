@@ -1,0 +1,41 @@
+#!/bin/bash
+# packages DIR PACKAGE...: installs Ubuntu packages with what DIR keeps of an earlier install (its packages and
+# apt's lists), and leaves there what this one used (.github/actions/packages). With WHOLE=true DIR is this very
+# list's: no mirror is asked. Else the lists are fetched, and those packages DIR does not have.
+# DIR is used only when packages-check finds it Ubuntu's, else the mirror is asked for all.
+set -euo pipefail
+dir=$1 here=${0%/*} var=${PACKAGES_VAR:-/var} keyring=${PACKAGES_KEYRING:-/usr/share/keyrings/ubuntu-archive-keyring.gpg}
+shift
+debs=$var/cache/apt/archives lists=$var/lib/apt/lists
+if [ -e "$dir" ] && ! "$here/packages-check" "$dir"; then
+  echo '::warning::packages: the cache is not used'
+  rm -rf "$dir"
+fi
+if [ -e "$dir" ]; then
+  sudo cp "$dir"/debs/*.deb "$debs/"
+  if [ "${WHOLE:-}" = true ]; then
+    sudo cp "$dir"/lists/* "$lists/"
+    # Not with `retry`: what is missing stays missing.
+    if sudo timeout -k 10 300 apt-get install -yq --no-download "$@"; then
+      echo 'packages: all from the cache'
+      exit 0
+    fi
+    sudo dpkg --configure -a
+    echo 'packages: the cached ones do not do: from the mirror' >&2
+  fi
+fi
+"$here/retry" sudo apt-get update -q
+"$here/retry" sudo apt-get install -yq "$@"
+# Those of an older cache that no list has any more.
+sudo apt-get autoclean -yq > /dev/null
+rm -rf "$dir"
+mkdir -p "$dir/debs" "$dir/lists"
+cp "$debs"/*.deb "$dir/debs/"
+# Ubuntu's own lists: the runner has another source or two, which these packages do not come from.
+for release in "$lists"/*_InRelease; do
+  gpgv -q --keyring "$keyring" "$release" 2> /dev/null || continue
+  cp "$release" "${release%InRelease}"*_binary-*_Packages "$dir/lists/"
+done
+du -sh "$dir"/*
+# None is kept that the next run would not take.
+"$here/packages-check" "$dir" || { echo '::warning::packages: nothing is kept'; rm -rf "$dir"; }

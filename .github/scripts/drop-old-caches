@@ -20,7 +20,7 @@ import sys
 
 MAIN = 'refs/heads/main'
 READING = datetime.timedelta(minutes=15)
-# rust-cache's NAME-SYSTEM-ENVIRONMENT-LOCK and mke2fs's `SYSTEM HASH`. Other caches are left alone.
+# rust-cache's NAME-SYSTEM-ENVIRONMENT-LOCK and mke2fs's and the packages' `NAME HASH`. Other caches are left alone.
 FAMILY = re.compile(r'(v0-rust-.+-[0-9a-f]{8})-[0-9a-f]{8}|(\S+) [0-9a-f]{64}')
 # In the order a run goes through them: one that moves on between two questions is in the later answer.
 UNFINISHED = ('requested', 'waiting', 'pending', 'queued', 'in_progress')

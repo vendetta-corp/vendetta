@@ -1,7 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { execSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 // The settings screen names the build: the client's version and the commit it came from.
 function commit(): string {
@@ -55,8 +57,43 @@ const policy = {
   },
 };
 
+// The service worker's lists of the build's files (public/sw.js): what the page loads by itself, with
+// the fonts, the kit and public/, and the rest, which only voice loads.
+const keptFiles = {
+  name: "kept-files",
+  writeBundle(options: { dir?: string }, bundle: Record<string, { type: string; fileName: string; isEntry?: boolean; imports?: string[] }>) {
+    const dir = options.dir!;
+    const app = new Set<string>();
+    const take = (file: string) => {
+      if (app.has(file)) return;
+      app.add(file);
+      bundle[file]?.imports?.forEach(take);
+    };
+    const later: string[] = [];
+    const files = Object.values(bundle);
+    files.filter((file) => file.isEntry).forEach((file) => take(file.fileName));
+    for (const { fileName } of files) {
+      if (!fileName.startsWith("assets/") || app.has(fileName)) continue;
+      if (/\.(css|woff2)$|\/kit_bg-[^/]*\.wasm$/.test(fileName)) app.add(fileName);
+      else later.push(fileName);
+    }
+    const assets = [...app].filter((file) => file.startsWith("assets/")).sort();
+    const beside = readdirSync("public").filter((file) => file !== "sw.js").sort();
+    const hash = createHash("sha256");
+    for (const file of ["index.html", ...beside, ...assets]) hash.update(file).update(readFileSync(join(dir, file)));
+    const lists = { BUILD: hash.digest("hex").slice(0, 16), APP: ["./", ...beside, ...assets], LATER: later.sort() };
+    let worker = readFileSync(join(dir, "sw.js"), "utf8");
+    for (const [name, value] of Object.entries(lists)) {
+      const line = new RegExp(`^const ${name} = .*;$`, "m");
+      if (!line.test(worker)) throw new Error(`public/sw.js has no ${name}`);
+      worker = worker.replace(line, () => `const ${name} = ${JSON.stringify(value)};`);
+    }
+    writeFileSync(join(dir, "sw.js"), worker);
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), woff2Only, preloadKit, policy],
+  plugins: [react(), woff2Only, preloadKit, policy, keptFiles],
   define: {
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? "0.1.0"),
     __APP_COMMIT__: JSON.stringify(commit()),

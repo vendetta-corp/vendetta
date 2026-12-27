@@ -58,7 +58,7 @@ cd vendetta
 ```
 
 For the web client, which comes with the **app** plugin, add its build tools; without them
-the install skips it and says so. Install [Bun](https://bun.sh) (with Homebrew,
+the install skips it and says so, and the **web** plugin does not build. Install [Bun](https://bun.sh) (with Homebrew,
 `brew install oven-sh/bun/bun`), then:
 
 ```sh
