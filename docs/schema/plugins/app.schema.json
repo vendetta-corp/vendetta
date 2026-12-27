@@ -264,7 +264,7 @@
     },
     "web_address": {
       "default": null,
-      "description": "The `https://` address of the web app when it is served apart from this\nendpoint. Its page may use this endpoint, beside the endpoint's own page and\nits coordinator's; browsers' pages from anywhere else are refused.",
+      "description": "The `https://` address of the web app when it is served apart from this\nendpoint. Its page may use this endpoint, beside the endpoint's own page and\nits coordinator's; browsers' pages from anywhere else are refused. Links to\nchats, pages, and changes, and those that pair a browser, open there.",
       "type": "string",
       "x-shared": true
     },

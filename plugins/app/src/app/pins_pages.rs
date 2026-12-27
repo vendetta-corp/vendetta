@@ -314,21 +314,19 @@ pub(crate) struct Linked {
 }
 
 /// Links in a reply to HTML pages: `file://` and absolute paths, and web links
-/// exactly `<web base>?page=<name>` for the endpoint's `public_url`, also
-/// written bare. Anything outside the folder, or not a regular `.html` file, is
+/// to one of this endpoint's, as `web` makes them, also written bare. Anything outside the folder, or not a regular `.html` file, is
 /// ignored.
 pub(crate) fn page_links(
     text: &str,
     directory: &Path,
-    public_url: Option<&str>,
+    web: Option<&vendetta_protocol::WebClient>,
     elsewhere: impl Fn(&str) -> bool,
 ) -> Linked {
     use pulldown_cmark::{Event, Parser, Tag};
     let mut linked = Linked::default();
-    let base = public_url.and_then(vendetta_protocol::web_base);
     let web = |link: &str| {
-        let page = vendetta_protocol::linked_page(link, public_url?)?;
-        valid_page_name(&page).then_some(page)
+        let (server, page) = vendetta_protocol::web::linked_page(link)?;
+        (server == web?.own() && valid_page_name(&page)).then_some(page)
     };
     let mut targets = Vec::new();
     let mut named = |page: String, targets: &mut Vec<PathBuf>| {
@@ -351,9 +349,7 @@ pub(crate) fn page_links(
             }
             // A web link written bare.
             Event::Text(text) => {
-                let Some(base) = &base else { continue };
-                let prefix = format!("{base}?page=");
-                for (at, _) in text.match_indices(&prefix) {
+                for (at, _) in text.match_indices("http") {
                     let link = text[at..]
                         .split(|ch: char| ch.is_whitespace() || "()<>[]\"'`".contains(ch))
                         .next()

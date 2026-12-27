@@ -348,8 +348,12 @@ fn answered(
             })
             .map_err(Into::into),
         ),
-        // The coordinator's app keeps its own `public_url`, not a worker's address.
-        "app_address" => Some(Ok(json!({}))),
+        // The coordinator's app keeps its own `public_url`, not a worker's address. With a
+        // web app its links open there, those of the chat services it runs too.
+        "app_address" => Some(Ok(match &coordinator.web_address {
+            Some(web) => json!({ "url": coordinator.app_url, "web_address": web }),
+            None => json!({}),
+        })),
         _ => None,
     }
 }

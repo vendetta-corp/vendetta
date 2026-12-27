@@ -736,6 +736,23 @@ describe("workers named in a batch of events", () => {
   });
 });
 
+it("a frame still on its way as the session is stopped, or its connection replaced, is dropped", () => {
+  const frames: unknown[] = [];
+  const s = new Session({ url: "ws://test", credentials: { kind: "token", token: "t" }, pingInterval: 1000, resume: () => ({ epoch: "", seq: 0 }), onFrame: (frame) => frames.push(frame.type), onState: () => {} });
+  s.start();
+  const first = latest();
+  first.welcome();
+  const late = first.onmessage!;
+  s.reconnect();
+  late({ data: JSON.stringify({ type: "sent" }) });
+  const second = latest();
+  second.welcome();
+  const last = second.onmessage!;
+  s.stop();
+  last({ data: JSON.stringify({ type: "sent" }) });
+  expect(frames).toEqual(["welcome", "welcome"]);
+});
+
 describe("busy refusals", () => {
   it("pass a request's on to the app, the link staying up", () => {
     const frames: Record<string, unknown>[] = [];

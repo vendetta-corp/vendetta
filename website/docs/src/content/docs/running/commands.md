@@ -48,6 +48,7 @@ Every command of the `vendetta` binary. This page is written from `vendetta 0.3.
 | [`vendetta host`](#vendetta-host) | Hosts made as VMs, each with a worker that joins your coordinator |
 | [`vendetta vm`](#vendetta-vm) | The VM folder that VM sandboxes and hosts share |
 | [`vendetta coordinator`](#vendetta-coordinator) | Link the workers on your hosts, and run what they share |
+| [`vendetta web`](#vendetta-web) | The web app at an address of its own |
 | [`vendetta alert`](#vendetta-alert) | Sound an alert on the owner's devices, now or up to a day ahead |
 | [`vendetta timer`](#vendetta-timer) | Start a timer the owner's app counts down, sounding when it ends |
 | [`vendetta live`](#vendetta-live) | Show what an agent is doing as a Live Activity on the owner's iPhone |
@@ -4116,6 +4117,34 @@ Arguments:
 ```text
 Options:
       --json             Print JSON
+```
+
+## `vendetta web`
+
+The web app at an address of its own
+
+```text
+vendetta web [OPTIONS] <COMMAND>
+```
+
+### `vendetta web setup`
+
+Run `vendetta-web`, the web app at an address of its own, on this host from login on.
+
+For one host: `vendetta plugin install web` brings the program.
+
+```text
+vendetta web setup [OPTIONS]
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## `vendetta alert`

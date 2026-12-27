@@ -5,4 +5,5 @@
 
 pub mod app_devices;
 pub mod coordinator;
+pub mod service;
 pub mod update;

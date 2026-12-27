@@ -78,6 +78,9 @@ pub struct Endpoint {
     pub listen: String,
     /// `wss://HOST[:PORT]/PATH`.
     pub public_url: String,
+    /// The web app at an address of its own, where links to this endpoint open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_address: Option<String>,
 }
 
 impl Endpoint {

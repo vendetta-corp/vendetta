@@ -39,7 +39,15 @@ const GROUPS: [(&str, &[&str]); 5] = [
     ),
     (
         "People and sandbox commands:",
-        &["people", "share", "sandbox", "host", "vm", "coordinator"],
+        &[
+            "people",
+            "share",
+            "sandbox",
+            "host",
+            "vm",
+            "coordinator",
+            "web",
+        ],
     ),
     (
         "Alert and page commands:",
