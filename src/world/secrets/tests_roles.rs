@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::{Asker, SCHEME, Vault};
+use base64::Engine as _;
 
 /// Which plugins may act for the owner on secrets (once `tests/secrets_roles.py`):
 /// none decides, lists, reads the audit or policy, sets or confirms it, or
@@ -173,6 +174,14 @@ fn no_plugin_acts_for_the_owner_on_secrets() {
         )
         .expect_err("telegram decided");
     assert_eq!(world.leaks(&vault, &[]), Vec::<(PathBuf, String)>::new());
+    // One that is there is found, though encoded and deep in a folder.
+    let (label, value) = vault.values().remove(0);
+    let folder = world.dir.path().join("agent/planted");
+    std::fs::create_dir_all(&folder).unwrap();
+    let planted = folder.join("notes");
+    let encoded = base64::engine::general_purpose::STANDARD.encode(value);
+    std::fs::write(&planted, format!("a line\n{encoded}\n")).unwrap();
+    assert_eq!(world.leaks(&vault, &[]), [(planted, label)]);
 }
 
 /// `secret_caller` and `secret_fill` past the filler check (once

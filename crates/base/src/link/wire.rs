@@ -172,6 +172,11 @@ pub enum Own {
     /// Coordinator to worker: `installs.json`, whole, at link and whenever it
     /// changes: what each worker installs without asking again.
     Installs(FleetInstalls),
+    /// Worker to coordinator: its live agents, only those that changed
+    /// ([`super::agents`]).
+    Agents(super::agents::Told),
+    /// Coordinator to worker: its next `agents` line is to be the whole list.
+    AgentsAgain {},
 }
 
 pub type Line = vendetta_link::Line<Own>;

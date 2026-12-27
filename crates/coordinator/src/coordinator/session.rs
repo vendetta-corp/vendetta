@@ -142,7 +142,7 @@ impl Session {
         };
         let (link, lines) =
             vendetta_base::link::Link::new(vendetta_link::Side::Listener, accept, on_event);
-        link.set_resumable_pipes(peer_protocol >= 7);
+        link.agreed(peer_protocol);
         {
             let mut active = coordinator.active_sessions.lock().unwrap();
             active.0 += 1;
@@ -160,7 +160,9 @@ impl Session {
             folders: super::proxies::Told::default(),
             folders_at: Instant::now() - FOLDERS,
         };
-        coordinator.router.add(id, name, link.clone());
+        coordinator
+            .router
+            .add(id, name, link.clone(), peer_protocol);
         super::proxies::linked(coordinator, id);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
@@ -371,6 +373,7 @@ impl At {
                     eprintln!("Coordinator: {name}'s devices: {error:#}");
                 }
             }
+            Own::Agents(told) => coordinator.router.told(id, name, link, told),
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
             Own::Reads { reads } => {
                 if let Err(error) = super::plugins::take_reads(&reads) {

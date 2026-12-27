@@ -2,6 +2,7 @@
 """Upload a signed IPA to App Store Connect (TestFlight) through its build upload API.
 
 Usage: testflight-upload.py signed.ipa
+       testflight-upload.py --next BUNDLE_ID   prints the number its next build needs
   ASC_KEY_ID, ASC_ISSUER_ID: the App Store Connect API key's ID and issuer.
   ASC_KEY_P8: the key itself (PEM), or ASC_KEY_FILE: a path to it.
   ASC_WAIT_SECONDS: how long to wait for Apple's processing (3600).
@@ -87,20 +88,29 @@ def info_plist(ipa):
         return plistlib.loads(z.read(name))
 
 
-def main():
-    if len(sys.argv) != 2:
-        raise SystemExit(__doc__)
-    ipa = sys.argv[1]
-    pem = os.environ.get("ASC_KEY_P8") or open(os.environ["ASC_KEY_FILE"]).read()
-    asc = Client(os.environ["ASC_KEY_ID"], os.environ["ASC_ISSUER_ID"], pem)
-    info = info_plist(ipa)
-    bundle, version, build = info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"]
-
+def app_of(asc, bundle):
     apps = asc.call("GET", f"/v1/apps?filter[bundleId]={bundle}")["data"]
     apps = [a for a in apps if a["attributes"]["bundleId"] == bundle]
     if len(apps) != 1:
         raise SystemExit(f"no App Store Connect app for {bundle}; create it at appstoreconnect.apple.com first")
-    app = apps[0]["id"]
+    return apps[0]["id"]
+
+
+def main():
+    following = len(sys.argv) == 3 and sys.argv[1] == "--next"
+    if len(sys.argv) != 2 and not following:
+        raise SystemExit(__doc__)
+    pem = os.environ.get("ASC_KEY_P8") or open(os.environ["ASC_KEY_FILE"]).read()
+    asc = Client(os.environ["ASC_KEY_ID"], os.environ["ASC_ISSUER_ID"], pem)
+    if following:
+        builds = asc.call("GET", f"/v1/builds?filter[app]={app_of(asc, sys.argv[2])}&sort=-uploadedDate&limit=20")["data"]
+        print(max((int(build["attributes"]["version"]) for build in builds), default=0) + 1)
+        return
+    ipa = sys.argv[1]
+    info = info_plist(ipa)
+    bundle, version, build = info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"]
+
+    app = app_of(asc, bundle)
 
     upload = asc.call("POST", "/v1/buildUploads", {"data": {
         "type": "buildUploads",
