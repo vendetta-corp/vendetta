@@ -66,7 +66,7 @@ named! {
         Cancelled = "cancelled",
         Refused = "refused",
         /// Handed over, and nobody can say what became of it. Never sent again.
-        MayHaveArrived = "may have arrived",
+        MayHaveArrived = "may_have_arrived",
     }
 }
 
