@@ -1438,3 +1438,4 @@ impl Transport for App {
 mod alerts;
 mod chats;
 mod history;
+pub(super) use history::entry_message;

@@ -2440,4 +2440,7 @@ fn a_message_that_a_full_disk_hides_is_neither_refused_nor_unknown() {
     let args = serde_json::from_value(json!({"prompts": ["device-1"]})).unwrap();
     let stands = hub::prompts(&Mutex::new(Hub::default()), &args);
     assert_eq!(stands.unanswered, ["device-1"]);
+    let args = serde_json::from_value(json!({"conversation_key": "c1"})).unwrap();
+    let all = hub::prompts(&Mutex::new(Hub::default()), &args);
+    assert_eq!(all.unanswered, ["c1"]);
 }

@@ -278,9 +278,6 @@ fn answers(there: &There, number: usize, method: &str, params: &Value) -> Result
         }
         "prompts" if computer.away => {
             computer.asked += usize::from(params["conversation_key"].is_string());
-            drop(computer);
-            // A link that is being given up takes its time.
-            std::thread::sleep(Duration::from_millis(300));
             gone()
         }
         "prompts" => {

@@ -465,6 +465,7 @@ pub(super) fn empty(value: &Value) -> Result<()> {
 }
 
 pub(crate) mod agents;
+mod chat_log;
 mod conversation;
 mod coordinator;
 mod credentials;
@@ -503,6 +504,7 @@ pub(crate) fn dispatches(name: &str) -> bool {
 
 const METHODS: &[&[Method]] = &[
     agents::METHODS,
+    chat_log::METHODS,
     conversation::METHODS,
     coordinator::METHODS,
     credentials::METHODS,

@@ -44,6 +44,8 @@ wire_types! {
     TeamChoices, TeamUpdates, UploadKind, Upload, UploadStart, UploadChunk, UploadCancel, UploadStatus,
     CreatedAgent, RetriedStart, StartPhase, Start, LaunchOptions, OverviewAgent, OverviewMessage,
     OverviewTask, ProjectColors, ProjectColor, TodoProgress,
+    LogPlace, LogEpoch, LogComputer, LogComputers, LogChat, LogChats, LogRow, LogDecision,
+    ChatInLog, ChatLine, LogFile, LogPage, LogChanges, LogFilePart,
 }
 
 /// A frame by its `type`, and the wire type it is read or written as.
@@ -63,6 +65,7 @@ pub const REQUESTS: &[&str] = &[
     "get_message",
     "live",
     "live_diffs",
+    "log",
     "media",
     "narrate",
     "notes",
@@ -132,6 +135,7 @@ fn request(name: &str) -> Option<fn(&mut SchemaGenerator) -> Value> {
         "ui_keys" => of::<UiKeys>(),
         "ui_action" => of::<UiAction>(),
         "notes" => of::<NotesRequest>(),
+        "log" => of::<LogRequest>(),
         "voice_start" => of::<VoiceCallStart>(),
         "voice_focus" => of::<VoiceCallFocus>(),
         "voice_provider" => of::<VoiceCallProvider>(),
@@ -186,6 +190,7 @@ fn replies() -> Vec<Frame> {
         ("task_result", of::<ActionResult>()),
         ("projects_result", of::<ActionResult>()),
         ("notes_result", of::<ActionResult>()),
+        ("log_result", of::<ActionResult>()),
         ("voice_started", of::<VoiceCallStarted>()),
     ]
 }

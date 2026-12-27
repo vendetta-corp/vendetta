@@ -633,7 +633,8 @@ request!(ListPrompts = "prompts" => Prompts);
 pub struct Prompts {
     #[serde(default)]
     pub prompts: Vec<PromptState>,
-    /// Those asked for by id whose worker or sandbox did not answer: ask again.
+    /// Those asked for by id whose worker or sandbox did not answer: ask again. The conversation
+    /// asked for, while a full disk hides what its worker saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unanswered: Vec<String>,
 }

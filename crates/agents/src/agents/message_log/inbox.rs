@@ -221,6 +221,14 @@ pub fn peek(request: &str) -> Result<Option<Message>, Error> {
     }
 }
 
+/// Whether a full disk keeps the log closed: what it holds is not known.
+pub fn hidden() -> bool {
+    matches!(
+        &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
+        Open::Full
+    )
+}
+
 /// The messages whose fate is still open, in the order they were taken.
 pub fn unsettled() -> Result<Vec<Message>, Error> {
     let log = log()?;

@@ -297,6 +297,13 @@ impl Backend {
             Worker::Script(script) => play(script, "prompts", args),
         })
         .ok()?;
+        // It can't tell now which it has.
+        if listed["unanswered"]
+            .as_array()
+            .is_some_and(|silent| !silent.is_empty())
+        {
+            return None;
+        }
         serde_json::from_value(listed["prompts"].take()).ok()
     }
 

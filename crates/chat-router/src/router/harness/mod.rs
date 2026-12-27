@@ -487,6 +487,14 @@ pub fn destination(thread: Option<&str>) -> Destination {
 }
 
 impl Harness {
+    /// Whether the owner's message is marked waiting: as the app's hub, which takes Cancel and a
+    /// reason for no other, and after a restart knows of none until it is marked again.
+    pub fn shows_waiting(&self, message: &str) -> bool {
+        let mut shown = self.input_deliveries.iter().rev();
+        let last = shown.find(|(id, _)| id == message);
+        last.is_some_and(|(_, last)| *last == Some(crate::app_wire::Receipt::Waiting))
+    }
+
     /// The owner's messages were handed over: `change_before_send` takes hold.
     pub fn handed_over(&mut self) {
         if let Some((matching, changed)) = self.change_before_send.take() {

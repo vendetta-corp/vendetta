@@ -604,7 +604,9 @@ def becoming():
                     seen = procs.environ(process.pid)
                 except OSError:
                     break
-                assert seen is None or f'{reaper.RUN}=becoming'.encode() in seen.split(b'\0') or not procs.alive(process.pid), seen
+                # One that ends has none either, a while before it is gone (4 is the kernel's PF_EXITING).
+                assert (seen is None or f'{reaper.RUN}=becoming'.encode() in seen.split(b'\0')
+                        or (now := procs.stat(process.pid)) is None or now[1] & 4), (seen, now)
     # The other pass runs beside this one.
     token = f'became-{os.getpid()}'
     child = subprocess.Popen([PYTHON, '-c', STAY], env={**os.environ, reaper.RUN: token})

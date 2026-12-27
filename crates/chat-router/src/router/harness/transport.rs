@@ -513,6 +513,9 @@ impl Transport for FakeTransport {
         if !harness.holds_behind_questions {
             return Ok(false);
         }
+        if !harness.shows_waiting(message_id) {
+            return Ok(false);
+        }
         harness.cancellables.push(message_id.into());
         Ok(true)
     }
@@ -527,9 +530,7 @@ impl Transport for FakeTransport {
             return Ok(false);
         }
         // As the apps: a reason only for a message that is marked waiting.
-        let mut shown = harness.input_deliveries.iter().rev();
-        let last = shown.find(|(id, _)| id == message_id);
-        if last.is_none_or(|(_, last)| *last != Some(crate::app_wire::Receipt::Waiting)) {
+        if !harness.shows_waiting(message_id) {
             return Ok(false);
         }
         harness.waits.push((message_id.into(), why.into()));
