@@ -234,7 +234,10 @@ fn drawn(log: &Log, chat: &str, apps: &[Drawn], most: usize) -> Result<Vec<(Draw
                     found.extend(Drawn::of(row.kind, &row.text).map(|entry| (entry, row.at_ms)));
                 }
             }
-            after = Some(row);
+            // A decision is noted after the reply it was read with, before what takes that back.
+            if !is(&row, |data| data["what"] == super::part::DECISION) {
+                after = Some(row);
+            }
         }
         if !page.more || found.len() >= most {
             break;

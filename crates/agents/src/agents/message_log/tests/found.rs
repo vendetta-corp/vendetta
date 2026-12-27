@@ -463,3 +463,64 @@ fn a_chat_that_waits_for_its_turn_is_wrong_only_once_the_row_stands_still() {
     assert_eq!(look(5), (1, 1));
     assert_eq!(look(6), (0, 0));
 }
+
+/// A permission's decision is written with the part its call was read in: between a reply and what
+/// takes that back, when that comes later.
+#[test]
+fn a_reply_taken_back_after_a_decision_is_no_difference() {
+    let desk = Desk::new("constant-decided");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let start = crate::agents::discovery::process_start(std::process::id());
+    keeper.targets.get_mut(&key()).unwrap().process = Some((std::process::id(), start));
+    keeper.asks = |_, _| {
+        let end = |call: &str| vendetta_harness::native::DialogEnd {
+            call: call.into(),
+            tool: "Bash".into(),
+            allowed: true,
+            at_ms: 7,
+            subagent: false,
+            owner: true,
+        };
+        Some(Told {
+            fates: Vec::new(),
+            rows: Vec::new(),
+            dialog_ends: ["back-tool", "passed-tool"].map(end).into(),
+        })
+    };
+    let feedback = format!(
+        "Stop hook feedback:\n{}",
+        vendetta_harness::native::LINKS_NOTICE
+    );
+    for (name, next, what) in [
+        ("back", &*feedback, "sent_back"),
+        ("passed", "Continue", "continued"),
+    ] {
+        let mut turn = desk.turn(name);
+        if what == "continued" {
+            turn[4]["isApiErrorMessage"] = json!(true);
+            turn[4]["error"] = json!("server_error");
+            turn[4]["message"]["model"] = json!("<synthetic>");
+        }
+        desk.write(&turn);
+        desk.read(&mut keeper);
+        let mut record = desk.record(&format!("{name}-next"), "user", "", json!(next));
+        match what {
+            "continued" => record["origin"] = json!({"kind": "plugin", "name": "vendetta"}),
+            _ => record["isMeta"] = json!(true),
+        }
+        desk.write(&[record]);
+        desk.write(&desk.turn(&format!("after-{name}")));
+        desk.read(&mut keeper);
+        let said: Vec<Value> = (rows(&keeper).iter())
+            .filter(|row| row.kind == Kind::Notice)
+            .map(|row| serde_json::from_str(row.data.as_deref().unwrap()).unwrap())
+            .collect();
+        let last = said[said.len() - 2..].iter().map(|data| &data["what"]);
+        assert_eq!(last.collect::<Vec<_>>(), ["decision", what]);
+        let taken = format!("{MARK} done {name}");
+        assert!(desk.apps().iter().all(|entry| entry.text != taken));
+        keeper.check(&desk.claude, &key()).unwrap();
+        assert!(of(Found::History).is_empty(), "{what}");
+    }
+}
