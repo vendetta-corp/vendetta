@@ -152,8 +152,8 @@ export class LogReader {
         if (this.book !== book) return;
         const done = outcome.kind === "done";
         const changed = JSON.parse(done ? book.answered(ask.id, JSON.stringify(outcome.value ?? null)) : book.failed(ask.id)) as Changed;
-        // A connection that ended says so itself, and the next one asks again.
-        if (!done && this.app.isOnline && ask.args.before !== undefined) this.app.showToast("Earlier messages couldn't be read", true);
+        // A connection that ended says so itself, and the next one asks again; so does the book for a gap it fills.
+        if (!done && this.app.isOnline && ask.args.before !== undefined && changed.again_ms === undefined) this.app.showToast("Earlier messages couldn't be read", true);
         if (changed.gone.length) this.forgetFiles(changed.gone.map(([worker, chat]) => logBlobs(worker, chat)));
         if (changed.again_ms !== undefined) this.askAgain(changed.again_ms);
         if (changed.list) {

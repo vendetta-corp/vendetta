@@ -32,8 +32,8 @@ export interface LogStand {
   as_of?: number;
   failed: boolean;
   gone: boolean;
-  /** So much was new that what was shown is let go: these are its newest rows. */
-  jumped: boolean;
+  /** So much was new that what was shown is let go: these are its newest rows. Another number each time, 0 while it is not so. */
+  jumped: number;
 }
 
 /** A computer whose log the server can't read now (`log::Unreadable`). */

@@ -69,7 +69,7 @@ pub struct KitLogStand {
     pub as_of: Option<i64>,
     pub failed: bool,
     pub gone: bool,
-    pub jumped: bool,
+    pub jumped: u32,
 }
 
 /// What the attachment IDs of a chat's files start with: a deleted one's go by it.
