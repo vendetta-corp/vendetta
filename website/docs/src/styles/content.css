@@ -365,8 +365,8 @@
 .sl-markdown-content td code {
   overflow-wrap: normal;
 }
-/* A long value breaks rather than push what follows it out of the page; a name stays whole. */
-.sl-markdown-content td code.vt-words {
+/* A long value or command breaks rather than run out of the page; a name stays whole. */
+.sl-markdown-content :is(td, h2, h3, h4) code.vt-words {
   white-space: normal;
 }
 .sl-markdown-content td:not(:first-child) code:not(.vt-nowrap) {
