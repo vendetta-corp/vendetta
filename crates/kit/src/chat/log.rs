@@ -17,9 +17,14 @@ pub(super) struct Logged {
     read: bool,
 }
 
-/// Up to which of a chat's messages none names its row, as those of a server from before they did.
-fn unnamed_upto(messages: &[Message]) -> u64 {
-    let unnamed = messages.iter().take_while(|m| m.history || !m.names_row());
+/// Of the messages of a chat that goes, for the one they move to: its `Topic::unnamed`, and their
+/// `newest_unnamed`, which counts where it never got a `log`.
+pub(super) type Unnamed = (Option<u64>, u64);
+
+/// The newest of a chat's messages that names no row, wherever it stands: a server that names them may
+/// have brought older ones since.
+pub(super) fn newest_unnamed(messages: &[Message]) -> u64 {
+    let unnamed = messages.iter().filter(|m| !m.history && !m.names_row());
     unnamed.map(Message::numeric_id).max().unwrap_or(0)
 }
 
@@ -100,26 +105,33 @@ impl Chat {
         }
     }
 
-    /// `Topic::unnamed` of messages of a chat that goes, for the one they move to.
-    pub(super) fn unnamed_of(&self, topic: Option<&str>, messages: &[Message]) -> u64 {
-        let known = topic.and_then(|topic| self.state.topics.get(topic)?.unnamed);
-        known.unwrap_or_else(|| unnamed_upto(messages))
+    /// Before messages of another chat move to `topic`: what of them is from before stays so.
+    pub(super) fn joins(&mut self, topic: &str, (known, newest): Unnamed) {
+        let own = newest_unnamed(self.list(topic));
+        if let Some(topic) = self.state.topics.get_mut(topic)
+            && (known.is_some() || topic.unnamed.is_some())
+        {
+            let unnamed = known.unwrap_or(newest).max(topic.unnamed.unwrap_or(own));
+            topic.unnamed = Some(unnamed);
+        }
     }
 
-    /// Messages of another chat moved to `topic`, of which none up to `unnamed` names its row.
-    pub(super) fn joins(&mut self, topic: &str, unnamed: u64) {
-        if let Some(own) = (self.state.topics.get_mut(topic)).and_then(|t| t.unnamed.as_mut()) {
-            *own = unnamed.max(*own);
-        }
+    /// What was set aside (`unclaimed`) of the chat `fleet_key` names, and what `joins` takes of it.
+    pub(super) fn claim(&mut self, fleet_key: &str) -> Option<(Vec<Message>, Unnamed)> {
+        let held = self.state.unclaimed.remove(fleet_key)?;
+        let known = self.state.unclaimed_unnamed.remove(fleet_key);
+        let newest = newest_unnamed(&held);
+        Some((held, (known, newest)))
     }
 
     /// A chat got its `log`, if this is the first time: what is held of it is from before.
     pub(super) fn names_rows_from_here(&mut self, k: &str) {
-        let unnamed = unnamed_upto(self.list(k));
-        if let Some(topic) = self.state.topics.get_mut(k)
-            && topic.log.is_some()
-        {
-            topic.unnamed.get_or_insert(unnamed);
+        let is_first = |topic: &Topic| topic.log.is_some() && topic.unnamed.is_none();
+        if self.state.topics.get(k).is_some_and(is_first) {
+            let unnamed = newest_unnamed(self.list(k));
+            if let Some(topic) = self.state.topics.get_mut(k) {
+                topic.unnamed = Some(unnamed);
+            }
         }
     }
 

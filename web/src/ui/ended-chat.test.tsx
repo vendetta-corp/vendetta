@@ -1,6 +1,6 @@
 // An exited chat whose conversation can't continue says why in place of the composer, with Delete.
 import { expect, test } from "vitest";
-import { go, mock, openApp, row, screen, waitFor, within } from "../test/app";
+import { chatTitle, go, mock, openApp, row, screen, waitFor, within } from "../test/app";
 
 test("a chat that can't continue says why before anything is written, and offers Delete", async () => {
   const { user } = await openApp("#/topic/t8");
@@ -30,8 +30,8 @@ test("a chat that can't continue hears nobody: a voice link says so, its menu of
   go("#/voice/t8");
   await waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent(/^Health check can't hear you now$/));
   expect(store.voiceMode).toBeUndefined();
-  const chat = within(await screen.findByRole("main", { name: "Health check" }));
-  await user.click(chat.getByRole("button", { name: "More" }));
+  await screen.findByRole("main", { name: "Health check" });
+  await user.click(chatTitle("Health check"));
   await screen.findByRole("menuitem", { name: "Delete agent and chat…" });
   expect(screen.queryByRole("menuitem", { name: /voice/i })).toBeNull();
 });

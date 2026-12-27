@@ -430,13 +430,48 @@ impl Router {
     }
 
     /// Whether history lists the conversation as running.
-    fn history_running(&mut self, key: &str) -> Result<bool> {
+    pub(super) fn history_running(&mut self, key: &str) -> Result<bool> {
         let history = self.call("list_history", json!({"conversation_key": key}))?;
         Ok(history["entries"].as_array().is_some_and(|entries| {
             entries
                 .iter()
                 .any(|entry| entry["conversation_key"] == key && entry["exited"] == false)
         }))
+    }
+
+    /// The agent of topic `index` where it ended, or is being stopped, and its worker saves
+    /// `update` and starts it again for that.
+    pub(super) fn ended_target(
+        &mut self,
+        index: usize,
+        update: &Incoming,
+    ) -> Result<Option<Agent>> {
+        let text = update.text.as_deref().unwrap_or_default();
+        let topic = &self.state.topics[index];
+        let key = topic.conversation_key.clone();
+        if !topic.session_known || commands::new_command(text) || !self.savable(update, &key) {
+            return Ok(None);
+        }
+        let agents = self.discover()?;
+        let topic = &self.state.topics[index];
+        let exiting = matches!(topic.pending, Some(Pending::Terminate { .. }));
+        let ended = match agents.iter().find(|agent| agent.conversation_key == key) {
+            Some(agent) => (unique(&agents, agent) && (exiting || waiting::stopping(agent)))
+                .then(|| agent.clone()),
+            None if self.partial_listing || self.unnamed(index) => None,
+            None => match self.exit_entry(&key)? {
+                Some(entry) => listed_agent(&entry)?,
+                None => None,
+            },
+        };
+        let Some(mut agent) = ended else {
+            return Ok(None);
+        };
+        let saves = agent.shared.is_none()
+            && agent.provider == self.state.topics[index].provider
+            && self.goes_saved(update, &agent);
+        agent.stopping_ms = Some(vendetta_protocol::now_ms_i64());
+        Ok(saves.then_some(agent))
     }
 
     /// Only a newly claimed owner prompt may call this; polling never launches.

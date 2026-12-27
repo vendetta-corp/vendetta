@@ -275,6 +275,7 @@ impl Harness for Echo {
     fn prompt(&self, prompt: &crate::wire::SharedPrompt) -> Result<crate::wire::Took> {
         Ok(match prompt.text.as_str() {
             "/new" => crate::wire::Took::Typed { switches: true },
+            "lost" => return Err(vendetta_protocol_rt::Uncertain("It ended".into()).into()),
             _ if prompt.session_id == "s1" => crate::wire::Took::Taken,
             _ => crate::wire::Took::Refused("It does not run it".into()),
         })
@@ -507,6 +508,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
         path: "/t/a.jsonl".into(),
     }];
     let launch = LaunchRequest {
+        session: None,
         choice: Choice {
             model: Some("m".into()),
             effort: Some("high".into()),
@@ -951,6 +953,44 @@ fn a_harness_that_trickles_its_answer_is_cut_off_at_the_deadline() {
     );
     // The call's deadline is 2 s, however long the trickle goes on.
     assert!(started.elapsed() < Duration::from_millis(4500));
+}
+
+/// Once the harness has a prompt, no answer means that it may have arrived; its own error says
+/// which it is, and a read did nothing.
+#[test]
+fn only_a_prompt_the_harness_had_is_uncertain_without_its_answer() {
+    use vendetta_protocol_rt::uncertain;
+    let prompt = crate::wire::SharedPrompt {
+        server: crate::wire::Process {
+            pid: 1,
+            start: "1".into(),
+        },
+        session_id: "s1".into(),
+        text: "hi".into(),
+    };
+    let answers = |answer: &'static str| {
+        stand_in(move |stream| {
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            let _ = (&stream).write_all(answer.as_bytes());
+        })
+    };
+    let (_directory, ends) = answers("");
+    let error = ends.prompt(&prompt).unwrap_err();
+    assert!(uncertain(&error) && unavailable(&error), "{error:#}");
+    let error = ends.user_input_since(&watch()).unwrap_err();
+    assert!(!uncertain(&error) && unavailable(&error), "{error:#}");
+    let (_directory, garbled) = answers("no answer\n");
+    assert!(uncertain(&garbled.prompt(&prompt).unwrap_err()));
+    let (_directory, _path, says) = served(echo());
+    let lost = crate::wire::SharedPrompt {
+        text: "lost".into(),
+        ..prompt.clone()
+    };
+    let error = says.prompt(&lost).unwrap_err();
+    assert!(uncertain(&error) && !unavailable(&error), "{error:#}");
+    let (_directory, refuses) = answers("{\"error\":\"invalid: uncertain\"}\n");
+    assert!(!uncertain(&refuses.prompt(&prompt).unwrap_err()));
 }
 
 #[test]

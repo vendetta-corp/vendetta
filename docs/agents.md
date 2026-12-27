@@ -279,11 +279,12 @@ ephemeral_after = "30m" # 1m to 6d; ephemeral conversations, even with enabled =
 ```
 
 A pattern matches anywhere in the name unless anchored: `"^coach$"` is that project
-alone. Auto-delete leaves kept and skipped conversations, live agents, those a schedule
-reuses or targets, the Master, a manager whose team has members, and a member whose
-manager runs. `after` stays under the history's seven days, which a pass needs to see a
-conversation. The worker runs a pass soon after the setting changes, then every ten
-minutes. Exited rows it will delete say when ("deletes in 2d").
+alone. Auto-delete leaves kept and skipped conversations, live agents, those a message
+still waits for, those a schedule reuses or targets, the Master, a manager whose team
+has members, and a member whose manager runs. `after` stays under the history's seven
+days, which a pass needs to see a conversation. The worker runs a pass soon after the
+setting changes, then every ten minutes. Exited rows it will delete say when ("deletes
+in 2d").
 
 ```sh
 vendetta agent auto-delete --dry-run   # what the next pass would delete, and why the rest stay

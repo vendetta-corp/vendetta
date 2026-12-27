@@ -20,6 +20,9 @@ pub(super) struct Owed {
     /// The process that took it is gone: its worker is to be asked.
     #[serde(skip)]
     ask: bool,
+    /// Its agent ran as far as that process knew.
+    #[serde(skip)]
+    ran: bool,
     /// How often its worker answered, and did not take it back.
     #[serde(skip)]
     missed: u8,
@@ -69,6 +72,11 @@ impl State {
         }
         for owed in &mut owed {
             owed.ask = true;
+            owed.ran = self.topics.iter().any(|topic| {
+                topic.destination.as_ref() == Some(&owed.destination)
+                    && !topic.closed
+                    && !matches!(topic.pending, Some(Pending::Terminate { .. }))
+            });
         }
         self.owed = owed;
     }
@@ -106,6 +114,7 @@ impl Router {
                 message: message.clone(),
                 cancel: false,
                 ask: false,
+                ran: false,
                 missed: 0,
             });
         }
@@ -230,6 +239,20 @@ impl Router {
                 continue;
             }
             self.end_held(&owed.destination, &owed.message, None);
+            // Sent again it would start an agent that someone closed after it.
+            if owed.ran && self.closed_since(&owed) {
+                if self.transport.capabilities().owner_chat {
+                    let _ = self.effect()?.acknowledge_input(
+                        &owed.destination,
+                        &owed.message,
+                        InputOutcome::Rejected,
+                    );
+                }
+                if !self.notice_pending(&owed.destination) {
+                    let _ = self.notice(&owed.destination, "A message here did not reach the agent before it was closed, so it was not sent. Send it again to start the agent.");
+                }
+                continue;
+            }
             let again = self
                 .effect()?
                 .input_lost(&owed.destination, &owed.message, &owed.request)
@@ -242,6 +265,19 @@ impl Router {
             self.save()?;
         }
         self.ask_owed()
+    }
+
+    /// Whether someone closed the agent that `owed` was for.
+    fn closed_since(&mut self, owed: &Owed) -> bool {
+        let Some(key) = self.owed_key(owed).cloned() else {
+            return false;
+        };
+        let runs = self.discover().is_ok_and(|agents| {
+            let mut agents = agents.iter();
+            agents.any(|agent| agent.conversation_key == key)
+        });
+        let ended = (!runs).then(|| self.exit_entry(&key).ok().flatten());
+        ended.flatten().is_some_and(|entry| entry["closed"] == true)
     }
 
     /// The conversation to ask about `owed`: none once its chat is gone.

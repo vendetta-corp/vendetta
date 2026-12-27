@@ -336,8 +336,8 @@ impl State {
     /// The state as it loads: topics out of step never keep the rest from
     /// loading. A delivered final's reference follows its topic's key, or is
     /// cleared when it names another conversation; a retired twin sharing a
-    /// live topic's key goes; records naming no topic of theirs go; each topic
-    /// the checks fail on goes, with its history cursor; and if the state
+    /// live topic's key goes; records naming no topic of theirs, or a chat no
+    /// topic holds, go; each topic the checks fail on goes; and if the state
     /// still fails, the one topic whose removal lets the rest load goes. Each
     /// is logged. A deleted topic forgets its delivery ([`Topic::forget_delivery`]).
     pub(crate) fn repaired(mut self, transport: &dyn Transport) -> Result<Self> {
@@ -375,6 +375,7 @@ impl State {
             );
         }
         self.drop_orphan_idle_records();
+        self.drop_unbound(transport);
         // Each topic the checks fail on goes, with what names its chat, until
         // the checks pass or fail on no topic.
         let error = loop {
@@ -386,11 +387,8 @@ impl State {
                 break error;
             };
             let topic = self.topics.remove(index);
-            if let Some(destination) = &topic.destination {
-                self.history
-                    .retain(|cursor| cursor.destination != *destination);
-            }
             self.drop_orphan_idle_records();
+            self.drop_unbound(transport);
             let hash = vendetta_protocol::reference::key_hash(&topic.conversation_key);
             eprintln!(
                 "{platform} messaging: dropped conversation {hash}'s topic, which kept the state from loading: {error:#}"
@@ -408,6 +406,7 @@ impl State {
                 continue;
             };
             rest.drop_orphan_idle_records();
+            rest.drop_unbound(transport);
             if rest.validate(transport).is_ok() {
                 let hash = vendetta_protocol::reference::key_hash(&topic.conversation_key);
                 eprintln!(
@@ -417,6 +416,30 @@ impl State {
             }
         }
         Err(error)
+    }
+
+    /// What names a chat no topic holds, as one whose share ended or whose
+    /// conversation has a new chat, goes: its read position, and where chats
+    /// are grouped a notice or an update left uncertain there.
+    fn drop_unbound(&mut self, transport: &dyn Transport) {
+        let topics = &self.topics;
+        let bound = |destination: &Destination| {
+            destination.thread.is_none()
+                || topics
+                    .iter()
+                    .any(|topic| topic.destination.as_ref() == Some(destination))
+        };
+        let named = self.history.len() + self.notices.len();
+        self.history.retain(|cursor| bound(&cursor.destination));
+        if transport.capabilities().groups_projects {
+            self.notices.retain(|notice| bound(&notice.destination));
+            self.update.take_if(|update| !bound(&update.destination));
+        }
+        let gone = named - self.history.len() - self.notices.len();
+        if gone > 0 {
+            let platform = &self.platform;
+            eprintln!("{platform} messaging: dropped {gone} records of chats that are gone");
+        }
     }
 
     /// A retired topic of a conversation (deleted, superseded, settled) whose

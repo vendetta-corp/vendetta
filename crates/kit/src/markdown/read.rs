@@ -1,6 +1,6 @@
 //! The parser's events as the blocks clients draw.
 use super::escape;
-use super::file::{File, file};
+use super::file::{File, file, picture};
 use super::half_typed::{self, GUARD};
 use super::inline::{self, TextRun};
 use super::lines::{content, folded};
@@ -29,8 +29,19 @@ pub(super) fn blocks(text: &str, out: &mut Vec<Block>) {
     parsed(text, 0, out);
 }
 
-/// `looks`: how often what the parser took has been put back.
-fn parsed(text: &str, looks: u8, out: &mut Vec<Block>) {
+/// [`blocks`] of a text that may still be typed.
+pub(super) fn typed_blocks(text: &str, out: &mut Vec<Block>) {
+    let whole = out.len();
+    // Where the parser finds no picture after all, as in code, the text is read as it is.
+    if half_typed::picture(text).is_none_or(|text| !parsed(&text, 0, out)) {
+        out.truncate(whole);
+        parsed(text, 0, out);
+    }
+}
+
+/// `looks`: how often what the parser took has been put back. Whether a half-typed picture was
+/// among them.
+fn parsed(text: &str, looks: u8, out: &mut Vec<Block>) -> bool {
     let mut reader = Reader::new(text);
     let mut parser = Parser::new_ext(text, options()).into_offset_iter();
     for (event, range) in parser.by_ref() {
@@ -47,8 +58,9 @@ fn parsed(text: &str, looks: u8, out: &mut Vec<Block>) {
         .map(|(_, definition)| definition.span.start)
         .collect();
     if plain.is_empty() || looks > 1 {
+        let typing = reader.typing;
         out.append(&mut reader.finish());
-        return;
+        return typing;
     }
     if looks == 0 {
         plain.sort_unstable();
@@ -68,7 +80,7 @@ fn parsed(text: &str, looks: u8, out: &mut Vec<Block>) {
         last = at;
     }
     marked.push_str(&text[last..]);
-    parsed(&marked, looks + 1, out);
+    parsed(&marked, looks + 1, out)
 }
 
 /// One line that is inline Markdown whatever it starts with.
@@ -135,6 +147,8 @@ struct Reader<'a> {
     text: &'a str,
     /// Where the text ends but for blank space.
     typed: usize,
+    /// It has a picture that is still being typed.
+    typing: bool,
     blocks: Vec<Block>,
     levels: Vec<Level>,
     /// Quotes, lists and items open past [`DEEPEST`].
@@ -168,6 +182,7 @@ impl<'a> Reader<'a> {
         Self {
             text,
             typed: text.trim_end().len(),
+            typing: false,
             blocks: Vec::new(),
             levels: Vec::new(),
             deeper: 0,
@@ -569,21 +584,31 @@ impl<'a> Reader<'a> {
     }
 
     /// A link or an image opens. One that may not lead to its target shows as written:
-    /// `handlers[name](event)`, `<key:value>`; to a file, as [`file`] says. An email address becomes a link with the bare ones.
+    /// `handlers[name](event)`, `<key:value>`; to a file, as [`file`] says. A picture that comes as
+    /// its own message is its description, or its name. An email address becomes a link with the bare ones.
     fn link(&mut self, target: &str, range: Range<usize>, kind: LinkType, image: bool) {
         let mut open = self.around();
         let source = self.text;
         let from = range.start + 1 + usize::from(image);
         let address = target.replace(GUARD, "");
-        let own = inline::link_target(&address);
+        let typing = image && address.is_empty() && !target.is_empty();
+        self.typing |= typing;
+        let sent = match image {
+            true if typing => Some(String::new()),
+            true => picture(&address),
+            false => None,
+        };
+        let own = inline::link_target(&address).filter(|_| sent.is_none());
         // An image that is a link's text leads where the link does.
         if open.link.is_none() {
             open.link = own.map(|link| (range.start + 1, link.into()));
         }
-        let raw = own.is_none() && !(kind == LinkType::Email && inline::is_email(target));
+        let raw = own.is_none()
+            && sent.is_none()
+            && !(kind == LinkType::Email && inline::is_email(target));
         open.from = from;
         open.linked = true;
-        open.style.image |= image && !raw;
+        open.style.image |= image && own.is_some();
         self.passed = from;
         open.tail = Tail::Drawn;
         if raw {
@@ -607,7 +632,7 @@ impl<'a> Reader<'a> {
         self.open.push(open);
         if unnamed && !raw {
             // One with no text shows its address.
-            self.push(target, false);
+            self.push(sent.as_deref().unwrap_or(target), false);
         }
     }
 

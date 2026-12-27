@@ -99,6 +99,7 @@ fn running(state: &mut State, topic: &str) {
             turn_started_ms: None,
             permission_mode: None,
             choice_ms: None,
+            compacting_ms: None,
         },
     )]);
     state.set_live_states(&live);

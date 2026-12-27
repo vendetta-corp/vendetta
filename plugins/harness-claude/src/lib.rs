@@ -154,6 +154,7 @@ impl Plugin for Claude {
                 DeliversNow,
                 NativeReports,
                 NamesAtLaunch,
+                SessionAtLaunch,
                 ResumesFromFile,
                 ChangesModelLive,
                 SessionProfiles,
@@ -305,6 +306,10 @@ impl Plugin for Claude {
 
     fn name_arguments(&self, name: &str) -> Vec<String> {
         vec!["--name".into(), name.into()]
+    }
+
+    fn session_arguments(&self, id: &str) -> Vec<String> {
+        vec!["--session-id".into(), id.into()]
     }
 
     /// Vendetta launches are explicit: a new project does not stop at

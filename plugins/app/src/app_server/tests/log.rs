@@ -232,3 +232,79 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
     let refused = log(&mut socket, "delete", json!({"worker": WORKER}));
     assert_eq!(refused["ok"], false, "{refused}");
 }
+
+/// Each prompt of a chat several people have begins with a line naming who sent it.
+#[test]
+fn a_shared_chats_rows_say_whose_each_message_is_and_never_the_line_that_does() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let conversation = key("conversation", &["claude", "shared"]);
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let people = asked.clone();
+    let _worker = Worker::serve(path.clone(), move |method, _| {
+        let row = |key: i64, line: &str, origin: Value| {
+            json!({"chat": "c", "key": key, "n": key, "rev": key, "kind": "message", "at_ms": key,
+                "text": format!("Vendetta: from {line}.\nwords {key}"), "data": {"origin": origin}})
+        };
+        Reply::Ok(match method {
+            "people" => {
+                people.fetch_add(1, Ordering::Relaxed);
+                json!({"me": {"name": "georgi", "display_name": "Georgi", "admin": true}, "people": []})
+            }
+            "chat_log" => json!({"computers": [{"worker": WORKER, "at": at(7)}]}),
+            "chat_log_chats" => json!({"more": false, "chats": [{"id": "c", "harness": "claude",
+                "conversation": conversation, "created_ms": 1, "n": 7, "at_ms": 9, "read_n": 0}]}),
+            "chat_log_page" => json!({"more": false, "at": at(7), "rows": [
+                row(1, "\"Georgi\"", Value::Null),
+                row(2, "\"Ana\"", Value::Null),
+                row(3, "\"Ana\"", json!({"kind": "person", "name": "Ana"})),
+                row(4, "\"Ana\" (agent \"Shopper\")", Value::Null),
+                row(5, "\"Georgi\" (agent \"Helper\")", json!({"kind": "agent", "name": "Helper"})),
+                row(6, "\"Georgi\"", json!({"kind": "worker", "name": "Team update"})),
+                // His own words, of which the worker remembers only that Ana said the same.
+                row(7, "\"Georgi\"", json!({"kind": "person", "name": "Ana"})),
+            ]}),
+            _ => json!({}),
+        })
+    });
+    let fixture = fixture_of(Some(path.to_str().unwrap()), IDLE, true);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type": "log", "request": "page", "action": "page",
+            "args": {"worker": WORKER, "chat": "c"}}),
+    );
+    let page = loop {
+        let answer = next(&mut socket);
+        if answer["type"] == "log_result" {
+            break answer;
+        }
+    };
+    let rows = page["value"]["rows"].as_array().unwrap();
+    let texts: Vec<_> = rows
+        .iter()
+        .map(|row| row["message"]["text"].clone())
+        .collect();
+    let words: Vec<_> = (1..=7).map(|key| json!(format!("words {key}"))).collect();
+    assert_eq!(texts, words);
+    let whose: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let origin = &row["message"]["origin"];
+            json!([origin["kind"], origin["name"], origin["via"]["name"]])
+        })
+        .collect();
+    assert_eq!(
+        whose,
+        [
+            json!([null, null, null]),
+            json!(["person", "Ana", null]),
+            json!(["person", "Ana", null]),
+            json!(["person", "Ana", "Shopper"]),
+            json!(["agent", "Helper", null]),
+            json!(["worker", "Team update", null]),
+            json!([null, null, null]),
+        ]
+    );
+    assert_eq!(asked.load(Ordering::Relaxed), 1, "asked once, and kept");
+}

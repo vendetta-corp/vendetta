@@ -185,8 +185,12 @@ fn tool(line: &str) -> Option<Block> {
 #[cfg_attr(feature = "ffi", uniffi::export(name = "markdown_blocks"))]
 pub fn blocks(text: &str) -> Vec<Block> {
     let mut out = Vec::new();
-    for piece in lines::pieces(text) {
+    let mut pieces = lines::pieces(text).into_iter().peekable();
+    while let Some(piece) = pieces.next() {
         match piece {
+            lines::Piece::Text(text) if pieces.peek().is_none() => {
+                read::typed_blocks(&text, &mut out);
+            }
             lines::Piece::Text(text) => read::blocks(&text, &mut out),
             lines::Piece::Tool(block) => out.push(block),
         }

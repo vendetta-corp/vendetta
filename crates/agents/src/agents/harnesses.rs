@@ -587,6 +587,17 @@ pub fn name_arguments(provider: &str, name: &str) -> Result<Vec<String>> {
         .arguments)
 }
 
+/// The arguments that give `provider`'s new conversation the id `session`.
+pub fn session_arguments(provider: &str, session: &str) -> Result<Vec<String>> {
+    Ok(harness_link::held(provider)?
+        .get()
+        .launch(&LaunchRequest {
+            session: Some(session.into()),
+            ..LaunchRequest::default()
+        })?
+        .arguments)
+}
+
 /// The arguments that give `provider`'s new process the owner's workflows `text`.
 pub fn instructions_arguments(provider: &str, text: &str) -> Result<Vec<String>> {
     Ok(harness_link::held(provider)?

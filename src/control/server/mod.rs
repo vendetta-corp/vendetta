@@ -140,9 +140,18 @@ pub(crate) fn begin_listing() {
     vendetta_agents::agents::harness_plugins::await_declared(by);
 }
 
-/// A listing with every terminal and harness in it is done.
-pub(super) fn listed() {
-    *LISTING.lock().unwrap() = None;
+/// The start under way as a listing begins, for [`listed`].
+pub(super) fn start_now() -> Option<Instant> {
+    *LISTING.lock().unwrap()
+}
+
+/// A listing with every terminal and harness in it is done, begun during `start`: one begun
+/// before says nothing of a later start.
+pub(super) fn listed(start: Option<Instant>) {
+    let mut listing = LISTING.lock().unwrap();
+    if *listing == start {
+        *listing = None;
+    }
 }
 
 /// Whether a listing begun now may lack agents that run.

@@ -2,6 +2,7 @@
 //! as text, alone where the label says no more than it does. What may be code stays as written.
 use super::half_typed::GUARD;
 use super::inline::unescaped;
+use crate::link::percent_decoded;
 use std::ops::Range;
 
 pub(super) enum File {
@@ -53,6 +54,22 @@ pub(super) fn file(text: &str, range: &Range<usize>, address: &str) -> Option<Fi
         .strip_prefix(named.as_str())
         .is_some_and(|rest| named.is_empty() || rest.is_empty() || rest.starts_with([':', '-']));
     same.then(|| File::Alone(address.to_owned()))
+}
+
+/// The file's name, if a picture's `address` is one an agent's reply is sent with, as a message of
+/// its own: of `vendetta_media::image_reference_path`, those outside its session.
+pub(super) fn picture(address: &str) -> Option<String> {
+    let path = address.strip_prefix("file://").unwrap_or(address);
+    let local = path.starts_with('/') && !path.starts_with("//") && !address.contains(['?', '#']);
+    if !local || path.len() == address.len() && path.contains(':') || address.len() > 4096 {
+        return None;
+    }
+    let path = percent_decoded(path);
+    let name = path.rsplit('/').next()?;
+    let (stem, extension) = name.rsplit_once('.')?;
+    let sent = ["jpg", "jpeg", "png", "webp"];
+    let sent = sent.iter().any(|one| extension.eq_ignore_ascii_case(one));
+    (sent && !stem.is_empty() && !path.contains(char::is_control)).then(|| name.to_owned())
 }
 
 /// A path and its line, `12`, `12:3` or `12-20`, empty without one; none where what follows the

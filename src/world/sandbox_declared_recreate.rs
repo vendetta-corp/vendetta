@@ -26,6 +26,38 @@ manager = "lead"
 brief = "HELPER BRIEF"
 "#;
 
+const TIMERS: [(&str, &str); 5] = [
+    ("VENDETTA_TEST_PROJECT_READ_MS", "100"),
+    ("VENDETTA_TEST_FAST_RESTARTS", "1"),
+    ("VENDETTA_TEST_AGENT_SCAN_MS", "100"),
+    ("VENDETTA_TEST_LINK_REFRESH_MS", "100"),
+    ("VENDETTA_TEST_SANDBOX_GONE_MS", "300"),
+];
+
+/// The owner trusts the sandbox's project file in `folder`, once the host read it.
+fn trust(host: &Host, folder: &str) {
+    let owner = host.worker.owner();
+    let mut hash = Value::Null;
+    wait("the sandbox's project file", || {
+        let files = host.worker.call("project_files", json!({})).unwrap();
+        hash = files["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|file| file["folder"] == folder)
+            .map(|file| file["hash"].clone())
+            .unwrap_or(Value::Null);
+        !hash.is_null()
+    });
+    host.worker
+        .as_agent(
+            &owner,
+            "trust_project",
+            json!({"folder": folder, "trusted": true, "hash": hash}),
+        )
+        .unwrap();
+}
+
 /// Each declared agent's state, as the host's project files give it.
 fn states(host: &Host, folder: &str) -> Vec<(String, String)> {
     let files = host.worker.call("project_files", json!({})).unwrap();
@@ -55,43 +87,13 @@ fn declared(host: &Host, id: &str) -> Option<Value> {
 
 #[test]
 fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated() {
-    let host = Host::start_with(
-        "host",
-        &[NAME],
-        "",
-        &[
-            ("VENDETTA_TEST_PROJECT_READ_MS", "100"),
-            ("VENDETTA_TEST_FAST_RESTARTS", "1"),
-            ("VENDETTA_TEST_AGENT_SCAN_MS", "100"),
-            ("VENDETTA_TEST_LINK_REFRESH_MS", "100"),
-            ("VENDETTA_TEST_SANDBOX_GONE_MS", "300"),
-        ],
-    );
+    let host = Host::start_with("host", &[NAME], "", &TIMERS);
     host.create(NAME);
     super::commit(&host.repos[NAME], "vendetta.toml", FILE);
     let inside = host.inside(NAME);
     let folder = inside.run(|| vendetta_instance::var("VENDETTA_PROJECT_DIR").unwrap());
     let history = inside.run(vendetta_agents::agents::history::directory);
-    let owner = host.worker.owner();
-    let mut hash = Value::Null;
-    wait("the sandbox's project file", || {
-        let files = host.worker.call("project_files", json!({})).unwrap();
-        hash = files["files"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|file| file["folder"] == folder.as_str())
-            .map(|file| file["hash"].clone())
-            .unwrap_or(Value::Null);
-        !hash.is_null()
-    });
-    host.worker
-        .as_agent(
-            &owner,
-            "trust_project",
-            json!({"folder": folder, "trusted": true, "hash": hash}),
-        )
-        .unwrap();
+    trust(&host, &folder);
     let mut before = Vec::new();
     wait("both declared agents briefed, with conversations", || {
         before = ["helper", "lead"]
@@ -196,4 +198,60 @@ fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated
     wait("the resumed helper reads running", || {
         states(&host, &folder).contains(&("helper".to_owned(), "running".to_owned()))
     });
+}
+
+/// Its worker restarted alone and lists it no more, as while it does not reach the
+/// agent's terminal: no exit, so the host starts nothing and calls nothing failed.
+#[test]
+fn a_declared_agent_its_sandbox_does_not_list_for_a_while_runs_on() {
+    let host = Host::start_with("host", &[NAME], "", &TIMERS);
+    host.create(NAME);
+    let file = "[agents.lead]\nname = \"Lead\"\nprovider = \"fixture\"\n";
+    super::commit(&host.repos[NAME], "vendetta.toml", file);
+    let folder = host
+        .inside(NAME)
+        .run(|| vendetta_instance::var("VENDETTA_PROJECT_DIR").unwrap());
+    trust(&host, &folder);
+    let is = |state: &str| states(&host, &folder) == [("lead".to_owned(), state.to_owned())];
+    let mut before = Value::Null;
+    wait("it runs", || {
+        before = declared(&host, "lead").unwrap_or(Value::Null);
+        // Noted with its conversation, by which it is looked for.
+        let files = host.worker.call("project_files", json!({})).unwrap();
+        let mut files = files["files"].as_array().unwrap().iter();
+        let noted = files.any(|file| {
+            file["folder"] == folder.as_str()
+                && file["agents"][0]["conversation_key"] == before["conversation_key"]
+        });
+        !before.is_null() && noted && is("running")
+    });
+    let watch = |ms: u64| {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < until {
+            assert!(
+                !is("failed"),
+                "{:?}",
+                host.worker.call("project_files", json!({}))
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+
+    let container = format!("{}{NAME}", super::sandbox::PREFIX);
+    let socket = host.boxes.tmux_socket(&container);
+    let away = socket.with_extension("away");
+    std::fs::rename(&socket, &away).unwrap();
+    host.boxes.restart_worker(&container).unwrap();
+    wait("the host lists it no more", || {
+        declared(&host, "lead").is_none()
+    });
+    watch(3000);
+    std::fs::rename(&away, &socket).unwrap();
+    wait("the host lists it again", || {
+        declared(&host, "lead").is_some()
+    });
+    watch(3000);
+    assert!(is("running"), "{:?}", states(&host, &folder));
+    let after = declared(&host, "lead").unwrap();
+    assert_eq!(after["process_key"], before["process_key"]);
 }

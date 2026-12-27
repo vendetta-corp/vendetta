@@ -583,6 +583,8 @@ pub struct StripFacts {
     pub jobs: u32,
     pub jobs_since_ms: Option<i64>,
     pub resets_ms: Option<i64>,
+    /// Since when it compacts its conversation, if it does.
+    pub compacting_ms: Option<i64>,
     /// When the turn started, or when it began to wait.
     pub since_ms: Option<i64>,
     /// An ended conversation that a message can't start again.
@@ -612,6 +614,21 @@ pub fn doing(call: &Call) -> String {
     }
 }
 
+/// What an agent that compacts its conversation is at.
+pub const COMPACTING: &str = "Compacting\u{2026}";
+
+/// Whether a compaction is what an agent in `state` shows.
+pub fn compacts(state: AgentState) -> bool {
+    matches!(
+        state,
+        AgentState::Running
+            | AgentState::Idle
+            | AgentState::TeamWorking
+            | AgentState::Limited
+            | AgentState::Unknown
+    )
+}
+
 /// None for an agent that is ready: there is nothing to say.
 pub fn strip(facts: &StripFacts) -> Option<Strip> {
     let state = facts.state.unwrap_or(AgentState::Unknown);
@@ -630,6 +647,11 @@ pub fn strip(facts: &StripFacts) -> Option<Strip> {
         && state != AgentState::Exited
     {
         return say(AgentState::Unknown, format!("{sandbox} is {why}"), None);
+    }
+    // Beside a turn or between two: it is what the agent is at. What waits for the owner is said
+    // first, and one starting or ended compacts nothing.
+    if facts.compacting_ms.is_some() && compacts(state) {
+        return say(AgentState::Running, COMPACTING.into(), facts.compacting_ms);
     }
     let step = || {
         facts
