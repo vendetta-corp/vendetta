@@ -25,6 +25,9 @@ impl Router {
             && fresh.process_key == current.process_key
         {
             self.active()?;
+            if self.goes_saved(update, &fresh) {
+                return Ok(true);
+            }
             if self.hold_behind_state(index, update, &fresh)? {
                 return Ok(false);
             }

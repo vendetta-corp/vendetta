@@ -219,10 +219,13 @@ impl Router {
         } else if current.state == AgentState::Unknown && command == Some("/stop") {
             return done(self.hold_stop(update, &current));
         }
-        if command != Some("/stop") && self.hold_behind_state(index, update, &current)? {
+        // Whatever the agent does, it goes to its worker, and waits there saved.
+        let saved =
+            initial.is_none() && (command.is_none() || queue) && self.goes_saved(update, &current);
+        if command != Some("/stop") && !saved && self.hold_behind_state(index, update, &current)? {
             return Ok(None);
         }
-        if matches!(current.state, AgentState::Approval | AgentState::Unknown) {
+        if !saved && matches!(current.state, AgentState::Approval | AgentState::Unknown) {
             let (reason, why) = if current.state == AgentState::Approval {
                 (Refusal::Approval, status(current.state))
             } else {
@@ -240,7 +243,9 @@ impl Router {
             // Cancel on its messages.
             let dropped = if waiting.is_some_and(|held| held.wait.stop_drops)
                 || (!running
-                    && (self.terminal_holds(&key) || self.spoken_pending(&update.destination)))
+                    && (self.terminal_holds(&key)
+                        || self.saved_waiting(&key) > 0
+                        || self.spoken_pending(&update.destination)))
             {
                 self.drop_waiting(&key)?
             } else {
@@ -268,7 +273,9 @@ impl Router {
                     &format!("{}{dropped}", not_interrupted(why)),
                 ));
             }
-            let waits = match self.held_prompts.get(&key).map_or(0, |held| held.len()) {
+            let waits = match self.held_prompts.get(&key).map_or(0, |held| held.len())
+                + self.saved_waiting(&key)
+            {
                 _ if self.spoken_pending(&update.destination) => {
                     " What you sent by voice is still transcribed and then goes; /stop once the agent is idle drops it."
                 }
@@ -293,10 +300,10 @@ impl Router {
             let pending = self.sync_question(index, &current, false);
             let question = self.input_preflight(update, pending)? || current.question_pending;
             // What is typed waits behind a card of the terminal, as a message does.
-            if question && self.dialogs.contains_key(&key) {
+            if question && self.dialogs.contains_key(&key) && !saved {
                 return done(self.hold_behind_question(update, &current));
             }
-            if question {
+            if question && !(saved && self.dialogs.contains_key(&key)) {
                 self.rejected_input(
                     update,
                     Refusal::QuestionOpen, "Resolve the current native question before sending a slash command. Nothing was sent.",
@@ -317,6 +324,10 @@ impl Router {
                 self.rejected_input(update, Refusal::QuestionOpen, "A provider question is active. The first message was not submitted; resolve it in the terminal.")?;
                 return done(self.reshow_question(index, &current, &update.destination));
             }
+        } else if saved && !slash {
+            // The question's card shows all the same.
+            self.back_from_left(&key, update);
+            let _ = self.sync_question(index, &current, false);
         } else if !slash && self.question_update(index, &current, update)? {
             return Ok(None);
         }
@@ -357,6 +368,7 @@ impl Router {
                 if fresh.id == current.id
                     && fresh.process_key == current.process_key
                     && fresh.conversation_key == current.conversation_key
+                    && !saved
                     && self.hold_behind_state(index, update, &fresh)?
                 {
                     return Ok(true);
@@ -365,11 +377,12 @@ impl Router {
                     fresh.id == current.id
                         && fresh.process_key == current.process_key
                         && fresh.conversation_key == current.conversation_key
-                        && !fresh.question_pending
-                        && matches!(
-                            fresh.state,
-                            AgentState::Idle | AgentState::Input | AgentState::Running
-                        ),
+                        && (saved
+                            || !fresh.question_pending
+                                && matches!(
+                                    fresh.state,
+                                    AgentState::Idle | AgentState::Input | AgentState::Running
+                                )),
                     "Agent changed while baselining; input was not sent"
                 );
             }

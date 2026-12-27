@@ -42,6 +42,32 @@ pub(super) fn passing(reason: Option<vendetta_protocol::InputBlockReason>) -> bo
     matches!(reason, None | Some(NativeInspection | UnknownState))
 }
 
+/// What a message waits for, as the agent's worker says, `name` its harness.
+pub(super) fn words(name: &str, reason: Option<vendetta_protocol::InputBlockReason>) -> String {
+    use vendetta_protocol::InputBlockReason::{
+        Approval, NativeInspection, QuestionPending, Unavailable, UnknownState,
+    };
+    match reason {
+        Some(Approval) => format!("{name} asks for approval"),
+        Some(QuestionPending) => format!("{name} asks a question"),
+        None | Some(NativeInspection | UnknownState | Unavailable) => {
+            format!("{name} can't take it this moment")
+        }
+        Some(reason) => reason.message().trim_end_matches('.').to_owned(),
+    }
+}
+
+/// What a chat says of `count` messages dropped for a stop.
+pub(super) fn dropped_line(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("The message that waited for the agent was dropped.".to_owned()),
+        _ => Some(format!(
+            "The {count} messages that waited for the agent were dropped."
+        )),
+    }
+}
+
 /// Why an agent takes no message now.
 #[derive(Clone, Copy)]
 pub(super) enum Block {
@@ -355,7 +381,9 @@ impl Router {
         if let Some(held) = self.held_prompts.remove(key) {
             dropped.extend(held.updates);
         }
-        self.dropped(key, &dropped)
+        let saved = self.cancel_saved(key);
+        self.dropped(key, &dropped)?;
+        Ok(dropped_line(dropped.len() + saved))
     }
 
     /// Drops what waited for the agent of the conversation `key` if a Stop
@@ -643,11 +671,10 @@ impl Router {
             })
     }
 
-    /// The dropped inputs' records go, and each message shows it was cancelled:
-    /// what the chat says of them.
-    pub(super) fn dropped(&mut self, key: &str, dropped: &[Incoming]) -> Result<Option<String>> {
+    /// The dropped inputs' records go, and each message shows it was cancelled.
+    pub(super) fn dropped(&mut self, key: &str, dropped: &[Incoming]) -> Result<()> {
         if dropped.is_empty() {
-            return Ok(None);
+            return Ok(());
         }
         for update in dropped {
             self.release_held_input(key, update.sequence);
@@ -671,9 +698,6 @@ impl Router {
                 );
             }
         }
-        Ok(Some(match dropped.len() {
-            1 => "The message that waited for the agent was dropped.".to_owned(),
-            count => format!("The {count} messages that waited for the agent were dropped."),
-        }))
+        Ok(())
     }
 }

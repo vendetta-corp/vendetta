@@ -386,7 +386,7 @@ impl Router {
     /// tells: a card there may be answered or closed with no event, and what
     /// waits on it goes once it is.
     pub(super) fn terminal_due(&mut self, key: &str) -> bool {
-        let waits = self.held_prompts.contains_key(key);
+        let waits = self.held_prompts.contains_key(key) || self.saved_waiting(key) > 0;
         if !waits {
             self.retried.remove(key);
             if self.uncarded.remove(key).is_some() {
@@ -528,6 +528,46 @@ impl Router {
         Ok(true)
     }
 
+    /// Shows what a message saved in the worker of `agent` waits for: on the
+    /// message, and as the card of a dialog that holds its terminal.
+    pub(super) fn saved_waits(
+        &mut self,
+        key: &str,
+        agent: &Agent,
+        update: &Incoming,
+        why: Option<vendetta_protocol::InputBlockReason>,
+    ) -> Result<()> {
+        let Some(why) = why else {
+            return Ok(());
+        };
+        if let Some(message) = update.message_id.as_deref() {
+            self.show_saved_why(&update.destination, message, Some(why));
+        }
+        let index = self
+            .state
+            .topics
+            .iter()
+            .position(|topic| topic.conversation_key == key && !topic.deleted);
+        let Some(index) = index.filter(|_| why.holds_terminal()) else {
+            return Ok(());
+        };
+        self.left_dialogs.remove(key);
+        self.screen_held.insert(key.to_owned());
+        let fresh = self.discover().ok().and_then(|agents| {
+            agents.into_iter().find(|fresh| {
+                fresh.conversation_key == key && fresh.process_key == agent.process_key
+            })
+        });
+        if let Some(fresh) = fresh
+            && self.sync_question(index, &fresh, false).unwrap_or(false)
+            && self.questions.contains_key(key)
+        {
+            self.active()?;
+            self.show_question(key, &update.destination)?;
+        }
+        Ok(())
+    }
+
     /// Holds owner input sent while the agent waits on a question, shown
     /// waiting, until the question ends; `retry_held_prompts` sends it then,
     /// through every normal guard. Held only in memory, like a resume's.
@@ -605,28 +645,17 @@ impl Router {
         let lasts = since.is_some_and(|since| since.elapsed() >= self.passing_wait);
         let (what, passes) = match (agent.state, block) {
             _ if agent.question_pending => (format!("{name} asks a question"), false),
-            (AgentState::Approval, _) | (_, Some(Block::Reason(Some(Reason::Approval)))) => {
-                (format!("{name} asks for approval"), false)
-            }
-            (_, Some(Block::Reason(Some(Reason::QuestionPending)))) => {
-                (format!("{name} asks a question"), false)
-            }
+            (AgentState::Approval, _) => (waiting::words(&name, Some(Reason::Approval)), false),
             (AgentState::Limited, _) => (format!("{name} is at its usage limit"), false),
             (AgentState::Unknown, _) if lasts => {
                 (format!("{name} does not say what it is doing"), true)
             }
             (AgentState::Unknown, _) => (format!("{name} is between two steps"), true),
             (_, Some(Block::Unread)) => (format!("Vendetta can't reach {name}"), true),
-            (_, Some(Block::Reason(reason)))
-                if !waiting::passing(reason) && reason != Some(Reason::Unavailable) =>
-            {
-                let why = reason.map_or("", Reason::message);
-                (why.trim_end_matches('.').to_owned(), false)
+            (_, Some(Block::Reason(reason))) => {
+                (waiting::words(&name, reason), waiting::passing(reason))
             }
-            (_, block) => (
-                format!("{name} can't take it this moment"),
-                !matches!(block, Some(Block::Reason(Some(Reason::Unavailable)))),
-            ),
+            (_, None) => (waiting::words(&name, None), true),
         };
         let why = format!("Waiting: {what}");
         if held.wait.why.as_ref() != Some(&why) {

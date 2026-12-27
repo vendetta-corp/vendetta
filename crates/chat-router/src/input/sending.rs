@@ -179,6 +179,32 @@ impl Router {
         )
     }
 
+    /// The id `update` is saved under where the worker of `agent` does that;
+    /// none for one that is sent as any other.
+    fn request_of<'a>(update: &'a Incoming, agent: &Agent) -> Option<&'a str> {
+        let request = update.request.as_deref()?;
+        (agent.saves_messages && agent.sandbox.is_none()).then_some(request)
+    }
+
+    /// Whether `update` goes to the worker of `agent` whatever that agent does,
+    /// and waits there, saved: a message of words and files that nothing sent
+    /// before it waits here ahead of.
+    pub(in super::super) fn goes_saved(&self, update: &Incoming, agent: &Agent) -> bool {
+        let key = &agent.conversation_key;
+        Self::request_of(update, agent).is_some()
+            && update.callback.is_none()
+            && update.reply_to.is_none()
+            && update.photo.is_none()
+            && update.reply_photo.is_none()
+            && update.voice.is_none()
+            && update.reply_voice.is_none()
+            && update.marks.is_none()
+            && update.media_group_id.is_none()
+            && !waiting::stopping(agent)
+            && !self.held_prompts.contains_key(key)
+            && !self.held_stops.contains_key(key)
+    }
+
     pub(super) fn dispatch_send_message(
         &mut self,
         update: &Incoming,
@@ -188,7 +214,8 @@ impl Router {
         voice_transcript: Option<String>,
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
-        if !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
+        let request = Self::request_of(update, current).map(str::to_owned);
+        if request.is_none() && !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
             let receipt = self.call("send_message", json!({"id": current.id, "text": prompt}));
             return self.finish_send_message(
                 SendTarget {
@@ -221,7 +248,7 @@ impl Router {
                     &expected_id,
                     &conversation_key,
                     &process_key,
-                    &prompt_text,
+                    (&prompt_text, request.as_deref()),
                     send_timeout,
                 );
                 let _ = tx.send(result);
@@ -447,6 +474,8 @@ impl Router {
         if let Some(message) = update.message_id.as_deref() {
             if images_empty {
                 self.follow_prompt(&update.destination, message, &receipt);
+                let why = serde_json::from_value(receipt["reason"].clone()).ok();
+                self.saved_waits(key, current, update, why)?;
             } else {
                 // A photo's batch has no read to follow.
                 self.end_held(&update.destination, message, None);

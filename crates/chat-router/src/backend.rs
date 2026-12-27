@@ -24,6 +24,8 @@ use vendetta_protocol_rt::{Client, Heartbeat, Uncertain, deadline, unanswered};
 /// (`AGENTS.md`), and the worker gives another as long to answer
 /// (`vendetta_people::people::remote::FLEET`).
 pub(crate) const CALL: Duration = Duration::from_secs(60);
+/// How soon a message the worker saves is sent again when no try was answered.
+const SEND_AGAIN: Duration = Duration::from_millis(500);
 /// What starts or ends an agent, which takes as long as a sandbox does to start
 /// and its files to be copied.
 const LAUNCHES: &[&str] = &[
@@ -296,16 +298,53 @@ impl Backend {
         expected_id: &str,
         conversation_key: &str,
         process_key: &str,
-        text: &str,
+        (text, request): (&str, Option<&str>),
         timeout: Duration,
     ) -> Result<Value> {
+        let end = Instant::now() + timeout;
+        let mut tried = false;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let sent = self.send_message_once(
+                (expected_id, conversation_key, process_key),
+                (text, request),
+                (left, tried),
+            );
+            tried = true;
+            // One the worker saves under its request is asked for again: it
+            // is taken once, however often it is sent.
+            match sent {
+                Err(error)
+                    if request.is_some()
+                        && crate::router::sandboxes::SandboxRefused::from_error(&error)
+                            .is_none()
+                        && Instant::now() + SEND_AGAIN < end =>
+                {
+                    std::thread::sleep(SEND_AGAIN);
+                }
+                sent => return sent,
+            }
+        }
+    }
+
+    fn send_message_once(
+        &self,
+        (expected_id, conversation_key, process_key): (&str, &str, &str),
+        (text, request): (&str, Option<&str>),
+        (timeout, tried): (Duration, bool),
+    ) -> Result<Value> {
+        let params = |id: &str| {
+            let mut params = json!({"id": id, "text": text});
+            if let Some(request) = request {
+                params["request"] = json!(request);
+            }
+            params
+        };
         crate::trace::timed("send_message", || match &self.worker {
             Worker::Client(line) => {
                 let client = line.first();
                 let Some(fresh) = client.open_sibling()? else {
-                    let params = vendetta_protocol_rt::with_request_id(
-                        json!({"id": expected_id, "text": text}),
-                    )?;
+                    let params = vendetta_protocol_rt::with_request_id(params(expected_id))?;
                     return client.call_timeout("send_message", params, timeout);
                 };
                 let listed = fresh.call_timeout("list_agents", json!({}), timeout)?;
@@ -318,7 +357,10 @@ impl Backend {
                             && agent["process_key"] == process_key
                     })
                     .and_then(|agent| agent["id"].as_str())
-                    .map(str::to_owned);
+                    .map(str::to_owned)
+                    // Its agent may be gone since a try nobody answered, which
+                    // the worker may have saved: it says.
+                    .or_else(|| tried.then(|| expected_id.to_owned()));
                 let Some(fresh_id) = fresh_id else {
                     return Ok(json!({
                         "id": expected_id,
@@ -327,8 +369,7 @@ impl Backend {
                         "reason": "unavailable",
                     }));
                 };
-                let params =
-                    vendetta_protocol_rt::with_request_id(json!({"id": fresh_id, "text": text}))?;
+                let params = vendetta_protocol_rt::with_request_id(params(&fresh_id))?;
                 let mut receipt = fresh.call_timeout("send_message", params, timeout)?;
                 if receipt["id"] == fresh_id {
                     receipt["id"] = json!(expected_id);
@@ -337,7 +378,8 @@ impl Backend {
             }
             #[cfg(any(test, feature = "testing"))]
             Worker::Script(_) => {
-                self.call("send_message", json!({"id": expected_id, "text": text}))
+                let _ = tried;
+                self.call("send_message", params(expected_id))
             }
         })
     }

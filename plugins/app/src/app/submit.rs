@@ -681,7 +681,13 @@ impl Hub {
             });
             update.sequence = state.next_id() as i64;
         }
+        let id = &input.client_id;
+        // One that long is no other device's too.
+        let own =
+            id.len() >= 32 && vendetta_protocol::rpc::conversation::SendMessage::is_request(id);
+        let alone = updates.len() == 1;
         let first = &mut updates[0];
+        first.request = (own && alone).then(|| id.clone());
         first.text = match (&page, &input.text, &input.page_marks) {
             (_, text, Some(marked)) => {
                 Some(crate::page_marks::prompt(text.as_deref(), &marked.block))

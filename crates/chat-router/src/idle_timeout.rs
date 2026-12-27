@@ -808,7 +808,8 @@ impl Router {
         if held.updates.is_empty() {
             self.held_prompts.remove(key);
         }
-        self.dropped(key, &dropped)
+        self.dropped(key, &dropped)?;
+        Ok(waiting::dropped_line(dropped.len()))
     }
 
     /// The rest of an album under way for conversation `old`, whose chat is

@@ -352,6 +352,10 @@ pub struct HistoryCursor {
 #[derive(Clone)]
 pub struct Incoming {
     pub sequence: i64,
+    /// The device's own id of the message, the same however often it sends it:
+    /// where the agent's worker saves messages, it is saved under it. Set by
+    /// the app only.
+    pub request: Option<String>,
     /// Exact authorized user-authored input; never an update sequence or callback prompt.
     pub message_id: Option<String>,
     pub destination: Destination,
@@ -424,6 +428,7 @@ impl Incoming {
     pub fn new(destination: Destination) -> Self {
         Self {
             sequence: 0,
+            request: None,
             message_id: None,
             destination,
             history: None,

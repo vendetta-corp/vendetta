@@ -122,7 +122,7 @@ mod reset;
 #[path = "../running.rs"]
 mod running;
 #[path = "../sandboxes.rs"]
-mod sandboxes;
+pub(crate) mod sandboxes;
 #[path = "../secrets.rs"]
 mod secrets;
 #[path = "../session_wizard.rs"]

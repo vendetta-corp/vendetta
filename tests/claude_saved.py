@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""No message is lost and none runs twice, whatever dies while it is on its way.
+
+Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with the Mod
+installed, and a synthetic loopback model. A device sends numbered messages to one Claude Code
+session, each under a request id of its own, and sends one again under the same id until it hears
+that it was accepted. Meanwhile the worker, the Mod's helper, the Mod and Claude itself are killed
+or replaced at random moments, Claude resumed after. In the end every accepted message is in
+Claude's transcript once and in the log as read; one that was on its way as Claude died may be
+told as "may have arrived", and is then there once or not at all.
+
+`claude_saved.py [COUNT [SEED]]`; the seed of a run is printed.
+"""
+import collections
+import contextlib
+import http.server
+import json
+import os
+from pathlib import Path
+import random
+import re
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from fixtures import build
+from fixtures import git_env
+from fixtures import tmux_end
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+
+BINARY = build.BIN / 'vendetta'
+KEY = 'sk-ant-api03-' + 'x' * 80
+COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 100
+SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10000)
+MARK = re.compile(r'SAVEDMSG (\d{4})')
+chance = random.Random(SEED)
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, kind, body):
+        self.send_response(200)
+        self.send_header('content-type', kind)
+        self.send_header('content-length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.reply('application/json', b'{"data":[]}')
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers['content-length']))
+        if 'count_tokens' in self.path:
+            return self.reply('application/json', b'{"input_tokens":1}')
+        request = json.loads(body)
+        message = {'id': 'msg_' + uuid.uuid4().hex, 'type': 'message', 'role': 'assistant',
+                   'model': 'claude-sonnet-4-5', 'stop_sequence': None,
+                   'usage': {'input_tokens': 1, 'output_tokens': 1}}
+        # Long enough now and then that messages come during a turn.
+        time.sleep(random.choice((0, .1, 1)))
+        content = {'type': 'text', 'text': 'ok'}
+        if not request.get('stream'):
+            return self.reply('application/json', json.dumps(
+                {**message, 'content': [content], 'stop_reason': 'end_turn'}).encode())
+        events = [
+            {'type': 'message_start', 'message': {**message, 'content': [], 'stop_reason': None}},
+            {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
+            {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': 'ok'}},
+            {'type': 'content_block_stop', 'index': 0},
+            {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn', 'stop_sequence': None},
+             'usage': {'output_tokens': 1}},
+            {'type': 'message_stop'}]
+        self.reply('text/event-stream', b''.join(
+            f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n'.encode() for event in events))
+
+
+def wait(predicate, message, timeout=60, step=.1):
+    """Waits for predicate; message is a callable, so it shows the state at the timeout."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(step)
+    raise AssertionError(message())
+
+
+def children(pid):
+    """The processes under `pid`, with their command lines."""
+    table = subprocess.run(['ps', '-axo', 'pid=,ppid=,command='], capture_output=True, text=True).stdout
+    rows = [line.split(None, 2) for line in table.splitlines()]
+    under, found = {str(pid)}, []
+    for _ in range(4):
+        for row in rows:
+            if len(row) == 3 and row[1] in under and row[0] not in under:
+                under.add(row[0])
+                found.append((int(row[0]), row[2]))
+    return found
+
+
+def main():
+    if not shutil.which('claude'):
+        print('SKIP claude is not installed')
+        return
+    print(f'{COUNT} messages, seed {SEED}', flush=True)
+    root = Path(tempfile.mkdtemp(prefix='vt-cs-')).resolve()
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    socket = str(root / 'tmux.sock')
+    workers = []
+    try:
+        config = root / 'claude-config'
+        config.mkdir()
+        project = root / 'project'
+        (config / '.claude.json').write_text(json.dumps({
+            'hasCompletedOnboarding': True, 'theme': 'dark',
+            'projects': {str(project): {'hasTrustDialogAccepted': True}},
+            'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
+        (config / 'settings.json').write_text('{}')
+        subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
+        (root / 'config.toml').write_text(owned_worker.tmux_table(socket))
+        state = root / 'state'
+        state.mkdir(mode=0o700)
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
+        # Never override HOME; Claude's sessions and the Mod stay in the owned config.
+        env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
+                   ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
+                   XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
+                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
+                   VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1')
+        subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env,
+                       capture_output=True)
+        mod = config / 'skills/vendetta/hooks/bridge.js'
+
+        def tmux(*args):
+            return subprocess.run(['tmux', '-f', '/dev/null', '-S', socket, *args],
+                                  capture_output=True, text=True, env=env).stdout.strip()
+
+        tmux('new-session', '-d', '-s', 'saved', '-x', '160', '-y', '50', '-c', str(project))
+        pane = [None]
+
+        def transcripts():
+            return sorted(config.glob('projects/*/*.jsonl'), key=lambda file: file.stat().st_mtime)
+
+        session = str(uuid.uuid4())
+
+        def start_claude():
+            args = ['--resume', session] if transcripts() else ['--session-id', session]
+            pane[0] = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'saved', '-c', str(project),
+                           'claude', '--permission-mode', 'default', *args)
+
+        def start_worker():
+            owned = owned_worker.worker(BINARY, socket, root / 'config.toml', env, root / 'worker.log')
+            workers.append((owned, owned.__enter__()))
+
+        screen = lambda: tmux('capture-pane', '-p', '-t', pane[0])
+        start_claude()
+        start_worker()
+        accepted, tries, failures = {}, collections.Counter(), []
+
+        def send_all():
+            control = owned_worker.Control(env, 'claude-saved-test')
+            for number in range(COUNT):
+                request = str(uuid.uuid4())
+                text = f'SAVEDMSG {number:04d}'
+                deadline = time.monotonic() + 120
+                while True:
+                    assert time.monotonic() < deadline, f'{text} was never accepted'
+                    try:
+                        listed = next((agent for agent in control.call('list_agents')['agents']
+                                       if agent['provider'] == 'claude' and agent.get('saves_messages')), None)
+                        if listed:
+                            tries[number] += 1
+                            answer = control.call('send_message', {'id': listed['id'], 'text': text, 'request': request})
+                            if answer.get('submitted'):
+                                assert answer['prompt'] == request, answer
+                                accepted[request] = number
+                                break
+                            assert answer.get('rejected'), answer
+                    except AssertionError as error:
+                        if 'never accepted' in str(error):
+                            raise
+                        with contextlib.suppress(Exception):
+                            control.socket.close()
+                        control = owned_worker.Control(env, 'claude-saved-test')
+                    except (OSError, ValueError, KeyError):
+                        control = owned_worker.Control(env, 'claude-saved-test')
+                    time.sleep(.1)
+                time.sleep(random.choice((0, 0, .1, .5)))
+
+        def sending():
+            try:
+                send_all()
+            except BaseException as error:  # noqa: BLE001  (told by the main thread)
+                failures.append(error)
+
+        wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
+        sender = threading.Thread(target=sending)
+        sender.start()
+        killed = collections.Counter()
+
+        def claude():
+            pid = tmux('display-message', '-p', '-t', pane[0], '#{pane_pid}')
+            return int(pid) if pid else None
+
+        while sender.is_alive():
+            time.sleep(chance.uniform(.2, 3))
+            what = chance.choice(('worker', 'helper', 'mod', 'claude'))
+            if what == 'worker':
+                workers[-1][1].send_signal(signal.SIGKILL)
+                workers[-1][1].wait()
+                time.sleep(chance.random())
+                start_worker()
+            elif what == 'helper':
+                helpers = [pid for pid, command in children(claude() or 0)
+                           if 'vendetta-harness-claude' in command and 'bridge' in command]
+                if not helpers:
+                    continue
+                for pid in helpers:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+            elif what == 'mod':
+                mod.write_text(mod.read_text() + f'\n// {sum(killed.values())}')
+            else:
+                pid = claude()
+                if pid is None:
+                    continue
+                os.kill(pid, signal.SIGKILL)
+                wait(lambda: claude() is None or screen() == '', lambda: 'Claude did not end')
+                start_claude()
+                wait(lambda: '❯' in screen(), lambda: f'Claude did not start again:\n{screen()}')
+            killed[what] += 1
+        sender.join()
+        if failures:
+            raise AssertionError(f'{failures[0]}\n{screen()}\n{(root / "worker.log").read_text()[-3000:]}')
+        print(f'accepted {len(accepted)}, {sum(tries.values())} tries; killed {dict(killed)}', flush=True)
+
+        def logged():
+            # The worker holds the log alone, so a copy is read: one made while it writes may not open.
+            copy = root / 'log-copy'
+            shutil.rmtree(copy, ignore_errors=True)
+            copy.mkdir()
+            try:
+                for file in (state / 'vendetta/log').glob('log.db*'):
+                    shutil.copy(file, copy)
+                with contextlib.closing(sqlite3.connect(copy / 'log.db')) as db:
+                    return {request: (row, why) for request, row, why in db.execute(
+                        "SELECT request, state, why FROM row WHERE kind = 'message' AND request IS NOT NULL")
+                        if request in accepted}
+            except (OSError, sqlite3.DatabaseError):
+                return {}
+
+        def settled():
+            rows = logged()
+            return rows if len(rows) == len(accepted) and \
+                all(row not in ('waiting', 'given') for row, _ in rows.values()) else None
+
+        def open_ones():
+            rows = logged()
+            left = {accepted[request]: row for request, row in rows.items() if row[0] in ('waiting', 'given')}
+            return f'{len(rows)} rows; still open: {left}\n{screen()}\n{(root / "worker.log").read_text()[-3000:]}'
+        rows = wait(settled, open_ones, timeout=240, step=1)
+        seen = collections.defaultdict(set)
+        for file in transcripts():
+            for line in file.read_text().splitlines():
+                record = json.loads(line)
+                if record.get('type') == 'user':
+                    said = json.dumps(record['message'])
+                elif record.get('type') == 'attachment':
+                    said = json.dumps(record.get('attachment'))
+                else:
+                    continue
+                for number in MARK.findall(said):
+                    seen[int(number)].add(record['uuid'])
+        states = collections.Counter(row for row, _ in rows.values())
+        twice = {number: records for number, records in seen.items() if len(records) > 1}
+        unheard = sorted(accepted[request] for request, (row, _) in rows.items()
+                         if row != 'may have arrived' and not seen[accepted[request]])
+        print(f'in the log: {dict(states)}', flush=True)
+        if twice or unheard or set(states) - {'read', 'may have arrived'}:
+            keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
+            shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
+            raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}; kept in {keep}')
+        # Only Claude's own end leaves it unsaid, and it was given to one at a time.
+        assert states['may have arrived'] <= killed['claude'], (states, killed)
+        print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile')
+    finally:
+        tmux_end.kill_server(['tmux', '-S', socket])
+        if workers:
+            workers[-1][0].__exit__(None, None, None)
+        server.shutdown()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except AssertionError as error:
+        print(f'FAIL {error}', file=sys.stderr)
+        sys.exit(1)
