@@ -2,8 +2,8 @@
 
 Plugins put buttons and pages into the apps as data. No plugin code, HTML, or script reaches a device.
 
-- Every kind must be drawable by the web, iOS, and the chooser: layouts are rows,
-  columns, and pages; colours are tones; motion is optional.
+- The web, iOS, and the chooser can draw every kind: layouts are rows, columns, and pages; colours
+  are tones; motion is optional.
 - The public reference is `website/docs/src/content/docs/building/plugin-ui.md`: update it
   with any slot, kind, or field change.
 - More: [what a click does](plugin-ui-on.md), [client state and data flow](plugin-ui-flow.md),
@@ -73,8 +73,8 @@ Contribution: `{id, slot, label, icon?, badge?, badge_chats?, status?, key?, hom
 - `ask`: [providers](plugin-ui-providers.md#ask).
 - **`page_preview`** draws the page at 390 px (`ui::PREVIEW_WIDTH`), scaled to the box and
   inert: no send, save, input, or scroll. Off-screen ones are not loaded; far ones are released.
-- **Row `actions`** act without opening the row. One the app can't follow is left out,
-  keeping the others' indexes (`item`).
+- **Row `actions`** act without opening the row. One the app can't follow is left out; the others
+  keep their index (`item`).
 - **`agent`** is the app's own card: messaging turns the plugin's overview entry into an
   `OverviewAgent`; the app adds its state, answers (with `answers`) and controls. The
   plugin's `actions` are extras; it can't answer, stop, or resume.
@@ -85,9 +85,8 @@ Contribution: `{id, slot, label, icon?, badge?, badge_chats?, status?, key?, hom
 
 ### Versions and unknown kinds
 
-Layer version 1. An app skips a node of an unknown kind or route with its subtree; a
-skipped `required` node replaces the page with "Update the app to see this page". New
-kinds and fields are additions within a version.
+Layer version 1; new kinds and fields are additions within it. An app skips a node of an unknown kind
+or route with its subtree; a skipped `required` one replaces the page with "Update the app to see this page".
 
 ## Security
 
