@@ -23,6 +23,7 @@ mod fleet_projects;
 mod held_replies;
 mod host_devices;
 mod hosts;
+mod joined;
 mod joins;
 mod leases;
 mod links;
