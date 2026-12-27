@@ -155,6 +155,13 @@ fn rest(time: Duration, idle: bool) {
     drop(NOTED.1.wait_timeout_while(noted(), time, rests));
 }
 
+/// Says that [`start`] follows, before anyone can ask for what the log holds.
+pub fn begin() {
+    if vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none() {
+        inbox::expected();
+    }
+}
+
 /// Keeps the log on a thread of its own, which has no heartbeat: deleting a big chat takes as long
 /// as it takes, and nothing waits for it. Not in a sandbox, whose agents could rewrite it.
 pub fn start() -> std::io::Result<()> {
