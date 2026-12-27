@@ -161,7 +161,6 @@ impl Session {
         };
         coordinator.router.add(id, name, link.clone());
         super::proxies::linked(coordinator, id);
-        super::message_logs::linked(&coordinator.message_logs, id, link.clone());
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
         for event in [
