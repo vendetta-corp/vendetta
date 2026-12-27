@@ -51,20 +51,34 @@ function worker(build: string, query = "?keep") {
     .replace('const BUILD = "";', `const BUILD = "${build}";`)
     .replace("const APP = [];", `const APP = ["./", "assets/app-${build}.js"];`)
     .replace("const LATER = [];", `const LATER = ["assets/voice-${build}.wasm"];`);
+  let windows: unknown[] = [];
+  const shown: string[] = [];
   const handlers: Record<string, (event: unknown) => void> = {};
   const self = {
     location: { href: `${SITE}sw.js${query}` },
     skipWaiting: vi.fn(),
-    clients: { claim: vi.fn(async () => {}) },
+    clients: { claim: vi.fn(async () => {}), matchAll: async (): Promise<unknown[]> => windows },
+    registration: { scope: SITE, showNotification: async (title: string) => void shown.push(title) },
+    navigator: {},
     addEventListener: (type: string, handler: (event: unknown) => void) => void (handlers[type] = handler),
   };
   new Function("self", "caches", "fetch", source)(self, caches, answered);
-  const run = async (type: string) => {
+  const run = async (type: string, event: object = {}) => {
     const waits: Promise<unknown>[] = [];
-    handlers[type]({ waitUntil: (wait: Promise<unknown>) => waits.push(wait) });
+    handlers[type]({ ...event, waitUntil: (wait: Promise<unknown>) => waits.push(wait) });
     await Promise.all(waits);
   };
   return {
+    /** The notices shown for a push while `open` are the pages. */
+    push: async (open: unknown[]) => {
+      windows = open;
+      await run("push", { data: { json: () => ({ title: "Done", topic: "t1" }) } });
+      return shown;
+    },
+    click: async (open: unknown[]) => {
+      windows = open;
+      await run("notificationclick", { notification: { close() {}, data: { topic: "t1", fleetKey: null } } });
+    },
     install: async () => {
       await run("install");
       await run("activate");
@@ -86,6 +100,35 @@ beforeEach(() => {
   caches = new Kept();
   server = build("a");
   asked = [];
+});
+
+describe("a push", () => {
+  /** A focused page that says it shows the push itself, or not, or nothing. */
+  const client = (answer?: boolean) => ({
+    focused: true,
+    visibilityState: "visible",
+    postMessage: vi.fn((_: unknown, ports?: MessagePort[]) => void (answer !== undefined && ports?.[0].postMessage(answer))),
+    focus: vi.fn(async () => {}),
+  });
+
+  it("is left to the page in front only where that one shows it", async () => {
+    for (const [answers, notices] of [[[true], 0], [[false], 1], [[undefined], 1], [[], 1]] as const) {
+      const shown = await worker("a").push(answers.map(client));
+      expect(shown, JSON.stringify(answers)).toHaveLength(notices);
+    }
+    // A page a host serves has no other server to be on: it is not asked.
+    expect(await worker("a", "").push([client()])).toHaveLength(0);
+  });
+
+  it("opens, clicked, in a tab of its server before one on another", async () => {
+    const [other, own] = [client(false), { ...client(true), focused: false }];
+    await worker("a").click([other, own]);
+    expect(own.focus).toHaveBeenCalled();
+    expect(other.focus).not.toHaveBeenCalled();
+    const alone = client(false);
+    await worker("a").click([alone]);
+    expect(alone.postMessage).toHaveBeenLastCalledWith({ type: "vendetta-open", topic: "t1", fleetKey: null });
+  });
 });
 
 describe("the kept copy of the app", () => {

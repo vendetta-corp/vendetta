@@ -2,6 +2,7 @@
 // browser's subscription with the server's key.
 import * as kit from "../kit/rust";
 import { WORKER } from "./apart";
+import { Session } from "./session";
 
 /** Why this browser cannot take pushes, in the sentence Settings shows; undefined when it can. */
 export function unsupported(): string | undefined {
@@ -48,6 +49,54 @@ export async function subscribe(key: string): Promise<PushSubscriptionJSON> {
   return subscription.toJSON();
 }
 
+/** Where this browser's subscription is pushed to; undefined without one. */
+export async function endpoint(): Promise<string | undefined> {
+  const existing = await navigator.serviceWorker?.getRegistration("./");
+  return (await existing?.pushManager.getSubscription())?.endpoint;
+}
+
+/** How long a server told over a connection of its own may take. */
+const TELL_MS = 20_000;
+
+/**
+ * Turns this browser's pushes from `url` on or off over a connection made for that alone. Resolves
+ * with the endpoint it was told, or `why` it takes none; rejects when it can't be reached.
+ */
+export async function tell(url: string, token: string, on: boolean): Promise<{ endpoint?: string; why?: string }> {
+  let session: Session | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("No answer")), TELL_MS);
+      let told: string | undefined;
+      const greet = async (key: string | undefined) => {
+        if (!on) return void session!.send({ type: "web_push_unsubscribe" });
+        if (!key) return resolve({ why: "Web Push is turned off there." });
+        const subscription = await subscribe(key);
+        told = subscription.endpoint;
+        if (!session!.send({ type: "web_push_subscribe", key, subscription })) throw new Error("The connection ended");
+      };
+      session = new Session({
+        url,
+        credentials: { kind: "token", token },
+        resume: () => ({ epoch: "", seq: 0 }),
+        liveDiffs: () => false,
+        onState: (state) => state.kind === "refused" && resolve({ why: state.message }),
+        onFrame: (frame) => {
+          if (frame.type === "snapshot") greet((frame.features as { web_push_key?: string } | undefined)?.web_push_key).catch(reject);
+          else if (frame.type === "web_push_registered") resolve({ endpoint: told });
+          else if (frame.type === "web_push_unregistered") resolve({});
+          else if (frame.type === "error") resolve({ why: String(frame.message) });
+        },
+      });
+      session.start();
+    });
+  } finally {
+    clearTimeout(timer);
+    session?.stop();
+  }
+}
+
 /** Ends this browser's subscription, if it has one. */
 export async function unsubscribe(): Promise<void> {
   const existing = await navigator.serviceWorker?.getRegistration("./");
@@ -74,11 +123,22 @@ export function parsePushLink(hash: string): PushTarget | undefined {
   return { topic: topic === "root" ? undefined : topic, fleetKey: match[2] ? decodeURIComponent(match[2]) : undefined };
 }
 
+/** That address for `target`. */
+export const pushLink = ({ topic, fleetKey }: PushTarget): string => `#/push/${topic ? encodeURIComponent(topic) : "root"}${fleetKey ? `/${encodeURIComponent(fleetKey)}` : ""}`;
+
 /** Calls `open` with the chat a clicked push names, as the service worker says. */
 export function onOpen(open: (target: PushTarget) => void) {
   navigator.serviceWorker?.addEventListener("message", (event: MessageEvent) => {
     const data = event.data as { type?: string; topic?: string | null; fleetKey?: string | null } | undefined;
     if (data?.type === "vendetta-open") open({ topic: data.topic ?? undefined, fleetKey: data.fleetKey ?? undefined });
+  });
+}
+
+/** Answers the service worker, which asks the page in front whether it shows a push itself. */
+export function onAsked(shows: (target: PushTarget) => boolean) {
+  navigator.serviceWorker?.addEventListener("message", (event: MessageEvent) => {
+    const data = event.data as { type?: string; topic?: string | null; fleetKey?: string | null } | undefined;
+    if (data?.type === "vendetta-shows") event.ports[0]?.postMessage(shows({ topic: data.topic ?? undefined, fleetKey: data.fleetKey ?? undefined }));
   });
 }
 
