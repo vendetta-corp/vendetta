@@ -200,7 +200,7 @@ fn watch_disk(coordinator: &Coordinator, id: &str) {
             return;
         }
     };
-    let Ok(link) = coordinator.router.link(id) else {
+    let Some(link) = coordinator.router.linked(id) else {
         return;
     };
     let what = match fill {

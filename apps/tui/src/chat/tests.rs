@@ -2178,6 +2178,7 @@ fn on_pi() -> ChatView {
         url: Some("wss://pi.example/v1".into()),
         here: false,
         linked: true,
+        needs_update: false,
     });
     view
 }
@@ -2224,6 +2225,7 @@ fn a_chosen_computer_out_of_reach_offers_the_others_once_and_stays_chosen() {
         url: Some("wss://hub.example/v1".into()),
         here: false,
         linked: true,
+        needs_update: false,
     };
     let pi = view.host.clone().unwrap();
     sender.send(Ok(vec![coordinator.clone(), pi])).unwrap();

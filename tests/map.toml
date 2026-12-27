@@ -2865,6 +2865,13 @@ paths = ["scripts/deploy/deploy.py", "scripts/deploy/host.sh", "tests/deploy_com
 note = "deploy.py whole on machines that are folders, with stand-ins for ssh, gh, systemctl and vendetta: only a green commit, nothing on a dry run or a damaged archive, back when a plugin or service fails, a lost connection, a deploy cut short, a full disk, a micro VM never restarted, one that is off left out, people after, going back by itself when nobody checks, a repair run with the services stopped."
 
 [[test]]
+run = "python3 tests/deploy_iphone.py"
+budget = 30
+tier = "gate"
+paths = ["scripts/deploy/iphone.py", "scripts/deploy/deploy.py", ".github/workflows/ios-app.yml", "tests/deploy_iphone.py"]
+note = "iphone.py with stand-ins for gh, ssh, signing and Apple: GitHub's build taken when it is there, waited for or asked for when not, the build number in the app and its extensions, a damaged or failed one never uploaded, nothing left on the signing machine."
+
+[[test]]
 run = "python3 tests/deploy_round.py"
 budget = 60  # 45 to 60 s beside others on a runner
 tier = "gate"
