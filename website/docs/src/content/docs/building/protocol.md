@@ -2582,7 +2582,7 @@ first line is the worker's:
 
 | First line | Answer |
 |---|---|
-| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git, tools?}, protocol?}}` (`protocol` set when ≥ 7), and the link stays open. |
+| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git, tools?}, protocol?}}` (`protocol`: the coordinator's newest, to a hello of 7 or more), and the link stays open. It speaks the older of the two; a worker that could speak a newer one than its hello said closes it and says hello again. |
 | `{"join": {code, name, …}}` (`join`) | `{"joined": {worker_id, token}}`, then the connection closes. |
 | `{"leave": {worker_id, token}}` (`leave`) | `"left"`, then the connection closes. |
 
