@@ -444,8 +444,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // chat's, or one of its own when the call itself sends it.
     let has_first = args.prompt.is_some() || !images.is_empty();
     let sends_first = has_first && !args.defer_prompt && !args.check_only;
-    let saves_first = has_first
-        && !args.manager
+    let saves_first = !args.manager
         && args.placement != Placement::Terminal
         && (sends_first || args.save_first.is_some() && args.chat.is_some());
     let mut saved = None;
@@ -453,12 +452,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         if args.chat.is_none() {
             args.chat = Some(vendetta_protocol_rt::process::uuid()?);
         }
-        let id = args.chat.clone().unwrap_or_default();
         if save_first(control, provider, &args, &images)? {
-            saved = Some(SavedFirst {
-                id,
-                goes: !sends_first,
-            });
+            saved.clone_from(&args.chat);
         }
     }
     if args.check_only {
@@ -470,7 +465,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
             conversation_key: saved
-                .map(|first| vendetta_protocol::conversation_key("", provider, 0, "", &first.id)),
+                .map(|first| vendetta_protocol::conversation_key("", provider, 0, "", &first)),
             sandbox: None,
             place: None,
             run: None,
@@ -542,6 +537,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .as_deref()
         .map(|manager| vendetta_agents::agents::joining::begin(manager, true));
     let chat = args.chat.take();
+    // Its first message waits for this launch, and ends with one that failed when nobody else
+    // starts it.
+    let mut launching = chat.as_deref().map(|chat| {
+        super::conversation::inbox::Launching::of(chat, sends_first && saved.is_some())
+    });
     let receipt = vendetta_agents::agents::logins::with(logins, || {
         vendetta_agents::agents::session_profiles::for_chat(chat, || match &args.session_profile {
             Some(profile) => {
@@ -662,6 +662,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             ));
         }
     }
+    if let (Ok(_), Some(launching)) = (&started, &mut launching) {
+        launching.began();
+    }
     let mut prompted = None;
     if !args.manager
         && let (Some(team_manager), Ok(key)) = (&manager, &started)
@@ -701,11 +704,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // one is the caller's to deliver.
     if sends_first {
         let prompt = args.prompt.as_deref().unwrap_or_default();
-        prompted = Some(match (&started, &mut saved) {
-            (Ok(key), Some(first)) => {
-                first.goes = true;
-                control.saved_first(&receipt, key, provider, &first.id)
-            }
+        prompted = Some(match (&started, &saved) {
+            (Ok(key), Some(chat)) => control.saved_first(&receipt, key, provider, chat),
             (Ok(key), None) => control.first_prompt(&receipt, key, prompt, provider, images),
             (Err(error), _) => (
                 String::new(),
@@ -789,7 +789,8 @@ fn save_first(
     let words = args.prompt.as_deref().unwrap_or_default();
     let files = args.save_first.as_ref().map(|first| first.files.as_slice());
     let first = (words, images, files.unwrap_or_default());
-    super::conversation::inbox::save_first(control, provider, chat, first)
+    let waits = args.check_only || args.defer_prompt;
+    super::conversation::inbox::save_first(control, provider, chat, first, waits)
 }
 
 /// [`save_first`] for a checked launch whose checkout is still to be cloned here: the key of the
@@ -819,21 +820,6 @@ fn decoded(images: &[vendetta_protocol::MessageImage]) -> Result<Vec<vendetta_me
         .iter()
         .map(|image| decode_image(&image.mime_type, &image.data))
         .collect()
-}
-
-/// A first message saved before its launch. One the call itself sends does not outlive a launch that
-/// failed: its caller hears that, and nobody starts that conversation again.
-struct SavedFirst {
-    id: String,
-    goes: bool,
-}
-
-impl Drop for SavedFirst {
-    fn drop(&mut self) {
-        if !self.goes {
-            super::conversation::inbox::drop_first(&self.id);
-        }
-    }
 }
 
 /// What a launch's receipt tells its caller to do next.

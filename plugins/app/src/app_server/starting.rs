@@ -226,9 +226,10 @@ fn saved_name(state: &mut crate::app::State, topic: &str) -> Result<String> {
 
 /// How a first message stands that the process before this one may have had saved.
 enum Stands {
-    /// Not there, or it never goes.
+    /// Not there, or cancelled.
     Not,
-    Waits,
+    /// There: it goes, or says why it does not.
+    Saved,
     Read,
 }
 
@@ -251,7 +252,7 @@ fn stands(shared: &Shared, topic: &str) -> std::result::Result<Stands, Failure> 
             let mut prompts = listed.prompts.into_iter();
             let prompt = prompts.find(|prompt| prompt.prompt == name);
             return Ok(match prompt.and_then(|prompt| prompt.delivery) {
-                Some(Delivery::Waiting) => Stands::Waits,
+                Some(Delivery::Waiting | Delivery::Dropped) => Stands::Saved,
                 Some(Delivery::Read) => Stands::Read,
                 _ => Stands::Not,
             });
@@ -541,7 +542,7 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
             false => stands(shared, topic)?,
         };
         match stands {
-            Stands::Waits => shared.hub.lock().run_mut(topic).saved = true,
+            Stands::Saved => shared.hub.lock().run_mut(topic).saved = true,
             Stands::Read => {
                 let _ = shared.hub.lock().end_start(topic);
                 return Ok(());

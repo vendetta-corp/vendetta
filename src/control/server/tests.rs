@@ -2553,7 +2553,7 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         schedule: Default::default(),
         to: None,
         given_ms: None,
-        starts: false,
+        starts_by: None,
         files: Vec::new(),
     };
     let chat = (agent.provider.to_string(), agent.session_id.clone());

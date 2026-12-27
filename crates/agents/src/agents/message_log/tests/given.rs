@@ -624,7 +624,7 @@ fn kept(command: bool) -> inbox::Kept {
         naming: None,
         to: None,
         given_ms: None,
-        starts: false,
+        starts_by: None,
         files: Vec::new(),
     }
 }
@@ -1230,7 +1230,7 @@ fn no_saved_message_is_a_difference_while_it_waits_or_after() {
     ];
     for request in requests {
         let command = kept(request.starts_with('/'));
-        inbox::accept(&agent, request, request, &command).unwrap();
+        inbox::accept(&session_key(&agent), request, request, &command).unwrap();
     }
     same(&mut keeper, "they wait");
     inbox::edit("edited", "other words").unwrap().unwrap();
