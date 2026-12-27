@@ -83,6 +83,17 @@ pub(super) fn refuse_linked(control: &Control, method: &str) -> Result<()> {
     Ok(())
 }
 
+/// Refuses the message log to every plugin but this worker's own app. The coordinator's reads the
+/// copies there, not this log through its relay.
+pub(super) fn refuse_log(peer: &Peer, method: &str) -> Result<()> {
+    let app = |plugin: String| plugin == "app";
+    ensure!(
+        !method.starts_with("chat_log") || peer.plugin().is_none_or(app),
+        "owner_only: {method} is for the owner and their app"
+    );
+    Ok(())
+}
+
 /// Whether `method` lists or decides open secret requests, which one of the
 /// owner's workers does for another's.
 pub(super) fn cards(method: &str) -> bool {

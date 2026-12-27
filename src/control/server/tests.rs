@@ -222,6 +222,8 @@ fn a_client_that_stops_reading_loses_its_connection_by_the_reply_deadline() {
     let _entered = instance.enter();
     let (_directory, server) = server();
     let stream = UnixStream::connect(server.path()).unwrap();
+    let limit = std::time::Duration::from_secs(10);
+    stream.set_read_timeout(Some(limit)).unwrap();
     // Requests whose replies fill the socket, none of them read.
     let mut requests = format!(
         "{{\"type\":\"request\",\"id\":0,\"method\":\"hello\",\"params\":{{\"plugin\":\"test\",\"protocol\":{PROTOCOL}}}}}\n"
@@ -238,9 +240,14 @@ fn a_client_that_stops_reading_loses_its_connection_by_the_reply_deadline() {
     });
     // The worker takes no more once its replies fill the socket, and shuts
     // both ways once one waited past the deadline: the write ends there.
-    let written = written.recv_timeout(std::time::Duration::from_secs(10));
+    let written = written.recv_timeout(limit);
     let error = written.expect("the connection outlived its reply deadline");
     assert!(error.is_err(), "every request was taken");
+    // What was answered is there to read, and then the end: a reset where it
+    // closed with requests unread.
+    if let Err(error) = std::io::copy(&mut &stream, &mut std::io::sink()) {
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset, "{error}");
+    }
     drop(stream);
     flood.join().unwrap();
 }

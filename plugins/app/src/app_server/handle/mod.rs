@@ -93,7 +93,7 @@ pub(super) fn handle(
                 Ok(None)
             }
             "press" => requests::handle_press(shared, connection, device, value),
-            "read" => requests::handle_read(shared, value),
+            "read" => requests::handle_read(shared, connection, value),
             "fetch" => requests::handle_fetch(shared, value),
             "media" => requests::handle_media(shared, device, value),
             // The worker hears of it from the command mode thread.
@@ -167,6 +167,13 @@ pub(super) fn handle(
                 let request =
                     short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
                 notes::request(shared, connection, device, request, frame)?;
+                Ok(None)
+            }
+            "log" => {
+                let frame: wire::LogRequest = read_frame(value, "Invalid request")?;
+                let request =
+                    short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
+                log::request(shared, connection, device, request, frame)?;
                 Ok(None)
             }
             "schedule" | "task" | "agents" => {

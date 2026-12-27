@@ -239,6 +239,20 @@ mod tests {
     /// Every case in `fixtures/kit/passed.json`: a frame, and the effects it
     /// asks of the app as `crates/kit/src/wasm_chat.rs` gives them to the web.
     #[test]
+    fn the_message_logs_answer_reaches_who_asked() {
+        let frame = json!({
+            "type": "log_result", "request": "r1", "action": "page", "ok": true,
+            "value": { "rows": [] },
+        });
+        let effects = expand(crate::chat::Chat::new().apply(&frame), &frame);
+        let [Effect::Result(answer)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        assert!(answer.ok && answer.request == "r1");
+        assert_eq!(answer.value, json!({ "rows": [] }));
+    }
+
+    #[test]
     fn every_case_reads_its_effects() {
         let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("../../fixtures/kit/passed.json");

@@ -109,6 +109,7 @@ pub(super) fn linked_chat(shared: &Shared, hash: &str) -> Result<wire::LinkedCha
     });
     if topic.is_some() {
         return Ok(wire::LinkedChat {
+            log: None,
             topic,
             reason: None,
         });
@@ -128,6 +129,7 @@ pub(super) fn linked_chat(shared: &Shared, hash: &str) -> Result<wire::LinkedCha
         "Vendetta can't find that conversation"
     };
     Ok(wire::LinkedChat {
+        log: None,
         topic: None,
         reason: Some(reason.to_owned()),
     })
