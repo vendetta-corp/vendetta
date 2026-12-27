@@ -19,6 +19,8 @@ struct Log {
     before: Vec<LogEpoch>,
     /// The coordinator's copy, which may be behind.
     copy: bool,
+    /// How many changes its computer has that this copy has yet to take.
+    ahead: u64,
     /// Rows and chats one answer brings.
     most: usize,
 }
@@ -87,7 +89,7 @@ impl Log {
         LogPlace {
             epoch: self.epoch.clone(),
             rev,
-            seen: self.rev,
+            seen: self.rev + self.ahead,
             before: self.before[self.before.len().saturating_sub(16)..].to_vec(),
         }
     }
@@ -360,7 +362,7 @@ fn far_behind_a_chat_starts_again_from_its_newest_page() {
     assert_eq!(app.book.rows(HERE, CHAT).len(), 503);
     log.say(CHAT);
     app.settle(&mut log);
-    assert!(app.asked.len() <= 4, "{:?}", app.asked);
+    assert_eq!(app.asked, ["computers", "page", "chats"]);
     app.shows(&log, app.book.rows(HERE, CHAT).len());
     assert!(app.book.rows(HERE, CHAT).len() <= 51);
     let stand = app.book.stand(HERE, CHAT);
@@ -368,6 +370,24 @@ fn far_behind_a_chat_starts_again_from_its_newest_page() {
     let kept = app.book.kept();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].chat.n, 15_504);
+}
+
+#[test]
+fn a_copy_on_its_way_is_followed_without_passing_over_what_it_has_yet_to_take() {
+    let mut log = Log::new(3);
+    let mut app = App::open(&mut log);
+    (log.most, log.ahead) = (200, 20_000);
+    for part in 1..=5 {
+        for _ in 0..450 {
+            log.say(CHAT);
+        }
+        log.say(&format!("chat {part}"));
+        log.ahead -= 451;
+        app.told(&mut log);
+        let shown = app.book.rows(HERE, CHAT).len();
+        app.shows(&log, shown);
+        assert_eq!(app.book.kept().len(), 1 + part);
+    }
 }
 
 #[test]

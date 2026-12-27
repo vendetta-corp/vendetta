@@ -624,10 +624,14 @@ impl LogBook {
         if answer.behind {
             return changed;
         }
-        if answer.anew {
+        // The newest its computer had, and a copy may have yet to come that far: where this one
+        // stands is asked for, as with a log that is none of this place's.
+        let far = |at: &LogPlace| answer.more && at.seen.saturating_sub(at.rev) > FAR;
+        if answer.anew || answer.at.as_ref().is_some_and(far) {
             // What is shown stays until it is read again.
             computer.at = None;
             computer.listing = None;
+            computer.more = false;
             for held in computer.held.values_mut() {
                 held.at = None;
             }
@@ -637,20 +641,6 @@ impl LogBook {
         let Some(at) = answer.at else {
             return changed;
         };
-        if at.seen.saturating_sub(at.rev) > FAR {
-            // As far as the log had come: its list and the chats' newest pages are read from there.
-            computer.at = Some(LogPlace { rev: at.seen, ..at });
-            computer.listing = Some(Listing::default());
-            computer.news = true;
-            computer.more = false;
-            for held in computer.held.values_mut() {
-                held.at = None;
-            }
-            // The answer to an earlier listing says nothing of this one.
-            let earlier = About::Chats(worker.into());
-            self.under_way.retain(|_, (about, _)| *about != earlier);
-            return changed;
-        }
         // Places before these rows moved any.
         let from: BTreeMap<String, Option<u64>> = (computer.held.iter())
             .map(|(id, held)| (id.clone(), held.oldest()))
