@@ -738,7 +738,7 @@ brief = "NEWBIE BRIEF"
         env=env, capture_output=True, text=True).stdout, 'The worker did not stop')
     (temp / 'relay.sock').unlink(missing_ok=True)
     with owned_worker.worker(BINARY, socket, config, env, log):
-        owner = Owner(temp / 'relay.sock')
+        owner, person = Owner(temp / 'relay.sock'), owned_worker.Control(env)
         wait_for(lambda: ours() and ours()['state'] == 'invalid', 'The restarted worker did not see the file')
         before = wait_for(lambda: named('lead'), 'The restarted worker lost the declared agent')
         os.kill(before['pid'], signal.SIGKILL)
@@ -758,10 +758,10 @@ brief = "NEWBIE BRIEF"
         assert ours()['hash'] == shown and 'uncommitted' not in {a['id'] for a in ours()['agents']}, ours()
         owned_worker.git(shop, 'switch', '-q', 'main')
         print('PASS the file is read from its default branch: uncommitted edits and other branches change nothing')
-        untrust(owner, folder, file_schedules, declared, agents, fresh)
+        untrust(person, folder, file_schedules, declared, agents, fresh)
 
 
-def untrust(owner, folder, file_schedules, declared, agents, fresh):
+def untrust(person, folder, file_schedules, declared, agents, fresh):
     # Untrusting leaves agents running, unmanaged, and removes the schedules.
     person.call('trust_project', {'folder': folder, 'trusted': False})
     wait_for(lambda: not file_schedules(), 'Untrusting kept the file schedules')

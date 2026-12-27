@@ -67,7 +67,7 @@ The owner's rules: change only when asked.
   `origin_for_sandbox` for prompts), since the other runs the call as its owner. One an
   agent makes in the owner's place (`agents_may`) goes with `for_agent`: nobody is the owner there.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).
-- Coordinator owner methods take rule 1 of the owner check only, and no plugin's call; a coordinator has no viewports.
+- Coordinator owner methods take rule 1 of the owner check only (no viewports here), and of plugins only one that `approves_secrets`.
 - Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.
 
 ## The link's loop
