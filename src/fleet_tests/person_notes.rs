@@ -174,7 +174,7 @@ fn notes_between_people_work_from_another_workers_app_and_stay_where_they_are_ke
     for (method, params) in calls.clone() {
         for result in [
             a.0.as_agent(&caller, method, params.clone()),
-            a.try_owner(method, params),
+            a.try_owner(method, params.clone()),
         ] {
             let said = refused(result);
             assert!(
