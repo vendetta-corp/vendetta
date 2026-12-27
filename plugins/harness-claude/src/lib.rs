@@ -508,7 +508,13 @@ impl Plugin for Claude {
     }
 
     fn command_typed(&self, value: &Value) -> Option<String> {
-        let text = reminder_content(value)?.as_str()?;
+        // `/rename`, `/context` and `/usage` are kept as lines of the system.
+        let system = value["type"] == "system" && value["subtype"] == "local_command";
+        let content = match system {
+            true => &value["content"],
+            false => reminder_content(value)?,
+        };
+        let text = content.as_str()?;
         let tagged = |tag: &str| {
             let (_, rest) = text.split_once(&format!("<{tag}>"))?;
             Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
@@ -1144,7 +1150,7 @@ fn log_only(value: &Value) -> Option<LogOnly> {
         if !queued_prompt(queued) {
             return None;
         }
-        let text = content_text(&queued["prompt"]);
+        let text = vendetta_harness::native::unmarked(&content_text(&queued["prompt"])).to_owned();
         let images = content_images(&queued["prompt"]);
         let meta = queued["isMeta"] == true || value["isMeta"] == true;
         let said = is_said(&text) || text.is_empty() && !images.is_empty();

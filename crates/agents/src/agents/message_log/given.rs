@@ -109,6 +109,8 @@ pub struct Sending {
     /// The conversation it was given to, and the id it was last given under.
     given: Option<(Key, String)>,
     refused: bool,
+    /// It was a command, whose own dialog waits in the terminal.
+    opened: bool,
     /// Kept by nobody else: the log sees by it that the send goes on.
     going: Arc<()>,
     /// The message of the inbox it is, and whether that is given once more under the id it has: a
@@ -221,6 +223,15 @@ impl Sending {
         });
         self.given = Some((key, id.clone()));
         Some(id)
+    }
+
+    /// The command given ran, and opened a dialog.
+    pub(crate) fn opened(&mut self) {
+        self.opened = true;
+    }
+
+    pub fn opened_dialog(&self) -> bool {
+        self.opened
     }
 
     /// The harness surely never got what was last given.

@@ -176,6 +176,10 @@ impl Host {
                     Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
                 });
+                // Its own dialog: it ran.
+                if status == Settlement::Terminal && pending.submit && delivery.is_some() {
+                    response["submitted"] = json!(true);
+                }
                 response["rejected"] = json!(matches!(
                     status,
                     Settlement::Rejected

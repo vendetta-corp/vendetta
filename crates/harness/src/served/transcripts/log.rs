@@ -246,7 +246,7 @@ fn said(
     if let Some(only) = provider.log_only(value) {
         said.push(match only {
             LogOnly::Command(text) => LogSaid::Prompt {
-                text,
+                text: provider.command_typed(value).unwrap_or(text),
                 images: Vec::new(),
                 command: true,
                 unshown: true,

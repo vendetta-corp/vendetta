@@ -273,6 +273,16 @@ impl std::fmt::Display for TerminalOnly {
 
 impl std::error::Error for TerminalOnly {}
 
+/// A command that ran, and opened the dialog that now waits in the terminal.
+#[derive(Debug)]
+pub struct OpenedDialog;
+
+impl std::fmt::Display for OpenedDialog {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The command ran, and its dialog waits in the terminal")
+    }
+}
+
 /// What a submission did: the prompt's id and delivery, when its fate is
 /// followed, and what a command its bridge answered itself says.
 #[derive(Debug, Default)]
@@ -516,7 +526,9 @@ pub fn send_text(
         Operation::Text { text }
     };
     let response = client.exchange(operation).inspect_err(|error| {
-        if never_went(error) {
+        if error.is::<OpenedDialog>() {
+            message.opened();
+        } else if never_went(error) {
             message.refused();
         }
     })?;
@@ -987,8 +999,9 @@ impl Client {
             "Native response identity does not match"
         );
         if !response.ok {
+            let opened = response.error.as_deref() == Some("terminal_prompt");
             ensure!(
-                response.submitted != Some(true) && response.question.is_none(),
+                (opened || response.submitted != Some(true)) && response.question.is_none(),
                 "Contradictory native submission receipt"
             );
             let why = match response.error.as_deref() {
@@ -1030,9 +1043,13 @@ impl Client {
             if response.rejected == Some(true) && response.error.as_deref() == Some("typing") {
                 return Err(InputBlockReason::Busy.into());
             }
-            // Run, and a dialog it opened waits in the terminal.
-            if response.error.as_deref() == Some("terminal_prompt") {
-                return Err(InputBlockReason::TerminalPrompt.into());
+            // A dialog waits in the terminal, before it or of its own.
+            if opened {
+                let error = anyhow::Error::from(InputBlockReason::TerminalPrompt);
+                return Err(match response.submitted {
+                    Some(true) => error.context(OpenedDialog),
+                    _ => error,
+                });
             }
             bail!("Native interaction outcome is unknown");
         }

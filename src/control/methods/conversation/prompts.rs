@@ -53,6 +53,11 @@ pub(super) fn deliver(
             Some(&mut typing_lock),
         )?
     {
+        // The panel of the command itself: it ran, and does not run again.
+        if message.opened_dialog() {
+            let id = arguments["id"].as_str().unwrap_or_default();
+            return Ok(serde_json::to_value(Sent::submitted(id))?);
+        }
         sent = send_once(control, name, arguments.clone(), &mut typing_lock, message)?;
         sent["closed_panel"] = serde_json::json!(panel);
     }
@@ -63,6 +68,23 @@ pub(super) fn deliver(
         }
     }
     Ok(sent)
+}
+
+/// Closes the panel that only shows, if one holds the terminal of the agent `id`.
+pub(super) fn close_shown(control: &mut Control, id: &str) {
+    let Some((pane, agent, start)) = typed_target(control, &serde_json::json!({"id": id})) else {
+        return;
+    };
+    let closed = vendetta_agents::agents::dialogs::close_panel(
+        &agent,
+        &start,
+        pane.as_ref(),
+        &*control.terminals,
+        Some(&mut None),
+    );
+    if let Err(error) = closed {
+        eprintln!("Waiting messages: a panel in the terminal was not closed: {error}");
+    }
 }
 
 /// The agent a call names, its pane and process start, when it can be typed to.

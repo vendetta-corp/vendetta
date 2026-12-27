@@ -590,7 +590,12 @@ fn a_command_of_the_inbox_is_its_record_or_has_a_place_of_its_own() {
     let _entered = desk.instance.enter();
     let mut keeper = desk.giving();
     let (agent, start) = agent(true);
-    for (request, text) in [("c1", "/compact now"), ("c2", "/mcp")] {
+    for (request, text) in [
+        ("c1", "/compact now"),
+        ("c2", "/mcp"),
+        ("c3", "/rename it"),
+        ("c4", "/tmp is full"),
+    ] {
         let taken = inbox::accept(&agent, request, text, &kept(true)).unwrap();
         let id = Sending::kept(taken, false).give(&agent, &start, text);
         assert!(id.unwrap().is_some());
@@ -601,9 +606,24 @@ fn a_command_of_the_inbox_is_its_record_or_has_a_place_of_its_own() {
         false,
     );
     record["origin"] = Value::Null;
-    desk.write(&[record]);
+    // Claude keeps some as lines of the system, and has one it knows no command by as text.
+    let mut line = desk.record("line", "system", "", Value::Null);
+    line["subtype"] = json!("local_command");
+    line["timestamp"].clone_from(&record["timestamp"]);
+    line["content"] =
+        json!("<command-name>/rename</command-name>\n   <command-args>it</command-args>");
+    let plain = desk.prompt("plain", "\u{2060}/tmp is full", true);
+    let attempt = inbox::find("c4").unwrap().unwrap().attempt.unwrap();
+    tell(&[(&attempt, "plain", 0)], &[]);
+    keeper.take_given().unwrap();
+    keeper.follow_given().unwrap();
+    desk.write(&[record, line, plain]);
     desk.read(&mut keeper);
-    assert_eq!(state("c1").0, State::Read);
+    for request in ["c1", "c3", "c4"] {
+        assert_eq!(state(request).0, State::Read, "{request}");
+    }
+    let texts: Vec<_> = rows(&keeper).into_iter().map(|row| row.text).collect();
+    assert_eq!(texts, ["/compact now", "/rename it", "/tmp is full"]);
     assert_eq!(state("c2").0, State::Given);
     inbox::find("c2").unwrap().unwrap().ran().unwrap();
     assert_eq!(state("c2").0, State::Read);

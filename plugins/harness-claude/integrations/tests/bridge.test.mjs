@@ -1462,13 +1462,17 @@ test('slash commands run natively, never as prompt text', async () => {
   assert.equal(bridge.pending, null);
 });
 
-test('unknown slash text is rejected before dispatch; a failed run is uncertain', async () => {
+test('text whose slash is no command goes as text; a failed run is uncertain', async () => {
   const { bridge, $, calls } = fixture();
   let runs = 0;
+  const submitted = [];
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
   $.command = { list: async () => [{ name: 'goal' }], run: async () => { runs++; throw new Error('refused'); } };
   await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/tmp/file is broken', require_idle: false }, bridge.socket);
   assert.equal(runs, 0);
-  assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'rejected');
+  assert.deepEqual(submitted, ['\u2060/tmp/file is broken']);
+  assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'accepted');
+  bridge.state = 'idle';
   await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/goal', require_idle: false }, bridge.socket);
   assert.equal(runs, 1);
   assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'uncertain');
@@ -1521,8 +1525,37 @@ const commanded = async (text, { busy = false, behind = false, model } = {}) => 
   assert.equal(runs.length, 1);
   // Runs the switch's hooks as Claude does, past the Mod's own.
   const hooks = (result, model = 'haiku') => bridge.checkSwitch({ source: 'command', requested_model: model }, async () => result);
-  return { bridge, $, screen, submitted, runs, send, sent, says, settled, held, beat, hooks, elapse: async () => { elapse(); await sent; } };
+  return { bridge, $, calls, screen, submitted, runs, send, sent, says, settled, held, beat, hooks, elapse: async () => { elapse(); await sent; } };
 };
+// #1142: what waits behind a command in the inbox goes on by its fate alone.
+test('a command sent now is told as read once it ends, one that opened its dialog too', { timeout: 4000 }, async () => {
+  for (const asks of [false, true]) {
+    const c = await commanded('/slow');
+    const fates = () => c.calls.filter(({ url }) => url.endsWith('/delivery')).map(({ body }) => [body.id, body.state]);
+    if (asks) {
+      c.says('waiting', 'dialog open');
+      c.screen.open = true;
+      await c.beat(2);
+      await c.sent;
+    } else await c.elapse();
+    const { status, delivery } = c.calls.find(({ url }) => url.endsWith('/settle')).body;
+    assert.deepEqual([status, delivery], asks ? ['terminal', 'waiting'] : ['accepted', undefined]);
+    assert.deepEqual(fates(), []);
+    c.runs[0].resolve(asks ? undefined : { text: '' });
+    while (!fates().length) await settle();
+    assert.deepEqual(fates(), [[id, 'read']]);
+  }
+});
+test('a held message whose slash is no command joins or goes as text', { timeout: 4000 }, async () => {
+  const c = await commanded('/slow');
+  await c.elapse();
+  await c.send('/tmp is full');
+  assert.deepEqual(await c.held(), ['/tmp is full']);
+  c.runs[0].resolve({ text: '' });
+  while (!c.submitted.length) await settle();
+  assert.deepEqual(c.submitted, ['\u2060/tmp is full']);
+  assert.equal(c.runs.length, 1);
+});
 // Each state of a command, sent now or held behind a turn: what comes meanwhile waits and goes after it.
 const waitsAndGoes = async (c, behind) => {
   assert.equal(c.bridge.dialog, null);
@@ -3162,7 +3195,7 @@ test('however a message, answer or interrupt ends, the helper holds the state it
       f.$.command.run = async () => { await beat(f); throw new Error('no'); };
       await send(f, { text: '/compact' });
     }],
-    'a command Claude does not know': ['rejected', 'idle', f => send(f, { text: '/unknown' })],
+    'a command Claude does not know': ['accepted', 'running', f => send(f, { text: '/unknown' })],
     'a prompt held': ['accepted', 'running', async f => { running(f.bridge); await send(f); }],
     'a held prompt withdrawn': ['accepted', 'running', async f => {
       running(f.bridge);
