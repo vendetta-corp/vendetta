@@ -203,6 +203,8 @@ pub struct Changed {
     pub list: bool,
     /// Chats held here whose rows or standing changed, as `[worker, chat]`.
     pub chats: BTreeSet<(String, String)>,
+    /// Chats deleted, held here or not: their files the app keeps go too.
+    pub gone: BTreeSet<(String, String)>,
     /// What the app follows was refused: call [`LogBook::again`] after so long.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub again_ms: Option<u32>,
@@ -623,9 +625,16 @@ impl LogBook {
             let gone: Vec<_> = gone.map(|(id, _)| id.clone()).collect();
             for id in gone {
                 computer.held.remove(&id);
-                changed.chats.insert((worker.into(), id));
+                changed.chats.insert((worker.into(), id.clone()));
+                changed.gone.insert((worker.into(), id));
             }
-            computer.chats.retain(|id, _| named.contains(id));
+            computer.chats.retain(|id, _| {
+                let there = named.contains(id);
+                if !there {
+                    changed.gone.insert((worker.into(), id.clone()));
+                }
+                there
+            });
         }
         changed
     }
@@ -696,8 +705,9 @@ impl LogBook {
         }
         for id in answer.gone {
             if computer.remove(&id).1 {
-                changed.chats.insert((worker.into(), id));
+                changed.chats.insert((worker.into(), id.clone()));
             }
+            changed.gone.insert((worker.into(), id));
         }
         computer.at = Some(at);
         computer.news |= answer.more;
@@ -756,6 +766,7 @@ impl LogBook {
         {
             let (listed, held) = computer.remove(chat);
             changed.list = listed;
+            changed.gone.insert((worker.into(), chat.into()));
             if held {
                 changed.chats.insert((worker.into(), chat.into()));
             }

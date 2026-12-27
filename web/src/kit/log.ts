@@ -67,6 +67,9 @@ export function logFile(blob: string): { worker: string; hash: string; mime: str
   return hash ? { worker, hash, mime } : undefined;
 }
 
+/** What the IDs of a chat's attachments start with. */
+export const logBlobs = (worker: string, chat: string): string => kit.logBlobsOf(worker, chat);
+
 export const logTitle = (chat: LoggedChat | undefined): string => chat?.title || "Untitled chat";
 
 /** Where it ran, in words. */

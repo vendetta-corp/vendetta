@@ -10446,6 +10446,10 @@ public struct KitLogChanged {
     public var list: Bool
     public var chats: [KitLogName]
     /**
+     * Deleted, held here or not: their files the app keeps go too (`log_blobs_of`).
+     */
+    public var gone: [KitLogName]
+    /**
      * Something was refused: call `again` after so long.
      */
     public var againMs: UInt32?
@@ -10454,10 +10458,14 @@ public struct KitLogChanged {
     // declare one manually.
     public init(list: Bool, chats: [KitLogName], 
         /**
+         * Deleted, held here or not: their files the app keeps go too (`log_blobs_of`).
+         */gone: [KitLogName], 
+        /**
          * Something was refused: call `again` after so long.
          */againMs: UInt32?) {
         self.list = list
         self.chats = chats
+        self.gone = gone
         self.againMs = againMs
     }
 }
@@ -10475,6 +10483,9 @@ extension KitLogChanged: Equatable, Hashable {
         if lhs.chats != rhs.chats {
             return false
         }
+        if lhs.gone != rhs.gone {
+            return false
+        }
         if lhs.againMs != rhs.againMs {
             return false
         }
@@ -10484,6 +10495,7 @@ extension KitLogChanged: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(list)
         hasher.combine(chats)
+        hasher.combine(gone)
         hasher.combine(againMs)
     }
 }
@@ -10499,6 +10511,7 @@ public struct FfiConverterTypeKitLogChanged: FfiConverterRustBuffer {
             try KitLogChanged(
                 list: FfiConverterBool.read(from: &buf), 
                 chats: FfiConverterSequenceTypeKitLogName.read(from: &buf), 
+                gone: FfiConverterSequenceTypeKitLogName.read(from: &buf), 
                 againMs: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
@@ -10506,6 +10519,7 @@ public struct FfiConverterTypeKitLogChanged: FfiConverterRustBuffer {
     public static func write(_ value: KitLogChanged, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.list, into: &buf)
         FfiConverterSequenceTypeKitLogName.write(value.chats, into: &buf)
+        FfiConverterSequenceTypeKitLogName.write(value.gone, into: &buf)
         FfiConverterOptionUInt32.write(value.againMs, into: &buf)
     }
 }
@@ -30203,6 +30217,17 @@ public func listView(list: KitChatList, chats: [KitViewChat], options: KitViewOp
 })
 }
 /**
+ * What the attachment IDs of a chat's files start with: a deleted one's go by it.
+ */
+public func logBlobsOf(worker: String, chat: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_log_blobs_of(
+        FfiConverterString.lower(worker),
+        FfiConverterString.lower(chat),$0
+    )
+})
+}
+/**
  * A manager's colour index, from its chat id, apart from its project's colour.
  */
 public func managerColor(chat: String, project: UInt32?) -> UInt32  {
@@ -32674,6 +32699,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_list_view() != 30660) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_log_blobs_of() != 24982) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_manager_color() != 63902) {

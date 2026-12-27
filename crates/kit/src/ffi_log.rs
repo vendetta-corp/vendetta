@@ -1,7 +1,10 @@
 //! UniFFI exports of the message log's book (`log.rs`); requests, answers, chats and rows go as
 //! the wire's JSON.
 use crate::log::{Changed, LogBook};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 fn json<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_default()
@@ -27,19 +30,25 @@ pub struct KitLogName {
 pub struct KitLogChanged {
     pub list: bool,
     pub chats: Vec<KitLogName>,
+    /// Deleted, held here or not: their files the app keeps go too (`log_blobs_of`).
+    pub gone: Vec<KitLogName>,
     /// Something was refused: call `again` after so long.
     pub again_ms: Option<u32>,
 }
 
 impl From<Changed> for KitLogChanged {
     fn from(changed: Changed) -> Self {
-        let chats = changed.chats.into_iter();
+        let names = |chats: BTreeSet<(String, String)>| {
+            let named = chats.into_iter();
+            named
+                .map(|(worker, chat)| KitLogName { worker, chat })
+                .collect()
+        };
         Self {
             list: changed.list,
             again_ms: changed.again_ms,
-            chats: chats
-                .map(|(worker, chat)| KitLogName { worker, chat })
-                .collect(),
+            chats: names(changed.chats),
+            gone: names(changed.gone),
         }
     }
 }
@@ -53,6 +62,12 @@ pub struct KitLogStand {
     pub as_of: Option<i64>,
     pub failed: bool,
     pub gone: bool,
+}
+
+/// What the attachment IDs of a chat's files start with: a deleted one's go by it.
+#[uniffi::export]
+pub fn log_blobs_of(worker: &str, chat: &str) -> String {
+    crate::log_view::blobs_of(worker, chat)
 }
 
 /// The chats read from the message log (`log::LogBook`).

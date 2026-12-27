@@ -67,7 +67,7 @@ impl KitLogBook {
     }
 
     /// Takes a `log_result`'s `value`; what changed, as JSON: `{list, chats: [[worker, chat]],
-    /// again_ms?}`.
+    /// gone: [[worker, chat]], again_ms?}`.
     pub fn answered(&mut self, id: &str, value: &str) -> String {
         json(&self.0.answered(id, value))
     }
@@ -134,4 +134,10 @@ impl KitLogBook {
 pub fn log_file_of(blob: &str) -> Vec<String> {
     let named = log_view::file_of(blob);
     named.map_or_else(Vec::new, |named| named.map(str::to_owned).to_vec())
+}
+
+/// What the attachment IDs of a chat's files start with: a deleted one's go by it.
+#[wasm_bindgen(js_name = logBlobsOf)]
+pub fn log_blobs_of(worker: &str, chat: &str) -> String {
+    log_view::blobs_of(worker, chat)
 }

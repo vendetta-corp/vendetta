@@ -1894,6 +1894,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_list_siblings(RustBuffer rows, uint32_t a
 RustBuffer uniffi_vendetta_kit_fn_func_list_view(RustBuffer list, RustBuffer chats, RustBuffer options, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOG_BLOBS_OF
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOG_BLOBS_OF
+RustBuffer uniffi_vendetta_kit_fn_func_log_blobs_of(RustBuffer worker, RustBuffer chat, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MANAGER_COLOR
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MANAGER_COLOR
 uint32_t uniffi_vendetta_kit_fn_func_manager_color(RustBuffer chat, RustBuffer project, RustCallStatus *_Nonnull out_status
@@ -3737,6 +3742,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_list_siblings(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LIST_VIEW
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LIST_VIEW
 uint16_t uniffi_vendetta_kit_checksum_func_list_view(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOG_BLOBS_OF
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOG_BLOBS_OF
+uint16_t uniffi_vendetta_kit_checksum_func_log_blobs_of(void
     
 );
 #endif

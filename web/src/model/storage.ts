@@ -423,6 +423,12 @@ export class BlobCache {
     del(id, blobIndex).catch(() => {});
   }
 
+  /** Forgets the downloads whose IDs start with one of `starts`. */
+  async removeAll(starts: string[]) {
+    const kept = (await keys(blobStore).catch(() => [])) as string[];
+    for (const id of new Set([...this.urls.keys(), ...kept])) if (starts.some((start) => id.startsWith(start))) this.remove(id);
+  }
+
   private schedulePrune() {
     clearTimeout(this.pruneTimer);
     this.pruneTimer = setTimeout(() => void this.prune(), 2000);

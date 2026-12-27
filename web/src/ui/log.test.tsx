@@ -91,6 +91,20 @@ test("says as of when it shows a chat whose computer can't be reached, with its 
   await waitFor(() => expect(within(main).queryByText(/can't be reached/)).toBeNull());
 });
 
+test("a deleted chat's pictures go from this browser too, wherever it was deleted", async () => {
+  const { store } = await openApp("#/log/w-attic/c-attic");
+  const main = await chat("Boiler schedule");
+  await waitFor(() => expect(main.querySelector(".tile img")).not.toBeNull());
+  const id = store.log.draw("w-attic", "c-attic", { showThinking: true, showToolCalls: true, mode: "normal" })!.shown[0].blobs[0].id;
+  await waitFor(async () => expect(await store.blobs.blob(id)).toBeDefined());
+  store.flush();
+  // Deleted while this browser was away, and closed as it learns of it.
+  await mock("/log/delete?chat=c-attic&anew=1");
+  history.replaceState(null, "", "/#/log/w-desk/c-parity");
+  const { store: next } = await reloadApp();
+  await waitFor(async () => expect(await next.blobs.blob(id)).toBeUndefined());
+});
+
 test("says it is catching up while the server has yet to come as far", async () => {
   await openApp("#/log/w-desk/c-parity");
   const main = await chat("Web client parity");

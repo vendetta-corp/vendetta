@@ -505,7 +505,8 @@ fn every_chat_kept_is_listed_and_a_deleted_one_goes() {
     let ask = app.book.asks().remove(0);
     assert_eq!(ask.action, "delete");
     assert_eq!(app.kept().len(), 4, "until it is gone");
-    app.answer(&mut log, &ask);
+    let gone = app.answer(&mut log, &ask).gone;
+    assert_eq!(gone, BTreeSet::from([(HERE.into(), "before-clear".into())]));
     assert_eq!(app.kept(), ["old", "older", CHAT]);
     // Refused, it stays.
     app.book.delete(HERE, "old");
@@ -521,6 +522,11 @@ fn every_chat_kept_is_listed_and_a_deleted_one_goes() {
     // Elsewhere, also while the app was away.
     log.remove(CHAT);
     app.book.connected();
+    let mut gone = BTreeSet::new();
+    for ask in app.book.asks() {
+        gone.append(&mut app.answer(&mut log, &ask).gone);
+    }
+    assert!(gone.contains(&(HERE.into(), CHAT.into())));
     app.settle(&mut log);
     assert_eq!(app.kept(), ["old", "older"]);
     assert!(app.book.stand(HERE, CHAT).gone);
@@ -536,12 +542,15 @@ fn a_chat_deleted_where_no_change_told_of_it_leaves_no_rows_here() {
         app.settle(&mut log);
     }
     app.book.close(HERE, "closed");
-    ["open", "closed"].into_iter().for_each(|id| log.remove(id));
+    log.say("listed");
+    app.told(&mut log);
+    let deleted = ["open", "closed", "listed"];
+    deleted.into_iter().for_each(|id| log.remove(id));
     log.say(CHAT);
     app.book.told(Some(HERE));
     let changes = app.book.asks().remove(0);
     app.book.answered(&changes.id, r#"{"anew": true}"#);
-    let mut changed = BTreeSet::new();
+    let (mut changed, mut gone) = (BTreeSet::new(), BTreeSet::new());
     loop {
         // The rows last: a list alone must do.
         let mut asks = app.book.asks();
@@ -550,9 +559,14 @@ fn a_chat_deleted_where_no_change_told_of_it_leaves_no_rows_here() {
             break;
         }
         for ask in asks {
-            changed.append(&mut app.answer(&mut log, &ask).chats);
+            let mut answer = app.answer(&mut log, &ask);
+            changed.append(&mut answer.chats);
+            gone.append(&mut answer.gone);
         }
     }
+    // Also of one whose rows were never here: a picture may be.
+    let deleted = deleted.map(|id| (HERE.into(), id.into()));
+    assert_eq!(gone, BTreeSet::from(deleted));
     for id in ["open", "closed"] {
         assert!(changed.contains(&(HERE.into(), id.into())), "{id}");
         assert!(app.book.rows(HERE, id).is_empty(), "{id}");

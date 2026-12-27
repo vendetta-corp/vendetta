@@ -31,16 +31,22 @@ fn id(row: &LogRow) -> String {
     format!("{}.{}", row.chat, row.key)
 }
 
-/// The attachment ID of a stored file, which the app reads with `log file`.
-fn blob(worker: &str, file: &wire::LogFile) -> String {
-    format!("log:{worker}:{}:{}", file.hash, file.mime)
+/// What the attachment IDs of a chat's files start with: a deleted one's go by it.
+pub fn blobs_of(worker: &str, chat: &str) -> String {
+    format!("log:{chat}:{worker}:")
+}
+
+/// The attachment ID of a chat's stored file, which the app reads with `log file`.
+fn blob(worker: &str, chat: &str, file: &wire::LogFile) -> String {
+    format!("{}{}:{}", blobs_of(worker, chat), file.hash, file.mime)
 }
 
 /// The computer, the file's hash and its type, as an attachment ID of [`blob`] names them; none
 /// for any other.
 pub fn file_of(blob: &str) -> Option<[&str; 3]> {
     let (rest, mime) = blob.strip_prefix("log:")?.rsplit_once(':')?;
-    let (worker, hash) = rest.rsplit_once(':')?;
+    let (rest, hash) = rest.rsplit_once(':')?;
+    let (_, worker) = rest.split_once(':')?;
     Some([worker, hash, mime])
 }
 
@@ -57,7 +63,7 @@ pub fn messages(worker: &str, rows: &[&LogRow]) -> Vec<Message> {
             None => return None,
         };
         let files = row.files.iter().map(|file| wire::BlobRef {
-            id: blob(worker, file),
+            id: blob(worker, &row.chat, file),
             mime: file.mime.clone(),
             size: u32::try_from(file.size).unwrap_or(u32::MAX),
             width: None,
@@ -361,7 +367,8 @@ mod tests {
         };
         let messages = messages("w:1", &[&with, &alone]);
         let blobs: Vec<_> = messages.iter().map(|m| m.blobs[0].id.as_str()).collect();
-        assert_eq!(blobs, ["log:w:1:ab12:image/png"; 2]);
+        assert_eq!(blobs, ["log:c:w:1:ab12:image/png"; 2]);
+        assert!(blobs[0].starts_with(&blobs_of("w:1", "c")));
         assert_eq!(file_of(blobs[0]), Some(["w:1", "ab12", "image/png"]));
         assert_eq!(file_of("m-1"), None);
     }
