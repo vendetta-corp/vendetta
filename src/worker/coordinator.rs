@@ -857,6 +857,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 Own::Installs(installs) => crate::plugins::install::auto::told(installs),
                 Own::ProxyFolders { folders } => super::proxies::folders(folders),
                 Own::AgentsAgain {} => telling.again(),
+                Own::ListAgain { list } => telling.list_again(&list),
                 // The coordinator's pipe from another gateway to this one's.
                 Own::Connect {
                     s,
@@ -930,6 +931,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 }
             }
             for event in &events {
+                telling.happened(event);
                 match event {
                     Event::Agents if telling.tells() => telling.changed(),
                     event => link.event(event),

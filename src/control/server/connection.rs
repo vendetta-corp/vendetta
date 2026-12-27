@@ -309,10 +309,12 @@ impl Connection {
             };
             return Ok(true);
         }
+        let people = coordinator && hello.plugin == crate::worker::fleet_agents::WITH_PEOPLE;
         self.stage = Stage::Serving(Box::new(Session::new(
             peer,
             coordinator,
             linked_owner,
+            people,
             forget,
             &context,
         )?));

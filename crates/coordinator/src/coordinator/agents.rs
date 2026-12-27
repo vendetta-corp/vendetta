@@ -173,8 +173,9 @@ impl Agents {
         true
     }
 
-    /// Worker `id`'s agents, as its `list_agents` answers them, but for their
-    /// `id`s: a handle is its own connection's.
+    /// Worker `id`'s agents for another worker, as its `list_agents` answers
+    /// them, but for their `id`s: a handle is its own connection's. Those of
+    /// people who share with it are for the coordinator's own app alone.
     pub(super) fn listed(&self, id: &str) -> Result<Value> {
         let workers = self.0.lock().unwrap();
         let worker = workers.get(id).filter(|worker| worker.link.is_some());
@@ -187,6 +188,7 @@ impl Agents {
         }
         let entries = worker.list.entries();
         let entries = entries.context("it has not listed its agents yet")?;
+        let entries = entries.filter(|entry| !persons(entry));
         Ok(json!({"agents": worker.answered(entries)}))
     }
 
@@ -230,6 +232,12 @@ impl Worker {
             })
             .collect()
     }
+}
+
+/// Whether a person shares `entry` with the worker that lists it.
+fn persons(entry: &Entry) -> bool {
+    let key = entry.get("conversation_key").and_then(Value::as_str);
+    key.is_some_and(|key| vendetta_protocol::peer_identity(key).is_some())
 }
 
 fn process(entry: &Entry) -> Option<&str> {

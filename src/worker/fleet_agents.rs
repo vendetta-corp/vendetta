@@ -1,13 +1,13 @@
-//! This worker's live agents, told to its coordinator as they change
-//! (`vendetta_base::link::agents`): a thread per link, which looks when an
-//! event says that they may have.
+//! This worker's live agents and its other lists, told to its coordinator as
+//! they change (`vendetta_base::link::{agents, lists}`): two threads per link,
+//! which look when an event says that one may have.
 
 use super::fleet::Hooks;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
@@ -16,8 +16,10 @@ use std::{
 use vendetta_base::link::{
     Link,
     agents::{self, PROTOCOL, Teller},
+    lists::{self, LISTS},
     wire::{Line, Own},
 };
+use vendetta_protocol::Event;
 use vendetta_protocol_rt::Client;
 
 /// How long this worker has for its own list.
@@ -25,9 +27,22 @@ const LISTING_TIME: Duration = Duration::from_secs(10);
 /// When a list that could not be read is read again.
 const RETRY: Duration = Duration::from_secs(1);
 
-/// Tells this worker's own list on one link, until dropped.
+/// The connection of this worker's own whose lists hold the people who share
+/// with it too: only the owner's app at the coordinator shows them.
+pub(crate) const WITH_PEOPLE: &str = "coordinator-lists";
+
+/// Tells this worker's own lists on one link, until dropped.
 pub(super) struct Telling {
     wake: Option<Wake>,
+    lists: Option<Arc<Looks>>,
+}
+
+impl Drop for Telling {
+    fn drop(&mut self) {
+        if let Some(lists) = &self.lists {
+            lists.end();
+        }
+    }
 }
 
 /// Wakes [`tell`].
@@ -69,33 +84,42 @@ impl Wake {
 
 impl Telling {
     /// Starts on `link`, which speaks `protocol`: to an older one there is
-    /// nothing to tell.
+    /// less to tell, or nothing.
     pub(super) fn start(link: &Arc<Link>, hooks: &Arc<Hooks>, protocol: u32) -> Result<Self> {
         if protocol < PROTOCOL {
-            return Ok(Self { wake: None });
+            return Ok(Self {
+                wake: None,
+                lists: None,
+            });
         }
+        let told = protocol >= lists::PROTOCOL;
         let (wake, woken) = Wake::new();
-        let (link, hooks) = (link.clone(), hooks.clone());
-        let mut client = None;
-        let mut list = move || -> Result<Value> {
-            if client.as_ref().is_none_or(Client::closed) {
-                client = Some(Client::over((hooks.connect)()?, "coordinator-link")?);
-            }
-            let mut answer =
-                (client.as_ref().unwrap()).call_timeout("list_agents", json!({}), LISTING_TIME);
-            match &mut answer {
-                // Only the owner's workers read this list.
-                Ok(listing) => {
-                    vendetta_people::people::peers::route::mark_shared(listing, &["agents"]);
-                }
-                Err(_) => client = None,
-            }
-            answer
-        };
+        let mut list = asker(hooks, told);
+        let own = link.clone();
         vendetta_instance::Builder::new()
             .name("fleet agents".into())
-            .spawn(move || tell(&link, &woken, &mut list))?;
-        Ok(Self { wake: Some(wake) })
+            .spawn(move || {
+                tell(&own, &woken, &mut || {
+                    let mut answer = list("list_agents", json!({}));
+                    // One with people marks them itself.
+                    if !told && let Ok(listing) = &mut answer {
+                        vendetta_people::people::peers::route::mark_shared(listing, &["agents"]);
+                    }
+                    answer
+                });
+            })?;
+        let mut telling = Self {
+            wake: Some(wake),
+            lists: None,
+        };
+        if told {
+            let looks = telling.lists.insert(Arc::default()).clone();
+            let (link, mut list) = (link.clone(), asker(hooks, true));
+            vendetta_instance::Builder::new()
+                .name("fleet lists".into())
+                .spawn(move || tell_lists(&link, &looks, &mut list))?;
+        }
+        Ok(telling)
     }
 
     /// Whether the link is told the agents themselves: an older one hears of
@@ -116,6 +140,44 @@ impl Telling {
         if let Some(wake) = &self.wake {
             wake.whole();
         }
+    }
+
+    /// `event` of this worker's own: the lists it may have changed.
+    pub(super) fn happened(&self, event: &Event) {
+        if let Some(lists) = &self.lists {
+            lists.happened(event);
+        }
+    }
+
+    /// The coordinator asks for the whole of `list`.
+    pub(super) fn list_again(&self, list: &str) {
+        if let Some(lists) = &self.lists {
+            lists.again(list);
+        }
+    }
+}
+
+/// Asks this worker for its own lists, those of the people who share with it
+/// among them where the coordinator knows them (`people`).
+fn asker(
+    hooks: &Arc<Hooks>,
+    people: bool,
+) -> impl FnMut(&str, Value) -> Result<Value> + Send + 'static {
+    let (hooks, mut client) = (hooks.clone(), None);
+    let name = if people {
+        WITH_PEOPLE
+    } else {
+        "coordinator-link"
+    };
+    move |method, params| {
+        if client.as_ref().is_none_or(Client::closed) {
+            client = Some(Client::over((hooks.connect)()?, name)?);
+        }
+        let answer = (client.as_ref().unwrap()).call_timeout(method, params, LISTING_TIME);
+        if answer.is_err() {
+            client = None;
+        }
+        answer
     }
 }
 
@@ -162,6 +224,153 @@ pub(crate) fn tell(link: &Link, woken: &Woken, list: &mut dyn FnMut() -> Result<
                 Ok(()) => due = due.min(looked + gather),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+}
+
+/// After an answer that took so long, a list rests this many times that, so
+/// looking has this worker busy a tenth of the time at most.
+const REST: u32 = 9;
+
+/// When each of [`LISTS`] is looked at.
+#[derive(Default)]
+pub(crate) struct Looks {
+    state: Mutex<Looking>,
+    woken: Condvar,
+}
+
+#[derive(Default)]
+struct Looking {
+    lists: [Look; LISTS.len()],
+    ended: bool,
+}
+
+#[derive(Default)]
+struct Look {
+    /// It may be another by now.
+    changed: bool,
+    /// The coordinator asked for the whole list.
+    whole: bool,
+    /// When its last look ended, and how long that took.
+    last: Option<(Instant, Duration)>,
+}
+
+impl Look {
+    /// When it is looked at next.
+    fn due(&self, least: Duration, now: Instant) -> Instant {
+        let Some((at, took)) = self.last else {
+            return now;
+        };
+        let rest = took * REST;
+        match self.changed || self.whole {
+            true => at + least.max(rest),
+            false => at + agents::sum_every().max(rest),
+        }
+    }
+}
+
+impl Looks {
+    fn lock(&self) -> MutexGuard<'_, Looking> {
+        (self.state.lock()).unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn happened(&self, event: &Event) {
+        let mut state = self.lock();
+        for (list, look) in LISTS.iter().zip(&mut state.lists) {
+            look.changed |= list.events.contains(event);
+        }
+        self.woken.notify_all();
+    }
+
+    pub(crate) fn again(&self, method: &str) {
+        let mut state = self.lock();
+        for (list, look) in LISTS.iter().zip(&mut state.lists) {
+            look.whole |= list.method == method;
+        }
+        self.woken.notify_all();
+    }
+
+    pub(crate) fn end(&self) {
+        self.lock().ended = true;
+        self.woken.notify_all();
+    }
+
+    /// Waits for the list due next: which, and whether it is to be told whole.
+    fn next(&self) -> Option<(usize, bool)> {
+        let mut state = self.lock();
+        loop {
+            if state.ended {
+                return None;
+            }
+            let now = Instant::now();
+            let due = LISTS.iter().zip(&state.lists).enumerate();
+            // The one waiting longest first, so none is starved.
+            let (at, next) = due
+                .map(|(next, (list, look))| (look.due(list.least, now), next))
+                .min()
+                .expect("there are lists");
+            if at <= now {
+                let look = &mut state.lists[next];
+                look.changed = false;
+                return Some((next, std::mem::take(&mut look.whole)));
+            }
+            let woken = self.woken.wait_timeout(state, at - now);
+            state = woken.unwrap_or_else(|poisoned| poisoned.into_inner()).0;
+        }
+    }
+
+    /// One that `failed` is looked at again soon, though nothing changes.
+    fn looked(&self, at: usize, took: Duration, failed: bool) {
+        let look = &mut self.lock().lists[at];
+        look.changed |= failed;
+        let took = if failed { took.max(RETRY) } else { took };
+        look.last = Some((Instant::now(), took));
+    }
+}
+
+/// Sends what is new in this worker's [`LISTS`] over `link` until it ends or
+/// `looks` does. A list looked at though nothing said that it changed tells its
+/// sum, which is how the coordinator knows that it is still right.
+pub(crate) fn tell_lists(
+    link: &Link,
+    looks: &Looks,
+    ask: &mut dyn FnMut(&str, Value) -> Result<Value>,
+) {
+    let mut tellers: Vec<_> = LISTS
+        .iter()
+        .map(|_| (Teller::default(), Instant::now(), false))
+        .collect();
+    while let Some((at, whole)) = looks.next() {
+        let (list, (teller, summed, failing)) = (&LISTS[at], &mut tellers[at]);
+        if whole {
+            teller.again();
+        }
+        let began = Instant::now();
+        let answer = ask(list.method, list.arguments());
+        looks.looked(at, began.elapsed(), answer.is_err());
+        if link.closed() {
+            return;
+        }
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                if !std::mem::replace(failing, true) {
+                    eprintln!("Coordinator link: this worker's {}: {error:#}", list.method);
+                }
+                continue;
+            }
+        };
+        *failing = false;
+        let sum = summed.elapsed() >= agents::sum_every();
+        if sum {
+            // Before the look: the next, a sum's time after it, tells one again.
+            *summed = began;
+        }
+        if let Some(told) = teller.line(&list.rows(answer), sum) {
+            let list = list.method.to_owned();
+            if link.send(&Line::Other(Own::List { list, told })).is_err() {
+                return;
             }
         }
     }
