@@ -107,9 +107,10 @@ pub(super) fn linked_chat(shared: &Shared, hash: &str) -> Result<wire::LinkedCha
         named.sort_unstable();
         shared.hub.lock().opened(named, None).cloned()
     });
+    let log = shared.hub.lock().linked_log(hash);
     if topic.is_some() {
         return Ok(wire::LinkedChat {
-            log: None,
+            log,
             topic,
             reason: None,
         });
@@ -128,8 +129,9 @@ pub(super) fn linked_chat(shared: &Shared, hash: &str) -> Result<wire::LinkedCha
     } else {
         "Vendetta can't find that conversation"
     };
+    // Said beside a `log` too: an app that knows of none shows it.
     Ok(wire::LinkedChat {
-        log: None,
+        log,
         topic: None,
         reason: Some(reason.to_owned()),
     })

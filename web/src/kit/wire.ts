@@ -1703,7 +1703,10 @@ export interface Harnesses {
  */
 export interface ChatLine {
 	topic: string;
-	/** The newest message outside a folded routine run, in one line; absent while there is none. */
+	/**
+	 * The newest message outside a folded routine run, or at all in a chat of those alone, in one
+	 * line; absent while there is none.
+	 */
 	preview?: string;
 	/** When that was said, else when the chat was made. */
 	active_ms: number;

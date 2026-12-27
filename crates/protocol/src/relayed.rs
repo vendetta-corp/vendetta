@@ -71,6 +71,9 @@ pub struct HistoryEntry {
     /// A final reply's record, as its `final_reference` names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
+    /// What the message log calls the row of a prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// A prompt given while the agent was not done with what it was given before: a reply may answer both.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub joined: bool,
