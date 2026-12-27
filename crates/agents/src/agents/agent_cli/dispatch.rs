@@ -595,6 +595,7 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Options => typed(LaunchOptions {})?,
         Command::Resume { conversation } => typed(ResumeAgent {
             id: resolve_id(client, &conversation, Scope::Exited)?,
+            for_agent: false,
         })?,
         Command::Rename { agent, name } => typed(RenameAgent {
             id: Some(resolve_id(client, &agent, Scope::Conversation)?),

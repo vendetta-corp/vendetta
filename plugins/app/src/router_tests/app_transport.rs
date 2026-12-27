@@ -1829,6 +1829,8 @@ fn app_progress_after_an_owner_prompt_starts_below_it() {
     commentary(&harness, "turn-1", "");
     router.tick().unwrap();
     commentary(&harness, "turn-1", "First update");
+    harness.lock().commentary.back_mut().unwrap()["pieces"] =
+        json!([{"at": 2, "source": "record", "ts_ms": 5}]);
     router.tick().unwrap();
     let progress = |hub: &crate::app::Hub| -> Vec<Value> {
         app_messages(hub)
@@ -1847,10 +1849,12 @@ fn app_progress_after_an_owner_prompt_starts_below_it() {
     let after = progress(&hub);
     assert_eq!(after.len(), 2, "{after:?}");
     assert_eq!(after[0]["id"], first[0]["id"]);
-    assert!(after[0]["text"].as_str().unwrap().contains("First update"));
+    assert!(after[0]["responses"].to_string().contains("First update"));
     let newer = &after[1];
-    assert!(newer["text"].as_str().unwrap().contains("Second update"));
-    assert!(!newer["text"].as_str().unwrap().contains("First update"));
+    assert!(newer["responses"].to_string().contains("Second update"));
+    assert!(!newer["responses"].to_string().contains("First update"));
+    // It says no time itself, as a tool line: that of what came before.
+    assert_eq!(newer["said"], json!([5]));
     let id = |value: &Value| value["id"].as_str().unwrap().parse::<u64>().unwrap();
     assert!(id(newer) > prompt.parse::<u64>().unwrap());
 }
@@ -1976,6 +1980,40 @@ fn an_agent_stopped_from_the_app_exits_its_chat_quietly_and_a_prompt_resumes_it(
             json!({"id":"resumed","text":"continue saved work"})
         )]
     );
+}
+
+/// Given to the process its worker resumed, or shown as refused with why.
+#[test]
+fn app_a_message_to_an_ended_chat_of_another_worker_is_given_once_or_refused() {
+    for (target, given) in [("$1:@1.%1", true), ("$1:@1.%2", false)] {
+        let (_directory, harness, hub, mut router) = app_fixture("idle");
+        router.tick().unwrap();
+        let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+        prepare_dead_resume(&harness);
+        resume_elsewhere(&harness, target);
+        let id = app_text(&hub, &topic, "continue there");
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert_eq!(resume_calls(&harness).len(), 1, "{target}");
+        let sent = (
+            "send_message".to_owned(),
+            json!({"id":"resumed","text":"continue there"}),
+        );
+        let expected = if given { vec![sent] } else { vec![] };
+        assert_eq!(mutations(&harness), expected, "{target}");
+        let shown = app_messages(&hub);
+        let shown = shown
+            .iter()
+            .find(|message| message["id"] == id.as_str())
+            .unwrap();
+        if given {
+            assert_eq!(shown["outcome"], "accepted", "{shown}");
+        } else {
+            assert_eq!(shown["outcome"], "rejected", "{shown}");
+            assert!(shown["reason"].is_string(), "{shown}");
+        }
+    }
 }
 
 fn app_reply(hub: &crate::app::Hub, topic: &str, reply_to: &str, text: &str) -> String {

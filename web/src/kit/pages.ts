@@ -140,20 +140,27 @@ const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src '
  * page's height once the frame has a width: a frame not yet laid out is 0 px
  * wide, and the page would measure every word on a line of its own. It
  * says when the page's code may have scrolled the chat around it without the owner's
- * press (`PAGE_SCROLL`), so the host can put it back.
+ * press (`PAGE_SCROLL`), so the host can put it back. It says once it is drawn (`shown`), and
+ * clicks what the owner pressed when the host got that press instead of it (`press`). Until the
+ * host says that the page is `seen`, no key reaches it, nor one held since: its code may take the
+ * focus. It runs in strict mode and keeps its own copies of the browser functions it uses.
  */
 export function pageScript(token: string): string {
-  return `(function(){
-var token=${JSON.stringify(token)},window_=${PAGE_SEND_WINDOW},channel=new MessageChannel(),port=channel.port1,seq=0,waiting={},touched=0;
+  return `(function(){"use strict";
+var token=${JSON.stringify(token)},window_=${PAGE_SEND_WINDOW},channel=new MessageChannel(),port=channel.port1,seq=0,waiting={},touched=0,seen=false,fresh=false;
+var now=Date.now,apply=Reflect.apply,own=Object.hasOwn,post=MessagePort.prototype.postMessage,read=Object.getOwnPropertyDescriptor(MessageEvent.prototype,"data").get;
+function tell(m){apply(post,port,[m])}
 var me=document.currentScript;if(me&&me.parentNode)me.parentNode.removeChild(me);
 parent.postMessage({vendettaPage:token,kind:"hello"},"*",[channel.port2]);
-function note(e){if(e.isTrusted)touched=Date.now()}
+["keydown","keypress","keyup"].forEach(function(kind){addEventListener(kind,function(e){if(!e.isTrusted)return;if(seen&&kind==="keydown"&&!e.repeat)fresh=true;if(!fresh){e.preventDefault();e.stopImmediatePropagation()}},true)});
+function note(e){if(e.isTrusted)touched=now()}
 addEventListener("click",note,true);addEventListener("keydown",note,true);${PAGE_SCROLL}var listeners=[];
-port.onmessage=function(e){var d=e.data||{};if(d.method==="state"){listeners.slice().forEach(function(f){try{f(d.value===undefined?null:d.value)}catch(err){console.error(err)}});return}var w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
-function call(method,fields){return new Promise(function(resolve,reject){var id=String(++seq);waiting[id]={resolve:resolve,reject:reject};var m={id:id,method:method};for(var k in fields)m[k]=fields[k];port.postMessage(m)})}
+port.onmessage=function(e){var d=apply(read,e,[]),method=own(d,"method")?d.method:"";if(method==="state"){listeners.slice().forEach(function(f){try{f(d.value===undefined?null:d.value)}catch(err){console.error(err)}});return}if(method==="press"){press(d.x,d.y);return}if(method==="seen"){seen=true;return}var w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
+function press(x,y){var at=document.elementFromPoint(x,y);touched=now();if(!at)return;var f=at.closest("a[href],button,input,select,textarea,[tabindex],[contenteditable]");if(f)f.focus({preventScroll:true});if(at.click)at.click();else at.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,clientX:x,clientY:y}))}
+function call(method,fields){return new Promise(function(resolve,reject){var id=String(++seq);waiting[id]={resolve:resolve,reject:reject};var m={id:id,method:method};for(var k in fields)if(own(fields,k))m[k]=fields[k];tell(m)})}
 function send(text){
 if(typeof text!=="string"||!text.trim())return Promise.reject(new Error("vendetta.send needs text"));
-if(!touched||Date.now()-touched>window_)return Promise.reject(new Error("vendetta.send works only within 5 seconds of a tap or key press on the page"));
+if(!touched||now()-touched>window_)return Promise.reject(new Error("vendetta.send works only within 5 seconds of a tap or key press on the page"));
 return call("send",{text:text});
 }
 function save(value){var json;try{json=JSON.stringify(value)}catch(e){return Promise.reject(new Error("vendetta.state.save takes plain JSON"))}if(json===undefined)return Promise.reject(new Error("vendetta.state.save takes plain JSON"));return call("save",{json:json})}
@@ -162,12 +169,13 @@ function onchange(f){if(typeof f!=="function")throw new TypeError("vendetta.stat
 var api={send:send,state:Object.freeze({load:load,save:save,onchange:onchange})};
 window.vendetta=Object.freeze(api);
 var handler={postMessage:function(m){if(m&&typeof m.reply==="string")send(m.reply).catch(function(e){console.warn(e.message)})}};
-window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};
-window.webkit.messageHandlers.vendetta=handler;
-function size(){if(!innerWidth)return;port.postMessage({method:"height",height:Math.ceil(document.documentElement.getBoundingClientRect().height)})}
+try{var webkit=window.webkit||(window.webkit={}),handlers=webkit.messageHandlers||(webkit.messageHandlers={});handlers.vendetta=handler}catch(e){}
+function size(){if(!innerWidth)return;tell({method:"height",height:Math.ceil(document.documentElement.getBoundingClientRect().height)})}
 document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(/^(https?|mailto|tel):/i.test(h)){a.target="_blank";a.rel="noopener noreferrer";return}e.preventDefault();if(h.charAt(0)==="#"){var t=target(h);if(t===document.documentElement)scrollTo(0,0);else if(t)t.scrollIntoView()}},true);
 document.addEventListener("submit",function(e){var b=e.submitter,m=b&&b.getAttribute("formmethod")||Element.prototype.getAttribute.call(e.target,"method")||"";if(m.toLowerCase()!=="dialog")e.preventDefault()},true);
 addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)});
+function shown(){tell({method:"shown"})}
+try{new PerformanceObserver(function(l,o){o.disconnect();shown()}).observe({type:"paint",buffered:true})}catch(e){addEventListener("load",shown)}
 })();`;
 }
 

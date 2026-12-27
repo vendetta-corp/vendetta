@@ -56,10 +56,10 @@ fn another_workers_agent_in_input_has_its_dialog_read_and_answered_only_by_the_o
     assert!(refused.to_string().contains("owner_only"), "{refused:#}");
 }
 
-/// A plan is decided by the owner alone, from their app too, whether its agent
-/// is on the app's worker or another.
+/// A permission dialog, a plan too, is answered by the owner's own apps, whether
+/// its agent is on the app's worker or another.
 #[test]
-fn only_the_owner_decides_a_plan_wherever_its_agent_runs() {
+fn the_owners_own_apps_answer_a_dialog_wherever_its_agent_runs() {
     let coordinator = Coordinator::start("");
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
     a.join(&coordinator, "a");
@@ -122,20 +122,13 @@ fn only_the_owner_decides_a_plan_wherever_its_agent_runs() {
         };
         for told in [true, false] {
             open(told);
-            for allow in [true, false] {
-                let refused = answer(false, &plan, allow);
+            for (asked, allow) in [(&plan, true), (&plan, false), (&call, true), (&call, false)] {
+                let refused = answer(false, asked, allow);
                 let refused = refused.unwrap_err().to_string();
                 assert!(refused.starts_with("owner_only:"), "{name}: {refused}");
             }
         }
         assert!(file.exists(), "{name}: it stays open");
-        // One not open.
-        let gone = answer(false, &"c".repeat(32), true).unwrap();
-        assert_eq!(
-            (&gone["rejected"], &gone["reason"]),
-            (&json!(true), &json!("closed")),
-            "{gone}"
-        );
         // A permission dialog opens, and closes with the owner's answer.
         let answered = answer(true, &call, true).unwrap();
         assert_eq!(answered["answered"], true, "{name}: {answered}");
@@ -143,5 +136,16 @@ fn only_the_owner_decides_a_plan_wherever_its_agent_runs() {
         let answered = answer(true, &plan, true).unwrap();
         assert_eq!(answered["answered"], true, "{name}: {answered}");
         assert!(!file.exists(), "{name}: it reached the agent");
+
+        // One its terminal shows, which is gone here.
+        worker.0.status(&agent, json!({"state": "input"}));
+        let pick = |id: &Value| json!({"id": id, "dialog_id": "none", "option": 0});
+        let choose = |control: &mut crate::control::methods::Control, id: &Value| {
+            a.0.run(|| control.call("answer_agent_dialog", pick(id)))
+        };
+        let refused = choose(&mut other, &from_other).unwrap_err().to_string();
+        assert!(refused.starts_with("owner_only:"), "{name}: {refused}");
+        let passed = choose(&mut app, &from_app).unwrap();
+        assert_eq!(passed["rejected"], true, "{name}: {passed}");
     }
 }

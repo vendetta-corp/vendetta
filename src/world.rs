@@ -1182,7 +1182,7 @@ fn answer_call(text: &str, answer: &Path) {
             // a closing agent of the conversation is still listed live.
             let history = asked["method"]
                 .as_str()
-                .is_some_and(|method| method.contains("history"));
+                .is_some_and(|method| method.contains("history") || method == "resume_agent");
             // Only a call naming a handle needs the listing.
             let named = asked["params"].get("id").is_some() || asked["params"].get("ids").is_some();
             let listed = if history || !named {
