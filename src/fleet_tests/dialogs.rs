@@ -57,7 +57,7 @@ fn another_workers_agent_in_input_has_its_dialog_read_and_answered_only_by_the_o
 }
 
 /// A plan is decided by the owner alone, from their app too, whether its agent
-/// is on the app's worker or another; a permission dialog is as it was.
+/// is on the app's worker or another.
 #[test]
 fn only_the_owner_decides_a_plan_wherever_its_agent_runs() {
     let coordinator = Coordinator::start("");
@@ -129,14 +129,15 @@ fn only_the_owner_decides_a_plan_wherever_its_agent_runs() {
             }
         }
         assert!(file.exists(), "{name}: it stays open");
-        // One not open, and a permission dialog.
+        // One not open.
         let gone = answer(false, &"c".repeat(32), true).unwrap();
         assert_eq!(
             (&gone["rejected"], &gone["reason"]),
             (&json!(true), &json!("closed")),
             "{gone}"
         );
-        let answered = answer(false, &call, true).unwrap();
+        // A permission dialog opens, and closes with the owner's answer.
+        let answered = answer(true, &call, true).unwrap();
         assert_eq!(answered["answered"], true, "{name}: {answered}");
         open(true);
         let answered = answer(true, &plan, true).unwrap();

@@ -187,8 +187,7 @@ pub(super) fn answer_agent_dialog(
 impl Control {
     /// A plan is the owner's to decide ([`Control::require_owner_decision`]),
     /// wherever its agent runs: asked of a caller's own call before it is
-    /// routed, as the agent's worker takes it as the owner's. Any other open
-    /// dialog goes on to its own check. One not open now is refused here.
+    /// routed, as the agent's worker takes it as the owner's.
     pub(in crate::control::methods) fn plan_for_owner(
         &mut self,
         name: &str,
