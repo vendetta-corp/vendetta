@@ -49,9 +49,11 @@ export async function awaitPlan(api, ask, held, said) {
       try { text = await api.fs.read(ask.plan.path); } catch { /* As changed. */ }
       if (held.open() && text !== ask.plan.text) {
         Object.assign(ask.plan, planText(text, said));
+        // One given while the file was read is for the plan before too.
+        const late = ask.answer;
         ask.answer = null;
         held.changed();
-        if (answer) await held.refuse(answer);
+        if (late) await held.refuse(late);
         continue;
       }
     }
@@ -63,8 +65,10 @@ export async function awaitPlan(api, ask, held, said) {
     const { allow, words } = answer.command;
     answer.message = words?.trim() ? `The owner rejected this plan from Vendetta. What they want changed:\n\n${words.trim()}` : REJECTED;
     held.given(answer);
-    return allow ? { behavior: 'allow', updatedInput: { ...ask.plan.input, plan: ask.plan.text } }
-      : { behavior: 'deny', message: answer.message };
+    if (!allow) return { behavior: 'deny', message: answer.message };
+    // The commands it asks to run unasked are not on the card, so not approved.
+    const { allowedPrompts: _, ...input } = ask.plan.input;
+    return { behavior: 'allow', updatedInput: { ...input, plan: ask.plan.text } };
   }
 }
 

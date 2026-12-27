@@ -3566,7 +3566,7 @@ test('the owner declines the main loop\'s permission dialog from Vendetta: the c
 });
 
 // A plan the main loop asks to go on with, its dialog open: `file` is what its plan file holds.
-const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {} } = {}) => {
+const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {}, more = {} } = {}) => {
   globalThis.crypto ??= webcrypto;
   const harness = await nativeHookHarness();
   const { after } = harness.$.clock;
@@ -3578,7 +3578,7 @@ const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {} } = {
     if (it.file === null) throw new Error('No such file');
     return it.file;
   } };
-  const input = { plan, planFilePath: '/plans/a.md' };
+  const input = { plan, planFilePath: '/plans/a.md', ...more };
   await harness.invoke('turn.start', { turnId: 'turn', text: 'plan' }, async () => ({ turnId: 'turn' }));
   it.call = harness.invoke('tool.call', { tool: 'ExitPlanMode', tool_use_id: 'plan', ...input }, async () => {
     await harness.invoke('tool.check', { tool: 'ExitPlanMode', tool_use_id: 'plan', input, approver: 'person', ...check }, async () => ({ decision: 'ask', reason: 'Exit plan mode?' }));
@@ -3601,7 +3601,8 @@ const planning = async ({ plan = '# Ship it\n\n- one\n- two\n', check = {} } = {
 };
 
 test('the owner approves a plan from Vendetta: Claude goes on with exactly the one shown, and no other mode', { timeout: 2000 }, async () => {
-  const it = await planning();
+  // The commands it asks to run unasked are not shown, so not approved.
+  const it = await planning({ more: { allowedPrompts: [{ tool: 'Bash', prompt: 'run anything' }] } });
   try {
     const [open] = (await it.asking(ask => ask.plan)) && it.harness.states.at(-1).approvals;
     assert.equal(open.plan, it.plan);
@@ -3661,6 +3662,28 @@ test('a plan edited in the terminal is another plan: the answer for the one befo
     await it.call;
     assert.equal(it.approved.plan, '# Ship less\n');
     assert.equal((await settledWhere(it.harness, 3)).status, 'accepted');
+  } finally { await it.close(); }
+});
+
+test('an answer given while the changed plan is read is refused, and the next one is taken', { timeout: 2000 }, async () => {
+  const it = await planning();
+  try {
+    const { approvals: [open] } = await it.asking(ask => ask.plan);
+    const { read } = it.harness.$.fs;
+    // The answer comes in the middle of a look at the file that finds it changed.
+    it.harness.$.fs.read = async path => {
+      it.harness.$.fs.read = read;
+      it.file = '# Ship less\n';
+      it.harness.poll(approve(open.id, true));
+      for (let step = 0; step < 20; step++) await settle();
+      return read(path);
+    };
+    assert.equal((await settledWhere(it.harness, 1)).status, 'rejected');
+    const { approvals: [edited] } = await it.asking(ask => ask.plan === '# Ship less\n');
+    it.harness.poll(approve(edited.id, true));
+    await it.call;
+    assert.equal((await settledWhere(it.harness, 2)).status, 'accepted');
+    assert.equal(it.approved.plan, '# Ship less\n');
   } finally { await it.close(); }
 });
 

@@ -3,8 +3,7 @@
 
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed, and a
 synthetic loopback model. The model starts planning, writes a plan, and asks to go on with it,
-which opens Claude's dialog. A plugin the owned worker supervises, standing in for the app's
-server, answers it:
+which opens Claude's dialog. The owner answers it from a terminal of their own:
 
 - The plan is told whole. After longer than Claude waits for a hook, it still takes an answer.
 - Rejected with words, the plan's dialog closes and the model reads them, plans on, and asks again.
@@ -51,14 +50,13 @@ DIALOG = 'Do you want to proceed?'
 # Claude drops a hook it waited 40 seconds for.
 HOLD = 45
 
-# Stands in for the app's server: a plugin the worker supervises answers the
-# plan when the test asks, through the same control method.
+# The owner at their terminal: it answers the plan when the test asks, through
+# the same control method the app's server uses.
 APPROVER = r'''
-import json, os, pathlib, socket, sys, threading, time
+import json, os, pathlib, socket, sys, time
 directory = pathlib.Path(sys.argv[1])
-threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 control = socket.socket(socket.AF_UNIX)
-control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
+control.connect(sys.argv[2])
 reader = control.makefile("rb")
 sequence = 0
 def call(method, params=None):
@@ -70,7 +68,7 @@ def call(method, params=None):
         frame = json.loads(reader.readline())
         if frame.get("type") == "response" and frame.get("id") == sequence:
             return frame
-call("hello", {"plugin": "approver", "protocol": 1})
+call("hello", {"plugin": "owner", "protocol": 1})
 (directory / "ready").write_text("ready")
 while True:
     request = directory / "request.json"
@@ -125,7 +123,7 @@ def main():
     root = Path(tempfile.mkdtemp(prefix='vt-cp-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
-    rpc = None
+    rpc = owner = None
     try:
         config = root / 'claude-config'
         config.mkdir()
@@ -138,8 +136,7 @@ def main():
         approver.mkdir()
         (root / 'approver.py').write_text(APPROVER)
         worker_config = root / 'config.toml'
-        worker_config.write_text(
-            f'[plugins.approver]\ncommand = ["{sys.executable}", "{root / "approver.py"}", "{approver}"]\n')
+        worker_config.write_text('')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
@@ -163,7 +160,11 @@ def main():
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
         keys = {}
         rpc = tmux_control.Worker(socket, env, config=worker_config)
-        wait(lambda: (approver / 'ready').exists(), 'The supervised approver did not start')
+        # In a window the owner's terminal shows.
+        tmux('new-session', '-d', '-s', 'owner', '-x', '160', '-y', '45', sys.executable, str(root / 'approver.py'),
+             str(approver), str(owned_worker.control_socket(env)))
+        owner = owned_worker.attach(socket, 'owner', env)
+        wait(lambda: (approver / 'ready').exists(), "The owner's terminal did not connect")
 
         def claude(session='plan'):
             return next((agent for agent in rpc.call('list_agents')['agents']
@@ -226,7 +227,7 @@ def main():
         assert plan(FIRST) == first, 'Another agent touched the plan'
         print('PASS another agent that answers the plan is refused')
 
-        time.sleep(HOLD)
+        time.sleep(HOLD)  # sleep-ok: longer than Claude waits for a hook, the time under test
         assert plan(FIRST) == first, 'The same plan, held, got another id'
         assert answer(first, False, WORDS).get('answered') is True
         second = plan(SECOND)
@@ -265,6 +266,8 @@ def main():
         wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)
         print('PASS a plan answered in the terminal is told no more, and a late answer does nothing')
     finally:
+        if owner is not None:
+            owner.close()
         if rpc is not None:
             rpc.close()
         tmux_end.kill_server(['tmux', '-S', socket])

@@ -74,7 +74,7 @@ fn only_a_plans_reject_takes_words() {
         "a:2:reject",
     );
     let words = |text: &str| Some(serde_json::from_value(json!(text)).unwrap());
-    let mut press = |id: &str, data: &str, value| -> anyhow::Result<Option<String>> {
+    let press = |id: &str, data: &str, value| -> anyhow::Result<Option<String>> {
         hub.press(1, topic.clone(), id, data, None, value)?;
         let update = hub.lock().incoming.pop_front().unwrap();
         Ok(update.secret_value.map(|words| words.expose().to_owned()))
