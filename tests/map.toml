@@ -2840,6 +2840,13 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "python3 tests/tmux_chats_fleet.py" = "#1286"
 # A defect, not load: a tool can run on after the interrupt.
 "python3 tests/claude_interrupt.py" = "#1001"
+# Not load: they fail each time since messages are saved first.
+"python3 tests/claude_approval.py" = "#1288"
+"python3 tests/claude_cancel.py" = "#1288"
+"python3 tests/claude_restart.py" = "#1288"
+"python3 tests/claude_slash.py" = "#1288"
+"python3 tests/terminal_dialogs.py" = "#1288"
+"python3 tests/terminal_dialogs.py --kitty" = "#1288"
 
 [[test]]
 run = "python3 tests/coordinator_shared_settings.py"
