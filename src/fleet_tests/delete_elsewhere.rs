@@ -120,11 +120,12 @@ fn an_old_kept_manager_is_deleted_on_another_worker_as_on_this_one() {
             false => key.to_owned(),
         };
         let known = on_a(&conversation);
-        // By its process's key too it is kept from a plugin, on either worker, and
-        // once no listing has it that key names nothing.
+        // By its process's key too it is found, on either worker, until no listing has it: then
+        // that key names nothing.
         let process = history(worker, &conversation)[0]["process_key"].clone();
-        let by_process = json!({"agent": on_a(process.as_str().unwrap()), "exited": true});
-        let by_plugin = || a.0.plugin_call(Some(("delete_agent", by_process.clone())));
+        let by_process = json!({"agent": on_a(process.as_str().unwrap()), "exited": true,
+            "unless_kept": true});
+        let by_process = || a.try_owner("delete_agent", by_process.clone());
         wait(
             || "A lists the ended conversation".into(),
             || {
@@ -136,25 +137,23 @@ fn an_old_kept_manager_is_deleted_on_another_worker_as_on_this_one() {
                 entries.any(listed).then_some(())
             },
         );
-        let kept = by_plugin().unwrap();
+        let kept = by_process().unwrap();
         assert_eq!(kept["rejected"], true, "{kept}");
         assert!(kept["reason"].as_str().unwrap().contains("kept"), "{kept}");
         long_ago(worker, &conversation);
-        let unknown = format!("{:#}", by_plugin().unwrap_err());
+        let unknown = format!("{:#}", by_process().unwrap_err());
         assert!(unknown.contains("unknown_agent: "), "{unknown}");
         assert_eq!(history(worker, &conversation).len(), 1);
 
         let args = json!({"agent": known, "exited": true});
-        // Only the owner's: not an agent's, nor a made host's, nor, while it is
-        // kept, a plugin's of its own accord.
-        let refused = a.0.as_agent(&caller, "delete_agent", args.clone());
-        let refused = format!("{:#}", refused.unwrap_err());
-        assert!(refused.contains("owner_only: "), "{refused}");
-        let kept =
-            a.0.plugin_call(Some(("delete_agent", args.clone())))
-                .unwrap();
-        assert_eq!(kept["rejected"], true, "{kept}");
-        assert!(kept["reason"].as_str().unwrap().contains("kept"), "{kept}");
+        // Only the owner's: not an agent's, nor a made host's, nor a plugin's of its
+        // own accord.
+        let by_agent = a.0.as_agent(&caller, "delete_agent", args.clone());
+        let by_plugin = a.0.plugin_call(Some(("delete_agent", args.clone())));
+        for refused in [by_agent, by_plugin] {
+            let refused = format!("{:#}", refused.unwrap_err());
+            assert!(refused.contains("owner_only: "), "{refused}");
+        }
         if elsewhere {
             let call = json!({"key": known, "history": false, "method": "delete_agent",
                 "params": args});
@@ -405,8 +404,8 @@ fn a_conversation_kept_just_now_stays_on_another_worker() {
         json!({"agents": [conversation], "kept": true}),
     );
     for key in [process.as_str().unwrap(), &conversation] {
-        let args = json!({"agent": on_a(key), "exited": true});
-        let kept = a.0.plugin_call(Some(("delete_agent", args))).unwrap();
+        let args = json!({"agent": on_a(key), "exited": true, "unless_kept": true});
+        let kept = a.owner("delete_agent", args);
         assert_eq!(kept["rejected"], true, "{kept}");
         assert!(kept["reason"].as_str().unwrap().contains("kept"), "{kept}");
         assert_eq!(history(&b, &conversation).len(), 1);
@@ -422,9 +421,9 @@ fn a_conversation_kept_just_now_stays_on_another_worker() {
         "keep_agents",
         json!({"agents": [conversation], "kept": false}),
     );
-    // No longer kept, the plugin's Delete goes through.
-    let args = json!({"agent": on_a(&conversation), "exited": true});
-    let done = a.0.plugin_call(Some(("delete_agent", args))).unwrap();
+    // No longer kept, it goes.
+    let args = json!({"agent": on_a(&conversation), "exited": true, "unless_kept": true});
+    let done = a.owner("delete_agent", args);
     assert_eq!(done["deleted"], true, "{done}");
     assert!(history(&b, &conversation).is_empty());
 }
@@ -468,8 +467,16 @@ fn another_worker_is_told_whom_a_deletion_is_for() {
         (params["unless_kept"] == true, params["for_manager"] == true)
     };
     assert_eq!(said(), (false, false), "the owner's own");
-    a.0.plugin_call(Some(("delete_agent", args))).unwrap();
-    assert_eq!(said(), (true, false), "a plugin's");
+    let refused = a.0.plugin_call(Some(("delete_agent", args.clone())));
+    assert!(refused.unwrap_err().to_string().starts_with("owner_only: "));
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "a plugin's never goes there"
+    );
+    let mut args = args;
+    args["unless_kept"] = json!(true);
+    a.owner("delete_agent", args);
+    assert_eq!(said(), (true, false), "unless it is kept");
     let (lead, manager) = agent(&a, "lead");
     a.owner(
         "assign_agents",

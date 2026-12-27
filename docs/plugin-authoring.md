@@ -277,9 +277,9 @@ Vendetta's own plugins follow these.
   stuck or when the connection ends, so the worker restarts you.
 - **Treat agent text as untrusted.** Transcripts and terminal screens can contain
   anything. Never run them, or render them as markup.
-- **Leave decisions to the person.** No method answers a provider's permission dialog.
-  `close_agent` and `delete_history` act at once, so show what they will do and get
-  confirmation first.
+- **Leave decisions to the person.** A permission dialog's answer, a deletion, and the other
+  calls that are [the owner's to decide](protocol.md#who-may-call) are refused to your plugin.
+  `close_agent` acts at once, so show what it will do and get confirmation first.
 - **Keep what agents say private.** Alerts and transcripts hold your agents' words. Keep
   them out of logs and files unless that is the plugin's job, as the example does by
   writing only who and what.

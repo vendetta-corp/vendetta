@@ -283,7 +283,9 @@ listen = "{relay_socket}"
         control.close()
         print('PASS a new person with their Chats sandbox and Master, the web client on their endpoint')
 
-        shared = owner.call('share', {'project': shared_name, 'person': person}, timeout=120)
+        admin = owned_worker.Control(env)
+        shared = admin.call('share', {'project': shared_name, 'person': person}, timeout=120)
+        admin.close()
         assert shared.get('share', {}).get('project') == shared_name, shared
         group = wait(lambda: next((g for g in snapshot(port, token)['groups']
                                    if g['name'] == shared_name and g.get('shared_by')), None),

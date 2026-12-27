@@ -1067,7 +1067,7 @@ listen = "{relay_socket}"
                     if not any('which runs: it stops' in line for line in plan['lines']):
                         return None
                     confirmed.append(plan['lines'])
-                    frame = owner.receive(owner.send('sandbox_project_remove', {'plan': plan['plan']}), 60)
+                    frame = client.receive(client.send('sandbox_project_remove', {'plan': plan['plan']}), 60)
                     if 'The plan changed' in (frame.get('error') or ''):
                         return None
                     assert frame.get('error') is None, frame
