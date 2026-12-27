@@ -264,6 +264,82 @@ fn an_agent_at_work_when_its_computer_is_back_keeps_its_chat() {
     shows(&pair.b, &[]);
 }
 
+/// Its computer's worker starts anew, and is asked before it knows its agents: that is no
+/// answer yet. Nor has an agent ended that runs where the worker does not see it.
+#[test]
+fn a_chat_whose_agent_is_not_listed_yet_or_at_all_stays() {
+    timers(&[("DELETION_AGAIN", "200"), ("DELETION_ALERT", "500")]);
+    // SAFETY: as in `timers`.
+    unsafe { std::env::set_var("VENDETTA_TEST_WORKER_STARTING_MS", "120000") };
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    join_directly(&a, &coordinator, "a");
+    let asker = StandIn::join(&coordinator, "asker");
+    let asker = asker.link(&coordinator, refuse_all());
+    let b = Worker::with_tmux("b", None, |_| String::new());
+    let b_id = b.join(&coordinator, "b");
+    let folder = b.0.dir.join("works");
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+    let works = (b.0).start_agent_in_tmux(b.tmux_socket(), "Work", &folder, "works");
+    b.0.reply(&works, "words-at-work");
+    b.0.status(&works, json!({"state": "running"}));
+    let conversation = wait(
+        || "it is listed at work".into(),
+        || {
+            let listed = b.call("list_agents", json!({}));
+            let mut agents = listed["agents"].as_array()?.iter();
+            let own = agents.find(|one| one["pid"] == works.pid && one["state"] == "running")?;
+            own["conversation_key"].as_str().map(str::to_owned)
+        },
+    );
+    let there = worker_key(&b_id, &conversation).unwrap();
+    Copies(&coordinator).same(&b, &b_id, &["words-at-work"]);
+    coordinator.cut();
+    off(&coordinator, "b");
+    let answer = a.owner("delete_agent", json!({"agent": there}));
+    assert_eq!(answer["deletion"]["state"], "waits", "{answer}");
+
+    // Back, its worker looks at another tmux server, and waits for a harness.
+    b.0.stop_now().unwrap();
+    let config = std::fs::read_to_string(b.0.config()).unwrap();
+    let socket = b.tmux_socket().to_str().unwrap().to_owned();
+    std::fs::write(b.0.config(), config.replace(&socket, "/nowhere/tmux.sock")).unwrap();
+    let b = b.restart();
+    use vendetta_agents::agents::harness_plugins::{await_declared, configure, undeclared};
+    b.0.run(|| {
+        let kept = vendetta_protocol_rt::state_directory().join("harnesses");
+        configure(&kept, &["harness-late".to_owned()], &[]);
+        await_declared(std::time::Instant::now() + Duration::from_secs(600));
+        crate::control::server::begin_listing();
+        assert!(undeclared());
+    });
+    coordinator.restore();
+    b.0.linked_to(&coordinator.world, "b");
+    let ask = json!({"key": there, "method": "delete_agent", "request_id": "once",
+        "params": {"agent": there}});
+    let starting = asker.call("fleet_call", ask.clone()).unwrap_err();
+    let starting = format!("{starting:#}");
+    assert!(starting.starts_with("worker_starting: "), "{starting}");
+    let open = waiting(&a);
+    assert!(open.len() == 1 && open[0].1 != "refused", "{open:?}");
+    assert_eq!(alerts(&b).len(), 0);
+
+    // It knows all it will ever see, and the coordinator asks again by itself.
+    b.0.run(|| await_declared(std::time::Instant::now()));
+    shows(&a, &[(&there, "refused")]);
+    let why = waiting(&a)[0].2.clone().unwrap();
+    assert!(why.starts_with("It still runs"), "{why}");
+    wait(
+        || "the owner is alerted".into(),
+        || (alerts(&b).len() == 1).then_some(()),
+    );
+    let same = asker.call("fleet_call", ask).unwrap();
+    assert_eq!(same["reason"], why, "{same}");
+    assert!(works.alive());
+    assert!(holds(&b.state().join("log"), "words-at-work"));
+    assert!(Copies(&coordinator).holds("words-at-work"));
+}
+
 /// Somebody wrote to it there after the owner deleted it, and it rests again.
 #[test]
 fn a_chat_used_again_before_its_computer_is_back_stays() {
