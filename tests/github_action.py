@@ -212,6 +212,7 @@ def installs_the_newest_build_without_that_one(job):
             (None, "", "the Vendetta that started this run names neither a release nor a commit"),
             (COMMIT, "", "(GitHub keeps no build of 1e041af52: "),
             (COMMIT, f"gh: No commit found for SHA: {COMMIT} (HTTP 422)", "(No commit found for SHA: 1e041af52"),
+            (COMMIT, "gh: Bad Gateway (HTTP 502)", "runs (Bad Gateway (HTTP 502))."),
     ):
         job.asks(commit)
         (job.root / "commit-gone").write_text(gone)
@@ -242,6 +243,12 @@ def says_what_to_do_without_any_build(job):
                      "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"):
             (job.root / "gh-fails").write_text(down)
             says(down.splitlines()[-1].removeprefix("gh: "), later=True)
+        # The cause comes last, after a long address or anything else.
+        runs = "https://api.github.com/repos/vendetta-corp/vendetta/actions/workflows/after-merge.yml/runs?event=push&branch=main"
+        (job.root / "gh-fails").write_text(f'Get "{runs}&status=success&per_page=20": dial tcp 192.0.2.6:443: i/o timeout')
+        says("from GitHub (dial tcp 192.0.2.6:443: i/o timeout)", later=True)
+        (job.root / "gh-fails").write_text("x" * 200 + ": unexpected EOF")
+        says("from GitHub (", later=True)
         (job.root / "gh-fails").write_text("gh: one\ngh: Resource not accessible by integration (HTTP 403) " + "x" * 300)
         says("not accessible by integration (HTTP 403)")
         (job.root / "gh-fails").unlink()
@@ -390,9 +397,35 @@ def ends_when_it_cannot_join(job):
 
 def ends_when_it_never_links(job):
     job.step("install")
-    (job.root / "link").write_text('{"state": "unreachable"}')
-    said = job.step("agents", success=False, VENDETTA_TEST_RUN_LINK_S="1")
-    assert "did not link it within 1 seconds: it may be too old" in said and "waiting for an agent" not in said, said
+    link = job.root / "link"
+    for state in ('{"state": "unreachable"}', None):  # none: the status command fails
+        link.unlink()
+        if state:
+            link.write_text(state)
+        said = job.step("agents", success=False, VENDETTA_TEST_RUN_LINK_S="1")
+        error = next(line for line in said.splitlines() if line.startswith("::error::"))
+        assert "did not link it within 1 seconds: it was away, or may be too old" in error and len(error) <= 309, said
+        assert "Start the agent again" in error and "waiting for an agent" not in said, said
+        job.close()
+        link.touch()
+
+
+def waits_until_it_links(job):
+    job.step("install")
+    link, asked = job.root / "link", lambda: job.log().count("vendetta coordinator status --json")
+    link.unlink()
+    process = job.start("agents", VENDETTA_TEST_RUN_FIRST_S="1")
+    try:
+        until("a status that failed is asked for again", lambda: asked() > 2)
+        link.write_text('{"state": "linking"}')
+        seen = asked()
+        until("a link being made is asked for again", lambda: asked() > seen + 2)
+        assert process.poll() is None and "vendetta agent list" not in job.log(), "it waits for its link first"
+        link.write_text('{"state": "linked"}')
+        output, _ = process.communicate(timeout=20)
+    finally:
+        process.kill()
+    assert "Joined: waiting for an agent." in output and "No agent started here" in output, output
 
 
 CHECKS = [hides_all_of_it, installs_the_release_asked_for, installs_githubs_build_of_the_commit_asked_for,
@@ -401,7 +434,8 @@ CHECKS = [hides_all_of_it, installs_the_release_asked_for, installs_githubs_buil
           one_agent("TERM", 0, "The agent was stopped."), tells_how_an_agent_ended_that_no_look_saw,
           tells_how_an_agent_ended_whose_output_waits, has_tmux_look_for_an_end_it_missed,
           says_what_tmux_knows_of_an_end_it_cannot_tell,
-          ends_when_no_agent_comes, ends_when_it_cannot_join, ends_when_it_never_links]
+          ends_when_no_agent_comes, ends_when_it_cannot_join, ends_when_it_never_links,
+          waits_until_it_links]
 
 
 def run(at):
