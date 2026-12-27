@@ -163,40 +163,51 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
   );
 }
 
-/** The first of the messages and lines in `column` that ends below `top`: halved, as a chat can have thousands. */
-function firstBelow(column: Element | null, top: number): Element | undefined {
-  const rows = column?.children;
-  if (!rows) return undefined;
-  let [from, to] = [0, rows.length];
+/** How many rows from the top of the view hold the reader's place: one of them stays as older ones come. */
+const HELD = 8;
+
+/** The first rows in `column` that end below `top`: halved, as a chat can have thousands. */
+function firstBelow(column: Element | null, top: number): { row: Element; end: number }[] {
+  const all = column?.children;
+  if (!all) return [];
+  let [from, to] = [0, all.length];
   while (from < to) {
     const at = (from + to) >> 1;
-    if (rows[at].getBoundingClientRect().bottom > top) to = at;
+    if (all[at].getBoundingClientRect().bottom > top) to = at;
     else from = at + 1;
   }
-  // Above them stands the button for earlier ones.
-  let row: Element | null | undefined = rows[from];
-  while (row && !row.classList.contains("chat__item")) row = row.nextElementSibling;
-  return row ?? undefined;
+  const rows: { row: Element; end: number }[] = [];
+  for (let row: Element | null = all[from] ?? null; row && rows.length < HELD; row = row.nextElementSibling)
+    // Above them stands the button for earlier ones.
+    if (row.classList.contains("chat__item")) rows.push({ row, end: row.getBoundingClientRect().bottom });
+  return rows;
 }
 
 /** Opens at the newest message and stays there; older ones above, or new ones below, move nothing the reader looks at. */
 function useHeldScroll(drawn: unknown) {
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const held = useRef<{ bottom: boolean; row?: Element; end: number }>({ bottom: true, end: 0 });
+  const held = useRef<{ bottom: boolean; rows: { row: Element; end: number }[] }>({ bottom: true, rows: [] });
   const onScroll = useCallback(() => {
     const box = scroller.current;
     if (!box) return;
-    const row = firstBelow(column.current, box.getBoundingClientRect().top);
-    held.current = { bottom: box.scrollHeight - box.scrollTop - box.clientHeight < 40, row, end: row?.getBoundingClientRect().bottom ?? 0 };
+    held.current = {
+      bottom: box.scrollHeight - box.scrollTop - box.clientHeight < 40,
+      rows: firstBelow(column.current, box.getBoundingClientRect().top),
+    };
   }, []);
   const settle = useCallback(() => {
     const box = scroller.current;
     if (!box) return;
-    const { bottom, row, end } = held.current;
-    if (bottom) box.scrollTop = box.scrollHeight;
-    // By its end: the day above a row goes as older ones of that day come.
-    else if (row?.isConnected) box.scrollTop += row.getBoundingClientRect().bottom - end;
+    const { bottom, rows } = held.current;
+    if (bottom) {
+      box.scrollTop = box.scrollHeight;
+      return;
+    }
+    // A line of tool calls is another one once the calls before them are here. And by its end: the
+    // day above a row goes as older ones of that day come.
+    const kept = rows.find(({ row }) => row.isConnected);
+    if (kept) box.scrollTop += kept.row.getBoundingClientRect().bottom - kept.end;
   }, []);
   useLayoutEffect(() => {
     settle();
