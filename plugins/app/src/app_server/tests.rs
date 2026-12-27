@@ -55,6 +55,14 @@ fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
 
 /// `coordinator`, the coordinator's own app.
 fn fixture_of(control: Option<&str>, idle: Duration, coordinator: bool) -> Fixture {
+    fixture_in(control, |options| Options {
+        idle,
+        coordinator,
+        ..options
+    })
+}
+
+fn fixture_in(control: Option<&str>, with: impl FnOnce(Options) -> Options) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     fs_private(directory.path());
     let state = directory.path().to_path_buf();
@@ -83,11 +91,13 @@ fn fixture_of(control: Option<&str>, idle: Duration, coordinator: bool) -> Fixtu
         voice_calls: None,
         rewrite: None,
         has_master: true,
-        idle,
+        idle: IDLE,
         settle_after_ms: None,
         watch_worker: false,
-        coordinator,
+        chats_from_log: true,
+        coordinator: false,
     };
+    let options = with(options);
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {
         _directory: directory,
@@ -301,6 +311,7 @@ mod connections;
 mod handle;
 mod histories;
 mod live_activity;
+mod live_log;
 mod log;
 mod media_link;
 mod page_state;

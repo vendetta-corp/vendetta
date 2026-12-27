@@ -33,7 +33,8 @@ pub enum Own {
         /// The proxies this coordinator runs for its workers (`proxies.rs`).
         #[serde(default)]
         proxies: Proxies,
-        /// Negotiated link protocol version (omitted when answering a protocol 6 worker).
+        /// The coordinator's newest link protocol; the link speaks the older of
+        /// it and the hello's (omitted when answering a protocol 6 worker).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         protocol: Option<u32>,
     },

@@ -12,10 +12,11 @@ use crate::{
     rpc::Remote,
     served::Served,
     wire::{
-        Cursor, HistoryContent, HistoryEntry, HistoryRead, Message, MessagesRead, ProgressRead,
-        SessionRef, ToolCall, Usage,
+        Cursor, HistoryContent, HistoryEntry, HistoryRead, LogPart, LogRead, Message, MessagesRead,
+        ProgressRead, SessionRef, ToolCall, Usage,
     },
 };
+use anyhow::Context;
 pub use anyhow::Result;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
@@ -91,6 +92,17 @@ fn session(session_id: &str, hint: Option<&Path>) -> SessionRef {
         session_id: session_id.into(),
         hint: hint.map(Path::to_path_buf),
     }
+}
+
+/// What the message log would keep of a transcript, whether or not `plugin` keeps one yet.
+pub fn log_of(plugin: &'static dyn Plugin, session_id: &str, hint: &Path) -> Result<LogPart> {
+    let read = LogRead {
+        session: session(session_id, Some(hint)),
+        offset: 0,
+        mark: 0,
+    };
+    let log = Served::new(plugin).log_of(&read)?;
+    log.context("No such transcript")
 }
 
 fn messages_read(
