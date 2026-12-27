@@ -7,7 +7,7 @@ use super::{
     Line, Own,
     link::{
         Link,
-        agents::{Copy, Entry, PROTOCOL, Told, Took},
+        agents::{Copy, Entry, PROTOCOL, Told, Took, quiet_after},
     },
     now_ms,
 };
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 struct Worker {
@@ -24,8 +25,12 @@ struct Worker {
     list: Copy,
     /// When `list` was last right, unless it is now or never was.
     until_ms: Option<i64>,
-    /// Conversations and processes it answered that it deleted, while `list`
-    /// still has them.
+    /// When its last line was taken, or its link came.
+    heard: (Instant, i64),
+    /// None was for long: `list` may be wrong, though the link is up.
+    quiet: bool,
+    /// Processes of what it answered that it deleted, while `list` still has
+    /// them.
     deleted: Vec<String>,
     /// Why it has no list.
     why: Option<&'static str>,
@@ -58,6 +63,8 @@ impl Agents {
             link: Some(link.clone()),
             list,
             until_ms,
+            heard: (Instant::now(), now_ms()),
+            quiet: false,
             deleted: Vec::new(),
             why: (protocol < PROTOCOL).then_some(old),
             logged: false,
@@ -80,12 +87,31 @@ impl Agents {
     }
 
     /// Worker `id` answered that it deleted `key`, which its list may say only
-    /// after: whoever asked reads the list next.
+    /// after: whoever asked reads the list next. The conversation may run again
+    /// in another process, which is listed.
     pub(super) fn deleted(&self, id: &str, key: &str) {
         if let Some(worker) = self.0.lock().unwrap().get_mut(id) {
-            worker.deleted.push(key.to_owned());
-            worker.drop_told();
+            let Worker { list, deleted, .. } = worker;
+            let gone = list.last().filter(|entry| is(entry, key));
+            deleted.extend(gone.filter_map(process).map(str::to_owned));
         }
+    }
+
+    /// The workers whose lists are no longer taken as right as of now: their
+    /// links are up, but nothing was told on them for long, as by one that
+    /// cannot read its own list.
+    pub(super) fn quieted(&self) -> Vec<String> {
+        let after = quiet_after();
+        let mut quieted = Vec::new();
+        for (id, worker) in self.0.lock().unwrap().iter_mut() {
+            let right = worker.link.is_some() && worker.list.entries().is_some();
+            if right && !worker.quiet && worker.heard.0.elapsed() >= after {
+                worker.quiet = true;
+                worker.until_ms = Some(worker.heard.1);
+                quieted.push(id.clone());
+            }
+        }
+        quieted
     }
 
     /// Worker `id` is no longer enrolled.
@@ -102,8 +128,14 @@ impl Agents {
         };
         let took = worker.list.take(told);
         worker.drop_told();
+        let mut back = false;
+        if matches!(took, Took::Changed | Took::Same) {
+            worker.heard = (Instant::now(), now_ms());
+            back = std::mem::take(&mut worker.quiet);
+        }
         match took {
             Took::Changed => (worker.why, worker.until_ms) = (None, None),
+            Took::Same if back => worker.until_ms = None,
             Took::Same | Took::Waiting => return false,
             Took::Again(why) => {
                 if !std::mem::replace(&mut worker.logged, true) {
@@ -132,6 +164,9 @@ impl Agents {
         let worker = worker.context("it is not linked now")?;
         if let Some(why) = worker.why {
             bail!("{why}");
+        }
+        if worker.quiet {
+            bail!("it told nothing of its agents for minutes: it may not be able to read them");
         }
         let entries = worker.list.entries();
         let entries = entries.context("it has not listed its agents yet")?;
@@ -165,12 +200,12 @@ impl Worker {
     /// Forgets the deleted that its list no longer has.
     fn drop_told(&mut self) {
         let Self { list, deleted, .. } = self;
-        deleted.retain(|key| list.last().any(|entry| is(entry, key)));
+        deleted.retain(|gone| list.last().any(|entry| process(entry) == Some(gone)));
     }
 
     fn answered<'a>(&self, entries: impl Iterator<Item = &'a Entry>) -> Vec<Value> {
         entries
-            .filter(|entry| !self.deleted.iter().any(|key| is(entry, key)))
+            .filter(|entry| !self.deleted.iter().any(|gone| process(entry) == Some(gone)))
             .map(|entry| {
                 let mut entry = entry.clone();
                 entry.insert("id".into(), json!(""));
@@ -178,6 +213,10 @@ impl Worker {
             })
             .collect()
     }
+}
+
+fn process(entry: &Entry) -> Option<&str> {
+    entry.get("process_key").and_then(Value::as_str)
 }
 
 /// Whether `entry` is of the conversation or process `key`.
@@ -206,7 +245,8 @@ mod tests {
                 .unwrap()
                 .len()
         };
-        let one = |state: &str| json!([{"conversation_key": "c", "state": state}]);
+        let run = |process: &str, state: &str| json!([{"process_key": process, "conversation_key": "c", "state": state}]);
+        let one = |state: &str| run("p", state);
         agents.linked("lab", &link, PROTOCOL);
         agents.told("lab", "lab", &link, teller.line(&one("1"), false).unwrap());
         agents.deleted("lab", "c");
@@ -218,6 +258,59 @@ mod tests {
         // The same again is another.
         agents.told("lab", "lab", &link, teller.line(&one("3"), true).unwrap());
         assert_eq!(listed(), 1);
+        // Resumed before its worker looked again: its list never lacked it.
+        agents.deleted("lab", "c");
+        assert_eq!(listed(), 0);
+        agents.told(
+            "lab",
+            "lab",
+            &link,
+            teller.line(&run("next", "4"), false).unwrap(),
+        );
+        assert_eq!(listed(), 1);
+    }
+
+    #[test]
+    fn a_list_nothing_is_told_of_for_long_is_no_longer_taken_as_right() {
+        let instance = vendetta_instance::Instance::new("quiet");
+        let _entered = instance.enter();
+        let quiet = |ms: &str| instance.set_var("VENDETTA_TEST_AGENTS_QUIET_MS", ms);
+        let (agents, link, mut teller) = (Agents::default(), link(), Teller::default());
+        let list = json!([{"process_key": "p", "state": "running"}]);
+        let until = || agents.last("lab").unwrap().until_ms;
+        let mut tell = |list: &Value, summed: bool| {
+            agents.told("lab", "lab", &link, teller.line(list, summed).unwrap())
+        };
+        quiet("0");
+        agents.linked("lab", &link, PROTOCOL);
+        assert!(agents.quieted().is_empty(), "it has listed nothing yet");
+        let before = now_ms();
+        tell(&list, false);
+        let after = now_ms();
+        quiet("60000");
+        assert!(agents.quieted().is_empty());
+        assert_eq!(until(), None);
+
+        quiet("0");
+        assert_eq!(agents.quieted(), ["lab"]);
+        assert!(agents.quieted().is_empty(), "said once");
+        let error = agents.listed("lab").unwrap_err().to_string();
+        assert!(error.contains("told nothing"), "{error}");
+        assert!((before..=after).contains(&until().unwrap()));
+
+        // Its next line, the sum alone, is news: the list is right again.
+        assert!(tell(&list, true));
+        assert!(agents.listed("lab").is_ok());
+        assert_eq!(until(), None);
+        assert!(!tell(&list, true));
+
+        // Lines that are not taken say nothing of the list.
+        assert_eq!(agents.quieted(), ["lab"]);
+        let mut wrong = Teller::default();
+        wrong.line(&json!([]), false);
+        let lost = wrong.line(&json!([]), true).unwrap();
+        assert!(!agents.told("lab", "lab", &link, lost));
+        assert!(agents.listed("lab").is_err());
     }
 
     #[test]

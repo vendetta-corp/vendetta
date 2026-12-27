@@ -632,7 +632,7 @@ impl StandIn {
         let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, on_event);
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (wake, woken) = std::sync::mpsc::sync_channel(8);
+        let (wake, woken) = Wake::new();
         let looked = Arc::new(AtomicUsize::new(0));
         if telling {
             let (link, looked) = (link.clone(), looked.clone());
@@ -661,7 +661,7 @@ impl StandIn {
                         &lines,
                         |own| {
                             if matches!(own, Own::AgentsAgain {}) {
-                                let _ = wake.try_send(Wake::Whole);
+                                wake.whole();
                             }
                             heard.0.lock().unwrap().push(own);
                             heard.1.notify_all();
@@ -699,7 +699,7 @@ pub(crate) struct Linked {
     heard: Arc<(Mutex<Vec<Own>>, Condvar)>,
     stop: Arc<AtomicBool>,
     calls: Arc<vendetta_base::link::Calls>,
-    wake: std::sync::mpsc::SyncSender<Wake>,
+    wake: Wake,
     /// How often its agents were looked at to tell them.
     looked: Arc<AtomicUsize>,
 }
@@ -710,7 +710,7 @@ impl Linked {
         // The first look's line is sent once the second begins.
         for _ in 0..2 {
             let before = self.looked.load(Ordering::SeqCst);
-            let _ = self.wake.try_send(Wake::Look);
+            self.wake.look();
             wait(
                 || "its agents are not looked at".into(),
                 || (self.looked.load(Ordering::SeqCst) != before).then_some(()),

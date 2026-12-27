@@ -2569,7 +2569,8 @@ each later one has the `seq` after the last, and `sum`, of the whole list, comes
 `agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A change
 goes at once, those within 500 ms of it together. The coordinator answers a missed line or another
 sum `{"agents_again": {}}`: the next line is whole. It sends the other workers an `agents` event
-only when a list changed.
+only when a list changed. A linked worker none of whose lines it could take for 150 s, as one that
+cannot read its own list, is named with an `error` until the next.
 
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the

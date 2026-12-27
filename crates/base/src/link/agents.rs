@@ -33,6 +33,12 @@ pub fn sum_every() -> Duration {
     vendetta_protocol::timer("AGENTS_SUM", Duration::from_secs(60))
 }
 
+/// How long a list whose worker tells nothing of it, not even its sum, is still
+/// taken as right: two sums may go missing.
+pub fn quiet_after() -> Duration {
+    vendetta_protocol::deadline("AGENTS_QUIET", Duration::from_secs(150))
+}
+
 /// An agent as `list_agents` lists it, without its `id`, a handle of the
 /// connection that listed it.
 pub type Entry = Map<String, Value>;

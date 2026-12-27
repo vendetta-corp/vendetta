@@ -194,6 +194,15 @@ impl Router {
         }
     }
 
+    /// Tells the others of each list that is no longer taken as right, nothing
+    /// having been told of it for long.
+    pub(super) fn quieted(&self) {
+        for id in self.agents.quieted() {
+            eprintln!("Coordinator: worker {id} tells nothing of its agents, though it is linked");
+            self.event(&id, Event::Agents);
+        }
+    }
+
     /// Worker `id`'s agents as it last told them, its link up or not, by its
     /// own keys.
     pub fn last_agents(&self, id: &str) -> Option<super::agents::Last> {
