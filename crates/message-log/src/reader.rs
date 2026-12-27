@@ -80,9 +80,10 @@ impl Log {
             return Ok(News::Anew);
         }
         let open = serde_json::to_string(open).map_err(|_| Error::Damaged)?;
+        // `+`: by what changed, however long the open chats are.
         let (mut rows, cut) = rows_of(
             &self.db,
-            "WHERE row.rev > ?1 AND chat.id IN (SELECT value FROM json_each(?3))
+            "WHERE row.rev > ?1 AND +chat.id IN (SELECT value FROM json_each(?3))
              ORDER BY row.rev LIMIT ?2",
             (from, one_more(limit), open),
             bytes,
