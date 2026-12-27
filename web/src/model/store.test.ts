@@ -1120,6 +1120,82 @@ describe("the owner's sends", () => {
     expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toHaveLength(1);
   });
 
+  /** The owner's Send again of a clip its server never confirmed, its upload ending as `uploaded` is called. */
+  async function clipAgain() {
+    const { store, checked } = sending("unconfirmed");
+    let uploaded = () => {};
+    const upload = vi.spyOn(store.videoUploads, "upload").mockResolvedValue();
+    const clientId = store.send("Hi", "t1", undefined, [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }])!;
+    await settled();
+    await settled();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    upload.mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
+    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), "written") } });
+    const again = async () => {
+      await store.resend(mine(store, clientId));
+      await settled();
+      expect(store.uploading.has(clientId)).toBe(true);
+    };
+    const ends = async () => {
+      uploaded();
+      await settled();
+      await settled();
+    };
+    return { store, checked, clientId, again, ends };
+  }
+
+  it("wait for the owner when another server serves once a file sent again is up", async () => {
+    const { store, checked, clientId, again, ends } = await clipAgain();
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(false);
+    await again();
+    store.direct = desk;
+    await ends();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    // Asked again, knowing that, it goes there.
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+    await again();
+    await ends();
+    expect(sends(checked)).toHaveLength(2);
+  });
+
+  it("wait for the owner when a file sent again outlasts the day", async () => {
+    const { store, checked, clientId, again, ends } = await clipAgain();
+    await again();
+    store.firstSent.get(clientId)!.at! -= 24 * 60 * 60 * 1000;
+    await ends();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+  });
+
+  it("go no more once the chat shows them taken as their file goes up again, unless a restart lost them", async () => {
+    for (const lost of [false, true]) {
+      const { store, checked, clientId, again, ends } = await clipAgain();
+      await again();
+      took(store, clientId, "m1");
+      if (lost) receive(store, { type: "lost", seq: 3, sends: [{ client_id: clientId, id: "m1", topic: "t1" }] });
+      store.direct = desk;
+      await ends();
+      expect(sends(checked)).toHaveLength(lost ? 2 : 1);
+      expect(mine(store, clientId).delivery).not.toBe("failed");
+    }
+  });
+
+  it("held for this server do not go by themselves to another that stands in for it", async () => {
+    const { store, checked } = sending("written");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    store.unanswered.clear();
+    store.held.add(clientId);
+    store.direct = desk;
+    link(store, "online");
+    await store.sendHeld();
+    await settled();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+  });
+
   it("upload under IDs made from their client ID, so sending again finds what Vendetta holds", async () => {
     const store = newStore();
     const upload = vi.spyOn(store.videoUploads, "upload").mockResolvedValue();

@@ -17,6 +17,8 @@ pub(super) struct Sending {
     uploads: Vec<Upload>,
     /// The server knew it for the one it may have as its uploads began.
     known: bool,
+    /// A restart lost it, though the chat may show it taken.
+    lost: bool,
 }
 
 struct Upload {
@@ -210,6 +212,9 @@ impl Model {
             &attachments,
             &mentions,
         );
+        if let Some(sending) = self.sending.get_mut(client_id) {
+            sending.lost = true;
+        }
         true
     }
 
@@ -393,6 +398,7 @@ impl Model {
                 frame,
                 uploads,
                 known,
+                lost: false,
             };
             self.sending.insert(client_id.clone(), sending);
         }
@@ -475,7 +481,18 @@ impl Model {
         }) else {
             return Changed::default();
         };
+        let going = self
+            .chat
+            .find_local(&client_id)
+            .is_some_and(|m| m.delivery == Some(models::Delivery::Sending));
         let sending = self.sending.get_mut(&client_id).expect("found");
+        if !going && !sending.lost {
+            // Taken meanwhile, by its first attempt: it neither goes nor fails.
+            self.sending.remove(&client_id);
+            self.attempts.remove(&client_id);
+            self.settled(&client_id);
+            return Changed::default();
+        }
         let upload = &mut sending.uploads[at];
         if let Some(message) = status["message"].as_str() {
             // The server no longer holds it: once more from the start.

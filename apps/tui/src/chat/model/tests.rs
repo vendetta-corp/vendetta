@@ -263,6 +263,49 @@ fn a_message_sent_again_whose_file_goes_up_elsewhere_waits_for_the_owner() {
     assert_eq!(sends(&mut model), 1);
 }
 
+/// The first one's answer comes as its file goes up again, and another server serves by the end.
+#[test]
+fn a_message_taken_as_its_file_goes_up_again_goes_no_more_unless_a_restart_lost_it() {
+    for lost in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let clip = [file(folder.path(), "clip.mp4", b"12345678")];
+        let mut model = online(&fixture("sync.json")[..1]);
+        let client = model.send("t1", "see", None, &clip, &[]).unwrap();
+        let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
+        model.apply(status(&upload, 8, 8, true));
+        assert_eq!(sends(&mut model), 1);
+        for _ in 0..2 {
+            model.apply(Incoming::Link(Link::Waiting(0.5)));
+            model.apply(Incoming::Link(Link::Online));
+        }
+        let message = model.chat.find_local(&client).unwrap().clone();
+        model.send_again(&message);
+        sent(&mut model);
+        let taken = json!({"type": "message", "seq": 40, "message": {
+            "id": "700", "topic": "t1", "from": "owner", "ts": 2, "kind": "video", "format": "markdown",
+            "text": "see", "client_id": client,
+            "blobs": [{"id": "b700", "mime": "video/mp4", "size": 8, "file_name": "clip.mp4"}]}});
+        model.apply(Incoming::Frame(taken.clone()));
+        if lost {
+            model.apply(Incoming::Frame(
+                json!({"type": "lost", "seq": 41, "sends": [
+                {"client_id": client, "id": "700", "topic": "t1"}]}),
+            ));
+            let mut stale = taken;
+            stale["seq"] = json!(42);
+            model.apply(Incoming::Frame(stale));
+        }
+        model.apply(Incoming::Link(Link::Waiting(0.5)));
+        serve_directly(&mut model);
+        model.apply(Incoming::Link(Link::Online));
+        model.apply(status(&upload, 8, 8, true));
+        assert_eq!(sends(&mut model), usize::from(lost));
+        let message = model.chat.find_local(&client).unwrap();
+        assert_ne!(message.delivery, Some(Delivery::Failed));
+        assert!(model.sending.is_empty());
+    }
+}
+
 /// Only the server a send or a stop went to knows its ID: another one would
 /// run it a second time.
 #[test]
