@@ -100,7 +100,9 @@ bring_up() {
         [[ "$good" != *" $name "* ]] || continue
         # One that kept ending is started again only once that is forgotten.
         [[ -n "$mac" ]] || systemctl --user reset-failed "$name" 2>/dev/null || true
-        if [[ -n "$mac" && "$name" == web ]]; then launchctl kickstart -k "gui/$(id -u)/dev.vendetta.web"  # a program and plist of its own
+        if [[ -n "$mac" && "$name" == web ]]; then  # a program and plist of its own; stopping unloaded it
+            launchctl bootstrap "gui/$(id -u)" "$agents/dev.vendetta.web.plist" 2>/dev/null || true
+            launchctl kickstart -k "gui/$(id -u)/dev.vendetta.web"
         elif [[ -n "$mac" ]]; then (. "$here/kit/install.sh"; install_launch_agent "$name"); else systemctl --user restart "$name"; fi \
             && echo "restarted $name" || echo "$name did not start"
     done
@@ -267,6 +269,12 @@ stop_services() {
     echo "still running: $(services | tr '\n' ' ')"
 }
 
+# Ends the web app and has it start no more: its program goes.
+no_web() {
+    if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.web"; launchctl disable "gui/$(id -u)/dev.vendetta.web"
+    else systemctl --user disable --now vendetta-web.service; fi 2>/dev/null || true
+}
+
 # Can be run again after it was cut short: nothing leaves before/ until it is in its place.
 back() {
     local file name unrepaired=""
@@ -280,6 +288,7 @@ back() {
             mv -f "$bin/.$name.back" "$bin/$name"
         done
         [[ -e bin/.vendetta-commit ]] || rm -f "$bin/.vendetta-commit"
+        [[ -e bin/vendetta-web || ! -e "$bin/vendetta-web" ]] || no_web
         for file in "$bin"/vendetta*; do [[ -e "bin/${file##*/}" ]] || rm -f "$file"; done
         for file in web marketplace/vendetta; do
             [[ -d "share/$file" ]] || continue
