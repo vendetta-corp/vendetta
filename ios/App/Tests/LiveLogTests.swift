@@ -43,6 +43,8 @@ final class LiveLogTests: XCTestCase {
                 StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
+        // Offline, it would connect during a later test and be its `MockSocket.live`.
+        addTeardownBlock { @MainActor in model.leave() }
         model.start()
         if online { await wait("online") { model.isOnline && model.synced } }
         return model
