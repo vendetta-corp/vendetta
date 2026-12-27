@@ -741,13 +741,14 @@ final class ScreenRowTests: XCTestCase {
     }
 
     /// A plan is drawn whole, and only its Reject asks for words, which may stay empty.
-    func testAPlanIsDrawnWholeAndItsRejectAsksWhatShouldChange() throws {
+    func testAPlanIsDrawnWholeAndItsRejectAsksWhatShouldChange() async throws {
+        let model = await synced()
         func plan(_ text: String) throws -> ApprovalCard {
             try approval(["tool": "ExitPlanMode", "title": "Plan", "plan": true, "code": .string(text)])
         }
         func height(_ card: ApprovalCard) -> CGFloat {
             let message = Message(id: "1", topic: "t", from: .agent, ts: 1, kind: .text, text: "")
-            return show(ApprovalCardView(card: card, message: message, buttons: false).environment(AppModel(factory: MockServer())), width: 320).height
+            return show(ApprovalCardView(card: card, message: message, buttons: false).environment(model), width: 320).height
         }
         let lines = { (count: Int) in (1...count).map { "\($0). Step \($0)" }.joined(separator: "\n") }
         XCTAssertGreaterThan(height(try plan(lines(60))), height(try plan(lines(10))) + 50 * 14)
