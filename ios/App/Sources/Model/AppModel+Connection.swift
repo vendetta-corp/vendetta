@@ -969,6 +969,7 @@ extension AppModel {
     private func dropUnanswered() {
         for client in Array(uploadTasks.keys) { stopUploading(client) }
         unanswered = [:]
+        lostUploading = []
         attempts = [:]
         defaults.removeObject(forKey: Self.attemptsKey)
         for id in Array(unansweredRequests.keys) { settle(id, .uncertain(Self.droppedReply)) }
