@@ -4,6 +4,7 @@
 use super::Mark;
 use crate::{live_edits, log_view::LogLine, models::Format, models::Message};
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use vendetta_app_wire::LogRow;
 
 /// A drawing goes on from one of its rows in so many, or from its end.
@@ -16,6 +17,25 @@ pub(super) struct Place {
     pub ts: i64,
     pub n: Option<u64>,
     rev: u64,
+    /// What its message carries, which the server may know after the row: that brings no other `rev`.
+    carries: u64,
+}
+
+/// Those of a message's keys that are of a file of a reply, the same live and in the reply's row;
+/// the others, of words, are hex.
+pub(super) fn file_keys(same: &[String]) -> impl Iterator<Item = &String> {
+    same.iter().filter(|key| key.starts_with('r'))
+}
+
+/// Tells one row's files and recordings from others; 0 for none.
+fn carries(row: &LogRow) -> u64 {
+    let carrying = (row.message.as_ref())
+        .filter(|message| !message.blobs.is_empty() || !message.spoken.is_empty());
+    carrying.map_or(0, |message| {
+        let mut hasher = DefaultHasher::new();
+        format!("{:?}{:?}", message.blobs, message.spoken).hash(&mut hasher);
+        hasher.finish()
+    })
 }
 
 /// A chat's rows by their place, then those that wait for one.
@@ -30,6 +50,8 @@ pub(super) struct Places {
     pub by_source: HashMap<String, usize>,
     /// The same by the row's `request`, the `client_id` of what an app sent.
     pub by_request: HashMap<String, usize>,
+    /// The replies' rows by the keys (`Message::same`) of the files they carry.
+    pub by_file: HashMap<String, usize>,
     /// The first `decision` row of a call.
     pub decided: HashMap<String, usize>,
     /// The notices `interrupted`.
@@ -47,6 +69,7 @@ impl Places {
             ts: row.ts,
             n: row.n,
             rev: row.rev,
+            carries: carries(row),
         };
         let mut all: Vec<Place> = rows.values().map(place).collect();
         all.sort_unstable_by_key(|place| (place.n.is_none(), place.n, place.key));
@@ -56,6 +79,7 @@ impl Places {
         if same < self.end {
             self.by_source.retain(|_, at| *at < same);
             self.by_request.retain(|_, at| *at < same);
+            self.by_file.retain(|_, at| *at < same);
             self.decided.retain(|_, at| *at < same);
             self.interrupted.retain(|at| *at < same);
         }
@@ -66,6 +90,13 @@ impl Places {
             }
             if let Some(request) = &row.request {
                 self.by_request.entry(request.clone()).or_insert(at);
+            }
+            let carrying = row
+                .message
+                .iter()
+                .filter(|message| !message.blobs.is_empty());
+            for file in carrying.flat_map(|message| file_keys(&message.same)) {
+                self.by_file.entry(file.clone()).or_insert(at);
             }
             if let Some(call) = row.decision.as_ref().and_then(|of| of.call.as_ref()) {
                 self.decided.entry(call.clone()).or_insert(at);

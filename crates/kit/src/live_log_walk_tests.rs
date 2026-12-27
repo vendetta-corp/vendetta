@@ -293,8 +293,8 @@ fn message(r: &mut Rng, log: &Log, id: u64) -> Value {
                 m["kind"] = json!("image");
                 m["blobs"] = json!([{"id": format!("b{id}"), "mime": "image/png", "size": 5}]);
             }
-            if r.chance(20) {
-                m["receipt"] = json!("waiting");
+            if r.chance(40) {
+                m["receipt"] = json!(if r.chance(50) { "waiting" } else { "read" });
             }
         }
         8 => {

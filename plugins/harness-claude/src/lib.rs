@@ -683,12 +683,26 @@ impl Plugin for Claude {
         })
     }
 
-    /// Claude keeps a question's answers beside the result's words.
+    /// Claude keeps a question's answers beside the result's words, which speak to the model.
     fn answer(&self, value: &Value, id: &str) -> Option<String> {
-        value["toolUseResult"]["answers"]
-            .is_object()
-            .then(|| self.result_text(value, id))
-            .flatten()
+        let answers = value["toolUseResult"]["answers"].as_object()?;
+        let questions = value["toolUseResult"]["questions"].as_array();
+        let asked = questions.into_iter().flatten();
+        let asked = asked.filter_map(|question| question["question"].as_str());
+        let given: Vec<_> = asked
+            .filter_map(|asked| Some((asked, answers.get(asked)?.as_str()?)))
+            .collect();
+        match given[..] {
+            // Not all is known here: as Claude words it.
+            _ if given.is_empty() || given.len() < answers.len() => self.result_text(value, id),
+            [(_, answer)] => Some(answer.to_owned()),
+            _ => {
+                let lines = given
+                    .iter()
+                    .map(|(asked, answer)| format!("{asked} {answer}"));
+                Some(lines.collect::<Vec<_>>().join("\n"))
+            }
+        }
     }
 
     fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
