@@ -556,7 +556,7 @@ fn a_plugin_that_does_not_speak_for_the_owner_is_refused_what_is_the_owners() {
             let refused = plugin.call(method, arguments).unwrap_err().to_string();
             assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
         }
-        let mut may = |control: &mut Control| {
+        let may = |control: &mut Control| {
             let error = format!("{:#}", control.call(method, json!("none")).unwrap_err());
             !error.starts_with("owner_only:")
         };
