@@ -47,9 +47,11 @@ main() {
     # The kit `vendetta plugin install` downloads more plugins with: this release's.
     kit="$data/kit"
     rm -rf -- "$kit.old"
+    # An install that stops, as at its questions or a download, leaves the old programs, and so their kit.
+    trap "$(printf '[[ ! -e %q ]] || { rm -rf -- %q; mv -- %q %q; }; rm -rf -- %q' \
+        "$kit.old" "$kit" "$kit.old" "$kit" "$staging")" EXIT
     [[ ! -e "$kit" ]] || mv -- "$kit" "$kit.old"
     mv -- "$staging/kit" "$kit"
-    rm -rf -- "$kit.old"
     # At a terminal, install.sh asks which plugins to install: its input is the terminal's,
     # not this script's pipe.
     if [[ -t 1 ]] && { : </dev/tty; } 2>/dev/null; then
@@ -57,6 +59,8 @@ main() {
     else
         bash "$kit/install.sh" --release "$tag" "$@"
     fi
+    # Installed: the old kit goes with the staging folder. A purge took both.
+    [[ ! -e "$kit.old" ]] || mv -- "$kit.old" "$staging/old"
 }
 
 main "$@"

@@ -220,6 +220,37 @@ def release():
             server.shutdown()
 
 
+def kit():
+    # The kit `vendetta plugin install` uses is the installed programs': an install that stops puts it back.
+    with tempfile.TemporaryDirectory(prefix='vendetta-kit-') as temporary:
+        root = Path(temporary)
+        folder = root / "it's data/vendetta"
+        release = root / 'release'
+        release.mkdir()
+
+        def get(version, script):
+            (release / 'install.sh').write_text(f'# {version}\n{script}\n')
+            subprocess.run(['tar', '-czf', 'vendetta-kit.tar.gz', 'install.sh'], cwd=release, check=True)
+            archive = release / 'vendetta-kit.tar.gz'
+            (release / 'SHA256SUMS').write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n')
+            out = subprocess.run(['bash', str(ROOT / 'integrations/get.sh'), '--yes'], capture_output=True, text=True,
+                                 env={**os.environ, 'HOME': str(root), 'XDG_DATA_HOME': str(folder.parent),
+                                      'VENDETTA_VERSION': version, 'VENDETTA_RELEASE_URL': release.as_uri()})
+            left = sorted(path.name for path in folder.iterdir()) if folder.exists() else []
+            kept = (folder / 'kit/install.sh').read_text().split()[1] if 'kit' in left else None
+            return out.returncode, kept, left
+
+        runs = 'grep -q "^# $2" "$(dirname "$0")/install.sh" && [ "$1 $3" = "--release --yes" ]'
+        assert get('v1', runs) == (0, 'v1', ['kit'])
+        assert get('v2', 'exit 3') == (3, 'v1', ['kit'])
+        assert get('v2', 'kill -TERM $PPID; exit 1')[1:] == ('v1', ['kit'])
+        assert get('v2', runs) == (0, 'v2', ['kit'])
+        # An uninstall takes the kit, a purge the whole folder.
+        assert get('v2', 'rm -rf "$XDG_DATA_HOME/vendetta/kit"') == (0, None, [])
+        assert get('v2', runs) == (0, 'v2', ['kit'])
+        assert get('v3', 'rm -rf "$XDG_DATA_HOME/vendetta"') == (0, None, [])
+
+
 def main():
     every_binary_in_one_group()
     defaults_detect()
@@ -228,6 +259,7 @@ def main():
     removal_and_record()
     picker()
     release()
+    kit()
     print("PASS install.sh plugin groups")
 
 
