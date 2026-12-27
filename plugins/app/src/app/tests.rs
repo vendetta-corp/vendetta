@@ -97,6 +97,7 @@ mod gaps;
 mod lifecycle;
 mod links;
 mod list;
+mod log_rows;
 mod media;
 mod person_sidebar;
 mod pins_pages;

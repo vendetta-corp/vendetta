@@ -1623,6 +1623,44 @@ fn the_worker_names_a_prompt_and_reads_which_row_it_is() {
     assert_eq!(rows(&host)[0]["id"], format!("{:032x}", 0));
 }
 #[test]
+fn a_dialog_the_mod_saw_answered_is_told_once_and_the_oldest_go() {
+    let mut host = host();
+    let ended = |call: &str, session: &str| {
+        json!({"v": 1, "session_id": session, "call": call, "tool": "Bash", "allowed": true, "subagent": false})
+            .to_string()
+    };
+    for refused in [
+        ended("a", "other"),
+        ended("", "session"),
+        ended(&"a".repeat(129), "session"),
+    ] {
+        assert!(host.control("/decision", refused.as_bytes()).is_err());
+    }
+    for _ in 0..2 {
+        host.control("/decision", ended("a", "session").as_bytes())
+            .unwrap();
+    }
+    let told = |host: &Host| {
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        response["dialog_ends"].as_array().unwrap().clone()
+    };
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (1, &json!("a"))
+    );
+    for n in 0..MAX_FATES {
+        host.control("/decision", ended(&n.to_string(), "session").as_bytes())
+            .unwrap();
+    }
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (MAX_FATES, &json!("0"))
+    );
+}
+#[test]
 fn expired_dispatch_cannot_be_accepted() {
     let mut host = host();
     let (stream, _client) = UnixStream::pair().unwrap();
