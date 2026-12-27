@@ -1,7 +1,7 @@
 //! `log`: chats read from the message log (docs/app-protocol.md, "The message log"), beside the
 //! chats the router shows. A computer's app reads that computer's log; the coordinator's the
-//! copies of every computer's. No app shows it yet: [`compare`] says where the two part, by counts
-//! and ids, never by words.
+//! copies of every computer's. The web app lists and shows them to read, and draws its own
+//! chats the old way still: [`compare`] says where the two part, by counts and ids, never by words.
 
 use super::{CALL_TIMEOUT, Lane, Shared, run_time, spawn_reply, spawn_request};
 use crate::app::log_anchor;

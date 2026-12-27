@@ -61,6 +61,13 @@ and Settled, folded; muted chats are left out, except one waiting on an approval
 Chats come first, then pinned projects, then the rest. The Master stays on top either way. Tap a
 section's name to fold it; on the web it stays folded until you open a chat inside it.
 
+On the web, **History → All chats** lists every chat with an agent on any of your computers, of any
+age, also one whose agent is gone or left with `/clear`; search it by title, project or computer. A
+chat opens to read, and new messages come in while it is open; **Open chat** goes to the live one.
+What you opened stays on this device. While a computer can't be reached, its chats say as of when they
+are shown; one whose chats can't be read is named above the list. Far behind, a chat opens at its
+newest messages and says so.
+
 Within a project: pinned agents, then those its `vendetta.toml` declares, then other live agents,
 then exited ones; a new agent shows at the top of its group. Rows stay put as messages arrive and
 states change: only pinning, reordering, and an agent starting, exiting, being created, or deleted

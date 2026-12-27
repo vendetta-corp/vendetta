@@ -91,7 +91,9 @@ export class ConnectionSlice {
       },
       // A worker linked or dropped off: its chats' rows and screens read it.
       onWorkers: (workers) => {
-        if (this.takeWorkers(workers)) this.changed();
+        if (!this.takeWorkers(workers)) return;
+        this.log.refresh();
+        this.changed();
       },
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
@@ -185,6 +187,7 @@ export class ConnectionSlice {
     await this.subtitles.clear();
     this.kept = [];
     await keptVoice.save([]);
+    await this.log.clear();
     this.state = chat.emptyState();
     // Nothing on its way to this server goes to the next one paired. Their
     // messages went with the state, so none is saved again as failed.
@@ -301,6 +304,7 @@ export class ConnectionSlice {
       this.colorsAt = 0;
       this.readColors();
       this.reopenUiPages();
+      this.log.connected();
     }
     if (state.kind === "refused") {
       const saved = this.hasCredentials ? credentials.load() : undefined;
@@ -418,6 +422,10 @@ export class ConnectionSlice {
     if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
     for (const event of events) {
       if (this.takeUi(event)) continue;
+      if (event.type === "log") {
+        this.log.told(typeof event.worker === "string" ? event.worker : undefined);
+        continue;
+      }
       if (event.type === "page_state") {
         this.pageStateHeard(event);
         continue;
@@ -638,7 +646,9 @@ export class ConnectionSlice {
 
   flush(this: AppStore) {
     this.cancelSave();
-    if (!this.over) void persistence.save(this.state);
+    if (this.over) return;
+    void persistence.save(this.state);
+    void this.log.save();
   }
 
   sendFrame(this: AppStore, frame: unknown): boolean {

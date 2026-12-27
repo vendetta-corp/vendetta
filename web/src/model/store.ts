@@ -21,6 +21,7 @@ import type * as Wire from "../kit/wire";
 import { AlertPlayer } from "./alerts";
 import { apart } from "./apart";
 import { CommandLine } from "./commandLine";
+import { LogReader } from "./log";
 import { MarkStore } from "./marks";
 import { MediaGrants } from "./media";
 import * as webPush from "./push";
@@ -182,6 +183,8 @@ export class AppStore {
   historyEtag?: string;
   historyError?: string;
   historyLoading = false;
+  /** The chats read from the message log. */
+  readonly log: LogReader = new LogReader(this);
   /** Every project colour the server keeps, as `project_colors` last said. */
   projectColors?: Wire.ProjectColor[];
   /** Every project's vendetta.toml, as the server last listed or pushed them. */
@@ -476,13 +479,13 @@ export class AppStore {
       this.hasCredentials = true;
       this.device = stored.device;
     }
-    // Another tab ended this pairing: what this one shows goes with it.
-    if (apart && stored)
-      window.addEventListener("storage", ({ key }) => {
-        if (this.over || (key !== null && key !== "vendetta.servers") || placeHere()) return;
-        this.over = true;
-        location.reload();
-      });
+    // Another tab ended this pairing: what this one shows goes with it, and is not kept again.
+    window.addEventListener("storage", ({ key }) => {
+      const named = key === null || key === (apart ? "vendetta.servers" : "vendetta.credentials");
+      if (!named || this.over || !this.hasCredentials || credentials.load()) return;
+      this.over = true;
+      location.reload();
+    });
     if (this.discards) this.discards.onmessage = ({ data }) => this.discarded(String(data));
     void keptVoice.load().then((saved) => {
       const known = new Set(this.kept.map((k) => k.clientId));

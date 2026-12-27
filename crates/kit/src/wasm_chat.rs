@@ -534,7 +534,7 @@ struct WebRow<'a> {
 }
 
 /// What a chat draws (`rows::ChatRows`), in the web's shapes.
-fn rows_json(list: &[Message], day_starts: &[i64], drawn: &rows::ChatRows) -> String {
+pub(crate) fn rows_json(list: &[Message], day_starts: &[i64], drawn: &rows::ChatRows) -> String {
     let day = crate::row_look::day_of(day_starts);
     let days = crate::row_look::days(drawn, &day);
     let out = json!({

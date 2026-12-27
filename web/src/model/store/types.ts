@@ -31,6 +31,8 @@ export type Route =
   | { kind: "schedule"; id: string; project?: string }
   | { kind: "plugin"; plugin: string; page: string }
   | { kind: "history" }
+  /** A chat read from the message log: its computer's worker, empty for one with no coordinator, and its ID there. */
+  | { kind: "log"; worker: string; chat: string }
   | { kind: "settings"; section?: "shortcuts" }
   /** A pages-folder page by name in the viewer with its chat; `preview`: sending and saving off, no chat. */
   | { kind: "page_view"; page: string; preview?: boolean; topic?: string }
@@ -64,6 +66,8 @@ export function routePath(route: Route): string {
       return route.section ?? "settings";
     case "plugin":
       return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
+    case "log":
+      return `log/${encodeURIComponent(route.worker)}/${encodeURIComponent(route.chat)}`;
     case "page_view":
       // `view/PAGE`, with its chat when messaging named one: `view/PAGE/TOPIC`.
       return `${route.preview ? "preview" : "view"}/${encodeURIComponent(route.page)}${route.topic ? `/${encodeURIComponent(route.topic)}` : ""}`;
@@ -118,6 +122,8 @@ export function parseRoute(hash: string): Route {
       return { kind: "overview" };
     case "history":
       return { kind: "history" };
+    case "log":
+      return rest[1] ? { kind: "log", worker: decodeURIComponent(rest[0]), chat: decodeURIComponent(rest[1]) } : { kind: "home" };
     case "command":
       return { kind: "command" };
     case "settings":

@@ -106,7 +106,7 @@ function Screens() {
   // A plugin's home page has the key as a screen of its own.
   useShortcut("overview", () => store.showOverview(), !home);
   // The chats: the list, and what was open from it; with nothing open, Home beside it, unless that is all the Overview there is.
-  const chats = route.kind === "topic" || route.kind === "project" || (route.kind === "home" && (narrow || !!home));
+  const chats = route.kind === "topic" || route.kind === "log" || route.kind === "project" || (route.kind === "home" && (narrow || !!home));
   return (
     <nav className="rail" aria-label="Screens">
       <RailItem id="chats" label="Inbox" icon={<Inbox size={18} />} count={needs ? String(needs) : undefined} asks detail={needs ? `${needs} ${needs === 1 ? "needs" : "need"} you` : undefined} current={chats} onClick={showChats} />
