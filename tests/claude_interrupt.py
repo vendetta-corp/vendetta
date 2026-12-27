@@ -153,6 +153,7 @@ def slow_tool_running():
 def assert_stopped(receipt):
     """The refusal says Escape stopped the agent, and that nothing was sent."""
     message = receipt.pop('message', '')
+    receipt.pop('row', None)
     assert receipt == {'id': receipt['id'], 'submitted': False, 'rejected': True, 'reason': 'stopped'}, receipt
     assert 'command was stopped with Escape' in message and 'was not sent' in message, message
 
@@ -308,20 +309,18 @@ def main():
         tmux('send-keys', '-t', 'interrupt', 'C-u')
         tmux('send-keys', '-t', 'interrupt', '-l', DRAFT)
         wait(lambda: box() == DRAFT, lambda: f'The draft did not show: {box()!r}\n{screen()}')
-        def entered(text):
-            """The owner's message, sent until nobody types there any more, as the router does."""
-            def sent():
-                receipt = call('send_message', {'id': agent['id'], 'text': text})
-                return receipt.get('reason') != 'busy' and receipt
-            return wait(sent, lambda: f'The message box stayed busy:\n{screen()}', timeout=20, every=1)
+        def goes(receipt):
+            """The owner's message goes once nobody types there any more."""
+            assert receipt.get('submitted') is True, f'{receipt}\n{screen()}'
+            wait(lambda: any(entry['prompt'] == receipt['prompt'] and entry['delivery'] == 'read'
+                             for entry in call('prompts')['prompts']),
+                 lambda: f'The owner\'s message did not go: {call("prompts")}\n{screen()}\n{kinds}', timeout=30)
 
         # They typed just now: the message leaves the box alone.
         receipt = call('send_message', {'id': agent['id'], 'text': MANY_LINES})
-        assert receipt.get('rejected') is True and receipt.get('reason') == 'busy', f'{receipt}\n{screen()}'
+        assert receipt.get('reason') == 'busy', f'{receipt}\n{screen()}'
         assert box() == DRAFT, f'{box()!r}\n{screen()}'
-        receipt = entered(MANY_LINES)
-        assert receipt.get('submitted') is True and receipt.get('delivery') == 'read', \
-            f'After Escape the owner\'s message did not go: {receipt}\n{screen()}\n{kinds}'
+        goes(receipt)
         wait(lambda: LATER_REPLY in screen(), lambda: f'The owner\'s message did not run:\n{screen()}\n{kinds}', timeout=60)
         wait(lambda: box() == DRAFT, lambda: f'The draft was not put back: {box()!r}\n{screen()}')
         assert kinds.count('later') == 1, kinds
@@ -345,8 +344,9 @@ def main():
         held = call('send_message', {'id': agent['id'], 'text': DROPPED})
         assert held.get('submitted') is True and held.get('delivery') == 'waiting', held
         tmux('send-keys', '-t', 'interrupt', 'Escape')
+        # The worker asks what became of a saved one every 15 s.
         fate = wait(lambda: delivery() if delivery() != 'waiting' else None,
-                    lambda: f'The held prompt stayed waiting after Escape:\n{screen()}', timeout=10)
+                    lambda: f'The held prompt stayed waiting after Escape:\n{screen()}', timeout=30)
         assert fate == 'dropped', fate
         assert 'dropped' not in kinds, kinds
         print('PASS a prompt held when Escape stops an answer reads dropped and is never sent')
@@ -400,8 +400,7 @@ def main():
             # The owner's command goes on from there, as their prompt does.
             compacting.clear()
             text = '/compact' if typed_there else LATER
-            receipt = entered(text)
-            assert receipt.get('submitted') is True, f'{receipt}\n{screen()}'
+            goes(call('send_message', {'id': agent['id'], 'text': text}))
             wait(lambda: kinds.count('compact') > compacts or kinds.count('later') > later,
                  lambda: f'The owner\'s {text} did not run:\n{screen()}\n{kinds}', timeout=60)
             if typed_there:

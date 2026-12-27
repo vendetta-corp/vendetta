@@ -2506,4 +2506,8 @@ fn a_message_that_a_full_disk_hides_is_neither_refused_nor_unknown() {
     let args = serde_json::from_value(json!({"conversation_key": "c1"})).unwrap();
     let all = hub::prompts(&Mutex::new(Hub::default()), &args);
     assert_eq!(all.unanswered, ["c1"]);
+    // Nor in the moment before a worker just started opens its log.
+    vendetta_agents::agents::message_log::begin();
+    let all = hub::prompts(&Mutex::new(Hub::default()), &args);
+    assert_eq!(all.unanswered, ["c1"]);
 }
