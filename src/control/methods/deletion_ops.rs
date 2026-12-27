@@ -5,6 +5,7 @@ use super::{
     discovery, ensure, history, process_identity,
 };
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use vendetta_agents::agents::deletion::{self, Deleting};
 
 /// A new handle or disappearing discovery result is not proof of process exit.
@@ -70,6 +71,7 @@ pub(super) enum Told {
 
 const KEPT: &str = "It is kept; stop keeping it first";
 const LEADS: &str = "It manages a team that still has members; delete or release them first";
+const UNLISTED: &str = "It still runs, though Vendetta can't see it now; try again in a moment";
 const KEPT_MEANWHILE: &str = "It was stopped, but its chat stays: it was kept meanwhile";
 
 /// Whether anything was said to `conversation` after `asked_ms`, or waits to be; an error is that
@@ -222,6 +224,8 @@ impl Control {
             }
             return Ok(deleted);
         }
+        // Asked before the listing: an agent missing from it would pass for an ended one.
+        crate::control::server::ensure_listed()?;
         let live = self.call("list_agents", json!({}))?;
         let mut history = self.call("list_history", json!({"limit": 2000}))?;
         if conversation_of(key, &live["agents"]).is_none()
@@ -364,6 +368,9 @@ impl Control {
         unless_kept: bool,
     ) -> Result<std::result::Result<(usize, Option<String>), &'static str>> {
         let _turn = Deleting::begin(conversation)?;
+        if self.runs_unlisted(conversation)? {
+            return Ok(Err(UNLISTED));
+        }
         let mut continues = None;
         for agent in running {
             // Another Delete or a Stop may end it meanwhile, before this one's stop or during it.
@@ -421,6 +428,16 @@ impl Control {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Whether a process last recorded with `conversation` runs, though no listing has it, as
+    /// when its harness or terminal is not known now: it has not ended.
+    fn runs_unlisted(&mut self, conversation: &str) -> Result<bool> {
+        let (_, panes) = self.snapshot()?;
+        let live = history::live_entries(&panes, &self.unplaced);
+        let listed: HashSet<_> = live.iter().map(history::Entry::agent_key).collect();
+        let running = history::running(conversation);
+        Ok(running.iter().any(|one| !listed.contains(&one.agent_key())))
     }
 
     /// [`Self::stop_and_delete`] once `running` were stopped: the number of chats and topics.
@@ -710,6 +727,7 @@ impl Control {
     pub(crate) fn auto_delete_view(
         &mut self,
     ) -> Result<(Vec<history::Entry>, Option<&'static str>, String)> {
+        crate::control::server::ensure_listed()?;
         let (server, panes) = self.snapshot()?;
         Ok((
             history::refresh(&panes, &self.unplaced, 2000),
@@ -721,6 +739,7 @@ impl Control {
     /// The history's current record of `listed`'s exact process and
     /// conversation, however long quiet, which must have exited.
     pub(super) fn exited_history(&mut self, listed: &history::Entry) -> Result<history::Entry> {
+        crate::control::server::ensure_listed()?;
         let (_, panes) = self.snapshot()?;
         let key = vendetta_agents::agents::lifecycle::conversation(listed);
         let current = history::refresh_conversations(&panes, &self.unplaced, &[key.as_str()])

@@ -252,6 +252,9 @@ fn auto_delete_leaves_what_is_being_deleted() {
             agents::auto_delete::tick(&mut *control, &beat, false).unwrap()
         })
     };
+    // Before that a pass deletes nothing.
+    let listed = || all.worker.0.run(crate::control::server::ensure_listed);
+    wait(|| "the worker knows its agents".into(), || listed().ok());
     let turn = all.worker.0.run(|| Deleting::now(&held)).unwrap();
     assert_eq!(all.answering(pass).0, std::slice::from_ref(&other));
     assert!(deletions_of(&all.service, &held).is_empty());
