@@ -2,29 +2,36 @@
 # One machine's side of deploy.py, which copies it there: host.sh STEP COMMIT RUN [log].
 #   `log`, to take and install: the message logs are kept too
 #   facts    what runs there now, for deploy.py to compare; changes nothing
+#   look     what a deploy is at here, and the faults its services told of; changes nothing
 #   was      the facts from before COMMIT was installed
 #   take     checks what was copied to ~/.cache/vendetta-deploy/COMMIT and unpacks it beside the install
 #   install  keeps what is installed in before/, installs COMMIT, restarts what ran
 #   back     puts before/ back
 #   done     the commit stays: older copies go
 #   people   brings people's workers and sandboxes to the install
-# Each step but the first two holds the machine's one lock. What a deploy is at is in ~/.cache/vendetta-deploy/state:
+#   watch-now, overdue   the machine's own watch: an install that `done` does not end in time goes back
+# Each step but the first three holds the machine's one lock. What a deploy is at is in ~/.cache/vendetta-deploy/state:
 #   asked    the commit, and `by` which RUN of deploy.py: another run's steps refuse (`any`: --back, by hand)
 #   was      the commit that ran before
 #   ran      the services that ran before, all of which must run after
 #   reached  the last step begun or ended; `pid` runs it
+#   limit    when the watch goes back, in seconds since 1970, if it is still open
 #   open     set from the install until its checks passed or it went back: before/ is what to go back to
 # install, back and people run in a session and, on Linux, a systemd scope of their own: neither a lost connection,
-# deploy.py's end, its pane's nor the worker's restart ends them. A step called again waits for the one that runs. bash 3.2, macOS's.
+# deploy.py's end, its pane's nor the worker's restart ends them. So does the watch, by the clock: a sleep counts.
+# `repair` beside this file, where the deploy has one, is run on going back, with the services stopped: it makes what
+# the commit saved readable for the version before. `repair --try` changes nothing. A step called again waits for the one that runs. bash 3.2, macOS's.
 set -euo pipefail
 step="$1" commit="${2:-}" run="${3:-}" with_log="${4:-}"
 root="$HOME/.cache/vendetta-deploy" here="$HOME/.cache/vendetta-deploy/$commit"
 bin="$HOME/.local/bin" config="$HOME/.config/vendetta" share="$HOME/.local/share/vendetta"
 state="$HOME/.local/state" units="$HOME/.config/systemd/user" agents="$HOME/Library/LaunchAgents"
 coordinator="" mac=""
-[[ ! -d "$state/vendetta-coordinator" ]] || coordinator=1
 [[ "$(uname -s)" != Darwin ]] || mac=1
 [[ -n "$mac" ]] || export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+# By its service, up or down: a computer that once was the coordinator still has its files.
+if [[ -n "$mac" ]]; then ! launchctl print "gui/$(id -u)/dev.vendetta.coordinator" >/dev/null 2>&1 || coordinator=1
+else ! systemctl --user is-enabled vendetta-coordinator.service >/dev/null 2>&1 || coordinator=1; fi
 export SHELL="${SHELL:-/bin/bash}" GIT_TERMINAL_PROMPT=0
 
 # The worker's own PATH: an install finds the providers with it, and on a Mac writes it into the launchd jobs.
@@ -39,11 +46,12 @@ brief() { # COMMAND...: at most 20 s, as a stopped worker answers nothing
     perl -e 'alarm 20; exec @ARGV' "$@"
 }
 
-asked="" by="" was="" ran="" reached="" pid="" open=""
+asked="" by="" was="" ran="" reached="" pid="" open="" limit=""
+WATCH=$((${VENDETTA_TEST_DEPLOY_WATCH_MS:-900000} / 1000)) LOOK=$((${VENDETTA_TEST_DEPLOY_LOOK_MS:-2000} / 1000))
 load() { [[ ! -e "$root/state" ]] || . "$root/state"; }
 save() {
     local key
-    for key in asked by was ran reached pid open; do printf '%s=%q\n' "$key" "${!key}"; done >"$root/state.new"
+    for key in asked by was ran reached pid open limit; do printf '%s=%q\n' "$key" "${!key}"; done >"$root/state.new"
     mv -f "$root/state.new" "$root/state"
 }
 
@@ -60,13 +68,13 @@ mine() { [[ "$asked" == "$commit" && ("$by" == "$run" || "$run" == any) ]] || { 
 services() {
     local name pid
     if [[ -n "$mac" ]]; then
-        for name in notify schedule coordinator; do
+        for name in notify schedule coordinator web; do
             pid="$(launchctl print "gui/$(id -u)/dev.vendetta.$name" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | sed -n 1p || true)"
             [[ -z "$pid" ]] || echo "$name=$pid"
         done
     else
         for name in $(systemctl --user list-units --type=service --state=running --plain --no-legend vendetta-notify.service \
-            vendetta-schedule.service vendetta-coordinator.service 'vendetta-person-notify@*.service' \
+            vendetta-schedule.service vendetta-coordinator.service vendetta-web.service 'vendetta-person-notify@*.service' \
             'vendetta-person-schedule@*.service' 2>/dev/null | awk '{ print $1 }'); do
             echo "$name=$(systemctl --user show "$name" -p MainPID --value)"
         done
@@ -93,7 +101,10 @@ bring_up() {
         [[ "$good" != *" $name "* ]] || continue
         # One that kept ending is started again only once that is forgotten.
         [[ -n "$mac" ]] || systemctl --user reset-failed "$name" 2>/dev/null || true
-        if [[ -n "$mac" ]]; then (. "$here/kit/install.sh"; install_launch_agent "$name"); else systemctl --user restart "$name"; fi \
+        if [[ -n "$mac" && "$name" == web ]]; then  # a program and plist of its own; stopping unloaded it
+            launchctl bootstrap "gui/$(id -u)" "$agents/dev.vendetta.web.plist" 2>/dev/null || true
+            launchctl kickstart -k "gui/$(id -u)/dev.vendetta.web"
+        elif [[ -n "$mac" ]]; then (. "$here/kit/install.sh"; install_launch_agent "$name"); else systemctl --user restart "$name"; fi \
             && echo "restarted $name" || echo "$name did not start"
     done
 }
@@ -130,6 +141,26 @@ facts() {
     echo; echo "@@end"
 }
 
+look() {
+    local told
+    load
+    if [[ -n "$open" ]]; then echo "the deploy of ${asked:0:9} is STILL OPEN ($reached): it goes back by itself at $(perl -MPOSIX -e 'print strftime("%H:%M", localtime shift)' "$limit") unless it is deployed again"
+    else echo "no deploy is open${asked:+; the last, ${asked:0:9}: $reached}"; fi
+    [[ -z "$mac" ]] || return 0  # launchd keeps no log of them
+    # By the unit's name in the system's journal: `--user` shows nothing where that journal is not kept apart.
+    told="$(brief journalctl _SYSTEMD_USER_UNIT=vendetta-coordinator.service + _SYSTEMD_USER_UNIT=vendetta-notify.service \
+        --since '-30 min' --no-pager -o cat 2>/dev/null)" || echo "its journal could not be read: whether there are faults is unknown"
+    # A line may hold a chat's title or an error's text: only words listed here are said, and how often.
+    perl -ne '
+        next unless /error|fail|could|can.?.?t |cannot|panic|refuse|unavailable|unreachable|incompatible|invalid|message log|not resumed/i;
+        my ($who) = /^(Not resumed|Owner|Coordinator(?: link| handover| proxies)?|Plugin [a-z-]+(?= exited)|vendetta-[a-z-]+(?=:)|app (?:messaging|connection)|An? (?:exited )?chat\x27s history|Conversation history|Agent prompts|messaging_delivery|Error)\b/;
+        my ($why) = /(message log|panic|incompatible|secrets_locked|coordinator_unreachable|unreachable|unavailable|refused?|invalid|could not (?:be read|be reached|reconcile|start)|couldn\x27t start|failed|error)/i;
+        $why = "failed" if ($who // "") =~ /^(Not resumed|Owner)$/;  # their lines hold a title
+        $told{($who // "another line") . ": " . lc($why // "a fault")}++;
+        END { my @told = sort { $told{$b} <=> $told{$a} || $a cmp $b } keys %told; print "  $told{$_} $_\n" for splice @told, 0, 15 }
+    ' <<<"$told"
+}
+
 take() {
     local target file folder program need
     if [[ -n "$open" && "$asked" != "$commit" ]]; then
@@ -138,6 +169,7 @@ take() {
     [[ -z "$with_log" || -z "$(logs)" ]] || command -v sqlite3 >/dev/null || { echo "sqlite3 is not installed: the message log cannot be kept"; exit 1; }
     cd "$here"
     [[ -n "$open" ]] || rm -rf before
+    [[ -z "$open" ]] || limit=$(($(date +%s) + WATCH))  # it is being looked after again
     asked="$commit" by="$run" reached=take pid=$$; save
     for file in *.tar.gz; do
         grep -qE "^$(sha "$file") [ *]$file\$" SHA256SUMS || { echo "$file is damaged"; exit 1; }
@@ -159,8 +191,11 @@ take() {
         [[ -z "$mac" && -e "$bin/${program##*/}" ]] || continue
         ! ldd "$program" 2>&1 | grep 'not found' || { echo "${program##*/} lacks a library"; exit 1; }
     done
+    [[ ! -s repair ]] || ./repair --try || { echo "the repair for going back does not run here"; exit 1; }
     programs/vendetta --version
     [[ -n "$coordinator" ]] || programs/vendetta config check
+    # Before anything changes, as the install would read it.
+    [[ -n "$coordinator" ]] || (. kit/install.sh; record_value "$config/install.toml" plugins >/dev/null) || exit 1
 }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
@@ -184,7 +219,7 @@ keep() {
     done
     [[ ! -e "$config/install.toml" ]] || cp -p "$config/install.toml" "$staging/"
     # Never put back by itself, as chats go on: for a version that refuses the newer one's.
-    for file in "$state"/vendetta/notifications/messaging-*.json "$state"/vendetta/people/*/state/vendetta/notifications/messaging-*.json; do
+    for file in "$state"/{vendetta,vendetta-coordinator/plugins/vendetta,vendetta/people/*/state/vendetta}/notifications/{messaging-*,app-topics}.json; do
         [[ ! -e "$file" ]] || cp -p "$file" "$staging/chats/$(flat "$file")"
     done
     was="$(sed -n '/^@@commit/{n;p;}' "$staging/facts")" ran="$(services | sed 's/=.*//' | tr '\n' ' ')"
@@ -197,6 +232,7 @@ keep_logs() {
     local file name
     [[ -n "$(logs)" ]] || return 0
     for name in $ran; do
+        case "$name" in web|vendetta-web.service) continue ;; esac  # it holds no log
         if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi
     done
     logs | while read -r file; do
@@ -216,7 +252,9 @@ checkout_at() { # FOLDER REVISION
 
 install_here() {
     local source name
-    open=1; save  # before anything changes: with no before/ yet, going back has nothing to do
+    # Before anything changes: with no before/ yet, going back has nothing to do.
+    open=1 limit=$(($(date +%s) + WATCH)); save
+    start_watch || { echo "the watch that goes back did not start"; open=""; save; exit 1; }
     keep; save
     # Cut short from here on, what ran runs again, whether or not deploy.py is there to go back; `back` does it itself.
     trap 'bring_up needed 9>&- || true' EXIT
@@ -229,13 +267,14 @@ install_here() {
             cp "$name" "$bin/.${name##*/}.new"; mv -f "$bin/.${name##*/}.new" "$bin/${name##*/}"; echo "installed ${name##*/}"
         done
         (. ./install.sh; install_web web)
+        [[ -n "$mac" ]] || cp integrations/vendetta-coordinator.service "$units/"  # bring_up has it read
         bring_up all
     else
         source="$(record source)"
         VENDETTA_RELEASE_URL="file://$here" bash ./install.sh --release "main-${commit:0:9}"
         # GitHub has no such release: plugins are built from the checkout, which must be at the commit.
         [[ -e "$source/.git" ]] || source="$here/kit"
-        checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
+        [[ ! -e "$source/.git" ]] || checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
         (. ./install.sh; save_record "$config/install.toml" "$(record plugins)" "$source" "$commit")
         bring_up needed
     fi
@@ -243,9 +282,25 @@ install_here() {
     trap - EXIT TERM
 }
 
+stop_services() {
+    local name i
+    for name in $(services | sed 's/=.*//'); do
+        if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi || true &
+    done
+    wait
+    for ((i = 0; i < 400; i++)); do [[ -n "$(services)" ]] || return 0; sleep 0.1; done
+    echo "still running: $(services | tr '\n' ' ')"
+}
+
+# Ends the web app and has it start no more: its program goes.
+no_web() {
+    if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.web"; launchctl disable "gui/$(id -u)/dev.vendetta.web"
+    else systemctl --user disable --now vendetta-web.service; fi 2>/dev/null || true
+}
+
 # Can be run again after it was cut short: nothing leaves before/ until it is in its place.
 back() {
-    local file name
+    local file name unrepaired=""
     if [[ -d "$here/before/bin" ]]; then
         cd "$here/before"
         for file in bin/* bin/.vendetta-commit; do
@@ -256,22 +311,32 @@ back() {
             mv -f "$bin/.$name.back" "$bin/$name"
         done
         [[ -e bin/.vendetta-commit ]] || rm -f "$bin/.vendetta-commit"
+        [[ -e bin/vendetta-web || ! -e "$bin/vendetta-web" ]] || no_web
         for file in "$bin"/vendetta*; do [[ -e "bin/${file##*/}" ]] || rm -f "$file"; done
         for file in web marketplace/vendetta; do
             [[ -d "share/$file" ]] || continue
             rm -rf "${share:?}/$file"; mkdir -p "$(dirname "$share/$file")"; mv "share/$file" "$share/$file"
         done
+        [[ -n "$mac" ]] || cp -Pp units/* "$units/" 2>/dev/null || true
         if [[ -z "$coordinator" ]]; then
             if [[ -e install.toml ]]; then
                 cp -p install.toml "$config/install.toml"
                 checkout_at "$(record source)" "$(record revision)" || true
             fi
-            [[ -n "$mac" ]] || cp -Pp units/* "$units/" 2>/dev/null || true
             for name in codex claude omp opencode agy; do
                 [[ ! -x "$bin/vendetta-harness-$name" ]] || "$bin/vendetta-harness-$name" install || echo "skipped $name"
             done
         fi
+        # All that runs: a person who came since the install has a service too.
+        ran="$( (tr ' ' '\n' <<<"$ran"; services | sed 's/=.*//') | sed '/^$/d' | sort -u | tr '\n' ' ')"; save
+        # Cut short from here on, they run again.
+        trap 'bring_up needed 9>&- || true' EXIT
+        trap 'exit 143' TERM
+        stop_services
+        [[ ! -s "$here/repair" ]] || "$here/repair" || unrepaired=1
         bring_up all
+        trap - EXIT TERM
+        [[ -z "$unrepaired" ]] || { echo "the repair for the version before failed"; exit 1; }
         for file in bin/*; do cmp -s "$file" "$bin/${file##*/}" || { echo "${file##*/} is not back"; exit 1; }; done
         # At once, as a second run takes bin/ for all there was; chats/ stays.
         mv bin put-back; rm -rf put-back units share install.toml
@@ -279,6 +344,33 @@ back() {
         echo "nothing was changed here"
     fi
     open=""
+}
+
+# Leaves the watch behind, apart from this shell and from what it runs.
+start_watch() {
+    local scope=(systemd-run --user --scope --quiet --collect) i
+    [[ -z "$mac" ]] || scope=(env)
+    rm -f "$here/watch"
+    # Closes the lock by itself: bash keeps a copy of what `9>&-` closed.
+    perl -MPOSIX -e 'POSIX::close($_) for 3 .. 255; setsid; exec @ARGV' "${scope[@]}" bash "$here/host.sh" \
+        watch-now "$commit" "$run" "$with_log" >>"$here/watch.log" 2>&1 </dev/null &
+    for ((i = 0; i < 100; i++)); do [[ ! -e "$here/watch" ]] || return 0; sleep 0.1; done
+    return 1
+}
+# Whether the machine must go back by itself: its time is over, or going back was cut short.
+due() { [[ "$asked" == "$commit" && -n "$open" && ("$reached" == back || "$(date +%s)" -ge "${limit:-0}") ]]; }
+watch() {
+    local tries=0
+    echo $$ >"$here/watch"
+    while [[ -e "$root/state" ]]; do
+        load
+        [[ "$asked" == "$commit" && -n "$open" ]] || return 0
+        if due; then
+            echo "$(date): going back"
+            bash "$here/host.sh" overdue "$commit" any "$with_log" || { tries=$((tries + 1)); [[ "$tries" -lt 5 ]] || return 1; }
+        fi
+        sleep "$LOOK"
+    done
 }
 
 # Runs `host.sh NAME-now` apart from this shell, which holds the lock this shell took, and waits for its end.
@@ -305,6 +397,7 @@ echo_end() { local code=$?; echo; echo "@@ended $code"; }  # deploy.py knows a l
 case "$step" in *-now) ;; *) trap echo_end EXIT ;; esac
 case "$step" in
     facts) facts ;;
+    look) look ;;
     was) cat "$here/before/facts" 2>/dev/null || true ;;
     take) lock 60 || { echo "another deploy is at work here: ${asked:0:9}, $reached"; exit 1; }
         # Going back was cut short: before/ has only the rest of what was there.
@@ -321,24 +414,33 @@ case "$step" in
             esac
         fi ;;
     install-now) now install install_here ;;
-    back)
+    watch-now) watch ;;
+    back | overdue)
         # An install that still runs is stopped: its files go back whole, whatever it had done.
         until lock 5; do
             mine
+            [[ "$step" == back ]] || due || exit 0  # `done` came, or another deploy.py looks after it
             [[ "$reached" != back ]] || { await back 300; exit 0; }
             kill -TERM -- "-$pid" 2>/dev/null || true
         done
         mine
+        [[ "$step" == back ]] || due || exit 0
         if [[ "$reached" != "back ended" ]]; then
-            rm -rf "$here"/programs "$here"/*.tar.gz  # room, on a full disk
+            if [[ "$step" == back ]]; then  # by hand too, whoever asked for it may end
+                open=1 limit=$(($(date +%s) + WATCH)); save
+                start_watch || echo "no watch started"
+            fi
+            rm -rf "$here"/programs  # room, on a full disk
+            [[ "$step" == overdue ]] || rm -rf "$here"/*.tar.gz  # another deploy.py may be copying them
             apart back 300
         fi ;;
     back-now) now back back ;;
     people) if lock 1; then mine; apart people 3600; else mine; await people 3600; fi ;;
     people-now) now people env CARGO_BUILD_JOBS=4 "$bin/vendetta" people update ;;
     done)
-        lock 60 || true
+        lock 360 || { echo "another step still runs: $reached"; exit 1; }
         mine
+        [[ "$reached" == "install ended" ]] || { echo "it did not stay: $reached. No word from the deploy came in time"; exit 1; }
         open=""; save
         # before/ stays, for --back; older deploys' go.
         for folder in "$root"/*/; do [[ "$folder" == "$here/" ]] || rm -rf "$folder"; done

@@ -23,7 +23,7 @@ runs every deploy check, those with `hosted = false` only when their paths match
 checks with `deploy = false` (the gate ran them on each branch) and `deploy = "after"` (they gate no
 server ship: the iOS app's Linux checks; `--after` runs them alone). `--hosted` leaves out those with
 `hosted = false`, which need the owner's host; `--group` keeps one job's checks (run.py's GROUPS; give it
-again for more), `--shard K/N` the Kth of N parts of them by name. `--plan FILE` lists the checks,
+again for more), `--shard K/N` the Kth of N parts of them (in_shard). `--plan FILE` lists the checks,
 names those the change selects that a hosted gate leaves out, and writes FILE for ci.yml: the groups
 with checks, and those left (plan). The gate and Deploy skip
 `[quarantine]`'s checks, load flakes nightly still runs. A check whose `needs` is one
@@ -671,6 +671,10 @@ def check(config):
         if 'budget' in entry and (entry.get('tier', 'gate') != 'gate' or not isinstance(entry['budget'], (int, float))
                                   or entry['budget'] <= 0):
             problems.append(f'{entry["run"]}: budget is a gate check\'s seconds')
+        if 'takes' in entry and (not isinstance(entry['takes'], (int, float)) or entry['takes'] <= 0):
+            problems.append(f'{entry["run"]}: takes is seconds')
+        if entry.get('whole') and entry.get('tier') != 'nightly':
+            problems.append(f'{entry["run"]}: whole is for tier = "nightly"')
         if entry.get('deploy', True) not in (True, False, 'after'):
             problems.append(f'{entry["run"]}: deploy is false or "after"')
         if entry.get('tier', 'gate') not in TIERS:
@@ -775,6 +779,11 @@ def gate(before):
         selected = [(entry, why) for entry, why in selected if entry['run'] not in skipped]
         for run_ in skipped:
             print(f'Quarantined, left to nightly: {run_} ({quarantined[run_]})')
+        if args.after_gate:
+            for entry, _ in selected:
+                if entry.get('whole'):
+                    print(f'Left to the whole nightly: {entry["run"]}')
+            selected = [(entry, why) for entry, why in selected if not entry.get('whole')]
         if not args.plan:  # its groups run elsewhere, where the programs are
             selected = without_missing(selected)
         chosen = {entry['run'] for entry, _ in selected}
@@ -836,9 +845,7 @@ def gate(before):
     if args.group:
         selected = [(entry, why) for entry, why in selected if group(entry, tier) in args.group]
     if args.shard:
-        part, parts = args.shard
-        selected = [pair for index, pair in enumerate(sorted(selected, key=lambda pair: pair[0]['run']))
-                    if index % parts == part - 1]
+        selected = in_shard(selected, *args.shard)
     befores = []
     for entry, _ in selected:
         for name in entry.get('before', []):
@@ -1055,7 +1062,7 @@ def missing_program(entry):
 # The jobs of .github/workflows/{ci,nightly}.yml, a group or two each.
 GROUPS = ('lint', 'rust', 'web', 'e2e', 'kit', 'vm', 'containers', 'desktop', 'other')
 # Into how many jobs nightly.yml splits all of a group's checks: a change's few go into fewer.
-SHARDS = {'other': 4, 'vm': 2}
+SHARDS = {'other': 4, 'vm': 4, 'containers': 2}
 
 
 def jobs(selected, config):
@@ -1091,11 +1098,13 @@ def left_out(paths, config, chosen, tier):
 
 
 def plan(file, paths, config, selected, chosen, tier):
-    """Writes what a workflow's jobs need to `file`: `groups` with a check to run, nightly's `jobs`, and the
-    checks left out (left_out), which it names too."""
+    """Writes what a workflow's jobs need to `file`: `groups` with a check to run, nightly's `jobs` and
+    the groups that need the `itest` build, and the checks left out (left_out), which it names too."""
     left = left_out(paths, config, chosen, tier)
     file.write_text(json.dumps({'groups': [name for name in GROUPS if any(group(entry, tier) == name for entry in selected)],
-                                **({'jobs': jobs(selected, config)} if tier == 'nightly' else {}), **left}) + '\n')
+                                **({'jobs': jobs(selected, config),
+                                    'itest': sorted({group(entry, tier) for entry in selected if 'itest' in entry.get('before', [])})}
+                                   if tier == 'nightly' else {}), **left}) + '\n')
     for title, runs in (("To run on the owner's host before merging" if tier == 'gate' else "Only on the owner's host", left['here']), ('Left to Deploy', left['deploy']),
                         ('Left to nightly', left['nightly'])):
         if runs:
@@ -1127,6 +1136,19 @@ def group(entry, tier='gate'):
     if entry.get('exclusive') in ('kitty', 'desktop'):
         return 'desktop'
     return 'other'
+
+
+def in_shard(selected, part, parts):
+    """The checks of `selected` that job `part` of `parts` runs: in turn by name; where the map says what they
+    take (`takes`), each, the longest first, in the job with the least so far, so the jobs end together."""
+    selected = sorted(selected, key=lambda pair: pair[0]['run'])
+    if not any('takes' in entry for entry, _ in selected):
+        return selected[part - 1::parts]
+    jobs = [[] for _ in range(parts)]
+    time_of = lambda pair: pair[0].get('takes', 60)
+    for pair in sorted(selected, key=time_of, reverse=True):
+        min(jobs, key=lambda job: sum(map(time_of, job))).append(pair)
+    return jobs[part - 1]
 
 
 def shard(value):

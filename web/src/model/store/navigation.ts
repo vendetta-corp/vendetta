@@ -2,12 +2,14 @@
 import * as chat from "../../kit/chatState";
 import { type CarryTopic } from "../../kit/connect";
 import { type Ref, type Reference, parseReference, withoutReferenceLink } from "../../kit/references";
+import { readable } from "../../kit/serverLink";
 import { chatVisit, projectVisit, withVisit } from "../../kit/switcher";
 import { above, managersOf } from "../../kit/teams";
 import type { LinkedChat, RunKind } from "../../kit/wire";
 import { workerIcon } from "../../kit/workers";
 import * as webPush from "../push";
-import { writeLocal } from "../storage";
+import { writeHere } from "../storage";
+import { here, pushPlace } from "../servers";
 import { testMs } from "../words";
 import { sectionsNow } from "../sections";
 import type { AppStore } from "../store";
@@ -27,6 +29,14 @@ function goTo(path: string, inPlace: boolean, from: readonly string[]) {
 }
 
 export class NavigationSlice {
+  /** An address that can't be read, as of a link cut short: says so, and stays where it was. */
+  brokenLink(this: AppStore): boolean {
+    if (readable(location.hash)) return false;
+    history.replaceState(null, "", "#/" + routePath(this.route));
+    this.showToast("This link is broken: part of its address is missing", true);
+    return true;
+  }
+
   /** `#/conversation/<hash>[/reply/<anchor>]`, as ntfy alerts name a conversation: opens its chat. */
   conversationLink(this: AppStore): boolean {
     const match = /^#\/conversation\/([0-9a-fA-F]{32})(?:\/reply\/([0-9a-fA-F]{16}))?$/.exec(location.hash);
@@ -49,9 +59,14 @@ export class NavigationSlice {
   /**
    * Opens a clicked push's chat, by its fleet key first, since the push may come from another
    * endpoint of the fleet. A chat not listed yet, as when the page has just loaded, opens once
-   * it is, within 30 s, unless the owner went elsewhere meanwhile.
+   * it is, within 30 s, unless the owner went elsewhere meanwhile. On another server than the
+   * push's, the page goes to that one if the chat is not listed soon: no choice of the owner's.
    */
   openPush(this: AppStore, target: webPush.PushTarget) {
+    const from = pushPlace();
+    const visit = () => void this.moveTo(from, { hash: webPush.pushLink(target), visit: "notification" });
+    // A server of another coordinator knows neither the chat nor its key.
+    if (from && !this.sameFleet(from)) return visit();
     this.pendingPush = undefined;
     const resolved = chat.pushOpen(this.state, target.topic, target.fleetKey);
     if (resolved !== "wait") return this.show({ kind: "topic", topic: resolved.topic });
@@ -61,8 +76,9 @@ export class NavigationSlice {
       if (this.pendingPush !== pending) return;
       this.pendingPush = undefined;
       if (location.hash !== pending.from) return;
+      if (from && from.key !== here) return visit();
       this.showToast(this.isOnline ? "That chat is no longer in Vendetta" : "Couldn't reach Vendetta to open that chat", true);
-    }, testMs("PUSH_WAIT", 30_000));
+    }, from && from.key !== here ? testMs("PUSH_VISIT", 8000) : testMs("PUSH_WAIT", 30_000));
   }
 
   /** A waiting push's chat is listed now. */
@@ -207,7 +223,7 @@ export class NavigationSlice {
     const key = this.route.kind === "topic" && this.route.topic ? chatVisit(this.route.topic) : this.route.kind === "project" ? projectVisit(this.route.project) : undefined;
     if (!key) return;
     this.visits = withVisit(this.visits, key, Date.now());
-    writeLocal("visits", this.visits);
+    writeHere("visits", this.visits);
   }
 
   /** The chats, from another screen: the one last open here, as the list beside it was left; on a narrow window the list alone. */
@@ -262,13 +278,13 @@ export class NavigationSlice {
     } else {
       const collapsed = this.collapsedProjects.filter((p) => !projects.has(p));
       if (collapsed.length !== this.collapsedProjects.length) {
-        writeLocal("collapsedProjects", (this.collapsedProjects = collapsed));
+        writeHere("collapsedProjects", (this.collapsedProjects = collapsed));
         changed = true;
       }
     }
     const folded = this.foldedTeams.filter((m) => !managers.has(m));
     if (folded.length !== this.foldedTeams.length) {
-      writeLocal("foldedTeams", (this.foldedTeams = folded));
+      writeHere("foldedTeams", (this.foldedTeams = folded));
       changed = true;
     }
     if (changed) this.changed();
@@ -353,7 +369,7 @@ export class NavigationSlice {
     this.carryWaiting = new Set(waiting);
     if (JSON.stringify(drafts) !== JSON.stringify(this.drafts)) {
       this.drafts = drafts;
-      writeLocal("drafts", drafts);
+      writeHere("drafts", drafts);
     }
     const open = this.route.kind === "topic" ? this.route.topic : undefined;
     if (open && open in opens && opens[open] !== open) this.show(opens[open] ? { kind: "topic", topic: opens[open] } : { kind: "home" }, true);
@@ -370,7 +386,7 @@ export class NavigationSlice {
 
   /** The address that changed, as the screen shown. */
   followHash(this: AppStore) {
-    if (this.voiceLink() || this.conversationLink() || this.pushLink()) return;
+    if (this.brokenLink() || this.voiceLink() || this.conversationLink() || this.pushLink() || this.serverLink()) return;
     const before = this.route;
     this.route = parseRoute(location.hash);
     this.cameFrom = wayBack();

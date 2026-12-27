@@ -155,6 +155,19 @@ pub enum HiddenInput {
     StepStop,
 }
 
+/// What a record says of [background work](Plugin::background).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Background<'v> {
+    /// The call of this ID asks for some: its result is to say what became of it.
+    Asked(&'v str),
+    /// It started, or was resumed.
+    Started(&'v str),
+    /// Some started whose end no record would tell.
+    Unknown,
+    /// The calls the record answers left none running.
+    Nothing,
+}
+
 /// What a record says in a form of its own. The log takes all of it, history the prompts shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OtherForm {
@@ -638,6 +651,18 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// The id of the background work, as the session's status names it, that a
+    /// record says has ended.
+    fn ended_work<'v>(&self, _value: &'v Value) -> Option<&'v str> {
+        None
+    }
+
+    /// What a record says of background work its calls start, resume or ask
+    /// for, by the ids [`ended_work`](Self::ended_work) tells their ends with.
+    fn background<'v>(&self, _value: &'v Value) -> Vec<Background<'v>> {
+        Vec::new()
+    }
+
     /// The background jobs a record says its calls started, as a later
     /// [follow-up](HiddenInput::FollowUp) names them.
     fn jobs(&self, _value: &Value) -> Vec<String> {
@@ -789,6 +814,12 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes
+    /// only when all its later records are: one that may not be is not.
+    fn quiet(&self, _value: &Value) -> bool {
+        false
+    }
+
     /// The pictures of a prompt's record.
     fn prompt_images(&self, _value: &Value) -> Vec<vendetta_protocol::MessageImage> {
         Vec::new()
@@ -854,8 +885,14 @@ pub trait Plugin: Send + Sync {
         false
     }
 
-    /// Prompts a record's tool result carries, delivered mid-turn.
-    fn steered_prompts(&self, _value: &Value) -> Vec<String> {
+    /// Whether a record is a prompt Vendetta's Mod gave: by its mark, never its words.
+    fn is_given(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// Prompts a record's tool result carries, delivered mid-turn, and whether Vendetta's Mod
+    /// gave each, by its mark.
+    fn steered_prompts(&self, _value: &Value) -> Vec<(String, bool)> {
         Vec::new()
     }
 

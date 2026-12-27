@@ -6,6 +6,7 @@ mod blocker;
 mod commands;
 mod composer;
 mod models;
+mod quiet;
 pub mod reload;
 mod titles;
 mod tools;
@@ -26,9 +27,9 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::{
-    Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message, OtherForm,
-    ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent,
-    Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
+    Background, Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
+    OtherForm, ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout,
+    TurnEvent, Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
     wire::{AccountLimits, Asks},
 };
@@ -448,6 +449,10 @@ impl Plugin for Claude {
         root(value) && value["type"] == "user" && continuation(value)
     }
 
+    fn is_given(&self, value: &Value) -> bool {
+        given(value)
+    }
+
     fn checks_links(&self) -> bool {
         true
     }
@@ -513,6 +518,14 @@ impl Plugin for Claude {
                         .is_some_and(|text| !text.trim_start().starts_with(['<', '['])))
     }
 
+    fn ended_work<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        ended_task(value)
+    }
+
+    fn background<'v>(&self, value: &'v Value) -> Vec<Background<'v>> {
+        background(value)
+    }
+
     fn is_final_record(&self, value: &Value) -> bool {
         is_final(value)
     }
@@ -563,6 +576,10 @@ impl Plugin for Claude {
         true
     }
 
+    fn quiet(&self, value: &Value) -> bool {
+        quiet::quiet(value)
+    }
+
     fn prompt_images(&self, value: &Value) -> Vec<MessageImage> {
         reminder_content(value)
             .map(content_images)
@@ -600,7 +617,7 @@ impl Plugin for Claude {
         holds_words(value)
     }
 
-    fn steered_prompts(&self, value: &Value) -> Vec<String> {
+    fn steered_prompts(&self, value: &Value) -> Vec<(String, bool)> {
         steered(value)
     }
 
@@ -833,6 +850,20 @@ fn transient_error(value: &Value) -> bool {
     api_error(value) && matches!(value["error"].as_str(), Some("server_error" | "overloaded"))
 }
 
+/// Whether a record is what the owner sent through Vendetta: the mod marks that, and its name
+/// alone is on its own prompts too.
+fn given(value: &Value) -> bool {
+    let queued = &value["attachment"];
+    match root(value) && queued_prompt(queued) {
+        true => sent_for_owner(&queued["origin"]),
+        false => user(value) && sent_for_owner(&value["origin"]),
+    }
+}
+
+fn sent_for_owner(origin: &Value) -> bool {
+    origin["kind"] == "plugin" && origin["name"] == "vendetta" && origin["asUser"] == true
+}
+
 /// The mod's own prompt that continues such a turn; not the user's input, as the commands it
 /// passes on are.
 fn continuation(value: &Value) -> bool {
@@ -861,22 +892,25 @@ fn tool_result(value: &Value) -> bool {
 /// that joins a tool result mid-turn.
 const STEERED: &str = "The user sent a new message while you were working:\n";
 
-/// The prompts a root tool result carries, delivered mid-turn.
-fn steered(value: &Value) -> Vec<String> {
+/// The prompts a root tool result carries, delivered mid-turn, and whether each has the Mod's
+/// mark, the line end it closes with (`rows.js`): Claude keeps none after a typed one.
+fn steered(value: &Value) -> Vec<(String, bool)> {
     if !tool_result(value) {
         return Vec::new();
     }
     // Tagged input, such as another session's message, is not a prompt.
-    let prompts = steered_texts(value).filter(|text| !text.is_empty() && !text.starts_with('<'));
-    prompts.map(str::to_owned).collect()
+    steered_texts(value)
+        .filter(|(text, given)| !text.is_empty() && (*given || !text.starts_with('<')))
+        .map(|(text, given)| (text.to_owned(), given))
+        .collect()
 }
 
-fn steered_texts(value: &Value) -> impl Iterator<Item = &str> {
+fn steered_texts(value: &Value) -> impl Iterator<Item = (&str, bool)> {
     let blocks = value["message"]["content"].as_array().into_iter().flatten();
     blocks
         .filter(|block| block["type"] == "text")
         .filter_map(|block| block["text"].as_str()?.strip_prefix(STEERED))
-        .map(str::trim)
+        .map(|text| (text.trim(), text.ends_with('\n')))
 }
 
 fn tool_block(block: &Value) -> bool {
@@ -1085,7 +1119,7 @@ fn by(origin: &Value) -> By {
         _ if origin["handback"] == true => By::Nobody,
         Some("task-notification") => By::Nobody,
         None | Some("human") => By::Owner,
-        Some("plugin") if origin["name"] == "vendetta" => By::Owner,
+        Some("plugin") if sent_for_owner(origin) => By::Owner,
         Some(_) => By::Other,
     }
 }
@@ -1124,6 +1158,16 @@ fn other_form(value: &Value) -> Option<OtherForm> {
     }
     let content = reminder_content(value)?;
     let text = content_text(content);
+    if origin["kind"] == "plugin"
+        && origin["name"] == "vendetta"
+        && text.starts_with("<command-name>/reload-plugins</command-name>")
+    {
+        return Some(OtherForm::Reload);
+    }
+    // History shows that whatever it begins with.
+    if given(value) {
+        return None;
+    }
     if text.starts_with("<bash-input>") {
         return Some(OtherForm::Command(text));
     }
@@ -1134,27 +1178,31 @@ fn other_form(value: &Value) -> Option<OtherForm> {
             By::Nobody => None,
         };
     }
-    let reload = origin["kind"] == "plugin"
-        && origin["name"] == "vendetta"
-        && text.starts_with("<command-name>/reload-plugins</command-name>");
-    reload.then_some(OtherForm::Reload)
+    None
 }
 
-/// What came mid-turn and begins with a tag: others' words, then the owner's.
+/// What came mid-turn and begins with a tag, but for what the Mod marks as given: others' words,
+/// then what the owner pasted, then words that may be Claude's own.
 fn tagged(value: &Value) -> Vec<OtherForm> {
     if !tool_result(value) {
         return Vec::new();
     }
-    let texts = steered_texts(value).filter(|text| text.starts_with('<') && is_said(text));
+    let texts = steered_texts(value)
+        .filter(|(text, given)| !given && text.starts_with('<') && is_said(text));
     let (told, owners): (Vec<_>, Vec<_>) = texts
-        .map(without_reminder)
+        .map(|(text, _)| without_reminder(text))
         .partition(|text| OTHERS.iter().any(|tag| text.starts_with(tag)));
+    let (pasted, unknown): (Vec<_>, Vec<_>) =
+        (owners.into_iter()).partition(|text| text.starts_with(PASTED));
     let told = (!told.is_empty()).then(|| OtherForm::Told(told.join("\n")));
-    let owners = (!owners.is_empty()).then(|| OtherForm::Prompt {
-        shown: owners.iter().all(|text| text.starts_with(PASTED)),
-        text: owners.join("\n"),
-        images: Vec::new(),
-    });
+    let owners = [(pasted, true), (unknown, false)].into_iter();
+    let owners = owners
+        .filter(|(texts, _)| !texts.is_empty())
+        .map(|(texts, shown)| OtherForm::Prompt {
+            text: texts.join("\n"),
+            images: Vec::new(),
+            shown,
+        });
     told.into_iter().chain(owners).collect()
 }
 
@@ -1263,6 +1311,135 @@ fn task_notification(value: &Value) -> Option<Option<String>> {
             .map(|(id, _)| id.trim().to_owned())
             .filter(|id| !id.is_empty()),
     )
+}
+
+/// The background work a call asks for, or its result says was started.
+fn background(value: &Value) -> Vec<Background<'_>> {
+    if !root(value) {
+        return Vec::new();
+    }
+    if value["type"] != "user" || result_ids(value).is_empty() {
+        return calls(value)
+            .into_iter()
+            .filter(|(_, _, input)| input["run_in_background"] == true)
+            .filter_map(|(id, _, _)| id.map(Background::Asked))
+            .collect();
+    }
+    let result = &value["toolUseResult"];
+    let status = result["status"].as_str().unwrap_or_default();
+    let launched = status.ends_with("_launched") || result["isAsync"] == true;
+    let id = [
+        &result["backgroundTaskId"],
+        &result["resumedAgentId"],
+        &result["revivedAgentId"],
+        &result["subscription"]["taskId"],
+    ]
+    .into_iter()
+    // Claude's todo list calls its entries tasks too.
+    .chain(
+        (launched || !result["persistent"].is_null() || !result["timeoutMs"].is_null())
+            .then_some(&result["taskId"]),
+    )
+    .chain(launched.then_some(&result["agentId"]))
+    .find_map(Value::as_str);
+    if id.is_none()
+        && let Some(moved) = moved_call(value)
+    {
+        return vec![moved];
+    }
+    let failed = || {
+        let blocks = value["message"]["content"].as_array();
+        blocks.is_some_and(|blocks| blocks.iter().any(|block| block["is_error"] == true))
+    };
+    match id {
+        Some(id) => vec![Background::Started(id)],
+        // A teammate among them, whose end is told otherwise.
+        None if launched || status.ends_with("_spawned") => vec![Background::Unknown],
+        None if status == "completed" || failed() => vec![Background::Nothing],
+        None => Vec::new(),
+    }
+}
+
+/// What a result says in words alone: a long call to an MCP server that Claude moved to the
+/// background, or refused to make again while it runs there, or those its script tool left there.
+/// Claude's own words begin the result, or in a script's a line: elsewhere they are quoted. What a
+/// command printed, a file has or a subagent reports may be the same, and doesn't count.
+fn moved_call(value: &Value) -> Option<Background<'_>> {
+    const SAID: [(&str, &str); 2] = [
+        ("MCP tool \"", "to the background as task"),
+        (
+            "This call did not run.",
+            "running in the background as task",
+        ),
+    ];
+    const SCRIPT: &str = "MCP calls that moved to the background and keep running:";
+    let result = &value["toolUseResult"];
+    // Every command's has `isImage`.
+    if ["isImage", "file", "filenames", "agentId"]
+        .iter()
+        .any(|field| !result[*field].is_null())
+    {
+        return None;
+    }
+    let blocks = value["message"]["content"].as_array()?;
+    let results = blocks.iter().filter(|block| block["type"] == "tool_result");
+    let mut texts = results.flat_map(|block| {
+        let inner = block["content"].as_array().into_iter().flatten();
+        inner
+            .map(|inner| &inner["text"])
+            .chain([&block["content"]])
+            .filter_map(Value::as_str)
+    });
+    texts.find_map(|text| {
+        let after = SAID.iter().find_map(|(begins, said)| {
+            let (_, after) = text.strip_prefix(begins)?.split_once(said)?;
+            Some(after)
+        });
+        if let Some(after) = after {
+            let id = after.trim_start_matches([' ', '"', '\'', '`']);
+            let end = id.find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
+            return Some(match &id[..end.unwrap_or(id.len())] {
+                "" => Background::Unknown,
+                id => Background::Started(id),
+            });
+        }
+        let left = text.lines().any(|line| {
+            let line = line.strip_prefix("<log>").unwrap_or(line);
+            let line = line.strip_prefix("[stderr] ").unwrap_or(line);
+            line.starts_with(SCRIPT)
+        });
+        left.then_some(Background::Unknown)
+    })
+}
+
+/// The background task whose end Claude is told of, between turns or, as an
+/// attachment, within one, or that it stopped. A monitor's events have no
+/// status, nor has its time running out.
+fn ended_task(value: &Value) -> Option<&str> {
+    let stopped = &value["toolUseResult"];
+    if root(value) && value["type"] == "user" && stopped["task_type"].is_string() {
+        return stopped["task_id"].as_str();
+    }
+    let text = if root(value) && value["type"] == "attachment" {
+        &value["attachment"]["prompt"]
+    } else {
+        reminder_content(value)?
+    };
+    let body = text
+        .as_str()?
+        .trim_start()
+        .strip_prefix("<task-notification>")?;
+    let within = |tag: &str| {
+        let (_, rest) = body.split_once(&format!("<{tag}>"))?;
+        Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+    };
+    let ended = match within("status") {
+        Some(status) => matches!(status, "completed" | "failed" | "killed" | "stopped"),
+        None => within("event").is_some_and(|event| {
+            event.starts_with("[Monitor expired after") || event.starts_with("[Monitor timed out")
+        }),
+    };
+    ended.then(|| within("task-id"))?
 }
 
 fn reminder_content(value: &Value) -> Option<&Value> {

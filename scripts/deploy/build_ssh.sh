@@ -25,6 +25,9 @@ if [ -n "$target" ]; then
     for p in "${packages[@]}"; do
         pkg_args+=(-p "$p")
     done
+    # shellcheck source=../../install.sh
+    source ./install.sh
+    web_to_pack "${packages[@]}"
     tests/slot cargo zigbuild --release --locked --target "$zig_target" "${pkg_args[@]}" 2>&1 | tail -5
     out="$worktree/target/$target/release"
     if [ -f "$out/vendetta" ]; then
@@ -44,6 +47,7 @@ if [ -n "$target" ]; then
     bin_names=$(printf '%s ' "${bins[@]##*/}")
     ssh "${ssh_options[@]}" "$ssh_dest" "cd $remote_stage && for b in $bin_names; do rm -f $remote_bin/.\$b.new; cmp -s \$b $remote_bin/\$b || { cp -f \$b $remote_bin/.\$b.new && echo staged remote \$b; }; done"
 else
+    [[ " ${packages[*]} " != *" vendetta-web "* ]] || { echo "FAIL [build_ssh]: vendetta-web holds the web client, built here: give this host a target" >&2; exit 1; }
     # Remote native build over SSH using git archive (tar xmf resets mtime so cargo rebuilds cleanly).
     pkg_args=""
     for p in "${packages[@]}"; do

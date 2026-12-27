@@ -81,7 +81,7 @@ impl fmt::Display for Difference {
 /// Where the log parts from `apps`, looking back from the newest.
 pub(super) fn compare(log: &Log, chat: &str, apps: &[HistoryEntry]) -> Result<Option<Difference>> {
     let apps = given(apps);
-    let ours = drawn(log, chat, apps.len())?;
+    let ours = drawn(log, chat, &apps)?;
     let mut ours = ours.into_iter().rev();
     for (agree, apps) in apps.into_iter().rev().enumerate() {
         let log = ours.next();
@@ -117,9 +117,11 @@ fn given(apps: &[HistoryEntry]) -> Vec<Drawn> {
         .collect()
 }
 
-/// At least the newest `wanted` things the log's rows draw as history does, oldest first.
-fn drawn(log: &Log, chat: &str, wanted: usize) -> Result<Vec<Drawn>> {
+/// At least the newest things the log's rows draw as history does, as many as `apps`, oldest first.
+fn drawn(log: &Log, chat: &str, apps: &[Drawn]) -> Result<Vec<Drawn>> {
     let mut found = Vec::new();
+    // Messages the harness was given as one, last first: the apps draw them so.
+    let mut one: Vec<Row> = Vec::new();
     let mut before = None;
     let mut after: Option<Row> = None;
     loop {
@@ -132,16 +134,38 @@ fn drawn(log: &Log, chat: &str, wanted: usize) -> Result<Vec<Drawn>> {
                     data["command"] == true || data["unshown"] == true
                 })
             {
-                found.extend(Drawn::of(row.kind, &row.text));
+                let id = |row: &Row| row.source.as_ref().map(|source| source.id.clone());
+                let given = |row: &Row| row.kind == Kind::Message && row.request.is_some();
+                if !(given(&row) && one.last().is_some_and(|last| id(last) == id(&row))) {
+                    found.extend(as_drawn(&std::mem::take(&mut one), apps));
+                }
+                if given(&row) {
+                    one.push(row.clone());
+                } else {
+                    found.extend(Drawn::of(row.kind, &row.text));
+                }
             }
             after = Some(row);
         }
-        if !page.more || found.len() >= wanted {
+        if !page.more || found.len() >= apps.len() {
             break;
         }
     }
+    found.extend(as_drawn(&one, apps));
     found.reverse();
     Ok(found)
+}
+
+/// Rows of one record, last first: drawn as one where the apps draw them so, else each.
+fn as_drawn(rows: &[Row], apps: &[Drawn]) -> Vec<Drawn> {
+    let texts: Vec<&str> = rows.iter().rev().map(|row| row.text.as_str()).collect();
+    match Drawn::of(Kind::Message, &texts.join("\n\n")) {
+        Some(one) if apps.contains(&one) => vec![one],
+        _ => rows
+            .iter()
+            .filter_map(|row| Drawn::of(row.kind, &row.text))
+            .collect(),
+    }
 }
 
 fn is(row: &Row, what: impl Fn(&Value) -> bool) -> bool {

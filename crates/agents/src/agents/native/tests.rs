@@ -121,6 +121,14 @@ fn a_stale_mod_whose_work_may_still_run_is_never_read_idle() {
         stale_in(dir.path(), "bridged", 1, "1").unwrap().state,
         State::Running
     );
+    let named = || super::work_in(dir.path(), "bridged", 1, "1");
+    assert_eq!(named(), Some(vec!["sub".to_owned()]));
+    kept.hook.background[0].kind = vendetta_harness::status::BackgroundKind::Shell;
+    fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    assert_eq!(named(), None);
+    kept.hook.background[0].serving = true;
+    fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    assert_eq!(named(), Some(Vec::new()));
 }
 
 #[test]

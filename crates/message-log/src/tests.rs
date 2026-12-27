@@ -145,11 +145,26 @@ fn states_go_one_way_but_the_session_has_the_last_word() {
     }
 
     let key = log.accept("a", &message("one")).unwrap().key;
-    log.settle("a", key, Given, None).unwrap();
+    log.settle("a", key, Waiting, Some("busy")).unwrap();
+    log.give("a", key, None).unwrap();
+    let given = log.give("a", key, Some("{}")).unwrap();
+    assert_eq!(
+        (given.state, given.why, given.data.as_deref()),
+        (Some(Given), None, Some("{}"))
+    );
     let lost = log.settle("a", key, MayHaveArrived, None).unwrap();
     assert_eq!(lost.n, Some(1));
+    // Written and read as the app's protocol spells it.
+    let stored = log
+        .db
+        .query_row("SELECT state FROM row WHERE key = ?1", [key], |row| {
+            row.get::<_, String>(0)
+        });
+    assert_eq!(stored.unwrap(), "may_have_arrived");
     assert_eq!(log.settle("a", key, MayHaveArrived, None).unwrap(), lost);
     let late = log.settle("a", key, Cancelled, None);
+    assert!(matches!(late, Err(Error::Settled(MayHaveArrived))));
+    let late = log.give("a", key, None);
     assert!(matches!(late, Err(Error::Settled(MayHaveArrived))));
     log.append("a", &[entry("later", Kind::Reply)], None)
         .unwrap();

@@ -9,12 +9,15 @@ receipt; it joins the tool result, or runs once the turn ends, exactly once,
 and leaves the band. Each prompt's delivery reads waiting until Claude has it
 in its input, then read. One sent while a tool call is still being checked
 is accepted too and joins that call's result. Nothing touches the terminal.
+The message log then knows the row Claude stored each one as.
 """
+import contextlib
 import http.server
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -36,6 +39,7 @@ TOOL = 'SYNTHETIC TOOL PROMPT for a slow command'
 DURING = 'SYNTHETIC PROMPT SENT DURING A TOOL'
 CHECKED = 'SYNTHETIC CHECKED PROMPT for a command checked first'
 MEANWHILE = 'SYNTHETIC PROMPT SENT DURING A CHECK'
+JOINED = 'The user sent a new message while you were working:\n'
 CHECKED_ID = 'toolu_owned_checked'
 CHECKED_COMMAND = 'python3 -c "print(12345)"'
 # A second Mod, named to load first and so run beneath Vendetta's, makes the check of that command ask this server, which
@@ -195,7 +199,8 @@ def main():
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
                    XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
-                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
+                   VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env, capture_output=True)
         slow = config / 'skills/aa-slow-check'
         for folder in ('.claude-plugin', 'hooks'):
@@ -305,8 +310,50 @@ def main():
                 for marker in (IDLE, STREAMING, DURING, MEANWHILE):
                     assert max(carried.get(marker, 0) for carried in requests) == 1, \
                         f'{marker} was read more than once: {requests}'
+
+            log, copy = state / 'vendetta/log', root / 'log-copy'
+
+            marked = set()
+
+            def logged():
+                # The worker holds the log alone, so a copy is read: one made while it writes may not open.
+                shutil.rmtree(copy, ignore_errors=True)
+                copy.mkdir()
+                try:
+                    for file in log.glob('log.db*'):
+                        shutil.copy(file, copy)
+                    with contextlib.closing(sqlite3.connect(copy / 'log.db')) as db:
+                        # Not the commands typed in the session, such as this fixture's `/rename`: no prompt of Vendetta's.
+                        return db.execute("SELECT text, state, source, part, request FROM row WHERE kind = 'message' "
+                                          "AND json_extract(data, '$.command') IS NULL").fetchall()
+                except (OSError, sqlite3.DatabaseError):
+                    return []
+
+            def stored():
+                # Which record holds each text, and which of the messages joined there it is.
+                found = {}
+                for file in config.glob('projects/*/*.jsonl'):
+                    for line in file.read_text().splitlines():
+                        record = json.loads(line)
+                        if record.get('type') != 'user':
+                            continue
+                        for text in receipts:
+                            if text in json.dumps(record['message']):
+                                found[text] = (record['uuid'], 0)
+                        for block in record['message']['content']:
+                            if isinstance(block, dict) and str(block.get('text')).startswith(JOINED):
+                                assert block['text'].endswith('\n'), f'A joined message lost its mark: {block}'
+                                marked.add(record['uuid'])
+                return found
+
+            def tied():
+                rows = logged()
+                return len(rows) == len(receipts) and all(row[1] == 'read' and row[4] for row in rows) and \
+                    {row[0]: row[2:4] for row in rows} == stored()
+            wait(tied, lambda: f'The log does not know each message\'s row: {logged()}\n{stored()}', timeout=60, step=1)
+            assert marked, 'No message joined a result'
         print('PASS a prompt Vendetta sends a Claude session shows in its terminal within a second, '
-              'reads waiting, then read, and is read once')
+              'reads waiting, then read, is read once, and has its row in the log')
     finally:
         if control is not None:
             control.socket.close()

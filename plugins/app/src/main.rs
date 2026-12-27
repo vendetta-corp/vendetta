@@ -83,7 +83,7 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
             let mut app = loaded
                 .settings
                 .context("Configure [plugins.app] before pairing a device")?;
-            if let Some(url) = vendetta_protocol_rt::socket_path()
+            if let Some((url, _)) = vendetta_protocol_rt::socket_path()
                 .ok()
                 .and_then(|control| service::address_in_use(&control, PLUGIN))
             {
@@ -94,15 +94,17 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
                 "vendetta://pair?url={}&code={code}",
                 percent_encode(&app.public_url)
             );
+            let web = app.web_client();
+            let web_link = web.as_ref().and_then(|web| web.pair(&code));
             if json {
-                let expires_ms = app_pairing::expires_ms();
-                let web_url = vendetta_protocol::web_base(&app.public_url)
-                    .unwrap_or_else(|| app.public_url.clone());
-                println!(
-                    "{}",
-                    serde_json::json!({"code": code, "qr": link, "web_url": web_url,
-                        "expires_ms": expires_ms})
-                );
+                let web_url =
+                    web.map_or_else(|| app.public_url.clone(), |web| web.own().to_owned());
+                let mut said = serde_json::json!({"code": code, "qr": link, "web_url": web_url,
+                    "expires_ms": app_pairing::expires_ms()});
+                if web_link.is_some() {
+                    said["web_address"] = app.web_address.into();
+                }
+                println!("{said}");
                 return Ok(());
             }
             let shown = qr(&link);
@@ -120,6 +122,9 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
                 "Scan this in the Vendetta app within {} minutes. The code works once.",
                 app_pairing::ttl_minutes()
             );
+            if let Some(web_link) = web_link {
+                println!("In a browser, open {web_link}");
+            }
         }
         AppCommand::Devices => {
             println!(

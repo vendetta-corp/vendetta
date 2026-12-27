@@ -426,7 +426,7 @@ fn web_links_with_exactly_the_endpoint_base_attach_pages_from_the_folder() {
     let pages = directory.path().join("pages");
     let mut app = app
         .with_pages(pages.clone())
-        .with_public_url("wss://host.ts.net:8743/v1");
+        .with_web("wss://host.ts.net:8743/v1", None);
     let destination = topic(&mut app);
     write_page(&pages, "tcp handshake", "<title>TCP</title>");
     write_page(&pages, "arms", "<title>Arms</title>");
@@ -488,6 +488,39 @@ fn web_links_with_exactly_the_endpoint_base_attach_pages_from_the_folder() {
     );
 }
 
+/// With a web app of its own, links open there and say which server they are about.
+#[test]
+fn the_web_apps_links_attach_this_servers_pages_only() {
+    let (directory, _hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app
+        .with_pages(pages.clone())
+        .with_web("wss://host.ts.net:8743/v1", Some("https://web.ts.net"));
+    topic(&mut app);
+    write_page(&pages, "tcp handshake", "<title>TCP</title>");
+    write_page(&pages, "arms", "<title>Arms</title>");
+    write_page(&pages, "legs", "<title>Legs</title>");
+    let link = app.page_link("tcp handshake").unwrap();
+    assert_eq!(
+        link,
+        "https://web.ts.net/#/at/host.ts.net:8743/view/tcp%20handshake"
+    );
+    // The server's own address still names its pages: links in older messages.
+    let reply = format!(
+        "See [TCP]({link}), https://host.ts.net:8743/?page=arms and \
+         [elsewhere](https://web.ts.net/#/at/other.ts.net:8743/view/legs)."
+    );
+    let rendered = app.render(&reply, Format::Markdown).unwrap();
+    let linked: Vec<String> = serde_json::from_value(rendered[0].payload["pages"].clone()).unwrap();
+    let canonical = |name: &str| {
+        fs::canonicalize(pages.join(format!("{name}.html")))
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    assert_eq!(linked, [canonical("tcp handshake"), canonical("arms")]);
+}
+
 /// What is here of a page kept elsewhere may be old: a link to it reads it there
 /// once opened, in the chat it came in.
 #[test]
@@ -496,7 +529,7 @@ fn a_link_to_a_page_kept_elsewhere_attaches_no_copy_and_opens_in_its_chat() {
     let pages = directory.path().join("pages");
     let mut app = app
         .with_pages(pages.clone())
-        .with_public_url("wss://host.ts.net:8743/v1");
+        .with_web("wss://host.ts.net:8743/v1", None);
     let destination = topic(&mut app);
     {
         let mut state = hub.lock();

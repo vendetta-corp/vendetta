@@ -8,7 +8,7 @@
 //! agent long idle on an older build.
 //! And what every restart sends again once its agent takes input.
 
-use crate::agents::handle::{BY_HAND, RestartBy};
+use crate::agents::handle::{BY_HAND, NO_LAUNCH, RestartBy};
 use crate::agents::prompts::Held;
 use serde_json::{Value, json};
 use std::{
@@ -55,8 +55,7 @@ struct Seen {
     unknown: HashMap<String, Option<i64>>,
     /// When each was last restarted for that, or its chat told instead.
     healed: HashMap<String, i64>,
-    /// Those someone started by hand, their chat told that they are left
-    /// alone; until nothing is wrong with them.
+    /// Those that are their owner's to restart, their chat told so; until nothing is wrong with them.
     left: HashSet<String>,
 }
 
@@ -279,12 +278,15 @@ pub fn start(
         .map(drop)
 }
 
-/// Whether nothing was restarted as someone started it by hand.
-fn by_hand(receipt: &vendetta_protocol::rpc::agents::Restarted) -> bool {
-    receipt
-        .reason
-        .as_deref()
-        .is_some_and(|reason| reason.starts_with(BY_HAND))
+/// Why it is its owner's to restart, when it is.
+fn owners(receipt: &vendetta_protocol::rpc::agents::Restarted) -> Option<&'static str> {
+    let reason = receipt.reason.as_deref()?;
+    [
+        (BY_HAND, "Started by hand in a terminal"),
+        (NO_LAUNCH, "Vendetta can't start it again as it was started"),
+    ]
+    .into_iter()
+    .find_map(|(code, why)| reason.starts_with(code).then_some(why))
 }
 
 fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due) -> Acted {
@@ -312,11 +314,12 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
                     "Login expired: restarted on the renewed login.".to_owned()
                 }
             }
-            Ok(receipt) if by_hand(&receipt) => {
+            Ok(receipt) if let Some(why) = owners(&receipt) => {
                 left = true;
-                "Login expired, and renewed since. Started by hand in a terminal, so not \
-                 restarted: Restart agent in this chat's menu takes the renewed login."
-                    .to_owned()
+                format!(
+                    "Login expired, and renewed since. {why}, so not restarted: \
+                     Restart agent in this chat's menu takes the renewed login."
+                )
             }
             Ok(receipt) => {
                 eprintln!(
@@ -354,11 +357,12 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
                 "Restarted: Vendetta had lost sight of what it was doing. Its conversation goes on."
                     .to_owned()
             }
-            Ok(receipt) if by_hand(&receipt) => {
+            Ok(receipt) if let Some(why) = owners(&receipt) => {
                 left = true;
-                "Vendetta lost sight of what this agent is doing. Started by hand in a terminal, \
-                 so not restarted: once it is done, Restart agent in this chat's menu brings it back."
-                    .to_owned()
+                format!(
+                    "Vendetta lost sight of what this agent is doing. {why}, so not \
+                     restarted: once it is done, Restart agent in this chat's menu brings it back."
+                )
             }
             Ok(_) => return Acted::Nothing,
             Err(error) => {
