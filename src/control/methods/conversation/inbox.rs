@@ -157,7 +157,7 @@ fn unread(control: &Control, message: &Message) -> bool {
 }
 
 /// How `message` stands, as its sender hears it.
-fn stands(control: &Control, id: &str, message: &Message) -> Sent {
+fn stands(control: &mut Control, id: &str, message: &Message) -> Sent {
     use inbox::State;
     let delivery = match message.state {
         State::Waiting => Some(Delivery::Waiting),
@@ -177,7 +177,10 @@ fn stands(control: &Control, id: &str, message: &Message) -> Sent {
         prompt: Some(message.request.clone()),
         delivery,
         reason: (message.state == State::Waiting)
-            .then(|| message.reason().or_else(|| holds_up(message)))
+            .then(|| {
+                let known = message.reason().or_else(|| holds_up(message));
+                known.or_else(|| asks(control, id))
+            })
             .flatten()
             .map(SendRefusal::Blocked),
         ..Sent::submitted(id)
@@ -197,6 +200,13 @@ fn holds_up(message: &Message) -> Option<InputBlockReason> {
         .take_while(|other| other.request != message.request)
         .filter(|other| other.conversation_key() == message.conversation_key())
         .find_map(|other| other.reason().or_else(|| last(&other.request)))
+}
+
+/// The approval the agent `id` waits for. It holds up a message behind one not read yet too, though
+/// no try has said so.
+fn asks(control: &mut Control, id: &str) -> Option<InputBlockReason> {
+    let (_, agent) = control.resolve_recent(id).ok()?;
+    (agent.state == super::super::State::Approval).then_some(InputBlockReason::Approval)
 }
 
 /// `sent` with the row of `message`, which is saved.

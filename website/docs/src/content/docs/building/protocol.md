@@ -338,9 +338,9 @@ One sent without `request` is saved the same way under an id of the worker's, th
 sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
 passes, or `ended` while the agent isn't running; behind another that waits, the receipt says that
-one's. One that may have reached the agent, when nothing
-can say whether it did, is never given again, and `prompts` no longer knows it. A full disk refuses
-it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
+one's, and behind one not read yet `approval` while the agent waits for one. One that may have
+reached the agent, when nothing can say whether it did, is never given again, and `prompts` no
+longer knows it. A full disk refuses it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
 `files` are the absolute paths, on the agent's computer, of the files the text names (at most 20),
 each written for this message alone in a private media folder, as `stage_agent_file` does: they stay
 while the message waits and a day from when it is given, and go with one that is cancelled or
