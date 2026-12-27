@@ -1473,3 +1473,16 @@ fn a_bridge_that_does_not_answer_is_asked_once_in_a_reading() {
         assert_eq!(ASKED.load(Ordering::Relaxed), reading);
     }
 }
+
+#[test]
+fn where_no_log_is_kept_none_is_waited_for() {
+    let instance = Instance::new("log-nowhere");
+    instance.set_var("VENDETTA_TEST_MESSAGE_LOG_OPEN_MS", "60000");
+    let _entered = instance.enter();
+    let began = Instant::now();
+    assert!(matches!(inbox::unsettled(), Err(inbox::Error::InUse)));
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "it was waited for"
+    );
+}

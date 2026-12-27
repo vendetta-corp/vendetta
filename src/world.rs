@@ -73,7 +73,8 @@ pub(crate) fn own_program() -> PathBuf {
 /// `dir`. macOS names a process after what a symlink points to, and gives a
 /// hard link's path as any of its names, so there it is a copy, beside the
 /// binary: one for every test of a build, as macOS reads a new program whole
-/// before it first starts, seconds for one this large.
+/// before it first starts, seconds for one this large, many on a busy machine.
+/// Whoever makes it starts it once, so no test's wait for an agent has that in it.
 pub(crate) fn own_program_named(dir: &Path, name: &str) -> PathBuf {
     if !cfg!(target_os = "macos") {
         let program = dir.join(name);
@@ -94,7 +95,8 @@ pub(crate) fn own_program_named(dir: &Path, name: &str) -> PathBuf {
         built.mtime_nsec()
     ));
     let program = copies.join(name);
-    if program.exists() {
+    let started = copies.join(format!("{name}.started"));
+    if started.exists() {
         return program;
     }
     // Those of builds no test runs from any more.
@@ -112,10 +114,17 @@ pub(crate) fn own_program_named(dir: &Path, name: &str) -> PathBuf {
     // One test makes it, whole once it has its name.
     let making = std::fs::File::create(copies.join("making")).unwrap();
     making.lock().unwrap();
-    if !program.exists() {
+    if !started.exists() {
         let part = copies.join(format!("{name}.part"));
         std::fs::copy(own, &part).unwrap();
         std::fs::rename(&part, &program).unwrap();
+        // Under its last name: a renamed program is read again. It runs no test.
+        let ran = std::process::Command::new(&program)
+            .args(["--exact", "none"])
+            .stdout(std::process::Stdio::null())
+            .status();
+        assert!(ran.unwrap().success(), "{program:?} does not start");
+        std::fs::File::create(&started).unwrap();
     }
     program
 }
