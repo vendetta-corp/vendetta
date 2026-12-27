@@ -1337,12 +1337,13 @@ mod tests {
         let host =
             vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
         let mut control = Control::new(host);
+        let key = (agent.provider.to_string(), agent.session_id.clone());
         let kept = json!({"origin": prompts::Origin::owner(), "owners": true, "command": false});
         let kept: Kept = serde_json::from_value(kept).unwrap();
         let lost = || anyhow::anyhow!("The agent's helper was replaced before it answered");
         let unknown = || lost().context(vendetta_protocol_rt::Uncertain("It may have it".into()));
         for (request, error) in [("plain", &lost as &dyn Fn() -> _), ("marked", &unknown)] {
-            let message = inbox::accept(&agent, request, "words", &kept).unwrap();
+            let message = inbox::accept(&key, request, "words", &kept).unwrap();
             let mut sending = Sending::kept(message, false);
             sending.give(&agent, &start, "").unwrap();
             for tries in 1..=UNSURE_TRIES {
