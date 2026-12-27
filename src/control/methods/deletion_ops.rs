@@ -79,6 +79,24 @@ fn told_since(conversation: &str, asked_ms: i64) -> Result<bool> {
         || message_log::told_since(conversation, asked_ms)?)
 }
 
+/// What became of `conversation`, whose agents are `running`, after `asked_ms`: none when nothing
+/// did; an error is that it can't be told.
+fn used_since(
+    conversation: &str,
+    running: &[Value],
+    asked_ms: i64,
+) -> Result<Option<&'static str>> {
+    if told_since(conversation, asked_ms)? {
+        return Ok(Some("It was used after that"));
+    }
+    let mut starts = running.iter().filter_map(|agent| {
+        let (boot, _, _, start) = process_identity(agent["process_key"].as_str()?)?;
+        history::started_ms(boot, start)
+    });
+    let again = starts.any(|at| at >= asked_ms) || history::started_since(conversation, asked_ms)?;
+    Ok(again.then_some("It was started again after that"))
+}
+
 impl Control {
     /// Deletes an agent: the owner any but the Master, a manager a member of
     /// its own team it no longer needs. Stops it, if live, with one SIGTERM
@@ -276,9 +294,9 @@ impl Control {
             .cloned()
             .collect();
         if let Some(asked_ms) = asked_ms {
-            match told_since(&conversation, asked_ms) {
-                Ok(false) => {}
-                Ok(true) => return Ok(rejected("It was used after that")),
+            match used_since(&conversation, &running, asked_ms) {
+                Ok(None) => {}
+                Ok(Some(why)) => return Ok(rejected(why)),
                 // Why may name files, and stays here.
                 Err(error) => {
                     eprintln!("Whether {conversation} was used can't be told: {error:#}");

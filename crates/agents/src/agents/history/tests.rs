@@ -1259,6 +1259,48 @@ fn a_deletion_is_of_no_other_conversation_its_process_ran() {
     assert!(deleted("last") && !deleted("cleared"));
 }
 
+#[test]
+fn a_conversation_started_again_is_told_by_its_process_and_its_first_record() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let key = |session: &str| {
+        let mut entry = entry();
+        entry.session_id = session.into();
+        entry.conversation()
+    };
+    let since = |session: &str, at_ms| started_since_in(dir.path(), &key(session), at_ms).unwrap();
+    let ran = |pid: u32, session: &str, at_ms: i64| {
+        let mut entry = entry();
+        (entry.pid, entry.session_id, entry.updated_ms) = (pid, session.into(), at_ms);
+        entry.boot = "another boot".into();
+        entry.detail = at_ms.to_string();
+        append(dir.path(), "hook", &entry).unwrap();
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let (before, asked, after) = (now - 2000, now - 1000, now);
+    assert!(!since("rests", asked));
+    // At rest since before; what its process recorded later is no start.
+    ran(1, "rests", before);
+    ran(1, "rests", after);
+    assert!(!since("rests", asked));
+    // The same process goes back to another conversation: that began again.
+    ran(2, "left", before);
+    ran(3, "other", before);
+    ran(3, "left", after);
+    assert!(since("left", asked) && !since("other", asked));
+    // An observation's time is of what was said last: its process says when it started.
+    let mut own = entry();
+    own.pid = std::process::id();
+    own.process_start = vendetta_protocol_rt::process::process_start(own.pid);
+    own.session_id = "own".into();
+    let start = started_ms(&own.boot, &own.process_start).unwrap();
+    own.updated_ms = start - 5000;
+    append(dir.path(), "observed", &own).unwrap();
+    assert!(since("own", start) && !since("own", start + 1));
+
+    fs::write(dir.path().join("broken.json"), "{").unwrap();
+    assert!(started_since_in(dir.path(), &key("rests"), asked).is_err());
+}
+
 /// A receipt stands for exactly its conversation, and only until another process
 /// runs that: neither the end nor the loss of what recorded the run revives it.
 #[test]
