@@ -1385,22 +1385,25 @@ fn deleted_conversations_are_known_by_provider_and_session() {
         conversation_deleted_in(dir.path(), provider, session).unwrap()
     };
     let process = exited.agent_key();
+    let process_deleted = |agent: &(String, String, u32, String)| {
+        deleted_lately(dir.path(), |removed| removed.agent == *agent).unwrap()
+    };
     assert!(!deleted(&exited.provider, &exited.session_id));
-    assert!(!process_deleted_in(dir.path(), &process).unwrap());
+    assert!(!process_deleted(&process));
     let archived = refresh_from(dir.path(), &[], &[], 10, exited.updated_ms);
     delete_from(dir.path(), &archived[0], Some(&Spared::default())).unwrap();
     assert!(deleted(&exited.provider, &exited.session_id));
-    assert!(process_deleted_in(dir.path(), &process).unwrap());
+    assert!(process_deleted(&process));
     let mut other = process.clone();
     other.3.push('1');
-    assert!(!process_deleted_in(dir.path(), &other).unwrap());
+    assert!(!process_deleted(&other));
     // A week later the deletion is still on disk, and forgotten.
     let path = dir.path().join("deleted.json");
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let long_ago = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS - 1;
     saved[0]["deleted_ms"] = long_ago.into();
     fs::write(&path, saved.to_string()).unwrap();
-    assert!(!process_deleted_in(dir.path(), &process).unwrap());
+    assert!(!process_deleted(&process));
     assert!(!deleted(&exited.provider, &exited.session_id));
     assert!(!deleted("other-provider", &exited.session_id));
     assert!(!deleted(&exited.provider, "another-session"));

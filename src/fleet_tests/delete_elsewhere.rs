@@ -228,56 +228,105 @@ fn another_workers_answer_names_none_but_its_own_conversation() {
     );
 }
 
-/// What every other worker's app asks before a chat of it goes: B's word that it
-/// deleted the conversation, or the coordinator's that the owner removed B.
+/// What every other worker's app asks of its chats of B's: which of them were
+/// deleted. Only B's own deletion of exactly that conversation counts, until it
+/// runs again, or the owner's removal of B, never that B left.
 #[test]
-fn a_deletion_is_proved_to_other_workers_for_good_and_a_removed_worker_counts_as_one() {
+fn a_deletion_is_proved_to_other_workers_by_its_own_receipt_or_the_removal_of_its_worker() {
     let coordinator = Coordinator::start("");
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
     a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
-    let on_b = |key: &str| vendetta_protocol::worker_key(&b_id, key).unwrap();
-    let deleted = |conversation: &str, process: &str| {
-        let args = json!({"conversation_key": on_b(conversation), "process_key": on_b(process)});
-        a.call("process_gone", args)["deleted"] == true
+    let asked = |conversations: &[&String]| {
+        let on_b = |key: &&String| vendetta_protocol::worker_key(&b_id, key).unwrap();
+        let keys: Vec<String> = conversations.iter().map(on_b).collect();
+        let listed = a.try_owner("list_history", json!({"conversation_keys": keys}))?;
+        let deleted = listed["deleted"].as_array().cloned().unwrap_or_default();
+        let named = |key: &String| deleted.iter().any(|one| one["conversation_key"] == **key);
+        assert!(deleted.iter().all(|one| {
+            keys.iter()
+                .any(|key| one["conversation_key"] == key.as_str())
+        }));
+        anyhow::Ok(keys.iter().map(named).collect::<Vec<_>>())
     };
-    let ended = |name: &str| {
-        let (run, conversation) = agent(&b, name);
-        end(&b, &run, &conversation);
-        let entry = &history(&b, &conversation)[0];
-        let process = entry["process_key"].as_str().unwrap().to_owned();
-        (conversation, process)
+    let deleted = |conversation: &String| asked(&[conversation]).unwrap()[0];
+    let delete = |conversation: &String| {
+        let done = b.owner(
+            "delete_agent",
+            json!({"agent": conversation, "exited": true}),
+        );
+        assert_eq!(done["deleted"], true, "{done}");
     };
-    let (gone, process) = ended("gone");
-    let (stays, other) = ended("stays");
-    // A process of it from before the last start, as an app that was off knows.
-    let earlier =
-        vendetta_protocol::process_key("00000000-0000-0000-0000-000000000000", "omp", 1, "1");
-    assert!(!deleted(&gone, &process) && !deleted(&gone, &earlier));
-    let done = b.owner("delete_agent", json!({"agent": gone, "exited": true}));
-    assert_eq!(done["deleted"], true, "{done}");
-    // The week's notes are gone; the receipt is not.
-    let notes = b.0.run(vendetta_agents::agents::history::directory);
-    let _ = std::fs::remove_file(notes.join("deleted.json"));
-    assert!(deleted(&gone, &process) && deleted(&gone, &earlier));
-    assert!(!deleted(&stays, &other) && !deleted(&stays, &earlier));
-    // Run again since, and ended: nobody deleted what it says now.
-    let (run, again) = agent(&b, "gone");
-    assert_eq!(again, gone);
-    run.kill();
-    wait(
-        || "its later process exited".into(),
-        || (!run.alive()).then_some(()),
-    );
-    assert!(!deleted(&gone, &earlier));
 
+    // One process: `/clear` leaves its first conversation, and its second is deleted.
+    let (run, first) = agent(&b, "first");
+    b.0.status(&run, json!({"state": "idle", "session_id": "second"}));
+    let second = wait(
+        || "its second conversation".into(),
+        || {
+            let agents = b.call("list_agents", json!({}))["agents"].clone();
+            let mut agents = agents.as_array()?.iter();
+            let listed = agents.find(|listed| listed["pid"] == run.pid)?;
+            let key = listed["conversation_key"].as_str()?.to_owned();
+            (key != first).then_some(key)
+        },
+    );
+    end(&b, &run, &second);
+    let (_running, stays) = agent(&b, "stays");
+    assert_eq!(asked(&[&first, &second, &stays]).unwrap(), [false; 3]);
+    delete(&second);
+    // The week's notes are gone; the receipt is not.
+    let journals = b.0.run(vendetta_agents::agents::history::directory);
+    let _ = std::fs::remove_file(journals.join("deleted.json"));
+    assert_eq!(
+        asked(&[&first, &second, &stays]).unwrap(),
+        [false, true, false]
+    );
+
+    // Deleted, run again, and ended: nobody deleted what it says now.
+    let (run, again) = agent(&b, "again");
+    end(&b, &run, &again);
+    delete(&again);
+    assert!(deleted(&again));
+    let (run, same) = agent(&b, "again");
+    assert_eq!(same, again);
+    assert!(!deleted(&again));
+    end(&b, &run, &again);
+    assert!(!deleted(&again));
+    // Long after, what recorded that run is gone too.
+    for file in std::fs::read_dir(&journals).unwrap().flatten() {
+        if file
+            .file_name()
+            .to_string_lossy()
+            .contains(&format!("-{}-", run.pid))
+        {
+            std::fs::remove_file(file.path()).unwrap();
+        }
+    }
+    assert!(history(&b, &again).is_empty());
+    assert!(!deleted(&again));
+    assert!(deleted(&second));
+
+    // B left, which may join again, as itself: nothing is known of any.
+    super::coordinator::leave(&b);
+    let refused = wait(
+        || "the coordinator says that B left".into(),
+        || {
+            let error = format!("{:#}", asked(&[&first, &second]).err()?);
+            error.contains("left the coordinator").then_some(error)
+        },
+    );
+    assert!(refused.starts_with("worker_unreachable: "), "{refused}");
+    assert_eq!(b.join(&coordinator, "b"), b_id);
+    wait(
+        || "B answers again".into(),
+        || (asked(&[&first, &second]).ok()? == [false, true]).then_some(()),
+    );
+
+    // The owner removes it: all its chats go, a running agent's too.
     coordinator.call("coordinator_remove", json!({"id": b_id}));
     wait(
-        || "B's chats count as deleted".into(),
-        || {
-            let args = json!({"conversation_key": on_b(&stays), "process_key": on_b(&other)});
-            let said = a.try_owner("process_gone", args).ok()?;
-            (said["deleted"] == true).then_some(())
-        },
+        || "B's conversations count as deleted".into(),
+        || (asked(&[&first, &second, &stays]).ok()? == [true; 3]).then_some(()),
     );
 }

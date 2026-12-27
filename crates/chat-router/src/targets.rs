@@ -554,7 +554,7 @@ impl Router {
                 return Err(sandboxes::SandboxRefused::new(&sentence).into());
             }
             let process_key = self.state.topics[index].process_key.clone();
-            let sentence = Self::ended_sentence(&self.control.process_gone(&process_key));
+            let sentence = self.ended_sentence(&process_key);
             return Err(sandboxes::SandboxRefused::gone(sentence).into());
         };
         ensure!(

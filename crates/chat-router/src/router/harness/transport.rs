@@ -66,6 +66,9 @@ fn plain_entry(entry: &crate::StatusEntry) -> Value {
 }
 
 impl Transport for FakeTransport {
+    fn reply_unread(&self, _: &Destination) -> bool {
+        self.0.lock().reply_unread
+    }
     fn capabilities(&self) -> Capabilities {
         // Read before the lock below: `platform` takes it too.
         let platform = self.platform();

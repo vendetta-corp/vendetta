@@ -535,41 +535,6 @@ fn void_receipts(dir: &Path, entry: &Entry) {
     }
 }
 
-/// Whether the conversation this exact process ran was deleted in the last week.
-pub fn process_deleted(boot: &str, provider: &str, pid: u32, start: &str) -> Result<bool> {
-    let agent = (boot.to_owned(), provider.to_owned(), pid, start.to_owned());
-    process_deleted_in(&directory(), &agent)
-}
-
-/// Whether a deletion's receipt, kept for good, names this process, or its
-/// `conversation` under another, with no journal left of it: one that ran again
-/// since has one.
-pub fn deleted_for_good(process: &str, conversation: Option<&str>) -> Result<bool> {
-    use crate::agents::lifecycle::{State, directory, list};
-    let requests = list(&directory())?;
-    let mut receipts = requests.iter().filter(|request| {
-        matches!(
-            request.state,
-            State::Ready | State::Uncertain | State::Deleted
-        )
-    });
-    if receipts
-        .clone()
-        .any(|request| request.process_key == process)
-    {
-        return Ok(true);
-    }
-    let Some(conversation) = conversation else {
-        return Ok(false);
-    };
-    let before = unread();
-    Ok(
-        receipts.any(|request| request.conversation_key == conversation)
-            && recorded_of(&[conversation]).is_empty()
-            && unread() == before,
-    )
-}
-
 /// The transcript the history last recorded for this conversation, if any.
 pub fn session_file_of(provider: &str, session_id: &str) -> Option<String> {
     session_file_in(&directory(), provider, session_id)
@@ -659,10 +624,6 @@ fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Resu
             |entry| entry.provider == provider && entry.session_id == session_id,
         )
         .is_empty())
-}
-
-fn process_deleted_in(dir: &Path, agent: &(String, String, u32, String)) -> Result<bool> {
-    deleted_lately(dir, |removed| removed.agent == *agent)
 }
 
 /// Whether a deletion of the last week matches; older ones may still be on disk.

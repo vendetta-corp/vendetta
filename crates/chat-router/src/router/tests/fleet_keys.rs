@@ -135,8 +135,9 @@ fn an_exited_chat_is_called_gone_by_its_own_worker_alone() {
 }
 
 /// A chat of another worker's conversation goes once that worker says it was
-/// deleted there, in the coordinator's app and in a worker's own, never on
-/// silence or while a message waits in it.
+/// deleted there, in the coordinator's app and in a worker's own: never on
+/// silence, nor while a message waits in it or its last reply is unread. An
+/// answer that did not come says nothing of the conversation either.
 #[test]
 fn a_chat_goes_once_its_own_worker_says_its_conversation_was_deleted() {
     for away in [true, false] {
@@ -149,25 +150,41 @@ fn a_chat_goes_once_its_own_worker_says_its_conversation_was_deleted() {
             }
             let _ = router.tick();
         };
+        let stays = |why: &str| assert!(harness.lock().deleted_topics.is_empty(), "{why}");
         let agents = b_drops_off(&harness);
         harness.lock().deleted.insert(on_b());
         let _ = router.tick();
         again(&mut router);
-        assert!(harness.lock().deleted_topics.is_empty(), "B is only off");
+        stays("B is only off");
         b_returns(&harness, agents);
         {
             let mut h = harness.lock();
             h.agents.clear();
+            h.history_refusal = Some("worker_unreachable: beta left the coordinator".into());
+        }
+        again(&mut router);
+        stays("B left");
+        assert_eq!(told_ended(&harness), None);
+        {
+            let mut h = harness.lock();
+            h.history_refusal = None;
             h.deleted.clear();
         }
         again(&mut router);
         assert!(told_ended(&harness).is_some());
-        assert!(harness.lock().deleted_topics.is_empty(), "B says no more");
-        harness.lock().deleted.insert(on_b());
+        stays("B says no more");
+        {
+            let mut h = harness.lock();
+            h.deleted.insert(on_b());
+            h.reply_unread = true;
+        }
         router.undeletable.insert(on_b(), Instant::now());
         again(&mut router);
-        assert!(harness.lock().deleted_topics.is_empty(), "it is busy");
+        stays("it is busy");
         router.undeletable.clear();
+        let _ = router.tick();
+        stays("its reply is unread");
+        harness.lock().reply_unread = false;
         let _ = router.tick();
         assert_eq!(harness.lock().deleted_topics, [chat], "away: {away}");
         assert!(router.state.topics[0].deleted);

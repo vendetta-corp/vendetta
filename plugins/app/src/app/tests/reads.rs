@@ -15,6 +15,7 @@ fn read_markers_sync_and_drive_unread_counts() {
         .mark_reads(&[(destination.thread.clone(), first.parse().unwrap())])
         .unwrap();
     assert_eq!(hub.lock().unread(), 1);
+    assert!(hub.lock().reply_unread(&destination));
 }
 
 #[test]
@@ -105,6 +106,7 @@ fn many_chats_are_marked_read_at_once() {
         ])
         .unwrap();
     assert_eq!(hub.lock().unread(), 0);
+    assert!(!hub.lock().reply_unread(&one));
 }
 
 #[test]

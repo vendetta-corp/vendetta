@@ -226,10 +226,6 @@ pub struct IdleStatus {
 #[serde(deny_unknown_fields)]
 pub struct ProcessGone {
     pub process_key: String,
-    /// The conversation a chat has of it, for `deleted` to know a deletion
-    /// under a later process too.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_key: Option<String>,
 }
 
 request!(ProcessGone = "process_gone" => Gone);
@@ -240,10 +236,6 @@ pub struct Gone {
     pub gone: bool,
     /// Its sandbox's project was removed.
     pub project_removed: bool,
-    /// Its conversation was deleted there, once it exited, or the owner removed
-    /// its computer from the coordinator.
-    #[serde(default, skip_serializing_if = "off")]
-    pub deleted: bool,
     /// How the worker ended it, or is ending it now; none for an exit of its
     /// own, a deletion, and one from before the worker's last start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -745,7 +737,7 @@ pub struct ListHistory {
 
 request!(ListHistory = "list_history" => HistoryList);
 
-/// A conversation a journal records, which its listing gives no entry of.
+/// A conversation named by key that its listing gives no entry of.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RecordedConversation {
     pub conversation_key: String,
@@ -759,6 +751,11 @@ pub struct HistoryList {
     /// still records: one its process left, as after `/clear`, may come back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recorded: Vec<RecordedConversation>,
+    /// Of conversations named by key, those deleted for good: each by a receipt
+    /// of its own that no later run voided, or as the owner removed its worker
+    /// from the coordinator. Their chats go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted: Vec<RecordedConversation>,
     /// Of conversations named by key: one left out may still be there, as a
     /// record could not be read, its sandbox does not run, or a worker did not
     /// answer.

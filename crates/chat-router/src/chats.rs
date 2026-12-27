@@ -14,10 +14,7 @@ use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
-use vendetta_protocol::{
-    reference::{self, Reference},
-    rpc::agents::Gone,
-};
+use vendetta_protocol::reference::{self, Reference};
 
 /// How long a mute or keep made here stands against listings that do not
 /// show it yet.
@@ -46,10 +43,13 @@ pub(super) struct Chats {
     pub(super) ended: HashMap<String, (Option<&'static str>, Instant)>,
     /// Those a pass had no room to read yet ([`MAX_ENDED_READ`]).
     pub(super) unread: HashSet<String>,
-    /// Those of [`Self::ended`] another worker proved deleted there, or whose
-    /// worker was removed: their chats go ([`Router::drop_deleted`]).
+    /// Those of [`Self::ended`] deleted on another worker, or whose worker the
+    /// owner removed: their chats go ([`Router::drop_deleted`]).
     deleted: HashSet<String>,
 }
+
+/// Why a conversation that its whole history lacks can't continue.
+const SAVED_GONE: &str = "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat";
 
 /// What a listing says of a conversation's chat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -395,7 +395,7 @@ impl Router {
         listed: &HashMap<String, Flags>,
     ) -> HashMap<String, &'static str> {
         use vendetta_protocol::{on_its_worker, worker_identity};
-        let unlisted: HashMap<String, String> = self
+        let unlisted: HashSet<String> = self
             .state
             .topics
             .iter()
@@ -408,12 +408,12 @@ impl Router {
                     && vendetta_protocol::sandbox_identity(own).is_none()
                     && vendetta_protocol::peer_identity(own).is_none()
             })
-            .map(|topic| (topic.conversation_key.clone(), topic.process_key.clone()))
+            .map(|topic| topic.conversation_key.clone())
             .collect();
-        self.chats.ended.retain(|key, _| unlisted.contains_key(key));
-        (self.chats.deleted).retain(|key| unlisted.contains_key(key));
+        self.chats.ended.retain(|key, _| unlisted.contains(key));
+        self.chats.deleted.retain(|key| unlisted.contains(key));
         let now = Instant::now();
-        let due = unlisted.keys().filter(|key| {
+        let due = unlisted.iter().filter(|key| {
             self.chats
                 .ended
                 .get(*key)
@@ -444,6 +444,12 @@ impl Router {
                 // Every worker is asked for one that names none.
                 .map(|key| worker.map_or_else(|| on_its_worker(key), |_| key))
                 .collect();
+            let deleted: HashSet<&str> = history
+                .iter()
+                .filter_map(|history| history["deleted"].as_array())
+                .flatten()
+                .filter_map(|deleted| deleted["conversation_key"].as_str())
+                .collect();
             let whole = entries.is_some()
                 && history
                     .as_ref()
@@ -452,11 +458,10 @@ impl Router {
                 let (why, after) = if resumes.contains(key.as_str()) {
                     (None, ENDED_RECHECK)
                 } else if whole {
-                    let gone = self.control.chat_gone(key, &unlisted[key]);
-                    if gone.deleted && worker.is_some() {
+                    if worker.is_some() && deleted.contains(key.as_str()) {
                         self.chats.deleted.insert(key.clone());
                     }
-                    (Some(Self::ended_sentence(&gone)), ENDED_RECHECK)
+                    (Some(SAVED_GONE), ENDED_RECHECK)
                 } else {
                     let before = self.chats.ended.get(key).and_then(|(why, _)| *why);
                     (before, UNHEARD_RECHECK)
@@ -466,7 +471,7 @@ impl Router {
         }
         let ended = &self.chats.ended;
         let unread = unlisted
-            .into_keys()
+            .into_iter()
             .filter(|key| !ended.contains_key(key))
             .collect();
         self.chats.unread = unread;
@@ -484,7 +489,8 @@ impl Router {
 
     /// Deletes the chats of conversations deleted on their own worker, or whose
     /// worker was removed: nobody else tells this one, or it was off then. One
-    /// with something uncertain or waiting stays until that is settled.
+    /// with something uncertain or waiting stays until that is settled, and one
+    /// with a reply the owner has not read until they did.
     pub(super) fn drop_deleted(&mut self) -> Result<()> {
         // An interrupted update is told first.
         if self.chats.deleted.is_empty() || self.state.update.is_some() {
@@ -496,6 +502,8 @@ impl Router {
                 bound(topic)
                     && self.chats.deleted.contains(&topic.conversation_key)
                     && !self.busy(index)
+                    && !(topic.destination.as_ref())
+                        .is_some_and(|destination| self.transport.reply_unread(destination))
             })
             .collect();
         for index in gone {
@@ -506,14 +514,13 @@ impl Router {
 
     /// Why a conversation its history no longer resumes can't continue, said
     /// plainly: what the person can do from here.
-    pub(super) fn ended_sentence(gone: &Gone) -> &'static str {
+    pub(super) fn ended_sentence(&self, process_key: &str) -> &'static str {
+        let gone = self.control.process_gone(process_key);
         match (gone.gone, gone.project_removed) {
             (true, true) => {
                 "This conversation's project was removed; delete it or start a new chat"
             }
-            _ => {
-                "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"
-            }
+            _ => SAVED_GONE,
         }
     }
 

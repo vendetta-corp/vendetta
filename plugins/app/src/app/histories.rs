@@ -396,6 +396,11 @@ impl State {
             .collect()
     }
 
+    pub(crate) fn reply_unread(&self, chat: &Destination) -> bool {
+        let topic = chat.thread.as_deref().and_then(|topic| self.topic(topic));
+        topic.is_some_and(|topic| topic.unread.iter().any(|id| *id > topic.read))
+    }
+
     /// The chats without their history, the last active first, before the rest those with
     /// something unread and those active within `RECENT_MS`: how many those are.
     pub(crate) fn unread_histories(&self, now_ms: i64) -> (Vec<Destination>, usize) {
