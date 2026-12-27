@@ -390,9 +390,9 @@ impl Control {
                 ));
             }
             let id = agent["id"].as_str().context("Invalid agent listing")?;
-            let mut closed = self.close_agent(id, true)?;
+            let mut closed = self.close_agent(id, true, Some(conversation))?;
             if !closed.terminated && stuck && !ended() {
-                closed = self.close_agent(id, false)?;
+                closed = self.close_agent(id, false, Some(conversation))?;
             }
             continues = continues.or(closed.continues.take());
             if ended() {
