@@ -6,9 +6,8 @@ import { Endpoints, type WorkerAddress } from "../kit/connect";
 import { MAC, type Overrides, readOverrides } from "../kit/keymap";
 import { type LaunchOptions } from "../kit/launch";
 import type { SectionKind } from "../kit/lists";
-import { type OpenedPage, linkedPageName } from "../kit/pages";
+import { type OpenedPage } from "../kit/pages";
 import { type ProjectFile } from "../kit/projectFiles";
-import { linkedReference } from "../kit/references";
 import * as kit from "../kit/rust";
 import { type SchedulerStatus } from "../kit/schedules";
 import type { ServerLink } from "../kit/serverLink";
@@ -145,8 +144,6 @@ export class AppStore {
   /** This page's pairing ended, or it only made one: nothing more is saved here. @internal */
   over = false;
   /** @internal */ sendingHeld = false;
-  /** The worker serving directly while the coordinator does not answer; null on the paired server. */
-  direct: WorkerAddress | null = null;
   /** A coordinator pairing's endpoints: which worker serves, and which workers its chats can reach. */
   endpoints?: Endpoints;
   /** Whether the paired server is a coordinator: it named workers to fall back to. */
@@ -274,8 +271,7 @@ export class AppStore {
   /** Streaming URLs for videos and audio files, one per blob, reused until near expiry. */
   readonly media = new MediaGrants({
     ask: (blob) => this.request({ type: "media", blob }, 20),
-    // A worker serving directly grants its own media, on its own origin.
-    endpoint: () => this.direct?.url ?? this.server,
+    endpoint: () => this.server,
     epoch: () => this.state.epoch,
     online: () => this.isOnline,
   });
@@ -335,12 +331,8 @@ export class AppStore {
   readonly alerts = new AlertPlayer();
   /** Pages followed for their saved state (`watch`), by name: the blob watched, who hears each change, and the last value heard as JSON. */
   readonly pageWatch = new Map<string, { blob: string; listeners: Set<PageStateListener>; last?: string; on?: boolean }>();
-  /** The page a `?page=<name>` link opened, full size over whatever shows. */
+  /** The page a link in a message opened, full size over whatever shows. */
   linkedPage?: OpenedPage;
-  /** A page the address names, opened once connected, even after pairing. */
-  pageLink = linkedPageName(location.search);
-  /** A chat or reply the address names with `?conversation=…&reply=…`, opened once paired. */
-  referenceLink = linkedReference(location.search);
   /** The reply a reference asked the open chat to show; the chat takes it once. */
   focus?: Focus;
   openingLink = false;
@@ -451,13 +443,6 @@ export class AppStore {
   /** @internal */ pendingPush?: { target: webPush.PushTarget; from: string };
   /** @internal */ jumpSeq = 0;
   /** @internal */ focusMemo?: { view: chat.ChatState; topic?: string; project?: string; focus: { ids: ReadonlySet<string>; key: string } };
-  /** An endpoint switch: the old endpoint's chats, until the new one's snapshot moves them (`carry_switch`). @internal */
-  carrySwitch = new kit.CarrySwitch();
-  /** @internal */ carryTimer?: ReturnType<typeof setTimeout>;
-  /** A switch waits for the new endpoint's snapshot. @internal */
-  switching = false;
-  /** The old chats the new endpoint names by no `fleet_key` yet. @internal */
-  carryWaiting = new Set<string>();
   /** The address `catchUpRoute` took up before its `hashchange`. @internal */
   caughtUp?: string;
   /** The network as last reported, so a change can tell what moved. @internal */
@@ -517,7 +502,6 @@ export class AppStore {
       this.voiceLink();
       this.conversationLink();
       this.pushLink();
-      this.openLinkedReference();
       if (this.hasCredentials) this.serverLink();
       if (this.route.kind === "command") this.enterCommand();
       const visit = visiting();

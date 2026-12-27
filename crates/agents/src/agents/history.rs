@@ -307,7 +307,7 @@ pub fn process_exited(pid: u32, start: &str) -> bool {
     // A zombie has exited too: discovery no longer lists it, so until its
     // parent reaps it, its conversation would be in neither listing.
     let gone = match vendetta_protocol_rt::process::running_start(pid) {
-        None => !vendetta_protocol_rt::process::alive(pid),
+        None => !vendetta_protocol_rt::process::alive(pid) || another_users(pid),
         Some(current) => current.is_empty() || (!start.is_empty() && current != start),
     };
     if gone && !start.is_empty() {
@@ -318,6 +318,13 @@ pub fn process_exited(pid: u32, start: &str) -> bool {
         exited.insert((pid, start.to_owned()));
     }
     gone
+}
+
+/// Whether `pid`, whose start can't be read, is another user's by now, as a daemon's: its agent
+/// ended. macOS alone hides the start of those; elsewhere it could not be read for another reason.
+fn another_users(pid: u32) -> bool {
+    use vendetta_protocol_rt::process::{owner, uid};
+    cfg!(target_os = "macos") && owner(pid).is_some_and(|owner| owner != uid())
 }
 
 use vendetta_ui_common::process::boot_id;
@@ -1147,6 +1154,19 @@ fn load(dir: &Path, now: i64) -> Vec<Entry> {
 /// newer journals move it out of that window, or it out of the week.
 pub fn recorded(key: &str) -> Vec<Entry> {
     recorded_in(&directory(), key, chrono::Utc::now().timestamp_millis())
+}
+
+/// The processes that run and were last recorded with `conversation`, each by a record of it,
+/// whether a listing has them or not. One that left it by `/clear` or `/resume` runs another.
+pub fn running(conversation: &str) -> Vec<Entry> {
+    let mut seen = std::collections::HashSet::new();
+    let mut runs = recorded(conversation);
+    runs.retain(|entry| {
+        seen.insert(entry.agent_key())
+            && !entry.process_exited()
+            && last_conversation(&entry.process()).is_none_or(|last| last == conversation)
+    });
+    runs
 }
 
 /// The newest record of each conversation a journal holds: those the history

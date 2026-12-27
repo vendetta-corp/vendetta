@@ -34,7 +34,7 @@ const inSandbox = (project: LaunchProject | undefined) => !!project && !project.
 /** The app's own computer by name, once its worker says one. */
 export function useOwnName(): string | undefined {
   return useApp((s) => {
-    const own = s.direct?.id ?? s.pairedWorker;
+    const own = s.pairedWorker;
     // Until its worker says its name, the server lists it by its id.
     const name = s.workerList.find((w) => w.id === own)?.name;
     return name && name !== own ? name : undefined;

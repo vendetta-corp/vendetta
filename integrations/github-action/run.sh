@@ -88,8 +88,8 @@ build_of() {
     }
     said="${said##*$'\n'}"
     said="${said#deploy: }"
-    said="${said##*gh: }"  # GitHub's own words, not what was asked
-    printf '%s' "${said:0:120}"
+    said="${said##*gh: }"      # GitHub's own words, not what was asked,
+    printf '%s' "${said##*'": '}"  # nor the address a request that got no answer names first
     return 1
 }
 
@@ -103,14 +103,14 @@ install_all() {
         elif build="$(build_of "$commit")"; then
             why='the Vendetta that started this run runs it'
         else
-            why="this run could not get the build of ${commit:0:9}, which the Vendetta that started it runs ($build)"
+            why="this run could not get the build of ${commit:0:9}, which the Vendetta that started it runs (${build:0:120})"
             build=""
         fi
         [[ -n "$build" ]] || build="$(build_of)" || {
             todo='install a release of Vendetta on the computer that started it'
             # GitHub is down, limits the rate or cut the download short: another version would not help.
             [[ ! "$build" =~ HTTP\ (429|5[0-9][0-9])|rate\ limit|connect|time(d\ )?out|EOF|SHA256SUMS ]] || todo='start it again in a while'
-            fail "This run could not get a build of Vendetta's main from GitHub ($build): $todo"
+            fail "This run could not get a build of Vendetta's main from GitHub (${build:0:120}): $todo"
         }
         version="main-$(basename "$build" | cut -c1-9)"
         printf "Taking GitHub's build %s: %s.\n" "$version" "$why"
@@ -168,7 +168,7 @@ linked() {
     local began=$SECONDS
     until [[ "$(vendetta coordinator status --json 2>/dev/null | jq -r .state 2>/dev/null)" == linked ]]; do
         ((SECONDS - began < LINK)) \
-            || fail "The coordinator let this run join, but did not link it within $LINK seconds: it may be too old for the Vendetta installed here. Update the computer the coordinator runs on"
+            || fail "The coordinator let this run join, but did not link it within $LINK seconds: it was away, or may be too old for the Vendetta installed here. Start the agent again in a while; if that fails too, update the computer the coordinator runs on"
         sleep "$EVERY"
     done
 }
