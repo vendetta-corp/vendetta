@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Installs what GitHub built and checked of one commit on the owner's machines, all at the same time
-(docs/deploy.md):
+"""Installs what GitHub built and checked of one commit on the owner's machines: the computers at the same time,
+then their sandboxes, then the coordinator (docs/deploy.md):
 
     scripts/deploy/deploy.py [COMMIT] [--dry-run] [--host NAME[=SSH]]...
 
@@ -37,9 +37,12 @@ TARGETS = {
     "Darwin arm64": "aarch64-apple-darwin",
 }
 # What two versions must agree on, by the file that says it.
-LINK = "crates/protocol/src/rpc/coordinator.rs", r"const LINK_PROTOCOL\w*: u32 = \d+"  # worker and coordinator
+LINK = "crates/protocol/src/rpc/coordinator.rs", r"const LINK_PROTOCOL: u32 = (\d+)"  # what a coordinator speaks at most
+CALLS = LINK[0], r"const CALLS_PROTOCOL: u32 = (\d+)"  # what calls between computers need of all, the coordinator too
 LOG = "crates/message-log/src/lib.rs", r"const FORMAT: i64 = \d+"  # the message log and its reader
+SILENT = "it did not answer"
 RUN = uuid.uuid4().hex  # this deploy, in each machine's state
+MOVE = float(os.environ.get("VENDETTA_TEST_DEPLOY_MOVE_MS") or 900_000) / 1000  # sandboxes onto the new image
 SETTLE = float(os.environ.get("VENDETTA_TEST_DEPLOY_SETTLE_MS") or 90_000) / 1000
 LOOK = float(os.environ.get("VENDETTA_TEST_DEPLOY_ANSWER_MS") or 30_000) / 1000
 began = time.monotonic()
@@ -130,7 +133,7 @@ def damaged(folder):
 
 
 def says(commit, what):
-    """The numbers COMMIT's source says of LINK or LOG; None when that cannot be read."""
+    """The numbers COMMIT's source says of LINK, CALLS or LOG; None when that cannot be read."""
     path, wanted = what
     try:
         return re.findall(wanted, gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{{owner}}/{{repo}}/contents/{path}?ref={commit}"))
@@ -215,6 +218,7 @@ class Host:
         if not self.answers():
             return False
         self.before = self.facts()
+        self.after = self.before
         self.asked, _, self.open = self.before["state"].partition(" ")
         if self.open and (was := self.host_sh("was", self.asked, 60)):
             self.before = parsed(was)  # from before the install that did not end
@@ -265,6 +269,8 @@ class Host:
             bad.append("not running: " + " ".join(down))
         if now["replaced"]:
             bad.append("still runs the old program: " + " ".join(now["replaced"]))
+        if was.get("web") and not now.get("web"):
+            bad.append("the web app does not answer")
         # A worker names the state of each plugin it has on; a coordinator's are read from what runs.
         runs, listed = (dict(plugin.split("=") for plugin in facts["plugins"]) for facts in (was, now))
         if stopped := [name for name, state in runs.items() if state in ("running", "standby")
@@ -273,6 +279,12 @@ class Host:
         if self.coordinator:
             if now["workers"] is None:
                 bad.append("the coordinator does not answer")
+            else:
+                # One that speaks too old a link for calls is linked all the same.
+                linked = [worker["id"] for worker in now["workers"] if worker.get("state") in ("linked", "needs_update")]
+                if lost := [worker.get("name") or worker["id"] for worker in was["workers"] or []
+                            if worker.get("state") in ("linked", "needs_update") and worker["id"] not in linked]:
+                    bad.append("the coordinator no longer sees " + ", ".join(lost))
         else:
             was_linked, linked = ((facts["link"] or {}).get("state") == "linked" for facts in (was, now))
             if was_linked and not linked:
@@ -339,8 +351,41 @@ class Host:
             time.sleep(30)
         if run and run["conclusion"] != "success":
             raise Failed(f"people not updated: the sandbox-image run is {run['conclusion'] or run['status']}")
-        self.step("people", commit, 3700)
+        self.host_sh("people", commit, 3700, "any")  # an earlier run's deploy too, whose sandboxes were busy
         self.say("people updated")
+
+    def boxes(self):
+        """The sandboxes that run here: whose each is, whether its image is old, and its agents at work, None unknown."""
+        found = []
+        for whose, age, agents in re.findall(r"^@@box (\w+) (\w+)\n(.*)$", self.host_sh("boxes", "", 300) + "\n", re.M):
+            try:
+                busy = sum(agent["state"] not in ("idle", "exited") for agent in json.loads(agents)["agents"])
+            except (ValueError, KeyError, TypeError):
+                busy = None
+            found.append((whose, age, busy))
+        return found
+
+    def rest(self, everyone):
+        """Raises unless people's agents rest, with EVERYONE those in the owner's sandboxes too: from the install on
+        until their sandboxes are moved, a message to one is refused."""
+        busy = [busy for whose, _, busy in self.boxes() if everyone or whose != "own"]
+        if None in busy:
+            raise Failed("whether the agents in sandboxes rest is unknown: a sandbox does not say")
+        if any(busy):
+            whose = "" if everyone else "people's "
+            raise Failed(f"{sum(busy)} agents in {whose}sandboxes are at work: deploy once they rest")
+
+    def sandboxes(self, commit, installed, wait):
+        """Brings people along after an install, and with WAIT stays until no sandbox runs an old image. Workers move
+        a busy one once its agents rest."""
+        old = [whose for whose, age, _ in self.boxes() if age == "old"] if wait else []
+        if int(self.before["people"] or 0) and (installed or "person" in old):
+            self.people(commit)
+        until = time.monotonic() + MOVE
+        while wait and (old := [whose for whose, age, _ in self.boxes() if age == "old"]):
+            if time.monotonic() > until:
+                raise Failed(f"{len(old)} sandboxes still run the old image, their agents at work")
+            time.sleep(min(10, SETTLE / 5))
 
 
 def nameless(error):
@@ -422,24 +467,87 @@ def together(hosts, work):
         return dict(zip([host.name for host in hosts], pool.map(one, hosts))), failed
 
 
-def others(coordinator, workers, commit):
-    """Why each of WORKERS the coordinator does not see on COMMIT is wrong, by name; and what the coordinator
-    does not say."""
+def old_ones(seen, commit, but=()):
+    """The computers in SEEN, a coordinator's list, that run neither COMMIT nor a later one, BUT for these ids."""
+    return [f"{worker.get('name') or worker['id']} runs {(worker.get('revision') or 'an unknown commit')[:9]}"
+            for worker in seen if worker.get("revision") != commit and worker["id"] not in but
+            and (not worker.get("revision") or older(worker["revision"], commit))]
+
+
+def behind(coordinator, computers, commit):
+    """Why COORDINATOR has to stay as it is: a computer it knows runs neither COMMIT nor a later one, and would
+    refuse the messages a newer coordinator sends. Nothing when none does."""
     until = time.monotonic() + SETTLE
     while True:
-        listed = coordinator.facts()["workers"]
-        seen = {worker["id"]: worker for worker in listed or []}
-        wrong, unsaid = {}, "the coordinator does not say what its workers run" if listed is None else ""
-        for host in workers:
-            link = host.after["link"] or {}
-            worker = seen.get(link.get("worker_id"))
-            if worker and (worker.get("state") != "linked" or worker.get("revision") != commit):
-                wrong[host.name] = f"the coordinator sees it {worker.get('state')} on {(worker.get('revision') or '?')[:9]}"
-            elif not worker and link.get("state") == "linked":
-                unsaid = unsaid or f"the coordinator does not say what {host.name} runs"
-        if not (wrong or unsaid) or time.monotonic() > until:
-            return wrong, unsaid
+        now = coordinator.facts()
+        if now["workers"] is None:
+            if not any("coordinator" in service for service in services(now)):
+                return ""  # it is down, and sends nothing
+            left = ["the coordinator does not say which computers it sees"]
+        else:
+            coordinator.before["workers"] = now["workers"]
+            seen = {worker["id"] for worker in now["workers"]}
+            left = old_ones(now["workers"], commit, {(now["link"] or {}).get("worker_id")})  # but the one beside it, updated with it
+            left += [f"the coordinator does not list {host.name}" for host in computers
+                     if (link := host.after["link"] or {}).get("state") == "linked" and link["worker_id"] not in seen]
+        if not left or time.monotonic() > until:
+            return ", ".join(left)
         time.sleep(min(3, SETTLE / 5))
+
+
+def cut_off(commit, runs):
+    """Whether calls between computers on COMMIT are refused while the coordinator stays on what RUNS run."""
+    calls = says(commit, CALLS)
+    if calls == []:
+        return False  # it has no such limit
+    spoken = [says(host.before["commit"], LINK) if host.before["commit"] else None for host in runs]
+    return not calls or any(not one or int(one[0]) < int(calls[0]) for one in spoken)
+
+
+def left_apart(hosts, off, commit):
+    """Why COMMIT, which only calls through a coordinator as new, would leave a computer that no other can call:
+    all of them and the coordinator have to be in this run. Nothing when none would be."""
+    if off:
+        return f"{', '.join(off)} did not answer"
+    coordinators = [host for host in hosts if host.coordinator]
+    if not coordinators:
+        return "the coordinator's machine is not in this run: name it with --host too"
+    here = {(host.after["link"] or {}).get("worker_id") for host in hosts}
+    for host in coordinators:
+        if host.after["workers"] is None:
+            return "the coordinator does not say which computers it sees"
+        if left := old_ones(host.after["workers"], commit, here):
+            return f"{', '.join(left)} and is not in this run: update it with the others, or remove it from the coordinator"
+    return ""
+
+
+def back(hosts, commit, off):
+    """Puts back what ran before COMMIT, the coordinator first: beside older computers a newer one's messages are
+    refused."""
+    def one(host):
+        if len(commit) < 7 or not host.asked.startswith(commit):
+            raise Failed(f"the last deploy here was {host.asked[:9] or 'none'}")
+        if was := host.host_sh("was", host.asked, 60):
+            # The agents and computers of now must go on.
+            host.before = {**parsed(was), "agents": host.before["agents"], "workers": host.before["workers"]}
+        host.say(host.host_sh("back", host.asked, 360, "any") or "went back")
+        _, left = host.settled()
+        if left:
+            raise Failed(f"it went back, but: {'; '.join(left)}")
+
+    computers = [host for host in hosts if not host.coordinator]
+    # One that never got COMMIT has nothing to put back, and holds up no computer.
+    first = [host for host in hosts if host.coordinator
+             and (not computers or host.asked.startswith(commit) or host.before["commit"].startswith(commit))]
+    if off and computers and len(computers) == len(hosts):
+        raise Failed(f"nothing changed anywhere: {', '.join(off)} did not answer, and the coordinator, which goes back first, is not among the rest")
+    for host in hosts:
+        if host.coordinator and host not in first:
+            host.say(f"never got {commit[:9]}: left alone")
+    _, failed = together(first, one)
+    if failed:
+        return failed, off | {host.name: "the coordinator goes back first" for host in computers}
+    return together(computers, one)[1], off
 
 
 def deploy(args):
@@ -447,29 +555,18 @@ def deploy(args):
     if args.look:
         answers, failed = together(hosts, Host.answers)
         _, late = together([host for host in hosts if answers[host.name]], Host.look)
-        return failed | late, [host.name for host in hosts if answers[host.name] is False]
+        return failed | late, {host.name: SILENT for host in hosts if answers[host.name] is False}
     with ThreadPoolExecutor(1) as pool:  # beside the look at the machines
         chosen = None if args.archives or args.back else pool.submit(choose, args.commit)
         answers, failed = together(hosts, Host.reach)
         if failed:
             raise Failed("nothing changed anywhere")
-        off = [host.name for host in hosts if not answers[host.name]]
+        off = {host.name: SILENT for host in hosts if not answers[host.name]}
         hosts = [host for host in hosts if answers[host.name]]
         for name in off:
             say(name, "does not answer: left out")
         if args.back:
-            def back(host):
-                if len(args.back) < 7 or not host.asked.startswith(args.back):
-                    raise Failed(f"the last deploy here was {host.asked[:9] or 'none'}")
-                if was := host.host_sh("was", host.asked, 60):
-                    host.before = {**parsed(was), "agents": host.before["agents"]}  # those of now must go on
-                host.say(host.host_sh("back", host.asked, 360, "any") or "went back")
-                _, left = host.settled()
-                if left:
-                    raise Failed(f"it went back, but: {'; '.join(left)}")
-
-            _, failed = together(hosts, back)
-            return failed, off
+            return back(hosts, args.back, off)
         commit, run = chosen.result() if chosen else (args.commit, None)
     if not re.fullmatch("[0-9a-f]{40}", commit or ""):
         raise Failed("--archives needs the full COMMIT they were built from")
@@ -480,6 +577,11 @@ def deploy(args):
             raise Failed(f"a deploy of {host.asked[:9]} did not end on {host.name}: deploy.py {host.asked[:9]}, or --back {host.asked[:9]}")
         if host.open:
             host.say("a deploy did not end here: it is done again, and checked")
+    everyone, computers = hosts, [host for host in hosts if not host.coordinator]
+    # Whether the computers, unless none has a coordinator, cannot call each other from their install on until its own.
+    coordinators = [host for host in hosts if host.coordinator]
+    linked = coordinators or any((host.after["link"] or {}).get("state") != "off" for host in hosts)
+    apart = bool(linked) and cut_off(commit, coordinators or hosts)
     hosts = [host for host in hosts if host.before["commit"] != commit or host.before["replaced"] or host.open]
     if not args.commit:
         for host in [host for host in hosts if host.before["commit"] and not host.open and older(commit, host.before["commit"])]:
@@ -489,55 +591,61 @@ def deploy(args):
         say("deploy", f"nothing to do for {commit[:9]}")
         return {}, off
 
-    # All together, unless the link between worker and coordinator changes: then the coordinator first.
-    first = [host for host in hosts if host.coordinator]
-    spoken = says(commit, LINK)
-    same = spoken is not None and all(host.before["commit"] and says(host.before["commit"], LINK) == spoken for host in hosts)
-    rounds = [hosts] if same or not first else [first, [host for host in hosts if not host.coordinator]]
-    if not same and not first:
-        say("deploy", "the link to the coordinator may have changed, and no coordinator is among these machines")
-        if off:
-            raise Failed("nothing changed anywhere: the coordinator goes first, and a machine does not answer")
-    say("deploy", f"{commit[:9]}: " + ", then ".join(" + ".join(host.name for host in part) for part in rounds if part))
-    if args.dry_run:
+    # The computers, their sandboxes, and the coordinator once none is old: an old worker refuses what a new
+    # coordinator sends. A computer that speaks a newer link speaks an older one to an old coordinator.
+    parts = [[host for host in hosts if not host.coordinator], [host for host in hosts if host.coordinator]]
+    if apart and (why := left_apart(everyone, off, commit)):
+        raise Failed(f"nothing changed anywhere: from {commit[:9]} on, computers call each other only through a coordinator as new, and {why}")
+    if off and parts[1]:
+        off |= {host.name: f"the coordinator goes last, and {', '.join(off)} did not answer" for host in parts[1]}
+        hosts = parts[0]
+        parts[1] = []
+    say("deploy", f"{commit[:9]}: " + (", then ".join(" + ".join(host.name for host in part) for part in parts if part) or "nothing to do"))
+    if args.dry_run or not hosts:
         return {}, off
 
     folder = Path(args.archives) if args.archives else download(commit, run)
     if bad := damaged(folder):
         raise Failed(f"{bad} does not match SHA256SUMS: nothing changed anywhere")
     say("deploy", "downloaded and checked")
+    asked = [host for host in parts[0] if apart or int(host.before["people"] or 0)]
+    if together(asked, lambda host: host.rest(apart))[1]:
+        raise Failed("nothing installed anywhere")
     _, failed = together(hosts, lambda host: host.take(commit, folder, args.repair))
     if failed:
         raise Failed("nothing installed anywhere")
-    done = []
-    for part in rounds:
-        _, failed = together(part, lambda host: host.install(commit))
-        done += [host for host in part if host.name not in failed]
-        if failed:
-            break
+    if together(asked, lambda host: host.rest(apart))[1]:  # once more, as copying takes its time
+        raise Failed("nothing installed anywhere")
 
-    unlike = {}  # by the coordinator's own word on what each linked worker runs
-    for host in done:
-        if host.coordinator:
-            try:
-                unlike, unsaid = others(host, [other for other in done if not other.coordinator], commit)
-            except Failed as error:
-                unsaid = str(error)
-            if unsaid:  # its deploy stays open: the next one checks it again
-                failed[host.name] = unsaid
-                host.say(f"FAILED: {unsaid}; it goes back by itself unless it is deployed again")
-    _, late = together([host for host in done if host.name in unlike], lambda host: host.go_back(commit, unlike[host.name]))
+    done = []
+
+    def install(host):
+        host.install(commit)
+        host.step("done", commit, 420)
+        done.append(host)
+
+    _, failed = together(parts[0], install)
+    _, late = together([host for host in (computers if parts[1] else done) if host.name not in failed],
+                       lambda host: host.sandboxes(commit, host in done, bool(parts[1]) and not failed))
     failed |= late
-    good = [host for host in done if host.name not in failed]
-    _, late = together(good, lambda host: host.step("done", commit, 420))
-    failed |= late
-    _, late = together([host for host in good if int(host.before["people"] or 0)], lambda host: host.people(commit))
+    for host in parts[1]:
+        try:
+            why = ", ".join(f"{name} is not done" for name in failed) or behind(host, computers, commit)
+        except (Failed, OSError) as error:
+            why = str(error)
+        if why:
+            off[host.name] = f"the coordinator goes last: {why}"
+        else:
+            _, failed = together([host], install)
+    held = [host.name for host in parts[1] if host not in done]
+    if apart and held and any(host in done or host.before["commit"] == commit for host in computers):
+        say("deploy", f"the computers on {commit[:9]} cannot call each other until {held[0]} is on it too: run this again, or go back with --back {commit[:9]}")
     together(hosts, Host.look)  # its own failure is said, and fails nothing
-    if not failed and not args.archives:
+    if not (failed or off) and not args.archives:
         for old in CACHE.iterdir():
             if old.name != commit:
                 shutil.rmtree(old)
-    return failed | late, off
+    return failed, off
 
 
 def main():
@@ -558,15 +666,16 @@ def main():
         parser.error("--back has no --dry-run: it goes back")
     if args.repair and not Path(args.repair).is_file():
         parser.error(f"no file {args.repair}")
+    if sys.platform == "darwin":
+        subprocess.Popen(["caffeinate", "-is", "-w", str(os.getpid())])
     try:
         failed, off = deploy(args)
     except Failed as error:
         sys.exit(f"deploy: {error}")
-    for name in off:
-        say(name, ("NOT PUT BACK" if args.back else "NOT SEEN" if args.look else "NOT DEPLOYED") + ": it did not answer")
+    for name, why in off.items():
+        say(name, ("NOT PUT BACK" if args.back else "NOT SEEN" if args.look else "NOT DEPLOYED") + f": {why}")
     if failed or off:
-        sys.exit("deploy: " + "; ".join(filter(None, (failed and "failed on " + ", ".join(failed),
-                                                      off and "no answer from " + ", ".join(off)))))
+        sys.exit("deploy: " + "; ".join(filter(None, (failed and "failed on " + ", ".join(failed), off and "left out " + ", ".join(off)))))
     say("deploy", "looked" if args.look else "all done")
 
 
