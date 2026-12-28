@@ -424,6 +424,8 @@ The answer's `place` names the one picked.
   and while none is known to, each is asked. Hosts
   that workers made, their sandboxes, and runs never take one.
 - **Signed in** is known of Claude Code and Codex. Another harness counts as signed in.
+- **Another rule:** a plugin of yours can pick instead
+  ([Pick the computer yourself](plugins.md#pick-the-computer-yourself)).
 - **Picked once:** when the worker says it can't (the harness is missing or signed out, or its
   git login can't read the repository), the next one is asked. When its answer is lost, no other
   is, since the agent may already run there.
@@ -730,7 +732,7 @@ Workers then join with the `https://` URL.
 | --- | --- | --- |
 | `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](coordinator.md#the-coordinators-config) |
 | `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](coordinator.md#placement-rules) |
-| `[plugins.NAME]` | The plugins the coordinator runs, each `enabled` and its own keys. NAME is one of `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`. | [Plugins](plugins.md) |
+| `[plugins.NAME]` | The plugins the coordinator runs, each `enabled` and its own keys. NAME is one of `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `local-secrets`, `webhooks`, `places`. | [Plugins](plugins.md) |
 | `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](coordinator.md#shared-settings) |
 <!-- /generated -->
 
