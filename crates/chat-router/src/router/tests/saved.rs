@@ -1273,6 +1273,7 @@ fn the_main_chat_loses_none_over_a_restart() {
     harness.lock().partial_listing = true;
     for _ in 0..5 {
         let _ = router.tick();
+        // sleep-ok: a window in which nothing may be sent, nor another Master started.
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(router.state.owed.len(), 2);
@@ -1333,6 +1334,7 @@ fn a_stop_while_no_agent_is_listed_drops_what_was_left() {
         // Its worker answers meanwhile that it has none of it.
         for _ in 0..10 {
             let _ = router.tick();
+            // sleep-ok: a window in which the message must not be given again.
             std::thread::sleep(Duration::from_millis(5));
         }
         harness.lock().fail_discovery = false;
