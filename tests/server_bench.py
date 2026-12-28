@@ -791,6 +791,31 @@ def transcribe_bench(control, root, n=10):
           f'max {times[-1]:7.1f}  {str(data["last"])[:120]}')
 
 
+def chooser_idle(binary, root, env, seconds):
+    """What an open chooser costs while nothing changes, its preview on a still pane. Read once a key's ten seconds are over: until then it draws every pass."""
+    tmux = ['tmux', '-S', str(root / 'tmux.sock')]
+    config = root / 'chooser.toml'
+    config.write_text(owned_worker.tmux_table(root / 'tmux.sock') + '[tui]\nicons = "text"\nview = "all"\n'
+                      + owned_worker.TREE_LAYOUT)
+    pane, pid = subprocess.check_output(
+        [*tmux, 'new-session', '-d', '-s', 'zz-chooser', '-x', '200', '-y', '50', '-P', '-F', '#{pane_id} #{pane_pid}',
+         f'exec {binary.with_name("vendetta-tui")} --socket {root / "tmux.sock"} --config {config}'],
+        env=env, text=True).split()
+
+    def screen():
+        return subprocess.check_output([*tmux, 'capture-pane', '-p', '-t', pane], env=env, text=True)
+    wait_for(lambda: 'proj0' in screen(), 'the chooser')
+    for key_name in ('Home', 'Down'):
+        subprocess.run([*tmux, 'send-keys', '-t', pane, key_name], env=env, check=True)
+    wait_for(lambda: 'Preview' in screen(), 'its preview')
+    time.sleep(12)
+    before, began = cpu(int(pid)), time.monotonic()
+    time.sleep(seconds)
+    used = 100 * (cpu(int(pid)) - before) / (time.monotonic() - began)
+    subprocess.run([*tmux, 'kill-session', '-t', '=zz-chooser'], env=env, check=True)
+    print(f'chooser CPU idle: {used:.2f}% of a core')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('bin', type=Path, nargs='?')
@@ -1336,6 +1361,7 @@ def bench(args, env, root, state, agents, claudes, projects, plugin, port, worke
                              args=(records_dir, [idler.pid for idler in claudes], args.claude_beat, stop))
     if args.claude_records:
         churn.start()
+    chooser_idle(plugin, root, env, args.seconds)
     idle = Client(port)
     idle.hello(token, stream=True)
     idle.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'idle app', timeout=60)

@@ -53,6 +53,7 @@ The owner's rules: change only when asked; add new ones here.
 
 - Read-only until entered with the configured key. Then keys, Ctrl+C, and bracketed paste go only to the pinned pane/process; the entry key, which toggles back, and the extra return key stay local. Keep list selection, reject closed/restarted targets, clean up temp paste buffers.
 - Resize only an owned Agents window not sized by hand, zoomed on the agent; one a client shows is restored before any open. Compact interaction uses the full content area.
+- Whatever changes the screen wakes the loop (`UiWake`, `wake_sender`): 10 s after the last key only a wake, a changed capture or a second passing draws.
 - Frame rate is configurable, independent of agent scanning, input polling, and capture time. Pause capture when hidden or in help. Keep prompt/footer rows under the cursor visible when following near the bottom.
 
 ## Validation
