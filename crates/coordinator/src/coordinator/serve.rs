@@ -1086,23 +1086,14 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
         return Ok(json!({"workers": []}));
     }
     if method == "fleet_list" {
-        let listing = params["method"].as_str().unwrap_or_default().to_owned();
-        let asked = listing == "list_projects";
-        // Before it is read and after: one may leave, or join, meanwhile.
-        let mut made = if asked {
-            made_workers(coordinator)
-        } else {
-            Vec::new()
-        };
-        let mut answer = match super::joined::Joined::holds(&listing, &params["params"]) {
-            true => (coordinator.joined).others(coordinator, id, &listing, &params["params"]),
-            false => (coordinator.router).handle(id, !contained, method, params)?,
-        };
-        if asked {
-            made.extend(made_workers(coordinator));
-            leave_out_made_runs(&made, &mut answer);
+        let (listing, asked) = (
+            params["method"].as_str().unwrap_or_default(),
+            &params["params"],
+        );
+        if super::joined::Joined::holds(listing, asked) {
+            return Ok((coordinator.joined).others(coordinator, id, listing, asked));
         }
-        return Ok(answer);
+        return (coordinator.router).handle(id, !contained, method, params);
     }
     if method.starts_with("shared_") {
         let name = hello_name(coordinator, id);
@@ -1281,17 +1272,6 @@ fn made_workers(coordinator: &Coordinator) -> Vec<(String, String)> {
     let records = coordinator.registry.records().into_iter();
     let made = records.filter(super::registry::Record::made);
     made.map(|record| (record.id, record.name)).collect()
-}
-
-/// Drops the runs contained workers, `made`, offer in a `fleet_list` of
-/// `list_projects`: they make none.
-fn leave_out_made_runs(made: &[(String, String)], answer: &mut Value) {
-    for worker in answer["workers"].as_array_mut().into_iter().flatten() {
-        if !made.iter().any(|(id, _)| worker["id"] == *id) {
-            continue;
-        }
-        super::joins::leave_out_made_runs(&mut worker["result"]);
-    }
 }
 
 /// Refuses the answer of worker `id`, one of the contained workers `made`, that it

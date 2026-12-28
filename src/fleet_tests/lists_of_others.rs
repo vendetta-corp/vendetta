@@ -118,44 +118,88 @@ fn a_linked_worker_that_told_no_list_is_named_with_why() {
 }
 
 /// One that read as the worker's own event came would keep the list from before.
+/// A contained worker hears of none, then either.
 #[test]
-fn the_others_hear_of_a_change_once_it_can_be_read() {
+fn the_others_hear_of_each_list_once_after_its_copy_changed() {
+    const LISTS: &[(Event, &str)] = &[
+        (Event::History, "list_history"),
+        (Event::ProjectFiles, "project_files"),
+        (Event::Alerts, "alerts"),
+        (Event::Live, "live"),
+        (Event::Notes, "agent_notes"),
+    ];
     let coordinator = Coordinator::start("");
     let (a, b) = (
         StandIn::join(&coordinator, "a"),
         StandIn::join(&coordinator, "b"),
     );
-    let texts = Arc::new(Mutex::new(vec!["Tea"]));
-    let said = texts.clone();
+    let asker = a.link(&coordinator, refuse_all());
+    let lab = super::contained::made(&coordinator, &a, &asker, "lab");
+    let contained = lab.link(&coordinator, refuse_all());
+    let changed = Arc::new(AtomicBool::new(false));
+    let is = changed.clone();
     let link = b.link_listing(
         &coordinator,
-        Arc::new(move |method, _| match method {
-            "alerts" => {
-                let texts = said.lock().unwrap();
-                let alerts = texts.iter().map(|text| json!({"id": 1, "text": text}));
-                Ok(json!({"alerts": alerts.collect::<Vec<_>>()}))
-            }
-            _ => lists(method),
+        Arc::new(move |method, _| {
+            let text = if is.load(Ordering::SeqCst) {
+                "AFTER"
+            } else {
+                "before"
+            };
+            Ok(match method {
+                "list_history" => json!({"entries": [{"id": "h", "conversation_key": own("new"),
+                    "process_key": own("new"), "title": text, "updated_ms": 1}]}),
+                "project_files" => json!({"files": [{"folder": text, "agents": []}]}),
+                "alerts" => json!({"alerts": [{"id": 1, "text": text}]}),
+                "live" => json!({"activities": [{"id": "bake", "title": text}]}),
+                "agent_notes" => json!({"notes": [{"id": 1, "conversation_key": own("new"),
+                    "text": text}]}),
+                _ => return lists(method),
+            })
         }),
     );
-    let asker = a.link(&coordinator, refuse_all());
-    let hears = |event: Event| {
+    let heard = |linked: &Linked, event: &Event| {
+        let events = linked.events.lock().unwrap();
+        events.iter().filter(|heard| *heard == event).count()
+    };
+    let hears = |linked: &Linked, event: &Event| {
         wait(
             || format!("{event:?} is heard"),
-            || asker.events.lock().unwrap().contains(&event).then_some(()),
+            || (heard(linked, event) > 0).then_some(()),
         );
     };
-    asker.events.lock().unwrap().clear();
-    texts.lock().unwrap().push("Bread");
-    link.link.event(&Event::Alerts);
+    for linked in [&asker, &contained] {
+        linked.events.lock().unwrap().clear();
+    }
+    changed.store(true, Ordering::SeqCst);
+    for (event, _) in LISTS {
+        link.link.event(event);
+    }
     link.link.event(&Event::Sandboxes);
-    hears(Event::Sandboxes);
-    assert!(!asker.events.lock().unwrap().contains(&Event::Alerts));
-    link.happened(Event::Alerts);
-    hears(Event::Alerts);
-    let read = read(&asker, "alerts", json!({}));
-    let alerts = read[0]["result"]["alerts"].as_array().unwrap();
-    assert_eq!(alerts.len(), 2, "{read:?}");
+    hears(&asker, &Event::Sandboxes);
+    for (event, method) in LISTS {
+        assert_eq!(heard(&asker, event), 0, "{method} before its copy changed");
+        link.happened(event.clone());
+        hears(&asker, event);
+        let read = read(&asker, method, json!({}));
+        let of_b = read.iter().find(|worker| worker["id"] == b.id).unwrap();
+        assert!(
+            of_b["result"].to_string().contains("AFTER"),
+            "{method}: {of_b}"
+        );
+    }
+    // Comes after all the lists' events, to both.
+    link.link.event(&Event::Projects);
+    for linked in [&asker, &contained] {
+        hears(linked, &Event::Projects);
+    }
+    for (event, method) in LISTS {
+        assert_eq!(heard(&asker, event), 1, "{method}");
+    }
+    let mut events = contained.events.lock().unwrap().clone();
+    // The coordinator's own word that its registry changed comes any time.
+    events.retain(|event| *event != Event::Workers);
+    assert_eq!(events, [Event::Projects]);
 }
 
 /// Its worker's list may still have it: whoever deleted it reads the history next.

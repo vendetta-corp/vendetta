@@ -1303,7 +1303,15 @@ fn a_contained_worker_hears_of_the_fleet_that_projects_changed_alone() {
     };
     let wrapped = vendetta_protocol::worker_key(&other.id, &inner).unwrap();
     let owners = heard(&link_a);
-    assert!(owners.ends_with(&told(&wrapped)), "{owners:?}");
+    // Of its lists they hear once the coordinator has the change (`lists_of_others.rs`).
+    let mut at_once = told(&wrapped).to_vec();
+    at_once.retain(|event| {
+        !matches!(
+            event,
+            Event::History | Event::ProjectFiles | Event::Alerts | Event::Live | Event::Notes
+        )
+    });
+    assert!(owners.ends_with(&at_once), "{owners:?}");
     assert_eq!(heard(&link), [Event::Projects]);
 }
 
@@ -1357,7 +1365,7 @@ fn a_made_host_that_is_away_blocks_no_call_about_a_folder() {
     };
     // A worker is known to be away once it named its places.
     let link = |worker: &StandIn| {
-        let link = worker.link(&coordinator, Arc::new(|_, _| Ok(json!({"files": []}))));
+        let link = worker.link_listing(&coordinator, Arc::new(|_, _| Ok(json!({"files": []}))));
         let places = json!([{"place": "host", "os": "linux"}]);
         let named = json!({"records": [], "places": places, "trust": {}});
         link.call("projects_sync", named).unwrap();
@@ -1594,9 +1602,9 @@ fn only_the_masters_worker_lists_the_master() {
     });
     // First enrolled, so the Master's.
     let maker = StandIn::join(&coordinator, "maker");
-    let link = maker.link(&coordinator, says.clone());
+    let link = maker.link_listing(&coordinator, says.clone());
     let lab = made(&coordinator, &maker, &link, "lab");
-    let _link = lab.link(&coordinator, says);
+    let _link = lab.link_listing(&coordinator, says);
     let a = Worker::start("a", "");
     a.join(&coordinator, "a");
     for (method, list) in [
@@ -1699,11 +1707,35 @@ fn a_contained_worker_that_leaves_as_it_is_asked_offers_no_run_either() {
         json!({"worker": "lab", "method": "create_agent", "params": {"provider": "fixture"}});
     let refused = link_a.call("fleet_call", create).unwrap_err().to_string();
     assert!(refused.starts_with("provisioned_host: "), "{refused}");
-    let _lab = leaves("lab-2");
-    let listed = link_a.call(
-        "fleet_list",
-        json!({"method": "list_projects", "params": {}}),
+
+    // Of what it told, no run is read before, as, or after it leaves.
+    let lab = made(&coordinator, &a, &link_a, "lab-2");
+    let _lab = lab.link_listing(
+        &coordinator,
+        Arc::new(|method, _| match method {
+            "list_projects" => Ok(json!({
+                "runs": [{"kind": "svc"}],
+                "projects": [{"id": "p", "places": [{"place": "host", "kind": "host"},
+                                                    {"place": "svc", "kind": "run"}]}]})),
+            _ => bail!("not served: {method}"),
+        }),
     );
-    let listed = listed.unwrap()["workers"].take();
-    assert!(!listed.to_string().contains("svc"), "{listed}");
+    let offers = || {
+        let projects = json!({"method": "list_projects", "params": {}});
+        let listed = link_a.call("fleet_list", projects).unwrap()["workers"].take();
+        assert!(!listed.to_string().contains("svc"), "{listed}");
+        let mut workers = listed.as_array().unwrap().iter();
+        workers
+            .find(|worker| worker["id"] == lab.id)
+            .map(|worker| worker["result"]["projects"][0]["places"].clone())
+    };
+    assert_eq!(offers(), Some(json!([{"place": "host", "kind": "host"}])));
+    thread::scope(|scope| {
+        let reading = scope.spawn(|| while offers().is_some() {});
+        let (worker_id, token) = (lab.id.clone(), lab.token.clone());
+        let left = client::one_exchange(&coordinator.direct, Own::Leave { worker_id, token });
+        assert_eq!(left.unwrap(), Own::Left);
+        reading.join().unwrap();
+    });
+    assert_eq!(offers(), None);
 }

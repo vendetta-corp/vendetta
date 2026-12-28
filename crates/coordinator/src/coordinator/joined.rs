@@ -349,6 +349,9 @@ impl Joined {
         records.retain(|record| record.id != caller && away(coordinator, &record.id).is_none());
         records.sort_by(|a, b| a.name.cmp(&b.name));
         let workers = records.into_iter().map(|record| {
+            // By the record it is listed for: a contained one that leaves as it is
+            // read is one still.
+            let owners = !record.made();
             let (id, name) = (record.id, record.name);
             let mut answer = match self.present(&id, method) {
                 Ok(answer) => answer,
@@ -363,8 +366,10 @@ impl Joined {
                     entries.truncate(most);
                 }
             }
-            let owners = coordinator.registry.is_owner_worker(&id);
-            let result = route::listed(&route::WRAPPING, &id, owners, method, answer);
+            let mut result = route::listed(&route::WRAPPING, &id, owners, method, answer);
+            if method == "list_projects" && !owners {
+                joins::leave_out_made_runs(&mut result);
+            }
             json!({"id": id, "name": name, "result": result})
         });
         json!({"workers": workers.collect::<Vec<_>>()})
