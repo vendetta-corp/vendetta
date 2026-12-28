@@ -609,6 +609,16 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func addOutgoing(clientId: String, outgoing: String)  -> KitReport
     
     /**
+     * The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
+     */
+    func again(clientId: String, nowMs: Int64)  -> KitReport
+    
+    /**
+     * How long ago a message was first written, for its `send` (`Chat::ago`).
+     */
+    func ago(clientId: String, nowMs: Int64)  -> Int64?
+    
+    /**
      * Applies a frame as the server sent it, in JSON.
      */
     func apply(frame: String)  -> KitReport
@@ -688,9 +698,9 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func forgetDropped(topic: String)  -> KitReport
     
     /**
-     * A message that waited goes now (`Chat::go`).
+     * A message that waited goes now, or fails: this device then keeps it no longer (`Chat::go`).
      */
-    func go(clientId: String)  -> KitReport
+    func go(clientId: String, nowMs: Int64)  -> KitReport
     
     /**
      * Whether the server holds older messages of the chat than those held.
@@ -726,6 +736,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      * Keeps the `send`, in JSON, of a message just put in its chat (`Chat::keep_send`).
      */
     func keepSend(clientId: String, frame: String)  -> KitReport
+    
+    /**
+     * Whether this device still keeps a message (`Chat::keeps`).
+     */
+    func keeps(clientId: String)  -> Bool
     
     func loadChat(key: String, json: String)  -> Bool
     
@@ -919,7 +934,7 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     /**
      * Notes that a send is written to the server (`Chat::went_to`).
      */
-    func wentTo(clientId: String)  -> KitReport
+    func wentTo(clientId: String, nowMs: Int64)  -> KitReport
     
 }
 /**
@@ -993,6 +1008,30 @@ open func addOutgoing(clientId: String, outgoing: String) -> KitReport  {
     uniffi_vendetta_kit_fn_method_chatengine_add_outgoing(self.uniffiClonePointer(),
         FfiConverterString.lower(clientId),
         FfiConverterString.lower(outgoing),$0
+    )
+})
+}
+    
+    /**
+     * The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
+     */
+open func again(clientId: String, nowMs: Int64) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_again(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * How long ago a message was first written, for its `send` (`Chat::ago`).
+     */
+open func ago(clientId: String, nowMs: Int64) -> Int64?  {
+    return try!  FfiConverterOptionInt64.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_ago(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterInt64.lower(nowMs),$0
     )
 })
 }
@@ -1178,12 +1217,13 @@ open func forgetDropped(topic: String) -> KitReport  {
 }
     
     /**
-     * A message that waited goes now (`Chat::go`).
+     * A message that waited goes now, or fails: this device then keeps it no longer (`Chat::go`).
      */
-open func go(clientId: String) -> KitReport  {
+open func go(clientId: String, nowMs: Int64) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_go(self.uniffiClonePointer(),
-        FfiConverterString.lower(clientId),$0
+        FfiConverterString.lower(clientId),
+        FfiConverterInt64.lower(nowMs),$0
     )
 })
 }
@@ -1261,6 +1301,17 @@ open func keepSend(clientId: String, frame: String) -> KitReport  {
     uniffi_vendetta_kit_fn_method_chatengine_keep_send(self.uniffiClonePointer(),
         FfiConverterString.lower(clientId),
         FfiConverterString.lower(frame),$0
+    )
+})
+}
+    
+    /**
+     * Whether this device still keeps a message (`Chat::keeps`).
+     */
+open func keeps(clientId: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_keeps(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),$0
     )
 })
 }
@@ -1704,10 +1755,11 @@ open func wentElsewhere(clientId: String) -> Bool  {
     /**
      * Notes that a send is written to the server (`Chat::went_to`).
      */
-open func wentTo(clientId: String) -> KitReport  {
+open func wentTo(clientId: String, nowMs: Int64) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_went_to(self.uniffiClonePointer(),
-        FfiConverterString.lower(clientId),$0
+        FfiConverterString.lower(clientId),
+        FfiConverterInt64.lower(nowMs),$0
     )
 })
 }
@@ -34106,6 +34158,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_add_outgoing() != 56586) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_again() != 18652) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_ago() != 62312) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_apply() != 20509) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -34154,7 +34212,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_forget_dropped() != 455) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_go() != 61605) {
+    if (uniffi_vendetta_kit_checksum_method_chatengine_go() != 23901) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_has_older() != 36002) {
@@ -34176,6 +34234,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_keep_send() != 46316) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_keeps() != 34019) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_chat() != 23874) {
@@ -34289,7 +34350,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_went_elsewhere() != 41133) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_went_to() != 26275) {
+    if (uniffi_vendetta_kit_checksum_method_chatengine_went_to() != 61469) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitcommandline_answer() != 56025) {
