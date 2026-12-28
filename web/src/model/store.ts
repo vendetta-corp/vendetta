@@ -144,11 +144,11 @@ export class AppStore {
   /** This page's pairing ended, or it only made one: nothing more is saved here. @internal */
   over = false;
   /** @internal */ sendingHeld = false;
-  /** A coordinator pairing's endpoints: which worker serves, and which workers its chats can reach. */
+  /** What the server says of its workers: which of them its chats can reach. */
   endpoints?: Endpoints;
-  /** Whether the paired server is a coordinator: it named workers to fall back to. */
+  /** Whether the server is a coordinator with workers. */
   coordinator = false;
-  /** The worker the app is paired with (`self_worker`): it never falls back. */
+  /** The worker the server is (`self_worker`). */
   pairedWorker?: string;
   server?: string;
   hasCredentials = false;

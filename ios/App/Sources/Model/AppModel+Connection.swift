@@ -6,16 +6,7 @@ import UserNotifications
 
 extension AppModel {
     func forgetReach() {
-        directWorker = nil
         reach = [:]
-    }
-
-    /// The worker serving directly, as the endpoints say.
-    var directId: String? {
-        if let known = directWorker { return known }
-        let id = endpoints?.direct()?.id
-        directWorker = .some(id)
-        return id
     }
 
     /// iOS started the app with no window: it is away, not on screen, until a scene says otherwise.
@@ -54,8 +45,7 @@ extension AppModel {
     /// Connects to the computer the owner chose, and stays with it.
     func hold(_ computer: Computer) {
         if session != nil { linkChanged(.idle) }
-        // Direct to a worker until now, the chats and drafts have its ids: they move over as when it answers again.
-        if direct != nil { carry.switched(from: EndpointCarry.topics(state.topics.values)) }
+        (misses, wasOnline) = (0, false)
         chosen = computer
         session.map { session in Task { await session.stop() } }
         session = nil
@@ -104,18 +94,9 @@ extension AppModel {
 
     static let endpointsKey = "endpoints"
 
-    /// A pairing's endpoints, with the coordinator's workers kept from the last run.
+    /// What the server says of its workers, as kept from the last run.
     private func endpoints(_ url: URL) -> KitEndpoints {
-        var fallback: Int64 = 10_000
-        var retry: Int64 = 30_000
-        #if DEBUG
-            let environment = ProcessInfo.processInfo.environment
-            fallback = environment["VENDETTA_TEST_FALLBACK_MS"].flatMap(Int64.init) ?? fallback
-            retry = environment["VENDETTA_TEST_RETRY_MS"].flatMap(Int64.init) ?? retry
-        #endif
-        // Chosen by the owner, it is never left by itself.
-        if chosen != nil { fallback = .max / 4 }
-        let endpoints = KitEndpoints(coordinator: url.absoluteString, fallbackMs: fallback, retryMs: retry)
+        let endpoints = KitEndpoints(server: url.absoluteString)
         if let saved = defaults.string(forKey: Self.endpointsKey) { _ = endpoints.load(json: saved) }
         return endpoints
     }
@@ -123,7 +104,6 @@ extension AppModel {
     func connect(url: URL, credentials: Credentials) {
         let endpoints = endpoints(url)
         self.endpoints = endpoints
-        direct = nil
         workerLinks = [:]
         pairedWorker = endpoints.pairedWorker()
         sessions += 1
@@ -139,7 +119,7 @@ extension AppModel {
                 return state?.knownKeys() ?? []
             },
             endpoints: endpoints,
-            onEndpoint: { [weak self] worker in await self?.of(run) { $0.endpointChanged(worker, endpoints) } },
+            onWorkers: { [weak self] in await self?.of(run) { $0.workersChanged(endpoints) } },
             liveDiffs: { Self.liveDiffsOn },
             onFrame: { [weak self] frame, text in await self?.take(frame, text: text, from: run) },
             onState: { [weak self] state in await self?.of(run) { $0.linkChanged(state) } })
@@ -301,12 +281,12 @@ extension AppModel {
         defaults.removeObject(forKey: Self.draftsKey)
         defaults.removeObject(forKey: Self.collapsedKey)
         defaults.removeObject(forKey: Self.endpointsKey)
-        direct = nil
         chosen = nil
         computers?.forget()
         server = nil
         hasCredentials = false
         link = .idle
+        (misses, wasOnline) = (0, false)
         path = []
         stacks = [:]
         homeCovered = false
@@ -325,31 +305,26 @@ extension AppModel {
     /// it is drawn with while the workers list has it, and its sandbox; nil off a coordinator
     /// for a host's own agent (#381).
     func place(of topic: Topic) -> AgentPlace? {
-        let worker = namedWorker(topic)
+        let worker = topic.worker
         return AgentPlace(
             worker: worker.map { Self.displayName($0, names: knownWorkerNames) }, sandbox: topic.sandbox?.name,
             icon: worker.flatMap { listedWorkerIcon($0.id) })
     }
 
-    /// The worker a chat names. Off a fleet only the chat itself says one: no endpoint lookup for each row's draw.
-    private func namedWorker(_ topic: Topic) -> WireTopicWorker? {
-        topic.worker ?? (onWorkers ? worker(of: topic) : nil)
-    }
-
     /// The name of the host a chat's agent runs on; nil off a coordinator, where there is one.
     func hostName(_ topic: Topic) -> String? {
-        namedWorker(topic).map { Self.displayName($0, names: knownWorkerNames) }
+        topic.worker.map { Self.displayName($0, names: knownWorkerNames) }
     }
 
     /// The OS of the host a chat's agent runs on, as people name it; nil while the workers list lacks it.
     func hostSystem(_ topic: Topic) -> String? {
-        guard let worker = namedWorker(topic), let os = workers.first(where: { $0.id == worker.id })?.os, !os.isEmpty else { return nil }
+        guard let worker = topic.worker, let os = workers.first(where: { $0.id == worker.id })?.os, !os.isEmpty else { return nil }
         return osName(os: os)
     }
 
     /// The kind of run that host is; nil for any other.
     func runKind(_ topic: Topic) -> WireRunKind? {
-        namedWorker(topic).flatMap { worker in workers.first { $0.id == worker.id }?.run }
+        topic.worker.flatMap { worker in workers.first { $0.id == worker.id }?.run }
     }
 
     /// Whether a chat names the worker its place says, not another its start will run on: that one's agents are not known.
@@ -359,7 +334,7 @@ extension AppModel {
     func sandboxState(_ topic: Topic) -> String? { topic.sandbox.map { $0.stateLabel ?? "running" } }
 
     /// The icon that host is drawn with.
-    func hostIcon(_ topic: Topic) -> String? { namedWorker(topic).flatMap { listedWorkerIcon($0.id) } }
+    func hostIcon(_ topic: Topic) -> String? { topic.worker.flatMap { listedWorkerIcon($0.id) } }
 
     /// A worker's name as a person reads it: never its id, which a server names a worker
     /// by when it has no name for it yet; the coordinator's list's name, else none known.
@@ -369,10 +344,10 @@ extension AppModel {
     }
 
     /// Whether the chats run on more than one worker, one naming none counting as one.
-    static func onWorkers(_ topics: some Sequence<Topic>, worker: (Topic) -> WireTopicWorker? = \.worker) -> Bool {
+    static func onWorkers(_ topics: some Sequence<Topic>) -> Bool {
         var workers = Set<String>()
         for topic in topics {
-            workers.insert(worker(topic)?.id ?? "")
+            workers.insert(topic.worker?.id ?? "")
             if workers.count > 1 { return true }
         }
         return false
@@ -392,10 +367,9 @@ extension AppModel {
 
     /// The worker a chat's agent runs on while it is out of reach (`workerUnreachable`).
     func unreachableWorker(_ topic: Topic?) -> WireTopicWorker? {
-        // Read so a view redraws as the app goes direct, the pairing turns out a worker's, or the worker drops off.
-        _ = direct
+        // Read so a view redraws as the pairing turns out a worker's, or the worker drops off.
         _ = pairedWorker
-        guard let topic, let worker = worker(of: topic) else { return nil }
+        guard let topic, let worker = topic.worker else { return nil }
         _ = workerLinks[worker.id]
         _ = workersAway
         let unreachable = reach[worker.id] ?? {
@@ -424,7 +398,6 @@ extension AppModel {
     /// The note in a read-only chat's composer's place, naming its worker and the one with no
     /// link to the coordinator.
     func unreachableNote(_ name: String) -> String {
-        _ = direct
         _ = pairedWorker
         _ = workerLinks
         return endpoints?.unreachableNote(name: name) ?? workerUnreachableNote(name: name, cutOff: nil)
@@ -473,110 +446,31 @@ extension AppModel {
         guard onWorkers else { return [] }
         var seen: [String: String?] = [:]
         for topic in topics {
-            guard let worker = worker(of: topic) else { continue }
+            guard let worker = topic.worker else { continue }
             let name = Self.displayName(worker, names: knownWorkerNames)
             if seen.index(forKey: name) == nil { seen[name] = .some(listedWorkerIcon(worker.id)) }
         }
         return seen.map { ShownWorker(name: $0.key, icon: $0.value) }.sorted { $0.name < $1.name }
     }
 
-    static let fleetWorkersKey = "fleetWorkers"
-
-    static func savedFleetWorkers(_ defaults: UserDefaults = .standard) -> [String: WireTopicWorker] {
-        let saved = defaults.dictionary(forKey: fleetWorkersKey) as? [String: [String]] ?? [:]
-        return saved.compactMapValues { pair in pair.count == 2 ? WireTopicWorker(id: pair[0], name: pair[1]) : nil }
-    }
-
-    /// On the coordinator: each chat's worker, kept for when the app is direct to one.
-    func rememberFleetWorkers(_ topics: some Sequence<Topic>) {
-        var next = fleetWorkers
-        for topic in topics {
-            if let key = topic.fleetKey, let worker = topic.worker { next[key] = worker }
-        }
-        guard next != fleetWorkers else { return }
-        fleetWorkers = next
-        defaults.set(next.mapValues { [$0.id, $0.name] }, forKey: Self.fleetWorkersKey)
-    }
-
-    /// The worker `topic` runs on: as its endpoint names it, else, direct to a worker,
-    /// the other worker the coordinator named it by (never the direct one, whose own it is).
-    func worker(of topic: Topic) -> WireTopicWorker? {
-        Self.worker(of: topic, direct: directId, fleet: fleetWorkers)
-    }
-
-    static func worker(of topic: Topic, direct: String?, fleet: [String: WireTopicWorker]) -> WireTopicWorker? {
-        if let worker = topic.worker { return worker }
-        guard let direct, let key = topic.fleetKey, let worker = fleet[key], worker.id != direct else { return nil }
-        return worker
-    }
-
-    private func endpointChanged(_ worker: KitWorker?, _ endpoints: KitEndpoints) {
+    /// The server said something of its workers, or a connection to it was answered or failed.
+    private func workersChanged(_ endpoints: KitEndpoints) {
         forgetReach()
         defaults.set(endpoints.save(), forKey: Self.endpointsKey)
         let away = Set(workers.map(\.id).filter { endpoints.workerUnreachable(worker: $0) })
         if away != workersAway { workersAway = away }
-        guard direct != worker else { return }
-        // Each endpoint gives a chat its own id: the chats as they were, until the
-        // new endpoint's snapshot is in and the open chats and drafts move over.
-        carry.switched(from: EndpointCarry.topics(state.topics.values))
-        direct = worker
-    }
-
-
-    /// Once the new endpoint's snapshot is in: each open chat shows its counterpart
-    /// there, or the list when it has none, and each draft waits in its counterpart. A chat
-    /// the new endpoint names by no `fleet_key` yet, as a coordinator just back does until its
-    /// worker lists the chat again, stays open with its draft until it does (`carryNamed`).
-    private func carryOver() {
-        guard let moves = carry.landed(on: EndpointCarry.topics(state.topics.values), drafts: drafts) else { return }
-        apply(moves)
-        guard carry.isWaiting else { return }
-        carryWait?.cancel()
-        carryWait = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(EndpointCarry.waitLimit * 1_000_000_000))
-            guard !Task.isCancelled, let self else { return }
-            // Still named by none: gone from this endpoint, so the list shows instead.
-            let gone = carry.giveUp().filter { self.state.topics[$0] == nil }
-            movingScreens {
-                path.removeAll { if case .topic(let id?) = $0 { return gone.contains(id) } else { return false } }
-                if case .topic(let id?) = selection, gone.contains(id) { selection = nil }
-            }
-        }
-    }
-
-
-    /// The new endpoint named chats that waited since its snapshot: they move to their counterparts.
-    private func carryNamed() {
-        guard carry.isWaiting, let moves = carry.named(on: EndpointCarry.topics(state.topics.values), drafts: drafts) else { return }
-        apply(moves)
-        if !carry.isWaiting { carryWait?.cancel() }
-    }
-
-    private func apply(_ moves: EndpointCarry.Moves) {
-        let carried = moves.drafts
-        if carried != drafts {
-            drafts = carried
-            defaults.set(drafts, forKey: Self.draftsKey)
-        }
-        let routes = path.compactMap { route -> Route? in
-            guard case .topic(let id?) = route else { return route }
-            return moves.waits(id) ? route : moves.open(id).map { .topic($0) }
-        }
-        movingScreens {
-            if routes != path { path = routes }
-            if case .topic(let id?) = selection, !moves.waits(id) {
-                let to = moves.open(id)
-                if to != id { selection = to.map { .topic($0) } }
-            }
-        }
     }
 
     private func linkChanged(_ state: LinkState) {
+        // A wait counts down through many states: it is one try missed.
+        if case .waiting = state { if case .waiting = link {} else { misses += 1 } }
         link = state
         switch state {
-        case .waiting: missed = ""
+        // One that was online may only have blinked.
+        case .waiting: if misses > (wasOnline ? 1 : 0) { missed = "" }
         case .refused(_, let message): missed = message
-        case .online, .idle: missed = nil
+        case .online: (missed, misses, wasOnline) = (nil, 0, true)
+        case .idle: missed = nil
         case .connecting: break
         }
         if state != .online {
@@ -694,13 +588,7 @@ extension AppModel {
         }
         // Cards already held, read back or from before, name the new harnesses too.
         if reworded { change { $0.rewordSecrets() } }
-        if events.contains(where: { $0["type"] == "snapshot" }) {
-            carryOver()
-            openPendingPush()
-        } else if !changes.topics.isEmpty {
-            carryNamed()
-            openPendingPush()
-        }
+        if events.contains(where: { $0["type"] == "snapshot" }) || !changes.topics.isEmpty { openPendingPush() }
         // Read here or anywhere, or answered: those notifications are done.
         cleared.note(events)
         let clears = events.compactMap { event -> DeliveredNotices.Clear? in
@@ -721,7 +609,7 @@ extension AppModel {
             if !links.isEmpty, links != workerLinks { workerLinks = links }
             for worker in listed where worker.name != worker.id { knownWorkerNames[worker.id] = worker.name }
             takeWorkers(latest["workers"])
-            if !away, directId == nil, endpoints?.pairedWorker() == nil { computers?.remember(workers) }
+            if !away, endpoints?.pairedWorker() == nil { computers?.remember(workers) }
         }
         // The session told the endpoints first: a server naming `self_worker` is a worker's pairing.
         if events.contains(where: { ["snapshot", "welcome"].contains($0["type"].string ?? "") }) {
@@ -933,7 +821,7 @@ extension AppModel {
     func sendOwned(_ frame: JSON, clientId: String, files: [OutgoingAttachment] = []) {
         if unanswered[clientId] == nil {
             unansweredCount += 1
-            unanswered[clientId] = Unanswered(frame: frame, server: directId, files: files, order: unansweredCount)
+            unanswered[clientId] = Unanswered(frame: frame, files: files, order: unansweredCount)
         }
         write(clientId)
     }
@@ -943,7 +831,7 @@ extension AppModel {
         let session = session
         Task(priority: .userInitiated) { [weak self] in
             let delivery =
-                await session?.sendChecked(frame) { [weak self] server in await self?.went(clientId, to: server) } ?? .notSent
+                await session?.sendChecked(frame) { [weak self] in await self?.went(clientId) } ?? .notSent
             guard let self, let entry = unanswered[clientId] else { return }
             switch delivery {
             case .written:
@@ -963,11 +851,10 @@ extension AppModel {
         }
     }
 
-    /// Notes the server a send is written to, the only one that knows its ID.
-    private func went(_ clientId: String, to server: String?) {
+    /// Notes that a send is written to the server, the only one that knows its ID.
+    private func went(_ clientId: String) {
         attempted(clientId)
-        unanswered[clientId]?.server = server
-        change(quiet: true) { $0.wentTo(clientId: clientId, server: server) }
+        change(quiet: true) { $0.wentTo(clientId: clientId) }
         scheduleSave()
     }
 
@@ -985,15 +872,14 @@ extension AppModel {
     /// Sends once more, under the same IDs, what the last connection carried
     /// and never heard answered: sends in the order they were made (their
     /// files uploaded again first, resumed when Vendetta holds them whole),
-    /// then stops and interrupts. Each goes again once. Another server never
-    /// had them, and would run what the last one ran already, as this one would
-    /// after a day or a new pairing (`knownAgain`): there they are not confirmed.
+    /// then stops and interrupts. Each goes again once. After a day or a
+    /// new pairing the server would run what it ran already (`knownAgain`): those are not confirmed.
     private func sendUnansweredAgain() {
         // Connected behind another computer for a moment only: what waits here waits for this one to be chosen.
         guard shown else { return }
         left = nil
         for (client, entry) in unanswered.filter({ $0.value.due }).sorted(by: { $0.value.order < $1.value.order }) {
-            guard entry.server == directId, knownAgain(client) else {
+            guard knownAgain(client) else {
                 failLocal(clientId: client, message: ChatState.unconfirmed)
                 continue
             }
@@ -1007,10 +893,6 @@ extension AppModel {
             }
         }
         for (id, entry) in unansweredRequests where entry.due {
-            guard entry.server == directId else {
-                settle(id, .uncertain(Self.droppedReply))
-                continue
-            }
             unansweredRequests[id]?.due = false
             unansweredRequests[id]?.resent = true
             let sent = send(entry.frame)

@@ -398,6 +398,7 @@ extension AppModel {
         all.topics = Set(chat.topics.keys)
         all.chats = Set(chat.messages.keys).union(feeds.keys)
         all.queues = true
+        all.unplaced = true
         project(all, listing: true)
     }
 
@@ -439,13 +440,11 @@ extension AppModel {
         if changed {
             let next = stays ? listing : Listing(chat, list: heldList)
             if next != listing { show(next) } else if !stays { lateListing = nil }
-            let directId = endpoints?.direct()?.id
-            if directId == nil { rememberFleetWorkers(chat.topics.values) }
-            let resolve = { [fleetWorkers] (topic: Topic) in Self.worker(of: topic, direct: directId, fleet: fleetWorkers) }
-            let many = Self.onWorkers(chat.topics.values, worker: resolve)
+            let many = Self.onWorkers(chat.topics.values)
             if many != onWorkers { onWorkers = many }
         }
         if marked { findUnread() }
+        if changes.unplaced, unplaced != chat.unplaced { unplaced = chat.unplaced }
         if synced != !chat.epoch.isEmpty { synced = !chat.epoch.isEmpty }
         if chat.epoch != goneEpoch { refreshGone() }
         // A pushed list replaces the one shown; a read sets it directly.
