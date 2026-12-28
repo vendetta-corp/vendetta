@@ -449,10 +449,9 @@ def wakeups(pids):
     for pid in pids:
         for status in Path(f'/proc/{pid}/task').glob('*/status'):
             try:
-                total[(pid, status.parent.name)] = next(
-                    int(line.split()[1]) for line in status.read_text().splitlines()
-                    if line.startswith('voluntary_ctxt_switches'))
-            except (OSError, StopIteration):
+                lines = dict(line.split(':', 1) for line in status.read_text().splitlines())
+                total[(pid, status.parent.name, lines['Name'].strip())] = int(lines['voluntary_ctxt_switches'])
+            except (OSError, KeyError, ValueError):
                 continue
     return total
 
@@ -1179,9 +1178,11 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
             label += ' (under perf)'
         after, names = tree_cpu(worker.pid)
         threads_after = thread_cpu(parents, names)
-        woken, woken_for = collections.Counter(), time.monotonic() - woken_at
+        woken, woken_threads = collections.Counter(), collections.Counter()
+        woken_for = time.monotonic() - woken_at
         for thread, count in wakeups(parents).items():
             woken[names[thread[0]]] += count - woken_before.get(thread, 0)
+            woken_threads[(names[thread[0]], thread[2])] += count - woken_before.get(thread, 0)
         if futexes:
             subprocess.run(['sudo', '-n', 'kill', '-INT', str(futexes.pid)], capture_output=True)
             _, err = futexes.communicate(timeout=30)
@@ -1208,6 +1209,8 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
               + '  '.join(f'{name}={100 * v / args.seconds:.2f}%' for name, v in by.most_common(12)))
         print(f'wake-ups {label}: {sum(woken.values()) / woken_for:.1f} a second  '
               + '  '.join(f'{name}={count / woken_for:.1f}' for name, count in woken.most_common(12)))
+        print(f'thread wake-ups {label}: ' + '  '.join(f'{process}/{thread}={count / woken_for:.1f}'
+                                                       for (process, thread), count in woken_threads.most_common(16)))
         memory = collections.Counter()
         for pid in after:
             memory[names[pid]] += pss(pid)
