@@ -1,0 +1,57 @@
+// What a word from an agent draws again: its own row, and nothing of the list.
+import type { FunctionComponent } from "react";
+import { expect, test, vi } from "vitest";
+import { all, mock, openApp, waitFor } from "../test/app";
+
+const seen = vi.hoisted(() => ({ rows: [] as string[], kit: [] as string[] }));
+
+vi.mock("./MessageRow", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./MessageRow")>();
+  const { memo } = await import("react");
+  const draw = (real.MessageRow as unknown as { type: FunctionComponent<{ message: { id: string } }> }).type;
+  return {
+    ...real,
+    MessageRow: memo(function Counted(props: { message: { id: string } }) {
+      seen.rows.push(props.message.id);
+      return draw(props);
+    }),
+  };
+});
+
+vi.mock("../kit/rust", async (importOriginal) => {
+  const real = await importOriginal<Record<string, (...args: unknown[]) => unknown>>();
+  const counted = Object.fromEntries(
+    ["listView", "listSections", "projectSummaries", "listSiblings"].map((name) => [name, (...args: unknown[]) => (seen.kit.push(name), real[name](...args))]),
+  );
+  return { ...real, ...counted };
+});
+
+test("a message in the open chat draws its own row, and those before the last not again", async () => {
+  const { store } = await openApp("#/topic/t4");
+  await mock("/say?topic=t4&text=First");
+  await waitFor(() => expect(store.state.messages.t4.at(-1)?.text).toBe("First"));
+  await waitFor(() => expect(all(".chat__scroll [data-message]").at(-1)).toHaveTextContent("First"));
+  const before = all(".chat__scroll [data-message]").map((row) => row.dataset.message!);
+  expect(before.length).toBeGreaterThan(3);
+  seen.rows.length = 0;
+  await mock("/say?topic=t4&text=Second");
+  await waitFor(() => expect(all(".chat__scroll [data-message]").at(-1)).toHaveTextContent("Second"));
+  expect(seen.rows).toContain(all(".chat__scroll [data-message]").at(-1)!.dataset.message);
+  // The one before it may draw again: the new one follows it.
+  expect(seen.rows.filter((id) => before.slice(0, -1).includes(id))).toEqual([]);
+});
+
+for (const listBy of ["state", "project"])
+  test(`one more message in an unread chat works out nothing of the list by ${listBy}`, async () => {
+    const { store } = await openApp("#/", { prefs: { listBy: JSON.stringify(listBy) } });
+    const say = async (text: string) => {
+      await mock(`/say?topic=t4&text=${text}`);
+      await waitFor(() => expect(store.state.messages.t4.at(-1)?.text).toBe(text));
+      await waitFor(() => expect(all(".sidebar .row--chat").some((row) => row.textContent?.includes(text))).toBe(true));
+    };
+    await say("First");
+    await waitFor(() => expect(store.history).toBeDefined());
+    seen.kit.length = 0;
+    await say("Second");
+    expect(seen.kit).toEqual([]);
+  });

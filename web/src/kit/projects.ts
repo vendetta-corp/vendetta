@@ -48,7 +48,7 @@ type KitSummary = { counts: [CountedState, number][]; exited: number; spoken: st
  * sections too. `tree` should list exited chats, so their projects count
  * them; a conversation whose chat the app holds counts there.
  */
-export function projectSummaries(state: ChatState, tree: Tree, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): ProjectSummary[] {
+export function projectSummaries(state: Pick<ChatState, "topics">, tree: Tree, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): ProjectSummary[] {
   const sections = tree.sections;
   const kits = JSON.parse(
     kit.projectSummaries(
