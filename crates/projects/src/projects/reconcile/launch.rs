@@ -50,6 +50,20 @@ impl Reconciler {
             run.next = Some(Instant::now() + backoff(run.quick));
             return Ok(());
         }
+        // Asked before the fence: nothing starts while its worker is slow to
+        // answer, and a worker that stops meanwhile leaves no start behind.
+        let history = match (&declared.session_id, &sandbox) {
+            (Some(_), Some(place)) if worker.is_some() => {
+                match self.history_elsewhere(declared, place) {
+                    Ok(history) => history,
+                    Err(error) => {
+                        self.wait_for_place(key, &error);
+                        return Ok(());
+                    }
+                }
+            }
+            _ => Value::Null,
+        };
         // The fence, set only while it is as this pass saw it: an owner who
         // paused or deleted it since wins. Until it clears, its outcome is unknown.
         let Some(declared) = bindings::update(|store| {
@@ -76,7 +90,7 @@ impl Reconciler {
         let choice = choice_for(spec, store, &declared.folder, project);
         let result = match (&declared.session_id, &sandbox) {
             (Some(_), Some(place)) if worker.is_some() => {
-                self.resume_elsewhere(declared, spec, place, heartbeat)
+                self.resume_elsewhere(declared, spec, place, &history, heartbeat)
             }
             (None, Some(place)) if worker.is_some() => self.fresh_elsewhere(
                 spec,
@@ -176,13 +190,7 @@ impl Reconciler {
                 bindings::closed_there(&folder, &id, claimed, &process)?;
             }
             Err(Failed::Away(error)) => {
-                // Not known to have exited: listed again, it runs on.
-                run.ended = None;
-                run.note = Some(format!("{error:#}").chars().take(300).collect());
-                run.waits += 1;
-                run.next = Some(Instant::now() + backoff(run.waits.min(3)));
-                // No start: it takes no turn of the others'.
-                self.starts.pop_back();
+                self.wait_for_place((folder.clone(), id.clone()), &error);
                 bindings::update(|store| {
                     if let Some(agent) = claimed_binding(store, &folder, &id, claimed) {
                         agent.starting = None;
@@ -214,6 +222,33 @@ impl Reconciler {
             }
         }
         Ok(())
+    }
+
+    /// It cannot be asked how it ended where it ran: nothing started, and it is
+    /// asked again later.
+    fn wait_for_place(&mut self, key: (String, String), error: &anyhow::Error) {
+        let run = self.runs.entry(key).or_default();
+        // Not known to have exited: listed again, it runs on.
+        run.ended = None;
+        run.note = Some(format!("{error:#}").chars().take(300).collect());
+        run.waits += 1;
+        run.next = Some(Instant::now() + backoff(run.waits.min(3)));
+        // No start: it takes no turn of the others'.
+        self.starts.pop_back();
+    }
+
+    /// What the worker of `place` has of `declared`'s conversation. Asked of it by
+    /// key, which finds one of any age while its transcript is kept: a listing holds
+    /// only each worker's newest journals of the week. A worker that cannot be asked
+    /// fails the call.
+    fn history_elsewhere(&mut self, declared: &Declared, place: &str) -> Result<Value> {
+        let Some(conversation) = &declared.conversation_key else {
+            return Ok(Value::Null);
+        };
+        let worker = place.split('/').next().unwrap_or_default();
+        self.routed()?
+            .call("list_history", json!({"conversation_key": conversation}))
+            .map_err(|error| unread(worker, &error))
     }
 
     fn fresh(
@@ -505,6 +540,7 @@ impl Reconciler {
         declared: &Declared,
         spec: &file::Agent,
         place: &str,
+        history: &Value,
         heartbeat: &vendetta_protocol_rt::Heartbeat,
     ) -> std::result::Result<Started, Failed> {
         let conversation = declared
@@ -514,12 +550,6 @@ impl Reconciler {
             .map_err(Failed::Certain)?;
         let worker = place.split('/').next().unwrap_or_default().to_owned();
         let control = self.routed().map_err(Failed::Certain)?;
-        // Asked of its worker by key, which finds one of any age while its
-        // transcript is kept: a listing holds only each worker's newest
-        // journals of the week. A worker that cannot be asked fails the call.
-        let history = control
-            .call("list_history", json!({"conversation_key": conversation}))
-            .map_err(|error| unread(&worker, &error))?;
         let Some(entry) = history["entries"]
             .as_array()
             .into_iter()
@@ -591,7 +621,7 @@ impl Reconciler {
                 json!({"conversation_key": inner}),
                 SANDBOX_HISTORY_CALL,
             )
-            .map_err(|error| unread(sandbox, &error))?;
+            .map_err(|error| Failed::Away(unread(sandbox, &error)))?;
         let listed = |history: &Value, key: &str| {
             history["entries"]
                 .as_array()
@@ -666,11 +696,9 @@ pub(super) enum Failed {
 
 /// `place`'s history could not be read: the owner reads that it is waited for,
 /// the log why.
-fn unread(place: &str, error: &anyhow::Error) -> Failed {
+fn unread(place: &str, error: &anyhow::Error) -> anyhow::Error {
     eprintln!("Project files: {place}'s history cannot be read now: {error:#}");
-    Failed::Away(anyhow::anyhow!(
-        "waits for {place}, whose history can't be read now"
-    ))
+    anyhow::anyhow!("waits for {place}, whose history can't be read now")
 }
 
 /// Refuses to resume a conversation whose `entry` in `place`'s history runs: it did not exit,

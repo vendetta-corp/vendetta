@@ -282,6 +282,97 @@ fn backoff_grows_and_caps() {
     assert_eq!(backoff(9), Duration::from_secs(600));
 }
 
+/// A handle whose calls `answer` answers, told whether each is within a read.
+struct SpyHandle {
+    in_read: bool,
+    answer: Box<dyn FnMut(bool, &str) -> Result<Value>>,
+}
+
+impl vendetta_agents::agents::handle::Handle for SpyHandle {
+    fn call(&mut self, name: &str, _arguments: Value) -> Result<Value> {
+        (self.answer)(self.in_read, name)
+    }
+    fn read(&mut self, read: &mut dyn FnMut(&mut dyn vendetta_agents::agents::handle::Handle)) {
+        self.in_read = true;
+        read(self);
+        self.in_read = false;
+    }
+    fn terminals(&self) -> &vendetta_agents::terminals::terminal::Terminals {
+        unreachable!()
+    }
+    fn auto_delete_view(
+        &mut self,
+    ) -> Result<(
+        Vec<vendetta_protocol::history::Entry>,
+        Option<&'static str>,
+        String,
+    )> {
+        unreachable!()
+    }
+    fn integration_replaced(&mut self, _: &str) -> bool {
+        unreachable!()
+    }
+    fn restart(
+        &mut self,
+        _: &str,
+        _: vendetta_agents::agents::handle::RestartBy,
+    ) -> Result<vendetta_protocol::rpc::agents::Restarted> {
+        unreachable!()
+    }
+    fn send_as(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: vendetta_protocol::rpc::conversation::Origin,
+    ) -> Result<Value> {
+        unreachable!()
+    }
+    fn send_as_worker(&mut self, _: &str, _: &str, _: Own) -> Result<Value> {
+        unreachable!()
+    }
+    fn stop_and_delete(
+        &mut self,
+        _: &str,
+        _: &[Value],
+        _: bool,
+    ) -> Result<std::result::Result<usize, &'static str>> {
+        unreachable!()
+    }
+    fn tell_master(&mut self, _: &str, _: Own) -> Option<String> {
+        unreachable!()
+    }
+    fn tell_team_update(&mut self, _: &str, _: &str) -> Option<String> {
+        unreachable!()
+    }
+    fn tell_elsewhere(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> vendetta_agents::agents::relay::Told {
+        unreachable!()
+    }
+}
+
+impl Handle for SpyHandle {
+    fn close_idle_declared(
+        &mut self,
+        _id: &str,
+        _activity_key: &str,
+    ) -> Result<vendetta_protocol::rpc::agents::ClosedIdle> {
+        unreachable!()
+    }
+    fn create_for(&mut self, _manager: &str, _arguments: Value) -> Result<Value> {
+        unreachable!()
+    }
+    fn schedule_agents(&mut self) -> Result<Value> {
+        unreachable!()
+    }
+    fn schedule_agents_launching(&mut self, _launched: Option<(&str, &str)>) -> Result<Value> {
+        unreachable!()
+    }
+}
+
 #[test]
 fn await_listed_polls_freshly_while_listed_reuses_scans() {
     vendetta_layers_testing::serve();
@@ -292,112 +383,30 @@ fn await_listed_polls_freshly_while_listed_reuses_scans() {
         Ok(())
     })
     .unwrap();
-    struct SpyHandle {
-        in_read: bool,
-        calls_in_read: usize,
-        calls_direct: usize,
-    }
-    impl vendetta_agents::agents::handle::Handle for SpyHandle {
-        fn call(&mut self, name: &str, _arguments: Value) -> Result<Value> {
-            assert_eq!(name, "list_agents");
-            if self.in_read {
-                self.calls_in_read += 1;
-            } else {
-                self.calls_direct += 1;
-            }
-            Ok(json!({"agents": [{
+    let calls = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
+    let mut spy = SpyHandle {
+        in_read: false,
+        answer: Box::new({
+            let calls = calls.clone();
+            move |in_read, name| {
+                assert_eq!(name, "list_agents");
+                let (read, direct) = calls.get();
+                calls.set(if in_read {
+                    (read + 1, direct)
+                } else {
+                    (read, direct + 1)
+                });
+                Ok(json!({"agents": [{
                 "id": "a1",
                 "process_key": "p1",
                 "conversation_key": "c1",
                 "session_id": "s1",
-            }]}))
-        }
-        fn read(&mut self, read: &mut dyn FnMut(&mut dyn vendetta_agents::agents::handle::Handle)) {
-            self.in_read = true;
-            read(self);
-            self.in_read = false;
-        }
-        fn terminals(&self) -> &vendetta_agents::terminals::terminal::Terminals {
-            unreachable!()
-        }
-        fn auto_delete_view(
-            &mut self,
-        ) -> Result<(
-            Vec<vendetta_protocol::history::Entry>,
-            Option<&'static str>,
-            String,
-        )> {
-            unreachable!()
-        }
-        fn integration_replaced(&mut self, _: &str) -> bool {
-            unreachable!()
-        }
-        fn restart(
-            &mut self,
-            _: &str,
-            _: vendetta_agents::agents::handle::RestartBy,
-        ) -> Result<vendetta_protocol::rpc::agents::Restarted> {
-            unreachable!()
-        }
-        fn send_as(
-            &mut self,
-            _: &str,
-            _: &str,
-            _: vendetta_protocol::rpc::conversation::Origin,
-        ) -> Result<Value> {
-            unreachable!()
-        }
-        fn send_as_worker(&mut self, _: &str, _: &str, _: Own) -> Result<Value> {
-            unreachable!()
-        }
-        fn stop_and_delete(
-            &mut self,
-            _: &str,
-            _: &[Value],
-            _: bool,
-        ) -> Result<std::result::Result<usize, &'static str>> {
-            unreachable!()
-        }
-        fn tell_master(&mut self, _: &str, _: Own) -> Option<String> {
-            unreachable!()
-        }
-        fn tell_team_update(&mut self, _: &str, _: &str) -> Option<String> {
-            unreachable!()
-        }
-        fn tell_elsewhere(
-            &mut self,
-            _: &str,
-            _: &str,
-            _: &str,
-        ) -> vendetta_agents::agents::relay::Told {
-            unreachable!()
-        }
-    }
-    impl Handle for SpyHandle {
-        fn close_idle_declared(
-            &mut self,
-            _id: &str,
-            _activity_key: &str,
-        ) -> Result<vendetta_protocol::rpc::agents::ClosedIdle> {
-            unreachable!()
-        }
-        fn create_for(&mut self, _manager: &str, _arguments: Value) -> Result<Value> {
-            unreachable!()
-        }
-        fn schedule_agents(&mut self) -> Result<Value> {
-            unreachable!()
-        }
-        fn schedule_agents_launching(&mut self, _launched: Option<(&str, &str)>) -> Result<Value> {
-            unreachable!()
-        }
-    }
-    let mut spy = SpyHandle {
-        in_read: false,
-        calls_in_read: 0,
-        calls_direct: 0,
+                }]}))
+            }
+        }),
     };
     assert_eq!(listed(&mut spy).len(), 1);
-    assert_eq!((spy.calls_in_read, spy.calls_direct), (1, 0));
+    assert_eq!(calls.get(), (1, 0));
 
     let heartbeat = vendetta_protocol_rt::Heartbeat::new("test", Duration::from_secs(60));
     let found = await_listed(
@@ -411,7 +420,73 @@ fn await_listed_polls_freshly_while_listed_reuses_scans() {
     )
     .unwrap();
     assert_eq!(found.id, "a1");
-    assert_eq!((spy.calls_in_read, spy.calls_direct), (1, 1));
+    assert_eq!(calls.get(), (1, 1));
+}
+
+#[test]
+fn a_start_elsewhere_is_claimed_only_once_its_history_was_read() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let folder = folder.to_str().unwrap().to_owned();
+    let made = vendetta_instance::command("git")
+        .args(["init", "-q", &folder])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    let trusted = json!({"trusted_ms": 1, "approved": ["agent:a"]});
+    let shared = [(file::project_key(&folder).unwrap(), trusted)];
+    file::adopt_trust(shared.into_iter().collect()).unwrap();
+    let mut declared = bound(&folder, Some("s1"));
+    declared.conversation_key = Some("c1".into());
+    declared.place = Some(bindings::Placed {
+        place: "b".into(),
+        root: folder.clone(),
+        ..Default::default()
+    });
+    let store = bindings::update(|store| {
+        store.agents.push(declared.clone());
+        Ok(store.clone())
+    })
+    .unwrap();
+    let starting = || bindings::store().unwrap().agents[0].starting;
+    let mut reconciler = Reconciler::new(PathBuf::new(), Arc::new(|_, _| {}), None);
+    reconciler.fleet.insert("b".into());
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    reconciler.routed = Some(Box::new(SpyHandle {
+        in_read: false,
+        answer: Box::new({
+            let asked = asked.clone();
+            move |_, name| {
+                asked
+                    .borrow_mut()
+                    .push((name.to_owned(), starting().is_some()));
+                match (name, asked.borrow().len()) {
+                    ("list_history", 1) => anyhow::bail!("worker_unreachable: b"),
+                    ("list_history", _) => Ok(json!({"entries": [
+                        {"id": "h1", "conversation_key": "c1", "exited": true}
+                    ]})),
+                    _ => anyhow::bail!("refused"),
+                }
+            }
+        }),
+    }));
+    let spec = checked_one(&folder, "a", "fixture").agents.remove(0);
+    let heartbeat = vendetta_protocol_rt::Heartbeat::new("test", Duration::from_secs(60));
+    // A worker that ended while it waited for the answer would leave no start.
+    for _ in 0..2 {
+        reconciler
+            .launch(&declared, &spec, "shop", &store, &heartbeat)
+            .unwrap();
+    }
+    let calls = [
+        ("list_history", false),
+        ("list_history", false),
+        ("resume_agent", true),
+    ];
+    let calls = calls.map(|(name, claimed)| (name.to_owned(), claimed));
+    assert_eq!(*asked.borrow(), calls);
+    assert_eq!(bindings::store().unwrap().agents[0].failed, None);
 }
 
 fn checked_one(folder: &str, id: &str, provider: &str) -> Checked {
