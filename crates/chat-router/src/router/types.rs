@@ -616,19 +616,6 @@ pub(super) struct UpdateClaim {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct NoticeIntent {
-    #[cfg(feature = "testing")]
-    pub destination: Destination,
-    #[cfg(not(feature = "testing"))]
-    pub(crate) destination: Destination,
-    #[cfg(feature = "testing")]
-    pub chunk: usize,
-    #[cfg(not(feature = "testing"))]
-    pub(crate) chunk: usize,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ProjectGroup {
     /// Its key: the project's record id, or a project name (a
     /// [`crate::shared_project`] for another person's).

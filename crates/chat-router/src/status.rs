@@ -112,8 +112,7 @@ impl Router {
                     Some(Pending::Interrupt { sequence }) => sequence != update.sequence,
                     Some(_) => false,
                 }
-                && !topic.question_pending
-                && !self.notice_pending(&update.destination),
+                && !topic.question_pending,
             "Status control is blocked"
         );
         let key = topic.conversation_key.clone();
@@ -315,8 +314,7 @@ impl Router {
                         && unique(agents, agent)
                 })
             });
-            let uncertain =
-                topic.pending.is_some() || topic.superseded || self.notice_pending(&destination);
+            let uncertain = topic.pending.is_some() || topic.superseded;
             let project = destination
                 .group
                 .as_deref()
@@ -429,9 +427,9 @@ impl Router {
                     StatusKind::Question => Some(
                         "Answer in the agent terminal; no native question menu is currently available here.",
                     ),
-                    StatusKind::Blocked => Some(
-                        "A notice delivery is unconfirmed. It will not be repeated automatically.",
-                    ),
+                    StatusKind::Blocked => {
+                        Some("A previous operation is unresolved. Input remains paused.")
+                    }
                     StatusKind::Unknown => Some(
                         "The agent state could not be verified. Refresh checks status without sending input.",
                     ),
