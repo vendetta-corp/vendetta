@@ -513,7 +513,7 @@ pub(crate) fn wake_in(store: &mut Store, keys: &[&str], now: i64) -> Option<(Str
 vendetta_instance::instance_local! {
     /// Team updates held for an idle-stopped manager the relay wakes: the
     /// reconciler starts it and gives them once it takes input. In memory: a
-    /// worker restart loses them.
+    /// worker restart loses them. Only where messages are not saved.
     pub static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
 }
 /// The most updates held for one agent; older ones give way.
@@ -527,27 +527,43 @@ pub struct Held {
     pub updates: Vec<String>,
 }
 
-/// A team update for `manager`, a declared agent that is idle-stopped or
-/// starting again: held, and the agent woken, so it gets the update once it
-/// takes input. False when no such binding names it.
-pub fn hold_for_wake(manager: &str, text: &str) -> Result<bool> {
+fn wakes(agent: &Declared, manager: &str) -> bool {
+    agent.active()
+        && agent.names(manager)
+        && !agent.paused
+        && agent.failed.is_none()
+        && (agent.idle_stopped || agent.starting.is_some())
+}
+
+/// The declared agent `manager` names, when it is idle-stopped or starting again.
+pub fn stopped_while_idle(manager: &str) -> Result<Option<Declared>> {
+    let agents = store()?.agents;
+    Ok(agents.into_iter().find(|agent| wakes(agent, manager)))
+}
+
+/// Wakes that agent: its folder and id. None when no such binding names it.
+pub fn wake(manager: &str) -> Result<Option<(String, String)>> {
     let woken = update(|store| {
-        let Some(agent) = store.agents.iter_mut().find(|agent| {
-            agent.active()
-                && agent.names(manager)
-                && !agent.paused
-                && agent.failed.is_none()
-                && (agent.idle_stopped || agent.starting.is_some())
-        }) else {
+        let Some(agent) = store.agents.iter_mut().find(|agent| wakes(agent, manager)) else {
             return Ok(None);
         };
         agent.idle_stopped = false;
         Ok(Some((agent.folder.clone(), agent.id.clone())))
     })?;
-    let Some((folder, id)) = woken else {
+    if let Some(woken) = &woken {
+        RESTARTS.lock().unwrap().push(woken.clone());
+        bump();
+    }
+    Ok(woken)
+}
+
+/// A team update for `manager`, a declared agent that is idle-stopped or
+/// starting again: held, and the agent woken, so it gets the update once it
+/// takes input. False when no such binding names it.
+pub fn hold_for_wake(manager: &str, text: &str) -> Result<bool> {
+    let Some((folder, id)) = wake(manager)? else {
         return Ok(false);
     };
-    RESTARTS.lock().unwrap().push((folder.clone(), id.clone()));
     let mut held = HELD.lock().unwrap();
     match held
         .iter_mut()

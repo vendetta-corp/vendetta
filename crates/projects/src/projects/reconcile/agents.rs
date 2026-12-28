@@ -412,7 +412,7 @@ impl Reconciler {
             let manager = manager.to_owned();
             heartbeat.beat();
             let refused = match self.control() {
-                Ok((control, _)) => control.tell_team_update(&manager, &text),
+                Ok((control, _)) => control.tell_team_update(&manager, &text, &[]),
                 Err(error) => Some(format!("{error:#}")),
             };
             heartbeat.beat();
