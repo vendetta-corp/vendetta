@@ -174,6 +174,10 @@ struct Index {
     /// rather than unknown.
     #[serde(default)]
     removed: VecDeque<String>,
+    /// The recordings, by hash, of each of the owner's messages that waits for its words: they stay
+    /// whatever else needs room.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    awaited: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -401,6 +405,13 @@ fn evict(index: &mut Index, keep: &str) -> Vec<(String, Meta)> {
             .blobs
             .iter()
             .filter(|(sha, _)| sha.as_str() != keep)
+            .filter(|(sha, _)| {
+                !index
+                    .awaited
+                    .values()
+                    .flatten()
+                    .any(|awaited| awaited == *sha)
+            })
             .min_by_key(|(_, meta)| meta.pinned_ms)
             .map(|(sha, _)| sha.clone())
         else {
@@ -508,6 +519,36 @@ impl Store {
             .read_to_end(&mut bytes)
             .ok()?;
         (bytes.len() as u64 == meta.size).then_some((bytes, meta))
+    }
+
+    /// The clips `ids` stay until the owner's `message` has their words ([`Self::have_words`]).
+    pub(crate) fn await_words(&mut self, message: &str, ids: &[String]) -> Result<()> {
+        let shas = ids.iter().filter(|id| is_clip(id));
+        let shas: Vec<String> = shas
+            .filter_map(|id| Some(self.find(id)?.0.clone()))
+            .collect();
+        if shas.is_empty() || self.index.awaited.get(message) == Some(&shas) {
+            return Ok(());
+        }
+        self.apply("", |index| {
+            index.awaited.insert(message.to_owned(), shas);
+            Ok(())
+        })
+    }
+
+    /// `message` has its words, or never gets them: its clips stay as long as any other copy.
+    pub(crate) fn have_words(&mut self, message: &str) -> Result<()> {
+        if !self.index.awaited.contains_key(message) {
+            return Ok(());
+        }
+        self.apply("", |index| {
+            index.awaited.remove(message);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn awaiting_words(&self) -> Vec<String> {
+        self.index.awaited.keys().cloned().collect()
     }
 
     /// Keeps an owner's voice recording, a voice note or a marked send's clip,
@@ -1595,6 +1636,33 @@ mod tests {
                 .is_err()
         );
         assert!(store.index.exports.is_empty());
+    }
+
+    /// Whatever needs room, a recording stays until its message has its words, over a restart too.
+    #[test]
+    fn a_recording_stays_until_its_message_has_its_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = dir.path().join("media");
+        let mut store = Store::open(directory.clone()).unwrap();
+        let clip = |store: &mut Store, bytes: &[u8]| {
+            let id = store.pin_clip(bytes, "audio/wav", None, Some(1), None);
+            id.unwrap()
+        };
+        let (kept, other) = (clip(&mut store, b"kept"), clip(&mut store, b"other"));
+        store.await_words("7", std::slice::from_ref(&kept)).unwrap();
+        let fill = |store: &mut Store, from: usize| {
+            for number in from..from + MAX_FILES {
+                clip(store, format!("{number}").as_bytes());
+            }
+        };
+        fill(&mut store, 0);
+        assert!(store.read_clip(&kept).is_some() && store.read_clip(&other).is_none());
+        let mut store = Store::open(directory).unwrap();
+        assert_eq!(store.awaiting_words(), ["7"]);
+        store.have_words("7").unwrap();
+        assert!(store.read_clip(&kept).is_some() && store.awaiting_words().is_empty());
+        fill(&mut store, MAX_FILES);
+        assert!(store.read_clip(&kept).is_none());
     }
 
     #[test]

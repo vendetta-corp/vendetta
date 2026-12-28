@@ -2,7 +2,7 @@
 //! `projects::handle`), and how areas open one.
 
 use super::{Control, conversation};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 use vendetta_agents::agents::handle::{self as agents, Open};
@@ -260,8 +260,13 @@ impl vendetta_people::people::sandboxes::route::Handle for Control {
         chat: Option<vendetta_people::people::sandboxes::route::saved::Chat>,
         args: &Value,
     ) -> Result<Option<Value>> {
-        let args = serde_json::from_value(args.clone())?;
+        let args: vendetta_protocol::rpc::conversation::SendMessage =
+            serde_json::from_value(args.clone())?;
         let sent = conversation::inbox::take_for_sandbox(self, chat, &args)?;
+        ensure!(
+            sent.is_some() || args.recordings.is_empty(),
+            conversation::prompts::NOT_HEARD
+        );
         Ok(sent.map(serde_json::to_value).transpose()?)
     }
 

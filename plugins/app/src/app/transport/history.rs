@@ -229,7 +229,9 @@ impl App {
                 .find(|(mark, _)| *mark == spoken.mark)
                 .map(|(_, text)| text.clone());
         }
-        message.same.push(key.into());
+        if !key.is_empty() {
+            message.same.push(key.into());
+        }
         state.emit_edit(&topic, message_id);
         drop(state);
         self.hub.changed.notify_all();

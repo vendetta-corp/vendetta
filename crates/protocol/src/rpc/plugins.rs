@@ -661,6 +661,9 @@ pub struct PromptState {
     pub origin: super::conversation::Origin,
     /// Its text's hash, never the text.
     pub text_hash: String,
+    /// While it waits for their words: the recordings its sender keeps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recordings: Vec<String>,
 }
 
 /// How many devices are in command mode now.

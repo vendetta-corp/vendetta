@@ -190,6 +190,8 @@ pub(crate) struct Prompt {
     pub(crate) request: Option<String>,
     /// The files its text names, by their paths there.
     pub(crate) files: Vec<String>,
+    /// The recordings whose words it lacks yet, by their places.
+    pub(crate) recordings: Vec<vendetta_protocol::rpc::conversation::Recording>,
     /// It was sent once its agent had ended or was being stopped: its worker starts that again for
     /// it, or gives it to the one that runs its conversation by then.
     pub(crate) ended: bool,
@@ -454,6 +456,9 @@ impl Backend {
                 params["request"] = json!(request);
                 if !prompt.files.is_empty() {
                     params["files"] = json!(prompt.files);
+                }
+                if !prompt.recordings.is_empty() {
+                    params["recordings"] = json!(prompt.recordings);
                 }
             }
             params

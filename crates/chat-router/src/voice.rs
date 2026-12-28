@@ -358,7 +358,7 @@ impl Router {
         } = target;
         let marked = kinds.iter().any(|kind| matches!(kind, ClipKind::Mark(_)));
         let texts = match outcome {
-            crate::spoken::Outcome::Failed(why) => {
+            crate::spoken::Outcome::Failed(why) | crate::spoken::Outcome::Unreachable(why) => {
                 return if marked {
                     self.refuse_settled(&update, Refusal::VoiceFailed, &why)
                 } else {

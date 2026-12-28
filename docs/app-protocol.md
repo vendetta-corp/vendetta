@@ -1311,7 +1311,9 @@ voice notes, with `duration` in seconds):
 Before the prompt goes, the server transcribes the clips with the configured
 `[plugins.speech.transcription]`, two at a time across every chat, with the same checks of the
 audio and its text as a voice note. Other chats are served meanwhile; the same
-chat's later messages wait and go after it, in order. A restart meanwhile rejects
+chat's later messages wait and go after it, in order. To an agent that saves voice (`saves_voice`,
+[control protocol](protocol.md)) it is `accepted` at once, as a voice note is, waits in the agent's log through restarts,
+and lets later messages go ahead once speech was away for two minutes. For any other agent a restart meanwhile rejects
 the send with a notice, and reports the messages waiting behind it as unsent. Each clip keeps the transcriber's own deadline,
 and the whole send has 600 s from the first clip's start. Once every transcript is
 in, the agent is checked again, as after a voice note. Any failure, a changed agent,

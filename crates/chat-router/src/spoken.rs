@@ -102,6 +102,8 @@ pub enum Outcome {
     Heard(Vec<Said>),
     /// Why the send fails; nothing reaches the agent.
     Failed(String),
+    /// The same, where another try may do better: speech could not be reached.
+    Unreachable(String),
 }
 
 /// One send's recordings being transcribed.
@@ -200,7 +202,7 @@ impl Job {
                 Ok((index, Err(error))) => {
                     // Transcription errors never carry headers or bodies (crates/transcription/src/http.rs).
                     eprintln!("Transcribing {} failed: {error:#}", self.labels[index]);
-                    return Some(self.fail(format!(
+                    return Some(self.unreachable(format!(
                         "Transcribing {} failed: {error:#}. Check the configured transcription service, then send the {subject} again. Nothing was sent.",
                         self.labels[index]
                     )));
@@ -225,11 +227,16 @@ impl Job {
             ));
         }
         (now >= self.deadline).then(|| {
-            self.fail(format!(
+            self.unreachable(format!(
                 "Transcribing the {subject}'s voice took longer than {} seconds. Nothing was sent; send it again.",
                 DEADLINE.as_secs()
             ))
         })
+    }
+
+    fn unreachable(&mut self, why: String) -> Outcome {
+        self.cancel.store(true, Ordering::Relaxed);
+        Outcome::Unreachable(why)
     }
 
     fn fail(&mut self, why: String) -> Outcome {
@@ -331,7 +338,7 @@ mod tests {
                             ["heard", "heard"]
                         );
                     }
-                    Some(Outcome::Failed(why)) => panic!("{why}"),
+                    Some(Outcome::Failed(why) | Outcome::Unreachable(why)) => panic!("{why}"),
                     None => {
                         assert!(started.elapsed() < Duration::from_secs(30));
                         std::thread::sleep(Duration::from_millis(2));

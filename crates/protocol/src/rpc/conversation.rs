@@ -279,6 +279,43 @@ pub struct SendMessage {
     /// holds this one up is closed.
     #[serde(default, skip_serializing_if = "off")]
     pub owner_waits: bool,
+    /// The recordings whose words the text lacks yet, in the order of their places, for an agent
+    /// listed with `saves_voice`: the message is saved and waits until `hear_prompt` brings them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recordings: Vec<Recording>,
+}
+
+/// A recording of a message, and where its words go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Recording {
+    /// What the sender, which keeps it, calls it.
+    pub id: String,
+    /// The byte of the text its words go before. The text itself has no mark there.
+    pub at: usize,
+    /// They are quoted, as a JSON string.
+    #[serde(default, skip_serializing_if = "off")]
+    pub quoted: bool,
+}
+
+impl Recording {
+    /// `text` with `words`, one for each of `recordings`, in their places; none where they don't fit.
+    pub fn fill(text: &str, recordings: &[Self], words: &[String]) -> Option<String> {
+        if recordings.len() != words.len() {
+            return None;
+        }
+        let mut filled = String::with_capacity(text.len());
+        let mut from = 0;
+        for (recording, words) in recordings.iter().zip(words) {
+            filled.push_str(text.get(from..recording.at)?);
+            match recording.quoted {
+                true => filled.push_str(&crate::prompt_lines::quoted_json(words)),
+                false => filled.push_str(words),
+            }
+            from = recording.at;
+        }
+        filled.push_str(text.get(from..)?);
+        Some(filled)
+    }
 }
 
 impl SendMessage {
@@ -480,6 +517,37 @@ pub struct EditPrompt {
 }
 
 request!(EditPrompt = "edit_prompt" => Edited);
+
+/// What came of transcribing the recordings of a saved message, by its `prompt` id.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HearPrompt {
+    pub prompt: String,
+    pub came: Hearing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Hearing {
+    /// They are being transcribed: later messages wait behind it. Said again at least every minute.
+    Goes,
+    /// They can't be this moment: it waits, and later messages go ahead of it in a while.
+    Away,
+    /// Nothing can be made out in them, or they are gone: the message is refused.
+    Failed,
+    /// Their words, in the order of the message's `recordings`.
+    Words(Vec<String>),
+}
+
+request!(HearPrompt = "hear_prompt" => Heard);
+
+/// What [`HearPrompt`] did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Heard {
+    pub prompt: String,
+    /// The message still waits for its words. False once it has them, or no longer waits.
+    pub waits: bool,
+}
 
 /// What [`EditPrompt`] did.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

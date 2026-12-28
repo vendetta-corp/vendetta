@@ -251,6 +251,8 @@ struct Prompt {
     kept: bool,
     /// Why it waits there.
     why: Option<vendetta_protocol::InputBlockReason>,
+    /// The recordings whose words it waits for there.
+    recordings: Vec<String>,
 }
 
 impl Prompt {
@@ -356,6 +358,7 @@ impl Prompts {
             held,
             kept: false,
             why: None,
+            recordings: Vec::new(),
         });
         self.keep_newest_read();
         self.trim();
@@ -392,6 +395,7 @@ impl Prompts {
             held: None,
             kept: false,
             why: None,
+            recordings: Vec::new(),
         });
         self.trim();
         id
@@ -426,6 +430,11 @@ impl Prompts {
         let why = (message.state == State::Waiting)
             .then(|| message.reason())
             .flatten();
+        let recordings = match message.state {
+            State::Waiting => message.kept.recordings.iter(),
+            _ => [].iter(),
+        };
+        let recordings: Vec<String> = recordings.map(|heard| heard.id.clone()).collect();
         let held =
             matches!(delivery, Delivery::Waiting | Delivery::Read).then(|| message.text.clone());
         let text_hash = vendetta_protocol::reference::prompt_hash(&message.text);
@@ -443,6 +452,7 @@ impl Prompts {
                 held,
                 kept: true,
                 why,
+                recordings,
             });
             self.keep_newest_read();
             self.trim();
@@ -457,6 +467,7 @@ impl Prompts {
         if changed {
             shown.delivery = Some(delivery);
             shown.why = why;
+            shown.recordings = recordings;
             shown.text_hash = text_hash;
             shown.changed_ms = now;
             shown.watch = watch;
@@ -640,6 +651,7 @@ impl Prompts {
                 origin: kept.origin.clone(),
                 text_hash: kept.text_hash.clone(),
                 why: None,
+                recordings: Vec::new(),
             });
         }
         listed.sort_by_key(|prompt| std::cmp::Reverse(prompt.changed_ms));
@@ -683,6 +695,7 @@ impl Prompts {
                 origin: p.origin.clone(),
                 text_hash: p.text_hash.clone(),
                 why: p.why.filter(|_| p.waiting()),
+                recordings: p.recordings.clone(),
             })
             .collect()
     }

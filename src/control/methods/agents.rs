@@ -1260,6 +1260,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                     && discovery::starting(entry.updated_ms, &entry.process_start),
                 resumed: control.resumed.contains(&id),
                 saves_messages: saves_messages(&entry),
+                saves_voice: saves_messages(&entry),
                 takes_given: takes_given(&entry),
                 named: names.contains_key(&conversation),
                 conversation_key: conversation,
@@ -1420,6 +1421,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
             resumed: control.resumed.contains(&id),
             saves_messages: saves_messages(&entry),
+            saves_voice: saves_messages(&entry),
             takes_given: takes_given(&entry),
             // The title is a name the owner gave the conversation.
             named: names.contains_key(&conversation),

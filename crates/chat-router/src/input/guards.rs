@@ -432,16 +432,8 @@ impl Router {
         }
         // Voice is transcribed off this thread, with any spoken marks; the
         // input comes back here once it is, for the agent it was meant for.
-        let carries_voice = update.voice.is_some()
-            || std::iter::once(update)
-                .chain(&update.album)
-                .any(|member| member.reply_voice.is_some());
-        if (carries_voice && update.heard_voice.is_none())
-            || update
-                .marks
-                .as_ref()
-                .is_some_and(crate::marks::Pending::awaiting)
-        {
+        // Saved, it goes at once, and is transcribed while it waits.
+        if !saved && hearing::has_unheard(update) {
             return done(self.start_spoken(
                 update,
                 &key,

@@ -1284,6 +1284,14 @@ pub trait Transport: Send {
     /// Errors are displayed to the owner: return sanitized diagnostics only,
     /// never credential URLs, file identifiers, response bodies, or audio content.
     fn download_voice(&mut self, voice: &RemoteVoice) -> Result<vendetta_transcription::Audio>;
+    /// The `voices` of the owner's message are kept, over restarts and whatever else needs room,
+    /// until [`Self::let_go_recordings`]. A transport whose recordings lie elsewhere does nothing.
+    fn keep_recordings(&mut self, _message_id: &str, _voices: &[String]) {}
+    fn let_go_recordings(&mut self, _message_id: &str) {}
+    /// The messages whose recordings are kept so.
+    fn kept_recordings(&mut self) -> Vec<String> {
+        Vec::new()
+    }
     fn send_image(
         &mut self,
         destination: &Destination,
