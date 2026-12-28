@@ -7,6 +7,8 @@ import { type RefObject, useEffect } from "react";
 /** About iOS's list animation: quick, settling softly. */
 export const FLIP_MS = 300;
 const EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+/** Filled backwards: a glide may begin a moment after the frame that first draws it, which would show the row at its new place. */
+const GLIDE: KeyframeAnimationOptions = { duration: FLIP_MS, easing: EASING, fill: "backwards" };
 /** How far past the visible part of the list a row still glides. */
 const MARGIN = 400;
 
@@ -57,7 +59,7 @@ export function useFlip(ref: RefObject<HTMLElement | null>) {
         const was = places.get(key);
         if (was === undefined) {
           // Newly listed: it fades in where it is.
-          if (top > view.top && top < view.bottom) el.animate([{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }], { duration: FLIP_MS, easing: EASING });
+          if (top > view.top && top < view.bottom) el.animate([{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }], GLIDE);
           continue;
         }
         // Its own move, beyond what its section's move already shows; none, and a glide it is making goes on.
@@ -72,7 +74,7 @@ export function useFlip(ref: RefObject<HTMLElement | null>) {
           running.finished.catch(() => {});
           running.cancel();
         }
-        el.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: FLIP_MS, easing: EASING });
+        el.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], GLIDE);
         carried.set(el, above + own);
       }
       places = next;
