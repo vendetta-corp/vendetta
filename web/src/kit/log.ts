@@ -92,11 +92,22 @@ export function drawLog(book: LogBook, worker: string, chat: string, options: { 
   return { ...rows, shown: rows.shown.map(own), rows: rows.rows.map((row) => ({ ...row, message: own(row.message) })), lines };
 }
 
-/** The computer and the stored file an attachment names; none for one of a followed chat. */
-export function logFile(blob: string): { worker: string; hash: string; mime: string } | undefined {
-  const [worker, hash, mime] = kit.logFileOf(blob);
-  return hash ? { worker, hash, mime } : undefined;
+/** A stored file, and the chat it is of. */
+export interface LogFile {
+  worker: string;
+  chat: string;
+  hash: string;
+  mime: string;
 }
+
+/** The stored file an attachment names; none for one of a followed chat. */
+export function logFile(blob: string): LogFile | undefined {
+  const [worker, chat, hash, mime] = kit.logFileOf(blob);
+  return hash ? { worker, chat, hash, mime } : undefined;
+}
+
+/** Whether a person shares what `worker` names: nothing of it is kept on this device. */
+export const isShared = (worker: string): boolean => kit.logIsShared(worker);
 
 export const logList = (book: LogBook, query: string, online: boolean): LogList => JSON.parse(book.list(query, online)) as LogList;
 

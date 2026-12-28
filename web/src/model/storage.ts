@@ -367,12 +367,18 @@ export class BlobCache {
 
   /** Keeps one attachment: in the outbox when `kept` (an upload not yet sent, by default), else as a download. */
   store(id: string, data: Blob, kept: boolean = id.startsWith("local-")): string {
+    const url = this.hold(id, data);
+    if (kept) void keeping(id, set(id, data, outboxStore));
+    else void this.download(id, data);
+    return url;
+  }
+
+  /** Has one attachment while the page is open, and stores nothing. */
+  hold(id: string, data: Blob): string {
     const url = URL.createObjectURL(data);
     const old = this.urls.get(id);
     if (old) URL.revokeObjectURL(old);
     this.urls.set(id, url);
-    if (kept) void keeping(id, set(id, data, outboxStore));
-    else void this.download(id, data);
     return url;
   }
 

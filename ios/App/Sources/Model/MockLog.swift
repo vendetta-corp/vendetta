@@ -4,7 +4,7 @@ import VendettaKit
 #if DEBUG
 
 /// The message log's mock (docs/app-protocol.md, "The message log"), as `web/mock/log.ts`: two computers' chats, one
-/// of which can't be reached, with changes, pages and a stored picture. Tests move it.
+/// of which can't be reached, with changes, pages and a stored picture, and what a person shares. Tests move it.
 final class MockLog: @unchecked Sendable {
     nonisolated(unsafe) static var shared = MockLog()
 
@@ -21,7 +21,7 @@ final class MockLog: @unchecked Sendable {
         var gone: [(rev: Int, chat: String)] = []
     }
 
-    static let desk = "w-desk", attic = "w-attic"
+    static let desk = "w-desk", attic = "w-attic", ana = "person:ana"
     /// Rows a page brings at most.
     private static let page = 50
     /// A 1 × 1 PNG, sent in two parts.
@@ -90,6 +90,25 @@ final class MockLog: @unchecked Sendable {
     }
 
     // MARK: What a test does
+
+    /// Ana shares a chat with a picture, or shares nothing.
+    func share(_ on: Bool) {
+        lock.withLock {
+            computers.removeAll { $0.worker == Self.ana }
+            guard on else { return }
+            var ana = Computer(worker: Self.ana, name: "Ana", epoch: "ana-1")
+            Self.chat(&ana, "c-ana", ["title": "Garden plan", "project": "garden"])
+            let file: JSON = ["hash": "ab12", "size": .number(Double(Self.picture.count)), "mime": "image/png"]
+            Self.message(&ana, "c-ana", MockSocket.base - 540_000, "This is the garden", owner: true, ["files": .array([file])])
+            Self.message(&ana, "c-ana", MockSocket.base - 480_000, "Plant the beans in May.")
+            computers.append(ana)
+        }
+        let told = lock.withLock {
+            defer { asked = [:] }
+            return Array(asked.values)
+        }
+        told.forEach { $0.push(["type": "log", "worker": .string(Self.ana)]) }
+    }
 
     /// A reply is written, or so many; with `anew` in a log read anew.
     func say(_ chat: String, _ text: String, times: Int = 1, anew: Bool = false) {
@@ -161,7 +180,7 @@ final class MockLog: @unchecked Sendable {
             guard !live.isEmpty, case .object(var fields) = frame else { return frame }
             func logged(_ topic: JSON) -> JSON {
                 guard case .object(var object) = topic, let name = live[object["id"]?.string ?? ""]?.name else { return topic }
-                object["log"] = ["worker": .string(name.worker), "chat": .string(name.chat)]
+                object[name.worker == Self.ana ? "shared_log" : "log"] = ["worker": .string(name.worker), "chat": .string(name.chat)]
                 return .object(object)
             }
             switch frame["type"].string {
@@ -267,7 +286,7 @@ final class MockLog: @unchecked Sendable {
         func wire(_ chat: [String: JSON]) -> JSON { .object(chat.filter { $0.key != "rev" }) }
         func told(_ row: [String: JSON]) -> JSON { .object(row.filter { $0.key != "told" }) }
         if action == "computers" {
-            let all = computers.map { computer in
+            let all = computers.filter { $0.worker != Self.ana || args["people"].bool == true }.map { computer in
                 var one: [String: JSON] = ["worker": .string(computer.worker), "name": .string(computer.name)]
                 one[computer.failed ? "failed" : "at"] = computer.failed ? true : place(computer)
                 if let asOf = computer.asOf { one["as_of"] = .number(asOf) }
@@ -305,6 +324,7 @@ final class MockLog: @unchecked Sendable {
             ])
         case "file":
             guard args["hash"].string == "ab12" else { return .success([:]) }
+            guard computer.worker != Self.ana || chat == "c-ana" else { return .failure(Refusal(why: "No such chat")) }
             let offset = Int(args["offset"].number ?? 0)
             let part = offset == 0 ? Self.picture.prefix(40) : Self.picture.dropFirst(offset)
             return .success(["data": .string(part.base64EncodedString())])

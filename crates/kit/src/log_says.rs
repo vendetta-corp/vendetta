@@ -7,6 +7,7 @@ use crate::{
     place,
 };
 use serde::Serialize;
+use vendetta_app_wire as wire;
 
 /// A chat of the list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -191,7 +192,9 @@ impl LogBook {
             let text = "Some messages are missing here: the saved history doesn't have them.";
             above.push(LogNotice::new(text));
         }
-        let instead = if stand.gone {
+        let instead = if stand.gone && wire::shared_by(worker).is_some() {
+            Some(LogNotice::new("This chat is no longer shared with you"))
+        } else if stand.gone {
             Some(LogNotice::new("This chat was deleted").hint("Pick another from the list."))
         } else if stand.read {
             (empty && !stand.more).then(|| LogNotice::new("No messages"))

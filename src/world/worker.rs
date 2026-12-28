@@ -287,6 +287,13 @@ impl Worker {
     /// memory comes along. `carry` names the variables set on its
     /// instance, beyond its folders, that the new one takes too.
     pub(crate) fn restart(mut self, carry: &[&str]) -> Result<Self> {
+        let next = self.leave(carry)?;
+        self.come_back(next)?;
+        Ok(self)
+    }
+
+    /// Kills it: what it served is gone. It gives the instance to [`Self::come_back`] in.
+    pub(crate) fn leave(&self, carry: &[&str]) -> Result<Arc<Instance>> {
         let instance = Instance::new(self.instance.name());
         instance.set_time_scale(super::TIME_SCALE);
         instance.set_var("VENDETTA_TEST_LOG_ROOM", "0");
@@ -304,8 +311,15 @@ impl Worker {
             instance.remove_var(variable);
         }
         self.kill()?;
+        end(&self.instance);
+        Ok(instance)
+    }
+
+    /// Starts it again in `instance`, on its folders and config.
+    pub(crate) fn come_back(&mut self, instance: Arc<Instance>) -> Result<()> {
         let dir = self.dir.clone();
-        Self::run_loop(instance, &dir, self._temp.take(), self.config.clone())
+        *self = Self::run_loop(instance, &dir, self._temp.take(), self.config.clone())?;
+        Ok(())
     }
 
     /// Stops it as `vendetta notify stop` does, and waits for its loop to end.

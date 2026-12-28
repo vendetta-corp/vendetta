@@ -873,7 +873,7 @@ the deletion [waits](#deletions-that-wait), as any.
 ### A shared chat's log
 
 `chat_log {people: true}` lists instead who shares something with this person, each as `worker`
-`person:NAME`; one who is away has `failed` and `as_of_ms`. The other methods take that `worker` and are
+`person:NAME`; `failed` is one who can't be asked, and may share nothing: away since `as_of_ms`, if known. The other methods take that `worker` and are
 answered by the sharer's worker at that moment, `conversation` as this worker lists it. The coordinator's app, relayed
 to the worker, may call them for people's logs alone. `chat_log {worker: "person:NAME"}` is the event.
 
@@ -1457,8 +1457,8 @@ only these, with the caller's shares applied:
 - `hello` as above, then `peer_hello` `{name, display_name, admin, version, build}`,
   `build` a hash of the running executable (a person whose `build` differs from the
   admin's is `outdated`);
-  `subscribe` to `agents`, `history`, `teams`, `transcripts`, `prompts`, `shares`, and `people`;
-  `chat_log` events come with `transcripts`, when a chat shared with the caller has something new;
+  `subscribe` to `agents`, `history`, `teams`, `transcripts`, `prompts`, `shares`, `people`, and
+  `chat_log`: a chat shared with the caller has something new in the log;
 - `list_agents`, `list_history`, `overview`, and `prompts`, filtered to what is shared
   with the caller, each entry with `share` `{id}` and nothing of who else sees it;
   `teams` `{teams: [{manager, members, team_updates}], managers}`, only the shared managers
