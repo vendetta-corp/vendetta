@@ -182,6 +182,8 @@ test.describe("under a finger", () => {
 
     const tab = async () => {
       await card.getByRole("button").last().focus();
+      // Where the page runs in a process of its own it loses the focus a moment later, and takes a key pressed before that.
+      await expect(button).not.toBeFocused();
       await page.keyboard.press("Tab");
       return page.evaluate(() => document.activeElement?.tagName);
     };
@@ -207,6 +209,7 @@ test.describe("under a finger", () => {
     // The tap gives the page the focus, in its own time where the page runs in a process of its own.
     await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
     expect(await tab()).toBe("IFRAME");
+    await expect(button).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(button).toHaveText("Approved 2");
   });
