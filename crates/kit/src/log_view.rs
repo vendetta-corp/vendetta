@@ -265,7 +265,7 @@ fn noted(what: &str) -> &'static str {
     match what {
         "interrupted" => "Interrupted",
         "follow_up" => "Background work ended",
-        "woken" => "Went on without a message",
+        "woken" => "Continued by itself",
         "told" => "Told something from elsewhere",
         "reloaded" => "Plugins loaded again",
         "sent_back" => "A reply was sent back to the agent",
@@ -412,7 +412,7 @@ mod tests {
             [
                 line("c.3~0", "1 tool call", "Bash"),
                 line("c.5~0", "1 tool call", "Read"),
-                line("c.5~0", "Went on without a message", ""),
+                line("c.5~0", "Continued by itself", ""),
             ]
         );
     }
