@@ -49,7 +49,7 @@
       "value": 1.0
     },
     "count.idle_per_minute.all": {
-      "value": 84267.0
+      "value": 70659
     },
     "count.idle_per_minute.connect": {
       "floor": 30,
@@ -59,7 +59,7 @@
       "value": 546.0
     },
     "count.idle_per_minute.history_stat": {
-      "value": 24420.0
+      "value": 10011
     },
     "count.idle_per_minute.proc_other": {
       "value": 6303.0
@@ -68,7 +68,7 @@
       "value": 15444.0
     },
     "count.idle_per_minute.stat": {
-      "value": 62049.0
+      "value": 44019
     },
     "count.idle_per_minute.tmux": {
       "floor": 30,
@@ -97,7 +97,7 @@
       "value": 453.0
     },
     "count.list_history.all": {
-      "value": 1040.0
+      "value": 1016
     },
     "count.list_history.connect": {
       "floor": 0.5,
@@ -107,7 +107,7 @@
       "value": 7.0
     },
     "count.list_history.history_stat": {
-      "value": 256.0
+      "value": 228
     },
     "count.list_history.proc_other": {
       "value": 225.0
@@ -116,7 +116,7 @@
       "value": 173.0
     },
     "count.list_history.stat": {
-      "value": 714.0
+      "value": 687
     },
     "count.list_projects.all": {
       "value": 3.0

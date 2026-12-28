@@ -279,6 +279,7 @@ extension AppModel {
         SoundPeaks.kept = [:]
         defaults.removeObject(forKey: Self.markDraftsKey)
         defaults.removeObject(forKey: Self.draftsKey)
+        newAgentDraft = ""
         defaults.removeObject(forKey: Self.collapsedKey)
         defaults.removeObject(forKey: Self.endpointsKey)
         chosen = nil
@@ -583,11 +584,13 @@ extension AppModel {
         // Replies to requests pass through the engine, all but older messages unchanged:
         // a read the app keeps apart, such as project files, redraws no view of the state.
         let replies = events.allSatisfy { $0["type"].string?.hasSuffix("_result") == true }
+        let named = events.contains { $0["type"] == "snapshot" } ? draftNames() : [:]
         let changes = change(quiet: replies) { state in
             let applied = state.applying(frame, text: text)
             effects = applied.effects
             return applied.changes
         }
+        moveDrafts(named)
         // Cards already held, read back or from before, name the new harnesses too.
         if reworded { change { $0.rewordSecrets() } }
         if events.contains(where: { $0["type"] == "snapshot" }) || !changes.topics.isEmpty { openPendingPush() }

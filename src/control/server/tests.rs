@@ -1441,6 +1441,7 @@ fn a_harness_answer_is_taken_and_watched_between_agent_scans() {
             resolved: Instant::now(),
             state: "running".into(),
             stamp: None,
+            looked: None,
         },
     );
     resolve_pending(&mut observed);
@@ -1484,6 +1485,7 @@ fn a_held_reply_is_reported_once_when_a_read_gives_it_or_with_a_write_before() {
             resolved: Instant::now(),
             state: "idle".into(),
             stamp: None,
+            looked: None,
         },
     );
     held_until(key, 1_000);
@@ -1493,6 +1495,49 @@ fn a_held_reply_is_reported_once_when_a_read_gives_it_or_with_a_write_before() {
     held_until(key, 1_000);
     assert_eq!(transcript_events(&mut observed), []);
     assert_eq!(held_events(2_000), changed);
+}
+
+#[test]
+fn a_transcript_is_looked_at_only_once_its_folder_was_written_in() {
+    let key = "vendetta:process:v1/test-quiet";
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let path = directory.path().join("t.jsonl");
+    fs::write(&path, "{}\n").unwrap();
+    let mut observed = Observed::default();
+    observed.transcripts.insert(
+        key.into(),
+        Transcript {
+            session_id: "s".into(),
+            provider: "omp".into(),
+            path: Some(path.clone()),
+            resolved: Instant::now(),
+            state: "idle".into(),
+            stamp: None,
+            looked: None,
+        },
+    );
+    let quiet = std::collections::HashSet::from([directory.path().to_path_buf()]);
+    observed.quiet = quiet.clone();
+    // Never looked at: the folder's quiet says nothing of it.
+    assert_eq!(transcript_events(&mut observed).len(), 1);
+    fs::write(&path, "{}\n{}\n").unwrap();
+    assert_eq!(transcript_events(&mut observed), []);
+    observed.quiet.clear();
+    assert_eq!(transcript_events(&mut observed).len(), 1);
+    // Another conversation's file in the same folder.
+    observed.quiet = quiet.clone();
+    let next = directory.path().join("next.jsonl");
+    fs::write(&next, "{}\n{}\n{}\n").unwrap();
+    observed.transcripts.get_mut(key).unwrap().path = Some(next.clone());
+    assert_eq!(transcript_events(&mut observed).len(), 1);
+    // A link's file is written in a folder nobody watches.
+    fs::remove_file(&next).unwrap();
+    std::os::unix::fs::symlink(&path, &next).unwrap();
+    observed.quiet.clear();
+    assert_eq!(transcript_events(&mut observed).len(), 1);
+    observed.quiet = quiet;
+    fs::write(&path, "{}\n{}\n{}\n{}\n").unwrap();
+    assert_eq!(transcript_events(&mut observed).len(), 1);
 }
 
 #[test]
@@ -1553,6 +1598,7 @@ fn a_missing_transcript_is_looked_up_again_when_its_turn_starts() {
         resolved: Instant::now() - ago,
         state: state.into(),
         stamp: None,
+        looked: None,
     };
     // Idle and just looked up: not again until the slow retry.
     assert!(!resolve_again(&looked("idle", Duration::ZERO), "idle"));

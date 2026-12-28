@@ -9,10 +9,13 @@ use vendetta_protocol::rpc::coordinator::{CoordinatorStatus, LinkState, ListWork
 
 /// What the coordinator's own app reads of its fleet.
 #[derive(Default)]
-struct Fleet {
+pub(super) struct Fleet {
     /// Every enrolled worker, whether it is linked, and its app endpoint
     /// when it has one.
     workers: Vec<wire::WorkerAddress>,
+    /// The coordinator just started and some may be about to link again: which
+    /// are in reach is not known yet.
+    pub(super) settling: bool,
     /// The worker the app is relayed through, as chats name it.
     relay: Option<wire::TopicWorker>,
 }
@@ -21,7 +24,7 @@ struct Fleet {
 /// its registry's, on a worker's what the coordinator last told it, with no
 /// endpoint to choose (docs/app-protocol.md, "Workers"). None when it
 /// cannot be read, as just after a restart.
-fn fleet(connected: &vendetta_protocol_rt::Client, coordinator: bool) -> Option<Fleet> {
+pub(super) fn fleet(connected: &vendetta_protocol_rt::Client, coordinator: bool) -> Option<Fleet> {
     let listed = connected
         .request_timeout(&ListWorkers {}, CALL_TIMEOUT)
         .ok()?;
@@ -41,6 +44,7 @@ fn fleet(connected: &vendetta_protocol_rt::Client, coordinator: bool) -> Option<
             id: worker.id.clone(),
             name: worker.name.clone(),
         });
+    let settling = coordinator && listed.workers.iter().any(|worker| worker.awaited);
     let addresses = listed
         .workers
         .into_iter()
@@ -63,6 +67,7 @@ fn fleet(connected: &vendetta_protocol_rt::Client, coordinator: bool) -> Option<
         .collect();
     Some(Fleet {
         workers: addresses,
+        settling,
         relay: own,
     })
 }
@@ -193,7 +198,10 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                                 .map(|worker| worker.name.clone())
                                 .collect(),
                         );
-                        state.set_workers(fleet.workers);
+                        // Devices keep what they know until it is.
+                        if !fleet.settling {
+                            state.set_workers(fleet.workers);
+                        }
                         state.set_own_worker(fleet.relay);
                     }
                     if own {

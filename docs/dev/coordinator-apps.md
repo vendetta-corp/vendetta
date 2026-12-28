@@ -10,6 +10,7 @@ The owner's rules: change only when asked.
 
 - When the coordinator is down, the owner can choose a worker in an app, which takes the same
   token (the `workers` list); no app moves by itself. An empty `workers`, as after a restart, never clears the list an app knows.
+- A coordinator that stops ends its plugins before its links, and one that started says nothing of reach while a worker is `awaited`: apps never show a computer away because the coordinator restarts.
 - The coordinator's app, ntfy, and webhooks are the shipped plugins, never reimplemented: the
   coordinator answers their calls. A webhook's `trigger_schedule` runs each schedule on its target, as any worker's
   does; a hook's secret is `env` or `command`, since `secret_config` reads the config of the worker that answers the rest.

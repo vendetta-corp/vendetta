@@ -172,6 +172,29 @@ fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
 const DESK: &str = "00112233aabbccdd";
 const VM: &str = "8899aabbccddeeff";
 
+#[test]
+fn a_coordinator_that_awaits_a_worker_has_not_said_which_are_in_reach() {
+    let directory = tempfile::tempdir().unwrap();
+    for (awaited, own, settling) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let path = directory.path().join(format!("{awaited}-{own}.sock"));
+        let _calls = fake_control(path.clone(), move |method, _| {
+            (method == "list_workers").then(|| {
+                Ok(json!({"workers": [
+                    {"id": DESK, "name": "desk", "state": "linked"},
+                    {"id": VM, "name": "vm", "state": "unreachable", "awaited": awaited},
+                ]}))
+            })
+        });
+        let client = vendetta_protocol_rt::Client::connect(&path, "messaging").unwrap();
+        let fleet = crate::app_server::coordinator::fleet(&client, own).unwrap();
+        assert_eq!(fleet.settling, settling, "{awaited} {own}");
+    }
+}
+
 /// The control calls a fixture's app made, in order.
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 

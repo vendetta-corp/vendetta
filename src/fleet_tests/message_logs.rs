@@ -399,7 +399,10 @@ fn auto_delete_leaves_the_chat_its_process_ran_before() {
         for entry in entries.as_array_mut().unwrap() {
             entry["updated_ms"] = json!(entry["updated_ms"].as_i64().unwrap() - 5 * 60_000);
         }
-        std::fs::write(&path, entries.to_string()).unwrap();
+        // Renamed in, as every journal is.
+        let aged = path.with_extension("aged");
+        std::fs::write(&aged, entries.to_string()).unwrap();
+        std::fs::rename(aged, &path).unwrap();
     }
 
     let log = a.state().join("log");

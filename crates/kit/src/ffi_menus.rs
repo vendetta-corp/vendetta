@@ -177,6 +177,7 @@ mod tests {
             unread: false,
             marked: false,
             away: false,
+            host_away: false,
             pinned: false,
             voice: true,
             voice_mode: false,

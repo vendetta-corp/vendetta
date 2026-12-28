@@ -1111,6 +1111,129 @@ fn a_saved_message_goes_to_no_bridge_that_would_run_it_twice() {
     assert!(runs_once(&Sending::of(Some("two".into())), &older));
 }
 
+/// In a sandbox no log is kept: its host's id is what the agent gets the message under, each time.
+#[test]
+fn a_message_of_a_sandboxs_host_goes_under_its_id_and_never_to_a_bridge_that_would_run_it_twice() {
+    use crate::agents::interactive::{Inspection, runs_once};
+    let instance = Instance::new("log-under");
+    instance.set_var(vendetta_protocol::SANDBOX_ENV, "demo");
+    let _entered = instance.enter();
+    let (agent, start) = agent(true);
+    let id = "0123456789abcdef0123456789abcdef".to_owned();
+    for text in ["words", "/compact"] {
+        let mut sending = Sending::under(id.clone());
+        assert_eq!(sending.went(), Went::No);
+        for _ in 0..2 {
+            let given = sending.give(&agent, &start, text).unwrap();
+            assert_eq!(given.as_ref(), Some(&id));
+        }
+        assert_eq!(sending.went(), Went::Yes);
+        sending.refused();
+        assert_eq!(sending.went(), Went::Refused);
+        assert!(sending.row().is_none());
+    }
+    let mut bridge = json!({"question": null, "images_supported": false});
+    let older: Inspection = serde_json::from_value(bridge.clone()).unwrap();
+    bridge["keeps_ids"] = json!(true);
+    let now: Inspection = serde_json::from_value(bridge).unwrap();
+    assert!(!runs_once(&Sending::under(id.clone()), &older));
+    assert!(runs_once(&Sending::under(id), &now));
+    vendetta_layers_testing::serve();
+    let bridged = vendetta_layers_testing::BRIDGED;
+    assert!(inbox::host_saves(bridged) && !inbox::saves(bridged));
+}
+
+/// Its worker says what became of a message that this host gave to a sandbox's agent. With the agent
+/// gone, and no more of its transcript to come, one nobody told of may have arrived.
+#[test]
+fn a_message_to_a_sandboxs_agent_ends_as_the_sandbox_says_or_with_its_agent() {
+    use crate::agents::message_log::sandboxes;
+    let desk = Desk::new("log-sandbox-given");
+    let _entered = desk.instance.enter();
+    static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    sandboxes::ends_by(|_, _, _| ENDED.load(std::sync::atomic::Ordering::Relaxed));
+    desk.instance
+        .set_var("VENDETTA_TEST_SANDBOX_COPIED_MS", "0");
+    let mut keeper = desk.giving();
+    let inner = vendetta_protocol::conversation_key("", "claude", 0, "", SESSION);
+    let whole = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+    let agent = crate::agents::prompts::session_agent("claude", 7, &whole).unwrap();
+    let give = |keeper: &mut Keeper, request: &str| {
+        let message = inbox::accept(&session_key(&agent), request, request, &kept(false)).unwrap();
+        let id = Sending::kept(message, false)
+            .give(&agent, "11", "")
+            .unwrap();
+        keeper.take_given().unwrap();
+        id.unwrap()
+    };
+    for (request, says, stands) in [
+        ("waiting", Delivery::Waiting, State::Given),
+        // Not by its owner: its sandbox was restarted, and it goes to the next agent.
+        ("back", Delivery::Cancelled, State::Waiting),
+        ("dropped", Delivery::Dropped, State::Refused),
+    ] {
+        let id = give(&mut keeper, request);
+        given::told(
+            "demo",
+            vec![("another".into(), Delivery::Cancelled), (id, says)],
+        );
+        keeper.take_given().unwrap();
+        keeper.follow_given().unwrap();
+        assert_eq!(state(request).0, stands, "{request}");
+    }
+    // Claude takes a `/word` it doesn't know as text, and nobody names its record: its words tell.
+    let message = inbox::accept(&session_key(&agent), "slash", "/tmp is full", &kept(true));
+    let message = message.unwrap();
+    let id = Sending::kept(message, false)
+        .give(&agent, "11", "/tmp is full")
+        .unwrap();
+    let given = inbox::find("slash").unwrap().unwrap();
+    assert!(given.went_to(agent.pid, "11"));
+    assert!(!given.went_to(agent.pid, "12") && !given.went_to(agent.pid + 1, "11"));
+    keeper.take_given().unwrap();
+    let record = |given| vendetta_harness::wire::LogRecord {
+        source: "row".into(),
+        part: 0,
+        ts_ms: chrono::Utc::now().timestamp_millis(),
+        said: vendetta_harness::wire::LogSaid::Prompt {
+            text: "/tmp is full".into(),
+            name: None,
+            images: Vec::new(),
+            command: false,
+            unshown: false,
+            given,
+        },
+    };
+    for given in [false, true] {
+        let part = vendetta_harness::wire::LogPart {
+            path: "t".into(),
+            from: 0,
+            to: 1,
+            mark: 0,
+            more: false,
+            records: vec![record(given)],
+        };
+        let tied = keeper.tied(&session_key(&agent), &part).unwrap().unwrap();
+        let tied: Vec<_> = tied.into_iter().map(|row| row.id).collect();
+        assert_eq!(tied, if given { vec!["slash"] } else { vec![] });
+    }
+    given::told("demo", vec![(id.unwrap(), Delivery::Dropped)]);
+    keeper.take_given().unwrap();
+    // Said while this log was not open: heard once it is. Another sandbox has no say.
+    let ran = give(&mut keeper, "/usage");
+    drop(keeper);
+    given::open(false);
+    given::told("other", vec![(ran.clone(), Delivery::Cancelled)]);
+    given::told("demo", vec![(ran, Delivery::Cancelled)]);
+    let mut keeper = desk.giving();
+    keeper.take_given().unwrap();
+    assert_eq!(state("/usage").0, State::Waiting);
+    ENDED.store(true, std::sync::atomic::Ordering::Relaxed);
+    keeper.follow_given().unwrap();
+    keeper.follow_given().unwrap();
+    assert_eq!(state("waiting").0, State::MayHaveArrived);
+}
+
 /// An older worker knows no inbox: what the agent then reads it writes as a row of its own.
 #[test]
 fn what_an_older_worker_saw_read_is_the_message_and_what_it_did_not_see_may_have_arrived() {

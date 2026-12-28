@@ -374,32 +374,28 @@ struct AgentInfoSheet: View {
         if let choices = model.launchOptions?.choices(for: figures.provider ?? ""),
             AgentChoice.offered(model.listing.topics[topic], choices) {
             FlowLayout(spacing: 8, lineSpacing: 0) {
-                Menu {
-                    ForEach(choices.models, id: \.id) { offered in
-                        Button(offered.name) { change(LaunchPick(model: offered.id), choices) }
+                InfoPick { Text(name) }.accessibilityHidden(true).overlay {
+                    MenuAsOpened(label: name, hint: "Switches the model", identifier: "usage-model") {
+                        choices.models.map { offered in
+                            UIAction(title: offered.name) { _ in change(LaunchPick(model: offered.id), choices) }
+                        } + [UIAction("Other…", symbol: "keyboard") {
+                            typedModel.text = ""
+                            typingModel = true
+                        }]
                     }
-                    Button {
-                        typedModel.text = ""
-                        typingModel = true
-                    } label: {
-                        Label("Other…", systemImage: "keyboard")
-                    }
-                } label: {
-                    InfoPick { Text(name) }
                 }
-                .accessibilityLabel(name).accessibilityHint("Switches the model").accessibilityIdentifier("usage-model")
                 if !choices.efforts.isEmpty {
                     let effort = figures.model?.effort ?? "Default effort"
-                    Menu {
-                        Picker("Effort", selection: Binding { figures.model?.effort } set: { effort in
-                            if let effort, effort != figures.model?.effort { change(LaunchPick(effort: effort)) }
-                        }) {
-                            ForEach(choices.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+                    InfoPick { Text(effort) }.accessibilityHidden(true).overlay {
+                        MenuAsOpened(label: effort, hint: "Switches the effort", identifier: "usage-effort") {
+                            choices.efforts.map { offered in
+                                let current = offered == figures.model?.effort
+                                return UIAction(title: offered, state: current ? .on : .off) { _ in
+                                    if !current { change(LaunchPick(effort: offered)) }
+                                }
+                            }
                         }
-                    } label: {
-                        InfoPick { Text(effort) }
                     }
-                    .accessibilityLabel(effort).accessibilityHint("Switches the effort").accessibilityIdentifier("usage-effort")
                 }
             }
             .buttonStyle(.plain)
@@ -613,35 +609,6 @@ private final class InfoWords {
     }
 }
 
-/// A menu over what is drawn beneath it, its items worked out as it opens.
-private struct MenuAsOpened: UIViewRepresentable {
-    let label: String
-    let hint: String
-    let identifier: String
-    let items: () -> [UIMenuElement]
-
-    final class Items {
-        var make: () -> [UIMenuElement] = { [] }
-    }
-
-    func makeCoordinator() -> Items { Items() }
-
-    func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .custom)
-        let items = context.coordinator
-        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in done(items.make()) }])
-        button.showsMenuAsPrimaryAction = true
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
-        context.coordinator.make = items
-        button.accessibilityLabel = label
-        button.accessibilityHint = hint
-        button.accessibilityIdentifier = identifier
-    }
-}
-
 /// An agent's state icon as a menu's row takes it: a still picture, drawn once a state and look.
 @MainActor
 private enum MenuGlyph {
@@ -816,19 +783,16 @@ struct FactsReader: ViewModifier {
 }
 
 
-/// The chat's rename alert, stop clock and restart question.
+/// The chat's rename alert and restart question.
 struct ChatAlerts: ViewModifier {
     let topic: String
     let title: String
-    let stoppingMs: Int64?
     @Binding var renaming: Bool
-    @Binding var stopNow: Date
     @Binding var restartAsking: String?
 
     func body(content: Content) -> some View {
         content
             .modifier(RenameAlert(topic: topic, title: title, isPresented: $renaming))
-            .modifier(StopTicker(stoppingMs: stoppingMs, now: $stopNow))
             .modifier(RestartConfirmation(topic: $restartAsking))
     }
 }

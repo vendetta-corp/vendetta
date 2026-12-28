@@ -3,7 +3,7 @@
 use super::attach::ensure_attach;
 use super::forward::{forward, forward_raw};
 use super::listings::{ENTRY_SERVER, is_master_folder, sandbox_history};
-use super::{Handle, Target, host_key, id_target, link, timeout, unwrap_key, wrap};
+use super::{Handle, Target, host_key, id_target, link, saved, timeout, unwrap_key, wrap};
 use crate::people::handle::write_words;
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Link, Links};
@@ -171,7 +171,12 @@ pub(super) fn create(
     }
     if args["check_only"] == true {
         takes_chat(&link, args)?;
-        return Ok(Some(json!({"checked": true, "sandbox": name})));
+        let first = saved::save_first(control, &link, known.as_deref(), args)?;
+        let mut checked = json!({"checked": true, "sandbox": name});
+        if let Some(conversation) = first {
+            checked["conversation_key"] = json!(conversation);
+        }
+        return Ok(Some(checked));
     }
     let link = links.start_sandbox(&name)?;
     // Unnamed: the default when the image runs it in sandboxes, else the
@@ -202,9 +207,13 @@ pub(super) fn create(
         "sandbox_unsupported: the sandbox's image has no {provider}"
     );
     let mut forwarded = args.clone();
-    // No log is kept in a sandbox.
+    // On the disk here before anything starts there, where no log is kept.
+    let first = saved::save_first(control, &link, Some(provider), args)?;
     if let Some(fields) = forwarded.as_object_mut() {
         fields.remove("save_first");
+        if first.is_some() {
+            fields.remove("prompt");
+        }
     }
     if args["chat"].is_string() && !control.goes_on_with_a_chat()? {
         // It may be in use there: the sandbox makes one.
@@ -295,6 +304,12 @@ pub(super) fn create(
     }
     if chats {
         receipt["project"] = json!(vendetta_protocol::CHATS);
+    }
+    if let Some(conversation) = first {
+        receipt["saved"] = json!(true);
+        if receipt["conversation_key"].is_null() {
+            receipt["conversation_key"] = json!(conversation);
+        }
     }
     host_receipt(control, links, &link, &mut receipt);
     if let (Some(manager), Some(key)) = (manager, receipt["process_key"].as_str()) {

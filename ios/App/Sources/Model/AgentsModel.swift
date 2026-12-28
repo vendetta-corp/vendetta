@@ -983,6 +983,8 @@ extension AppModel {
                 history.removeAll { $0.id == deletion.id }
                 // Its chat is gone: never left open with a composer that would send elsewhere.
                 if let topic = deletion.args["topic"]?.string {
+                    deletedChats.insert(topic)
+                    discard(draft: topic)
                     if wide, selection == .topic(topic) { selection = nil }
                     path.removeAll { $0 == .topic(topic) }
                 }

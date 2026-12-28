@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct Composer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pickerSpace) private var pickerSpace
+    @Environment(\.scenePhase) private var phase
     let topic: String?
     @Binding var replyTo: Message?
     /// A Progress item replied to instead, as the strip and cards offer.
@@ -296,6 +297,8 @@ struct Composer: View {
                 if !Task.isCancelled { model.setDraft(text, for: topic) }
             }
         }
+        // iOS may end the app any time after it leaves the screen, before typing's pause is over.
+        .onChange(of: phase) { _, phase in if phase != .active { model.setDraft(text, for: topic) } }
         .onDisappear {
             drafting?.cancel()
             model.setDraft(text, for: topic)
@@ -310,6 +313,8 @@ struct Composer: View {
         model.draftForward = nil
         drafting?.cancel()
         text = forward.text
+        // Files may have come with it.
+        attachments = model.draftAttachments(topic)
         focused = true
     }
 

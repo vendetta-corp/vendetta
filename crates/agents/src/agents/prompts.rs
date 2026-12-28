@@ -362,6 +362,15 @@ impl Prompts {
         id
     }
 
+    /// The prompt tracked as `id` goes by `given`, its host's id of it, in place of the one its last
+    /// try left.
+    pub fn goes_by(&mut self, id: &str, given: &str) {
+        self.prompts.retain(|prompt| prompt.id != given);
+        if let Some(prompt) = self.prompts.iter_mut().find(|prompt| prompt.id == id) {
+            prompt.id = given.to_owned();
+        }
+    }
+
     /// Records who sent a prompt another process submitted, by its text's
     /// hash; its delivery is not followed. Its id.
     pub fn record(
@@ -828,6 +837,16 @@ impl Prompts {
                 if stopped_ms.is_some_and(|stopped| now - stopped >= returned) {
                     learned.delivery = learned.delivery.or(Some(Delivery::Dropped));
                 }
+            }
+            // Whether it was read before is for its host to find out.
+            if learned.ended
+                && !prompt.kept
+                && vendetta_protocol::rpc::conversation::SendMessage::is_given(&prompt.id)
+            {
+                prompt.delivery = None;
+                prompt.watch = None;
+                changed = true;
+                continue;
             }
             if let Some(delivery) = learned.delivery {
                 let typed = matches!(prompt.watch, Some(Watch::Transcript { .. }));

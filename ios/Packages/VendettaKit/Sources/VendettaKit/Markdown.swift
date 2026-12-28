@@ -4,12 +4,12 @@ import Foundation
 /// already checked (`link_target`). Clients only draw them; fixtures/kit/markdown.json holds cases.
 public enum Markdown {
     public static func blocks(_ text: String) -> [Block] {
-        markdownBlocks(text: text)
+        KitC.markdownBlocks(text)
     }
 
     /// Text that is inline Markdown whatever its lines start with, as a thought is.
     public static func inline(_ text: String) -> [TextRun] {
-        markdownInline(text: text)
+        KitC.markdownInline(text)
     }
 
     /// Plain text with its web and email addresses, written bare, as links.
@@ -18,7 +18,7 @@ public enum Markdown {
         guard text.contains("@") || text.contains("://") || text.contains("www.") else {
             return [TextRun(text: text, bold: false, italic: false, strike: false, code: false, image: false, link: nil)]
         }
-        return markdownLinked(text: text)
+        return KitC.markdownLinked(text)
     }
 
     /// Whether a message's link may open: a chat, a page or an address, and nothing the app does.
@@ -29,9 +29,7 @@ public enum Markdown {
     /// A message's blocks, and the blocks that show collapsed: from the start,
     /// and for a running turn from the end; nil where it is too short to collapse.
     public static func rendered(_ text: String) -> (blocks: [Block], start: Range<Int>?, end: Range<Int>?) {
-        let kit = markdownRendered(text: text)
-        func range(_ shown: KitShown) -> Range<Int>? { shown.collapsible ? Int(shown.start)..<Int(shown.end) : nil }
-        return (kit.blocks, range(kit.start), range(kit.end))
+        KitC.markdownRendered(text)
     }
 }
 

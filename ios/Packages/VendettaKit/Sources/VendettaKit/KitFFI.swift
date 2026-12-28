@@ -11165,88 +11165,6 @@ public func FfiConverterTypeKitMarkPicture_lower(_ value: KitMarkPicture) -> Rus
 
 
 /**
- * A message's Markdown blocks, and where they cut collapsed: from the
- * start, and for a running turn from the end.
- */
-public struct KitMarkdown {
-    public var blocks: [Block]
-    public var start: KitShown
-    public var end: KitShown
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(blocks: [Block], start: KitShown, end: KitShown) {
-        self.blocks = blocks
-        self.start = start
-        self.end = end
-    }
-}
-
-#if compiler(>=6)
-extension KitMarkdown: Sendable {}
-#endif
-
-
-extension KitMarkdown: Equatable, Hashable {
-    public static func ==(lhs: KitMarkdown, rhs: KitMarkdown) -> Bool {
-        if lhs.blocks != rhs.blocks {
-            return false
-        }
-        if lhs.start != rhs.start {
-            return false
-        }
-        if lhs.end != rhs.end {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(blocks)
-        hasher.combine(start)
-        hasher.combine(end)
-    }
-}
-
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeKitMarkdown: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitMarkdown {
-        return
-            try KitMarkdown(
-                blocks: FfiConverterSequenceTypeBlock.read(from: &buf), 
-                start: FfiConverterTypeKitShown.read(from: &buf), 
-                end: FfiConverterTypeKitShown.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: KitMarkdown, into buf: inout [UInt8]) {
-        FfiConverterSequenceTypeBlock.write(value.blocks, into: &buf)
-        FfiConverterTypeKitShown.write(value.start, into: &buf)
-        FfiConverterTypeKitShown.write(value.end, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitMarkdown_lift(_ buf: RustBuffer) throws -> KitMarkdown {
-    return try FfiConverterTypeKitMarkdown.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitMarkdown_lower(_ value: KitMarkdown) -> RustBuffer {
-    return FfiConverterTypeKitMarkdown.lower(value)
-}
-
-
-/**
  * A read marker to send, if one advanced, and the report.
  */
 public struct KitMarked {
@@ -16459,87 +16377,6 @@ public func FfiConverterTypeKitSessionView_lift(_ buf: RustBuffer) throws -> Kit
 #endif
 public func FfiConverterTypeKitSessionView_lower(_ value: KitSessionView) -> RustBuffer {
     return FfiConverterTypeKitSessionView.lower(value)
-}
-
-
-/**
- * Where a message's Markdown cuts collapsed (`excerpt::Cuts`).
- */
-public struct KitShown {
-    public var start: UInt32
-    public var end: UInt32
-    public var collapsible: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(start: UInt32, end: UInt32, collapsible: Bool) {
-        self.start = start
-        self.end = end
-        self.collapsible = collapsible
-    }
-}
-
-#if compiler(>=6)
-extension KitShown: Sendable {}
-#endif
-
-
-extension KitShown: Equatable, Hashable {
-    public static func ==(lhs: KitShown, rhs: KitShown) -> Bool {
-        if lhs.start != rhs.start {
-            return false
-        }
-        if lhs.end != rhs.end {
-            return false
-        }
-        if lhs.collapsible != rhs.collapsible {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(start)
-        hasher.combine(end)
-        hasher.combine(collapsible)
-    }
-}
-
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeKitShown: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitShown {
-        return
-            try KitShown(
-                start: FfiConverterUInt32.read(from: &buf), 
-                end: FfiConverterUInt32.read(from: &buf), 
-                collapsible: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: KitShown, into buf: inout [UInt8]) {
-        FfiConverterUInt32.write(value.start, into: &buf)
-        FfiConverterUInt32.write(value.end, into: &buf)
-        FfiConverterBool.write(value.collapsible, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitShown_lift(_ buf: RustBuffer) throws -> KitShown {
-    return try FfiConverterTypeKitShown.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitShown_lower(_ value: KitShown) -> RustBuffer {
-    return FfiConverterTypeKitShown.lower(value)
 }
 
 
@@ -31293,46 +31130,6 @@ public func markVoiceProblem(seconds: [Int64], bytes: [Int64], maxSeconds: Int64
     )
 })
 }
-/**
- * The blocks of a message's Markdown.
- */
-public func markdownBlocks(text: String) -> [Block]  {
-    return try!  FfiConverterSequenceTypeBlock.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_markdown_blocks(
-        FfiConverterString.lower(text),$0
-    )
-})
-}
-/**
- * One stretch of text whose lines are all inline Markdown: a thought, a choice's label.
- */
-public func markdownInline(text: String) -> [TextRun]  {
-    return try!  FfiConverterSequenceTypeTextRun.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_markdown_inline(
-        FfiConverterString.lower(text),$0
-    )
-})
-}
-/**
- * Plain text with its bare web and email addresses as links.
- */
-public func markdownLinked(text: String) -> [TextRun]  {
-    return try!  FfiConverterSequenceTypeTextRun.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_markdown_linked(
-        FfiConverterString.lower(text),$0
-    )
-})
-}
-/**
- * A message's Markdown as it draws, parsed once.
- */
-public func markdownRendered(text: String) -> KitMarkdown  {
-    return try!  FfiConverterTypeKitMarkdown_lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_markdown_rendered(
-        FfiConverterString.lower(text),$0
-    )
-})
-}
 public func mediaBackoff(failures: UInt32) -> Double  {
     return try!  FfiConverterDouble.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_media_backoff(
@@ -33655,18 +33452,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_mark_voice_problem() != 44798) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_markdown_blocks() != 27411) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_markdown_inline() != 62908) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_markdown_linked() != 47527) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_markdown_rendered() != 20464) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_media_backoff() != 55386) {

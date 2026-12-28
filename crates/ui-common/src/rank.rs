@@ -121,6 +121,7 @@ mod tests {
             cwd: Default::default(),
             question_pending: false,
             saves_messages: false,
+            takes_given: false,
             starting: false,
             bridge_stale_ms: None,
             launch_token: None,

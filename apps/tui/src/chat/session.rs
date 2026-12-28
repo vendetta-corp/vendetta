@@ -599,7 +599,8 @@ impl Connection {
             if !self.reporter.report(Incoming::Link(Link::Waiting(delay))) {
                 return;
             }
-            if !self.wait(Duration::from_secs_f64(delay)) {
+            let delay = Duration::from_secs_f64(delay);
+            if !self.wait(vendetta_protocol::timer("SERVER_BACKOFF", delay)) {
                 return;
             }
         }

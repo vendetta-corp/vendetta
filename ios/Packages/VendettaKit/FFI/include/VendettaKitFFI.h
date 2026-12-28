@@ -1998,26 +1998,6 @@ RustBuffer uniffi_vendetta_kit_fn_func_mark_summary(RustBuffer at, RustBuffer st
 RustBuffer uniffi_vendetta_kit_fn_func_mark_voice_problem(RustBuffer seconds, RustBuffer bytes, int64_t max_seconds, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MARKDOWN_BLOCKS
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MARKDOWN_BLOCKS
-RustBuffer uniffi_vendetta_kit_fn_func_markdown_blocks(RustBuffer text, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MARKDOWN_INLINE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MARKDOWN_INLINE
-RustBuffer uniffi_vendetta_kit_fn_func_markdown_inline(RustBuffer text, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MARKDOWN_LINKED
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MARKDOWN_LINKED
-RustBuffer uniffi_vendetta_kit_fn_func_markdown_linked(RustBuffer text, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MARKDOWN_RENDERED
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MARKDOWN_RENDERED
-RustBuffer uniffi_vendetta_kit_fn_func_markdown_rendered(RustBuffer text, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MEDIA_BACKOFF
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MEDIA_BACKOFF
 double uniffi_vendetta_kit_fn_func_media_backoff(uint32_t failures, RustCallStatus *_Nonnull out_status
@@ -3868,30 +3848,6 @@ uint16_t uniffi_vendetta_kit_checksum_func_mark_summary(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARK_VOICE_PROBLEM
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARK_VOICE_PROBLEM
 uint16_t uniffi_vendetta_kit_checksum_func_mark_voice_problem(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARKDOWN_BLOCKS
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARKDOWN_BLOCKS
-uint16_t uniffi_vendetta_kit_checksum_func_markdown_blocks(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARKDOWN_INLINE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARKDOWN_INLINE
-uint16_t uniffi_vendetta_kit_checksum_func_markdown_inline(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARKDOWN_LINKED
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARKDOWN_LINKED
-uint16_t uniffi_vendetta_kit_checksum_func_markdown_linked(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARKDOWN_RENDERED
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_MARKDOWN_RENDERED
-uint16_t uniffi_vendetta_kit_checksum_func_markdown_rendered(void
     
 );
 #endif

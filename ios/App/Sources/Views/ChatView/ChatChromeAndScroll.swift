@@ -5,31 +5,29 @@ import VendettaKit
 /// The chat's name and, below it, where its agent runs, in its bar: apart from the chat, as they
 /// read what changes with any chat, so those never redraw its messages. As wide as the room
 /// beside the bar's buttons, so a long name truncates in every state. A tap opens the chat's menu.
-struct ChatTitle<Items: View>: View {
+struct ChatTitle: View {
     let topic: String?
     let title: String
     /// The room beside the bar's buttons; nil until the chat's width is known.
     let width: CGFloat?
     /// Where the screen's middle is in that room; its own middle unless given.
     var middle: CGFloat?
-    @ViewBuilder let items: () -> Items
+    /// What the menu holds as it opens.
+    let items: () -> [UIMenuElement]
+    @State private var opener = MenuAsOpened.Opener()
 
     var body: some View {
-        Menu(content: items) {
-            // Like system bars, the title stops growing before accessibility sizes.
-            AroundMiddle(middle: middle) { ChatTitleWords(topic: topic, title: title).dynamicTypeSize(...DynamicTypeSize.xLarge) }
-                .frame(width: width)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-                .accessibilityElement(children: .combine)
-        }
-        .menuOrder(.fixed)
-        // As the button it is, it keeps its label's height: a bar's own menu button is lower than a finger needs.
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .tint(Quiet.ink)
-        .accessibilityHint("Opens its menu")
-        .accessibilityIdentifier("chat-title")
+        // Like system bars, the title stops growing before accessibility sizes.
+        AroundMiddle(middle: middle) { ChatTitleWords(topic: topic, title: title).dynamicTypeSize(...DynamicTypeSize.xLarge) }
+            .frame(width: width)
+            .frame(minHeight: 44)
+            .contentShape([.interaction, .accessibility], Rectangle())
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Opens its menu")
+            .modifier(MenuAsOpened.Opens(opener: opener))
+            .accessibilityIdentifier("chat-title")
+            .overlay { MenuAsOpened(label: "", hint: "", identifier: "", fixed: true, opener: opener, items: items).accessibilityHidden(true) }
     }
 }
 
@@ -70,33 +68,6 @@ private struct AroundMiddle: Layout {
         let width = words.sizeThatFits(room).width
         let start = min(max(0, (middle ?? bounds.width / 2) - width / 2), max(0, bounds.width - width))
         words.place(at: CGPoint(x: bounds.minX + start, y: bounds.midY), anchor: .leading, proposal: room)
-    }
-}
-
-/// What the menu under a chat's title begins with: the whole title, however long, and what is known
-/// of what its agent is for, its project and whom it works for. Then everything about the agent.
-struct ChatMenuHead: View {
-    @Environment(AppModel.self) private var model
-    let topic: String?
-    let title: String
-    let details: () -> Void
-
-    var body: some View {
-        let feed = model.feed(topic)
-        Section {
-            if feed.topic != nil {
-                Button(action: details) { Label("Details", systemImage: "info.circle") }
-            }
-            Button { UIPasteboard.general.string = title } label: { Label("Copy title", systemImage: "doc.on.doc") }
-        } header: {
-            Text(([title] + [Self.line(feed, model)].compactMap { $0 }).joined(separator: "\n"))
-        }
-    }
-
-    static func line(_ feed: ChatFeed, _ model: AppModel) -> String? {
-        let project = feed.topic.flatMap { $0.group == nil ? nil : model.listing.projectName($0) }
-        let words = [project, feed.place.first { $0.kind == .manager }?.text].compactMap { $0 }
-        return words.isEmpty ? nil : words.joined(separator: " · ")
     }
 }
 

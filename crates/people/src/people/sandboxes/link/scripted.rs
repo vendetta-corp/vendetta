@@ -7,6 +7,7 @@ use std::{collections::HashSet, io::Write, os::unix::net::UnixStream};
 use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind};
 
 mod chats;
+mod saved;
 
 type Answer = std::result::Result<Value, String>;
 

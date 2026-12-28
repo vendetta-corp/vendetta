@@ -314,7 +314,17 @@ impl Router {
         }
         if slash {
             self.back_from_left(&key, update);
-            let pending = self.sync_question(index, &current, false);
+            let pending = match self.sync_question(index, &current, false) {
+                // Its sandbox does not answer now: it is asked again before what is saved is given.
+                Err(error)
+                    if saved
+                        && crate::router::sandboxes::refused(&error)
+                            .is_some_and(|refused| refused.unanswered) =>
+                {
+                    Ok(false)
+                }
+                pending => pending,
+            };
             let question = self.input_preflight(update, pending)? || current.question_pending;
             // What is typed waits behind a card of the terminal, as a message does.
             if question && self.dialogs.contains_key(&key) && !saved {

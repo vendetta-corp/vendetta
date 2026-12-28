@@ -138,8 +138,11 @@ test("says of nothing that it has no row for the time offline, and has its minut
   expect(shown()).toContain("On its way.");
   expect(mark()).toBeNull();
   await mock("/link?clear");
-  await pass(120, () => store.isOnline);
-  await waitFor(() => expect(store.isOnline).toBe(true));
+  // The wait for the next try passes as fast as the rest; the try itself takes the time it takes.
+  while (!store.isOnline) {
+    await pass(60, () => store.link.kind !== "waiting");
+    await waitFor(() => expect(store.link.kind).not.toBe("connecting"));
+  }
   expect(mark()).toBeNull();
   await pass(40);
   expect(mark()).toBeNull();
