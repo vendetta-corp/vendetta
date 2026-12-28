@@ -370,8 +370,10 @@ impl Plugin for Codex {
         true
     }
 
+    /// All of it, also what begins as a tag does: context is never in a prompt's event.
     fn history_text(&self, value: &Value) -> Option<String> {
-        questions::answered(&self.user_text(value)?)
+        let text = self.user_text(value)?;
+        Some(questions::answered(&text).unwrap_or(text))
     }
 
     fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
