@@ -108,6 +108,9 @@ and every call in flight turns uncertain. So:
   change (`base::link::lists`), whole only after a gap. A list more is a line in `LISTS`, with the
   events after which it may be another. The other workers read these copies, and hear
   of a change after.
+- An action that decides by such a list waits for one on its way (`fleet.rs` `listed_to_act`,
+  `Joined::wait`), and what it refuses after says whose list is missing. What only shows a list or
+  a picture never waits, nor do the calls beside a waiting one on the app's connection (`app.rs` `cancel_later`).
 - `coordinator::setup` never writes over a `coordinator.toml` without `--force`.
 - `src/worker/coordinator.rs` rereads the table and enrollment every `COORDINATOR_POLL`, so join
   and leave need no restart. It keeps the Master's worker in `master.json`.

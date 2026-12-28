@@ -267,9 +267,14 @@ export function useChatScroll({
       watch.current.observe(column.current);
     }
   });
-  // Opening settles over a moment; follow it while still at the bottom.
+  // Opening settles over a moment; follow it while still at the bottom, but not from under a row the reader opened by
+  // then, nor back from where they scrolled, whose event may be yet to come.
   useEffect(() => {
-    const timers = [100, 350, 800].map((ms) => setTimeout(() => bottom.current && follow(), ms));
+    const settle = () => {
+      const there = Math.abs((scroller.current?.scrollTop ?? 0) - followed.current) < 1;
+      if (bottom.current && there && Date.now() >= held.current) follow();
+    };
+    const timers = [100, 350, 800].map((ms) => setTimeout(settle, ms));
     return () => timers.forEach(clearTimeout);
   }, [topic, follow]);
 

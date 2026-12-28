@@ -804,7 +804,8 @@ pub struct HistoryListing {
     pub starting: bool,
     /// This connection resumed it.
     pub resumed: bool,
-    /// Its worker saves a message its owner sends to this handle, and starts it for that.
+    /// Its worker saves a message its owner sends to this handle, and starts it for that once it
+    /// has ended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saves_messages: bool,
     /// Messages with `recordings` are saved too, before they are transcribed.

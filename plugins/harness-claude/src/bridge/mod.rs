@@ -638,7 +638,7 @@ pub(crate) fn run() -> Result<()> {
                     Ok((reply, holds))
                 })();
                 match result {
-                    Ok((_, Some(poll))) => host.hold(stream, poll.long),
+                    Ok((_, Some(poll))) => host.hold(stream, &poll),
                     result => respond_http(&mut stream, result.map(|(reply, _)| reply)),
                 }
             }

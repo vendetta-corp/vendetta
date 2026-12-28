@@ -324,9 +324,9 @@ every try. To an agent `list_agents` gives with `saves_messages: true` (a Claude
 its Mod, on this worker or in a sandbox of its own), `submitted` then means the message is saved on the agent's computer: it
 waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
 time, in order, once. The same `request` again sends nothing and answers how the message stands.
-So is one to an agent that ended, by the `id` of a `list_history` entry with `saves_messages: true`,
-or that is being stopped or ended since it was listed, from whoever may call `resume_agent`, a person
-the chat is shared with aside. It waits as `ended`, and the
+So is one to an agent that ended, or that no list of agents has yet, by the `id` of a `list_history`
+entry with `saves_messages: true`, or that is being stopped or ended since it was listed, from whoever
+may call `resume_agent`, a person the chat is shared with aside. It waits as `ended`, and the
 worker resumes the conversation for it, three times at most, across its own restarts too; then it is
 refused `not_started`. One that waited already when the agent ended starts nothing, nor does one
 sent before a close or a deletion that came after it: it goes once the agent runs again. If its
@@ -2761,11 +2761,13 @@ answers it (`list_history`, `overview`, `list_projects`, `project_files`, `alert
 
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the
-coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
+coordinator for `fleet_list {method, params, wait_ms?}` (`{workers: [{id, name, result}]}`, a
 linked worker whose call failed as `{id, name, error}`). `list_agents` and, but for a
 `list_history` that names conversations, the first seven lists above are answered from what each
 worker [told](#a-workers-agents), their agents' `id`s empty and people's agents left out; one that
-told no such list, or whose list missed a change, is named with an `error`. The event of a list
+told no such list, or whose list missed a change, is named with an `error`. Such a list is on its
+way, as right after a link: with `wait_ms`, set by an action that decides by the answer, the
+coordinator waits for it so long, 10 s at most. The event of a list
 reaches the others once the coordinator has the change. A worker opens them too for
 `fleet_call` (below), `fleet_pick_place {harness, project_id?, refused?}` (the computer whose turn
 it is for a launch on `auto`, `{worker, place, checks}`: `refused` names those that refused this launch,

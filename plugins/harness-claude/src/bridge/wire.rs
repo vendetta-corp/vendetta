@@ -524,12 +524,17 @@ pub(super) struct Poll {
     /// Whether it may be left open for [`QUIET_HOLD`], which a Mod of another release may not.
     #[serde(default)]
     pub(super) long: bool,
+    /// Whether it is left open only while a turn is at work: `claude -p` ends once no request of
+    /// the Mod's is open.
+    #[serde(default)]
+    pub(super) turn: bool,
 }
 /// The Mod's poll, left unanswered until a command comes for it.
 pub(super) struct Held {
     pub(super) stream: UnixStream,
     pub(super) since: Instant,
     pub(super) long: bool,
+    pub(super) turn: bool,
 }
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

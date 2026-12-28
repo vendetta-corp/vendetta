@@ -161,7 +161,10 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             extend(&mut listing, "files", added);
             Ok(Some(listing))
         }
-        "list_projects" => projects(control, &link, args).map(Some),
+        "list_projects" => {
+            let asked = asked(&link, name, args);
+            projects(control, args, asked).map(Some)
+        }
         "schedule_history" => past_runs(control, Some(&link), args).map(Some),
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
@@ -291,7 +294,7 @@ fn file_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Val
     }
     let (mut files, mut silent) = match link() {
         Some(link) => {
-            let asked = asked(&link, "project_files", &json!({}));
+            let asked = asked_to_act(&link, "project_files", &json!({}));
             let silent = asked.unanswered.into_iter().map(|worker| worker.name);
             (files_elsewhere(asked.answered), silent.collect::<Vec<_>>())
         }
@@ -473,7 +476,7 @@ pub fn cancel_alert(control: &mut Control, args: &Value) -> Result<Option<Value>
         None => None,
     };
     let link = link().context(UNLINKED)?;
-    let asked = asked(&link, "alerts", &json!({}));
+    let asked = asked_to_act(&link, "alerts", &json!({}));
     let found = asked.answered.iter().find_map(|(worker, _, listed)| {
         let mut alerts = listed["alerts"].as_array()?.iter();
         let number = |alert: &Value| alert["id"].as_u64();
@@ -481,28 +484,31 @@ pub fn cancel_alert(control: &mut Control, args: &Value) -> Result<Option<Value>
             .find(|alert| number(alert).is_some_and(|own| joins::alert_id(worker, own) == id))?;
         Some((worker, number(alert)?, alert["conversation_key"].as_str()))
     });
+    // Whose it is, that worker alone says: an agent too hears that it can't now.
+    if found.is_none() && (refused.is_none() || agent.is_some()) {
+        let its = |worker: &str| joins::alert_id(worker, id) == id;
+        if let Some(silent) = asked.unanswered.iter().find(|worker| its(&worker.id)) {
+            bail!("worker_unreachable: {}: {}", silent.name, silent.why);
+        }
+        let answered = |id: &str| asked.answered.iter().any(|(worker, ..)| worker == id);
+        let known = super::coordinator::workers().workers;
+        let away = |worker: &&vendetta_protocol::rpc::coordinator::Worker| {
+            its(&worker.id) && !answered(&worker.id)
+        };
+        if let Some(away) = known.iter().find(away) {
+            bail!(
+                "worker_unreachable: {}: Not linked to the coordinator now",
+                away.name
+            );
+        }
+    }
     if let Some(refused) = refused {
         let its = found
             .and_then(|(.., key)| key)
             .map(|key| own_key(key).unwrap_or(key));
         ensure!(agent.is_some() && its == agent.as_deref(), refused);
     }
-    let Some((worker, own, _)) = found else {
-        let answered = |id: &str| asked.answered.iter().any(|(worker, ..)| worker == id);
-        let known = super::coordinator::workers().workers;
-        let mut silent = known
-            .iter()
-            .filter(|worker| joins::alert_id(&worker.id, id) == id && !answered(&worker.id));
-        let Some(worker) = silent.next() else {
-            bail!("No alert {id} is waiting");
-        };
-        let why = asked
-            .unanswered
-            .iter()
-            .find(|silent| silent.id == worker.id);
-        let why = why.map_or("Not linked to the coordinator now", |silent| &silent.why);
-        bail!("worker_unreachable: {}: {why}", worker.name);
-    };
+    let (worker, own, _) = found.with_context(|| format!("No alert {id} is waiting"))?;
     let mut cancelled = send(&link, on_worker(worker, "cancel_alert", json!({"id": own})))?;
     cancelled["id"] = json!(id);
     Ok(Some(cancelled))
@@ -733,7 +739,16 @@ pub(crate) struct Asked {
 /// a linked worker whose call failed, and each enrolled worker the
 /// coordinator last named (`registry::fleet_places`) that is not linked.
 pub(crate) fn asked(link: &Arc<Link>, method: &str, args: &Value) -> Asked {
-    let (answered, mut unanswered) = match listed(link, method, args) {
+    with_silent(listed(link, method, args))
+}
+
+/// [`asked`] for an action that decides by the answer ([`listed_to_act`]).
+fn asked_to_act(link: &Arc<Link>, method: &str, args: &Value) -> Asked {
+    with_silent(listed_to_act(link, method, args))
+}
+
+fn with_silent(listed: Result<Listed>) -> Asked {
+    let (answered, mut unanswered) = match listed {
         Ok(listed) => listed,
         Err(error) => {
             let unanswered = enrolled()
@@ -795,22 +810,41 @@ pub(super) fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Lis
         None => None,
     };
     load::count(load::Count::Asked(load::method(method)));
-    let listed = ask_fleet(link, method, args)?;
+    let listed = ask_fleet(link, method, args, Duration::ZERO)?;
     if let Some((key, generation)) = generation {
         keep(key, generation, &listed);
     }
     Ok(listed)
 }
 
-/// The coordinator's `fleet_list`, asked.
-fn ask_fleet(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
-    let answer = ask(
-        link,
-        "fleet_list",
-        json!({"method": method, "params": args}),
-        LISTING_TIME,
-    )
-    .inspect_err(|error| eprintln!("Coordinator: {method} of the fleet: {error:#}"))?;
+/// [`listed`] for an action that decides by the answer: the coordinator waits
+/// for a list that is on its way, as right after its worker linked. What only
+/// shows a list never does.
+fn listed_to_act(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
+    // One kept since before a worker linked lacks that worker.
+    let me = vendetta_base::enrollment::worker_id();
+    let known = super::coordinator::workers().workers.into_iter();
+    let known = known.map(|worker| worker.id);
+    let mut others = known.filter(|id| Some(id) != me.as_ref());
+    if let Some((_, Ok(kept))) = kept(method, args)
+        && others.all(|id| kept.0.iter().any(|(answered, ..)| *answered == id))
+    {
+        return Ok(kept);
+    }
+    // Answered before the time of the work this is part of is over.
+    let most = deadline::within(LISTING_TIME).saturating_sub(Duration::from_secs(1));
+    ask_fleet(link, method, args, most)
+}
+
+/// The coordinator's `fleet_list`, asked: it may wait for `most`, if at all,
+/// for the lists on their way.
+fn ask_fleet(link: &Arc<Link>, method: &str, args: &Value, most: Duration) -> Result<Listed> {
+    let mut asked = json!({"method": method, "params": args});
+    if !most.is_zero() {
+        asked["wait_ms"] = json!(most.as_millis() as u64);
+    }
+    let answer = ask(link, "fleet_list", asked, LISTING_TIME)
+        .inspect_err(|error| eprintln!("Coordinator: {method} of the fleet: {error:#}"))?;
     let workers = answer["workers"].as_array().cloned().unwrap_or_default();
     *ALONE.lock().unwrap() = workers.is_empty().then(std::time::Instant::now);
     let (mut answered, mut failed) = (Vec::new(), Vec::new());
@@ -880,7 +914,7 @@ pub(crate) fn others_running() -> OthersRunning {
         answered,
         unanswered,
     } = match link() {
-        Some(link) => asked(&link, "list_agents", &json!({})),
+        Some(link) => asked_to_act(&link, "list_agents", &json!({})),
         None => Asked {
             answered: Vec::new(),
             unanswered: unlinked(),
@@ -1104,7 +1138,7 @@ pub(crate) fn live_agents(control: &mut Control) -> Live {
 /// The other workers' live conversations; `None` when the coordinator did
 /// not answer.
 fn others_agents() -> Option<OthersAgents> {
-    let (answered, failed) = listed(&link()?, "list_agents", &json!({})).ok()?;
+    let (answered, failed) = listed_to_act(&link()?, "list_agents", &json!({})).ok()?;
     let failed = failed.into_iter().map(|worker| (worker.id, None));
     Some(
         answered
@@ -1228,7 +1262,7 @@ pub(crate) fn conversations(control: &mut Control) -> (Vec<Value>, bool) {
     ] {
         // Unlike [`asked`]: a coordinator that says nothing leaves it unsure
         // though it has named no other worker here yet.
-        let Ok((answered, unanswered)) = listed(&link, method, &args) else {
+        let Ok((answered, unanswered)) = listed_to_act(&link, method, &args) else {
             return (entries, false);
         };
         whole &= unanswered.is_empty()
@@ -1367,9 +1401,8 @@ fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> R
 /// Projects: each other worker's places join the record they share,
 /// `WORKER` for its own and `WORKER/PLACE` for its sandboxes'; a project only
 /// another worker has is listed with its places alone.
-fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+fn projects(control: &mut Control, args: &Value, asked: Asked) -> Result<Value> {
     let mut listing = control.call_inner("list_projects", args.clone())?;
-    let asked = asked(link, "list_projects", args);
     let workers = crate::worker::coordinator::workers().workers.into_iter();
     let runs: Vec<String> = workers
         .filter_map(|worker| worker.run.map(|_| worker.id))
@@ -1564,7 +1597,13 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
                 // Not in this worker's records yet: the fleet's listing names
                 // the worker that has it, before anything is looked up here.
                 None => {
-                    let listed = projects(control, link, &json!({}))?;
+                    let asked = asked_to_act(link, "list_projects", &json!({}));
+                    // One that is off has its projects in the records.
+                    let made = vendetta_projects::projects::registry::made();
+                    let silent = (asked.unanswered.iter())
+                        .filter(|worker| worker.linked && !made.contains(&worker.name));
+                    let silent: Vec<_> = silent.map(|worker| worker.name.clone()).collect();
+                    let listed = projects(control, &json!({}), asked)?;
                     let Some(place) = listed["projects"]
                         .as_array()
                         .into_iter()
@@ -1572,6 +1611,11 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
                         .find(|project| text(project, "id") == id)
                         .map(|project| text(project, "default_place").to_owned())
                     else {
+                        ensure!(
+                            silent.is_empty(),
+                            "worker_unreachable: {} did not answer, and may have the project {id}",
+                            silent.join(" and ")
+                        );
                         return Ok(None);
                     };
                     place
