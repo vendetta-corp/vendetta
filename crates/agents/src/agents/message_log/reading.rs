@@ -18,7 +18,7 @@ use vendetta_message_log::{Copied, Error, Kept, Kind, Log, News, Page, Row};
 use vendetta_protocol::rpc::chat_log::{
     ChatLog, ChatLogChanges, ChatLogChats, ChatLogFile, ChatLogPage, ChatLogRow, ChatLogs,
     LogChanges, LogChat, LogChats, LogComputer, LogFile, LogFilePart, LogPage, LogPlace, LogRow,
-    OneLogRow,
+    OneLogRow, WITHHELD,
 };
 
 const CHATS: usize = 500;
@@ -157,6 +157,7 @@ impl<'a> Source<'a> {
             }
             self.shown(said)
         });
+        let said = said.filter(|said| said.kind != WITHHELD);
         let mut chat = chat(kept);
         // How far it was read is its owner's.
         if is_shared {
@@ -588,6 +589,7 @@ mod tests {
         let call = json!({"input": {"command": MARK}, "line": "ls", "failed": true, "ended_ms": 7,
             "asked": MARK, "new": MARK});
         let told = format!("{} {MARK}", vendetta_protocol::prompt_lines::SECRETS);
+        let update = format!("{}\n{MARK}", vendetta_protocol::prompt_lines::TEAM_UPDATE);
         let mut log = log(
             folder.path(),
             &[
@@ -608,6 +610,8 @@ mod tests {
                 (Message, MARK, json!({"command": true})),
                 (Message, MARK, json!({"unshown": true})),
                 (Message, &told, of("worker", "Vendetta secrets")),
+                (Message, &update, of("worker", "Team update")),
+                (Message, MARK, of("worker", "Team change")),
             ],
         );
         let page = asked(&log, true, "chat_log_page", json!({"chat": "c"})).unwrap();
@@ -623,11 +627,11 @@ mod tests {
             ("question", "Ask"),
             ("answer", "That"),
         ];
-        expected.resize(13, ("withheld", ""));
+        expected.resize(15, ("withheld", ""));
         assert_eq!(said, expected);
         // No hole, which an app would read again and again.
         let places: Vec<_> = rows.iter().map(|row| row["n"].as_i64().unwrap()).collect();
-        assert_eq!(places, (1..=13).collect::<Vec<_>>());
+        assert_eq!(places, (1..=15).collect::<Vec<_>>());
         let sender =
             json!({"kind": "person", "name": "Ana", "via": {"kind": "app", "name": "App"}});
         assert_eq!(rows[0]["data"], json!({"origin": sender}));
@@ -678,7 +682,7 @@ mod tests {
                 assert!(own["chats"][0]["title"].is_string());
             }
         }
-        for key in 1..=15 {
+        for key in 1..=17 {
             let row = asked(&log, true, "chat_log_row", json!({"chat": "c", "key": key}));
             assert!(!row.unwrap().to_string().contains(MARK), "row {key}");
         }
@@ -691,6 +695,33 @@ mod tests {
         for chat in [Value::Null, json!("another")] {
             let refused = file(chat, b"shown").unwrap_err();
             assert_eq!(refused.to_string(), shared::NOT_SHARED);
+        }
+    }
+
+    #[test]
+    fn a_persons_list_says_what_the_owners_does_and_never_an_update() {
+        use Kind::{Message, Reply};
+        let update = format!("{}\nWORDS", vendetta_protocol::prompt_lines::TEAM_UPDATE);
+        let from = json!({"origin": {"kind": "worker", "name": "Team update"}});
+        let none = Value::Null;
+        let said = [
+            (Message, "Do it", none.clone()),
+            (Reply, "Done", none.clone()),
+            (Message, &*update, from.clone()),
+            (Reply, "Noted", none),
+            (Message, &*update, from),
+        ];
+        for (said, listed) in [
+            (&said[..], json!("Done")),
+            (&said[2..4], json!("Noted")),
+            // Not answered yet.
+            (&said[2..], Value::Null),
+            (&said[4..], Value::Null),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let log = log(folder.path(), said);
+            let chats = asked(&log, true, "chat_log_chats", json!({})).unwrap();
+            assert_eq!(chats["chats"][0]["said"]["text"], listed);
         }
     }
 

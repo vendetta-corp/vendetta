@@ -628,11 +628,12 @@ impl Plugin for Claude {
     fn prompt_images(
         &self,
         value: &Value,
-        _before: &dyn Fn() -> Option<Value>,
-    ) -> Vec<MessageImage> {
-        reminder_content(value)
+        _: &ParseContext<'_>,
+        _: &dyn Fn() -> Option<Value>,
+    ) -> Result<Vec<MessageImage>> {
+        Ok(reminder_content(value)
             .map(content_images)
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     fn asks(&self, name: &str) -> Option<Asks> {

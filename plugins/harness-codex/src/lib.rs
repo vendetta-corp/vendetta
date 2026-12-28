@@ -560,9 +560,10 @@ impl Plugin for Codex {
     fn prompt_images(
         &self,
         value: &Value,
+        _context: &ParseContext<'_>,
         before: &dyn Fn() -> Option<Value>,
-    ) -> Vec<vendetta_protocol::MessageImage> {
-        pictures::of_prompt(value, before)
+    ) -> Result<Vec<vendetta_protocol::MessageImage>> {
+        Ok(pictures::of_prompt(value, before))
     }
 
     /// The `clientUserMessageId` a turn was started with: ours, or that of a terminal, which names

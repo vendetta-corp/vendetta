@@ -17,7 +17,8 @@ use super::{MAX_LINE_BYTES, stamp};
 use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted, SaidSince};
 use crate::{HiddenInput, NotYet, OtherForm, ParseContext, hash_bytes};
 
-/// How much of a transcript one call reads, past which it ends with the line it is in.
+/// How much one call reads, a transcript's bytes and its pictures', past which it ends with the
+/// line it is in.
 const PART_BYTES: u64 = 1024 * 1024;
 /// How much before an offset its mark is made of.
 const MARK_BYTES: u64 = 4096;
@@ -52,8 +53,9 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
     let mut line = Vec::new();
     let mut to = from;
     let mut more = false;
+    let mut pictures = 0;
     loop {
-        if to - from >= PART_BYTES {
+        if to - from + pictures >= PART_BYTES {
             more = to < len;
             break;
         }
@@ -89,7 +91,18 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
         {
             let before = || line_before(&file, to);
             match said(provider, &value, &context, &before) {
-                Ok(said) => add(provider, &value, &context, said, &mut records),
+                Ok(said) => {
+                    // Its harness gives such a record an id when it next loads the conversation, and
+                    // the log would have it twice.
+                    ensure!(
+                        said.is_empty()
+                            || !provider.rewrites_transcripts()
+                            || provider.record_id(&value).is_some(),
+                        "A record has no id yet"
+                    );
+                    pictures += picture_bytes(&said);
+                    add(provider, &value, &context, said, &mut records);
+                }
                 // Its picture is still being written: read on from here next time.
                 Err(error) if error.downcast_ref::<NotYet>().is_some() => break,
                 Err(_) => records.push(LogRecord {
@@ -196,6 +209,15 @@ fn line_before(file: &File, start: u64) -> Option<Value> {
         }
     }
     serde_json::from_slice(&line).ok()
+}
+
+/// The bytes of a record's pictures, which its line may only name.
+fn picture_bytes(said: &[(Option<String>, LogSaid)]) -> u64 {
+    let images = said.iter().flat_map(|(_, said)| match said {
+        LogSaid::Prompt { images, .. } | LogSaid::Reply { images, .. } => images.as_slice(),
+        _ => &[],
+    });
+    images.map(|image| image.data.len() as u64).sum()
 }
 
 /// Reads past the rest of a line: its bytes, or `None` when it has no end yet.
@@ -336,14 +358,15 @@ fn said(
                 given: false,
                 name: None,
             },
-            HiddenInput::Interrupt | HiddenInput::StepStop => noted(Noted::Interrupted),
-            HiddenInput::FollowUp(_) => noted(Noted::FollowUp),
-            HiddenInput::Wake => noted(Noted::Woken),
+            input => match provider.noted(value, &input) {
+                Some(what) => noted(what),
+                None => return Ok(Vec::new()),
+            },
         });
     } else if let Some(text) = history_prompt(provider, value) {
         said.push(LogSaid::Prompt {
             text,
-            images: provider.prompt_images(value, before),
+            images: provider.prompt_images(value, context, before)?,
             command: false,
             unshown: false,
             given: provider.is_given(value),
@@ -376,7 +399,7 @@ fn said(
         });
     } else {
         // A prompt of pictures alone.
-        let images = provider.prompt_images(value, before);
+        let images = provider.prompt_images(value, context, before)?;
         if !images.is_empty() {
             said.push(LogSaid::Prompt {
                 text: String::new(),

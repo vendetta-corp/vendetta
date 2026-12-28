@@ -685,7 +685,9 @@ fn delivers_image_batches_and_caption_with_one_native_acknowledgement() {
             .collect();
         fixture
             .client
-            .send_image(&images, "Caption with \"quotes\"\nand Unicode é")
+            .send_image(&images, "Caption with \"quotes\"\nand Unicode é", |_| {
+                Ok(None)
+            })
             .unwrap();
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 2);
@@ -785,13 +787,16 @@ fn rejects_invalid_image_batches_and_captions_before_dispatch() {
         ],
     ] {
         assert!(rejected(
-            &fixture.client.send_image(&images, "").unwrap_err()
+            &fixture
+                .client
+                .send_image(&images, "", |_| Ok(None))
+                .unwrap_err()
         ));
     }
     assert!(rejected(
         &fixture
             .client
-            .send_image(&[image()], &"x".repeat(64 * 1024 + 1))
+            .send_image(&[image()], &"x".repeat(64 * 1024 + 1), |_| Ok(None))
             .unwrap_err()
     ));
     fixture.no_dispatch();
@@ -805,7 +810,12 @@ fn refuses_images_while_question_pending_or_capability_unavailable() {
         let mut response = fixture.response(if pending { Some(question()) } else { None }, None);
         response["images_supported"] = json!(pending);
         let server = fixture.serve(vec![response]);
-        assert!(fixture.client.send_image(&[image()], "").is_err());
+        assert!(
+            fixture
+                .client
+                .send_image(&[image()], "", |_| Ok(None))
+                .is_err()
+        );
         server.join().unwrap();
         fixture.no_dispatch();
     }
@@ -814,7 +824,12 @@ fn refuses_images_while_question_pending_or_capability_unavailable() {
         fixture.response(None, None),
         fixture.response(None, None),
     ]);
-    assert!(fixture.client.send_image(&[image(), image()], "").is_err());
+    assert!(
+        fixture
+            .client
+            .send_image(&[image(), image()], "", |_| Ok(None))
+            .is_err()
+    );
     server.join().unwrap();
 }
 
