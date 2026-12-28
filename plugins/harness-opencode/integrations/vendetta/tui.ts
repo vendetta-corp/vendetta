@@ -125,7 +125,7 @@ function setup(context: Plugin.Context) {
   let pending: { form: FormInfo; fingerprint: string; question: Question } | undefined;
   const reporter = createReporter();
   const transcripts = createTranscripts({
-    messages: input => bounded(signal => client.session.message.list(input, { signal }), 10000) as Promise<{ data: Listed[]; cursor?: { next?: string } }>,
+    messages: input => bounded(signal => client.message.list(input, { signal }), 10000) as Promise<{ data: Listed[]; cursor?: { next?: string } }>,
     inbox: sessionID => bounded(signal => client.session.inbox.list({ sessionID }, { signal }), 10000),
     directory: id => data.session.get(id)?.location.directory,
     shows: id => shown() === id,
@@ -529,14 +529,16 @@ function setup(context: Plugin.Context) {
     createEffect(update);
     return dispose;
   });
-  return () => {
+  return async () => {
+    const last = transcripts.close();
     stop();
     clearTimeout(unnamed);
     for (const end of unlisten) end();
     disposed = true;
-    transcripts.close();
     bridge?.close();
     reporter.remove();
+    // OpenCode waits for this.
+    await last;
   };
 }
 

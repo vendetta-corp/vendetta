@@ -101,15 +101,14 @@ const context = {
     // Answered once its plugins are loaded.
     command: async (input: object) => { await call("command")(input); throw Object.assign(new Error("None"), { _tag: "CommandNotFoundError" }); },
     inbox: { list: async ({ sessionID }: any) => (of(sessionID)?.queue ?? []).map(id => ({ id })) },
-    message: { list: async ({ sessionID, limit, order, cursor }: any) => {
-      if (fail === "message.list") throw new Error("The service refused");
-      if (!cursor && order !== "desc") throw new Error("Unexpected order");
-      const from = Number(cursor ?? 0), all = [...of(sessionID)?.messages ?? []].reverse();
-      return { data: structuredClone(all.slice(from, from + limit)), cursor: from + limit < all.length ? { next: String(from + limit) } : {} };
-    } },
     switchModel: call("switchModel"), remove: call("remove"), prompt: call("prompt"), interrupt: call("interrupt"),
     form: { reply: call("form.reply"), cancel: call("form.cancel") },
-  } },
+  }, message: { list: async ({ sessionID, limit, order, cursor }: any) => {
+    if (fail === "message.list") throw new Error("The service refused");
+    if (!cursor && order !== "desc") throw new Error("Unexpected order");
+    const from = Number(cursor ?? 0), all = [...of(sessionID)?.messages ?? []].reverse();
+    return { data: structuredClone(all.slice(from, from + limit)), cursor: from + limit < all.length ? { next: String(from + limit) } : {} };
+  } } },
 };
 
 const records = () => {
@@ -121,7 +120,7 @@ const settled = async () => {
   await Promise.all([...listeners.values()].map(({ ready }) => ready));
   await new Promise(setImmediate);
 };
-const dispose = await (terminal.setup as unknown as (context: object) => () => void)(context);
+const dispose = await (terminal.setup as unknown as (context: object) => () => Promise<void>)(context);
 process.on("message", async (message: Message) => {
   if (message.state) { state = message.state; changed(); }
   if (message.started) tell("session.execution.started", { sessionID: message.started });
@@ -129,7 +128,7 @@ process.on("message", async (message: Message) => {
   if (message.event) tell(message.event.type, message.event.data);
   if (message.fail !== undefined) fail = message.fail;
   if (message.hold !== undefined) { hold = message.hold; release(); }
-  if (message.stop) { dispose(); process.disconnect!(); }
+  if (message.stop) { await dispose(); process.disconnect!(); }
   else { await settled(); process.send!({ took: true }); }
 });
 // Its record, if it wrote one before its bridge was open.

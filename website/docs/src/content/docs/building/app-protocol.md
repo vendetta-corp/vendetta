@@ -1559,7 +1559,7 @@ than the topic's now is not drawn, but an open card.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
-  log, as Claude Code's and omp's do: the row stands with `state` `waiting` until it is read. A row's `request`
+  log, as Claude Code's, omp's and OpenCode's do: the row stands with `state` `waiting` until it is read. A row's `request`
   is the `client_id` of what an app sent: the live message with it is that row's, whatever its `sources`
   say or lack, so the two never both show. Codex's own record of a message sent to its background server
   has the message's name: its row is there once the server has it. The row of any other, as of one typed

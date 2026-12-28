@@ -622,8 +622,9 @@ program the worker does not find; `undeclared`: those it finds whose plugin is i
   screen does), `system_instructions` (its extension
   or Mod adds the owner's workflows to each root session's system prompt; otherwise the worker
   sends them ahead of a first prompt or brief), `launch_instructions` (it takes them as a
-  launch argument at start and at each resume: Codex's `developer_instructions`), `names_messages`
-  (a message goes to it under the message log's id, which names its record), `saves_messages` (its
+  launch argument at start and at each resume: Codex's `developer_instructions`), `plugin_transcripts`
+  (Vendetta's plugin in it writes its transcripts, so a conversation it never showed has none),
+  `names_messages` (a message goes to it under the message log's id, which names its record), `saves_messages` (its
   bridge tells what became of each message by that id, gives it back, and runs one given again
   once), `restarts_unknown` (an agent whose state stays unknown is restarted once nothing is open).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.

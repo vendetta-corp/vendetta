@@ -10,6 +10,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 ## Latest changes
 
 - [Chats in the chooser](/using/chooser/#chats) opens on the coordinator when it runs an app, so a computer that is away doesn't take its chats with it. What you pick with Ctrl+t is remembered.
+- OpenCode's replies, tool calls, and questions come into its chat as they are said, like Claude's, in place of snapshots of its terminal. A chat keeps them, with the history from before you opened it here. Run `vendetta install opencode`, then restart its terminals; one without the plugin says so in its chat.
 - OpenCode 2: each terminal is an agent with its own chat, state, and questions, also on macOS. A message starts a conversation on its start screen, and stopping the agent ends what it runs. It needs OpenCode 2.6 or newer. `OPENCODE_PERMISSION` in your config no longer works: use `args = ["--auto"]` under `[harnesses.opencode]`.
 - A message to a Claude that has stopped is saved first, then starts it. A restart of Vendetta in between loses nothing and sends nothing twice. After three starts that fail, the chat says that it was not sent. A message that was already waiting when you closed the chat doesn't start it again.
 - The first message of a new Claude chat is saved before Claude starts. After a restart of Vendetta in between, the start goes on and the message goes once; if Claude can't start, the chat says that it was not sent.

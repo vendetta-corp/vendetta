@@ -34,6 +34,8 @@ const OUTPUT = 4096, LINES = 40;
 const PICTURES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 const PICTURE = 8 * 1024 * 1024;
 const DECLINED = "The user declined this tool call";
+/** How long a terminal that closes waits for the last lines. */
+const LAST = 1500;
 const AGAIN = Number(process.env.VENDETTA_TEST_OPENCODE_AGAIN_MS) || 1000;
 
 /** A tool call's id. A model may name its calls the same in each message. */
@@ -198,8 +200,8 @@ class Kept {
 export function createTranscripts(source: Source) {
   const folder = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta/transcripts/opencode");
   const files = new Map<string, Kept>();
-  /** Those being written, and whether to look again after. */
-  const writing = new Map<string, boolean>();
+  /** Those being written, until when, and whether to look again after. */
+  const writing = new Map<string, { again: boolean; done: Promise<void> }>();
   const retries = new Map<string, NodeJS.Timeout>();
   /** The messages Vendetta gave that are not in a file yet, by its name for each. */
   const given = new Map<string, { session: string; id: string }>();
@@ -245,14 +247,20 @@ export function createTranscripts(source: Source) {
   }
 
   /** Brings the conversation's file up to date; one that fails is tried again, ever later. */
-  async function sync(session: string, wait = AGAIN): Promise<void> {
-    const file = files.get(session);
-    if (closed || !file) return;
-    if (writing.has(session)) { writing.set(session, true); return; }
+  function sync(session: string, wait = AGAIN): Promise<void> {
+    const file = files.get(session), current = writing.get(session);
+    if (closed || !file) return Promise.resolve();
+    if (current) { current.again = true; return current.done; }
+    const run = { again: true, done: Promise.resolve() };
+    writing.set(session, run);
+    return run.done = bring(session, file, run, wait);
+  }
+
+  async function bring(session: string, file: Kept, run: { again: boolean }, wait: number) {
     clearTimeout(retries.get(session));
     retries.delete(session);
     try {
-      do { writing.set(session, false); await write(session, file); } while (writing.get(session) && !closed);
+      while (run.again && !closed) { run.again = false; await write(session, file); }
     } catch {
       // Nothing is said of it: an error may quote the conversation.
       if (!closed) {
@@ -276,6 +284,15 @@ export function createTranscripts(source: Source) {
     given(name: string, session: string, id: string) { given.set(name, { session, id }); void sync(session); },
     /** Those it dropped from its queue unread. */
     dropped: () => [...dropped],
-    close() { closed = true; for (const retry of retries.values()) clearTimeout(retry); },
+    /** Writes what was said last, as this terminal closes: nobody else may show the conversation again. */
+    async close() {
+      const last = [...files.keys()].filter(session => source.shows(session) || writing.has(session) || retries.has(session));
+      let timer: NodeJS.Timeout;
+      const late = new Promise<void>(resolve => { timer = setTimeout(resolve, LAST); });
+      await Promise.race([Promise.all(last.map(session => sync(session))), late]);
+      clearTimeout(timer!);
+      closed = true;
+      for (const retry of retries.values()) clearTimeout(retry);
+    },
   };
 }

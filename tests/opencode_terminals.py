@@ -15,6 +15,8 @@ there:
 - What a session runs ends with the last terminal that shows it; the server and the others stay.
 - An agent created in a fresh folder, whose plugin with its model is still being installed, has its
   first prompt reach that model and no other, once; so does a large picture after it.
+- The message log has each conversation's messages, replies and calls once and in order, also when two
+  terminals show it and after a resume; what the plugin writes for it is its user's alone.
 - A closed agent is resumed with its conversation. A launch on a model is refused in words.
 
 After cargo build --profile itest --locked, with OpenCode 2 as `opencode` on PATH or named by
@@ -183,6 +185,7 @@ def main():
                    XDG_DATA_HOME=str(directory / 'data'), XDG_CACHE_HOME=str(directory / 'cache'),
                    npm_config_registry=registry.url, HTTP_PROXY=NOWHERE, HTTPS_PROXY=NOWHERE, NO_PROXY='127.0.0.1,localhost',
                    OPENCODE_DISABLE_AUTOUPDATE='1', OPENCODE_DISABLE_MODELS_FETCH='1',
+                   VENDETTA_TEST_MESSAGE_LOG_LIST_MS='500',
                    PATH=f'{directory / "bin"}{os.pathsep}{os.environ["PATH"]}', TERM='xterm-256color')
         (directory / 'rules/vendetta-workflow.toml').write_text(
             'vendetta_workflow = 1\nname = "rules"\nversion = "1.0.0"\n[instructions]\nall = "all.md"\n')
@@ -251,6 +254,14 @@ def main():
                 receipt = call('send_message', {'id': agent(name)['id'], 'text': text})
                 assert receipt.get('submitted') is True, (receipt, screen(name))
 
+            def logged(session):
+                """What the log has of a conversation shown now, in order."""
+                chat = next((each.get('log_chat') for each in agents() if each['session_id'] == session), None)
+                return call('chat_log_page', {'chat': chat})['rows'] if chat else []
+
+            def says(session, kind='message'):
+                return [row['text'] for row in logged(session) if row['kind'] == kind]
+
             def close(name):
                 pid = pid_of(name)
                 receipt = call('close_agent', {'id': agent(name)['id']})
@@ -300,6 +311,16 @@ def main():
                      lambda: f'Its question stayed open: {agent("two")}')
             print('PASS an interrupt and an answer reach their own terminal only')
 
+            wait_for(lambda: says(two['session_id'])[-1:] == ['ASK of two'] and says(two['session_id'], 'reply'),
+                     lambda: f'The log lacks it: {logged(two["session_id"])}')
+            wait_for(lambda: says(one['session_id']) == ['FIRST of one'], lambda: f'The log has: {logged(one["session_id"])}')
+            assert len(says(two['session_id'])) == 2, logged(two['session_id'])
+            assert all(row.get('state') == 'read' for row in logged(two['session_id']) if row['kind'] == 'message')
+            kinds = ['message', 'tool', 'notice', 'message', 'question', 'answer', 'reply']
+            assert [row['kind'] for row in logged(two['session_id'])] == kinds, logged(two['session_id'])
+            assert says(two['session_id'], 'answer') == ['Blue'], logged(two['session_id'])
+            print('PASS the log has each terminal\'s conversation, and nothing of the other\'s')
+
             keys('one', '-l', '/models')
             wait_for(lambda: '/models' in screen('one'), lambda: f'/models was not typed:\n{screen("one")}')
             keys('one', 'Enter')
@@ -336,6 +357,8 @@ def main():
             told = wait_for(lambda: next((text for prompt, text in model.requests if prompt == 'AFTER the resume'), None),
                             lambda: f'It did not arrive: {agents()}')
             assert 'CREATED with this' in told, told
+            wait_for(lambda: says(made['session_id']) == ['CREATED with this', 'AFTER the resume'],
+                     lambda: f'The log has something else: {logged(made["session_id"])}')
             call('close_agent', {'id': again['id']})
             wait_for(lambda: len(agents()) == 2, lambda: f'It is still listed: {agents()}')
             print('PASS a created agent takes its first prompt, and goes on with its conversation once resumed')
@@ -371,6 +394,16 @@ def main():
             shared = agent('two')['session_id']
             start('three', '--session', shared)
             wait_for(lambda: agent('three').get('session_id') == shared, lambda: f'It shows another: {agent("three")}')
+            kept = logged(shared)
+            send('three', 'SEEN by both')
+            wait_for(lambda: 'SEEN by both' in says(shared), lambda: f'The log lacks it: {logged(shared)}')
+            names = [(row['kind'], json.dumps(row['source'])) for row in logged(shared) if row.get('source')]
+            assert len(names) == len(set(names)) and says(shared).count('SEEN by both') == 1, names
+            assert [row['source'] for row in logged(shared)][:len(kept) - 1] == [row['source'] for row in kept][:-1], names
+            private = list((directory / 'state').glob('**/transcripts/opencode/**/*'))
+            assert any(each.suffix == '.jpg' for each in private), private
+            assert all(each.stat().st_mode & 0o077 == 0 for each in private), private
+            print('PASS two terminals of one conversation give the log each message once, in files of its user alone')
             close('one')
             wait_for(lambda: not runs(held['one']), 'What the closed one ran still runs')
             close('two')

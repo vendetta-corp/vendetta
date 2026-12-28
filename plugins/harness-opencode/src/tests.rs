@@ -116,16 +116,18 @@ mod transcripts {
     use serde_json::json;
     use vendetta_harness::Harness;
     use vendetta_harness::{
-        served::{HistoryContent, Served},
+        served::Served,
         testing,
-        wire::{Asks, Decided, DecidedBy, LogRecord, LogSaid, SaidSince, SessionRef},
+        wire::{
+            Asks, Decided, DecidedBy, HistoryContent, LogRecord, LogSaid, SaidSince, SessionRef,
+        },
     };
 
     /// What the plugin wrote of a conversation with each kind of message (`tests/opencode.test.ts`).
     const WRITTEN: &str = include_str!("../../../tests/fixtures/opencode_transcript.jsonl");
 
     /// A state folder of its own with that conversation in it; its transcript.
-    fn written(instance: &vendetta_instance::Instance) -> PathBuf {
+    fn written(instance: &std::sync::Arc<vendetta_instance::Instance>) -> PathBuf {
         let _entered = instance.enter();
         let path = transcript::root().join("ses_a.jsonl");
         fs::create_dir_all(path.with_extension("")).unwrap();
@@ -212,7 +214,7 @@ mod transcripts {
             ..
         } = prompt
         else {
-            panic!("{prompt:?}");
+            panic!("no prompt");
         };
         assert!(images.is_empty() && *given && name.as_deref() == Some(&*"a".repeat(32)));
         let question = part.records.iter().find_map(|record| match &record.said {
@@ -323,6 +325,16 @@ mod transcripts {
         fs::write(&path, cut).unwrap();
         let read = testing::log_of(&OpenCode, "ses_a", &path).unwrap();
         assert_eq!(said(&read.records), said(&whole.records));
+    }
+
+    /// The log takes an interrupt for the end of what no bridge tells of, and OpenCode keeps that.
+    #[test]
+    fn its_bridge_tells_of_its_messages() {
+        let has = OpenCode.declaration().capabilities;
+        assert!(
+            has.contains(&Capability::NativeInteraction)
+                && has.contains(&Capability::NamesMessages)
+        );
     }
 
     #[test]

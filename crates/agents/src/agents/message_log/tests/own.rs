@@ -2,7 +2,7 @@
 //! OpenCode's.
 
 use super::*;
-use crate::agents::message_log::{Sending, given, own};
+use crate::agents::message_log::{Sending, given, inbox, own};
 use crate::agents::prompts::Delivery;
 use vendetta_harness_opencode::OpenCode;
 use vendetta_message_log::State;
@@ -37,12 +37,13 @@ impl Own {
         folder.join(format!("{id}.jsonl"))
     }
 
-    /// As the plugin leaves them: the transcript, and its pictures beside it.
+    /// As the plugin leaves them: the transcript, which begins with its conversation's id, and its
+    /// pictures beside it.
     fn write(id: &str, text: &str) {
         let path = Self::path(id);
         fs::create_dir_all(path.with_extension("")).unwrap();
         fs::write(path.with_extension("").join("picture.png"), "x").unwrap();
-        fs::write(path, text).unwrap();
+        fs::write(path, text.replacen("ses_a", id, 1)).unwrap();
     }
 
     fn keeper(&self, ids: &[&str]) -> Keeper {
@@ -119,6 +120,7 @@ fn a_message_is_its_named_row_and_one_taken_out_of_the_queue_ends_cancelled() {
         })
     };
     given::open(true);
+    inbox::opened(&keeper.log);
     let pid = std::process::id();
     let start = crate::agents::discovery::process_start(pid);
     let agent = crate::agents::prompts::session_agent("opencode", pid, "ses_a").unwrap();
@@ -167,16 +169,20 @@ fn a_transcript_goes_with_its_chat_also_when_no_worker_saw_the_deletion() {
     assert!(own::kept().is_empty());
 
     let ids = ["ses_a", "ses_b", "ses_missed", "ses_unread"];
-    ids.map(|id| Own::write(id, WRITTEN));
+    for id in ids {
+        Own::write(id, WRITTEN);
+    }
     let mut keeper = own.keeper(&["ses_a", "ses_b", "ses_missed"]);
-    ["ses_a", "ses_b", "ses_missed"].map(|id| own.read(&mut keeper, id));
+    for id in ["ses_a", "ses_b", "ses_missed"] {
+        own.read(&mut keeper, id);
+    }
     drop(keeper);
     // With a note for the worker that starts next, and two by their history alone.
     forget(&[conversation("ses_a")]).unwrap();
-    for id in ["ses_missed", "ses_unread"] {
+    for (id, start) in [("ses_missed", "98"), ("ses_unread", "99")] {
         let entry = json!([{
             "boot": vendetta_protocol_rt::process::boot_id(), "server": "", "pane": "%1", "tmux_session": "$1",
-            "provider": "opencode", "pid": u32::MAX, "process_start": "99", "session_id": id,
+            "provider": "opencode", "pid": u32::MAX, "process_start": start, "session_id": id,
             "state": "idle", "detail": "", "updated_ms": chrono::Utc::now().timestamp_millis(),
             "title": "", "project": "work", "tab": "", "cwd": own.desk.folder.path(),
             "session_file": "",
@@ -194,4 +200,51 @@ fn a_transcript_goes_with_its_chat_also_when_no_worker_saw_the_deletion() {
     assert!(!Own::path("ses_a").with_extension("").exists());
     let chats: Vec<_> = keeper.chats.keys().cloned().collect();
     assert_eq!(chats, [session("ses_b")]);
+}
+
+/// OpenCode keeps what is queued when a turn is stopped, for its next prompt: unlike Codex, whose
+/// stop alone drops it.
+#[test]
+fn a_message_still_queued_at_an_interrupt_waits_and_is_read_after_it() {
+    let own = Own::new("log-own-interrupted");
+    let _entered = own.desk.instance.enter();
+    // What tells it from Codex is that its bridge tells of its messages.
+    vendetta_layers_testing::serve();
+    let key = (
+        vendetta_layers_testing::BRIDGED.to_owned(),
+        "ses_a".to_owned(),
+    );
+    let mut keeper = own.keeper(&["ses_a"]);
+    let target = keeper.targets.remove(&session("ses_a")).unwrap();
+    keeper.targets.insert(key.clone(), target);
+    keeper.asks = |_, _| None;
+    given::open(true);
+    inbox::opened(&keeper.log);
+    let pid = std::process::id();
+    let start = crate::agents::discovery::process_start(pid);
+    let agent = crate::agents::prompts::session_agent(&key.0, pid, "ses_a").unwrap();
+    let mut send = Sending::default();
+    let name = send.name(&agent, "queued").unwrap();
+    let id = send.note(&agent, &start, "queued", name).unwrap();
+    let at = |later| (chrono::Utc::now() + chrono::Duration::seconds(later)).to_rfc3339();
+    let header = json!({"type": "session", "id": "ses_a", "cwd": own.desk.folder.path()});
+    let stop = json!({"type": "message", "id": "msg_2", "timestamp": at(1),
+        "message": {"role": "assistant", "content": [], "stopReason": "aborted"}});
+    let written = format!("{header}\n{stop}\n");
+    Own::write("ses_a", &written);
+    while keeper.read_on(&own.opencode, &key).unwrap() {}
+    keeper.follow_given().unwrap();
+    let state = |keeper: &Keeper| keeper.log().sent(&id).unwrap().unwrap().state;
+    assert_eq!(state(&keeper), Some(State::Given));
+    let open = &keeper.given[&key].open;
+    assert!(
+        open.iter().all(|open| open.stopped.is_none()),
+        "the stop was taken for its end"
+    );
+    let read = json!({"type": "message", "id": "msg_1", "timestamp": at(2), "vendetta": id,
+        "message": {"role": "user", "content": [{"type": "text", "text": "queued"}]}});
+    Own::write("ses_a", &format!("{written}{read}\n"));
+    while keeper.read_on(&own.opencode, &key).unwrap() {}
+    keeper.follow_given().unwrap();
+    assert_eq!(state(&keeper), Some(State::Read));
 }

@@ -667,6 +667,15 @@ test("a conversation that cannot be read is tried again, and one deleted here co
   expect(kept(dir, "ses_a")).toEqual([]);
 });
 
+test("what was said last is kept as the terminal closes", async () => {
+  const dir = folder("closing");
+  const at = await terminal(dir, showing("ses_a", { ses_a: { messages: [asks("msg_1", "a")] } }));
+  await until(() => said(dir, "ses_a"), ["user: a"]);
+  await at.show(showing("ses_a", { ses_a: { messages: [asks("msg_1", "a"), asks("msg_2", "last")] } }));
+  await at.stop();
+  expect(said(dir, "ses_a")).toEqual(["user: a", "user: last"]);
+});
+
 test("a state folder that cannot be written leaves the terminal running", async () => {
   const dir = folder("unwritable");
   writeFileSync(join(dir, "vendetta"), "");

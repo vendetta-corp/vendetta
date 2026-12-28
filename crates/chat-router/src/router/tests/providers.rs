@@ -85,62 +85,61 @@ fn codex_uses_completed_replies_not_terminal_snapshots() {
 
 #[test]
 fn terminal_providers_deliver_observed_completion_once_without_startup_replay() {
-    for provider in ["agy"] {
-        let (directory, harness, mut router) = fixture("unknown");
-        harness.lock().agents[0]["provider"] = json!(provider);
-        router.tick().unwrap();
-        harness.lock().agents[0]["state"] = json!("idle");
-        harness.lock().agents[0]["updated_ms"] = json!(1);
-        router.tick().unwrap();
-        assert!(!harness.lock().sent.iter().any(|message| {
-            message["text"]
-                .as_str()
-                .unwrap()
-                .contains("UNTRUSTED TERMINAL DATA")
-        }));
-        // A quick turn can finish between scans without a visible running state.
-        harness.lock().agents[0]["updated_ms"] = json!(2);
-        router.tick().unwrap();
-        let snapshots = |harness: &Arc<Mutex<Harness>>| {
-            harness
-                .lock()
-                .sent
-                .iter()
-                .filter(|message| {
-                    message["text"]
-                        .as_str()
-                        .unwrap()
-                        .contains("UNTRUSTED TERMINAL DATA")
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        let delivered = snapshots(&harness);
-        assert_eq!(delivered.len(), 1, "{provider}");
-        assert_eq!(delivered[0]["markdown"], false);
-        assert!(
-            delivered[0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("not a parsed assistant reply")
-        );
-        drop(router);
-        let mut router = reopen(&directory, &harness);
-        router.tick().unwrap();
-        assert_eq!(snapshots(&harness), delivered);
-        // A resumed process establishes its own baseline, not a completion.
-        {
-            let mut fixture = harness.lock();
-            fixture.agents[0]["id"] = json!("resumed-agent");
-            fixture.agents[0]["process_key"] = json!("resumed-process");
-            fixture.agents[0]["updated_ms"] = json!(3);
-        }
-        router.tick().unwrap();
-        assert_eq!(snapshots(&harness), delivered);
-        harness.lock().agents[0]["updated_ms"] = json!(4);
-        router.tick().unwrap();
-        assert_eq!(snapshots(&harness).len(), 2, "{provider}");
+    let provider = "agy";
+    let (directory, harness, mut router) = fixture("unknown");
+    harness.lock().agents[0]["provider"] = json!(provider);
+    router.tick().unwrap();
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().agents[0]["updated_ms"] = json!(1);
+    router.tick().unwrap();
+    assert!(!harness.lock().sent.iter().any(|message| {
+        message["text"]
+            .as_str()
+            .unwrap()
+            .contains("UNTRUSTED TERMINAL DATA")
+    }));
+    // A quick turn can finish between scans without a visible running state.
+    harness.lock().agents[0]["updated_ms"] = json!(2);
+    router.tick().unwrap();
+    let snapshots = |harness: &Arc<Mutex<Harness>>| {
+        harness
+            .lock()
+            .sent
+            .iter()
+            .filter(|message| {
+                message["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("UNTRUSTED TERMINAL DATA")
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let delivered = snapshots(&harness);
+    assert_eq!(delivered.len(), 1, "{provider}");
+    assert_eq!(delivered[0]["markdown"], false);
+    assert!(
+        delivered[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("not a parsed assistant reply")
+    );
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(snapshots(&harness), delivered);
+    // A resumed process establishes its own baseline, not a completion.
+    {
+        let mut fixture = harness.lock();
+        fixture.agents[0]["id"] = json!("resumed-agent");
+        fixture.agents[0]["process_key"] = json!("resumed-process");
+        fixture.agents[0]["updated_ms"] = json!(3);
     }
+    router.tick().unwrap();
+    assert_eq!(snapshots(&harness), delivered);
+    harness.lock().agents[0]["updated_ms"] = json!(4);
+    router.tick().unwrap();
+    assert_eq!(snapshots(&harness).len(), 2, "{provider}");
 }
 
 #[test]
