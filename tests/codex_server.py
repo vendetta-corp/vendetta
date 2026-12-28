@@ -55,6 +55,9 @@ HOOK = build.BIN / 'vendetta-harness-codex'
 SERVER = f'vendetta-codex-server-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color', 'VENDETTA_TEST_AGENT_SCAN_MS': '200',
        'VENDETTA_TEST_RETITLED_MS': '300',
+       # The log reads transcripts from the start, and looks for what is new in them often.
+       'VENDETTA_TEST_MESSAGE_LOG_FIRST_MS': '1', 'VENDETTA_TEST_MESSAGE_LOG_LOOK_MS': '200',
+       'VENDETTA_TEST_LOG_ROOM': '1',
        # A slow run's Enter may take longer after its paste, as a question does then.
        'VENDETTA_TEST_ENTERED_MS': '2000', 'TEST_HOLDS': '2.2'}
 for key in ('TMUX', 'TMUX_PANE', 'NO_COLOR', 'CODEX_HOME', 'CODEX_THREAD_ID'):
@@ -608,8 +611,7 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
             ask('BETA', finish=True)
             reads('first', 'input', 'BETA')
             def logged():
-                chats = control.call('chat_log_chats')['chats']
-                chat = next((one['id'] for one in chats if one.get('conversation') == agent('first')['session_id']), None)
+                chat = agent('first').get('log_chat')
                 kept = control.call('chat_log_page', {'chat': chat})['rows'] if chat else []
                 return [(row['text'], row['source']) for row in kept
                         if row['kind'] == 'message' and row['text'] in (tag, 'MEANWHILE')]
