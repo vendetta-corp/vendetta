@@ -259,18 +259,14 @@ impl Plugin for Claude {
         resume_from_file(self.id(), target.session_file)
     }
 
-    /// Only the exact saved transcript, still naming the saved working directory.
+    /// Only the exact saved transcript. Which folder it lives in is the worker's to say.
     fn verify_resume(&self, target: &ResumeTarget<'_>) -> Result<()> {
         ensure!(
             is_session_id(target.session_id),
             "Invalid Claude session UUID"
         );
-        let (_, cwd) = session_metadata(self, Path::new(target.session_file), target.session_id)
+        session_metadata(self, Path::new(target.session_file), target.session_id)
             .context("The exact saved Claude conversation is unavailable")?;
-        ensure!(
-            cwd == target.cwd,
-            "Saved Claude working directory does not match its transcript"
-        );
         Ok(())
     }
 

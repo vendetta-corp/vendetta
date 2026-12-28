@@ -31,6 +31,8 @@ The owner's rules: change only when asked; add new ones here.
   changed, and wait for commands on the one poll the helper leaves open (`HOLD`). That one
   never carries a command, only has the Mod ask for it: a Claude that hangs must not take one.
   While none is open, each heartbeat posts the state.
+  In a session no one sits at (`claude -p`) it is open only while a turn is at work: Claude ends
+  only once no request of a Mod's is.
 - Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work.
 - Persist only lifetime and ownership metadata, never question, task, or prompt contents. Task

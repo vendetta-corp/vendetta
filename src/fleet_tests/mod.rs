@@ -27,6 +27,7 @@ mod host_devices;
 mod hosts;
 mod joined;
 mod joins;
+mod just_linked;
 mod leases;
 mod links;
 mod lists_of_others;
@@ -573,6 +574,8 @@ enum Tells {
     Agents,
     /// Those the coordinator joins (`link::lists`) too.
     Lists,
+    /// As `Lists`, and the test does not wait for them.
+    ListsLater,
 }
 
 /// A worker the test plays: joined with its own code, linked by hand,
@@ -676,6 +679,11 @@ impl StandIn {
         self.link_as(coordinator, LINK_PROTOCOL, answer, Tells::Lists)
     }
 
+    /// [`Self::link_listing`], returning before it told any: right after the link.
+    pub(crate) fn link_just_now(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
+        self.link_as(coordinator, LINK_PROTOCOL, answer, Tells::ListsLater)
+    }
+
     /// [`Self::link`], its agents told only when `telling`.
     pub(crate) fn link_telling(
         &self,
@@ -777,7 +785,7 @@ impl StandIn {
         let looked = Arc::new(AtomicUsize::new(0));
         let looks = Arc::<Looks>::default();
         let listed = Arc::new(AtomicUsize::new(0));
-        if tells == Tells::Lists {
+        if matches!(tells, Tells::Lists | Tells::ListsLater) {
             let (link, looks, lists) = (link.clone(), looks.clone(), lists.clone());
             let listed = listed.clone();
             vendetta_instance::Builder::new()

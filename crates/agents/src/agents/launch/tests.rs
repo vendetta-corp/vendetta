@@ -55,6 +55,26 @@ fn a_restore_requires_matching_persisted_metadata() {
     crate::agents::harness::at_home(&mut entry).unwrap();
     restored.validate(&entry).unwrap();
     entry = original;
+    // Given another folder since, its launch is repeated there.
+    let given = vendetta_layers_testing::tempdir().unwrap();
+    let given = given.path().to_str().unwrap();
+    save_launch_value(
+        &resume_store().unwrap().join(format!(
+            "folder-{}.json",
+            launch_key(&[&entry.provider, "launch-in-another-folder"])
+        )),
+        &serde_json::json!({"cwd": given}),
+    )
+    .unwrap();
+    let mut followed = read_private_json::<SavedLaunch>(&launch_path)
+        .unwrap()
+        .unwrap();
+    followed.follow(&entry.provider, &entry.session_id).unwrap();
+    assert_eq!(followed.cwd, restored.cwd);
+    followed
+        .follow(&entry.provider, "launch-in-another-folder")
+        .unwrap();
+    assert_eq!(followed.cwd, given);
     // A conversation whose transcript is gone resumes nothing.
     fs::remove_file(&path).unwrap();
     assert!(resume_arguments(&entry).is_err());

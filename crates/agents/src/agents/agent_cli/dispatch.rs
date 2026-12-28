@@ -607,8 +607,19 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
             })?
         }
         Command::Options => typed(LaunchOptions {})?,
-        Command::Resume { conversation } => typed(ResumeAgent {
+        Command::Resume { conversation, cwd } => typed(ResumeAgent {
             id: resolve_id(client, &conversation, Scope::Exited)?,
+            cwd: match cwd {
+                Some(cwd) => {
+                    let cwd = std::path::absolute(cwd)?;
+                    Some(
+                        cwd.to_str()
+                            .context("The folder's name isn't text")?
+                            .to_owned(),
+                    )
+                }
+                None => None,
+            },
         })?,
         Command::Rename { agent, name } => typed(RenameAgent {
             id: Some(resolve_id(client, &agent, Scope::Conversation)?),

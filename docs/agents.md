@@ -203,6 +203,21 @@ note in its chat, once its last turn is over, its background work has ended, and
 empty; at most once in 30 minutes. Messages wait meanwhile. One you started by hand in a terminal
 is left alone: a note in its chat says so, and **Restart agent** brings it back.
 
+## A folder that moved
+
+A Claude Code conversation goes on in the folder it began in. After you renamed or moved that
+folder, say where it is now:
+
+```sh
+vendetta agent resume KEY --cwd ~/projects/new-name
+```
+
+A relative path or `~` counts where you type it, also for a chat on another computer.
+
+The whole conversation goes on there, in the same transcript, and so does every later resume:
+yours, a message to it, a schedule, or the one after an idle stop. Only you can do this, not an
+agent, and not for one a `vendetta.toml` declares, which runs where that file says.
+
 ## Usage limits
 
 An agent whose turn ended on its provider's usage limit reads *limited*, with when the

@@ -336,6 +336,14 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
     wait("the helper paused and gone", || {
         shop.state("helper") == "paused" && shop.declared("helper").is_none()
     });
+    // Asked for another folder, which the file says, it stays so.
+    let moved = json!({"id": again["conversation_key"], "cwd": "/"});
+    let worker = &shop.host.worker;
+    let said = worker
+        .as_agent(&shop.owner, "resume_agent", moved)
+        .unwrap_err();
+    assert!(format!("{said:#}").contains("declared: "), "{said:#}");
+    assert_eq!(shop.state("helper"), "paused");
 
     // The file's schedule for the lead prompts it inside.
     let schedules = shop.schedule_ids();

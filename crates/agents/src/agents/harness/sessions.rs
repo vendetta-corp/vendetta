@@ -30,8 +30,11 @@ pub fn recover_metadata(entry: &mut crate::agents::history::Entry) -> Result<()>
         let hint = (!entry.session_file.is_empty()).then(|| Path::new(&entry.session_file));
         let found = locate(provider, &entry.session_id, hint)?
             .context("The exact saved conversation is unavailable")?;
+        // One given another folder since is recorded in the one it had.
         ensure!(
-            entry.cwd.is_empty() || entry.cwd == found.cwd,
+            entry.cwd.is_empty()
+                || entry.cwd == found.cwd
+                || crate::agents::folders::saved(provider, &entry.session_id)?.is_some(),
             "The saved working directory does not match its transcript"
         );
         entry.cwd = found.cwd;
@@ -59,8 +62,21 @@ pub fn recover_metadata(entry: &mut crate::agents::history::Entry) -> Result<()>
 }
 
 /// The transcript of `provider`'s conversation `id`, by `hint` or where the
-/// harness keeps them, and the working directory its header names.
+/// harness keeps them, and the working directory it lives in: the one saved
+/// for it (`agents::folders`), else the one its header names.
 pub fn locate(provider: &str, id: &str, hint: Option<&Path>) -> Result<Option<Located>> {
+    let mut found = began(provider, id, hint)?;
+    if let Some(found) = &mut found
+        && registry::capabilities(provider).transcript_cwd
+        && let Some(cwd) = crate::agents::folders::saved(provider, id)?
+    {
+        found.cwd = cwd;
+    }
+    Ok(found)
+}
+
+/// [`locate`], but with the working directory the conversation began in.
+pub fn began(provider: &str, id: &str, hint: Option<&Path>) -> Result<Option<Located>> {
     ensure!(
         registry::capabilities(provider).transcripts,
         "Unsupported transcript provider: {provider}"
@@ -208,6 +224,54 @@ pub mod tests {
             resume_arguments(&entry).unwrap(),
             ["--resume", "thread-123"]
         );
+    }
+
+    #[test]
+    fn a_conversation_given_another_folder_lives_there_whatever_its_transcript_and_records_name() {
+        use crate::agents::{folders, harnesses, history::Recorded as _};
+        vendetta_layers_testing::serve();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let strict = vendetta_layers_testing::STRICT;
+        let id = "given-another-folder";
+        let gone = dir.path().join("renamed").to_string_lossy().into_owned();
+        let now = dir.path().to_string_lossy().into_owned();
+        let session = dir.path().join("given.jsonl");
+        let header = serde_json::json!({"type": "session", "id": id, "cwd": gone});
+        fs::write(&session, format!("{header}\n")).unwrap();
+        let file = session.to_str().unwrap();
+        let mut entry = exited_entry(dir.path());
+        entry.provider = strict.into();
+        entry.session_id = id.into();
+        entry.session_file = file.into();
+        entry.cwd.clone_from(&gone);
+        let lives = || locate(strict, id, Some(&session)).unwrap().unwrap().cwd;
+        // Read once before, as a history that is listed.
+        assert!(entry.clone().recover(true));
+        assert_eq!(lives(), gone);
+        let refused = resume_arguments(&entry).unwrap_err().to_string();
+        assert!(refused.contains("--cwd"), "{refused}");
+        harnesses::verify_resume(strict, id, file, &gone).unwrap();
+
+        assert!(folders::save(strict, id, &gone).is_err(), "it is not there");
+        assert!(folders::save("fixture", id, &now).is_err());
+        folders::save(strict, id, &now).unwrap();
+        assert_eq!(lives(), now);
+        assert_eq!(
+            began(strict, id, Some(&session)).unwrap().unwrap().cwd,
+            gone
+        );
+        harnesses::verify_resume(strict, id, file, &now).unwrap();
+        assert!(harnesses::verify_resume(strict, id, file, &gone).is_err());
+        // Its records and what was read of it before name the old one.
+        let mut listed = entry.clone();
+        assert!(listed.recover(true));
+        assert_eq!(listed.cwd, now);
+        recover_metadata(&mut entry).unwrap();
+        assert_eq!(entry.cwd, now);
+        resume_arguments(&entry).unwrap();
+
+        folders::forget(&[vendetta_protocol::conversation_key("", strict, 0, "", id)]);
+        assert_eq!(lives(), gone);
     }
 
     #[test]

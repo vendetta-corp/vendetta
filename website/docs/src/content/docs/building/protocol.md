@@ -234,7 +234,9 @@ the schedule tools: `list_schedules`, `create_schedule`,
 `stop_scheduler`. A listed schedule another worker fires has its `conversation` by that worker's
 key. Guards against an agent controlling itself check the calling
 process and its ancestors. A worker that begins to stop ends a `wait_for_agent` under way
-with `worker_stopping`: call it again once the worker is back. A worker just started knows its
+with `worker_stopping`: call it again once the worker is back. `resume_agent {id, cwd?}` resumes a
+conversation in the folder it lives in; with `cwd`, the owner's alone and for Claude Code, in that one,
+where it lives from then on. A worker just started knows its
 terminals and harnesses before it answers: for at most 10 s, a secret call or one that asks
 for the owner, from a process it cannot place yet, is `worker_starting`, and nothing was
 done. Call again in a moment; Vendetta's own commands do. So is every deletion for as long:
@@ -2762,11 +2764,13 @@ answers it (`list_history`, `overview`, `list_projects`, `project_files`, `alert
 
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the
-coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
+coordinator for `fleet_list {method, params, wait_ms?}` (`{workers: [{id, name, result}]}`, a
 linked worker whose call failed as `{id, name, error}`). `list_agents` and, but for a
 `list_history` that names conversations, the first seven lists above are answered from what each
 worker [told](#a-workers-agents), their agents' `id`s empty and people's agents left out; one that
-told no such list, or whose list missed a change, is named with an `error`. The event of a list
+told no such list, or whose list missed a change, is named with an `error`. Such a list is on its
+way, as right after a link: with `wait_ms`, set by an action that decides by the answer, the
+coordinator waits for it so long, 10 s at most. The event of a list
 reaches the others once the coordinator has the change. A worker opens them too for
 `fleet_call` (below),
 `list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?, web_address?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, and `web_address`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_chats_deleted {deleted}`
