@@ -523,24 +523,26 @@ test("each kind of message is kept as it ends, a call's result apart from its ca
   const dir = folder("kinds");
   const running = says("msg_2", [{ type: "reasoning", text: "hm" }, words("Looking."), tool("call_1", "shell", { status: "running", input: { command: "ls" } })],
     { finish: "tool-calls", time: { created: T, streamed: T + 1 } });
-  const messages = [asks("msg_1", "go"), running, { type: "shell", id: "msg_3", time: { created: T }, command: "pwd", status: "exited" }];
+  const go = asks("msg_1", "<b>go</b>", { metadata: { vendetta: "a".repeat(32) }, files: [{ data, mime: "image/png" }] });
+  const messages = [go, running, { type: "shell", id: "msg_3", time: { created: T }, command: "pwd", status: "exited" }];
   const at = await terminal(dir, showing("ses_a", { ses_a: { running: true, messages } }));
-  await until(() => said(dir, "ses_a"), ["user: go", "assistant: hm|Looking.|shell: toolUse"]);
+  await until(() => said(dir, "ses_a"), ["user: <b>go</b>|image", "assistant: hm|Looking.|shell: toolUse"]);
   const long = Array.from({ length: 5000 }, (_, n) => `line ${n}`).join("\n");
-  const ended = [asks("msg_1", "go"),
+  const ended = [go,
     { ...running, content: [...running.content.slice(0, 2), tool("call_1", "shell", { status: "completed", input: { command: "ls" }, content: [words(long)] })], time: { created: T, streamed: T + 1, completed: T + 2 } },
     messages[2],
     // The same name for another call, as some models give it.
-    says("msg_4", [tool("call_1", "question", { status: "completed", input: { questions: [] }, content: [words("ok")], metadata: { answers: [["Blue"]] } }),
+    says("msg_4", [tool("call_1", "question", { status: "completed", input: { questions: [{ question: "Which colour?", header: "Colour", options: [{ label: "Red", description: "warm" }, { label: "Blue", description: "" }] }] }, content: [words("ok")], metadata: { answers: [["Blue"]] } }),
       tool("call_2", "edit", { status: "error", error: { type: "x", message: "The user declined this tool call" } })], { finish: "tool-calls" }),
     says("msg_5", [words("half")], { finish: "error", error: { type: "aborted" } }), { type: "idle", id: "msg_6", outcome: "interrupted", time: { created: T } },
     { type: "skill", id: "msg_7", time: { created: T }, skill: "demo", text: "BODY" }, { type: "synthetic", id: "msg_8", time: { created: T }, text: "<x>", metadata: { jobID: "sh_1" } },
-    { type: "compaction", id: "msg_9", time: { created: T }, status: "completed" }, { type: "idle", id: "msg_10", outcome: "failed", time: { created: T } }];
+    { type: "compaction", id: "msg_9", time: { created: T }, status: "completed" }, { type: "idle", id: "msg_10", outcome: "failed", time: { created: T } },
+    says("msg_11", [words("All "), words("done.")]), idle("succeeded", 12)];
   await at.show(showing("ses_a", { ses_a: { messages: ended } }));
   await at.send({ event: over });
-  await until(() => said(dir, "ses_a").length, 12);
+  await until(() => said(dir, "ses_a").length, 13);
   expect(said(dir, "ses_a").slice(3)).toEqual(["bashExecution: pwd", "assistant: question|edit: toolUse", "toolResult: ok", "toolResult: The user declined this tool call",
-    "assistant: half: toolUse", "assistant: : aborted", "skill: demo", "followUp: sh_1", "assistant: : error"]);
+    "assistant: half: toolUse", "assistant: : aborted", "skill: demo", "followUp: sh_1", "assistant: : error", "assistant: All |done.: stop"]);
   const lines = kept(dir, "ses_a").slice(1);
   expect(lines.map(({ id }) => id).slice(1, 7)).toEqual(["msg_2", "msg_2:call_1:end", "msg_3", "msg_4", "msg_4:call_1:end", "msg_4:call_2:end"]);
   // As much of an output as is ever shown, and one line more, which says that there was more.
@@ -548,6 +550,10 @@ test("each kind of message is kept as it ends, a call's result apart from its ca
   expect(lines[2].message.content[0].text.split("\n")).toHaveLength(41);
   expect(lines[5].message).toMatchObject({ answers: [["Blue"]], isError: false });
   expect(lines[6].message).toMatchObject({ declined: true, isError: true });
+  // What reads it is tested on this very file (`plugins/harness-opencode/src/tests.rs`).
+  const same = join(root, "tests/fixtures/opencode_transcript.jsonl"), text = readFileSync(file(dir, "ses_a"), "utf8");
+  if (process.env.UPDATE_FIXTURES) writeFileSync(same, text);
+  expect(text).toBe(readFileSync(same, "utf8"));
 });
 
 test("a prompt's pictures lie beside the conversation, for the owner alone, and it names each", async () => {

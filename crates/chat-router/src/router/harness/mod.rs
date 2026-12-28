@@ -77,7 +77,16 @@ pub(super) fn fixture_harnesses_json() -> Value {
         harness(
             "opencode",
             "OpenCode",
-            &["launch", "native_images", "native_interaction"],
+            &[
+                "launch",
+                "transcripts",
+                "plugin_transcripts",
+                "defers_baseline",
+                "reads_since_start",
+                "names_messages",
+                "native_images",
+                "native_interaction"
+            ],
             true
         ),
         harness("agy", "Antigravity", &[], false),

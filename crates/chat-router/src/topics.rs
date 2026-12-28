@@ -442,6 +442,12 @@ impl Router {
                     self.save()?;
                 }
             } else {
+                // Its first message may have been answered by now.
+                let cursor = if self.has(agent.provider.as_str(), Capability::PluginTranscripts) {
+                    Some(self.cursor_since_start(agent)?)
+                } else {
+                    None
+                };
                 let old_key = self.state.topics[index].conversation_key.clone();
                 self.handles.remove(&old_key);
                 self.synced_titles.remove(&old_key);
@@ -451,6 +457,7 @@ impl Router {
                 topic.hold(agent);
                 topic.session_known = true;
                 topic.start_over();
+                topic.cursor = cursor;
                 self.save()?;
                 return Ok(());
             }
@@ -584,23 +591,10 @@ impl Router {
                 && self.has(agent.provider.as_str(), Capability::Transcripts)
                 && self.has(agent.provider.as_str(), Capability::ReadsSinceStart) =>
             {
-                let read = self.call(
-                    "read_agent_messages",
-                    json!({"id": agent.id, "since_start": true}),
-                )?;
-                ensure!(
-                    read["id"] == agent.id,
-                    "Opened chat baseline identity changed"
-                );
+                let cursor = self.cursor_since_start(agent)?;
                 // Its turns all come as replies: a backfill would show them twice.
                 self.history_shown.insert(agent.conversation_key.clone());
-                Some(
-                    read["cursor"]
-                        .as_str()
-                        .filter(|cursor| bounded(cursor, 8192))
-                        .context("Invalid opened chat reply baseline")?
-                        .to_owned(),
-                )
+                Some(cursor)
             }
             cursor => cursor,
         };
@@ -1257,6 +1251,22 @@ impl Router {
             self.reads_complete(&agent.process_key);
         }
         streaming.and(drained.map(|_| ()))
+    }
+
+    /// Where the replies to what the owner said since the agent's process started begin.
+    fn cursor_since_start(&mut self, agent: &Agent) -> Result<String> {
+        let read = self.call(
+            "read_agent_messages",
+            json!({"id": agent.id, "since_start": true}),
+        )?;
+        ensure!(
+            read["id"] == agent.id,
+            "Opened chat baseline identity changed"
+        );
+        let cursor = read["cursor"].as_str();
+        let cursor = cursor.filter(|cursor| bounded(cursor, 8192));
+        let cursor = cursor.context("Invalid opened chat reply baseline")?;
+        Ok(cursor.to_owned())
     }
 
     /// Says once why a chat stays empty: without the plugin that would write its transcript, no

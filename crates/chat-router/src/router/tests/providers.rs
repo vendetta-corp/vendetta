@@ -85,7 +85,7 @@ fn codex_uses_completed_replies_not_terminal_snapshots() {
 
 #[test]
 fn terminal_providers_deliver_observed_completion_once_without_startup_replay() {
-    for provider in ["opencode", "agy"] {
+    for provider in ["agy"] {
         let (directory, harness, mut router) = fixture("unknown");
         harness.lock().agents[0]["provider"] = json!(provider);
         router.tick().unwrap();
@@ -192,4 +192,67 @@ fn terminal_snapshot_races_and_unknown_states_do_not_authorize_input() {
             .unwrap()
             .contains("UNTRUSTED TERMINAL DATA")
     }));
+}
+
+/// OpenCode's start screen shows no conversation: the first message begins one, whose reply may be
+/// written before its chat is known to be that conversation's.
+#[test]
+fn a_chat_with_no_conversation_yet_takes_the_message_that_starts_one_and_misses_no_reply() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let mut unnamed = agent("idle");
+    unnamed["provider"] = json!("opencode");
+    unnamed["session_id"] = json!("");
+    unnamed["conversation_key"] = json!("process-a");
+    harness.lock().agents = vec![unnamed.clone()];
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "the first", false);
+    router.tick().unwrap();
+    let sent = mutations(&harness);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].1["text"], "the first");
+    unnamed["session_id"] = json!("session-a");
+    unnamed["conversation_key"] = json!("conversation-a");
+    harness.lock().agents = vec![unnamed];
+    router.tick().unwrap();
+    // It is read from the start of its agent, not from where its transcript ends now.
+    assert_eq!(
+        router.state.topics[0].cursor.as_deref(),
+        Some("since-start")
+    );
+}
+
+#[test]
+fn a_chat_whose_terminal_runs_without_the_plugin_says_so_once() {
+    let (directory, harness, mut router) = fixture("unknown");
+    let told = |harness: &Arc<Mutex<Harness>>| {
+        let sent = &harness.lock().sent;
+        let texts = sent.iter().filter_map(|message| message["text"].as_str());
+        texts
+            .filter(|text| text.contains("run `vendetta install opencode`"))
+            .count()
+    };
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["provider"] = json!("opencode");
+        harness.agents[0]["session_id"] = json!("");
+        harness.agents[0]["conversation_key"] = json!("process-a");
+    }
+    router.tick().unwrap();
+    // One that just started may still load it.
+    assert_eq!((told(&harness), router.state.topics.len()), (0, 1));
+    let lasts = |router: &mut Router| {
+        for since in router.unknown_since.values_mut() {
+            *since = Instant::now() - UNKNOWN_GRACE;
+        }
+    };
+    lasts(&mut router);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(told(&harness), 1);
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    lasts(&mut router);
+    router.tick().unwrap();
+    assert_eq!(told(&harness), 1, "a restart says it no second time");
 }
