@@ -25,6 +25,9 @@ a cheap check.
   minute. With 951 session files, on top of
   Claude alone: 14.4 → 0.7% of a core each (2.1.356), 18.4 → 1.4% (2.1.337); 11,430 → 97 reads a
   second. `bridge.test.mjs` counts an idle minute's posts and native calls.
+- What the Mod still posted to its helper now goes over a pipe (`$.process.open`), a line for each event.
+  One exchange, in million instructions of Claude: 3.3 posted with nothing else open and about 27 beside
+  100 open Claudes, 0.9 on the pipe with either (2.1.358, a Mac).
 - Keep a beat well inside the reader's freshness window. A 5 s beat against the worker's 5 s
   window let each record go stale for a moment before every rewrite: live, a running chat's
   topic flipped stale and back three times per 10 s, each flip a ~750 B frame to every device.
