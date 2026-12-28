@@ -1282,6 +1282,14 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_copy.py"
+tier = "nightly"
+paths = ["plugins/harness-claude/src/beside.rs", "plugins/harness-claude/src/lib.rs", "crates/harness/src/served/transcripts/session_files.rs", "crates/agents/src/agents/message_log/files.rs", "crates/agents/src/agents/message_log/copier.rs", "crates/message-log/src/sessions.rs", "crates/coordinator/src/coordinator/message_logs.rs", "tests/claude_copy.py", "tests/fixtures/anthropic_model.py", "tests/coordinator.py"]
+before = ["itest"]
+needs = "claude"
+note = "Two real Claude Code conversations of one repository, one in a worktree, against a synthetic model, an owned worker and coordinator: each one's transcript and plan are in the copy, the memory they share is there once, a removed memory file goes, the memory goes with the last conversation. Fails when Claude names the plan or the memory's folder in another way."
+
+[[test]]
 run = "python3 tests/claude_plan.py"
 tier = "nightly"
 paths = ["plugins/harness-claude/integrations/hooks/plans.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge/**", "tests/claude_plan.py"]

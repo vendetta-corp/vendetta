@@ -121,6 +121,12 @@ impl Harness for Echo {
             left_out: 3,
         }))
     }
+    fn project_files(&self, project: &ProjectRef) -> Result<Option<ProjectFiles>> {
+        Ok(Some(ProjectFiles {
+            folder: project.project.clone(),
+            files: SessionFiles::default(),
+        }))
+    }
     fn turn_over(&self, read: &TurnOverRead) -> Result<Option<i64>> {
         Ok(read.work.is_empty().then_some(8))
     }
@@ -596,6 +602,14 @@ fn every_call_answers_over_the_socket_as_in_process() {
         assert_eq!(
             harness.session_files(&session("s1")).unwrap(),
             local.session_files(&session("s1")).unwrap()
+        );
+        let project = ProjectRef {
+            transcript: "/t".into(),
+            project: "/p".into(),
+        };
+        assert_eq!(
+            harness.project_files(&project).unwrap(),
+            local.project_files(&project).unwrap()
         );
         assert_eq!(
             harness.peek(&session("s1")).unwrap(),

@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, NewPiece, Room, Watch};
+use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, NewPiece, Owner, Room, Watch};
 
 /// Below this much free no rows and files are taken, so the coordinator's own state still fits; and
 /// below twice this no session files, so that the messages go on longest.
@@ -149,7 +149,12 @@ impl MessageLogs {
             }
             "log_session_at" => {
                 let params: Session = read(params, method)?;
-                let files = match self.with(id, |copied| copied.session_files(&params.chat)) {
+                let files = match self.with(id, |copied| {
+                    if let Some(folder) = &params.folder {
+                        copied.share_folder(&params.chat, folder)?;
+                    }
+                    copied.session_files(params.owner())
+                }) {
                     Err(Error::NoChat | Error::Gone) => None,
                     files => Some(files?),
                 };
@@ -158,9 +163,23 @@ impl MessageLogs {
             "log_session_pieces" => {
                 let params: SessionPieces = read(params, method)?;
                 let pieces = self.with(id, |copied| {
-                    copied.session_pieces(&params.chat, &params.name)
+                    copied.session_pieces(params.of.owner(), &params.name)
                 })?;
                 return Ok(json!({ "pieces": pieces }));
+            }
+            "log_session_keep" => {
+                let params: SessionKeep = read(params, method)?;
+                let kept = self.with(id, |copied| {
+                    copied.keep_shared(&params.chat, &params.folder, &params.names)
+                });
+                let taken = match kept {
+                    Err(Error::NotNext | Error::NoChat | Error::Gone) => false,
+                    kept => {
+                        kept?;
+                        true
+                    }
+                };
+                return Ok(json!({ "taken": taken }));
             }
             "log_session_put" => {
                 let params: SessionPut = read(params, method)?;
@@ -175,7 +194,7 @@ impl MessageLogs {
                 });
                 let put = self.with(id, |copied| {
                     copied.put_session(
-                        &params.chat,
+                        params.of.owner(),
                         &params.name,
                         params.from,
                         piece.as_ref(),
@@ -267,17 +286,38 @@ struct File {
 #[derive(Deserialize)]
 struct Session {
     chat: String,
+    /// Asked of what is in the folder the chat shares with its project's others.
+    folder: Option<String>,
+}
+
+impl Session {
+    fn owner(&self) -> Owner<'_> {
+        Owner {
+            chat: &self.chat,
+            folder: self.folder.as_deref(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SessionKeep {
+    chat: String,
+    folder: String,
+    /// What is in it now.
+    names: Vec<String>,
 }
 
 #[derive(Deserialize)]
 struct SessionPieces {
-    chat: String,
+    #[serde(flatten)]
+    of: Session,
     name: String,
 }
 
 #[derive(Deserialize)]
 struct SessionPut {
-    chat: String,
+    #[serde(flatten)]
+    of: Session,
     name: String,
     from: u64,
     /// Of the piece unpacked, and the piece; none when the file only ends sooner.
