@@ -482,7 +482,12 @@ fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
         &listing(&[("a", "idle", false, ""), ("b", "idle", false, "")]),
         start + HOLD / 2,
     );
-    transitions.alerted(Some(held_by("conversation-a")), start + HOLD / 2, 0);
+    transitions.alerted(
+        Some(held_by("conversation-a")),
+        start + HOLD / 2,
+        0,
+        Activity::Completed,
+    );
     assert_eq!(
         kinds(transitions.due(start + HOLD)),
         [("b".to_owned(), Activity::Completed as u8)]
@@ -595,7 +600,7 @@ fn an_alert_holds_back_none_of_its_sessions_copy_elsewhere() {
         };
         transitions.observe(&at("running"), start);
         transitions.observe(&at("idle"), start);
-        transitions.alerted(Some(held_by(told)), start, 0);
+        transitions.alerted(Some(held_by(told)), start, 0, Activity::Completed);
         assert_eq!(transitions.due(start + HOLD).len(), alerts, "{told}");
     }
 }
@@ -628,10 +633,50 @@ fn questions_apart_in_time_alert_though_seen_together() {
         ]
     );
     // Its hook told this one already: no second alert.
-    transitions.alerted(Some(held_by("conversation-a")), start + HOLD, 9_000);
+    transitions.alerted(
+        Some(held_by("conversation-a")),
+        start + HOLD,
+        9_000,
+        Activity::Input,
+    );
     transitions.observe(&asking("idle", false, 9_010), start + HOLD);
     transitions.observe(&asking("input", true, 9_020), start + HOLD);
     assert!(transitions.due(start + HOLD * 2).is_empty());
+}
+
+/// A turn that fails right after another ended is news of its own: only its
+/// hook's copy, a failure of the same moment, holds it back.
+#[test]
+fn a_turn_that_failed_right_after_another_ended_is_told() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    let at = |state: &str, detail: &str, at_ms: i64| {
+        let mut agents = listing(&[("a", state, false, "")]);
+        agents[0]["detail"] = detail.into();
+        agents[0]["updated_ms"] = at_ms.into();
+        agents
+    };
+    let failed = ("a".to_owned(), Activity::Error as u8);
+    transitions.observe(&at("running", "", 1_000), start);
+    transitions.observe(&at("idle", "", 10_000), start);
+    transitions.observe(&at("running", "", 10_200), start);
+    transitions.observe(&at("idle", "Agent error", 11_000), start);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD)),
+        [("a".to_owned(), Activity::Completed as u8), failed]
+    );
+    // Its hook told this one already: no second alert.
+    let later = start + HOLD * 2;
+    transitions.alerted(
+        Some(held_by("conversation-a")),
+        later,
+        21_000,
+        Activity::Error,
+    );
+    transitions.observe(&at("running", "", 20_000), later);
+    transitions.observe(&at("idle", "Agent error", 21_010), later);
+    assert!(transitions.due(later + HOLD).is_empty());
 }
 
 /// An agent that starts and asks before any listing shows it idle still
@@ -1913,7 +1958,12 @@ fn a_restart_repeats_no_event_its_hook_told_though_the_listing_dates_it_later() 
         let mut last = Transitions::default();
         last.observe(&listing(&[("a", "running", false, "")]), start);
         // Its hook's event alerts at once; the listing's waits for the hold.
-        last.alerted(Some(held_by("conversation-a")), start, 10_000);
+        last.alerted(
+            Some(held_by("conversation-a")),
+            start,
+            10_000,
+            Activity::Completed,
+        );
         let mut shown = listing(&[("a", state, false, "")]);
         shown[0]["updated_ms"] = listed_ms.into();
         last.observe(&shown, start);
