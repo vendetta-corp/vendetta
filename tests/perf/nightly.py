@@ -19,7 +19,8 @@ VendettaKit's benchmarks, and takes each metric's median over the runs:
   *_fresh twins on one that hears none, which scans afresh each call, as a CLI reads.
   Times and CPU shares follow the runner's CPU (the bench prints it), so their tolerances are
   wide, fresh scans' widest (see DEFAULTS). cpu.*: % of a core, idle and with agents
-  running, for the worker tree, the worker and its control-events thread. The threads that
+  running, for the worker tree, the worker and its control-events thread; idle, also for an
+  open chooser whose preview is still. The threads that
   read old conversations into the message log, most of it in the minutes after a start, are
   in neither: the worker's has a row of its own. mem.*: the worker's PSS heap in MB.
 - wake.idle.*: how often a second the threads of the worker's tree, and of the worker, wake
@@ -130,6 +131,10 @@ def parse_bench(text):
             app = re.search(r'\bvendetta-app=([\d.]+)%', match.group(3))
             if app:
                 metrics[f'cpu.{phase}.app'] = float(app.group(1))
+            continue
+        match = re.match(r'chooser CPU idle: ([\d.]+)% of a core', line)
+        if match:
+            metrics['cpu.idle.chooser'] = float(match.group(1))
             continue
         match = re.match(r'wake-ups idle[^:]*: ([\d.]+) a second(.*)', line)
         if match:
@@ -373,6 +378,7 @@ list_agents (fresh)          median    11.2 ms  min    10.9  max    12.0  bytes 
 list_history (one chat)      median    43.4 ms  min    41.5  max   161.1  bytes 1160
 app history   median   16.3 ms  min   13.8  61736 bytes  agents_result
 CPU idle, one app connected: 3.6% of a core  vendetta=2.59%  vendetta-termin=0.55%
+chooser CPU idle: 0.42% of a core
 wake-ups idle, one app connected: 41.5 a second  vendetta=20.1  vendetta-app=12.4
 PSS anon MB idle, one app connected: vendetta=22.1  vendetta-app=12.3
 thread CPU idle, one app connected: vendetta/control-events=2.11%  vendetta/message-log=0.20%
@@ -385,6 +391,7 @@ counts per call overview: all=40  proc_stat=0  proc_other=0  stat=30  history_st
     got = parse_bench(bench)
     want = {'time.list_agents': 26.3, 'time.list_history': 37.0, 'time.list_history_one_chat': 43.4, 'time.list_agents_fresh': 11.2,
             'time.app_history': 16.3, 'cpu.idle.tree': 3.6, 'cpu.idle.worker': 2.59, 'mem.idle.worker_heap': 22.1,
+            'cpu.idle.chooser': 0.42,
             'wake.idle.tree': 41.5, 'wake.idle.worker': 20.1,
             'cpu.idle.control_events': 2.11, 'cpu.idle.message_log': 0.2, 'cpu.running.tree': 12.6, 'cpu.running.worker': 8.51,
             'cpu.running.control_events': 0.0, 'count.idle_per_minute.proc_stat': 900.0,

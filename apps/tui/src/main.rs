@@ -78,16 +78,64 @@ pub(crate) mod test_support {
     }
 }
 
+/// The running chooser's loop, woken as [`background`] work ends.
+static WAKE: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<()>>> =
+    std::sync::Mutex::new(None);
+
+/// Has [`background`] work wake the loop that `wake` wakes.
+pub(crate) fn wake_after_background(wake: std::sync::mpsc::SyncSender<()>) {
+    *WAKE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(wake);
+}
+
+/// Wakes the loop as it drops, also when the work panicked.
+struct Woken;
+
+impl Drop for Woken {
+    fn drop(&mut self) {
+        let wake = WAKE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(wake) = &*wake {
+            let _ = wake.try_send(());
+        }
+    }
+}
+
 /// Runs `work` on a thread of its own; its answer arrives on the receiver,
-/// which reports disconnected if the work panicked.
+/// which reports disconnected if the work panicked. Either wakes the loop.
 pub(crate) fn background<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::sync::mpsc::Receiver<T> {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        // Dropped after the sender: the loop finds the answer, or its absence.
+        let _woken = Woken;
+        let sender = sender;
         let _ = sender.send(work());
     });
     receiver
+}
+
+#[cfg(test)]
+mod background_tests {
+    use std::{
+        sync::mpsc::{TryRecvError, sync_channel},
+        time::Duration,
+    };
+
+    #[test]
+    fn background_work_wakes_the_loop_once_its_answer_is_there() {
+        let (wake, woken) = sync_channel(1);
+        super::wake_after_background(wake);
+        // Other tests' work wakes it too: until this one's answer came.
+        let wait = || woken.recv_timeout(Duration::from_secs(30)).unwrap();
+        let answer = super::background(|| 7);
+        while answer.try_recv() != Ok(7) {
+            wait();
+        }
+        let panicked = super::background(|| -> u8 { panic!("the work of a test") });
+        while panicked.try_recv() != Err(TryRecvError::Disconnected) {
+            wait();
+        }
+    }
 }
 
 use anyhow::{Context, Result};

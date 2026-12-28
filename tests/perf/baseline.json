@@ -217,6 +217,9 @@
     "cpu.idle.app": {
       "value": 0.32
     },
+    "cpu.idle.chooser": {
+      "value": 0.87
+    },
     "cpu.idle.control_events": {
       "value": 0.87
     },

@@ -244,7 +244,7 @@ pub fn runs() -> Vec<String> {
         return Vec::new();
     }
     read(&vendetta_protocol_rt::state_directory())
-        .map(|saved| saved.runs)
+        .map(|saved| saved.runs.clone())
         .unwrap_or_default()
 }
 
@@ -254,7 +254,7 @@ pub fn fleet_places() -> Vec<WorkerPlace> {
         return Vec::new();
     }
     read(&vendetta_protocol_rt::state_directory())
-        .map(|saved| saved.places)
+        .map(|saved| saved.places.clone())
         .unwrap_or_default()
 }
 
@@ -264,7 +264,7 @@ pub fn bindings() -> serde_json::Map<String, serde_json::Value> {
         return serde_json::Map::new();
     }
     read(&vendetta_protocol_rt::state_directory())
-        .map(|saved| saved.bindings)
+        .map(|saved| saved.bindings.clone())
         .unwrap_or_default()
 }
 
@@ -275,7 +275,7 @@ pub(crate) fn shared_workflows() -> BTreeMap<String, Vec<String>> {
         return BTreeMap::new();
     }
     read(&vendetta_protocol_rt::state_directory())
-        .map(|saved| saved.workflows)
+        .map(|saved| saved.workflows.clone())
         .unwrap_or_default()
 }
 
@@ -301,7 +301,7 @@ pub(crate) fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
 /// This worker's name, as the coordinator last said: empty before then.
 pub fn me() -> String {
     read(&vendetta_protocol_rt::state_directory())
-        .map(|saved| saved.me)
+        .map(|saved| saved.me.clone())
         .unwrap_or_default()
 }
 
@@ -321,7 +321,7 @@ pub fn contained() -> bool {
 /// The workers that are [`contained`], by name.
 pub fn made() -> Vec<String> {
     read(&vendetta_protocol_rt::state_directory())
-        .map(|saved| saved.made)
+        .map(|saved| saved.made.clone())
         .unwrap_or_default()
 }
 

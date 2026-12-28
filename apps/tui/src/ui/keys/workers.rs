@@ -11,9 +11,8 @@ pub(super) fn stop_agents(
     terminals: &Terminals,
     targets: Vec<StopTarget>,
 ) -> mpsc::Receiver<(bool, String)> {
-    let (sender, receiver) = mpsc::channel();
     let socket = terminals.socket().to_path_buf();
-    std::thread::spawn(move || {
+    crate::background(move || {
         let result = (|| -> Result<(bool, String)> {
             let control = crate::server::shared(&socket)?;
             let listed = control.call("list_agents", serde_json::json!({}))?;
@@ -97,10 +96,8 @@ pub(super) fn stop_agents(
                 message,
             ))
         })();
-        let _ =
-            sender.send(result.unwrap_or_else(|error| (false, format!("Stop failed: {error:#}"))));
-    });
-    receiver
+        result.unwrap_or_else(|error| (false, format!("Stop failed: {error:#}")))
+    })
 }
 
 /// The worker's id for `target` in `list_agents`, while it is still the same
@@ -129,9 +126,8 @@ pub(super) fn restart_agent(
     target: StopTarget,
     force: bool,
 ) -> mpsc::Receiver<Restarted> {
-    let (sender, receiver) = mpsc::channel();
     let socket = terminals.socket().to_path_buf();
-    std::thread::spawn(move || {
+    crate::background(move || {
         let name = target_name(&target);
         let result = (|| -> Result<Restarted> {
             let control = crate::server::shared(&socket)?;
@@ -143,13 +139,12 @@ pub(super) fn restart_agent(
                 control.request(&vendetta_protocol::rpc::agents::RestartAgent { id, force })?;
             Ok(restart_outcome(&reply, target, force))
         })();
-        let _ = sender.send(result.unwrap_or_else(|error| {
+        result.unwrap_or_else(|error| {
             Restarted::Failed(format!(
                 "Restart of {name}: outcome unknown, check before retrying: {error:#}"
             ))
-        }));
-    });
-    receiver
+        })
+    })
 }
 
 /// What `restart_agent`'s reply means for `target`: a busy refusal asks to

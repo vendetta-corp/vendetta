@@ -37,6 +37,8 @@ const HOME: &str = "/home/agent";
 pub(crate) struct Boxes {
     root: tempfile::TempDir,
     state: Mutex<State>,
+    /// Held while the hosts' supervisors see nothing new ([`Boxes::hold_looks`]).
+    looks: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -106,6 +108,7 @@ impl Boxes {
                 let boxes = Arc::new(Self {
                     root: vendetta_layers_testing::tempdir().unwrap(),
                     state: Mutex::default(),
+                    looks: Mutex::default(),
                 });
                 vendetta_provision::install(RUNTIME, boxes.clone());
                 // A static never drops: its containers stop and its folder
@@ -651,6 +654,14 @@ impl Boxes {
         })
     }
 
+    /// Until this is dropped, a host knows of its containers what its
+    /// supervisor saw last, as between two of its looks.
+    pub(crate) fn hold_looks(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.looks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn answer(&self, request: Request) -> Result<Value> {
         let null = Value::Null;
         Ok(match request {
@@ -666,6 +677,8 @@ impl Boxes {
                 ..Default::default()
             }),
             Request::Containers { names } => {
+                let looks = std::thread::current().name() == Some("sandboxes");
+                let _looks = looks.then(|| self.looks.lock());
                 let found: BTreeMap<_, _> = names
                     .into_iter()
                     .filter_map(|name| self.status(&name).map(|status| (name, status)))

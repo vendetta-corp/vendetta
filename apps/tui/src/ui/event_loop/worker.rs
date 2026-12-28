@@ -78,7 +78,7 @@ impl Background {
         // Schedules on their own, so a slow one holds nothing else up.
         let (schedules_sender, schedules) = mpsc::sync_channel(1);
         {
-            let (socket, wake) = (worker_terminals.socket().to_path_buf(), worker_wake.clone());
+            let socket = worker_terminals.socket().to_path_buf();
             std::thread::spawn(move || {
                 loop {
                     let observed_at = Instant::now();
@@ -86,12 +86,12 @@ impl Background {
                     let schedules = worker_schedules(&socket)
                         .map(|snapshot| (observed_at, snapshot))
                         .map_err(|e| e.to_string());
-                    match schedules_sender.try_send(schedules) {
-                        Ok(()) => {
-                            let _ = wake.try_send(());
-                        }
-                        Err(mpsc::TrySendError::Disconnected(_)) => break,
-                        Err(mpsc::TrySendError::Full(_)) => {}
+                    // Mostly as they were: the loop's next pass takes them, and
+                    // draws only a change.
+                    if let Err(mpsc::TrySendError::Disconnected(_)) =
+                        schedules_sender.try_send(schedules)
+                    {
+                        break;
                     }
                     std::thread::sleep(refresh);
                 }
@@ -160,11 +160,14 @@ impl Background {
                     }
                     let _ = worker_wake.try_send(());
                 }
+                // What was last sent: the panes, their server, and the worker's
+                // read. The same again is not sent, so nothing is drawn for it.
+                let mut sent: Option<(Vec<Pane>, String, std::sync::Arc<Replies>)> = None;
                 loop {
                     let server = worker_terminals.server_key().unwrap_or_default();
                     let result = worker_terminals
                         .panes()
-                        .and_then(|mut panes: Vec<Pane>| {
+                        .and_then(|panes: Vec<Pane>| {
                             let current = worker_terminals.server_key()?;
                             anyhow::ensure!(
                                 !server.is_empty() && server == current,
@@ -177,6 +180,15 @@ impl Background {
                                 }
                                 let _ = worker_reads.recv_timeout(refresh);
                             };
+                            let now = (panes, server.clone(), read.raw.clone());
+                            let same = sent.as_ref().is_some_and(|sent| {
+                                std::sync::Arc::ptr_eq(&sent.2, &now.2)
+                                    && (&sent.0, &sent.1) == (&now.0, &now.1)
+                            });
+                            if same {
+                                return Ok(None);
+                            }
+                            let mut panes = sent.insert(now).0.clone();
                             *last_seen.lock().unwrap() = Some(Snapshot {
                                 server: server.clone(),
                                 panes: panes.clone(),
@@ -192,7 +204,7 @@ impl Background {
                                 chats: read.raw.chats.clone(),
                             });
                             let unplaced = place_agents(&mut panes, &read.listed);
-                            Ok((
+                            Ok(Some((
                                 panes,
                                 unplaced,
                                 read.history,
@@ -200,13 +212,18 @@ impl Background {
                                 read.teams,
                                 server,
                                 read.asked,
-                            ))
+                            )))
                         })
                         .map_err(|e| e.to_string());
-                    if sender.send(result).is_err() {
-                        break;
+                    if result.is_err() {
+                        sent = None;
                     }
-                    let _ = worker_wake.try_send(());
+                    if let Some(result) = result.transpose() {
+                        if sender.send(result).is_err() {
+                            break;
+                        }
+                        let _ = worker_wake.try_send(());
+                    }
                     // Again after the refresh interval, or at once when the worker's
                     // agents or history change.
                     let _ = worker_reads.recv_timeout(refresh);

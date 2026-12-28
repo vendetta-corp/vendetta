@@ -57,6 +57,14 @@ a cheap check.
 - A `log` event waits at most 250 ms, on the hub's changes and every 50 ms, and only while a message sent in
   the last 10 s has no name for its row.
 
+- A sandbox reported two records of one project, so each merge of its report set the project's checkouts
+  twice and ended as it began, yet counted as a change: every 5 s the file was written and every worker of
+  the fleet was told `projects`, on which each chooser, app and worker listed everything again. What says it
+  changed compares what it ends with to what it began with (`merge_from`). Live, by the half second around
+  each event: a worker 17 to 24% of a core for a second, 3 to 5% between, so 2.5 to 4 of its 7%; the
+  coordinator 13% for a second, 1.6% between. When something idle works at a steady beat, subscribe and
+  look at which event comes at it.
+
 ## Write only what changed
 
 A save rewrites what changed, not the whole store, and skips the write when nothing did.
@@ -165,12 +173,20 @@ changes is kept for a bounded time, never forever.
   (`crates/agents/src/agents/discovery/live.rs`, `Known`). Claude's title is read from its
   transcript's last 256 KiB, 2 MiB at most.
 
+- The saved projects were copied for each root on every pass of the reconciler, 1% of a core on a worker
+  with a hundred projects; readers share one (`StateCache::shared`).
+
 ## Redraw only what changed
 
 A UI reads the narrowest state that holds what it shows. On iOS, a view that reads
 `model.state` redraws on every change anywhere: read `model.listing` (set only when the lists
 change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
 
+- The chooser drew its whole frame every pass, 10 a second and up to 30 with a pane in the preview, and placed
+  the same panes again every second. It draws what is new, and once a second for ages; for 10 s after a
+  key every pass, as what a key set off may come without a wake (`event_loop/preview.rs`, `Frames`). A
+  capture like the last is not parsed. Mac, 119 rows, a still pane: 1.12 → 0.35% of a core.
+  `cpu.idle.chooser` in `tests/perf/nightly.py` guards it.
 - The home list's menu read the state's admin flag and each row read its preview from the state.
   Over 20 streamed updates in one chat, the home list and every other row redrew 40 times.
   Now the list redraws once and other rows not at all

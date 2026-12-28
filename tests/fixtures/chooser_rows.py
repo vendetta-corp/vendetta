@@ -25,12 +25,13 @@ def resize(tmux, wait, pane, width, height):
     """Resizes the window of the chooser in `pane` and waits until the chooser drew at that size:
     it clears the screen first, so nothing of its last layout, which tmux cuts to size, is left."""
     wait(lambda: tmux('capture-pane', '-p', '-t', pane).strip(), 'the chooser drew nothing')
-    if tmux('display-message', '-p', '-t', pane, '#{window_width}x#{window_height}').strip() == f'{width}x{height}':
-        return
     with tempfile.TemporaryDirectory(prefix='vt-chooser-') as folder:
         drawn = Path(folder) / 'drawn'
         drawn.touch()
+        # Heard before its size is read: a client can bring it to that size in between, and then it
+        # never redraws again.
         tmux('pipe-pane', '-t', pane, f"cat >> '{drawn}'")
-        tmux('resize-window', '-t', pane, '-x', str(width), '-y', str(height))
-        wait(lambda: b'\x1b[2J' in drawn.read_bytes(), f'the chooser did not redraw at {width}x{height}')
+        if tmux('display-message', '-p', '-t', pane, '#{window_width}x#{window_height}').strip() != f'{width}x{height}':
+            tmux('resize-window', '-t', pane, '-x', str(width), '-y', str(height))
+            wait(lambda: b'\x1b[2J' in drawn.read_bytes(), f'the chooser did not redraw at {width}x{height}')
         tmux('pipe-pane', '-t', pane)

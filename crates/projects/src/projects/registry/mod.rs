@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use vendetta_protocol::{
@@ -352,10 +352,8 @@ pub fn name_of(id: &str) -> Option<String> {
     {
         let read = read(&vendetta_protocol_rt::state_directory())
             .map(|saved| {
-                saved
-                    .projects
-                    .into_iter()
-                    .map(|record| (record.id, record.name))
+                (saved.projects.iter())
+                    .map(|record| (record.id.clone(), record.name.clone()))
                     .collect()
             })
             .unwrap_or_default();
@@ -381,7 +379,7 @@ fn update_in(dir: &Path, change: impl FnOnce(&mut Saved) -> bool) -> Result<Save
     vendetta_protocol_rt::private_state_directory(dir)?;
     let lock = vendetta_protocol_rt::open_state_file(dir, LOCK, true)?;
     lock.lock()?;
-    let mut saved = read(dir)?;
+    let mut saved = Arc::unwrap_or_clone(read(dir)?);
     if change(&mut saved) {
         let temporary = format!("{}.projects.tmp", vendetta_protocol_rt::process::uuid()?);
         vendetta_protocol_rt::write_state(dir, FILE, &temporary, &serde_json::to_vec(&saved)?)?;
@@ -391,11 +389,11 @@ fn update_in(dir: &Path, change: impl FnOnce(&mut Saved) -> bool) -> Result<Save
 
 /// The saved projects, parsed again only when the file changes: listings
 /// locate every cwd they show here.
-fn read(dir: &Path) -> Result<Saved> {
+fn read(dir: &Path) -> Result<Arc<Saved>> {
     vendetta_instance::instance_local! {
         static SAVED: vendetta_protocol_rt::StateCache<Saved> = vendetta_protocol_rt::StateCache::new();
     }
-    SAVED.load(
+    SAVED.shared(
         dir,
         FILE,
         MAX_BYTES,

@@ -111,7 +111,15 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
     assert_eq!(answer["deleted"], true, "{answer}");
     wait("its rows gone", || said(&host, &deleted).is_none());
 
-    // Removed with all it had, what was said in it stays, until it is deleted here.
+    // Removed with all it had, what was said in it stays, until it is deleted here: at once,
+    // though the host has yet to see that it is gone.
+    host.sandbox(Command::Stop {
+        name: NAME.into(),
+        of: Of::default(),
+    })
+    .unwrap();
+    host.wait_state(NAME, "stopped");
+    let unseen = host.boxes.hold_looks();
     host.sandbox(Command::Remove {
         name: NAME.into(),
         purge: true,
@@ -138,6 +146,7 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
     let answer = delete(&host, &kept).unwrap();
     assert_eq!(answer["deleted"], true, "{answer}");
     wait("its rows gone too", || said(&host, &kept).is_none());
+    drop(unseen);
 }
 
 /// Shares the sandbox with ana, or no longer.
