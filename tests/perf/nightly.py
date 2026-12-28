@@ -21,7 +21,8 @@ VendettaKit's benchmarks, and takes each metric's median over the runs:
   wide, fresh scans' widest (see DEFAULTS). cpu.*: % of a core, idle and with agents
   running, for the worker tree, the worker and its control-events thread. mem.*: the
   worker's PSS heap in MB.
-- wake.idle.*: how often a second the threads of the worker's tree, and of the worker, wake
+- wake.idle.*: how often a second the threads of the worker's tree, and of the worker, wake,
+  without the threads that read old conversations
   while nothing happens: polling that costs power and that a share of CPU hides.
 
 The kit's Swift benchmarks are held to their baselines at the runner's speed. GitHub's

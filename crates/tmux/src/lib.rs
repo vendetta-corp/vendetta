@@ -113,6 +113,15 @@ vendetta_instance::instance_local! {
         LazyLock::new(Mutex::default);
 }
 
+/// Each socket's panes' input marks as the last listing read them, and when: the scan that
+/// listed the panes asks for them next, with no launch of its own.
+type Marks = HashMap<PathBuf, (std::time::Instant, String)>;
+vendetta_instance::instance_local! {
+    static MARKS: LazyLock<Mutex<Marks>> = LazyLock::new(Mutex::default);
+}
+/// How long a listing's marks answer for the panes.
+const MARKED: std::time::Duration = std::time::Duration::from_millis(500);
+
 #[derive(Clone)]
 pub struct Tmux {
     pub socket: PathBuf,
@@ -378,6 +387,7 @@ impl Tmux {
             "pane_title",
             "@vendetta_agents",
             "@vendetta_launch",
+            "@vendetta_input_revision",
             "pane_current_path",
         ]
         .map(|s| format!("#{{{s}}}"))
@@ -386,6 +396,7 @@ impl Tmux {
         // Guard enumeration in the same queue without suppressing other errors.
         // One queue runs on one server: the identity it prints first is the
         // server that listed the panes, with no second launch to check it.
+        let listed = std::time::Instant::now();
         let raw = self.call(&[
             "display-message",
             "-p",
@@ -402,13 +413,19 @@ impl Tmux {
         let server = server_identity(identity.trim());
         ensure!(server_parts(&server).is_some(), "Missing server lifetime");
         let mut panes = Vec::new();
+        let mut marks = String::new();
         for line in raw.lines() {
-            let fields: Vec<_> = line.splitn(18, '\t').collect();
-            ensure!(fields.len() == 18, "Invalid physical pane record");
+            let mut fields: Vec<_> = line.splitn(19, '\t').collect();
+            ensure!(fields.len() == 19, "Invalid physical pane record");
+            marks.push_str(&mark(fields[8], fields.remove(17)));
             let mut pane = parse_pane_fields(&fields)?;
             pane.server = server.clone();
             panes.push(pane);
         }
+        MARKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(self.socket.clone(), (listed, marks));
         Ok(panes)
     }
 
@@ -956,15 +973,32 @@ impl Tmux {
     }
 
     /// Every pane's input revision.
+    /// Every pane's input mark, at most [`MARKED`] old.
     pub fn input_revisions(&self) -> String {
+        if let Some((at, marks)) = MARKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&self.socket)
+            && at.elapsed() < MARKED
+        {
+            return marks.clone();
+        }
         self.call(&[
             "list-panes",
             "-a",
             "-F",
-            "#{pane_id} #{@vendetta_input_revision}",
+            "#{pane_id}\t#{@vendetta_input_revision}",
         ])
         .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(pane, revision)| mark(pane, revision))
+        .collect()
     }
+}
+
+fn mark(pane: &str, revision: &str) -> String {
+    format!("{pane} {revision}\n")
 }
 
 /// Each client showing the pane with its last input time, sorted. An attached
@@ -1424,6 +1458,12 @@ mod tests {
                 "7",
             ])
             .map(|_| read());
+        // The same whether asked for alone or read by a listing just before.
+        let alone = tmux.input_revisions();
+        let listed = tmux
+            .raw_panes::<()>()
+            .map(|_| MARKS.lock().unwrap()[&tmux.socket].1.clone());
+        let after = tmux.input_revisions();
         let elsewhere = tmux.input_activity(
             &key,
             pane,
@@ -1432,6 +1472,9 @@ mod tests {
         let _ = tmux.command().arg("kill-server").status();
         assert_eq!(before.unwrap(), ";");
         assert_eq!(revised.unwrap().unwrap(), "7;");
+        assert_eq!(alone, format!("{pane} 7\n"));
+        assert_eq!(listed.unwrap(), alone);
+        assert_eq!(after, alone);
         assert!(elsewhere.is_err());
     }
 

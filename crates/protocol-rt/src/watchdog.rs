@@ -24,8 +24,10 @@ struct Watch {
 }
 
 static WATCHES: Mutex<Vec<Weak<Watch>>> = Mutex::new(Vec::new());
-/// Told of each new watch.
+/// Told of a new watch to look at before [`NEXT`].
 static ADDED: Condvar = Condvar::new();
+/// When the monitor looks next, as [`now`] counts.
+static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn now() -> u64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -49,8 +51,10 @@ impl Heartbeat {
                 .expect("start watchdog");
         });
         watches.push(Arc::downgrade(&watch));
-        // One with a limit shorter than the monitor's wait is looked at in time.
-        ADDED.notify_one();
+        // Most are gone, or beat, long before their limit: those wake nothing.
+        if now() + limit.as_millis() as u64 <= NEXT.load(Ordering::Acquire) {
+            ADDED.notify_one();
+        }
         Self(watch)
     }
 
@@ -177,6 +181,7 @@ fn monitor() {
         let wait = TRIM
             .saturating_sub(trimmed.elapsed())
             .min(next_limit(&watches, now()));
+        NEXT.store(now() + wait.as_millis() as u64, Ordering::Release);
         let _ = ADDED.wait_timeout(watches, wait);
     }
 }
@@ -319,8 +324,8 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         while CHECKS.load(Ordering::Acquire) < after {
             assert!(Instant::now() < deadline, "the watchdog never checked");
-            // Each new one has it check.
-            drop(Heartbeat::new("another", Duration::from_secs(60)));
+            // One with a limit before its next look has it check.
+            drop(Heartbeat::new("another", Duration::from_secs(1)));
             thread::sleep(Duration::from_millis(10));
         }
     }

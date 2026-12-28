@@ -1207,6 +1207,11 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
             by[names[pid]] += value - before.get(pid, 0)
         print(f'CPU {label}: {100 * sum(by.values()) / args.seconds:.1f}% of a core  '
               + '  '.join(f'{name}={100 * v / args.seconds:.2f}%' for name, v in by.most_common(12)))
+        # Not the message log's reading of the old conversations, nor the harness's part in it:
+        # that is work, which ends.
+        reading = {('vendetta', 'message-log'), ('vendetta-harnes', 'harness-connect')}
+        for thread in reading:
+            woken[thread[0]] -= woken_threads[thread]
         print(f'wake-ups {label}: {sum(woken.values()) / woken_for:.1f} a second  '
               + '  '.join(f'{name}={count / woken_for:.1f}' for name, count in woken.most_common(12)))
         print(f'thread wake-ups {label}: ' + '  '.join(f'{process}/{thread}={count / woken_for:.1f}'
