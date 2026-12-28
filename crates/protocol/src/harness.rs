@@ -227,6 +227,9 @@ pub enum Capability {
     /// A message goes to it under the id the message log has it by, and its bridge or its own
     /// record says which record that became.
     NamesMessages,
+    /// A message is typed to it, and its record names none: the message log ties the two by their
+    /// words, order and time, and leaves both where more than one could be meant.
+    MatchesMessages,
     /// Its bridge answers a send with the id it holds the message by, says by that what became of
     /// it, gives it back, and runs one given again under one id once: messages are saved before
     /// they are given. Needs `names_messages`.

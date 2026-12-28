@@ -623,8 +623,10 @@ program the worker does not find; `undeclared`: those it finds whose plugin is i
   or Mod adds the owner's workflows to each root session's system prompt; otherwise the worker
   sends them ahead of a first prompt or brief), `launch_instructions` (it takes them as a
   launch argument at start and at each resume: Codex's `developer_instructions`), `plugin_transcripts`
-  (Vendetta's plugin in it writes its transcripts, so a conversation it never showed has none),
-  `names_messages` (a message goes to it under the message log's id, which names its record), `saves_messages` (its
+  (Vendetta's plugin in it writes its transcripts, so a conversation it never showed has none), `names_messages`
+  (a message goes to it under the message log's id, which names its record), `matches_messages`
+  (a message is typed to it, and the log ties it to its record by words, order and time, never where two
+  could be meant), `saves_messages` (its
   bridge tells what became of each message by that id, gives it back, and runs one given again
   once), `restarts_unknown` (an agent whose state stays unknown is restarted once nothing is open).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.

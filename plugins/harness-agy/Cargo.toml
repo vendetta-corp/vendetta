@@ -13,6 +13,7 @@ test = false
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
 chrono.workspace = true
 libc.workspace = true
 rusqlite.workspace = true
@@ -22,6 +23,7 @@ vendetta-instance = { path = "../../crates/instance" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-protocol-rt = { path = "../../crates/protocol-rt" }
 vendetta-harness = { path = "../../crates/harness" }
+vendetta-safe-fs = { path = "../../crates/safe-fs" }
 
 [dev-dependencies]
 tempfile.workspace = true

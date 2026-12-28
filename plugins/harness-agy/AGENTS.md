@@ -8,6 +8,10 @@
   They name no workspace or title: those come from `src/index.rs`, agy's SQLite index
   (`conversation_summaries.db`), read-only, waiting at most 200 ms on agy's lock. A title
   lands after the last transcript write, hence `index_titles`.
+- `src/log.rs`: what the message log takes. A step names no call, so `placed` finds its reply by looking
+  back; a call is `agy-CREATED_AT-STEP-INDEX`, as `/rewind` goes on in the same file with step numbers
+  it used. The conversation's index entry is written to `scratch/.vendetta-index.json` for the coordinator's
+  copy. agy resumes from `conversations/ID.db`, which is not copied: without it the copy only reads.
 - `src/install.rs`: `~/.gemini/config/plugins/vendetta/` (hooks, links to a target's tools);
   in agy's `settings.json`, `trustedWorkspaces` and no survey.
 - `src/screen.rs` reads agy's screen for what hooks never say; `src/blocker.rs` reads pickers;
@@ -40,6 +44,12 @@ The owner's rules: change only when asked; add new ones here.
 - Questions and permission prompts are answered from the screen (`blocker`) by the owner
   alone, by the option's digit; `question_pending` stays false. agy has no permission event, so
   it declares `screen_prompts` (`docs/protocol.md`).
+- A record names no message sent, and is stamped to the second: `matches_messages` ties the two by
+  words, order and time (`matched`, `crates/agents/src/agents/message_log/given.rs`). Queued messages
+  become one record, joined by a line break. Where two could be meant, neither is.
+  Esc puts queued ones back in agy's prompt, so a stopped turn never settles one (`drop_unread`); a later
+  prompt without it does.
+- The log knows only the owner's refusal of a permission: an approval leaves no mark.
 - A send skips its feedback survey with `0` at rest; mid-turn it holds sends; never Esc
 - An interrupt runs no hook: one mid-step leaves a `CANCELED` record; otherwise the pane read
   makes it idle once the footer shows no turn or task. agy may end a turn idle with a task

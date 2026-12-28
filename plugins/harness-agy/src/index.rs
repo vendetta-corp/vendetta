@@ -112,6 +112,35 @@ pub fn read(path: &Path, id: &str) -> rusqlite::Result<Option<Entry>> {
         .optional()
 }
 
+/// All that the index at `path` says of conversation `id`, by column; bytes as base64.
+pub fn row(path: &Path, id: &str) -> rusqlite::Result<Option<Vec<(String, Value)>>> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use rusqlite::types::ValueRef;
+    let connection = rusqlite::Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    connection.busy_timeout(BUSY)?;
+    let mut asked =
+        connection.prepare("SELECT * FROM conversation_summaries WHERE conversation_id = ?1")?;
+    let names: Vec<String> = asked.column_names().map(str::to_owned).collect();
+    asked
+        .query_row([id], |row| {
+            let columns = names.into_iter().enumerate().map(|(at, name)| {
+                let value = match row.get_ref(at)? {
+                    ValueRef::Null => Value::Null,
+                    ValueRef::Integer(number) => number.into(),
+                    ValueRef::Real(number) => number.into(),
+                    ValueRef::Text(text) => String::from_utf8_lossy(text).into(),
+                    ValueRef::Blob(bytes) => STANDARD.encode(bytes).into(),
+                };
+                Ok((name, value))
+            });
+            columns.collect()
+        })
+        .optional()
+}
+
 /// The first folder of a JSON list of `file://` URIs.
 fn first_workspace(uris: &str) -> Option<String> {
     serde_json::from_str::<Value>(uris).ok()?[0]

@@ -363,6 +363,13 @@ fn send_once(
         }
     };
     if let Some(switches) = switches {
+        // Noted first: its record may be read as soon as it is typed. A `!` line is no message.
+        if vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).matches_messages
+            && !args.text.trim_start().starts_with('!')
+            && let Some(listed) = control.agents.get(&args.id)
+        {
+            message.give(&agent, &listed.start, &args.text)?;
+        }
         // A harness that shows where typed text went confirms it was taken.
         match submit_guarded(
             &agent,
@@ -374,6 +381,7 @@ fn send_once(
             (&runs, switches),
         ) {
             Err(reason) => {
+                message.refused();
                 return Ok(serde_json::to_value(Sent {
                     reason: Some(SendRefusal::Blocked(reason)),
                     ..Sent::refused(&args.id)
