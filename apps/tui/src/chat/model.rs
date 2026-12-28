@@ -390,6 +390,8 @@ impl Model {
             Incoming::Frame(frame) => self.frame(&frame),
             Incoming::Endpoint(reach) => {
                 self.endpoints = Some(*reach);
+                // What waited for a computer now linked goes.
+                self.send_waiting();
                 Changed {
                     list: true,
                     open: true,
@@ -582,8 +584,10 @@ impl Model {
                 .and_then(|id| self.chat.state.topics.get(id));
             self.deleted.extend(topic.map(super::ChatName::of));
         }
+        let lost = self.going_to_deleted(&events);
         let effects = vendetta_kit::passed::expand(self.chat.apply(frame), frame);
         let mut changed = self.changes();
+        self.forget_gone(lost);
         for effect in effects {
             changed.merge(self.effect(effect, frame, &events));
         }
@@ -679,9 +683,13 @@ impl Model {
                 message,
                 reason,
             } => {
-                self.unanswered.remove(&client_id);
+                let written = self.unanswered.remove(&client_id).is_some();
                 self.attempts.remove(&client_id);
                 self.settled(&client_id);
+                if !written && self.chat.find_send(&client_id).is_none() {
+                    // Forgotten with its chat, and said then with its words.
+                    return Changed::default();
+                }
                 // A new agent still starting takes it in its queue, as the apps do.
                 if reason.as_deref() == Some("starting")
                     && let Some(local) = self.chat.find_local(&client_id).cloned()

@@ -1,7 +1,7 @@
 // Choosing among the servers this browser is paired with: what is unsent stays with its own, and
 // goes on once that one is chosen again.
 import * as chat from "../../kit/chatState";
-import type { Message } from "../../kit/models";
+import { type Message, unreachableWorker } from "../../kit/models";
 import { type ServerLink, hostOf, serverLink } from "../../kit/serverLink";
 import { pairing } from "../../kit/support";
 import { allKept } from "../local";
@@ -9,7 +9,7 @@ import { type Place, choose, here, placeAt, placeHere } from "../servers";
 import { type HeldSend, heldSends, persistence } from "../storage";
 import type { AppStore } from "../store";
 import { unfinishedWork } from "../unfinished";
-import { UNCONFIRMED, routePath } from "./types";
+import { UNCONFIRMED, UNREADABLE, routePath } from "./types";
 
 /** How long after it first went a send goes by itself: past a day its server forgets it had it, and would run it twice. */
 const KNOWN_MS = 23 * 60 * 60 * 1000;
@@ -173,18 +173,23 @@ export class ServersSlice {
 
   /**
    * Forgets the sends whose chat is no longer there, as `before` had them. A chat a server that just
-   * started names by no key yet may be one of them: the kit keeps theirs until it does.
+   * started names by no key yet may be one of them, but for the `deleted`: the kit keeps theirs until it does.
    */
-  forgetGone(this: AppStore, before: chat.ChatState) {
+  forgetGone(this: AppStore, before: chat.ChatState, deleted: ReadonlySet<string> = new Set()) {
     const unnamed = Object.values(this.state.topics).some((topic) => !topic.fleetKey);
     for (const id of [...this.firstSent.keys()]) {
       const topic = chat.findLocal(before, id)?.topic;
-      if (!topic || this.state.topics[topic] || chat.findLocal(this.state, id) || (unnamed && before.topics[topic]?.fleetKey)) continue;
+      if (!topic || this.state.topics[topic] || chat.findLocal(this.state, id) || (unnamed && !deleted.has(topic) && before.topics[topic]?.fleetKey)) continue;
       const lost = chat.findLocal(before, id);
       this.settleHeld(id);
-      if (!lost || !chat.isHeld(lost)) continue;
+      if (lost?.delivery !== "sending") continue;
+      const waited = chat.isHeld(lost);
+      if (this.unanswered.delete(id)) this.gone.add(id);
+      this.stopUpload(id);
+      if (!waited) this.state = chat.failLocal(this.state, id, UNCONFIRMED);
       this.state = chat.discard(this.state, id);
-      this.showToast(`“${before.topics[topic]?.title ?? "Its chat"}” is no longer on this server. Your message there was not sent${lost.text ? `: ${lost.text}` : "."}`, true);
+      this.letGo(id, lost.blobs.length);
+      this.showToast(`“${before.topics[topic]?.title ?? "Its chat"}” is no longer on this server. Your message there was not ${waited ? "sent" : "confirmed"}${lost.text ? `: ${lost.text}` : "."}`, true);
     }
   }
 
@@ -201,6 +206,12 @@ export class ServersSlice {
   /** The server is back and has said what it holds: each held send it never had goes, in order. */
   async sendHeld(this: AppStore) {
     await this.sendLeft();
+    this.sendAllWaiting();
+  }
+
+  /** Has every chat's waiting messages go, in the chats that can be reached. */
+  sendAllWaiting(this: AppStore) {
+    if (!this.isOnline) return;
     for (const topic of new Set(chat.held(this.state).map((held) => held.topic ?? undefined))) void this.sendWaiting(topic);
   }
 
@@ -210,7 +221,8 @@ export class ServersSlice {
     this.waitingChats.add(topic);
     try {
       await this.marks.loaded;
-      while (this.isOnline && !this.leaving) {
+      // A chat whose computer is away is gone on with once that is back (`onWorkers`).
+      while (this.isOnline && !this.leaving && !unreachableWorker(this.state.topics[topic ?? ""], this.endpoints)) {
         const next = chat.held(this.state).find((held) => (held.topic ?? undefined) === topic);
         if (!next) break;
         const id = next.clientId;
@@ -220,10 +232,14 @@ export class ServersSlice {
         if (earlier.length) {
           this.state = chat.holdNext(this.state, id);
           this.changed();
-          await Promise.all(earlier);
+          await Promise.allSettled(earlier);
           continue;
         }
-        await this.sendWaited(next);
+        try {
+          await this.sendWaited(next);
+        } catch {
+          this.failLocal(id, UNREADABLE);
+        }
         const after = chat.findLocal(this.state, id);
         // Not even written: this link is ending, or another has just come.
         if (after && chat.isHeld(after)) await new Promise((resolve) => setTimeout(resolve, 1000));

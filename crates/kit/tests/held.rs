@@ -202,3 +202,26 @@ fn a_waiting_message_outlives_all_its_chat_got_meanwhile() {
     chat.apply(&snapshot(&[("t1", "one"), ("t2", "two")], json!(said)));
     assert_eq!(held(&chat), ["a"]);
 }
+
+#[test]
+fn a_chat_deleted_by_an_event_leaves_what_the_server_never_confirmed() {
+    let mut chat = online();
+    write(&mut chat, "waits", "t1", 10);
+    chat.add_outgoing("went", &json!({"topic": "t1", "ts": 11, "text": "went"}));
+    chat.went_to("went");
+    let deleted =
+        json!({"type": "events", "events": [{"type": "topic_deleted", "seq": 2, "topic": "t1"}]});
+    chat.apply(&deleted);
+    assert!(held(&chat).is_empty(), "no chat to go to");
+    let unplaced = chat.unplaced();
+    assert_eq!(unplaced.len(), 1);
+    assert_eq!(
+        (unplaced[0].chat.as_str(), unplaced[0].message.text.as_str()),
+        ("t1", "waits")
+    );
+    chat.fail_local("went", "Unknown topic");
+    assert_eq!(chat.unplaced().len(), 2);
+    // Listed again, it has them back.
+    chat.apply(&snapshot(&[("t9", "one")], json!([])));
+    assert_eq!(held(&chat), ["waits"]);
+}

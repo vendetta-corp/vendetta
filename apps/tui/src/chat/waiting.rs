@@ -1,6 +1,7 @@
 //! The owner's messages that wait for their server, kept over the chooser's end: a file each, mode
 //! 0600, in `tui-waiting/` in the state directory, another computer's in a folder of their own, with
-//! their clipboard images. A file goes as its message is written, cancelled, or fails. The chooser
+//! their clipboard images. A file goes as its message is written, cancelled, or fails; an image,
+//! which Send again may still need, a day later. The chooser
 //! that shows a message holds its file's lock, so of several open ones a single one sends it.
 use super::attach::{self, Attachment};
 use super::hosts::COORDINATOR;
@@ -10,6 +11,10 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long an image stays without its message's file.
+const IMAGES_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// One message, as the owner wrote it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +115,9 @@ impl Waiting {
             let path = entry.path();
             let name = path.file_name().and_then(|name| name.to_str());
             let Some(id) = name.and_then(|name| name.strip_suffix(".json")) else {
+                if is_left(&path) {
+                    let _ = std::fs::remove_file(&path);
+                }
                 continue;
             };
             if self.held.contains_key(id) {
@@ -132,6 +140,23 @@ impl Waiting {
 
 fn path(dir: &Path, client_id: &str) -> PathBuf {
     dir.join(format!("{client_id}.json"))
+}
+
+/// Whether an image, or a file never named, is of no message here: not at once, as an image comes
+/// before its message's file.
+fn is_left(path: &Path) -> bool {
+    let own = match path.extension().and_then(|e| e.to_str()) {
+        Some("png") => path.file_stem().and_then(|stem| stem.to_str()),
+        Some("new") => return is_old(path),
+        _ => None,
+    };
+    own.and_then(|stem| stem.rsplit_once('-'))
+        .is_some_and(|(id, _)| !path.with_file_name(format!("{id}.json")).exists() && is_old(path))
+}
+
+fn is_old(path: &Path) -> bool {
+    let changed = std::fs::metadata(path).and_then(|meta| meta.modified());
+    changed.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > IMAGES_KEPT))
 }
 
 /// Locked before it has its name, so no other chooser takes it.
@@ -218,5 +243,32 @@ mod tests {
         drop(second);
         let (taken, _) = Waiting::at(dir).take(|_| true);
         assert_eq!(taken, [("c3".to_owned(), message("gone", 3))]);
+    }
+
+    #[test]
+    fn an_image_goes_a_day_after_its_message() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().join("tui-waiting");
+        let mut waiting = Waiting::at(dir.clone());
+        assert!(waiting.keep("tui-1-a-1", &message("t1", 1)));
+        let image = |name: &str, old: bool| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"png").unwrap();
+            if old {
+                let at = std::time::SystemTime::now() - IMAGES_KEPT - Duration::from_secs(60);
+                File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(at)
+                    .unwrap();
+            }
+            path
+        };
+        let waits = image("tui-1-a-1-0.png", true);
+        let went = image("tui-1-a-2-0.png", true);
+        let new = image("tui-1-a-3-0.png", false);
+        Waiting::at(dir.clone()).take(|_| true);
+        assert!(waits.exists() && new.exists() && !went.exists());
     }
 }

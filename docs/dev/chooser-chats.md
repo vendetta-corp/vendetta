@@ -17,7 +17,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 
 ### Drafts (privacy)
 
-- The owner's own unsent drafts are the one exception to never persisting prompts or messages: `tui-drafts.json` (`tui-drafts-ID.json` for another computer: apps number chats on their own), state directory, 0600, with the reply target and @-names. Written while typing (at most every 2 s), on leaving a chat, and on close; a send drops it. So are their messages the server never had: `tui-waiting/` (`waiting.rs`), one 0600 file each, gone as it is written; its lock keeps a second chooser from sending it. Nothing else goes there.
+- The owner's own unsent drafts are the one exception to never persisting prompts or messages: `tui-drafts.json` (`tui-drafts-ID.json` for another computer: apps number chats on their own), state directory, 0600, with the reply target and @-names. Written while typing (at most every 2 s), on leaving a chat, and on close; a send drops it. So are their messages the server never had: `tui-waiting/` (`waiting.rs`), one 0600 file each, gone as it is written, its clipboard images a day later; its lock keeps a second chooser from sending it. Nothing else goes there.
 - The Alt+Shift+E and attachment temp files (clipboard images, opened media) are 0600 under the runtime folder, removed once read or when the chooser leaves. `event_loop` runs the editor with the event stream dropped (its reader thread would steal the editor's keys).
 - A draft shows on its chat's row as "Draft: …", unless that waits on a question or approval.
 

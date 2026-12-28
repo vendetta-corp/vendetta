@@ -637,6 +637,34 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(texts.map(sends), [1, 1, 1])
     }
 
+    /// The coordinator answers, but the chat's computer is away: its messages wait on, voice notes' audio kept however many.
+    func testWhatWaitsForAComputerThatIsAwayGoesOnceItIsBack() async throws {
+        defer { MockFleet.setVmLinked(true) }
+        let computers = await started()
+        let home = computers.model
+        MockFleet.setDown(true)
+        await until("offline") { !home.isOnline }
+        home.send(text: "for vm", topic: "t-running", attachments: [])
+        for _ in 0..<22 {
+            let voice = OutgoingAttachment(kind: .voice, mime: "audio/mp4", data: Data("speech".utf8), fileName: nil, duration: 2)
+            home.send(text: "", topic: "t-running", attachments: [voice])
+        }
+        await until("they wait") { home.state.held.count == 23 }
+        home.keepVoiceNotesBounded()
+        let blobs = home.state.messages["t-running"]?.filter(\.isHeld).flatMap(\.blobs) ?? []
+        XCTAssertEqual(blobs.filter { home.blobs.isKept($0.id) }.count, 22)
+        MockFleet.setVmLinked(false)
+        MockFleet.setDown(false)
+        await online(computers)
+        await until("vm is away") { home.unreachableWorker(home.state.topics["t-running"]) != nil }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(sends("for vm"), 0)
+        XCTAssertEqual(message(home, "for vm")?.isHeld, true)
+        MockFleet.setVmLinked(true)
+        await until("they went") { home.state.held.isEmpty && self.message(home, "for vm")?.delivery == .accepted }
+        XCTAssertEqual(sends("for vm"), 1)
+    }
+
     /// The clip's upload loses its server: it waits, and goes on from there, before what was written after it.
     func testAClipWhoseServerGoesAwayWaitsAndGoesFirst() async throws {
         MockSocket.uploads.chunk = 4096

@@ -5,8 +5,8 @@ use crate::models::{Delivery, Message, Sender};
 use serde_json::{Value, json};
 use vendetta_app_wire as wire;
 
-/// What a message waits for while its server can't be reached.
-pub const AWAY: &str = "Vendetta can't be reached. It goes by itself once it answers.";
+/// What a message waits for while its server, or its chat's computer, can't be reached.
+pub const AWAY: &str = "Its chat can't be reached. It goes by itself once it can.";
 /// What one waits for whose earlier ones go first.
 pub const BEHIND: &str = "It goes after the ones before it.";
 

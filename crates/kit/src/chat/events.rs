@@ -34,6 +34,27 @@ fn close_secret(message: &mut Message) {
 }
 
 impl Chat {
+    /// Keeps what is `held` of a chat the server lists no more until one with its key claims it;
+    /// without a key none can, but the owner's own are not lost.
+    fn set_aside(&mut self, k: &str, topic: Option<&Topic>, held: Vec<Message>) {
+        let key = topic.and_then(|t| t.fleet_key.clone()).or_else(|| {
+            let own = held.iter().any(Message::is_unconfirmed);
+            own.then(|| format!("#{k}"))
+        });
+        let Some(key) = key.filter(|_| !held.is_empty()) else {
+            return;
+        };
+        if let Some(topic) = topic {
+            let titles = &mut self.state.unclaimed_titles;
+            titles.insert(key.clone(), topic.title.clone());
+            if let Some(unnamed) = topic.unnamed {
+                self.state.unclaimed_unnamed.insert(key.clone(), unnamed);
+            }
+        }
+        self.changes.unplaced = true;
+        self.state.unclaimed.entry(key).or_default().extend(held);
+    }
+
     pub(super) fn apply_snapshot(&mut self, frame: &Value) -> Vec<Effect> {
         let (Some(epoch), Some(seq)) = (text(frame, "epoch"), seq_of(frame)) else {
             return vec![];
@@ -120,30 +141,9 @@ impl Chat {
             if let Some(to) = to {
                 joined_by.push((to.clone(), (unnamed, newest_unnamed(&held))));
                 moved.extend(retopic(held, &to));
-            } else if let Some(fleet_key) =
-                (self.state.topics.get(&k).and_then(|t| t.fleet_key.clone()))
-                    // No chat can claim these, but the owner's own are not lost.
-                    .or_else(|| {
-                        held.iter()
-                            .any(Message::is_unconfirmed)
-                            .then(|| format!("#{k}"))
-                    })
-                && !held.is_empty()
-            {
-                if let Some(topic) = self.state.topics.get(&k) {
-                    let titles = &mut self.state.unclaimed_titles;
-                    titles.insert(fleet_key.clone(), topic.title.clone());
-                }
-                self.changes.unplaced = true;
-                if let Some(unnamed) = unnamed {
-                    let aside = &mut self.state.unclaimed_unnamed;
-                    aside.insert(fleet_key.clone(), unnamed);
-                }
-                self.state
-                    .unclaimed
-                    .entry(fleet_key)
-                    .or_default()
-                    .extend(held);
+            } else {
+                let topic = self.state.topics.get(&k).cloned();
+                self.set_aside(&k, topic.as_ref(), held);
             }
             self.changes.chat(&k).reordered = true;
         }
@@ -791,8 +791,10 @@ impl Chat {
                 if self.state.progress.remove(&id).is_some() {
                     self.changes.progress = true;
                 }
-                if self.state.messages.remove(&id).is_some() {
+                if let Some(mut held) = self.state.messages.remove(&id) {
                     self.changes.chat(&id).reordered = true;
+                    held.retain(Message::is_unconfirmed);
+                    self.set_aside(&id, gone.as_ref(), held);
                 }
                 if let Some(gone) = gone
                     && let Some(shared) = gone.shared

@@ -454,6 +454,62 @@ fn messages_written_offline_wait_and_go_once_in_order() {
     assert!(left.is_empty(), "each went");
 }
 
+/// One on its way too; the server's refusal then says nothing over their words.
+#[test]
+fn messages_to_a_chat_deleted_meanwhile_are_said_with_their_words() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut model = online(&fixture("sync.json")[..1]);
+    model.waiting = crate::chat::waiting::Waiting::at(folder.path().join("waiting"));
+    let went = model.send("t1", "on its way", None, &[], &[]).unwrap();
+    let title = model.topic("t1").unwrap().title.clone();
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    model.send("t1", "waits", None, &[], &[]);
+    let seq = model.chat.state.seq + 1;
+    model.apply(Incoming::Frame(json!({"type": "events", "events": [
+        {"type": "topic_deleted", "seq": seq, "topic": "t1"}]})));
+    model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": went, "message": "Unknown topic"}),
+    ));
+    let (said, _) = model.toast.clone().unwrap();
+    assert!(said.contains(&format!("“{title}” was deleted.")), "{said}");
+    assert!(
+        said.contains("not confirmed: on its way") && said.contains("not sent: waits"),
+        "{said}"
+    );
+    drop(model);
+    let (left, others) =
+        crate::chat::waiting::Waiting::at(folder.path().join("waiting")).take(|_| true);
+    assert!(left.is_empty() && others == 0);
+}
+
+#[test]
+fn a_message_waits_while_its_chats_computer_is_away() {
+    use vendetta_app_wire::WorkerState::*;
+    let mut frame = fixture("sync.json")[0].clone();
+    for topic in frame["topics"].as_array_mut().unwrap() {
+        topic["worker"] = json!({"id": "w2", "name": "pi"});
+    }
+    let mut model = online(&[frame]);
+    let reach = |state| {
+        let mut endpoints = Endpoints::new("wss://hub/v1");
+        endpoints.workers(vec![vendetta_kit::connect::Worker {
+            id: "w2".into(),
+            name: "pi".into(),
+            url: Some("wss://w2/v1".into()),
+            state,
+            needs_update: false,
+        }]);
+        Incoming::Endpoint(Box::new(endpoints))
+    };
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    model.send("t1", "hi", None, &[], &[]);
+    model.apply(reach(Unreachable));
+    model.apply(Incoming::Link(Link::Online));
+    assert!(texts(&mut model).is_empty());
+    model.apply(reach(Linked));
+    assert_eq!(texts(&mut model), ["hi"]);
+}
+
 /// A live message's ID is its own server's; a reply, and Send again on it, name its entry too.
 #[test]
 fn a_reply_names_the_entry_its_message_stands_for() {

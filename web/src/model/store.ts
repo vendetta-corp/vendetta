@@ -410,6 +410,8 @@ export class AppStore {
   waitingChats = new Set<string | undefined>();
   /** Each chat's newest message being written to the connection: the next goes after it. */
   writing = new Map<string | undefined, Promise<unknown>>();
+  /** Messages on their way as their chat was deleted, said and forgotten: the server's refusal says nothing more. */
+  gone = new Set<string>();
   /** Sends a restart lost that this browser could not send again, said once per page load. @internal */
   lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. @internal */

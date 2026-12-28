@@ -459,6 +459,7 @@ extension AppModel {
         defaults.set(endpoints.save(), forKey: Self.endpointsKey)
         let away = Set(workers.map(\.id).filter { endpoints.workerUnreachable(worker: $0) })
         if away != workersAway { workersAway = away }
+        sendWaiting()
     }
 
     private func linkChanged(_ state: LinkState) {

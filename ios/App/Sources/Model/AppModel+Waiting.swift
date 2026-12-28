@@ -27,7 +27,7 @@ extension AppModel {
     /// The server answers: each chat's waiting messages go, one after another.
     func sendWaiting() {
         guard shown, isOnline else { return }
-        for topic in Set(state.held.map(\.topic)) where waitingChats.insert(topic).inserted {
+        for topic in Set(state.held.map(\.topic)) where canReach(topic) && waitingChats.insert(topic).inserted {
             Task { [weak self] in
                 await self?.sendWaiting(in: topic)
                 self?.waitingChats.remove(topic)
@@ -35,8 +35,11 @@ extension AppModel {
         }
     }
 
+    /// Whether the chat's computer is linked: one away has its messages wait on, until it is back (`workersChanged`).
+    private func canReach(_ topic: String?) -> Bool { unreachableWorker(topic.flatMap { state.topics[$0] }) == nil }
+
     private func sendWaiting(in topic: String?) async {
-        while isOnline, shown, let next = state.held.first(where: { $0.topic == topic }) {
+        while isOnline, shown, canReach(topic), let next = state.held.first(where: { $0.topic == topic }) {
             let client = next.clientId
             // One written earlier may still be going up, or be on its way to the connection.
             let earlier = (state.messages[topic ?? ChatState.rootKey] ?? []).prefix { $0.clientId != client }.compactMap(\.clientId)

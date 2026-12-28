@@ -64,7 +64,7 @@ test("a send on a dead link, with no fresh one to be had, waits, saying so withi
   await quietPast15s(page);
   const at = await send(page, "Are you there?");
   const waits = mine(page, "Are you there?").locator(".receipt");
-  await expect(waits).toContainText("Vendetta can't be reached. It goes by itself once it answers.", { timeout: 15_000 });
+  await expect(waits).toContainText("Its chat can't be reached. It goes by itself once it can.", { timeout: 15_000 });
   const took = (Date.now() - at) / 1000;
   expect(took).toBeGreaterThan(10);
   expect(took).toBeLessThan(13.5);

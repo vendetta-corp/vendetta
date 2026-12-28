@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { asideSending } from "../kit/chatState";
 import type { HistoryEntry } from "../kit/support";
 
 // The store reads the page's address, focus, and events when it is made.
@@ -68,7 +69,11 @@ vi.mock("./storage", () => ({
   heldSends: { load: async () => ({}), keep() {}, drop() {}, clear() {} },
   keptVoice: { load: async () => [], save: async (value: (typeof keptSaves)[number]) => void keptSaves.push(structuredClone(value)) },
   base64ToBlob: () => new Blob(),
-  blobToBase64: async () => "",
+  blobToBase64: async (data?: Blob) => {
+    // One changed on disk since it was attached can't be read.
+    if (data && "changed" in data) throw new Error("changed");
+    return "";
+  },
   credentials: { load: () => null, save() {}, clear() {} },
   persistence: { load: async () => undefined, save: vi.fn(async () => {}), clear: async () => {} },
   readLocal: (_name: string, fallback: unknown) => fallback,
@@ -966,7 +971,7 @@ describe("the owner's sends", () => {
     expect(mine(store, clientId).delivery).toBe("sending");
   });
 
-  const waiting = { delivery: "sending", receipt: "waiting", cancellable: true, reason: "Vendetta can't be reached. It goes by itself once it answers." };
+  const waiting = { delivery: "sending", receipt: "waiting", cancellable: true, reason: "Its chat can't be reached. It goes by itself once it can." };
   /** The server is away, then back with what it holds. */
   const away = (store: AppStore) => {
     link(store, "connecting");
@@ -1067,6 +1072,59 @@ describe("the owner's sends", () => {
     await settled();
     expect(toasts).toEqual(["“Coach” is no longer on this server. Your message there was not sent: Ship it"]);
     expect(sends(checked)).toEqual([]);
+  });
+
+  it("are said with their words when an event deletes their chat, on their way too, and the refusal says no more", async () => {
+    const { store, checked } = sending("written");
+    const toasts: string[] = [];
+    store.showToast = (text: string) => void toasts.push(text);
+    const went = store.send("On its way", "t1")!;
+    await settled();
+    away(store);
+    store.send("Ship it", "t1");
+    await settled();
+    link(store, "online");
+    receive(store, { type: "events", events: [{ type: "topic_deleted", seq: 2, topic: "t1" }] });
+    receive(store, { type: "send_failed", client_id: went, message: "Unknown topic" });
+    await settled();
+    expect(toasts).toEqual([
+      "“Coach” is no longer on this server. Your message there was not confirmed: On its way",
+      "“Coach” is no longer on this server. Your message there was not sent: Ship it",
+    ]);
+    expect(sends(checked)).toHaveLength(1);
+    expect(asideSending(store.state, went)).toBeUndefined();
+  });
+
+  it("go on past one whose attachment can't be read, and take the kept copy of a file changed since", async () => {
+    const { store, checked } = sending("written");
+    vi.spyOn(store, "savedAttachments").mockImplementation(async (message) => (message.text === "kept" ? [{ ...file(), data: new Blob(["old"]) }] : undefined));
+    away(store);
+    const file = () => ({ kind: "document" as const, mime: "text/plain", data: Object.assign(new Blob(["old"]), { changed: true }), fileName: "a.txt" });
+    const lost = store.send("lost", "t1", undefined, [file()])!;
+    store.send("kept", "t1", undefined, [file()]);
+    store.send("after", "t1");
+    await settled();
+    back(store, checked);
+    await vi.waitFor(() => expect(sends(checked).map((frame) => frame.text)).toEqual(["kept", "after"]));
+    expect(mine(store, lost)).toMatchObject({ delivery: "failed", error: "Its attachment can't be read." });
+  });
+
+  it("wait on while their chat's computer is away, and go once it is linked", async () => {
+    const { store, checked } = sending("written");
+    away(store);
+    store.send("Hi", "t1");
+    await settled();
+    let unreachable = true;
+    Object.assign(store, { endpoints: { workerUnreachable: () => unreachable } });
+    const topics = [{ ...snapshot.topics[0], worker: { id: "w2", name: "vm" } }];
+    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), "written") } });
+    link(store, "online");
+    receive(store, { ...snapshot, topics });
+    await settled();
+    expect(sends(checked)).toEqual([]);
+    unreachable = false;
+    store.sendAllWaiting();
+    await vi.waitFor(() => expect(sends(checked)).toHaveLength(1));
   });
 
   it("read as not confirmed when the write failed", async () => {

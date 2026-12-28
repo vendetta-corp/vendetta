@@ -9,7 +9,7 @@ import { type SendDelivery } from "../session";
 import { keptVoice, writeHere } from "../storage";
 import { UploadFailed, UploadStopped, uploads as uploaded } from "../upload";
 import type { AppStore } from "../store";
-import { type LostSend, CANCEL_WAITING, CHAT_AWAY, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, uploadId, uploads } from "./types";
+import { type LostSend, CANCEL_WAITING, CHAT_AWAY, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, UNREADABLE, uploadId, uploads } from "./types";
 
 export class SendingSlice {
   /** Sends a message as the owner; `page` names the page it came from. Returns its client ID. */
@@ -85,7 +85,9 @@ export class SendingSlice {
         return;
       }
       this.setUploading(clientId, undefined);
-      frame.attachments = await uploads(attachments);
+      const read = await uploads(attachments).catch(() => this.readKept(clientId, attachments));
+      if (!read) return this.failLocal(clientId, UNREADABLE);
+      frame.attachments = read;
       if (!this.lostUploading.delete(clientId) && !going()) return;
       // Its chat may have another ID by now, or none while it is set aside.
       const shown = chat.findLocal(this.state, clientId);
@@ -98,6 +100,17 @@ export class SendingSlice {
       }
     }
     await this.sendOwned(frame, clientId);
+  }
+
+  /** A message's attachments from the copies this browser kept, for a file changed or gone since it was attached. */
+  async readKept(this: AppStore, clientId: string, attachments: Outgoing[]) {
+    const message = chat.findLocal(this.state, clientId);
+    try {
+      const kept = message && (await this.savedAttachments(message));
+      return kept && (await uploads(kept.map((a, index) => ({ ...a, upload: attachments[index]?.upload }))));
+    } catch {
+      return undefined;
+    }
   }
 
   /** Has a message wait for its server; one that can't, as a page's or one written before, fails saying `why`. */

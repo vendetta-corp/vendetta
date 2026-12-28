@@ -541,6 +541,10 @@ impl Model {
         }
         for held in self.chat.held() {
             let id = held.client_id;
+            let topic = held.topic.as_deref().and_then(|topic| self.topic(topic));
+            if topic.is_some_and(|topic| self.unreachable(topic).is_some()) {
+                continue;
+            }
             let uploading = self.sending.keys().any(|other| {
                 let other = self.chat.find_send(other);
                 other.is_some_and(|other| other.topic == held.topic)
@@ -557,6 +561,58 @@ impl Model {
             if let Err(why) = self.go_out(&id, held.frame, &files) {
                 self.fail_sending(&id, &why);
             }
+        }
+    }
+
+    /// The owner's messages not confirmed in the chats `events` delete, each with its chat's title.
+    pub(super) fn going_to_deleted(&self, events: &[&Value]) -> Vec<(String, models::Message)> {
+        let deleted = events.iter().filter(|e| e["type"] == "topic_deleted");
+        deleted
+            .filter_map(|event| event["topic"].as_str())
+            .flat_map(|id| {
+                let title = self.topic(id).map_or("Its chat", |topic| &topic.title);
+                let sending = (self.chat.list(id).iter()).filter(|m| {
+                    m.from == models::Sender::Owner && m.delivery == Some(models::Delivery::Sending)
+                });
+                sending.map(move |m| (title.to_owned(), m.clone()))
+            })
+            .collect()
+    }
+
+    /// Their chats are gone: said with their words, which nothing shows from now on.
+    pub(super) fn forget_gone(&mut self, lost: Vec<(String, models::Message)>) {
+        let mut said = Vec::new();
+        for (title, message) in lost {
+            let Some(id) = message.client_id.clone() else {
+                continue;
+            };
+            let how = if message.is_held() {
+                "sent"
+            } else {
+                "confirmed"
+            };
+            let words = shown_text(&message);
+            let words = if words.is_empty() {
+                ".".to_owned()
+            } else {
+                format!(": {words}")
+            };
+            said.push(format!(
+                "“{title}” was deleted. Your message there was not {how}{words}"
+            ));
+            if !message.is_held() {
+                self.chat.fail_local(&id, vendetta_kit::chat::UNCONFIRMED);
+            }
+            self.chat.discard(&id);
+            self.unanswered.remove(&id);
+            self.sending.remove(&id);
+            self.attempts.remove(&id);
+            self.waiting.forget(&id);
+            self.settled(&id);
+            self.forget_resend(&id);
+        }
+        if !said.is_empty() {
+            self.toast = Some((said.join(" · "), true));
         }
     }
 

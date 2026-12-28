@@ -83,6 +83,8 @@ export class ConnectionSlice {
         if (!this.takeWorkers(workers)) return;
         this.log.refresh();
         this.changed();
+        // What waited for a computer now linked goes.
+        this.sendAllWaiting();
       },
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
@@ -457,7 +459,7 @@ export class ConnectionSlice {
     const named = events.some((event) => event.type === "topic" && !!(event.topic as Wire.Topic).fleet_key && !stateBefore.topics[(event.topic as Wire.Topic).id]?.fleetKey);
     if (frame.type === "welcome" || frame.type === "snapshot" || named) void this.sendHeld();
     this.settleHeld();
-    if (events.some((event) => event.type === "snapshot" || event.type === "topic_deleted")) this.forgetGone(stateBefore);
+    if (events.some((event) => event.type === "snapshot" || event.type === "topic_deleted")) this.forgetGone(stateBefore, new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : []))));
     this.reconcileKept();
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();
@@ -500,7 +502,8 @@ export class ConnectionSlice {
           this.noteWent(effect.clientId, true);
           // Kept at once: a failed note must survive the page closing right after.
           this.flush();
-          this.showToast(effect.message, true);
+          // One forgotten with its chat was said already, with its words.
+          if (!this.gone.delete(effect.clientId)) this.showToast(effect.message, true);
           this.settlePageSend(effect.clientId, { kind: "failed", message: effect.message });
           break;
         case "sent":
