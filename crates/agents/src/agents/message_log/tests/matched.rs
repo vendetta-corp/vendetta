@@ -93,6 +93,14 @@ impl Typing {
             })
             .collect()
     }
+
+    /// The log has all that the apps' history has.
+    fn agrees(&self, keeper: &Keeper) {
+        let whole = check::whole(session(&key(), Some(&self.path)));
+        let apps = self.agy.history(&whole).unwrap().unwrap();
+        let id = &keeper.chats[&key()].id;
+        assert_eq!(check::compare(&keeper.log(), id, &apps).unwrap(), None);
+    }
 }
 
 fn key() -> Key {
@@ -149,10 +157,7 @@ fn a_typed_message_is_its_record_of_the_same_second_once() {
     let after = chat.read(&mut keeper);
     assert_eq!(after[..3], all[..]);
     assert_eq!(after[3..], [typed("typed")]);
-    let whole = check::whole(session(&key(), Some(&chat.path)));
-    let apps = chat.agy.history(&whole).unwrap().unwrap();
-    let id = keeper.chats[&key()].id.clone();
-    assert_eq!(check::compare(&keeper.log(), &id, &apps).unwrap(), None);
+    chat.agrees(&keeper);
 }
 
 #[test]
@@ -169,10 +174,7 @@ fn equal_messages_taken_in_as_one_stay_two() {
     let all = chat.read(&mut keeper);
     assert_eq!(all[1..], ["same", "same", "other"].map(read));
     // The apps' history has them as the one agy made of them.
-    let whole = check::whole(session(&key(), Some(&chat.path)));
-    let apps = chat.agy.history(&whole).unwrap().unwrap();
-    let id = keeper.chats[&key()].id.clone();
-    assert_eq!(check::compare(&keeper.log(), &id, &apps).unwrap(), None);
+    chat.agrees(&keeper);
 }
 
 #[test]
@@ -236,4 +238,39 @@ fn one_a_stopped_turn_did_not_read_is_not_said_to_be_dropped() {
     // Sent on as it was, it is its record.
     chat.prompt(3, 30, "put back");
     assert_eq!(chat.read(&mut keeper)[1..], [read("put back")]);
+}
+
+#[test]
+fn a_message_whose_tabs_agy_made_spaces_is_its_record() {
+    let chat = Typing::new("log-matched-tabs");
+    let _entered = chat.desk.instance.enter();
+    let mut keeper = chat.keeper();
+    chat.prompt(0, -60, "go");
+    chat.read(&mut keeper);
+    let code = "func main() {\r\n\tif a {\n\t\tb()\n\t}\n}";
+    chat.give(&mut keeper, code);
+    chat.prompt(2, 0, "func main() {\n    if a {\n        b()\n    }\n}");
+    assert_eq!(chat.read(&mut keeper)[1..], [read(code)]);
+    chat.agrees(&keeper);
+    // One of nothing that can be told is no message's.
+    chat.give(&mut keeper, "next");
+    chat.prompt(4, 1, "\u{7}");
+    assert_eq!(chat.read(&mut keeper).last().unwrap(), &given("next"));
+}
+
+#[test]
+fn one_pasted_right_behind_those_esc_put_back_leaves_each_its_row() {
+    let chat = Typing::new("log-matched-behind");
+    let _entered = chat.desk.instance.enter();
+    let mut keeper = chat.keeper();
+    chat.prompt(0, -60, "go");
+    chat.read(&mut keeper);
+    let sent = ["queued A", "queued B", "third from the app"];
+    for text in sent {
+        chat.give(&mut keeper, text);
+    }
+    chat.prompt(2, 1, "queued A\nqueued Bthird from the app");
+    assert_eq!(chat.read(&mut keeper)[1..], sent.map(read));
+    chat.agrees(&keeper);
+    assert!(keeper.given.is_empty());
 }

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashSet, fmt, sync::Mutex};
+use std::{borrow::Cow, collections::HashSet, fmt, sync::Mutex};
 use vendetta_harness::{
     hash_bytes,
     wire::{HistoryContent, HistoryEntry, HistoryRead, SessionRef},
@@ -49,10 +49,14 @@ impl Drawn {
         while !text.is_char_boundary(end) {
             end -= 1;
         }
+        let mut text = Cow::Borrowed(&text[..end]);
+        if kind == Kind::Message {
+            text = super::given::without_spaces(&text).into();
+        }
         (!text.is_empty()).then(|| Self {
             kind,
-            bytes: end,
-            hash: hash_bytes(&text.as_bytes()[..end]),
+            bytes: text.len(),
+            hash: hash_bytes(text.as_bytes()),
         })
     }
 }
@@ -251,11 +255,9 @@ fn drawn(log: &Log, chat: &str, apps: &[Drawn], most: usize) -> Result<Vec<(Draw
 /// Rows of one record, last first: drawn as one where the apps draw them so, else each.
 fn as_drawn(rows: &[Row], apps: &[Drawn]) -> Vec<(Drawn, i64)> {
     let texts: Vec<&str> = rows.iter().rev().map(|row| row.text.as_str()).collect();
-    // As Claude's Mod joins them, or as agy does.
-    let joined = ["\n\n", "\n"].map(|between| Drawn::of(Kind::Message, &texts.join(between)));
-    match joined.into_iter().flatten().find(|one| apps.contains(one)) {
-        Some(one) => vec![(one, rows[0].at_ms)],
-        None => rows
+    match Drawn::of(Kind::Message, &texts.join("\n\n")) {
+        Some(one) if apps.contains(&one) => vec![(one, rows[0].at_ms)],
+        _ => rows
             .iter()
             .filter_map(|row| Some((Drawn::of(row.kind, &row.text)?, row.at_ms)))
             .collect(),

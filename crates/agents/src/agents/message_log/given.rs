@@ -1097,22 +1097,28 @@ impl Keeper {
     }
 }
 
-/// The messages, one after another in `open`, whose lines a prompt's text is; none when others of
-/// them could be it as well. Its harness stamps it to the second, so one of that second counts.
+/// The messages, one after another in `open`, that a prompt's text is; none when others of them
+/// could be it as well. Its harness stamps it to the second, so one of that second counts.
 fn only_run(text: &str, at_ms: i64, open: &[&Open]) -> Option<std::ops::Range<usize>> {
-    let lines = |text: &str| -> Vec<String> {
-        let lines = text.trim().lines();
-        lines.map(|line| line.trim_end().to_owned()).collect()
-    };
-    let text = lines(text);
+    let text = without_spaces(text);
+    if text.is_empty() {
+        return None;
+    }
     let given = open.partition_point(|open| open.at_ms / 1000 <= at_ms / 1000);
+    let given: Vec<String> = open[..given]
+        .iter()
+        .map(|open| without_spaces(&open.text))
+        .collect();
     let mut found = None;
-    for from in 0..given {
-        let mut whole = Vec::new();
-        for (at, open) in open.iter().enumerate().take(given).skip(from) {
-            whole.extend(lines(&open.text));
-            if whole.len() >= text.len() {
-                if whole == text && found.replace(from..at + 1).is_some() {
+    for from in 0..given.len() {
+        let mut left = &text[..];
+        for (at, one) in given.iter().enumerate().skip(from) {
+            let Some(rest) = left.strip_prefix(&one[..]) else {
+                break;
+            };
+            left = rest;
+            if left.is_empty() {
+                if found.replace(from..at + 1).is_some() {
                     return None;
                 }
                 break;
@@ -1120,6 +1126,13 @@ fn only_run(text: &str, at_ms: i64, open: &[&Open]) -> Option<std::ops::Range<us
         }
     }
     found
+}
+
+/// A message as it can be told again: its harness may write a tab as spaces, and put no line break
+/// between two it joins.
+pub(super) fn without_spaces(text: &str) -> String {
+    let is_space = |one: char| one.is_whitespace() || one.is_control();
+    text.replace(is_space, "")
 }
 
 /// The prompts of `part` that name the message they are, each with its name.
