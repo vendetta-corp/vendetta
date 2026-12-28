@@ -15,15 +15,16 @@ started with `--host b` can't reach B's made-up address: it offers the others, a
 to the one picked, which the choosers after it open on.
 Ctrl+o on B's chat goes to the switcher with B's agent selected, its preview the
 screen B reads through the coordinator, labelled read-only; Alt+v switches it to the
-agent's chat. A second chooser on A, paired with A itself, sends to B's agent as well.
-With that chat open, B's link is cut: the chat turns read-only and says why, and once B
-links again it takes a message, which reaches B's agent once. A device paired with A's app
-renames B's agent, is refused a stop with B's name while B is cut off, restarts the agent in
-its chat, stops another of B's, and deletes a third.
+agent's chat. A second chooser on A, paired with A itself, lists A's chat and none of B's,
+as does a device paired with A's app. With B's chat open in one on the coordinator's app, B's
+link is cut: the chat turns read-only and says why, and once B links again it takes a message,
+which reaches B's agent once. A device paired with the coordinator's app renames B's agent, is
+refused a stop with B's name while B is cut off, restarts the agent in its chat, stops another
+of B's, and deletes a third.
 Then A leaves the coordinator and joins it again: a chooser started on A while joined,
 after leaving, and after joining again shows A's agent's own chat beside it, and Ctrl+o
-on that chat goes to the agent's terminal. Last the coordinator stops, and B's chat on A
-says so and takes no message.
+on that chat goes to the agent's terminal. Last the coordinator stops, and
+a chooser paired with A still lists A's chat.
 """
 import contextlib
 import json
@@ -100,14 +101,11 @@ class Relay:
 
 
 class Device:
-    """A device paired with a worker's own app, as an iPhone is."""
+    """A device paired by `code` with the app on `port`, as an iPhone is."""
 
-    def __init__(self, port, env):
-        pairing = subprocess.run([str(APP), 'pair'], env=env, capture_output=True, text=True, timeout=20,
-                                 check=True).stdout
+    def __init__(self, port, code):
         self.client, self.requests = Client(port), 0
-        self.client.send({'type': 'pair', 'code': re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1),
-                          'device_name': 'Fleet phone'})
+        self.client.send({'type': 'pair', 'code': code, 'device_name': 'Fleet phone'})
         self.client.until(lambda f: f['type'] == 'paired', 'paired')
 
     def act(self, action, **args):
@@ -122,12 +120,16 @@ class Device:
         assert result.get('ok'), (action, args, result)
         return result
 
-    def chat(self, agent):
-        """The chat of `agent`, as its worker lists it."""
+    def listed(self, agent):
+        """The app's entry of `agent`, as its worker lists it."""
         key = f':{agent["session_id"]}'
-        return wait(lambda: next((entry['topic'] for entry in self.done('history')['value']['entries']
-                                  if entry['conversation_key'].endswith(key) and entry.get('topic')), None),
-                    lambda: f'A\'s app has no chat of {agent["session_id"]}: {self.done("history")}', 60_000)
+        return next((entry for entry in self.done('history')['value']['entries']
+                     if entry['conversation_key'].endswith(key)), None)
+
+    def chat(self, agent):
+        """The chat of `agent`."""
+        return wait(lambda: (self.listed(agent) or {}).get('topic'),
+                    lambda: f'The app has no chat of {agent["session_id"]}: {self.done("history")}', 60_000)
 
 
 def main():
@@ -229,11 +231,13 @@ def main():
                         lambda: f'{name} does not list its agent: {log(name)}', 60_000)
         agents = {name: start(name, f'{name}-project') for name in ('a', 'b')}
 
-        paired = subprocess.run([str(BINARY), 'coordinator', 'pair', '--json'], env=coordinator_env,
-                                capture_output=True, text=True, timeout=60)
-        assert paired.returncode == 0, (paired, log('coordinator'))
+        def coordinator_code():
+            paired = subprocess.run([str(BINARY), 'coordinator', 'pair', '--json'], env=coordinator_env,
+                                    capture_output=True, text=True, timeout=60)
+            assert paired.returncode == 0, (paired, log('coordinator'))
+            return json.loads(paired.stdout)['code']
         device = wait(lambda: connect(app_port), 'The coordinator\'s app did not listen', 60_000)
-        device.send({'type': 'pair', 'code': json.loads(paired.stdout)['code'], 'device_name': 'Fleet chooser'})
+        device.send({'type': 'pair', 'code': coordinator_code(), 'device_name': 'Fleet chooser'})
         token = device.until(lambda f: f['type'] == 'paired', 'paired')['token']
         device.close()
 
@@ -326,78 +330,83 @@ def main():
         named.keys('C-c')
         print('PASS --host names a computer, says it can\'t be reached, and offers the others to pick')
 
-        def own_chooser(reached):
-            """A chooser paired with A itself, B's chat open, once its row says whether A reaches B."""
+        def chooser_on(app, *env):
+            """Another chooser on A, once it lists A's chat; `app` names whose app it reads."""
             window = subprocess.run(
-                [*a['tmux'], 'new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'paired',
+                [*a['tmux'], 'new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'paired', *env,
                  shlex.join([str(TUI), '--socket', str(a['sock']), '--config', str(a['config']), '--chats'])],
                 env=a['env'], capture_output=True, text=True, check=True).stdout.strip()
-            own = Pane(a['tmux'], window, client)
-            own.shows('Chats  on this computer', description='The computer picked last was not remembered')
-            listed = own.until(lambda text: row_of(text, 'a-project') and row_of(text, 'b-project')
-                               and ('Unreachable' not in row_of(text, 'b-project')) == reached,
-                               lambda: f'A\'s own chooser did not list B\'s chat, reached: {reached}: {log("a")}', 60_000)
-            own.keys(re.match(r'^\s*(\d)', row_of(listed, 'b-project')).group(1))
+            pane = Pane(a['tmux'], window, client)
+            pane.until(lambda text: row_of(text, 'a-project'),
+                       lambda: f'A chooser on {app} did not list A\'s chat: {log("a")}', 60_000)
+            return pane
+
+        def own_chooser():
+            """One paired with A itself: it lists none of B's chats."""
+            own = chooser_on('A\'s app')
+            text = own.shows('Chats  on this computer', description='The computer picked last was not remembered')
+            assert not row_of(text, 'b-project'), text
             return own
 
-        # A's own chooser pairs with A and stays there: A passes what is sent to B's chat on to B.
-        own = own_chooser(reached=True)
-        own.shows('Enter to write a message', description='B\'s chat on A takes no message')
-        own.keys('Enter')
-        own.type('hello through a')
-        own.shows('hello through a', description='The composer did not show the typed text')
-        own.keys('Enter')
-        wait(lambda: b'hello through a' in inputs.read_bytes(),
-             lambda: f'B\'s agent did not get A\'s message: {log("a")} {log("b")}', 60_000)
-        own.shows('Answered: hello through a', description='B\'s reply did not reach A\'s own chooser')
-        assert inputs.read_bytes().count(b'hello through a') == 1, inputs.read_bytes()
-        print('PASS a chooser paired with A sends to B\'s agent through A, once, and shows its answer')
-        own.keys('Escape')
-        own.shows('Enter to write a message', description='Escape did not leave the message box')
+        # A's own app shows A alone, to the chooser that pairs with it and to a device.
+        own = own_chooser()
+        code = subprocess.run([str(APP), 'pair'], env=a['env'], capture_output=True, text=True, timeout=20, check=True)
+        phone = Device(a['app'], re.search(r'Pairing code: ([A-Z0-9-]+)', code.stdout).group(1))
+        phone.chat(agents['a'])
+        assert not phone.listed(agents['b']), phone.done('history')
+        phone.client.close()
+        own.keys('q')
+        print('PASS a chooser and a device paired with A list A\'s chat and none of B\'s')
 
-        # B drops off with its chat open here, and comes back.
-        device = Device(a['app'], a['env'])
+        # B drops off with its chat open on the coordinator's app, and comes back.
+        fleet = chooser_on('the coordinator\'s app', '-e', f'VENDETTA_TUI_APP_URL=ws://127.0.0.1:{app_port}/v1',
+                           '-e', f'VENDETTA_TUI_APP_TOKEN={token}')
+        listed = fleet.until(lambda text: row_of(text, 'b-project'),
+                             lambda: f'The coordinator\'s app did not list B\'s chat: {log("coordinator")}', 60_000)
+        fleet.keys(re.match(r'^\s*(\d)', row_of(listed, 'b-project')).group(1))
+        fleet.shows('Enter to write a message', description='B\'s chat takes no message')
+        device = Device(app_port, coordinator_code())
         chat = device.chat(agents['b'])
-        device.done('rename', topic=chat, name='Named from a')
+        device.done('rename', topic=chat, name='Named from afar')
 
         def on_b(session):
             """B's own listing of its agent in `session`."""
             return next((a for a in workers['b']['control'].call('list_agents')['agents']
                          if a['session_id'] == session), None)
-        wait(lambda: 'Named from a' in json.dumps(on_b(agents['b']['session_id'])),
+        wait(lambda: 'Named from afar' in json.dumps(on_b(agents['b']['session_id'])),
              lambda: f'B\'s agent was not renamed: {on_b(agents["b"]["session_id"])}', 60_000)
         relay.cut(True)
-        own.until(lambda text: 'b isn\'t linked to the coordinator.' in text and 'Enter to write a message' not in text,
-                  lambda: f'The open chat did not turn read-only as B dropped off: {log("a")}', 60_000)
+        fleet.until(lambda text: 'b isn\'t linked to the coordinator.' in text and 'Enter to write a message' not in text,
+                    lambda: f'The open chat did not turn read-only as B dropped off: {log("a")}', 60_000)
         refused = device.act('stop', topic=chat)
         assert (refused['ok'], refused['uncertain'], refused['reason'], refused['message']) == \
             (False, False, 'worker_unreachable', 'b can\'t be reached. Nothing was stopped.'), refused
         assert Path(f'/proc/{agents["b"]["pid"]}').exists(), 'the refused stop reached the agent'
         relay.cut(False)
-        own.until(lambda text: 'Enter to write a message' in text and 'isn\'t linked to the coordinator' not in text,
-                  lambda: f'The open chat stayed read-only once B was back: {log("a")} {log("b")}', 60_000)
-        own.keys('Enter')
-        own.type('hello again')
-        own.shows('hello again', description='The composer did not show the typed text')
-        own.keys('Enter')
-        own.shows('Answered: hello again', description='B\'s reply did not reach the chat once B was back')
+        fleet.until(lambda text: 'Enter to write a message' in text and 'isn\'t linked to the coordinator' not in text,
+                    lambda: f'The open chat stayed read-only once B was back: {log("a")} {log("b")}', 60_000)
+        fleet.keys('Enter')
+        fleet.type('hello again')
+        fleet.shows('hello again', description='The composer did not show the typed text')
+        fleet.keys('Enter')
+        fleet.shows('Answered: hello again', description='B\'s reply did not reach the chat once B was back')
         assert inputs.read_bytes().count(b'hello again') == 1, inputs.read_bytes()
         print('PASS an open chat of B\'s turns read-only as B drops off, with why, and takes a message once it is back')
 
-        # What the owner does to B's agents from a device paired with A.
+        # What the owner does to B's agents from a device.
         device.done('restart', topic=chat)
         session = agents['b']['session_id']
         again = wait(lambda: (lambda agent: agent if agent and agent['pid'] != agents['b']['pid'] else None)(on_b(session)),
                      lambda: f'B\'s agent did not restart: {on_b(session)} {log("b")}', 60_000)
         assert not Path(f'/proc/{agents["b"]["pid"]}').exists(), 'the restarted agent\'s first process runs on'
-        own.keys('Escape')
-        own.shows('Enter to write a message', description='Escape did not leave the message box')
-        own.keys('Enter')
-        own.type('after the restart')
-        own.shows('after the restart', description='The composer did not show the typed text')
-        own.keys('Enter')
-        own.until(lambda text: 'Answered: after the restart' in text,
-                  lambda: f'The restarted agent did not answer in its chat: {on_b(session)} {log("a")} {log("b")}')
+        fleet.keys('Escape')
+        fleet.shows('Enter to write a message', description='Escape did not leave the message box')
+        fleet.keys('Enter')
+        fleet.type('after the restart')
+        fleet.shows('after the restart', description='The composer did not show the typed text')
+        fleet.keys('Enter')
+        fleet.until(lambda text: 'Answered: after the restart' in text,
+                    lambda: f'The restarted agent did not answer in its chat: {on_b(session)} {log("a")} {log("b")}')
         after = workers['b']['fixtures'] / f'input-{again["pid"]}'
         assert after.read_bytes().count(b'after the restart') == 1, after.read_bytes()
         stopped, deleted = start('b', 'b-stopped'), start('b', 'b-deleted')
@@ -409,13 +418,13 @@ def main():
         wait(lambda: not Path(f'/proc/{deleted["pid"]}').exists(),
              lambda: f'The deleted agent runs on: {log("a")} {log("b")}')
         wait(lambda: all(entry.get('topic') != gone for entry in device.done('history')['value']['entries']),
-             lambda: f'The deleted agent\'s chat stayed on A\'s app: {log("a")} {log("b")}')
+             lambda: f'The deleted agent\'s chat stayed on the coordinator\'s app: {log("a")} {log("b")}')
         device.client.close()
-        print('PASS a device paired with A renames, restarts, stops, and deletes B\'s agents')
+        print('PASS a device paired with the coordinator renames, restarts, stops, and deletes B\'s agents')
         # Out of the message box first, which would take the q as a draft.
-        own.keys('Escape')
-        own.shows('Enter to write a message', description='Escape did not leave the message box')
-        own.keys('q')
+        fleet.keys('Escape')
+        fleet.shows('Enter to write a message', description='Escape did not leave the message box')
+        fleet.keys('q')
 
         def goes_both_ways(when):
             """A chooser started on A now: its agent's chat from the switcher, its terminal from the chat."""
@@ -466,14 +475,11 @@ def main():
         wait(lambda: state_of('a')['state'] == 'linked', lambda: f'A did not link again: {log("a")}', 60_000)
         goes_both_ways('after joining again')
 
-        # Only a worker that is really out of reach makes a chat read-only.
+        # With the coordinator down A's own app still shows A's.
         coordinator.terminate()
         wait(lambda: state_of('a')['state'] != 'linked', lambda: f'A still reads linked: {log("a")}', 60_000)
-        own = own_chooser(reached=False)
-        own.shows('b can\'t be reached: a isn\'t linked to the coordinator.',
-                  description='B\'s chat on A did not say why it takes no message')
-        print('PASS with the coordinator down, B\'s chat on A is read-only and says why')
-        own.keys('q')
+        own_chooser().keys('q')
+        print('PASS with the coordinator down, a chooser paired with A lists A\'s chat')
     print('tmux chats fleet passed')
 
 

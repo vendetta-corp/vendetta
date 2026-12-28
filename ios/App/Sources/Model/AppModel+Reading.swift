@@ -495,10 +495,11 @@ extension AppModel {
         if let sender, target.fleetKey == nil { computers?.follow(target, to: sender); return }
         let from = here()
         let expiry = Task { [weak self] in
-            if sender == nil {
+            if sender == nil, self?.pairedWorker == nil {
                 try? await Task.sleep(nanoseconds: Self.pushWaitLimit)
             } else {
-                // A chat just started may be this computer's too, which lists it in a moment, once connected.
+                // A chat just started may be this computer's too, which lists it in a moment, once connected. A
+                // worker lists no other computer's.
                 let limit = Date(timeIntervalSinceNow: Double(Self.pushWaitLimit) / 1_000_000_000)
                 while self?.isOnline == false, Date() < limit, !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
                 try? await Task.sleep(nanoseconds: Self.pushMoment)
@@ -507,9 +508,10 @@ extension AppModel {
             self.pendingPush = nil
             guard self.stayed(from) else { return }
             if let sender { self.computers?.follow(target, to: sender); return }
+            let elsewhere = self.endpoints?.elsewhereNote()
             self.toast = Toast(
-                text: self.isOnline ? "That chat is no longer in Vendetta" : "Couldn't reach Vendetta to open that chat",
-                isError: true)
+                text: self.isOnline ? elsewhere ?? "That chat is no longer in Vendetta" : "Couldn't reach Vendetta to open that chat",
+                isError: true, stays: self.isOnline && elsewhere != nil)
         }
         pendingPush = (target, from, expiry)
     }

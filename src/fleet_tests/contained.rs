@@ -147,6 +147,8 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
             "fleet_take_back_deletion",
             json!({"agent": key(&a.id, "agent")}),
         ),
+        // The computer whose turn it is, which names another worker.
+        ("fleet_pick_place", json!({"harness": "fixture"})),
         // Another worker's hosts.
         (
             "fleet_call",

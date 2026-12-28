@@ -1388,7 +1388,11 @@ impl Router {
     /// Closes the topic of an agent no longer listed, once every reply it wrote
     /// is sent; false while one is not.
     pub(super) fn archive(&mut self, index: usize) -> Result<bool> {
-        if self.unnamed(index) {
+        // One of another worker's agent, which this side does not list, has not ended.
+        let elsewhere = self.transport.capabilities().own_alone
+            && vendetta_protocol::worker_identity(&self.state.topics[index].conversation_key)
+                .is_some();
+        if elsewhere || self.unnamed(index) {
             return Ok(false);
         }
         let key = self.state.topics[index].conversation_key.clone();

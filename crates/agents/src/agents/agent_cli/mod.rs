@@ -588,7 +588,9 @@ pub struct CreateArgs {
     /// name, made if there is none. `vendetta agent options` lists them
     /// (default: the project's default place). On another worker, --cwd is
     /// that worker's folder, and a manager's agent joins its team, muted, as
-    /// here.
+    /// here. `auto`: your computers in turn, as the coordinator picks; one
+    /// without the project clones it first. This one without a coordinator,
+    /// or with --cwd.
     #[arg(long)]
     pub place: Option<String>,
     /// The terminal, such as tmux or kitty (default: [launch] terminal).

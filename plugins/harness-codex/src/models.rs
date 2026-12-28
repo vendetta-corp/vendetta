@@ -13,7 +13,7 @@ use vendetta_harness::{
     listing::{self, Keeper, Listing, millis, now_ms},
     probe,
     usage::{label, read_json},
-    wire::ModelsRequest,
+    wire::{ModelsRequest, SignIn},
 };
 
 const CACHE_BYTES: u64 = 4 * 1024 * 1024;
@@ -43,6 +43,39 @@ pub(crate) fn offered(request: &ModelsRequest) -> Vec<String> {
         KEEPER.renew(&cache);
     }
     listed(&cache.home)
+}
+
+/// Whether a Codex started as `request` says has a login: a token it is given, or
+/// its `auth.json`, which signing out removes. With a provider of its own, or its
+/// login kept elsewhere, that is not known here.
+pub(crate) fn sign_in(request: &ModelsRequest) -> SignIn {
+    let given = ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN"];
+    if given.iter().any(|name| request.variable(name).is_some()) {
+        return SignIn {
+            signed_in: Some(true),
+            files: Vec::new(),
+        };
+    }
+    let Some(home) = vendetta_harness::config_folder(&request.environment, "CODEX_HOME", ".codex")
+    else {
+        return SignIn::default();
+    };
+    let files = [home.join("auth.json"), home.join("config.toml")];
+    let elsewhere = || match std::fs::read_to_string(&files[1]) {
+        Ok(config) => ["model_provider", "cli_auth_credentials_store"]
+            .iter()
+            .any(|key| config.contains(key)),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    };
+    let signed_in = match files[0].try_exists() {
+        Ok(true) => Some(true),
+        Ok(false) if !elsewhere() => Some(false),
+        _ => None,
+    };
+    SignIn {
+        signed_in,
+        files: files.into(),
+    }
 }
 
 /// The models cache of Codex's home `home`, as a Codex started as `request`
@@ -229,6 +262,30 @@ mod tests {
             // A fresh one is not asked for again.
             fs::remove_file(home.join("models_cache.json")).unwrap();
         }
+    }
+
+    #[test]
+    fn codex_is_signed_out_only_when_nothing_gives_it_a_login() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let asked = |set: &[&str]| {
+            let mut environment = vec![format!("CODEX_HOME={}", home.display())];
+            environment.extend(set.iter().map(|&set| set.to_owned()));
+            sign_in(&ModelsRequest {
+                environment,
+                ..ModelsRequest::default()
+            })
+            .signed_in
+        };
+        assert_eq!(asked(&[]), Some(false));
+        assert_eq!(asked(&["CODEX_API_KEY=k"]), Some(true));
+        let config = home.join("config.toml");
+        std::fs::write(&config, "model = \"gpt-5.5\"\n").unwrap();
+        assert_eq!(asked(&[]), Some(false));
+        std::fs::write(&config, "cli_auth_credentials_store = \"keyring\"\n").unwrap();
+        assert_eq!(asked(&[]), None);
+        write(&home.join("auth.json"), &login(61));
+        assert_eq!(asked(&[]), Some(true));
     }
 
     #[test]

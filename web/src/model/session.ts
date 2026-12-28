@@ -416,7 +416,8 @@ export class Session {
       const endpoints = this.options.endpoints;
       if (endpoints && (type === "snapshot" || type === "welcome")) {
         // Before its list: who serves decides what the list puts out of reach.
-        endpoints.serving(typeof frame.self_worker === "string" ? frame.self_worker : undefined);
+        const named = (field: unknown) => (typeof field === "string" ? field : undefined);
+        endpoints.serving(named(frame.self_worker), named(frame.coordinator_web));
         endpoints.workers(frame.workers);
         endpoints.tried();
         this.options.onEndpoint?.();

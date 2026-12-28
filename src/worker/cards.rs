@@ -99,6 +99,12 @@ pub fn elsewhere(request: &str) -> bool {
     prompt_worker(request).is_some()
 }
 
+/// The open requests of this worker alone, as its own app shows them.
+pub fn own(mut own: RequestsAnswer) -> RequestsAnswer {
+    named(&mut own);
+    own
+}
+
 /// The open requests of this worker, `own`, and of every other, as each gives
 /// them to `who`: an agent's there, by its wrapped conversation, naming its
 /// worker. A worker that did not answer is `unanswered`. With `only`, no other

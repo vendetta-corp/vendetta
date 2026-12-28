@@ -349,6 +349,13 @@ impl Plugin for Claude {
         models::offered(request)
     }
 
+    fn sign_in(
+        &self,
+        request: &vendetta_harness::wire::ModelsRequest,
+    ) -> vendetta_harness::wire::SignIn {
+        models::sign_in(request)
+    }
+
     /// Its launcher, `claude-master`, written to Vendetta's state directory,
     /// given the default prompt when the owner has none of their own: the
     /// launcher refuses to start without one.

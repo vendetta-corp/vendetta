@@ -594,6 +594,8 @@ extension AppModel {
         // Cards already held, read back or from before, name the new harnesses too.
         if reworded { change { $0.rewordSecrets() } }
         if events.contains(where: { $0["type"] == "snapshot" }) || !changes.topics.isEmpty { openPendingPush() }
+        let deleted = Set(events.compactMap { $0["type"] == "topic_deleted" ? $0["topic"].string : nil })
+        if !deleted.isEmpty { pruneMarkDrafts(deleted: deleted) }
         // Read here or anywhere, or answered: those notifications are done.
         cleared.note(events)
         let clears = events.compactMap { event -> DeliveredNotices.Clear? in

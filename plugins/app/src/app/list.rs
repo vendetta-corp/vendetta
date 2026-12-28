@@ -97,7 +97,7 @@ impl State {
             .persisted
             .topics
             .values()
-            .filter(|topic| !topic.deleted && !self.worker_gone(&topic.id))
+            .filter(|topic| !topic.deleted && !self.hidden(&topic.id))
             .map(|topic| {
                 (
                     topic,

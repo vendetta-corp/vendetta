@@ -95,10 +95,16 @@ pub struct CreateAgent {
     /// when it can be.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_id: String,
-    /// Where it runs: `host` or a sandbox; the project's `default_place`
-    /// when absent.
+    /// Where it runs: `host` or a sandbox; `auto` for the computer the
+    /// coordinator picks in turn, which the answer's `place` names; the
+    /// project's `default_place` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    /// The coordinator picked this place for a launch on `auto`: refused, for
+    /// the next computer to be asked, where the harness is missing or signed
+    /// out or the repository can't be read, before anything is saved.
+    #[serde(default, skip_serializing_if = "off")]
+    pub picked: bool,
     /// A folder inside the checkout, relative, for a launch by `project_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subdir: Option<String>,
@@ -211,6 +217,65 @@ pub fn runs_older(what: &str) -> String {
     format!("The {what} runs an older Vendetta. Update it, then try again.")
 }
 
+/// Whether `error`, a computer's answer to a launch, says that nothing started
+/// there and another computer may do better: Auto asks the next one. Any other,
+/// and one whose answer was lost, ends the launch.
+pub fn asks_the_next(error: &str) -> bool {
+    use super::projects::refusals as code;
+    let codes = [
+        code::UNKNOWN,
+        code::NO_CHECKOUT,
+        code::UNREACHABLE,
+        code::WORKER_UNREACHABLE,
+        code::HARNESS_DENIED,
+        code::LOGIN_DENIED,
+        code::LOGIN_UNAVAILABLE,
+        code::HARNESS_NOT_READY,
+        crate::WORKER_STARTING,
+    ];
+    // A computer that tells no harnesses yet says in words that it has not this one.
+    let older = [
+        "Unsupported provider",
+        "provider must be one of",
+        "'s plugin is off",
+        "is not on the worker's PATH",
+        "is not an executable file",
+        "runs an older Vendetta",
+    ];
+    // Said also of one that ran the launch and was then removed.
+    if error.starts_with(super::coordinator::WORKER_REMOVED) {
+        return false;
+    }
+    codes.iter().any(|code| {
+        error
+            .strip_prefix(code)
+            .is_some_and(|rest| rest.starts_with(':'))
+    }) || older.iter().any(|words| error.contains(words))
+}
+
+/// Why no computer starts `harness`: each that refused, by name, with its reason.
+pub fn none_starts(harness: &str, refusals: &[(String, String)]) -> String {
+    let code = |why: &str| {
+        let (code, _) = why.split_once(": ")?;
+        let is = !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        is.then(|| code.to_owned())
+    };
+    // The code they share, for who reads it; none in the sentences.
+    let shared = refusals.first().and_then(|(_, why)| code(why));
+    let shared = shared.filter(|shared| {
+        refusals
+            .iter()
+            .all(|(_, why)| code(why).as_ref() == Some(shared))
+    });
+    let first = shared.unwrap_or_else(|| super::projects::refusals::HARNESS_NOT_READY.to_owned());
+    let mut text = format!("{first}: No computer can start {harness} now.");
+    for (computer, why) in refusals {
+        let why = code(why).map_or(why.as_str(), |code| &why[code.len() + 2..]);
+        text += &format!(" On {computer}: {}.", why.trim_end_matches('.'));
+    }
+    text
+}
+
 /// What [`CreateAgent`] did: checked it, with `check_only`, began to
 /// make its place, or started it.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -310,6 +375,9 @@ pub struct Managed {
     /// The login it started on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<crate::rpc::ui::AgentLogin>,
+    /// The computer a launch on `auto` got, or the sandbox there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     /// Its process, while discovery has not named another: what
     /// `deliver_first` takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -455,4 +523,33 @@ pub struct LoginPick {
     pub provider: crate::LoginProvider,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::rpc::ui::LoginSource>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn why_no_computer_starts_it_reads_as_sentences() {
+        let refusal = |computer: &str, why: &str| (computer.to_owned(), why.to_owned());
+        assert_eq!(
+            none_starts(
+                "claude",
+                &[
+                    refusal("a", "no_checkout: the repository can't be read"),
+                    refusal("b", "it is not linked."),
+                ]
+            ),
+            "harness_not_ready: No computer can start claude now. \
+             On a: the repository can't be read. On b: it is not linked."
+        );
+        assert_eq!(
+            none_starts("claude", &[refusal("a", "no_checkout: it can't be read")]),
+            "no_checkout: No computer can start claude now. On a: it can't be read."
+        );
+        assert_eq!(
+            none_starts("claude", &[]),
+            "harness_not_ready: No computer can start claude now."
+        );
+    }
 }

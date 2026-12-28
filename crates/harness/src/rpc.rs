@@ -76,6 +76,7 @@ pub enum Request {
     Resume { target: ResumeTarget },
     LiveCommands { choice: Choice },
     Models(ModelsRequest),
+    SignIn(ModelsRequest),
     CheckProfile { profile: Profile },
     Prepare { cwd: PathBuf },
     Commands(CommandsRequest),
@@ -134,6 +135,7 @@ impl Request {
             Self::Resume { .. } => "resume",
             Self::LiveCommands { .. } => "live_commands",
             Self::Models(_) => "models",
+            Self::SignIn(_) => "sign_in",
             Self::CheckProfile { .. } => "check_profile",
             Self::Prepare { .. } => "prepare",
             Self::Commands(_) => "commands",
@@ -192,6 +194,7 @@ impl Request {
             | Self::Resume { .. }
             | Self::LiveCommands { .. }
             | Self::Models(ModelsRequest { renewed: false, .. })
+            | Self::SignIn(_)
             | Self::CheckProfile { .. }
             | Self::Prepare { .. } => limits(64 * KIB, 256 * KIB, 5),
             // Past the renewal it waits for.
@@ -436,6 +439,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::Resume { target } => json(harness.resume(&target)?),
         Request::LiveCommands { choice } => json(harness.live_commands(&choice)?),
         Request::Models(request) => json(harness.models(&request)?),
+        Request::SignIn(request) => json(harness.sign_in(&request)?),
         Request::CheckProfile { profile } => json(harness.check_profile(&profile)?),
         Request::Prepare { cwd } => json(harness.prepare(&cwd)?),
         Request::Commands(request) => json(harness.commands(&request)?),
@@ -724,6 +728,9 @@ macro_rules! by_requests {
         }
         fn models(&self, request: &ModelsRequest) -> Result<Vec<crate::wire::OfferedModel>> {
             self.call(&Request::Models(request.clone()))
+        }
+        fn sign_in(&self, request: &ModelsRequest) -> Result<crate::wire::SignIn> {
+            self.call(&Request::SignIn(request.clone()))
         }
         fn check_profile(&self, profile: &Profile) -> Result<()> {
             self.call(&Request::CheckProfile {

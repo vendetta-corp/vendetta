@@ -2,6 +2,7 @@
 
 use super::{Context, Control, HashMap, HashSet, Result, bail, ensure, history, teams};
 use serde_json::{Value, json};
+use vendetta_protocol::worker_identity;
 
 /// The most agents one team call names.
 pub(super) const MAX_TEAM_CALL: usize = 64;
@@ -485,6 +486,7 @@ impl Control {
             (None, Some(caller)) if !owner => Some(caller),
             (manager, _) => manager,
         };
+        let own_alone = self.own_alone();
         let change = vendetta_agents::agents::teams::update(|teams| {
             if !owner && let Some(manager) = manager {
                 for key in keys {
@@ -493,6 +495,9 @@ impl Control {
                         "An agent releases only members of its own team"
                     );
                 }
+            }
+            if manager.is_none() && own_alone {
+                return Ok(teams.release_from(keys, |manager| worker_identity(manager).is_none()));
             }
             Ok(teams.release(keys, manager))
         })?;
@@ -587,7 +592,8 @@ impl Control {
 
     /// The owner sets `agent`'s managers to exactly `managers`: those added
     /// join in this order, those gone leave, and each is told as
-    /// `assign_agents` and `release_agents` tell them. All or nothing.
+    /// `assign_agents` and `release_agents` tell them. All or nothing. This
+    /// worker's own app shows none on another worker: those stay.
     pub(super) fn set_managers(&mut self, agent: &str, managers: &[String]) -> Result<Value> {
         ensure!(
             self.launcher()?.is_none(),
@@ -603,6 +609,7 @@ impl Control {
         let mut listed = self.checked_listed(&everyone)?;
         let member = listed.remove(0);
         let agent = vec![agent.to_owned()];
+        let own_alone = self.own_alone();
         let (added, removed, changes) = vendetta_agents::agents::teams::update(|teams| {
             let had: Vec<String> = teams
                 .managers_of(&agent[0])
@@ -612,6 +619,7 @@ impl Control {
             let removed: Vec<String> = had
                 .iter()
                 .filter(|manager| !managers.contains(manager))
+                .filter(|manager| !own_alone || worker_identity(manager).is_none())
                 .cloned()
                 .collect();
             let added: Vec<String> = managers

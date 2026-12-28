@@ -235,17 +235,27 @@ impl Teams {
     /// of every team instead; and a manager in no team then stops managing,
     /// freeing its members. A manager that leaves a team keeps its own.
     pub fn release(&mut self, keys: &[String], manager: Option<&str>) -> Change {
+        let Some(manager) = manager else {
+            return self.release_from(keys, |_| true);
+        };
         let mut change = Change::default();
         for key in keys {
-            if let Some(manager) = manager {
-                if self.leave(key, manager) {
-                    change.left.push((key.clone(), manager.to_owned()));
-                }
-                continue;
+            if self.leave(key, manager) {
+                change.left.push((key.clone(), manager.to_owned()));
             }
+        }
+        change
+    }
+
+    /// Releases as [`Self::release`] with no manager, for one who sees only
+    /// the managers `shown` accepts: the others keep their members.
+    pub fn release_from(&mut self, keys: &[String], shown: impl Fn(&str) -> bool) -> Change {
+        let mut change = Change::default();
+        for key in keys {
             let managers: Vec<String> = self
                 .managers_of(key)
                 .into_iter()
+                .filter(|manager| shown(manager))
                 .map(str::to_owned)
                 .collect();
             if !managers.is_empty() {

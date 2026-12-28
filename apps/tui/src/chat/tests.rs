@@ -458,6 +458,39 @@ fn an_agents_chat_is_found_by_its_conversation_hash() {
     assert!(view.model.wanted.is_some());
 }
 
+/// Connected to one computer's app, which lists its own agents' chats alone.
+#[test]
+fn a_chat_of_another_computers_agent_is_said_to_be_on_the_coordinator() {
+    let key = |id: &str| {
+        let own = vendetta_protocol::serialized_key("conversation", &["omp", "session"]);
+        vendetta_protocol::worker_key(id, &own).unwrap()
+    };
+    let (desk, vm) = ("00112233aabbccdd", "8899aabbccddeeff");
+    let mut view = view(&fixture("sync.json")[..1]);
+    let mut endpoints = vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1");
+    view.model
+        .apply(Incoming::Endpoint(Box::new(endpoints.clone())));
+    assert!(!view.open_conversation(&key(vm)));
+    assert_eq!(
+        view.sought_elsewhere(),
+        None,
+        "the coordinator's app has all"
+    );
+    endpoints.serving(Some(desk), Some("https://web.example"));
+    view.model.apply(Incoming::Endpoint(Box::new(endpoints)));
+    let said = view.sought_elsewhere().unwrap();
+    assert!(
+        said.ends_with("are on the coordinator: https://web.example"),
+        "{said}"
+    );
+    // One of its own is only not listed yet.
+    assert!(!view.open_conversation(&key(desk)));
+    assert_eq!(view.sought_elsewhere(), None);
+    view.set_own_worker(desk);
+    assert!(!view.open_conversation("its own, not listed yet"));
+    assert_eq!(view.sought_elsewhere(), None);
+}
+
 /// One session on the host and in a sandbox has one link hash; each place's
 /// agent still opens its own chat.
 #[test]
@@ -3298,7 +3331,7 @@ fn a_chat_of_a_worker_out_of_reach_is_read_only() {
         ]}),
     ));
     let mut endpoints = vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1");
-    endpoints.serving(Some("w1"));
+    endpoints.serving(Some("w1"), None);
     let listed = |id: &str, name: &str, state| vendetta_kit::connect::Worker {
         needs_update: false,
         id: id.into(),

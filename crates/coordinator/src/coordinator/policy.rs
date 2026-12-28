@@ -48,6 +48,8 @@ pub const CALLS: &[(&str, For)] = &[
     ("credential_recipients", For::Owners),
     ("fleet_delete_later", For::Owners),
     ("fleet_take_back_deletion", For::Owners),
+    // The owner's computers, which a contained worker is told nothing of.
+    ("fleet_pick_place", For::Owners),
     ("lease_fence", For::Owners),
     ("lease_release", For::Owners),
     ("lease_renew", For::Owners),
@@ -91,7 +93,9 @@ pub(super) fn line(own: &Own) -> Option<For> {
         // Its own lists, which the owner's workers read.
         Own::Agents(_) | Own::List { .. } => Some(For::Every),
         // The owner's devices and read markers, and what the fleet installs.
-        Own::Paired { .. } | Own::Reads { .. } | Own::PluginsState(_) => Some(For::Owners),
+        Own::Paired { .. } | Own::Reads { .. } | Own::PluginsState(_) | Own::Harnesses { .. } => {
+            Some(For::Owners)
+        }
         // A connection's first line, answered before any link.
         Own::Hello(_)
         | Own::Join(_)
