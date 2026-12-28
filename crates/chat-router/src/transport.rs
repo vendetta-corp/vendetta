@@ -476,6 +476,14 @@ impl Incoming {
             expected_agent: None,
         }
     }
+
+    /// Whether it carries a photo or a file, or replies to one.
+    pub(crate) fn has_file(&self) -> bool {
+        self.photo.is_some()
+            || self.document.is_some()
+            || self.reply_photo.is_some()
+            || self.reply_document.is_some()
+    }
 }
 
 /// A voice note and the voice notes it replies to, transcribed, and the

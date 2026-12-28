@@ -346,7 +346,8 @@ impl Control {
         };
         let followed =
             delivery != vendetta_agents::agents::prompts::Delivery::Waiting || watch.is_some();
-        let id = prompts.lock().unwrap().track(
+        let mut prompts = prompts.lock().unwrap();
+        let mut id = prompts.track(
             target,
             followed.then_some(delivery),
             watch,
@@ -354,6 +355,11 @@ impl Control {
             text,
             chrono::Utc::now().timestamp_millis(),
         );
+        if let Some(given) = &self.given_as {
+            prompts.goes_by(&id, given);
+            id.clone_from(given);
+        }
+        drop(prompts);
         if followed {
             receipt.prompt = Some(id);
             receipt.delivery = Some(delivery);

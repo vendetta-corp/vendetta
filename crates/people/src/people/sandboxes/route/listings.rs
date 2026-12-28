@@ -2,7 +2,7 @@
 //! `teams`, `overview`, prompts) and the host's history metadata cache.
 
 use super::attach::attach_pane;
-use super::{Handle, Target, WRAPPING, link, one_moment, state_name, wrap};
+use super::{Handle, Target, WRAPPING, link, one_moment, saved, state_name, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Link, Links};
 use crate::people::sandboxes::{
@@ -178,7 +178,9 @@ fn agent_entry(
         "pane": entry["pane"], "window": entry["window"], "session": entry["tmux_session_id"],
         "host_pane": host_pane});
     let cwd = text(&entry, "cwd").to_owned();
+    let saves = saved::saves(link, &entry);
     wrap(&name, &mut entry);
+    entry["saves_messages"] = json!(saves);
     entry["id"] = json!(control.sandbox_handle(Target {
         sandbox: name.clone(),
         key: inner,
@@ -499,7 +501,9 @@ fn history_entry(
         "pane": entry["pane"], "window": "", "session": entry["tmux_session"],
         "host_pane": Value::Null});
     let cwd = text(&entry, "cwd").to_owned();
+    let saves = saved::saves(link, &entry);
     wrap(&name, &mut entry);
+    entry["saves_messages"] = json!(saves);
     entry["id"] = json!(control.sandbox_handle(Target {
         sandbox: name.clone(),
         key: inner_conversation,
@@ -693,7 +697,11 @@ pub fn sandbox_prompts() -> Vec<PromptState> {
         if link.known().state != Some(SandboxState::Running) {
             continue;
         }
-        all.extend(theirs(&link.sandbox.name, link.snapshot().prompts));
+        let mut prompts = link.snapshot().prompts;
+        if !link.sandbox.attached {
+            prompts.retain(|prompt| !saved::is_ours(prompt));
+        }
+        all.extend(theirs(&link.sandbox.name, prompts));
     }
     all
 }

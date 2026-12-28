@@ -1,7 +1,7 @@
 ---
 title: "Sandboxes"
 description: "A project can run its agents in a sandbox: one container per project, on a private clone of the project, never your checkout."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -356,6 +356,10 @@ yet, such as what was said while the link was down, goes with the volumes. A sto
 can't be deleted: start it first. With a
 [coordinator](/running/coordinator/) they are copied there too, for your own sandboxes; not another person's. 1 GB of a chat and
 10 GB of a sandbox are kept at most. The sandbox needs an image of this version ([`update`](#commands) it).
+
+A message you write to a Claude in a sandbox is saved on this computer first. It waits there while the
+sandbox is busy, stopped, or not reachable, and goes once. One you write to a chat that ended starts the
+sandbox and its Claude. Photos and files go at once or not at all.
 
 ## Branches
 

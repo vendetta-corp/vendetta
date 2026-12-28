@@ -2,7 +2,7 @@
 
 use super::super::*;
 use std::cell::Cell;
-use vendetta_agents::agents::message_log::Sending;
+use vendetta_agents::agents::message_log::{Sending, Went};
 use vendetta_agents::agents::prompts::NotWithdrawn;
 use vendetta_harness::wire::Took;
 use vendetta_protocol::rpc::control::{
@@ -21,6 +21,9 @@ use vendetta_protocol::rpc::conversation::{
 /// It is saved first where its agent's are.
 pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let args: SendMessage = serde_json::from_value(arguments.clone())?;
+    if let Some(given) = args.given {
+        return give_under(control, name, arguments, given);
+    }
     if let Some(sent) = super::inbox::take(control, name, &args)? {
         return Ok(serde_json::to_value(sent)?);
     }
@@ -33,6 +36,53 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
     let reason = serde_json::from_value::<Option<InputBlockReason>>(sent["reason"].clone());
     if sent["rejected"] == true && matches!(reason, Ok(Some(reason)) if reason.may_pass()) {
         message.waits();
+    }
+    Ok(sent)
+}
+
+/// Gives a message its host has in its log, under the id it has there: one that comes again under
+/// it is not run twice, and is answered as it stands. An error says that this is not known.
+fn give_under(control: &mut Control, name: &str, arguments: Value, given: String) -> Result<Value> {
+    ensure!(
+        control.is_sandbox_link()
+            && vendetta_base::settings::sandboxes::inside()
+            && SendMessage::is_given(&given),
+        "Only a sandbox's host gives a message under an id"
+    );
+    let args: SendMessage = serde_json::from_value(arguments.clone())?;
+    if control
+        .identity_keys(&args.id)
+        .is_ok_and(|(_, process)| super::inbox::is_stopping(&process))
+    {
+        return Ok(serde_json::to_value(Sent {
+            reason: Some(SendRefusal::Blocked(InputBlockReason::Ended)),
+            ..Sent::refused(&args.id)
+        })?);
+    }
+    let mut message = Sending::under(given.clone());
+    let before = control.given_as.replace(given);
+    let sent = deliver(control, name, arguments, &mut message);
+    control.given_as = before;
+    let went = message.went();
+    let mut sent = match sent {
+        Err(error) if went != Went::Yes => {
+            let mut sent = Sent::refused(&args.id);
+            sent.reason = Some(match error.downcast_ref::<InputBlockReason>() {
+                Some(reason) => SendRefusal::Blocked(*reason),
+                None => SendRefusal::Blocked(InputBlockReason::NativeInspection),
+            });
+            serde_json::to_value(sent)?
+        }
+        sent => sent?,
+    };
+    if went == Went::Refused {
+        sent["asked"] = true.into();
+    }
+    let command = args.text.trim_start().starts_with('/') && sent["submitted"] == true;
+    if args.owner_waits
+        && (command || sent["reason"] == serde_json::json!(InputBlockReason::TerminalPrompt))
+    {
+        close_shown(control, &args.id);
     }
     Ok(sent)
 }

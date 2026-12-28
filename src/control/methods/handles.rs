@@ -1,7 +1,7 @@
 //! The control as each area's handle (`agents::handle`, `people::handle`,
 //! `projects::handle`), and how areas open one.
 
-use super::Control;
+use super::{Control, conversation};
 use anyhow::Result;
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
@@ -204,7 +204,8 @@ impl vendetta_people::people::sandboxes::route::Handle for Control {
     }
 
     fn worker_caller(&self) -> bool {
-        Control::worker_caller(self)
+        // An owner's message that starts its agent ends a pause of it, as they do.
+        Control::worker_caller(self) && self.saved_owners != Some(true)
     }
 
     fn goes_on_with_a_chat(&mut self) -> Result<bool> {
@@ -252,6 +253,57 @@ impl vendetta_people::people::sandboxes::route::Handle for Control {
 
     fn sandbox_handles(&self) -> &vendetta_people::people::sandboxes::route::Handles {
         Control::sandbox_handles(self)
+    }
+
+    fn save_for_sandbox(
+        &mut self,
+        chat: Option<vendetta_people::people::sandboxes::route::saved::Chat>,
+        args: &Value,
+    ) -> Result<Option<Value>> {
+        let args = serde_json::from_value(args.clone())?;
+        let sent = conversation::inbox::take_for_sandbox(self, chat, &args)?;
+        Ok(sent.map(serde_json::to_value).transpose()?)
+    }
+
+    fn stop_begins(
+        &mut self,
+        chat: &vendetta_people::people::sandboxes::route::saved::Chat,
+    ) -> Vec<String> {
+        conversation::inbox::stop_begins(chat)
+    }
+
+    fn stop_over(
+        &mut self,
+        chat: &vendetta_people::people::sandboxes::route::saved::Chat,
+        waited: &[String],
+        ends: bool,
+    ) {
+        conversation::inbox::stop_over(self, chat, waited, ends);
+    }
+
+    fn save_first_for_sandbox(
+        &mut self,
+        provider: &str,
+        chat: &str,
+        conversation: &str,
+        words: &str,
+    ) -> Result<bool> {
+        conversation::inbox::save_first(
+            self,
+            provider,
+            (chat, conversation),
+            (words, &[], &[]),
+            true,
+        )
+    }
+
+    fn first_for_sandbox(&mut self, args: &Value) -> Result<Option<Value>> {
+        if args["request"].is_null() {
+            return Ok(None);
+        }
+        let args = serde_json::from_value(args.clone())?;
+        let delivered = conversation::inbox::first_for_sandbox(&args);
+        Ok(delivered.map(serde_json::to_value).transpose()?)
     }
 
     fn place_attach(&self, cwd: &str, project: &str, command: &[&str]) -> Result<()> {

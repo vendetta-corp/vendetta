@@ -1959,6 +1959,35 @@ fn nobody_but_the_scheduler_and_the_owner_keeps_a_turn_quiet() {
     drop(child);
 }
 
+/// Under an id of another's, a message would be taken for one that the agent has.
+#[test]
+fn only_a_sandboxs_host_gives_a_message_under_an_id() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("given-by-host");
+    instance.set_var("XDG_STATE_HOME", dir.path().join("state"));
+    let _entered = instance.enter();
+    let host = || {
+        let socket = dir.path().join("no-tmux");
+        vendetta_agents::terminals::terminal::open(Some(socket)).unwrap()
+    };
+    let send = |control: &mut Control, given: &str| {
+        let args = json!({"id": "gone", "text": "words", "given": given});
+        let sent = control.call("send_message", args);
+        sent.err().map(|error| format!("{error:#}"))
+    };
+    let id = "0123456789abcdef0123456789abcdef";
+    let refused = Some("Only a sandbox's host gives a message under an id".to_owned());
+    let mut owner = Control::new(host()).owner(Owner::Always);
+    assert_eq!(send(&mut owner, id), refused);
+    let mut link = Control::new(host()).owner(Owner::Always).sandbox_link(true);
+    assert_eq!(send(&mut link, id), refused, "outside a sandbox");
+    instance.set_var(vendetta_protocol::SANDBOX_ENV, "demo");
+    assert_eq!(send(&mut owner, id), refused, "its own agents");
+    assert_eq!(send(&mut link, "words"), refused);
+    // Its agent is gone: nothing was given, and the host hears that.
+    assert_ne!(send(&mut link, id), refused);
+}
+
 #[test]
 fn an_agent_pins_by_its_conversation() {
     let live = json!({"agents": [{"process_key": "proc", "conversation_key": "conv"}]});

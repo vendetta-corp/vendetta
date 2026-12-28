@@ -143,7 +143,7 @@ mod staging;
 #[path = "../status.rs"]
 pub mod status;
 #[path = "../targets.rs"]
-mod targets;
+pub(crate) mod targets;
 #[path = "../topics.rs"]
 pub(crate) mod topics;
 #[path = "../unlisted.rs"]

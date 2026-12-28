@@ -7,6 +7,7 @@ use super::{
     attached,
     copier::{self, lock},
     given::{ATTEMPT, attempt_of, data_with, message_of},
+    sandboxes,
 };
 use crate::agents::prompts::{Origin, Target};
 use serde::{Deserialize, Serialize};
@@ -114,6 +115,12 @@ pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
 /// harness says what became of each, where a log is kept that can be read, or may be in a moment.
 pub fn saves(provider: &str) -> bool {
     crate::agents::harness::capabilities(provider).saves_messages && !never_opens()
+}
+
+/// Whether, in a sandbox, its host may save them: they are given here under the host's ids.
+pub fn host_saves(provider: &str) -> bool {
+    vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_some()
+        && crate::agents::harness::capabilities(provider).has_mod
 }
 
 /// Whether this process keeps a log.
@@ -416,7 +423,12 @@ pub fn code(why: InputBlockReason) -> String {
 
 impl Message {
     pub fn conversation_key(&self) -> String {
-        vendetta_protocol::conversation_key("", &self.harness, 0, "", &self.session)
+        vendetta_protocol::logged_key(&self.harness, &self.session)
+    }
+
+    /// Whether its agent runs in a sandbox of this host's.
+    pub fn in_sandbox(&self) -> bool {
+        vendetta_protocol::sandbox_identity(&self.session).is_some()
     }
 
     /// Why it waits, as a client is told.
@@ -424,9 +436,9 @@ impl Message {
         serde_json::from_value(self.why.as_deref()?.into()).ok()
     }
 
-    /// The process it was last given to.
+    /// The process it was last given to; none in a sandbox, whose processes are not this host's.
     pub fn target(&self) -> Option<Target> {
-        let (pid, start) = self.kept.to.clone()?;
+        let (pid, start) = self.kept.to.clone().filter(|_| !self.in_sandbox())?;
         Some(Target {
             boot: vendetta_ui_common::process::boot_id().to_owned(),
             provider: self.harness.parse().ok()?,
@@ -448,7 +460,16 @@ impl Message {
     /// Whether the process it was last given to still runs.
     pub fn its_process_runs(&self) -> bool {
         let to = self.kept.to.as_ref();
-        to.is_some_and(|(pid, start)| !crate::agents::history::process_exited(*pid, start))
+        to.is_some_and(|(pid, start)| match self.in_sandbox() {
+            true => !sandboxes::has_ended(&self.session, *pid, start),
+            false => !crate::agents::history::process_exited(*pid, start),
+        })
+    }
+
+    /// Whether it was last given to this process.
+    pub fn went_to(&self, pid: u32, start: &str) -> bool {
+        let to = self.kept.to.as_ref();
+        to.is_some_and(|(its, began)| *its == pid && began == start)
     }
 
     /// Notes what came of it, unless its row went on since it was read; whether it was noted.

@@ -270,9 +270,23 @@ pub struct SendMessage {
     /// never is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// A sandbox's host alone: the id its log gave the message, 32 hexadecimal digits, for an agent
+    /// listed with `takes_given`. The agent gets it under that id, and the same id again gives
+    /// nothing and answers what became of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<String>,
+    /// With `given`: a message of the owner's waits behind this one, so a panel that only shows and
+    /// holds this one up is closed.
+    #[serde(default, skip_serializing_if = "off")]
+    pub owner_waits: bool,
 }
 
 impl SendMessage {
+    /// Whether `given` can be the id a message is given under.
+    pub fn is_given(given: &str) -> bool {
+        given.len() == 32 && given.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+
     /// Whether `request` can be a message's id.
     pub fn is_request(request: &str) -> bool {
         (1..=64).contains(&request.len())
@@ -316,6 +330,9 @@ pub struct Sent {
     /// Its row in the message log, where that took it before the agent got it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<GivenRow>,
+    /// Of one sent with `given`, `rejected`: the agent's harness was asked, and refused it.
+    #[serde(default, skip_serializing_if = "off")]
+    pub asked: bool,
 }
 
 /// The message log's row of a message sent.
