@@ -494,7 +494,7 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
             if !control.running(&heartbeat)? {
                 return Ok(());
             }
-            thread::sleep(Duration::from_millis(100));
+            thread::sleep(Duration::from_secs(1));
         };
         match answer {
             Ok(value) => {

@@ -359,6 +359,10 @@ fn deliveries(mut ntfy: Ntfy, queue: Receiver<Due>) {
             Err(RecvTimeoutError::Disconnected) => break,
         };
         let result = ntfy.deliver(&push);
+        // Given up because this one ends: the next sends it.
+        if result.is_err() && terminating() {
+            break;
+        }
         match &result {
             Ok(()) => failing = false,
             Err(failure) if !failing => {

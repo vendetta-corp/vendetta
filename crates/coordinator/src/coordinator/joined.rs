@@ -40,6 +40,12 @@ const NOTES: usize = 64;
 /// The most bytes kept of all the lists of a host that is not the owner's own.
 const CONTAINED: usize = 4 * 1024 * 1024;
 
+/// How long after a made host's alert it is worth sending, as any worker's, and
+/// how many of its are sent in a minute.
+const LASTING: i64 = 60_000;
+const PUSHES: usize = 6;
+const MINUTE: Duration = Duration::from_secs(60);
+
 const NOT_LINKED: &str = "Not linked to the coordinator now";
 const OLD: &str = "It needs the update: its Vendetta is older than the coordinator's";
 const UNTOLD: &str = "It has not told this list yet";
@@ -83,6 +89,36 @@ struct Worker {
     /// The number of its newest note filed.
     newest_note: Option<u64>,
     told: ListsTold,
+    /// Of a made host's.
+    pushed: Pushed,
+}
+
+/// The pushes taken of a made host in the last minute, by what each says.
+#[derive(Default)]
+struct Pushed(HashMap<u64, Instant>);
+
+impl Pushed {
+    /// Leaves in `rows` the pushes to send: at most [`PUSHES`] in a minute,
+    /// each for a [`LASTING`] at the longest.
+    fn bound(&mut self, rows: &mut [Value], now_ms: i64, now: Instant) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        self.0.retain(|_, at| now.duration_since(*at) < MINUTE);
+        for row in rows.iter_mut().filter(|row| row["push"].is_object()) {
+            let at_ms = row["at_ms"].as_i64().unwrap_or(0);
+            let ends = row["push"]["expires_ms"].as_i64().unwrap_or(0);
+            let ends = ends.min(at_ms.saturating_add(LASTING));
+            row["push"]["expires_ms"] = json!(ends);
+            let mut hasher = DefaultHasher::new();
+            row["push"].to_string().hash(&mut hasher);
+            let push = hasher.finish();
+            let due = ends > now_ms && at_ms <= now_ms.saturating_add(LASTING);
+            if due && (self.0.len() < PUSHES || self.0.contains_key(&push)) {
+                self.0.entry(push).or_insert(now);
+            } else {
+                row["push"] = Value::Null;
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -308,21 +344,18 @@ impl Joined {
         copies.collect()
     }
 
-    /// The worker whose number `id` of `method`'s joined list is, and its own
-    /// number there.
-    pub(super) fn own_number(
+    /// The worker whose alert the joined `notifications` number `id`, and its
+    /// own number there.
+    pub(super) fn own_notification(
         &self,
         coordinator: &Coordinator,
-        method: &str,
         id: u64,
     ) -> Option<(String, u64)> {
-        let plain = master(coordinator);
-        let copies = self.copies(coordinator, method);
+        let copies = self.copies(coordinator, "notifications");
         answered(&copies).find_map(|(copy, answer)| {
             let mut numbers =
-                (answer[method].as_array()?.iter()).filter_map(|row| row["id"].as_u64());
-            let plain = plain.as_ref() == Some(&copy.id);
-            let own = numbers.find(|own| joins::number(&copy.id, *own, plain) == id)?;
+                (answer["notifications"].as_array()?.iter()).filter_map(|row| row["id"].as_u64());
+            let own = numbers.find(|own| joins::alert_id(&copy.id, *own) == id)?;
             Some((copy.id.clone(), own))
         })
     }
@@ -354,7 +387,21 @@ impl Joined {
             }
             "list_projects" => projects(coordinator, &copies),
             "project_files" => json!({"files": files(coordinator, &copies)}),
-            "alerts" | "notifications" => {
+            // Each has its worker's mark, the Master's too: it may move before
+            // one is reported.
+            "notifications" => {
+                let rows = answered(&copies).flat_map(|(copy, answer)| {
+                    let mut rows = joins::numbered(&copy.id, method, answer, false);
+                    if !coordinator.registry.is_owner_worker(&copy.id)
+                        && let Some(worker) = self.lock().workers.get_mut(&copy.id)
+                    {
+                        worker.pushed.bound(&mut rows, now_ms(), Instant::now());
+                    }
+                    rows
+                });
+                json!({method: rows.collect::<Vec<_>>()})
+            }
+            "alerts" => {
                 let own = master(coordinator);
                 let rows = answered(&copies).flat_map(|(copy, answer)| {
                     joins::numbered(&copy.id, method, answer, own.as_ref() == Some(&copy.id))
@@ -683,6 +730,33 @@ mod tests {
         };
         assert_eq!(shown(None), master);
         assert_eq!(shown(Some(NOT_LINKED)), other);
+    }
+
+    #[test]
+    fn a_made_hosts_alerts_last_a_minute_and_a_few_are_sent_in_one() {
+        let (now, start) = (1_000_000, Instant::now());
+        let alert = |id: i64, at_ms: i64| {
+            json!({"id": id, "at_ms": at_ms,
+                "push": {"title": id.to_string(), "body": "", "expires_ms": i64::MAX}})
+        };
+        let mut pushed = Pushed::default();
+        let mut sent = |mut rows: Vec<Value>, now_ms, at| {
+            pushed.bound(&mut rows, now_ms, at);
+            let sent = rows.iter().filter(|row| row["push"].is_object());
+            sent.map(|row| (row["id"].clone(), row["push"]["expires_ms"].clone()))
+                .collect::<Vec<_>>()
+        };
+        // Until a minute after it was made, the same at every read.
+        let one = || vec![alert(0, now)];
+        let until = vec![(json!(0), json!(now + LASTING))];
+        assert_eq!(sent(one(), now, start), until);
+        assert_eq!(sent(one(), now + 5, start), until);
+        assert!(sent(one(), now + LASTING, start).is_empty());
+        assert!(sent(vec![alert(1, i64::MAX)], now, start).is_empty());
+        let many = || (1..40).map(|id| alert(id, now)).collect::<Vec<_>>();
+        assert_eq!(sent(many(), now, start).len(), PUSHES - 1);
+        assert_eq!(sent(many(), now, start).len(), PUSHES - 1);
+        assert_eq!(sent(many(), now, start + MINUTE).len(), PUSHES);
     }
 
     #[test]

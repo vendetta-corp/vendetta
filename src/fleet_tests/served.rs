@@ -59,6 +59,8 @@ fn every_computers_alerts_reach_the_coordinators_ntfy_once() {
     ntfy.subscribe(&[Topic::Notifications, Topic::Resync])
         .unwrap();
     ntfy.call("deliver_notifications", json!({})).unwrap();
+    // As one that reads its token is, before the first post.
+    drop(connect(&socket, "ntfy"));
     // Nothing else on either reads alerts: ntfy has them kept.
     for (worker, id) in [(&a, &a_id), (&b, &b_id)] {
         let told = thread::scope(|scope| {
@@ -161,4 +163,53 @@ fn a_hooks_run_waits_for_a_computer_and_goes_to_the_next_one() {
             refused.starts_with("coordinator_unreachable").then_some(())
         },
     );
+}
+
+#[test]
+fn a_slow_computer_holds_up_no_others_alerts_and_one_that_refuses_is_not_asked_at_every_read() {
+    use std::sync::{atomic::AtomicUsize, mpsc};
+    timers(&[("COORDINATOR_POLL", "200"), ("ADOPT_DEVICES", "0")]);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "ntfy");
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let asked: [Arc<AtomicUsize>; 2] = Default::default();
+    let answer = |at: usize, deliver: Box<dyn Fn() -> Result<Value> + Send + Sync>| -> Answer {
+        let asked = asked[at].clone();
+        Arc::new(move |method, _| match method {
+            "hello" => Ok(
+                json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": "",
+                "build": {"version": "0"}}),
+            ),
+            "deliver_notifications" => {
+                asked.fetch_add(1, Ordering::SeqCst);
+                deliver()
+            }
+            _ => bail!("Unknown method {method}"),
+        })
+    };
+    let (slow, refuses) = (
+        StandIn::join(&coordinator, "slow"),
+        StandIn::join(&coordinator, "refuses"),
+    );
+    let _slow = slow.link(
+        &coordinator,
+        answer(
+            0,
+            Box::new(move || {
+                let _ = released.lock().unwrap().recv();
+                Ok(json!({}))
+            }),
+        ),
+    );
+    let _refuses = refuses.link(&coordinator, answer(1, Box::new(|| bail!("not now"))));
+    let ntfy = connect(&socket, "ntfy");
+    ntfy.call("deliver_notifications", json!({})).unwrap();
+    // The slow one answers none of this.
+    for _ in 0..5 {
+        assert!(due(&ntfy).is_empty());
+    }
+    let asked = asked.map(|asked| asked.load(Ordering::SeqCst));
+    assert_eq!(asked, [1, 1]);
+    drop(release);
 }

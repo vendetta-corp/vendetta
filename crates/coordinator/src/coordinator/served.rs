@@ -12,8 +12,12 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Sender},
+    },
+    time::{Duration, Instant},
 };
 use vendetta_people::people::remote::run_time;
 use vendetta_protocol::{
@@ -35,41 +39,125 @@ pub(super) fn serves(plugin: &str) -> bool {
     [NTFY, WEBHOOKS].contains(&plugin)
 }
 
+/// How long opening them holds up ntfy: a slow worker's comes after.
+const OPENS: Duration = Duration::from_secs(1);
+
+/// How long after a worker did not take one it is tried again.
+const AGAIN: Duration = Duration::from_secs(30);
+
 /// The channels on which the coordinator's ntfy delivers each worker's alerts,
 /// by worker: a worker keeps its alerts, and a test there waits for ntfy, while
 /// one is open.
 #[derive(Default)]
-pub struct Delivering(Mutex<HashMap<String, (Arc<Link>, Channel)>>);
+pub struct Delivering(Mutex<Held>);
 
-impl Delivering {
-    /// Opens one to every linked worker that has none on its link.
-    fn open(&self, coordinator: &Coordinator) {
-        let mut held = self.0.lock().unwrap();
-        let linked = plugins::linked(coordinator);
-        held.retain(|id, (link, channel)| {
-            let same = |(worker, now): &(String, Arc<Link>)| worker == id && Arc::ptr_eq(now, link);
-            !channel.broken() && linked.iter().any(same)
-        });
-        for (id, link) in linked {
-            if held.contains_key(&id) || link.hangs() {
-                continue;
-            }
-            let opened = Channel::open(&link, &id, NTFY).and_then(|mut channel| {
-                channel.call("deliver_notifications", json!({}), TOLD)?;
-                Ok(channel)
-            });
-            match opened {
-                Ok(channel) => {
-                    held.insert(id, (link, channel));
+#[derive(Default)]
+struct Held {
+    /// The connections of ntfy's that deliver.
+    connections: usize,
+    channels: HashMap<String, Delivery>,
+}
+
+/// A worker's, on a thread of its own, so that a slow one holds up no other's.
+struct Delivery {
+    link: Arc<Link>,
+    since: Instant,
+    /// What was delivered, for the worker to hear; closed when it did not
+    /// take the channel, or it broke.
+    reports: Sender<Value>,
+    ended: Arc<AtomicBool>,
+}
+
+impl Delivery {
+    fn open(worker: &str, link: &Arc<Link>, opened: Sender<()>) -> Result<Self> {
+        let (reports, told) = mpsc::channel();
+        let ended = Arc::<AtomicBool>::default();
+        let (id, over, ending) = (worker.to_owned(), link.clone(), ended.clone());
+        vendetta_instance::Builder::new()
+            .name("coord-ntfy".into())
+            .spawn(move || {
+                let delivers = || -> Result<()> {
+                    let mut channel = Channel::open(&over, &id, NTFY)?;
+                    channel.call("deliver_notifications", json!({}), TOLD)?;
+                    drop(opened);
+                    for report in told {
+                        let answer = channel.call("notification_delivered", report, TOLD);
+                        if channel.broken() {
+                            answer?;
+                        }
+                    }
+                    Ok(())
+                };
+                if let Err(error) = delivers() {
+                    eprintln!("Coordinator: ntfy at worker {id}: {error:#}");
                 }
-                Err(error) => eprintln!("Coordinator: ntfy at worker {id}: {error:#}"),
-            }
-        }
+                ending.store(true, Ordering::Release);
+            })?;
+        Ok(Self {
+            link: link.clone(),
+            since: Instant::now(),
+            reports,
+            ended,
+        })
     }
 
-    /// Its ntfy ended.
+    /// Whether it is to be opened anew.
+    fn over(&self) -> bool {
+        self.ended.load(Ordering::Acquire) && self.since.elapsed() >= AGAIN
+    }
+}
+
+impl Delivering {
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.0.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// One more connection of ntfy's delivers, until [`Self::end`].
+    pub(super) fn begin(&self, coordinator: &Coordinator) {
+        self.held().connections += 1;
+        self.open(coordinator);
+    }
+
+    /// Opens one to every linked worker that has none on its link, while ntfy
+    /// delivers.
+    fn open(&self, coordinator: &Coordinator) {
+        let linked = plugins::linked(coordinator);
+        let (opened, all) = mpsc::channel();
+        {
+            let mut held = self.held();
+            if held.connections == 0 {
+                return;
+            }
+            held.channels.retain(|id, delivery| {
+                let same = |(worker, now): &(String, Arc<Link>)| {
+                    worker == id && Arc::ptr_eq(now, &delivery.link)
+                };
+                !delivery.over() && linked.iter().any(same)
+            });
+            for (id, link) in linked {
+                if held.channels.contains_key(&id) || link.hangs() {
+                    continue;
+                }
+                match Delivery::open(&id, &link, opened.clone()) {
+                    Ok(delivery) => {
+                        held.channels.insert(id, delivery);
+                    }
+                    Err(error) => eprintln!("Coordinator: ntfy at worker {id}: {error:#}"),
+                }
+            }
+        }
+        // It ends once each let go of its end, open or not.
+        drop(opened);
+        let _ = all.recv_timeout(OPENS);
+    }
+
+    /// A connection of ntfy's that delivered ended.
     pub(super) fn end(&self) {
-        self.0.lock().unwrap().clear();
+        let mut held = self.held();
+        held.connections = held.connections.saturating_sub(1);
+        if held.connections == 0 {
+            held.channels.clear();
+        }
     }
 }
 
@@ -95,7 +183,6 @@ pub(super) fn answer(
         }
         (NTFY, "deliver_notifications") => {
             let _: DeliverNotifications = serde_json::from_value(params)?;
-            coordinator.delivering.open(coordinator);
             json!({})
         }
         // Read again when a worker links, so its channel is opened then.
@@ -113,17 +200,15 @@ pub(super) fn answer(
 
 /// Tells the worker whose alert it is.
 fn delivered(coordinator: &Coordinator, report: NotificationDelivered) -> Value {
-    let own = (coordinator.joined).own_number(coordinator, "notifications", report.id);
-    let mut held = coordinator.delivering.0.lock().unwrap();
+    let own = (coordinator.joined).own_notification(coordinator, report.id);
+    let held = coordinator.delivering.held();
     // One off now is not told, and lists it as due: only a coordinator that
     // starts anew before it expires sends it again.
     if let Some((worker, id)) = own
-        && let Some((_, channel)) = held.get_mut(&worker)
+        && let Some(delivery) = held.channels.get(&worker)
     {
         let report = json!({"id": id, "delivered": report.delivered});
-        if let Err(error) = channel.call("notification_delivered", report, TOLD) {
-            eprintln!("Coordinator: ntfy at worker {worker}: {error:#}");
-        }
+        let _ = delivery.reports.send(report);
     }
     json!({})
 }

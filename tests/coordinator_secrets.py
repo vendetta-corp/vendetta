@@ -90,7 +90,7 @@ def main():
                           timeout=60)
             assert status == 503, f'the hook took a secret not confirmed yet: {status}'
             assert not fake.calls(world.vault, 'reveal'), 'a value was read before confirmation'
-        world.check("the coordinator's reference waits for the owner on the worker its ntfy is relayed to", waits)
+        world.check("the coordinator's reference waits for the owner on the worker that reads its secrets", waits)
 
         def card():
             result = agent.cli('confirm', '--wait', '1')

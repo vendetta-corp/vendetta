@@ -34,6 +34,9 @@ Answered by the coordinator (`coordinator::served`), the calls they make alone.
   (`plugins::Channel`), never the owner's, and carries no secret references.
 - A worker keeps its alerts for the coordinator's ntfy while that is away, and remembers which were
   sent (`Hub::sent`): an alert is lost only when its worker restarts or it expires.
+- With updated workers and a coordinator of the version before, its ntfy sends only the alerts of
+  the worker it is relayed to.
+- A made host's alerts last a minute, and six are sent in one (`joined::Pushed`).
 - A run given to a worker is never given again; `coordinator_unreachable` is said only of one that
   was given to none, and the hook waits then.
 

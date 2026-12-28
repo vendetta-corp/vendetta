@@ -92,7 +92,10 @@ impl Clients {
             coordinator: coordinator.clone(),
             subscribers: self.subscribers.clone(),
             kind: match (proxy, provider, served) {
-                (_, _, Some(plugin)) => Kind::Served { plugin },
+                (_, _, Some(plugin)) => Kind::Served {
+                    plugin,
+                    delivers: false,
+                },
                 (Some(plugin), _, _) => Kind::Proxy {
                     plugin,
                     watch: None,
@@ -141,6 +144,8 @@ enum Kind {
     /// Its ntfy or webhooks (`served.rs`).
     Served {
         plugin: String,
+        /// Its ntfy delivers over this one, not another that reads its token.
+        delivers: bool,
     },
     /// The coordinator's Claude or git proxy, answered here.
     Proxy {
@@ -221,8 +226,13 @@ impl park::Connection for Client {
                 Kind::Served { .. } if method == "subscribe" => {
                     self.subscribers.add(&self.conduit, params)
                 }
-                Kind::Served { plugin } => {
-                    super::served::answer(&self.coordinator, plugin, &method, params)
+                Kind::Served { plugin, delivers } => {
+                    let answer = super::served::answer(&self.coordinator, plugin, &method, params);
+                    if method == "deliver_notifications" && answer.is_ok() && !*delivers {
+                        *delivers = true;
+                        self.coordinator.delivering.begin(&self.coordinator);
+                    }
+                    answer
                 }
                 Kind::Proxy { plugin, watch } => {
                     let result = super::proxies::answer(&self.coordinator, plugin, &method, params);
@@ -256,7 +266,7 @@ impl park::Connection for Client {
         if let Kind::Provider { connection, .. } = &self.kind {
             vendetta_plugins::services::forget(*connection);
         }
-        if matches!(&self.kind, Kind::Served { plugin } if plugin == "ntfy") {
+        if matches!(&self.kind, Kind::Served { delivers: true, .. }) {
             self.coordinator.delivering.end();
         }
         self.conduit.close();
