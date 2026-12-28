@@ -85,7 +85,6 @@ fn ask(shared: &Shared, chats: Vec<Unlogged>) {
                 .partition(|chat| state.names_no_worker(&chat.key))
         };
         let there = listed(shared, &asked);
-        if let Err(e) = &there {}
         let mut state = shared.hub.lock();
         for chat in gone {
             state.history_says(&chat.topic, Some(TopicHistory::Missing));

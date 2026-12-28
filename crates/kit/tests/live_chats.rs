@@ -817,3 +817,92 @@ fn a_chat_is_read_only_once_its_rows_show() {
     let marked = chat.mark_shown_read(TOPIC, true);
     assert_eq!(marked, (Some(41), Some((7, "c".into()))));
 }
+
+/// Answers all `book` asks, of a log with the chats `c` and `d`.
+fn read_both(book: &mut LogBook, rows: [&Value; 2]) {
+    book.connected();
+    for (chat, rows) in ["c", "d"].into_iter().zip(rows) {
+        book.open("w", chat);
+        answer(book, rows);
+        assert!(book.stand("w", chat).read);
+    }
+}
+
+/// `/clear` began another conversation as the owner wrote, and the server started anew since.
+#[test]
+fn a_message_goes_from_a_chat_once_another_is_seen_to_have_its_row() {
+    let request = "c0000000000000000000000000000000000000005";
+    let sent = json!({"id": "50", "topic": "t1", "from": "owner", "ts": 9000, "kind": "text",
+        "text": "Next", "format": "plain", "client_id": request, "outcome": "accepted",
+        "log_chat": "c"});
+    let mut said = turn(json!(["d/2"]), json!([9500]));
+    (said["log_chat"], said["responses"], said["same"]) =
+        (Value::Null, json!(["Here"]), json!(["z"]));
+    let mut chat = Chat::new();
+    chat.apply(&snapshot(Some("c"), json!([]), json!([said, sent])));
+    let mut asked = row(1, "d/1", "Next");
+    (asked["request"], asked["kind"]) = (request.into(), "message".into());
+    let mut answered = row(2, "d/2", "Here");
+    (asked["chat"], answered["chat"]) = ("d".into(), "d".into());
+    let here = json!([row(1, "a/1", "Before")]);
+
+    let mut book = LogBook::default();
+    read(&mut book, &here);
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(
+        drawn(&chat).len(),
+        3,
+        "where it was written, until its row is known"
+    );
+    read_both(&mut book, [&here, &json!([asked, answered])]);
+    chat.draw_logged("t1", &mut book, 2);
+    assert_eq!(drawn(&chat), ["Before"]);
+    // Also once the other chat's rows are let go.
+    let mut later = LogBook::default();
+    read(&mut later, &here);
+    chat.draw_logged("t1", &mut later, 3);
+    assert_eq!(drawn(&chat), ["Before"]);
+}
+
+/// The copy of a conversation has the same records: what its server said is of this chat stays.
+#[test]
+fn a_reply_stays_in_the_chat_it_is_said_to_be_of_though_a_copy_has_its_row() {
+    let mut chat = Chat::new();
+    let messages = json!([turn(json!(["a/1", "a/2"]), json!([6000, 6500]))]);
+    chat.apply(&snapshot(Some("c"), json!([]), messages));
+    let mut copy = row(1, "a/1", "One");
+    copy["chat"] = "d".into();
+    let mut book = LogBook::default();
+    read_both(&mut book, [&json!([]), &json!([copy])]);
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(drawn(&chat), ["One", "Two"]);
+}
+
+/// Every server knows the row, as it does not another's ID of a live message.
+#[test]
+fn a_reply_names_the_row_its_message_became() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let messages = json!([turn(json!(["a/0"]), json!([6000]))]);
+    chat.apply(&snapshot(Some("c"), json!([]), messages));
+    assert_eq!(chat.replied(TOPIC, "40"), "40");
+    read(&mut book, &json!([row(3, "a/0", "One")]));
+    chat.draw_logged("t1", &mut book, 1);
+    let id = chat.drawn("t1")[0].id.clone();
+    assert_eq!(chat.replied(TOPIC, &id), "c.3");
+}
+
+/// An app's earlier version saved what is no word for it any more: its messages are not lost with it.
+#[test]
+fn what_an_older_version_saved_of_a_chats_history_is_read_past() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot(None, json!([]), json!([])));
+    chat.state.topics.get_mut("t1").unwrap().history =
+        Some(vendetta_app_wire::TopicHistory::Missing);
+    let saved = serde_json::to_string(&chat.state.topics["t1"]).unwrap();
+    for (word, read) in [("missing", true), ("failed", false), ("retrying", false)] {
+        let saved = saved.replace("\"missing\"", &format!("\"{word}\""));
+        let topic: vendetta_kit::models::Topic = serde_json::from_str(&saved).unwrap();
+        assert_eq!(topic.history.is_some(), read, "{word}");
+    }
+}

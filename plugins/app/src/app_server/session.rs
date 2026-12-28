@@ -7,7 +7,6 @@ pub(super) struct Handshake {
     /// Where it resumes from.
     pub(super) epoch: String,
     pub(super) cursor: u64,
-    /// The messages it holds: transcript history among them is not sent again.
     /// Frames after the first continue one deflate stream.
     pub(super) stream: bool,
 }

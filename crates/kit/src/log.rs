@@ -1342,6 +1342,30 @@ impl LogBook {
         rows
     }
 
+    /// Another one each time the rows of any chat change.
+    pub(crate) fn stamp(&self) -> u64 {
+        let held = self.computers.values().flat_map(|it| it.held.values());
+        held.map(|held| held.stamp).max().unwrap_or(0)
+    }
+
+    /// The chat other than `log` of its computer that has the row of `message`, and `log` has not.
+    pub(crate) fn elsewhere(&self, log: &ChatInLog, message: &Message) -> Option<&str> {
+        let is_its = |row: &LogRow| {
+            // A reply names only its record, which the copy of a conversation has too: where its
+            // server said of which chat it is, that stands.
+            let said = message.log_chat.is_none() && row.source.is_some();
+            message.client_id.is_some() && row.request == message.client_id
+                || said && (message.sources.iter()).any(|it| Some(it) == row.source.as_ref())
+        };
+        let has = |held: &Held| held.shown().values().any(is_its);
+        let held = &self.computers.get(&log.worker)?.held;
+        if held.get(&log.chat).is_some_and(has) {
+            return None;
+        }
+        let mut others = held.iter().filter(|(chat, _)| **chat != log.chat);
+        Some(others.find(|(_, held)| has(held))?.0)
+    }
+
     /// Draws an app's chat `topic`, which the log has as `log`: its rows, and of its `live` messages
     /// what is no row yet; with them, up to which `Topic::unnamed` holds. `drawn` is what this made of
     /// the chat the last time.

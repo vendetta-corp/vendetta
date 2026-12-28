@@ -840,6 +840,15 @@ fn walk(seed: u64, steps: usize) {
     fleet.lock().unwrap().bound = Duration::from_millis(200);
     let hung = fleet.lock().unwrap().hung.clone();
     let mut app = restarted(&fleet, &[2], active(&[]));
+    // It ran before: of a computer never looked at, no conversation counts as missed.
+    let seen = app
+        .plugin
+        .fixture
+        .directory
+        .join("messaging-app-native-owner.json.seen");
+    wait_for("the computers were not looked at", || {
+        seen.exists().then_some(())
+    });
     let mut phones = [Phone::new("kept"), Phone::new("often away")];
     phones[0].connect(&app);
     let mut said = 0;

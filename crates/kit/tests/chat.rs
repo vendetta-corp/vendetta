@@ -564,7 +564,7 @@ fn history_read_after_the_snapshot_joins_what_the_chat_held() {
     let mut chat = Chat::new();
     chat.apply(&snapshot("e1", 100..110, false));
     let mut back = snapshot("e2", 0..0, false);
-    back["topics"][0]["history"] = json!("retrying");
+    back["topics"][0]["history"] = json!("loading");
     chat.apply(&back);
     assert_eq!(ids(&chat), (100..110).collect::<Vec<_>>());
     let history = |id: u64| {
@@ -766,7 +766,7 @@ fn a_removed_group_leaves_the_listing_and_its_chats_follow_their_topic_events() 
 }
 
 #[test]
-fn known_keys_list_the_newest_messages_first_up_to_the_limit() {
+fn a_message_being_sent_is_found_by_its_client_id() {
     let mut chat = Chat::new();
     chat.apply(&json!({
         "type": "snapshot", "epoch": "e", "seq": 1,
@@ -778,11 +778,6 @@ fn known_keys_list_the_newest_messages_first_up_to_the_limit() {
             {"id": "3", "from": "agent", "ts": 20, "kind": "text", "text": "root", "format": "markdown", "same": ["k2"]}
         ]
     }));
-    assert_eq!(
-        chat.known_keys(10),
-        ["t1/k3@30", "t1/k4@30", "/k2@20", "t1/k1@10"]
-    );
-    assert_eq!(chat.known_keys(3), ["t1/k3@30", "t1/k4@30", "/k2@20"]);
     assert_eq!(chat.activity(&chat.state.topics["t1"]), 30);
     let client = json!({"topic": "t1", "ts": 40, "text": "hi"});
     assert!(chat.add_outgoing("c1", &client));
@@ -957,13 +952,6 @@ fn each_live_message_takes_the_place_of_its_own_entry_alone() {
     // Sent again, nothing is there twice.
     chat.apply(&caught_up(&[said("owner", "continue", 101, true)], false));
     assert_eq!(held(&chat), whole);
-    // The hello names what it holds one by one, a reply's entry as shown by it.
-    let known = chat.known_keys(10);
-    let named = |id: &str| known.iter().any(|line| line == &format!("t1/#{id}"));
-    assert!(
-        named("40000500") && named("101000500+100000000") && named("130000500+"),
-        "{known:?}"
-    );
 }
 
 /// Its own prompt stands for the entry the server says, whichever is nearer.
@@ -1075,13 +1063,12 @@ fn a_chat_held_whole_before_asks_for_what_came_between() {
 fn a_message_from_before_the_history_was_read_leaves_no_silent_gap() {
     let mut chat = Chat::new();
     let mut first = restarted("e1", &[said("owner", "one", 100, true)]);
-    first["topics"][0]["history"] = json!("retrying");
+    first["topics"][0]["history"] = json!("loading");
     chat.apply(&first);
     told(&mut chat, said("owner", "mine", 300, false));
     // Read once the connection was lost: the app holds the newest message, not all before it.
     let mut back = restarted("e2", &[]);
     back["older"] = json!(["t1"]);
-    back["joined"] = json!(["t1"]);
     assert_eq!(asks(&chat.apply(&back)), ["300000000"]);
     chat.apply(
         &json!({"type": "older_result", "request": "r", "topic": "t1",
@@ -1132,7 +1119,7 @@ fn an_unread_history_says_nothing_of_older_messages() {
     let mut chat = Chat::new();
     chat.apply(&snapshot("e1", 100..103, true));
     let mut back = snapshot("e2", 0..0, false);
-    back["topics"][0]["history"] = json!("retrying");
+    back["topics"][0]["history"] = json!("loading");
     chat.apply(&back);
     assert!(chat.has_older(Some("t1")));
     chat.apply(&snapshot("e3", 0..0, false));
@@ -1288,7 +1275,7 @@ fn a_waiting_message_waits_only_on_the_server_that_follows_it() {
 #[test]
 fn what_came_of_an_unread_chat_bounds_no_gap() {
     let unread = |mut frame: Value| {
-        frame["topics"][0]["history"] = json!("retrying");
+        frame["topics"][0]["history"] = json!("loading");
         frame["older"] = json!(["t1"]);
         frame
     };
@@ -1298,7 +1285,6 @@ fn what_came_of_an_unread_chat_bounds_no_gap() {
     let ways: [(&str, Came); 4] = [
         ("snapshot", &|chat| {
             let mut frame = unread(restarted("e2", &[own()]));
-            frame["joined"] = json!(["t1"]);
             chat.apply(&frame);
         }),
         ("message", &|chat| told(chat, own())),
@@ -1347,7 +1333,7 @@ fn the_newest_prompts_of_an_unread_chat_hide_none_before_them() {
         said("agent", "Answer 3", 600, false),
     ];
     let mut frame = restarted("e1", &messages);
-    frame["topics"][0]["history"] = json!("retrying");
+    frame["topics"][0]["history"] = json!("loading");
     frame["older"] = json!(["t1"]);
     chat.apply(&frame);
     let mut back = restarted("e1", &[said("agent", "Answer 47", 900, false)]);
@@ -1356,33 +1342,4 @@ fn the_newest_prompts_of_an_unread_chat_hide_none_before_them() {
     let page = json!({"type": "older_result", "request": "r", "topic": "t1",
         "before": "900000000", "messages": [said("agent", "Answer 14", 514, true)], "more": true});
     assert_eq!(asks(&chat.apply(&page)), ["514000500"]);
-}
-
-/// Where the server says that a page meets what is held (`joined`), a gap ends; not one that may
-/// hold several, as when an edit brought a message from before it.
-#[test]
-fn a_gap_ends_where_the_server_says_so_unless_it_may_hold_several() {
-    let page = |before: &str, at: u64| {
-        json!({"type": "older_result", "request": "r", "topic": "t1", "before": before,
-            "messages": [said("agent", "Paged", at, true)], "more": true, "joined": true})
-    };
-    let mut back = restarted("e1", &[said("agent", "Newest", 900, true)]);
-    back["older"] = json!(["t1"]);
-    let start = || {
-        let mut chat = Chat::new();
-        chat.apply(&restarted("e1", &[said("owner", "First", 100, true)]));
-        told(&mut chat, said("agent", "Live", 200, false));
-        assert_eq!(asks(&chat.apply(&back)), ["900000500"]);
-        chat
-    };
-    let mut chat = start();
-    // The same one, noted again on the next connection.
-    assert_eq!(asks(&chat.apply(&back)), ["900000500"]);
-    assert!(asks(&chat.apply(&page("900000500", 800))).is_empty());
-    assert!(chat.state.gaps.is_empty());
-    let mut chat = start();
-    let early = said("owner", "Edited", 50, true);
-    chat.apply(&json!({"type": "edit", "seq": next_seq(), "message": early}));
-    let on = asks(&chat.apply(&page("900000500", 800)));
-    assert_eq!(on, ["800000500"]);
 }

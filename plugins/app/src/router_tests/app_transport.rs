@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app_devices::now_ms;
+use vendetta_protocol::rpc::chat_log::LogRow;
 
 fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
     hub.submit(crate::app::OwnerInput {
@@ -19,6 +20,39 @@ fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
         marks: Vec::new(),
     })
     .unwrap()
+}
+
+/// A row of the message log: a message to the chat's agent, named `record/KEY`.
+fn log_row(key: i64, at_ms: i64, text: &str, origin: Value) -> LogRow {
+    let row = json!({"chat": "log", "key": key, "n": key, "rev": key, "at_ms": at_ms, "text": text,
+        "kind": "message", "source": format!("record/{key}"), "data": {"origin": origin}});
+    serde_json::from_value(row).unwrap()
+}
+
+/// The owner's side of a chat as an app that gets `rows` of its log draws it: each row, and what
+/// was sent and names none of them.
+fn app_shows(hub: &crate::app::Hub, topic: &str, rows: &[LogRow]) -> Vec<Value> {
+    let topic = Some(topic.to_owned());
+    hub.name_sent(&topic, rows.iter());
+    let sent = app_messages(hub).into_iter();
+    let sent =
+        sent.filter(|message| message["from"] == "owner" && message["topic"] == json!(topic));
+    let sent: Vec<Value> = sent.collect();
+    let is_sent = |row: &&LogRow| {
+        let named = |message: &Value| message["sources"] == json!([row.source]);
+        sent.iter().any(named)
+    };
+    let rows = rows.iter().filter(|row| !is_sent(row));
+    let drawn = rows.filter_map(|row| hub.log_message(&hub.lock(), &topic, row));
+    let drawn = drawn.map(|message| serde_json::to_value(message).unwrap());
+    drawn.chain(sent.iter().cloned()).collect()
+}
+
+/// The rows the owner's messages became, oldest first.
+fn app_rows(hub: &crate::app::Hub) -> Vec<Value> {
+    let messages = app_messages(hub).into_iter();
+    let own = messages.filter(|message| message["from"] == "owner");
+    own.map(|message| message["sources"][0].clone()).collect()
 }
 
 fn app_press(hub: &crate::app::Hub, topic: &str, label: &str) -> bool {
@@ -1153,133 +1187,6 @@ fn app_root_commands_reply_in_the_root_chat() {
 }
 
 #[test]
-fn app_topics_show_transcript_history_once_per_process() {
-    let (directory, harness, hub, mut router) = app_fixture("idle");
-    harness.lock().transcript_history = vec![
-        json!({"owner":true,"text":"Fix the race","ts_ms":1_700_000_000_000_i64,"key":7}),
-        json!({"owner":false,"text":"Weighing the lock order","ts_ms":1_700_000_001_000_i64,
-            "key":507,"response":true,"thinking":true}),
-        json!({"owner":false,"text":"Fixed **it**","ts_ms":1_700_000_001_000_i64,"key":508}),
-    ];
-    router.tick().unwrap();
-    router.tick().unwrap();
-    assert_eq!(harness.lock().history_reads, 1);
-    // The app always reads thinking with history.
-    let reads: Vec<_> = harness
-        .lock()
-        .calls
-        .iter()
-        .filter(|(name, _)| name == "read_agent_history")
-        .map(|(_, args)| args.clone())
-        .collect();
-    assert_eq!(
-        reads,
-        [json!({"id":"live-a","responses":true,"reasoning":true})]
-    );
-    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
-    let history: Vec<_> = app_messages(&hub)
-        .into_iter()
-        .filter(|message| message["history"] == true)
-        .collect();
-    assert_eq!(history.len(), 3, "{history:?}");
-    assert_eq!(history[0]["id"], "1700000000000507");
-    assert_eq!(history[0]["from"], "owner");
-    assert_eq!(history[0]["format"], "plain");
-    // A record's thinking sorts before its text.
-    assert_eq!(history[1]["id"], "1700000001000507");
-    assert_eq!(history[1]["format"], "progress");
-    assert_eq!(history[1]["responses"], json!(["Weighing the lock order"]));
-    assert_eq!(history[1]["thinking"], json!([0]));
-    assert_eq!(history[2]["id"], "1700000001000508");
-    assert_eq!(history[2]["from"], "agent");
-    assert_eq!(history[2]["text"], "Fixed **it**");
-    assert_eq!(history[2]["format"], "markdown");
-    assert!(history[2].get("thinking").is_none());
-    assert!(
-        history
-            .iter()
-            .all(|message| message["topic"] == topic.as_str())
-    );
-    assert!(files_containing(directory.path(), "lock order").is_empty());
-}
-
-fn prompt_reads(harness: &Arc<Mutex<Harness>>) -> usize {
-    harness
-        .lock()
-        .calls
-        .iter()
-        .filter(|(name, args)| {
-            name == "read_agent_history" && *args == json!({"id":"live-a","limit":6})
-        })
-        .count()
-}
-
-#[test]
-fn app_chats_show_a_prompt_sent_elsewhere_once_its_turn_is_seen() {
-    let (_directory, harness, hub, mut router) = app_fixture("running");
-    // The chat opens before the agent's transcript holds the Master's prompt.
-    router.tick().unwrap();
-    assert!(app_messages(&hub).is_empty());
-    harness.lock().transcript_history = vec![
-        json!({"owner":false,"text":"An earlier reply","ts_ms":1_699_999_000_000_i64,"key":9}),
-        json!({"owner":true,"text":"Task from the owner: map the data","ts_ms":1_700_000_000_000_i64,"key":7}),
-    ];
-    commentary(&harness, "turn-1", "Looking at the data");
-    router.tick().unwrap();
-    commentary(&harness, "turn-1", "Still looking");
-    allow_progress_edit(&mut router);
-    router.tick().unwrap();
-    // Read once for the turn, not on every update.
-    assert_eq!(prompt_reads(&harness), 1);
-    let messages = app_messages(&hub);
-    let shown: Vec<_> = messages
-        .iter()
-        .filter(|message| message["history"] == true)
-        .collect();
-    assert_eq!(shown.len(), 1, "{messages:?}");
-    assert_eq!(shown[0]["from"], "owner");
-    assert_eq!(shown[0]["text"], "Task from the owner: map the data");
-    // Above the turn it started.
-    assert_eq!(messages[0]["id"], shown[0]["id"]);
-    assert_eq!(messages[1]["format"], "progress");
-}
-
-#[test]
-fn app_chats_show_the_prompt_of_a_turn_too_short_to_be_seen_running() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
-    router.tick().unwrap();
-    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
-    app_text(&hub, &topic, "hello from the app");
-    router.tick().unwrap();
-    harness.lock().transcript_history = vec![
-        json!({"owner":true,"text":"hello from the app","ts_ms":now_ms(),"key":7}),
-        json!({"owner":true,"text":"Typed in the terminal","ts_ms":now_ms() + 2_000,"key":8}),
-    ];
-    harness.lock().batches.insert(
-        Some("baseline".into()),
-        batch("next", &[("m1", "Done")], false),
-    );
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    assert_eq!(prompt_reads(&harness), 1);
-    let mut owner: Vec<_> = app_messages(&hub)
-        .into_iter()
-        .filter(|message| message["from"] == "owner")
-        .map(|message| (message["text"].clone(), message["history"] == true))
-        .collect();
-    owner.sort_by_key(|(text, _)| text.to_string());
-    // What the chat sent shows once, as it sent it.
-    assert_eq!(
-        owner,
-        [
-            (json!("Typed in the terminal"), true),
-            (json!("hello from the app"), false)
-        ]
-    );
-}
-
-#[test]
 fn prompts_others_sent_in_the_owners_place_say_who_sent_them_with_working_links() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let mut member = agent("idle");
@@ -1308,38 +1215,22 @@ fn prompts_others_sent_in_the_owners_place_say_who_sent_them_with_working_links(
         None,
     );
     let update = format!("Vendetta team update\n\n- [Member finished]({link})");
-    let hash = vendetta_protocol::reference::prompt_hash;
-    {
-        let mut h = harness.lock();
-        h.transcript_history = vec![
-            json!({"owner":true,"text":update,"ts_ms":1_700_000_000_000_i64,"key":7}),
-            json!({"owner":true,"text":"Review the diff","ts_ms":1_700_000_001_000_i64,"key":8}),
-            json!({"owner":true,"text":"Typed in the terminal","ts_ms":1_700_000_002_000_i64,"key":9}),
-        ];
-        // The newest first, as the worker lists them; untracked ones have no delivery.
-        h.prompts = vec![
-            json!({"prompt":"p3","conversation_key":"conversation-a","changed_ms":3,
-                "origin":{"kind":"agent","conversation_key":"conversation-b","name":"✳ Member"},
-                "text_hash":hash("Review the diff")}),
-            json!({"prompt":"p2","conversation_key":"conversation-a","changed_ms":2,
-                "origin":{"kind":"worker","name":"Team update"},"text_hash":hash(&update),
-                "delivery":"read"}),
-            // Another chat's prompt with the same words is not this one.
-            json!({"prompt":"p1","conversation_key":"conversation-b","changed_ms":1,
-                "origin":{"kind":"schedule","name":"daily"},"text_hash":hash("Typed in the terminal")}),
-        ];
-        h.batches.insert(
-            Some("baseline".into()),
-            batch("next", &[("m1", "Done")], false),
-        );
-    }
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    let shown: Vec<Value> = app_messages(&hub)
-        .into_iter()
-        .filter(|message| message["from"] == "owner" && message["topic"] == lead.as_str())
-        .collect();
+    let rows = [
+        log_row(
+            1,
+            1_000,
+            &update,
+            json!({"kind":"worker","name":"Team update"}),
+        ),
+        log_row(
+            2,
+            2_000,
+            "Review the diff",
+            json!({"kind":"agent","conversation_key":"conversation-b","name":"✳ Member"}),
+        ),
+        log_row(3, 3_000, "Typed in the terminal", Value::Null),
+    ];
+    let shown = app_shows(&hub, &lead, &rows);
     let by_text = |text: &str| {
         shown
             .iter()
@@ -1369,45 +1260,24 @@ fn prompts_others_sent_in_the_owners_place_say_who_sent_them_with_working_links(
 }
 
 #[test]
-fn a_team_update_the_worker_no_longer_lists_keeps_the_origin_its_history_names() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
+fn a_team_update_keeps_the_origin_its_row_names() {
+    let (_directory, _harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     let update = "Vendetta team update: your muted members' events\n\n- \"web\" finished.";
-    {
-        let mut h = harness.lock();
-        // A restarted worker lists no prompts; its history names the update.
-        h.transcript_history = vec![
-            json!({"owner":true,"text":update,"ts_ms":1_700_000_000_000_i64,"key":7,
-                "origin":{"kind":"worker","name":"Team update"}}),
-            json!({"owner":true,"text":"Typed","ts_ms":1_700_000_001_000_i64,"key":8}),
-        ];
-        h.prompts = Vec::new();
-        h.batches.insert(
-            Some("baseline".into()),
-            batch("next", &[("m1", "Done")], false),
-        );
-    }
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    let shown: Vec<Value> = app_messages(&hub)
-        .into_iter()
-        .filter(|message| message["from"] == "owner")
-        .collect();
-    let by_text = |text: &str| {
-        shown
-            .iter()
-            .find(|message| message["text"] == text)
-            .unwrap_or_else(|| panic!("{text}: {shown:?}"))
-            .clone()
-    };
-    let notice = by_text(update);
+    let origin = json!({"kind":"worker","name":"Team update"});
+    let rows = [
+        log_row(1, 1_000, update, origin.clone()),
+        log_row(2, 2_000, "Typed", Value::Null),
+    ];
+    let shown = app_shows(&hub, &topic, &rows);
     assert_eq!(
-        notice["origin"],
-        json!({"kind":"worker","name":"Team update"})
+        (&shown[0]["text"], &shown[0]["origin"]),
+        (&json!(update), &origin)
     );
-    assert_eq!(notice["format"], "markdown");
-    assert!(by_text("Typed").get("origin").is_none());
+    assert_eq!(shown[0]["format"], "markdown");
+    assert_eq!(shown[1]["text"], "Typed");
+    assert!(shown[1].get("origin").is_none());
 }
 
 /// The owner's messages in the chat, as their texts.
@@ -1421,11 +1291,10 @@ fn app_owner_texts(hub: &crate::app::Hub) -> Vec<String> {
 
 #[test]
 fn app_chats_keep_messages_a_turn_joined_as_they_were_sent() {
-    // Claude's Mod submits the prompts it held as one, a blank line between
-    // them. The worker may no longer list them, or be another one.
+    // Claude's Mod submits the prompts it held as one, a blank line between them.
     let two: &[&str] = &["Forgejo should have them", "Or proton pass"];
     let three: &[&str] = &["First\n\nwith a second paragraph", "Second", "Third"];
-    for (sent, listed) in [(two, true), (three, true), (two, false), (three, false)] {
+    for sent in [two, three] {
         let (_directory, harness, hub, mut router) = app_fixture("running");
         router.tick().unwrap();
         let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
@@ -1433,43 +1302,22 @@ fn app_chats_keep_messages_a_turn_joined_as_they_were_sent() {
             app_text(&hub, &topic, text);
             router.tick().unwrap();
         }
-        let prompts: Vec<String> = harness
-            .lock()
-            .calls
-            .iter()
-            .filter(|(name, _)| name == "send_message")
-            .map(|(_, args)| args["text"].as_str().unwrap().to_owned())
-            .collect();
+        let prompts = sent_prompts(&harness);
         assert_eq!(prompts.len(), sent.len(), "{prompts:?}");
-        {
-            let mut h = harness.lock();
-            h.prompts = prompts
-                .iter()
-                .filter(|_| listed)
-                .enumerate()
-                .map(|(index, text)| {
-                    json!({"prompt":format!("p{index}"),"conversation_key":"conversation-a",
-                        "delivery":"read",
-                        "text_hash":vendetta_protocol::reference::prompt_hash(text)})
-                })
-                .collect();
-            h.transcript_history = vec![json!({"owner":true,"text":prompts.join("\n\n"),
-                "ts_ms":now_ms(),"key":7})];
-        }
-        commentary(&harness, "turn-1", "On it");
-        router.tick().unwrap();
-        assert_eq!(prompt_reads(&harness), 1);
+        let row = log_row(1, now_ms(), &prompts.join("\n\n"), Value::Null);
+        app_shows(&hub, &topic, &[row]);
         assert_eq!(app_owner_texts(&hub), sent);
+        assert_eq!(app_rows(&hub), vec!["record/1"; sent.len()]);
     }
 }
 
-/// Where no bridge names a message's row as it is sent, its transcript entry does: without that a
-/// chat drawn from the log shows both for good.
+/// Where no bridge names a message's row as it is sent, what the row says does: without that a
+/// chat shows both for good.
 #[test]
-fn app_names_the_row_of_what_was_sent_once_the_transcript_has_it() {
+fn app_names_the_row_of_what_was_sent_once_the_log_has_it() {
     // Alone, and two the harness took as one prompt.
     for sent in [&["Fix it"][..], &["Fix it", "Then tag it"]] {
-        let (_directory, harness, hub, mut router) = app_fixture("idle");
+        let (_directory, _harness, hub, mut router) = app_fixture("idle");
         router.tick().unwrap();
         let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
         for text in sent {
@@ -1484,60 +1332,46 @@ fn app_names_the_row_of_what_was_sent_once_the_transcript_has_it() {
         };
         assert_eq!(rows(), vec![json!([null, null]); sent.len()]);
         let at = now_ms();
-        harness.lock().transcript_history = vec![json!({"owner":true,"text":sent.join("\n"),
-            "ts_ms":at,"key":7,"source":"record/0"})];
         let before = hub.lock().recorded().len();
-        commentary(&harness, "turn-1", "On it");
-        router.tick().unwrap();
+        app_shows(
+            &hub,
+            &topic,
+            &[log_row(1, at, &sent.join("\n"), Value::Null)],
+        );
         assert_eq!(app_owner_texts(&hub), sent);
-        assert_eq!(rows(), vec![json!([["record/0"], [at]]); sent.len()]);
+        assert_eq!(rows(), vec![json!([["record/1"], [at]]); sent.len()]);
         // An app that has them is told by an edit of each.
         let told = hub.lock().recorded().split_off(before).into_iter();
         let told = told.map(|(_, event)| serde_json::from_str::<Value>(&event).unwrap());
         let named = |event: &Value| {
-            event["type"] == "edit" && event["message"]["sources"] == json!(["record/0"])
+            event["type"] == "edit" && event["message"]["sources"] == json!(["record/1"])
         };
         assert_eq!(told.filter(named).count(), sent.len());
     }
 }
 
-/// The sources of the owner's messages, oldest first.
-fn app_rows(hub: &crate::app::Hub) -> Vec<Value> {
-    let messages = app_messages(hub).into_iter();
-    let own = messages.filter(|message| message["from"] == "owner");
-    own.map(|message| message["sources"][0].clone()).collect()
-}
-
 /// The same two sent and joined twice are two rows, of two messages each.
 #[test]
 fn app_messages_joined_as_others_were_before_name_their_own_row() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (_directory, _harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     let sent = ["Go on", "And test it"];
-    let mut entries = Vec::new();
-    let read = |router: &mut Router, entries: &[Value], turn: &str| {
-        harness.lock().transcript_history = entries.to_vec();
-        commentary(&harness, turn, "On it");
-        router.tick().unwrap();
-    };
+    let mut log = Vec::new();
     for round in 1..=2 {
         for text in sent {
             app_text(&hub, &topic, text);
             router.tick().unwrap();
         }
-        entries.push(
-            json!({"owner":true,"text":sent.join("\n"),"ts_ms":now_ms(),"key":round,
-            "source":format!("record/{round}")}),
-        );
-        read(&mut router, &entries, &format!("turn-{round}"));
+        log.push(log_row(round, now_ms(), &sent.join("\n"), Value::Null));
+        app_shows(&hub, &topic, &log);
     }
     let rows = ["record/1", "record/1", "record/2", "record/2"];
     assert_eq!(app_rows(&hub), rows);
     assert_eq!(app_owner_texts(&hub).len(), 4);
     // Read again, nothing is new.
     let before = hub.lock().recorded().len();
-    read(&mut router, &entries, "turn-3");
+    app_shows(&hub, &topic, &log);
     assert_eq!(app_rows(&hub), rows);
     let told = hub.lock().recorded().split_off(before);
     let edits = told.iter().filter(|(_, event)| {
@@ -1547,9 +1381,9 @@ fn app_messages_joined_as_others_were_before_name_their_own_row() {
     assert_eq!(edits.count(), 0);
 }
 
-/// A chat drawn from the log shows the file of a send no bridge named, too.
+/// A chat shows the file of a send no bridge named, too.
 #[test]
-fn app_file_is_noted_for_the_row_the_transcript_names() {
+fn app_file_is_noted_for_the_row_its_words_name() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     harness.lock().native_images.insert("live-a".into());
     router.tick().unwrap();
@@ -1560,7 +1394,7 @@ fn app_file_is_noted_for_the_row_the_transcript_names() {
         postscript: None,
         client_id: "client-photo".into(),
         device: None,
-        topic: Some(topic),
+        topic: Some(topic.clone()),
         text: Some("Look here".into()),
         reply_to: None,
         progress_item: None,
@@ -1581,13 +1415,14 @@ fn app_file_is_noted_for_the_row_the_transcript_names() {
     for _ in 0..4 {
         router.tick().unwrap();
     }
-    assert!(hub.media().carried("record/0").is_none());
-    harness.lock().transcript_history = vec![json!({"owner":true,"text":"Look here",
-        "ts_ms":now_ms(),"key":7,"source":"record/0"})];
-    commentary(&harness, "turn-1", "On it");
-    router.tick().unwrap();
-    assert_eq!(app_rows(&hub), ["record/0"]);
-    assert_eq!(hub.media().carried("record/0").unwrap().blobs.len(), 1);
+    assert!(hub.media().carried("record/1").is_none());
+    app_shows(
+        &hub,
+        &topic,
+        &[log_row(1, now_ms(), "Look here", Value::Null)],
+    );
+    assert_eq!(app_rows(&hub), ["record/1"]);
+    assert_eq!(hub.media().carried("record/1").unwrap().blobs.len(), 1);
 }
 
 /// What still waits is not what the terminal had before it was sent, though it says the same.
@@ -1609,8 +1444,7 @@ fn app_message_that_waits_does_not_name_an_older_row() {
         }
         let waits = |hub: &crate::app::Hub| {
             let messages = app_messages(hub).into_iter();
-            let own =
-                messages.filter(|message| message["from"] == "owner" && message["history"] != true);
+            let own = messages.filter(|message| message["from"] == "owner");
             own.map(|message| (message["receipt"].clone(), message["sources"][0].clone()))
                 .collect::<Vec<_>>()
         };
@@ -1618,50 +1452,14 @@ fn app_message_that_waits_does_not_name_an_older_row() {
             waits(&hub),
             vec![(json!("waiting"), Value::Null); sent.len()]
         );
-        let entry = |ts_ms: i64, key: u64| {
-            json!({"owner":true,"text":sent.join("\n"),"ts_ms":ts_ms,"key":key,
-                "source":format!("record/{key}")})
-        };
-        let old = entry(now_ms() - 60_000, 1);
-        harness.lock().transcript_history = vec![old.clone()];
-        commentary(&harness, "turn-1", "On it");
-        router.tick().unwrap();
+        let old = log_row(1, now_ms() - 60_000, &sent.join("\n"), Value::Null);
+        assert_eq!(app_shows(&hub, &topic, &[old]).len(), 1 + sent.len());
         assert_eq!(
             waits(&hub),
             vec![(json!("waiting"), Value::Null); sent.len()],
             "{text}"
         );
     }
-}
-
-#[test]
-fn app_history_shows_each_prompt_a_turn_joined_with_its_sender() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
-    let hash = vendetta_protocol::reference::prompt_hash;
-    let update = "Vendetta team update\n\n- \"web\" finished.";
-    let sent = [update, "Ship it", "Then tag it"];
-    {
-        let mut h = harness.lock();
-        h.transcript_history = vec![json!({"owner":true,"text":sent.join("\n\n"),
-            "ts_ms":1_700_000_000_000_i64,"key":499,
-            "origin":{"kind":"worker","name":"Team update"}})];
-        h.prompts = sent
-            .iter()
-            .map(|text| {
-                let kind = if *text == update { "worker" } else { "owner" };
-                json!({"prompt":text,"conversation_key":"conversation-a","delivery":"read",
-                    "origin":{"kind":kind},"text_hash":hash(text)})
-            })
-            .collect();
-    }
-    router.tick().unwrap();
-    // A fresh chat has none of them: each shows, in the order sent.
-    assert_eq!(app_owner_texts(&hub), sent);
-    let origins: Vec<Value> = app_messages(&hub)
-        .into_iter()
-        .map(|message| message["origin"]["kind"].clone())
-        .collect();
-    assert_eq!(origins, [json!("worker"), Value::Null, Value::Null]);
 }
 
 /// What the core sends for the app's progress content, which always selects
@@ -2308,10 +2106,6 @@ fn app_text_replies_quote_owner_messages_agent_replies_and_responses() {
     const ORIGINAL: &str = "Opening a chat isn't as snappy as I'd like it to be";
     for state in ["idle", "running"] {
         let (directory, harness, hub, mut router) = app_fixture(state);
-        harness.lock().transcript_history = vec![json!({
-            "owner": false, "text": "Looking at the chat list first",
-            "ts_ms": 1_700_000_000_000_i64, "key": 7, "response": true,
-        })];
         harness.lock().batches.insert(
             Some("baseline".into()),
             batch(
@@ -2324,14 +2118,27 @@ fn app_text_replies_quote_owner_messages_agent_replies_and_responses() {
         let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
         let agent: Agent = serde_json::from_value(harness.lock().agents[0].clone()).unwrap();
         while !router.drain(0, &agent).unwrap() {}
+        let response = {
+            let mut state = hub.lock();
+            let id = state.next_id().to_string();
+            let (kind, from) = (crate::app_wire::Kind::Text, crate::app_wire::Sender::Agent);
+            let mut message = crate::app_wire::Message::new(
+                id.clone(),
+                Some(topic.clone()),
+                from,
+                1,
+                kind,
+                String::new(),
+            );
+            message.responses = vec!["Looking at the chat list first".into()];
+            state.push_message(message);
+            id
+        };
         let messages = app_messages(&hub);
         let id = |message: Option<&Value>| message.unwrap()["id"].as_str().unwrap().to_owned();
-        let response = id(messages
-            .iter()
-            .find(|message| message["history"] == true && message["format"] == "progress"));
         let answer = id(messages
             .iter()
-            .find(|message| message["format"] == "markdown" && message["history"].is_null()));
+            .find(|message| message["format"] == "markdown"));
         let original = app_text(&hub, &topic, ORIGINAL);
         router.tick().unwrap();
         let replies = [
@@ -3324,40 +3131,6 @@ fn app_albums_go_without_waiting_for_more_members() {
     assert!(sent.1["text"].as_str().unwrap().contains("compare these"));
 }
 
-#[test]
-fn app_history_over_its_budget_shows_on_a_later_tick() {
-    let (directory, harness, hub, mut router) = app_fixture("idle");
-    let mut history = Vec::new();
-    for index in 0..6u8 {
-        let path = directory.path().join(format!("plot-{index}.png"));
-        fs::write(&path, tiny_png(index)).unwrap();
-        history.push(json!({
-            "owner": false,
-            "text": format!("Reply {index} ![plot]({})", path.display()),
-            "ts_ms": 1_700_000_000_000_i64 + i64::from(index),
-            "key": u64::from(index),
-            "anchor": format!("{index:016x}"),
-        }));
-    }
-    harness.lock().transcript_history = history;
-    router.tick().unwrap();
-    let shown = |hub: &crate::app::Hub| {
-        app_messages(hub)
-            .into_iter()
-            .filter(|message| message["history"] == true)
-            .count()
-    };
-    assert_eq!(shown(&hub), 0, "the first tick copies only its budget");
-    router.tick().unwrap();
-    assert_eq!(harness.lock().history_reads, 1, "shown from the one read");
-    assert_eq!(shown(&hub), 6);
-    assert!(app_messages(&hub).iter().all(|message| {
-        message["blobs"]
-            .as_array()
-            .is_some_and(|blobs| blobs.len() == 1)
-    }));
-}
-
 struct Spoken {
     _directory: TempDir,
     harness: Arc<Mutex<Harness>>,
@@ -4173,61 +3946,6 @@ fn app_chat_leaves_out_notices_that_only_report_state() {
     let _ = router.tick();
     let messages = app_messages(&hub);
     assert_eq!(messages.len(), before, "{:?}", &messages[before..]);
-}
-
-#[test]
-fn an_exited_chat_shows_its_history_after_a_restart() {
-    let (directory, harness, _hub, mut router) = app_fixture("idle");
-    harness.lock().transcript_history = vec![
-        json!({"owner":true,"text":"Plan the week","ts_ms":1_700_000_000_000_i64,"key":7}),
-        json!({"owner":false,"text":"Here is the plan","ts_ms":1_700_000_001_000_i64,"key":8}),
-    ];
-    router.tick().unwrap();
-    assert_eq!(harness.lock().history_reads, 1);
-    let live = harness.lock().agents[0].clone();
-    drop(router);
-    // The worker restarts: its chats' messages are gone, the conversation exited.
-    {
-        let mut harness = harness.lock();
-        harness.agents.clear();
-        harness.history = vec![
-            json!({"id": "history-a", "conversation_key": live["conversation_key"],
-            "process_key": live["process_key"], "provider": live["provider"], "exited": true,
-            "cwd": "/tmp"}),
-        ];
-        harness.calls.clear();
-    }
-    let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
-    let stop = Arc::new(AtomicBool::new(false));
-    let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
-    let mut router = open_with(
-        directory.path().join("state.json"),
-        harness.clone(),
-        false,
-        stop,
-        transport,
-    );
-    assert!(app_messages(&hub).is_empty());
-    router.tick().unwrap();
-    router.tick().unwrap();
-    let reads: Vec<_> = harness
-        .lock()
-        .calls
-        .iter()
-        .filter(|(name, _)| name == "read_agent_history")
-        .map(|(_, args)| args.clone())
-        .collect();
-    // Read once, by its history entry, with thinking as live history is.
-    assert_eq!(
-        reads,
-        [json!({"id":"history-a","responses":true,"reasoning":true})]
-    );
-    let texts: Vec<_> = app_messages(&hub)
-        .into_iter()
-        .filter(|message| message["history"] == true)
-        .map(|message| message["text"].clone())
-        .collect();
-    assert_eq!(texts, [json!("Plan the week"), json!("Here is the plan")]);
 }
 
 /// A fixture directory, harness, hub, router, its event inbox, and the chat
@@ -5372,43 +5090,20 @@ fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
 
 #[test]
 fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (_directory, _harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     // Ana (this person) says hi from her app; Georgi, who shares the chat, says hi too.
     app_text(&hub, &topic, "hi");
     router.tick().unwrap();
-    {
-        let mut h = harness.lock();
-        // Each prompt with the sharer's worker's line naming who sent it.
-        h.transcript_history = vec![
-            json!({"owner":true,"text":"Vendetta: from \"Ana\".\nhi","ts_ms":now_ms(),"key":7}),
-            json!({"owner":false,"text":"Hello Ana","ts_ms":now_ms() + 500,"key":8}),
-            json!({"owner":true,"text":"Vendetta: from \"Georgi\".\nhi","ts_ms":now_ms() + 1_000,"key":9}),
-        ];
-        // The worker lists hers as she reached it, another person: her line
-        // says it is hers here.
-        let hash = vendetta_protocol::reference::prompt_hash;
-        h.prompts = vec![
-            json!({"prompt":"p2","conversation_key":"conversation-a","changed_ms":2,
-                "origin":{"kind":"person","name":"Georgi"},
-                "text_hash":hash("Vendetta: from \"Georgi\".\nhi")}),
-            json!({"prompt":"p1","conversation_key":"conversation-a","changed_ms":1,
-                "origin":{"kind":"person","name":"Ana"},
-                "text_hash":hash("Vendetta: from \"Ana\".\nhi")}),
-        ];
-        h.batches.insert(
-            Some("baseline".into()),
-            batch("next", &[("m1", "Hello Georgi")], false),
-        );
-    }
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    let owner: Vec<Value> = app_messages(&hub)
-        .into_iter()
-        .filter(|message| message["from"] == "owner")
-        .collect();
+    hub.lock().me = Some("Ana".into());
+    // Each with the sharer's worker's line naming who sent it.
+    let rows = [("Ana", 1), ("Georgi", 3)].map(|(name, key)| {
+        let text = format!("Vendetta: from \"{name}\".\nhi");
+        let origin = json!({"kind":"person","name":name});
+        log_row(key, now_ms() + key, &text, origin)
+    });
+    let owner: Vec<Value> = app_shows(&hub, &topic, &rows);
     // Hers shows once, as she sent it; his as his, with his name.
     assert_eq!(owner.len(), 2, "{owner:?}");
     let (theirs, hers): (Vec<&Value>, Vec<&Value>) = owner
@@ -5427,32 +5122,17 @@ fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
 
 #[test]
 fn this_persons_message_in_a_chat_shared_with_them_shows_once() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (_directory, _harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     let asked = "Vendetta: make the header smaller";
     app_text(&hub, &topic, asked);
     router.tick().unwrap();
-    {
-        let mut h = harness.lock();
-        // As the sharer's worker writes a person's prompt.
-        h.transcript_history = vec![
-            json!({"owner":true,"text":format!("Vendetta: from \"Ana\".\n> {asked}"),
-                "ts_ms":now_ms(),"key":7}),
-            json!({"owner":false,"text":"Done","ts_ms":now_ms() + 500,"key":8}),
-        ];
-        h.batches.insert(
-            Some("baseline".into()),
-            batch("next", &[("m1", "Smaller")], false),
-        );
-    }
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    let owner: Vec<Value> = app_messages(&hub)
-        .into_iter()
-        .filter(|message| message["from"] == "owner")
-        .collect();
+    hub.lock().me = Some("Ana".into());
+    // As the sharer's worker writes a person's prompt.
+    let text = format!("Vendetta: from \"Ana\".\n> {asked}");
+    let rows = [log_row(1, now_ms(), &text, Value::Null)];
+    let owner: Vec<Value> = app_shows(&hub, &topic, &rows);
     assert_eq!(owner.len(), 1, "{owner:?}");
     assert_eq!(owner[0]["text"], asked);
 }
@@ -5460,7 +5140,7 @@ fn this_persons_message_in_a_chat_shared_with_them_shows_once() {
 #[test]
 fn a_mention_in_a_shared_chat_shows_to_both_without_its_references() {
     use vendetta_protocol::{prompt_lines::written, rpc::conversation as rpc};
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (_directory, _harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     let block = format!(
@@ -5471,36 +5151,24 @@ fn a_mention_in_a_shared_chat_shows_to_both_without_its_references() {
     let message = |words: &str| format!("{words}\n\n{block}");
     app_text(&hub, &topic, &message(hers));
     router.tick().unwrap();
-    {
-        let mut h = harness.lock();
-        // Each as the sharer's worker writes a person's from their app.
-        let entry = |name: &str, words: &str, ts: i64, key: u64| {
-            let origin = rpc::Origin {
-                via: Some(rpc::Via {
-                    kind: rpc::ViaKind::App,
-                    name: None,
-                }),
-                ..rpc::Origin::of(rpc::OriginKind::Person, Some(name.into()))
-            };
-            json!({"owner":true,"ts_ms":ts,"key":key,
-                "text":format!("Vendetta: from \"{name}\".\n{}", written(&origin, &message(words)))})
+    hub.lock().me = Some("Ana".into());
+    // Each as the sharer's worker writes a person's from their app.
+    let rows = [("Ana", hers, 1), ("Georgi", his, 3)].map(|(name, words, key)| {
+        let origin = rpc::Origin {
+            via: Some(rpc::Via {
+                kind: rpc::ViaKind::App,
+                name: None,
+            }),
+            ..rpc::Origin::of(rpc::OriginKind::Person, Some(name.into()))
         };
-        h.transcript_history = vec![
-            entry("Ana", hers, now_ms(), 7),
-            json!({"owner":false,"text":"Done","ts_ms":now_ms() + 500,"key":8}),
-            entry("Georgi", his, now_ms() + 1_000, 9),
-        ];
-        h.batches.insert(
-            Some("baseline".into()),
-            batch("next", &[("m1", "Cropped")], false),
+        let text = format!(
+            "Vendetta: from \"{name}\".\n{}",
+            written(&origin, &message(words))
         );
-    }
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    let mut shown: Vec<String> = app_messages(&hub)
+        log_row(key, now_ms() + key, &text, Value::Null)
+    });
+    let mut shown: Vec<String> = app_shows(&hub, &topic, &rows)
         .into_iter()
-        .filter(|message| message["from"] == "owner")
         .map(|message| {
             let text = message["text"].as_str().unwrap();
             let (words, links) = vendetta_kit::mentions::shown(text)
@@ -5514,71 +5182,42 @@ fn a_mention_in_a_shared_chat_shows_to_both_without_its_references() {
 }
 
 #[test]
-fn a_prompt_with_a_sender_line_takes_the_rest_of_its_sender_from_the_worker() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
+fn a_prompt_with_a_sender_line_takes_the_rest_of_its_sender_from_its_row() {
+    let (_directory, _harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
-    let hash = vendetta_protocol::reference::prompt_hash;
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    hub.lock().me = Some("Ana".into());
+    // The schedule, which its line does not name.
+    let origin = json!({"kind":"schedule","name":"daily"});
     let daily = "Vendetta: from \"Ana\".\nWhat is new today?";
-    {
-        let mut h = harness.lock();
-        h.transcript_history =
-            vec![json!({"owner":true,"text":daily,"ts_ms":1_700_000_001_000_i64,"key":8})];
-        // The schedule, which its line does not name.
-        h.prompts = vec![
-            json!({"prompt":"p2","conversation_key":"conversation-a","changed_ms":2,
-                "origin":{"kind":"schedule","name":"daily"},"text_hash":hash(daily)}),
-        ];
-        h.batches.insert(
-            Some("baseline".into()),
-            batch("next", &[("m1", "Done")], false),
-        );
-    }
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    let origin = |text: &str| {
-        app_messages(&hub)
-            .into_iter()
-            .find(|message| message["from"] == "owner" && message["text"] == text)
-            .unwrap_or_else(|| panic!("{text}"))["origin"]
-            .clone()
-    };
+    let shown = app_shows(&hub, &topic, &[log_row(1, 1_000, daily, origin.clone())]);
     assert_eq!(
-        origin("What is new today?"),
-        json!({"kind":"schedule","name":"daily"})
+        (&shown[0]["text"], &shown[0]["origin"]),
+        (&json!("What is new today?"), &origin)
     );
 }
 
 #[test]
 fn a_shared_chats_team_update_is_vendettas_and_the_owners_quoted_line_shows_once() {
     use vendetta_protocol::prompt_lines::TEAM_UPDATE;
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (_directory, _harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     let asked = TEAM_UPDATE;
     app_text(&hub, &topic, asked);
     router.tick().unwrap();
-    {
-        let mut h = harness.lock();
-        h.transcript_history = vec![
-            json!({"owner":true,"text":format!("> {asked}"),"ts_ms":now_ms(),"key":7}),
-            json!({"owner":false,"text":"News of your team","ts_ms":now_ms() + 500,"key":8}),
-            json!({"owner":true,"text":format!("Vendetta: from \"Ana\".\n{TEAM_UPDATE}\n\n- x"),
-                "ts_ms":now_ms() + 1_000,"key":9,
-                "origin":{"kind":"worker","name":"Team update"}}),
-        ];
-        h.batches.insert(
-            Some("baseline".into()),
-            batch("next", &[("m1", "Noted")], false),
-        );
-    }
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    let owner: Vec<Value> = app_messages(&hub)
-        .into_iter()
-        .filter(|message| message["from"] == "owner")
-        .collect();
+    hub.lock().me = Some("Ana".into());
+    let update = format!("Vendetta: from \"Ana\".\n{TEAM_UPDATE}\n\n- x");
+    let rows = [
+        log_row(1, now_ms(), &format!("> {asked}"), Value::Null),
+        log_row(
+            3,
+            now_ms() + 1_000,
+            &update,
+            json!({"kind":"worker","name":"Team update"}),
+        ),
+    ];
+    let owner: Vec<Value> = app_shows(&hub, &topic, &rows);
     assert_eq!(owner.len(), 2, "{owner:?}");
     let (update, own): (Vec<&Value>, Vec<&Value>) = owner
         .iter()

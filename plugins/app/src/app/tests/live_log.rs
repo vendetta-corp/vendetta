@@ -163,12 +163,10 @@ impl Desk {
 }
 
 #[test]
-fn a_chat_names_its_log_once_that_has_all_it_shows_and_no_more_once_the_log_is_gone() {
+fn a_chat_names_its_log_once_that_has_it_and_no_more_once_the_log_is_gone() {
     let desk = Desk::new();
     let mut from = 0;
     desk.reply(0, "a", 9_000);
-    // A copy that has not caught up.
-    desk.list("one", kept("log", 3, 5_000, "older"));
     assert_eq!(desk.log(0), None);
     assert!(desk.events(&mut from, &["chat_line"]).is_empty());
     desk.list("one", kept("log", 4, 9_000, "words of a"));
@@ -186,7 +184,7 @@ fn a_chat_names_its_log_once_that_has_all_it_shows_and_no_more_once_the_log_is_g
     desk.reply(0, "b", 20_000);
     assert_eq!(desk.log(0).as_deref(), Some("log"));
 
-    // Gone, or its computer's log no longer read, the chat is drawn as before.
+    // Gone, or its computer's log no longer read, the chat names none.
     for whole in [false, true] {
         match whole {
             false => desk.hub.lock().logs_gone("", &["log".into()]),
@@ -201,14 +199,6 @@ fn a_chat_names_its_log_once_that_has_all_it_shows_and_no_more_once_the_log_is_g
         desk.list("one", kept("log", 5, 20_000, "words of b"));
         assert_eq!(desk.log(0).as_deref(), Some("log"));
     }
-}
-
-#[test]
-fn a_chat_whose_computer_names_no_rows_is_drawn_as_before() {
-    let desk = Desk::new();
-    desk.reply(0, "", 0);
-    desk.list("one", kept("log", 3, i64::MAX / 2, "older"));
-    assert_eq!(desk.log(0), None, "each reply would show twice");
 }
 
 #[test]
