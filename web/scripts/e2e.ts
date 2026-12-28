@@ -6,10 +6,10 @@
 // E2E_IMPACT=1 records what each test ran and folds it into e2e/impact.jsonl (scripts/impact.ts).
 // The run stops, failing, after VENDETTA_TEST_E2E_MS (90 minutes). Each failed test's folder
 // (error context, trace) is copied to test-results-failed/TIME/, so a rerun keeps it.
-// `--failed` runs once, unsharded, only the tests that failed in the last run (each shard's
-// .last-run.json), or the whole suite when it names none: Deploy's rerun of a failed round.
+// `--failed` runs once, unsharded, only the tests that failed in the last run of the same arguments
+// (test-results-failed/last.json), or all of them when it names none: the rerun of a failed check.
 import { spawn, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -46,25 +46,30 @@ setTimeout(() => {
 }, limit).unref();
 
 const args = process.argv.slice(2).filter((arg) => arg !== "--failed");
-// The last run's failed tests, from the results folders it wrote (each shard's, or the unsharded
-// one; those written within an hour of the newest), into the unsharded one's .last-run.json,
-// which Playwright's --last-failed reads.
-const lastFailed = (): string[] => {
-  const folders = ["test-results", ...(existsSync("test-results") ? readdirSync("test-results").filter((name) => name.startsWith("shard-")).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).map((name) => join("test-results", name)) : [])];
-  const runs = folders.flatMap((dir) => {
-    try {
-      const file = join(dir, ".last-run.json");
-      return [{ at: statSync(file).mtimeMs, failed: (JSON.parse(readFileSync(file, "utf8")).failedTests ?? []) as string[] }];
-    } catch {
-      return [];
-    }
-  });
-  const newest = Math.max(0, ...runs.map((run) => run.at));
-  return [...new Set(runs.filter((run) => run.at > newest - 3_600_000).flatMap((run) => run.failed))];
+// The failed tests of the last run of each set of arguments: a check run between another and its rerun
+// empties Playwright's own .last-run.json files.
+const LAST = join("test-results-failed", "last.json");
+const asked = args.join(" ");
+const readFailed = (file: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
 };
-const failedOnly = process.argv.includes("--failed") ? lastFailed() : [];
+const lastRuns = () => (readFailed(LAST) ?? {}) as Record<string, string[]>;
+// null: how the run ended is not known.
+const keepFailed = (failed: string[] | null) => {
+  const { [asked]: _, ...others } = lastRuns();
+  mkdirSync("test-results-failed", { recursive: true });
+  writeFileSync(LAST, JSON.stringify(failed ? { ...others, [asked]: failed } : others));
+};
+const failedOnly = process.argv.includes("--failed") ? (lastRuns()[asked] ?? []) : [];
+// One that ends halfway leaves no list, so its rerun runs all of it.
+if (!failedOnly.length) keepFailed(null);
 if (failedOnly.length) {
   mkdirSync("test-results", { recursive: true });
+  // Which Playwright's --last-failed reads.
   writeFileSync(join("test-results", ".last-run.json"), JSON.stringify({ status: "failed", failedTests: failedOnly }));
   args.push("--last-failed");
   console.log(`e2e: running the ${failedOnly.length} test(s) that failed last time`);
@@ -105,6 +110,9 @@ children = Array.from({ length: shards }, (_, i) => {
 
 const codes = await Promise.all(children.map((child) => closed.get(child)!));
 if (stopping) await new Promise(() => {});
+const ran = children.map((_, i) => readFailed(join("test-results", shards > 1 ? `shard-${i + 1}` : "", ".last-run.json")) as { failedTests?: string[] } | null);
+// A shard that failed and names no test did not get to its end.
+keepFailed(ran.some((run, i) => codes[i] !== 0 && !run?.failedTests?.length) ? null : [...new Set(ran.flatMap((run, i) => (codes[i] === 0 ? [] : run!.failedTests!)))]);
 // Each shard passes with no tests, so a selection that matches none would pass whole.
 const none = codes.every((code) => code === 0) && tests === 0;
 if (none) console.log(`e2e: no test matches ${args.length ? args.join(" ") : "the suite"}; failing`);
