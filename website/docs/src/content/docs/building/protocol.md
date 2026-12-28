@@ -686,7 +686,7 @@ worker takes a logo only as a square, static SVG of at most 32 KiB: no script,
 
 A target's folder of skills and gateway entry (`tools/TARGET/vendetta-tools/shared/`: `.claude-plugin/plugin.json`,
 `skills/NAME`, `.mcp.json`) reaches every harness through two calls on the harness socket
-(`crates/harness`, contract 19), so the tools plugin and the harness plugins never meet.
+(`crates/harness`, contract 20), so the tools plugin and the harness plugins never meet.
 Both are idempotent, and both keep every other entry of the harness's config and its formatting; removal
 touches only what Vendetta added, never an owner's entry of the same name. The tools plugin never touches a
 harness's files, and no harness plugin reads another plugin's.
@@ -743,6 +743,7 @@ beneath every one of its `managers`, marking there the others it has.
 | `create_agent {…, model?, effort?}` | Starts the agent on that model and effort, refused before anything starts when the provider takes no such effort or a session profile names the model too. A restore starts it on them again. An agent a manager creates takes, for each it leaves out, its manager's team `choices` for the provider, else its workflows' `[team]` for its project. |
 | `create_agent {…, name?}` | `name` (one line, at most 80 characters) is the new conversation's display name: a harness declaring `names_at_launch` takes it as arguments, any other gets it as `rename_agent` gives it once its process starts, kept on its process key until its provider names the conversation; the receipt adds `name_error` when it was not saved. |
 | `create_agent {…, login?}` | `login` (`{provider, source?}`, `provider` `claude`, `codex`, `google`, or `native`, `source` `own` or `coordinator`) is the login the agent starts on; no `source` takes that provider's configured one; absent, `launch_options` `default_login`, or where a placement rule denies it, the first allowed. The harness's other logins take their configured sources (`[harnesses.ID] logins`). Refused before anything starts for a login the harness doesn't use, `login_unavailable` for `coordinator` while the coordinator can't serve it, `login_sandbox` for one that differs from what a sandbox's Sharing grants, and `login_denied` / `harness_denied` where a placement rule denies it. Kept with its launch, so a restore takes it again; `agent_info` `login` and `logins` show a running agent's. |
+| `create_agent {…, place: "auto"}` | The coordinator picks the computer, in turn ([Auto](/running/coordinator/#auto)); the answer's `place` names it, a check's too, and a caller that checks first, or waits for a clone's `job`, asks again with that `place`. A computer that refuses with nothing started passes it on to the next; `harness_not_ready` says why none is left. An uncertain answer is the launch's: no other computer is asked. This computer without a coordinator, for a `cwd` with no `project_id`, and for `placement: "terminal"`. `picked: true` is the asking worker's word to the one picked: it refuses `harness_not_ready` where the harness is missing or signed out, and `project_unreachable` where the clone's remote can't be read, also for a check, before a first message is saved. |
 | `create_agent {…, images?}` | Up to ten photos (`[{mime_type, data}]`, as `send_image` takes them), checked before anything starts, sent with `prompt` as the first message once the agent takes input: through `send_image`'s guards for a provider with native images, else as private local files the prompt names, as messaging does. Not for `placement: "terminal"`; a manager's go with a deferred brief. `files: true` says the prompt, or a manager's `task`, names files on this host: a sandbox's agent cannot read them, so it is refused there, as a chat's send of a document is, before the sandbox starts. |
 | `create_agent {…, role?}` | A named role (`[roles.NAME]`) a workflow applying in its project declares, else refused before anything starts: the agent reads its text after its base role's, and starts on its harness, model, and effort for any the create leaves out. Kept by conversation key until the conversation is deleted; the receipt adds `role_error` when it was not saved. |
 | `create_agent {…, ephemeral?}` | `ephemeral: true` makes the new conversation [ephemeral](#auto-delete) from its start, under its process key until the provider names it; the receipt adds `ephemeral`. Any caller may ask; refused for the Master and `placement: "terminal"`. |
@@ -2670,7 +2671,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-A link speaks link protocol 6 to 12 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+A link speaks link protocol 6 to 13 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
 that range is refused. The coordinator works with workers over 12 alone (`WORKERS_PROTOCOL`): one that
 speaks an older one is linked for its update.
 
@@ -2696,6 +2697,11 @@ no WebSocket) until one opens; an address that has opened stays through two such
 counted at most once a minute. One the coordinator can't judge stays listed, since devices may
 reach what it can't: a name that does not resolve there, no answer in time, no route, a
 certificate it does not trust, or a path other than `/v1`.
+
+From link protocol 13 a worker says which harnesses start on its host, at link and when that
+changes: `{"harnesses": {harnesses: [{harness, refused?}]}}`, `refused` why one does not (its program
+is missing, a placement rule denies it, it is signed out). [Auto](/running/coordinator/#auto) picks by it; of a
+worker that said nothing, each may start.
 
 ### Routing
 
@@ -2772,7 +2778,9 @@ told no such list, or whose list missed a change, is named with an `error`. Such
 way, as right after a link: with `wait_ms`, set by an action that decides by the answer, the
 coordinator waits for it so long, 10 s at most. The event of a list
 reaches the others once the coordinator has the change. A worker opens them too for
-`fleet_call` (below),
+`fleet_call` (below), `fleet_pick_place {harness, project_id?, refused?}` (the computer whose turn
+it is for a launch on `auto`, `{worker, place, checks}`: `refused` names those that refused this launch,
+and one that `checks` takes `create_agent`'s `picked`; `harness_not_ready:` with each one's reason when none is left),
 `list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?, web_address?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, and `web_address`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_chats_deleted {deleted}`
 (conversations of its own it deleted, `[{conversation, processes}]`, which the coordinator keeps
 until the worker its app is relayed to deleted its plugins' chats of them with
@@ -2822,7 +2830,7 @@ make again then, and a `shared_merge` refused. They are dropped when it leaves o
 manager of its own, a hello, join, or claim that makes its record or its run larger than 8 KiB,
 and more than 256 KiB of deleted chats waiting are refused too; of its `places`, those not
 named `host` or as a sandbox are left out, as are an `os` or `tags` no place has. Its `reads`,
-`paired`, and `plugins_state` are ignored, and its pipe to `tools:coordinator` shut. It makes no
+`paired`, `harnesses`, and `plugins_state` are ignored, and its pipe to `tools:coordinator` shut. It makes no
 runs: the `runs` and `run` places in its `list_projects` are left out of a `fleet_list`, and a
 `create_agent` it answers with the job of one is refused `provisioned_host:`. Of `secret_*` a worker
 serves approval cards alone over the coordinator's link, and these and `host_*` to the owner's
@@ -2864,7 +2872,11 @@ missing. A chat deleted there is left out.
 
 A chat's session files, its harness's own, follow the log. `log_session_at {chat}` answers `{files}`, each
 `{name, size, modified}` as the copy has it, `modified` null while the rest is to come, and `files` null
-for a chat it does not have. `log_session_pieces {chat, name}` answers `{pieces}`, each `{size, hash}`: the
+for a chat it does not have. With a `folder`, here and in the next two, it is about what the chat's project
+keeps there for all its chats, as its memory: a copy has it once, and drops it with the last chat that named it.
+The answer then says the `folder` too; one that does not is an older coordinator's, which gets no such files.
+`log_session_keep {chat, folder, names}` drops the files of a folder that are not named and answers
+`{taken}`. `log_session_pieces {chat, name}` answers `{pieces}`, each `{size, hash}`: the
 worker sends again from the first that differs. `log_session_put {chat, name, from, hash?, data?, modified?}`
 puts the next piece, 256 KiB at most, `data` packed with gzip and in base64, `hash` the SHA-256 of what is
 in it; the file ends there, so what was after `from` goes. `modified` comes with the last. It answers

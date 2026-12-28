@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 /// The place that is this worker itself.
 pub const HOST: &str = "host";
+/// The place that is no computer's name: the coordinator picks one in turn
+/// (`auto.rs`), and without a coordinator it is this computer.
+pub const AUTO: &str = "auto";
 /// The built-in project's id: every agent whose cwd is in no repository.
 pub const CHATS_ID: &str = "chats";
 
@@ -30,6 +33,8 @@ pub mod refusals {
     pub const LOGIN_DENIED: &str = "login_denied";
     /// The coordinator does not serve the login named now.
     pub const LOGIN_UNAVAILABLE: &str = "login_unavailable";
+    /// Auto picked this computer, and the harness is missing or signed out there.
+    pub const HARNESS_NOT_READY: &str = "harness_not_ready";
     /// A sandbox's agents take the logins its Sharing grants, not the one named.
     pub const LOGIN_SANDBOX: &str = "login_sandbox";
 }
@@ -330,10 +335,17 @@ pub fn create_after_job(
         }
         match job.as_ref().and_then(|job| job["state"].as_str()) {
             Some("done") => {
-                if run {
+                // One Auto picked is asked for by its name, never picked again, and named
+                // in the answer as when nothing had to be made.
+                let picked = arguments["place"] == AUTO;
+                if run || picked {
                     arguments["place"] = serde_json::json!(place);
                 }
-                return call("create_agent", arguments);
+                let mut answer = call("create_agent", arguments)?;
+                if picked && answer.is_object() && answer["place"].is_null() {
+                    answer["place"] = serde_json::json!(place);
+                }
+                return Ok(answer);
             }
             Some("failed") => anyhow::bail!(
                 "{making} {place} failed: {}",

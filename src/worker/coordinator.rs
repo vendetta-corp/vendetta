@@ -26,8 +26,9 @@ use std::{
 use vendetta_protocol::{
     Event,
     rpc::coordinator::{
-        COORDINATOR_UNREACHABLE, CoordinatorStatusReply, Join, Joined, LINK_PROTOCOL,
-        LINK_PROTOCOL_MIN, LinkHello, LinkState, ListWorkersReply, WorkerSetIcon, WorkerState,
+        COORDINATOR_UNREACHABLE, CoordinatorStatusReply, HARNESSES_PROTOCOL, Join, Joined,
+        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, LinkState, ListWorkersReply, WorkerSetIcon,
+        WorkerState,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -791,6 +792,7 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut checked = Instant::now();
     let mut devices_told = None;
+    let mut harnesses_told = None;
     let mut reads_told = None;
     let fd = std::os::fd::AsRawFd::as_raw_fd(tcp(&socket)?);
     let (result, suspended) = vendetta_base::link::drive_suspending(
@@ -966,6 +968,16 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
             if version != plugins_told {
                 link.send(&Line::Other(Own::PluginsState(plugins)))?;
                 plugins_told = version;
+            }
+            // Its harnesses, whenever another may start here.
+            if negotiated >= HARNESSES_PROTOCOL
+                && let Some(harnesses) = super::harnesses::known()
+                && harnesses_told.as_ref() != Some(&harnesses)
+            {
+                link.send(&Line::Other(Own::Harnesses {
+                    harnesses: harnesses.clone(),
+                }))?;
+                harnesses_told = Some(harnesses);
             }
             if checked.elapsed() >= check {
                 checked = Instant::now();

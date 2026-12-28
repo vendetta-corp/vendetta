@@ -151,6 +151,15 @@ fn a_workers_own_app_is_answered_with_its_own_alone() {
         );
     }
 
+    // Auto is this computer there, whoever's turn it is.
+    for _ in 0..2 {
+        let args =
+            json!({"provider": "fixture", "project_id": HERE, "place": "auto", "check_only": true});
+        let checked = call("create_agent", args);
+        assert_eq!(checked["place"], "host", "{checked}");
+        assert!(checked["refused"].is_null(), "{checked}");
+    }
+
     // A timer of a project whose place it does not name runs here, so it shows here.
     call("create_schedule", schedule("unplaced", 600, None).1);
     wait(

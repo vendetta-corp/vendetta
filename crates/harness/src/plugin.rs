@@ -412,6 +412,13 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
+    /// Whether an agent started as `_request` says has a login, by the
+    /// harness's own files: signed out only when they leave no doubt, since
+    /// Auto then passes this computer over.
+    fn sign_in(&self, _request: &crate::wire::ModelsRequest) -> crate::wire::SignIn {
+        crate::wire::SignIn::default()
+    }
+
     /// What it refuses in `profile`, beyond its declared `profile_tools`.
     fn check_profile(&self, _profile: &vendetta_protocol::Profile) -> Result<()> {
         Ok(())
@@ -861,6 +868,12 @@ pub trait Plugin: Send + Sync {
     fn session_files(&self, transcript: &Path, _id: &str) -> (PathBuf, Vec<PathBuf>) {
         let folder = transcript.parent().unwrap_or(transcript);
         (folder.to_owned(), Vec::new())
+    }
+
+    /// The folder of what the conversations of the project at `project` share, as its memory, for
+    /// one with this `transcript`; it need not be there.
+    fn project_folder(&self, _transcript: &Path, _project: &Path) -> Option<PathBuf> {
+        None
     }
 
     /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes

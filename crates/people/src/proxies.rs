@@ -149,6 +149,11 @@ impl Report {
         self.0.lock().unwrap().take().is_some()
     }
 
+    /// Whether one is kept.
+    pub fn heard(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+
     pub fn get(&self) -> Option<serde_json::Value> {
         self.0.lock().unwrap().clone()
     }

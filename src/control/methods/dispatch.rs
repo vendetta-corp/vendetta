@@ -248,6 +248,11 @@ impl Control {
                 {
                     self.require_owner_or_worker("create_agent")?;
                 }
+                if arguments["picked"] == true
+                    && let Some(refused) = super::launch::picked_refuses(&arguments)?
+                {
+                    anyhow::bail!("{refused}");
+                }
                 super::projects::file_sessions(self);
                 let first = arguments["save_first"]
                     .is_object()
