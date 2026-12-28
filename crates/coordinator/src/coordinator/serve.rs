@@ -263,7 +263,12 @@ pub fn serve() -> Result<()> {
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
-        auto: super::auto::Auto::open(state.join("auto.json"))?,
+        auto: super::auto::Auto::open(
+            state.join("auto.json"),
+            super::plugins::plugins(&config)?
+                .get(vendetta_protocol::rpc::coordinator::PLACES)
+                .is_some_and(|places| places.enabled),
+        )?,
         joined: Arc::default(),
         subscribers: subscribers.clone(),
         delivering: Default::default(),

@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{Mutex, atomic::AtomicBool},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_plugins::services;
 use vendetta_protocol::rpc::{
@@ -35,7 +35,22 @@ pub struct Auto {
     turn: Mutex<Turn>,
     /// Each worker's harnesses, by its id, as it last told them, and on which link session.
     told: Mutex<HashMap<String, (u64, Vec<HarnessHere>)>>,
+    /// Whether `coordinator.toml` runs the owner's plugin.
+    asks: bool,
+    late: Mutex<Late>,
 }
+
+/// How often in a row the plugin was too late, and until when it is not asked.
+#[derive(Default)]
+struct Late {
+    times: u32,
+    until: Option<Instant>,
+}
+
+/// Too late this often in a row, the plugin is not asked for [`PAUSE`]: each
+/// start would wait for it.
+const MOST_LATE: u32 = 3;
+const PAUSE: Duration = Duration::from_secs(60);
 
 /// How long the plugin has to name a computer.
 const NAMES_WITHIN: Duration = Duration::from_secs(2);
@@ -44,16 +59,20 @@ const NAMES_WITHIN: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Candidate {
     told: PickCandidate,
+    /// Why its agents are not known now: `told` counts none then.
+    unlisted: Option<String>,
     place: String,
     checks: bool,
 }
 
 impl Auto {
-    pub fn open(path: PathBuf) -> Result<Self> {
+    pub fn open(path: PathBuf, asks: bool) -> Result<Self> {
         Ok(Self {
             turn: Mutex::new(vendetta_protocol_rt::load_json(&path, super::MAX_STATE)?),
             path,
             told: Mutex::default(),
+            asks,
+            late: Mutex::default(),
         })
     }
 
@@ -113,15 +132,59 @@ impl Auto {
         Some(picked)
     }
 
-    /// The computer whose turn it is for `asked`, of the owner's linked and up
-    /// to date ones: one without the project clones it first.
-    fn pick(
+    /// The computer the plugin names of `candidates`, asked `now`; none, and
+    /// the log says why, when it names none of them.
+    fn named(
+        &self,
+        record: Option<&ProjectRecord>,
+        asked: &PickPlace,
+        candidates: &[Candidate],
+        now: Instant,
+    ) -> Option<String> {
+        if !self.asks {
+            return None;
+        }
+        let unlisted = candidates
+            .iter()
+            .find_map(|c| Some((&c.told.computer, c.unlisted.as_ref()?)));
+        if let Some((computer, why)) = unlisted {
+            eprintln!("Coordinator: Auto: the plugin was not asked: {computer}'s agents: {why}");
+            return None;
+        }
+        // Logged as the pause began.
+        if (self.late.lock().unwrap().until).is_some_and(|until| now < until) {
+            return None;
+        }
+        let named = named(record, asked, candidates);
+        let mut late = self.late.lock().unwrap();
+        match &named {
+            Err(error) if error.to_string().starts_with("service_timeout") => late.times += 1,
+            _ => *late = Late::default(),
+        }
+        let error = match named {
+            Ok(name) => return Some(name),
+            Err(error) => error,
+        };
+        eprintln!("Coordinator: Auto: the plugin named no computer: {error:#}");
+        if late.times >= MOST_LATE {
+            late.until = Some(now + PAUSE);
+            eprintln!(
+                "Coordinator: Auto: the plugin was too late {} times in a row, and is not asked for a minute",
+                late.times
+            );
+        }
+        None
+    }
+
+    /// The computers that can take `asked`, of the owner's linked and up to
+    /// date ones, and why each other one cannot.
+    fn candidates(
         &self,
         registry: &Registry,
         router: &Router,
         record: Option<&ProjectRecord>,
         asked: &PickPlace,
-    ) -> Result<PickedPlace> {
+    ) -> (Vec<Candidate>, BTreeMap<String, String>) {
         let of_project = asked.project_id.as_deref().filter(|id| *id != CHATS_ID);
         let clones = of_project.is_none_or(|id| id.starts_with("git:"));
         let mut candidates = Vec::new();
@@ -154,21 +217,41 @@ impl Auto {
                 Some(refused) => {
                     why.insert(worker.name, refused);
                 }
-                None => candidates.push(Candidate {
-                    checks: place == HOST && registry.speaks(&worker.id, HARNESSES_PROTOCOL),
-                    place: vendetta_projects::places::join(&worker.name, &place),
-                    told: PickCandidate {
-                        agents: (router.last_agents(&worker.id))
-                            .map_or(0, |last| last.agents.len()),
-                        has_project: of_project.is_none() || checkout(record, &worker.id).is_some(),
-                        computer: worker.name,
-                        os: worker.os,
-                        tags: worker.tags,
-                    },
-                }),
+                None => {
+                    let agents = router.agents_now(&worker.id);
+                    // A launch on its host clones what only a sandbox there has.
+                    let has_project = of_project.is_none()
+                        || checkout(record, &worker.id).as_ref() == Some(&place);
+                    candidates.push(Candidate {
+                        checks: place == HOST && registry.speaks(&worker.id, HARNESSES_PROTOCOL),
+                        place: vendetta_projects::places::join(&worker.name, &place),
+                        told: PickCandidate {
+                            agents: *agents.as_ref().unwrap_or(&0),
+                            has_project,
+                            computer: worker.name,
+                            os: worker.os,
+                            tags: worker.tags,
+                        },
+                        unlisted: agents.err().map(|error| format!("{error:#}")),
+                    });
+                }
             }
         }
-        let Some(picked) = self.next(candidates, |of| named(record, asked, of)) else {
+        (candidates, why)
+    }
+
+    /// The computer whose turn it is for `asked`, or that the plugin names: one
+    /// without the project clones it first.
+    fn pick(
+        &self,
+        registry: &Registry,
+        router: &Router,
+        record: Option<&ProjectRecord>,
+        asked: &PickPlace,
+    ) -> Result<PickedPlace> {
+        let (candidates, why) = self.candidates(registry, router, record, asked);
+        let named = |of: &[Candidate]| self.named(record, asked, of, Instant::now());
+        let Some(picked) = self.next(candidates, named) else {
             let why: Vec<(String, String)> = why.into_iter().collect();
             bail!("{}", none_starts(&asked.harness, &why));
         };
@@ -188,15 +271,15 @@ fn in_turn(candidates: &mut [Candidate], last: &str) {
     });
 }
 
-/// The candidate the coordinator's plugin names for `asked`; none when it runs
-/// none, or it names none of them in time.
+/// The candidate the coordinator's plugin names for `asked`, or why it names none
+/// of them.
 fn named(
     record: Option<&ProjectRecord>,
     asked: &PickPlace,
     candidates: &[Candidate],
-) -> Option<String> {
+) -> Result<String> {
     if !services::declares(PLACES, PICK_PLACE) {
-        return None;
+        bail!("it is not running, or does not serve {PICK_PLACE}");
     }
     let of = PickOf {
         harness: asked.harness.clone(),
@@ -210,24 +293,17 @@ fn named(
             }),
         candidates: candidates.iter().map(|c| c.told.clone()).collect(),
     };
-    let answer = serde_json::to_value(of)
-        .map_err(anyhow::Error::from)
-        .and_then(|of| {
-            let stop = AtomicBool::new(false);
-            services::call_as_worker(PLACES, PICK_PLACE, of, None, Some(NAMES_WITHIN), &stop)
-        })
-        .and_then(|answer| Ok(serde_json::from_value::<PickNamed>(answer)?.computer));
-    match answer {
-        Ok(Some(name)) if !candidates.iter().any(|c| c.told.computer == name) => {
-            eprintln!("Coordinator: Auto: the plugin named {name:?}, no computer it was given");
-            None
-        }
-        Ok(named) => named,
-        Err(error) => {
-            eprintln!("Coordinator: Auto: the plugin named no computer: {error:#}");
-            None
-        }
+    let stop = AtomicBool::new(false);
+    let of = serde_json::to_value(of)?;
+    let answer = services::call_as_worker(PLACES, PICK_PLACE, of, None, Some(NAMES_WITHIN), &stop)?;
+    let answer: Option<PickNamed> = serde_json::from_value(answer)?;
+    let Some(name) = answer.and_then(|answer| answer.computer) else {
+        bail!("its answer names none");
+    };
+    if !candidates.iter().any(|c| c.told.computer == name) {
+        bail!("it named {name:?}, which it was not given");
     }
+    Ok(name)
 }
 
 /// Where on worker `id` the project of `record` is: its host's checkout first.
@@ -271,6 +347,7 @@ mod tests {
                     agents: 0,
                     has_project: true,
                 },
+                unlisted: None,
                 place: (*name).to_owned(),
                 checks: true,
             })
@@ -281,14 +358,14 @@ mod tests {
     fn computers_take_turns_past_a_restart_and_one_that_is_away() {
         let state = tempfile::tempdir().unwrap();
         let path = state.path().join("auto.json");
-        let auto = Auto::open(path.clone()).unwrap();
+        let auto = Auto::open(path.clone(), false).unwrap();
         let next = |auto: &Auto, names: &[&str]| {
             let picked = auto.next(candidates(names), |_| None);
             picked.unwrap().told.computer
         };
         assert_eq!(next(&auto, &["c", "a", "b"]), "a");
         assert_eq!(next(&auto, &["a", "b", "c"]), "b");
-        let auto = Auto::open(path).unwrap();
+        let auto = Auto::open(path, false).unwrap();
         assert_eq!(next(&auto, &["a", "b", "c"]), "c");
         assert_eq!(next(&auto, &["a", "b", "c"]), "a");
         // B is away as its turn comes, and is not made up for it.
@@ -302,7 +379,7 @@ mod tests {
     #[test]
     fn a_plugin_names_one_of_them_and_the_turns_go_on_after_it() {
         let state = tempfile::tempdir().unwrap();
-        let auto = Auto::open(state.path().join("auto.json")).unwrap();
+        let auto = Auto::open(state.path().join("auto.json"), false).unwrap();
         let next = |names: &[&str], says: Option<&str>| {
             let picked = auto.next(candidates(names), |_| says.map(str::to_owned));
             picked.unwrap().told.computer
@@ -330,8 +407,14 @@ mod tests {
             project_id: Some("git:x/y".into()),
             refused: Vec::new(),
         };
-        let of = candidates(&["b", "a"]);
-        assert_eq!(named(None, &asked, &of), None, "no plugin");
+        let state = tempfile::tempdir().unwrap();
+        let auto = Auto::open(state.path().join("auto.json"), true).unwrap();
+        let now = Instant::now();
+        let named = |of: &[Candidate], after| {
+            auto.named(None, &asked, of, now + Duration::from_secs(after))
+        };
+        let mut of = candidates(&["b", "a"]);
+        assert_eq!(named(&of, 0), None, "it does not run yet");
         let says: &'static Mutex<Result<Value, String>> =
             Box::leak(Box::new(Mutex::new(Ok(json!({"computer": "a"})))));
         services::install(Box::new(|event| {
@@ -351,23 +434,113 @@ mod tests {
             &serde_json::from_value::<Vec<_>>(declared).unwrap(),
         )
         .unwrap();
-        assert_eq!(named(None, &asked, &of).unwrap(), "a");
+        assert_eq!(named(&of, 0).unwrap(), "a");
         for other in [
             Ok(json!({"computer": "c"})),
             Ok(json!({})),
+            Ok(Value::Null),
             Ok(json!("a")),
             Err("no".to_owned()),
         ] {
             *says.lock().unwrap() = other;
-            assert_eq!(named(None, &asked, &of), None);
+            assert_eq!(named(&of, 0), None);
         }
+        // Too late three times in a row, it is not asked for a minute, and too
+        // late again, for another.
+        let answers = || *says.lock().unwrap() = Ok(json!({"computer": "a"}));
+        let late = || *says.lock().unwrap() = Err("service_timeout: it did not answer".into());
+        for times in [2, 3] {
+            late();
+            for _ in 0..times {
+                assert_eq!(named(&of, 0), None);
+            }
+            answers();
+            assert_eq!(named(&of, 0).is_some(), times == 2);
+        }
+        assert_eq!(named(&of, 59), None);
+        late();
+        assert_eq!(named(&of, 60), None);
+        answers();
+        assert_eq!(named(&of, 119), None);
+        assert_eq!(named(&of, 120).unwrap(), "a");
+        // Not while it would be told a computer is idle that may be busy.
+        of[1].unlisted = Some("not listed yet".into());
+        assert_eq!(named(&of, 120), None);
         services::forget(1);
+    }
+
+    /// Two linked computers: what the plugin would be told of them.
+    #[test]
+    fn a_candidate_tells_its_own_agents_and_whether_its_host_has_the_project() {
+        use super::super::registry::tests::{hello, record as worker};
+        use std::sync::Arc;
+        use vendetta_base::link::agents::Teller;
+        use vendetta_protocol::rpc::projects::Checkout;
+        let state = tempfile::tempdir().unwrap();
+        let build = vendetta_protocol::BuildInfo {
+            version: "1".into(),
+            revision: None,
+            build: "b1".into(),
+        };
+        let registry = Arc::new(
+            Registry::open(state.path().join("workers.json"), build, Box::new(|_| {})).unwrap(),
+        );
+        let router = Router::new(registry.clone());
+        let auto = Auto::open(state.path().join("auto.json"), true).unwrap();
+        let ids = ["0000000000000001", "0000000000000002"];
+        let links = [("a", ids[0]), ("b", ids[1])].map(|(name, id)| {
+            registry.enroll(worker(id, name), "token").unwrap();
+            registry.link(&hello(id, "token", "b1")).unwrap();
+            let accept = Box::new(|| bail!("Nothing asks here"));
+            let side = vendetta_link::Side::Listener;
+            let (link, lines) = super::super::link::Link::new(side, accept, Box::new(|_| ()));
+            router.add(id, name, link.clone());
+            (link, lines)
+        });
+        let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
+        let shared = vendetta_protocol::peer_key("ana", &own).unwrap();
+        let list = json!([
+            {"process_key": "p", "conversation_key": own},
+            {"process_key": "q", "conversation_key": shared},
+        ]);
+        let told = Teller::default().line(&list, true).unwrap();
+        router.told(ids[0], "a", &links[0].0, told);
+        let at = |id: &str, place: &str| Checkout {
+            worker: id.into(),
+            place: place.into(),
+            ..Checkout::default()
+        };
+        let project = |id: &str| ProjectRecord {
+            checkouts: vec![at(ids[0], HOST), at(ids[1], "box")],
+            ..serde_json::from_value(json!({"id": id, "name": "y"})).unwrap()
+        };
+        let of = |id: &str| {
+            let asked = PickPlace {
+                harness: "claude".into(),
+                project_id: Some(id.into()),
+                refused: Vec::new(),
+            };
+            let (of, _) = auto.candidates(&registry, &router, Some(&project(id)), &asked);
+            assert_eq!(of.len(), 2);
+            of
+        };
+        let cloned = of("git:x/y");
+        assert_eq!(cloned[0].told.agents, 1, "the shared one runs elsewhere");
+        assert_eq!(cloned[0].unlisted, None);
+        assert!(cloned[1].unlisted.is_some(), "b has not told its agents");
+        // B's sandbox has it, and its host, where the launch goes, does not.
+        assert!(cloned[0].told.has_project);
+        assert!(!cloned[1].told.has_project);
+        // With no remote, the launch goes to the sandbox.
+        let local = of("local:x");
+        assert_eq!(local[1].place, "b/box");
+        assert!(local[1].told.has_project);
     }
 
     #[test]
     fn a_harness_is_passed_over_only_where_it_is_told_not_to_start() {
         let state = tempfile::tempdir().unwrap();
-        let auto = Auto::open(state.path().join("auto.json")).unwrap();
+        let auto = Auto::open(state.path().join("auto.json"), false).unwrap();
         assert_eq!(auto.refuses("a", "claude"), None);
         auto.told(
             "a",

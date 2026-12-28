@@ -520,7 +520,8 @@ a deletion. No table grants it.
 
 [Auto](coordinator.md#auto) takes your computers in turn. A program of your own can pick
 instead, as the plugin `places` in `coordinator.toml` on the coordinator's host. Restart the
-coordinator after you add it.
+coordinator after you add it. A script that wraps the program must `exec` it, so that the
+coordinator's stop reaches the program.
 
 ```toml
 [plugins.places]
@@ -537,10 +538,12 @@ computer can take:
 ```
 
 `project` is absent for a chat. The candidates are the computers that Auto would take, the next
-in turn first; `agents` is how many agents each lists, and one without `has_project` clones the
-project first. It answers `{"computer": "desk"}`. When it names none, names one it was not given,
-or takes longer than 2 seconds, the next in turn is taken, and the coordinator's log says why.
-When the computer it named refuses the launch, it is asked again without that one.
+in turn first; `agents` is how many agents each lists, which lags a moment behind a start or an
+end, and one without `has_project` clones the project first. It answers `{"computer": "desk"}`.
+When it names none, names one it was not given, or takes longer than 2 seconds, the next in turn
+is taken, and the coordinator's log says why. When the computer it named refuses the launch, it is
+asked again without that one. It isn't asked while a computer hasn't told its agents yet, as right
+after the coordinator starts, nor for a minute after it took too long three times in a row.
 
 This one picks the computer with the fewest agents:
 

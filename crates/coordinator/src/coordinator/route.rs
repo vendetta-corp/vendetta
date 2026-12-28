@@ -249,6 +249,13 @@ impl Router {
         self.agents.last(id)
     }
 
+    /// How many agents worker `id` lists now, without those of people who share
+    /// with it, which run elsewhere; an error while that is not known.
+    pub(super) fn agents_now(&self, id: &str) -> Result<usize> {
+        let listed = self.agents.listed(id)?;
+        Ok(listed["agents"].as_array().map_or(0, Vec::len))
+    }
+
     /// Worker `id` is no longer enrolled.
     pub(super) fn forget(&self, id: &str) {
         self.agents.forget(id);
