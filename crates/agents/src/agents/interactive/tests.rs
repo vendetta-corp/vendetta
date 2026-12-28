@@ -55,7 +55,7 @@ fn selection() -> Answer {
     }
 }
 
-struct Fixture {
+pub(in crate::agents) struct Fixture {
     _directory: tempfile::TempDir,
     client: Client,
     listener: UnixListener,
@@ -67,15 +67,19 @@ impl Fixture {
         let directory = vendetta_layers_testing::tempdir().unwrap();
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let root = directory.path().join("interactive");
-        fs::create_dir(&root).unwrap();
+        Self::at(directory, root, &agent())
+    }
+
+    /// The bridge of `agent`, in `root` of `directory`.
+    pub(in crate::agents) fn at(
+        directory: tempfile::TempDir,
+        root: PathBuf,
+        agent: &Agent,
+    ) -> Self {
+        fs::create_dir_all(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-        let agent = agent();
-        let client = Client::new(
-            &agent,
-            &crate::agents::discovery::process_start(agent.pid),
-            root,
-        )
-        .unwrap();
+        let start = crate::agents::discovery::process_start(agent.pid);
+        let client = Client::new(agent, &start, root).unwrap();
         let listener = UnixListener::bind(client.socket_path()).unwrap();
         fs::set_permissions(client.socket_path(), fs::Permissions::from_mode(0o600)).unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -86,14 +90,18 @@ impl Fixture {
         }
     }
 
-    fn response(&self, question: Option<Question>, submitted: Option<bool>) -> Value {
+    pub(in crate::agents) fn response(
+        &self,
+        question: Option<Question>,
+        submitted: Option<bool>,
+    ) -> Value {
         json!({
             "v": 1, "identity": self.client.identity, "ok": true,
             "question": question, "images_supported": true, "submitted": submitted,
         })
     }
 
-    fn serve(&self, responses: Vec<Value>) -> JoinHandle<Vec<Value>> {
+    pub(in crate::agents) fn serve(&self, responses: Vec<Value>) -> JoinHandle<Vec<Value>> {
         self.serve_bytes(
             responses
                 .into_iter()

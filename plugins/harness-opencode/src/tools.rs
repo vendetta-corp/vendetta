@@ -1,7 +1,7 @@
 //! The central tools in OpenCode: Vendetta's plugin adds each registered
-//! target's folder to `skills.paths` and its gateway entry to `mcp` when
-//! OpenCode loads it (its `config` hook), so sessions the owner starts by
-//! hand get them too. This side keeps the list of folders the plugin reads
+//! target's skills and gateway, and reads them again before each prompt, so
+//! sessions the owner starts by hand get them too and none needs a restart.
+//! This side keeps the list of folders the plugin reads
 //! (`plugins/.vendetta/tools.json`); `import` reads the owner's own skills
 //! and `mcp` in OpenCode's config. Edits keep every other entry and the
 //! file's formatting.
@@ -20,7 +20,7 @@ use vendetta_harness::{
     },
 };
 
-const HOW: &str = "Vendetta's OpenCode plugin: skills.paths and mcp.vendetta, at the next start";
+const HOW: &str = "Vendetta's OpenCode plugin: skills and mcp.vendetta, at the next prompt";
 
 /// Where `tools_register` and `tools_import` keep their files: OpenCode's config
 /// folder, or a test's own home (`VENDETTA_TEST_HARNESS_HOME`). The extension
@@ -54,87 +54,6 @@ fn read(path: &Path) -> Result<Option<String>> {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
-    }
-}
-
-/// OpenCode reads its config once at a session's start, so every running
-/// session predates a change to the skills or the gateway entry: each is named
-/// `restart`; the worker tells it once per session. A revision that changed
-/// neither (the content last seen for the target) names nobody.
-pub(crate) fn reload(
-    request: &vendetta_harness::wire::ReloadRequest,
-) -> Result<vendetta_harness::wire::Reloaded> {
-    let kept = vendetta_protocol_rt::state_directory().join("harness-opencode/applied.json");
-    let Some(seen) = changed(&kept, request) else {
-        return Ok(vendetta_harness::wire::Reloaded::default());
-    };
-    // Inside a 5 s call: the connect and the worker's hello share the 3 s, not the 60 s a plain client waits.
-    let wait = std::time::Duration::from_secs(3);
-    let socket = std::env::var_os(vendetta_protocol::SOCKET_ENV)
-        .context("the worker's control socket is not set")?;
-    let stream = vendetta_protocol_rt::bounded::connect(
-        Path::new(&socket),
-        std::time::Instant::now() + wait,
-    )?;
-    let client = vendetta_protocol_rt::Client::over_bounded(
-        stream,
-        "harness-opencode-reload",
-        wait,
-        4 << 20,
-    )?;
-    let listed = client.call_timeout("list_agents", json!({}), wait)?;
-    // Remembered once the sessions are named: a failed listing asks again.
-    let _ = remember(&kept, &seen);
-    Ok(restarting(&listed))
-}
-
-type Seen = std::collections::BTreeMap<String, String>;
-
-/// What was seen per target with `request`'s content, when it differs from
-/// the last one seen for its target (or none was kept, or it cannot be read).
-pub(crate) fn changed(
-    kept: &Path,
-    request: &vendetta_harness::wire::ReloadRequest,
-) -> Option<Seen> {
-    let now = format!("{} {}", request.skills, request.gateway);
-    let mut seen: Seen = fs::read(kept)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    if seen.get(&request.target) == Some(&now) {
-        return None;
-    }
-    seen.insert(request.target.clone(), now);
-    Some(seen)
-}
-
-pub(crate) fn remember(kept: &Path, seen: &Seen) -> Result<()> {
-    fs::create_dir_all(kept.parent().context("a file")?)?;
-    fs::write(kept, serde_json::to_vec(seen)?)?;
-    Ok(())
-}
-
-/// The sessions of OpenCode in a `list_agents` listing, as `restart`.
-pub(crate) fn restarting(listed: &Value) -> vendetta_harness::wire::Reloaded {
-    let sessions: Vec<_> = listed["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|agent| agent["provider"] == "opencode" && agent.get("shared").is_none())
-        .filter(|agent| {
-            agent["process_key"]
-                .as_str()
-                .is_none_or(vendetta_harness::native::local_key)
-        })
-        .filter_map(|agent| agent["conversation_key"].as_str())
-        .map(|key| vendetta_harness::wire::ReloadSession {
-            conversation_key: key.to_owned(),
-            state: "restart".into(),
-        })
-        .collect();
-    vendetta_harness::wire::Reloaded {
-        needed: !sessions.is_empty(),
-        sessions,
     }
 }
 
@@ -206,10 +125,26 @@ fn config_file(config: &Path) -> PathBuf {
     }
 }
 
+/// Where a config keeps its MCP servers: in `mcp.servers`, or in `mcp` itself
+/// as OpenCode 1 did, which 2 still reads. A server called `servers` has a type.
+fn servers_path(config: &Value) -> &'static [&'static str] {
+    match config["mcp"].get("servers") {
+        Some(servers) if servers.is_object() && !servers["type"].is_string() => &["mcp", "servers"],
+        _ => &["mcp"],
+    }
+}
+
+/// `config`'s MCP servers by name, where [`servers_path`] says they are.
+fn servers_of(config: &Value) -> &Value {
+    servers_path(config)
+        .iter()
+        .fold(config, |value, key| &value[key])
+}
+
 /// The servers of OpenCode's `mcp`: `remote` ones with a URL, `local` ones
 /// with a command (a wrapper of a URL is that URL).
 fn servers(config: &Value) -> Vec<vendetta_harness::wire::ImportServer> {
-    let Some(mcp) = config["mcp"].as_object() else {
+    let Some(mcp) = servers_of(config).as_object() else {
         return Vec::new();
     };
     let mut list: Vec<_> = mcp
@@ -282,12 +217,12 @@ pub(crate) fn import(config: &Path, request: &ImportRequest) -> Result<Imported>
             for name in servers {
                 if name == "vendetta" {
                     done.skipped.push(skip(name, "Vendetta's own"));
-                } else if held["mcp"].get(name).is_none() {
+                } else if servers_of(&held).get(name).is_none() {
                     done.skipped.push(skip(name, "not found"));
                 } else {
                     edited = Some(config_edit::remove(
                         edited.as_deref().unwrap_or_default(),
-                        &["mcp", name],
+                        &[servers_path(&held), &[name.as_str()]].concat(),
                     )?);
                     done.removed.servers.push(name.clone());
                 }

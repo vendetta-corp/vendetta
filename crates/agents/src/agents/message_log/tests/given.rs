@@ -135,6 +135,41 @@ fn a_message_is_the_row_its_bridge_names_once_the_transcript_has_it() {
 }
 
 #[test]
+fn a_bridge_without_a_mod_gets_a_message_under_its_id_and_names_its_row() {
+    use crate::agents::interactive::{self, tests::Fixture};
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-given-bridge");
+    // Short enough for a socket's name.
+    let state = vendetta_layers_testing::tempdir().unwrap();
+    desk.instance.set_var("XDG_STATE_HOME", state.path());
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (_, start) = agent(true);
+    let pid = std::process::id();
+    let agent = crate::agents::prompts::session_agent("fixture", pid, SESSION).unwrap();
+    let bridge = Fixture::at(state, interactive::directory().unwrap(), &agent);
+    let mut ready = bridge.response(None, None);
+    ready["text_supported"] = json!(true);
+    let served = bridge.serve(vec![ready.clone(), bridge.response(None, Some(true))]);
+    let mut send = Sending::default();
+    interactive::send_text(&agent, &start, "words", false, None, &mut send).unwrap();
+    let asked = served.join().unwrap();
+    let id = asked[1]["request"].as_str().unwrap().to_owned();
+    assert_eq!(asked[1]["op"], "text");
+    assert_eq!(send.row().unwrap().source, given::message_of(&id));
+    keeper.take_given().unwrap();
+    assert_eq!(keeper.given.values().next().unwrap().open[0].name, id);
+    ready["rows"] = json!([{"id": id, "row": "entry", "part": 0}]);
+    let served = bridge.serve(vec![ready]);
+    let told = interactive::told(&agent, &start).unwrap();
+    served.join().unwrap();
+    assert_eq!(
+        (&told.rows[0].id, told.rows[0].row.as_str()),
+        (&id, "entry")
+    );
+}
+
+#[test]
 fn messages_given_as_one_and_joined_to_a_result_each_have_their_own_place() {
     let desk = Desk::new("log-given-several");
     let _entered = desk.instance.enter();

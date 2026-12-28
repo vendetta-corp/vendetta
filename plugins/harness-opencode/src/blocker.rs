@@ -83,19 +83,29 @@ fn header(line: &[char]) -> Option<usize> {
 mod tests {
     use super::*;
 
-    const MODELS: &str = "  ┃  MSG over /models                       Select model                                     esc
+    /// OpenCode 2.6.6's, over a session with its sidebar.
+    const MODELS: &str = "   First session                   Second session                • Third session                 +
   ┃
-                                            Search
+  ┃  Find it                                                                                        Third session
   ┃
-  ┃  Google Generative AI API key is mis    Gemini 3.8 Flash
-  ┃  GOOGLE_GENERATIVE_AI_API_KEY enviro    Gemini 4 Carbon
-     ▣  Build · Nano Banana Pro             Gemini 4 Neon
-                                          ● Nano Banana Pro
-                                            Connect provider ctrl+a  Favorite ctrl+f
+                                                                                                    MCP
+     + 1 tool                                                                                       • vendetta                  Connected
+
+     ↳ General finished · child work        Search models                                    esc
+
+     Done with <background-result kind=\"    Fake
+                                        ┃ ▪ M
+     Build · M · 182ms
+                                            Free
+  ┃                                         DeepSeek V4.1 Flash 1214 Free
+  ┃  hello                                  Big Pickle
   ┃
-  ┃  Build · Nano Banana Pro Google                                         /tmp/project
-  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                                                     tab agents  ctrl+p commands    • OpenCode 1.17.7
+
+     Build · M · 20ms                       connect integration ctrl+a           favorite ctrl+f
+
+  ┃  Build · M Fake
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /tmp/project                                                 shift+tab agents  ctrl+p commands    /tmp/project
 ";
 
     #[test]
@@ -105,14 +115,14 @@ mod tests {
         };
         assert_eq!(
             text,
-            "Select model\nSearch\nGemini 3.8 Flash\nGemini 4 Carbon\nGemini 4 Neon\n● Nano Banana Pro\nConnect provider ctrl+a Favorite ctrl+f"
+            "Search models\nFake\n▪ M\nFree\nDeepSeek V4.1 Flash 1214 Free\nBig Pickle\nconnect integration ctrl+a favorite ctrl+f"
         );
     }
 
     #[test]
     fn anything_else_holds_nothing() {
-        let session = "  ┃  hello\n  ┃  Build · Nano Banana Pro Google\n  ╹▀▀▀▀▀▀▀▀\n          tab agents  ctrl+p commands    • OpenCode 1.17.7\n";
-        assert_eq!(blocker(session), None);
+        let session = MODELS.replace("esc", "   ");
+        assert_eq!(blocker(&session), None);
         assert_eq!(blocker("RAW FIXTURE READY\n$ \n"), None);
         // A reply that ends in "esc" is no header.
         assert_eq!(blocker("  ┃  press esc\n"), None);
@@ -155,6 +165,6 @@ mod tests {
 
     #[test]
     fn the_model_picker_is_dismissed_from_a_chat_with_esc() {
-        answered_from_a_chat(MODELS, "Select model");
+        answered_from_a_chat(MODELS, "Search models");
     }
 }

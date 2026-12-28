@@ -271,8 +271,8 @@ pub struct After {
     pub rows: Vec<Row>,
     /// Every chat described anew or with new rows.
     pub chats: Vec<Kept>,
-    /// The ids of deleted chats.
-    pub gone: Vec<String>,
+    /// The deleted chats.
+    pub gone: Vec<Gone>,
     pub at: Position,
     pub more: bool,
 }

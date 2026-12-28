@@ -43,7 +43,7 @@ impl Router {
                 match self.prompt_target(
                     index,
                     update.sequence,
-                    Duration::from_secs(30),
+                    crate::timer("RESUME_READY", Duration::from_secs(30)),
                     update
                         .album_target
                         .as_ref()

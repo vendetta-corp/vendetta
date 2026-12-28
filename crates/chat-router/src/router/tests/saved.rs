@@ -866,7 +866,7 @@ fn a_message_cancelled_as_its_last_try_was_refused_is_told_as_its_worker_says() 
     for ran in [true, false] {
         let (directory, there, harness) = desk();
         let mut router = at_desk(&directory, &harness);
-        router.send_timeout = Duration::from_secs(3);
+        router.send_timeout = Duration::from_secs(1);
         there.lock().unwrap().saves = true;
         there.lock().unwrap().keeps = ran.then_some("read");
         say(&harness, &router, 1, "sentinel");

@@ -208,6 +208,9 @@ enum Operation<'a> {
     },
     Text {
         text: &'a str,
+        /// The id the message log has it by.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<&'a str>,
     },
     Interrupt {
         /// Send now: only while a prompt the bridge holds still waits.
@@ -552,22 +555,23 @@ pub fn send_text(
     preflight().map_err(|_| rejection("Native text preflight was rejected"))?;
     // A Mod bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
-    let has_mod = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
-    let request = match has_mod {
+    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    let request = match capabilities.names_messages {
         true => message
             .give(agent, process_start, text)
             .map_err(|_| rejection("The message could not be noted as given"))?,
         false => None,
     };
-    let operation = if has_mod {
+    let request = request.as_deref();
+    let operation = if capabilities.has_mod {
         Operation::Submit {
             text,
             require_idle,
             naming,
-            request: request.as_deref(),
+            request,
         }
     } else {
-        Operation::Text { text }
+        Operation::Text { text, request }
     };
     let response = client.send(operation).inspect_err(|error| {
         if error.is::<OpenedDialog>() {
@@ -658,7 +662,7 @@ pub(super) fn typed_alone(agent: &Agent, start: &str, command: &str) -> Result<b
     }
 }
 
-/// What a Mod said became of the prompts it accepted, by command id, newest last.
+/// What a bridge said became of the prompts it accepted, by command id, newest last.
 #[derive(Debug, Default)]
 pub(super) struct Told {
     pub(super) fates: Vec<(String, Delivery)>,
@@ -668,8 +672,8 @@ pub(super) struct Told {
 
 pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
     ensure!(
-        crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
-        "Only a harness with a Mod reports prompt fates"
+        crate::agents::harness::capabilities(agent.provider.as_str()).names_messages,
+        "Only a harness that names messages tells of them"
     );
     let client = Client::new(agent, start, directory()?)?;
     let response = client
@@ -780,13 +784,13 @@ pub fn choose(agent: &Agent, start: &str, model: Option<&str>, effort: Option<&s
 }
 
 /// Ends the agent's running turn through its native bridge, as Escape does.
-/// Withdraws a prompt a Mod still holds, by the command id it accepted it
-/// under: `Ok` once withdrawn; a rejection (see [`rejected`]) when the Mod no
+/// Withdraws a prompt a bridge still holds, by the command id it accepted it
+/// under: `Ok` once withdrawn; a rejection (see [`rejected`]) when it no
 /// longer held it, as once it reached the agent; any other error when what
 /// became of it is unknown. Never repeated.
 pub fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
-        return Err(rejection("Only a Mod withdraws a held prompt"));
+    if !crate::agents::harness::capabilities(agent.provider.as_str()).saves_messages {
+        return Err(rejection("Its bridge gives no held prompt back"));
     }
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
@@ -1400,7 +1404,7 @@ fn read_response(mut within: Within<'_>, limit: usize) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 mod todo_tests {

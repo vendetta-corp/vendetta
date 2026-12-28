@@ -615,7 +615,10 @@ program the worker does not find; `undeclared`: those it finds whose plugin is i
   screen does), `system_instructions` (its extension
   or Mod adds the owner's workflows to each root session's system prompt; otherwise the worker
   sends them ahead of a first prompt or brief), `launch_instructions` (it takes them as a
-  launch argument at start and at each resume: Codex's `developer_instructions`).
+  launch argument at start and at each resume: Codex's `developer_instructions`), `names_messages`
+  (a message goes to it under the message log's id, which names its record), `saves_messages` (its
+  bridge tells what became of each message by that id, gives it back, and runs one given again
+  once), `restarts_unknown` (an agent whose state stays unknown is restarted once nothing is open).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
 - `launchable`: it has `launch`, the config launches it, and its program (its
   `[harnesses.ID] command`, else its id) is found.
@@ -669,7 +672,7 @@ folder another harness also scans, but for Codex's links, which the link itself 
 
 A folder that is not there yet, or is read-only, still registers; the harness loads it once it appears. A container's worker registers the targets of the host's `tools_report` for that container only, and removes one only when it leaves the report.
 
-`tools_reload {target, dir, revision, skills, gateway}` tells a harness the folder changed: `skills` is a `sha256:` digest over the folder's skill names and content hashes, sorted, and `gateway` whether `.mcp.json` names the gateway. It decides from these alone, never from the folder's files. It answers `{needed, sessions: [{conversation_key, state}]}` with `state` `reloading`, `pending` or `restart`; a session that must restart (Claude without its Mod, any OpenCode session) is noted once per conversation, not once per revision. A harness that picks changes up on its own answers `needed: false`.
+`tools_reload {target, dir, revision, skills, gateway}` tells a harness the folder changed: `skills` is a `sha256:` digest over the folder's skill names and content hashes, sorted, and `gateway` whether `.mcp.json` names the gateway. It decides from these alone, never from the folder's files. It answers `{needed, sessions: [{conversation_key, state}]}` with `state` `reloading`, `pending` or `restart`; a session that must restart (Claude without its Mod) is noted once per conversation, not once per revision. A harness that picks changes up on its own answers `needed: false`.
 
 `tools_import {op: "list"}` answers `{harness, skills, servers}`: each skill `{name, description,
 path, real_path, files, bytes}` (`path` is the entry in the harness's folder, often a link; `real_path` is where it resolves, the same for every harness linking one skill), each server `{name, state, url?, headers?, hint?}`. `state` is `importable`
@@ -836,14 +839,16 @@ its own log; the coordinator answers its own app, on a connection whose hello na
 and the app plugin alone: any other plugin, an agent, and a call over the coordinator's link are
 refused `owner_only`.
 
+A chat another person shares is read from [the sharer's log](#a-shared-chats-log).
+
 | Method | Answer |
 |---|---|
-| `chat_log` | `{computers: [{worker, at?, as_of_ms?, failed?, earlier}]}`: whose logs can be read here (`worker` is empty for one with no coordinator), where each stands, and when one that is off was last there. `failed`: that one's can't be read now. `earlier`: how many logs it lost are read here with it. |
+| `chat_log {people?}` | `{computers: [{worker, at?, as_of_ms?, failed?, earlier}]}`: whose logs can be read here (`worker` is empty for one with no coordinator), where each stands, and when one that is off was last there. `failed`: that one's can't be read now. `earlier`: how many logs it lost are read here with it. |
 | `chat_log_chats {worker, after?, limit?}` | `{chats: [{id, harness, conversation?, project?, title?, created_ms, n, at_ms, read_n, said?}], more}`, the last active first, 500 at most; `after` is the last one's `[at_ms, id]`. `said` is the row of its newest message or reply outside routine team updates, else the newest of those, 2,000 characters at most. |
 | `chat_log_page {worker, chat, before?, limit?}` | `{rows, more, at}`: rows before the place `before`, or the newest, oldest first; 50, 200 at most, and fewer long ones. On the newest page the messages still waiting come last. |
 | `chat_log_row {worker, chat, key?, until_ms?}` | `{row?}`: the row `key`, or the last with a place that was said by `until_ms`; none in a chat that is gone. |
 | `chat_log_changes {worker, after, open}` | `{rows, chats, gone, at, more, earlier}` after the place `after`: whole rows of the chats `open` (32 at most), every changed chat in short, and the deleted ones' ids. `behind`: this log has not come as far; keep what is there. `anew`: the place is none of this log's; read its chats anew. |
-| `chat_log_file {worker, hash, offset?}` | `{data?}`: up to 512 KB of a stored file, base64; none when it is not here. |
+| `chat_log_file {worker, chat?, hash, offset?}` | `{data?}`: up to 512 KB of a stored file, base64; none when it is not here. |
 
 A row has `key`, its name in the chat, which never changes; `n`, its place, from 1 on without
 holes, none while a message waits; and `rev`, its last change: of two, the higher is the row now. `source` names
@@ -855,6 +860,20 @@ call's row, its `data` `{call, allowed, by}` (`by` `owner`, `rule` or `unknown`)
 place (`at`) is given back as it came. A kept chat is deleted with `delete_agent` and its
 conversation key, also when no agent is listed for it. While its computer is off
 the deletion [waits](#deletions-that-wait), as any.
+
+### A shared chat's log
+
+`chat_log {people: true}` lists instead who shares something with this person, each as `worker`
+`person:NAME`; one who is away has `failed` and `as_of_ms`. The other methods take that `worker` and are
+answered by the sharer's worker at that moment, `conversation` as this worker lists it. The coordinator's app, relayed
+to the worker, may call them for people's logs alone. `chat_log {worker: "person:NAME"}` is the event.
+
+The sharer's worker checks each call: the chat is in a sandbox project shared with the caller, and of the
+sandbox that has that name now, not of a removed one. Any other chat, or one there is none of, is
+`share_none`; among those `open` its id is in `gone`. A place from before the shares changed is `anew`. Rows have messages and their sender, replies and
+their pictures, thinking, questions, answers, and of a tool call its name, `line`, and end. Every other
+row is of kind `withheld`, with its `key`, `n`, `rev`, and `at_ms` alone. So is a message its agent has not
+read yet, and a team update, which no person sees. `chat_log_file` names the `chat` whose reply has the picture.
 
 ### A sandbox's transcripts
 
@@ -1430,6 +1449,7 @@ only these, with the caller's shares applied:
   `build` a hash of the running executable (a person whose `build` differs from the
   admin's is `outdated`);
   `subscribe` to `agents`, `history`, `teams`, `transcripts`, `prompts`, `shares`, and `people`;
+  `chat_log` events come with `transcripts`, when a chat shared with the caller has something new;
 - `list_agents`, `list_history`, `overview`, and `prompts`, filtered to what is shared
   with the caller, each entry with `share` `{id}` and nothing of who else sees it;
   `teams` `{teams: [{manager, members, team_updates}], managers}`, only the shared managers
@@ -1440,6 +1460,7 @@ only these, with the caller's shares applied:
   connection only, checked against what each names now; `read_final` on references it
   was given; `create_agent {project, provider?, name?, model?, effort?}` in a project
   shared with it;
+- `chat_log` and the methods with it, for [shared chats](#a-shared-chats-log);
 - `leave_share {id}`;
 - `chat_people`, `person_notes`, and `add_person_note` for a conversation shared with it
   ([Notes between people](#notes-between-people)), the note written as the caller;
@@ -2509,7 +2530,7 @@ is not cached), never in a session working, asking, or awaiting approval, and ne
 same content; a revision that moved only for tools changes nothing and answers `needed: false`. Done is the Mod registering again; then the chat gets the note "Reloaded to pick up
 new tools" ([`agent_note`](#annotations-and-notes)), or once, for a session the reload could not
 reach, "Restart this conversation to use the new tools". A session waiting carries the
-`reload_pending` annotation. A harness that loads its config once (OpenCode) names every running session `restart`; the worker notes each once per session, never once per
+`reload_pending` annotation. The worker notes a `restart` once per session, never once per
 revision. A tool that comes, changes, or goes needs no reload: the gateway tells Claude
 `notifications/tools/list_changed`.
 

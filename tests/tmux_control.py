@@ -400,7 +400,7 @@ while True:
                 if result:
                     return result
                 time.sleep(.03)
-            raise AssertionError(message)
+            raise AssertionError(message() if callable(message) else message)
 
         def launches():
             if not launch_log.exists():
@@ -1499,6 +1499,8 @@ while True:
             restarted_public = rpc.call('list_agents')['agents']
             assert restarted_public == [], 'Reused native IDs resurrected stale handles'
             for previous in managed_before.values():
+                if previous['provider'] == 'claude':
+                    continue  # below
                 stale = rpc.call('send_message', {'id': previous['id'], 'text': 'stale'})
                 assert stale['rejected'] and not stale['submitted'], stale
             rpc.call('create_agent', {
@@ -1506,6 +1508,23 @@ while True:
                 'tmux_session': old_session['id'],
             }, error=True)
             assert tmux('list-windows', '-a', '-F', '#{session_name}:#{window_index}') == 'replacement-server:0'
+            # The worker saves a message to a Claude whose conversation it knows, and starts it again;
+            # one that never named its conversation has none to go on with.
+            claudes = [previous for previous in managed_before.values() if previous['provider'] == 'claude']
+            count = len(launches())
+            for previous in sorted(claudes, key=lambda one: bool(one['session_id'])):
+                sent = rpc.call('send_message', {'id': previous['id'], 'text': 'saved'})
+                if previous['session_id']:
+                    assert sent['submitted'] and sent['delivery'] == 'waiting', (previous, sent)
+                else:
+                    assert sent['rejected'] and not sent['submitted'], (previous, sent)
+            known = [one['session_id'] for one in claudes if one['session_id']]
+            assert known == [archive_ids['claude']] and len(claudes) == 2, claudes
+            launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
+                              lambda: f"no Claude started: {rpc.call('prompts')}", timeout=30)
+            assert_native_launch(launch, 'claude', ['--resume', str(claude_transcript)])
+            assert len(launches()) == count + 1, launches()[count:]
+            print('PASS a message to a Claude gone with its server starts it again in its conversation')
             rpc.close()
             rpc = None
             print('PASS removed physical placement field rejects after server restart without creating windows')

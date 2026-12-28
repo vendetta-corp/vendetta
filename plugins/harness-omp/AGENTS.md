@@ -90,5 +90,5 @@ The worker gives omp sockets, never a token; without a shared login nothing chan
 
 ## Validation
 
-`bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/omp.test.ts`;
+`bun test tests/omp.test.ts`;
 `cargo test -p vendetta-harness-omp`.

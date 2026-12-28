@@ -36,7 +36,6 @@ tests/slot cargo clippy --workspace --all-targets --locked -- -D warnings
 The omp and OpenCode extensions:
 
 ```sh
-bun install --frozen-lockfile --ignore-scripts
 tests/slot bun test tests/omp.test.ts tests/opencode.test.ts
 ```
 

@@ -112,6 +112,30 @@ pub fn read(prompt: &str) -> Option<Origin> {
     read_line(text.trim_start().lines().next()?.trim_end())
 }
 
+/// How a team update opens, also where its first line was cut short.
+const UPDATE: &str = "Vendetta team update:";
+
+/// `prompt` as a person its agent is shared with may read it: without what Vendetta told the agent
+/// about a secret, a line, and without a team update or a change of its team, which go on to the end.
+/// Empty when that was all of it; none where it has none of them. Another's line that opens so goes quoted.
+pub fn without_notices(prompt: &str) -> Option<String> {
+    let is_secret = |line: &str| line.trim().starts_with(SECRETS);
+    let is_update = |line: &str| {
+        [UPDATE, TEAM_CHANGE]
+            .iter()
+            .any(|own| line.trim().starts_with(own))
+    };
+    let lines = || prompt.split_inclusive(LINE_BREAKS);
+    lines().find(|line| is_secret(line) || is_update(line))?;
+    let lines = lines().take_while(|line| !is_update(line));
+    let rest: String = lines.filter(|line| !is_secret(line)).collect();
+    let said = crate::sharing::read_sender(&rest).map_or(&*rest, |(_, said)| said);
+    Some(match said.trim().is_empty() {
+        true => String::new(),
+        false => rest,
+    })
+}
+
 /// What an agent gets of `text`, a prompt from `origin`: each line that opens
 /// as Vendetta's own do and is not `origin`'s to write quoted, `> ` before it.
 /// What the worker sends in its own name begins with its line. A slash
@@ -227,6 +251,39 @@ pub fn opens_as_ours(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_go_and_the_rest_stays() {
+        let told = format!("{SECRETS} the owner allowed WORDS (request r).");
+        let sent = "Vendetta: from \"Ana\".";
+        for (prompt, rest) in [
+            (told.clone(), Some(String::new())),
+            (format!("{sent}\n{told}"), Some(String::new())),
+            (format!("Go on\n\n{told}\n"), Some("Go on\n\n".into())),
+            (format!("{told}\nGo on"), Some("Go on".into())),
+            (format!("{sent}\nGo on"), None),
+            (
+                format!("{TEAM_UPDATE}\n\n- B: WORDS\n"),
+                Some(String::new()),
+            ),
+            (format!("{sent}\n{TEAM_UPDATE}\nB"), Some(String::new())),
+            (TEAM_UPDATE[..40].into(), Some(String::new())),
+            (
+                format!("Go on\n{TEAM_UPDATE}\n\nWORDS"),
+                Some("Go on\n".into()),
+            ),
+            (
+                format!("{TEAM_CHANGE} B left.\n\nC joined."),
+                Some(String::new()),
+            ),
+            (format!("{} Lead it.", Own::ManagerBrief.line()), None),
+            (written(&Origin::owner(), TEAM_UPDATE), None),
+            // Another's words, quoted as `written` does.
+            (written(&Origin::owner(), &told), None),
+        ] {
+            assert_eq!(without_notices(&prompt), rest, "{prompt}");
+        }
+    }
     use crate::rpc::conversation::Via;
     use crate::sharing::{Sender, with_sender};
 
