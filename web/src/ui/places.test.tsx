@@ -68,7 +68,8 @@ test("a new agent starts on Auto, whose chat says which computer it got, until t
   await user.click(chat.getByRole("button", { name: "Start the agent in vendetta" }));
   await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ project_id: recordId("vendetta"), place: "auto" })]));
   expect((await launched())[0]).not.toHaveProperty("login");
-  // The computer picked, as the chat words its start.
+  // Its chat opened, and names the computer picked.
+  await waitFor(() => expect(location.hash).toMatch(/^#\/topic\//));
   await waitFor(() => expect(screen.getByRole("main")).toHaveTextContent("gpu-rig"));
 
   go("#/project/vendetta");
