@@ -188,7 +188,7 @@ pub fn runs(key: &str) -> Runs {
                 asks: agent["state"] == "approval",
             });
         }
-        // One in both or neither: an agent that is not listed and has not ended is just starting.
+        // Listed as a past one that has not ended, it is just starting.
         match snapshot.history.iter().flatten().find(is) {
             Some(entry) if entry["exited"] != true => Runs::Unknown,
             _ => Runs::Ended,
@@ -221,10 +221,24 @@ pub(in crate::people::sandboxes) fn has_ended(key: &str, pid: u32, start: &str) 
     }
 }
 
-/// Whether the agent `key` names by its process, this host's key of a sandbox's, surely ended.
+/// Whether the agent `key` names by its process, this host's key of a sandbox's, surely ended. One
+/// just started is in no list yet: its sandbox looks at the process itself.
 pub fn is_gone(key: &str) -> bool {
-    let process = sandbox_identity(key).and_then(|(_, inner)| process_identity(inner));
-    process.is_some_and(|(_, _, pid, start)| has_ended(key, pid, start))
+    let Some((name, inner)) = sandbox_identity(key) else {
+        return false;
+    };
+    let Some((_, _, pid, start)) = process_identity(inner) else {
+        return false;
+    };
+    let Some(link) = links().and_then(|links| links.get(name)) else {
+        return has_ended(key, pid, start);
+    };
+    let asked = || link.call("process_gone", json!({"process_key": inner}), CALL);
+    match side(&link) {
+        Side::Told if has_ended(key, pid, start) => asked().is_ok_and(|told| told["gone"] == true),
+        Side::Still => true,
+        _ => false,
+    }
 }
 
 /// A connection to the agent of a conversation, with its handle there.

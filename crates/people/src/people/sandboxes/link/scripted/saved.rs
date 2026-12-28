@@ -92,6 +92,30 @@ fn a_message_goes_to_the_agent_of_its_conversation_under_the_hosts_id() {
 }
 
 #[test]
+fn an_agent_no_list_names_yet_is_gone_only_when_its_sandbox_says_so() {
+    let (_folder, instance) = host("sandbox-saved-starting");
+    let _entered = instance.enter();
+    let linked = linked(&[
+        ("list_agents", Ok(json!({"agents": []}))),
+        ("list_history", Ok(json!({"entries": []}))),
+        ("process_gone", Ok(json!({"gone": false}))),
+    ]);
+    running(&linked);
+    only(&linked);
+    let inner = agent()["process_key"].as_str().unwrap().to_owned();
+    let process = sandbox_key("m", &inner).unwrap();
+    assert!(!is_gone(&process));
+    assert_eq!(
+        linked.sandbox.asked("process_gone"),
+        [json!({"process_key": inner})]
+    );
+    linked
+        .sandbox
+        .answer("process_gone", Ok(json!({"gone": true})));
+    assert!(is_gone(&process));
+}
+
+#[test]
 fn a_sandbox_that_does_not_answer_has_no_agent_that_ended() {
     let (_folder, instance) = host("sandbox-saved-unknown");
     let _entered = instance.enter();
