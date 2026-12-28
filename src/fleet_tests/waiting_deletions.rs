@@ -860,6 +860,8 @@ fn heard_until_gone(first: Vec<Result<Value, &'static str>>) -> Vec<Value> {
     let key = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
     let there = worker_key(&b.id, &key).unwrap();
     a.owner("delete_agent", json!({"agent": there}));
+    // Told of it: from here on, none shown is that it is gone.
+    shows(&a, &[(&there, "waits")]);
     let heard = Arc::new(Mutex::new(Vec::new()));
     let state = vendetta_coordinator::coordinator::state_directory;
     let state = coordinator.world.run(state);
