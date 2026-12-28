@@ -5,8 +5,9 @@
 
 use std::{
     collections::{BTreeSet, HashSet},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// What wakes the loop early: directories it watches, each watched once.
@@ -183,9 +184,22 @@ impl Written {
     }
 }
 
-/// The longest a watched directory goes unread: a change inotify does not
-/// report (a file's time set alone) is seen within it.
+/// The longest a watched file or folder goes without a look of its own, for a change inotify
+/// does not report.
 pub const BACKSTOP: Duration = Duration::from_secs(10);
+
+/// The longest a folder whose own times stay the same goes unread: only a file's time set alone,
+/// or one written in place where inotify is not, waits for it.
+const UNREAD: Duration = Duration::from_secs(5 * 60);
+
+/// A folder's identity and times, which any file made, renamed or removed in it changes.
+type FolderStamp = (u64, SystemTime, (i64, i64));
+
+fn folder_stamp(directory: &Path) -> Option<FolderStamp> {
+    let metadata = std::fs::metadata(directory).ok()?;
+    let changed = (metadata.ctime(), metadata.ctime_nsec());
+    Some((metadata.ino(), metadata.modified().ok()?, changed))
+}
 
 /// Whether one directory may have changed, so a caller reads it again only
 /// then rather than on every pass.
@@ -194,12 +208,17 @@ pub struct Changes {
     wake: Option<Wake>,
     directory: PathBuf,
     read: Option<Instant>,
+    /// The folder as it was when last said to have changed, and when it was last looked at.
+    stamp: Option<FolderStamp>,
+    looked: Option<Instant>,
 }
 
 impl Changes {
     /// Whether `directory` may have changed since the last call that said
-    /// so: on the first, whenever a change was seen in it, when it cannot be
-    /// watched (it does not exist yet), and at least every [`BACKSTOP`].
+    /// so: on the first, whenever a change was seen in it, while it does not
+    /// exist, and at least every [`UNREAD`]. Its files are the caller's to
+    /// read; here only the folder itself is looked at, on every call where it
+    /// cannot be watched and every [`BACKSTOP`] where it is.
     pub fn maybe(&mut self, directory: &Path) -> bool {
         if self.directory != directory {
             *self = Self {
@@ -211,12 +230,24 @@ impl Changes {
         // A watch just added saw nothing written before it.
         let before = wake.watching(directory);
         wake.watch(&HashSet::from([directory.to_owned()]));
-        let seen = wake.changed(directory) || !before;
-        if seen || self.read.is_none_or(|at| at.elapsed() >= BACKSTOP) {
-            self.read = Some(Instant::now());
-            return true;
+        let seen = wake.changed(directory);
+        let watched = before && wake.watching(directory);
+        let due = |at: Option<Instant>, every| at.is_none_or(|at| at.elapsed() >= every);
+        if watched && !seen && !due(self.looked, BACKSTOP) {
+            return false;
         }
-        false
+        self.looked = Some(Instant::now());
+        let stamp = folder_stamp(directory);
+        let changed = watched && seen
+            || stamp.is_none()
+            || stamp != self.stamp
+            || !before && wake.watching(directory)
+            || due(self.read, UNREAD);
+        if changed {
+            self.stamp = stamp;
+            self.read = self.looked;
+        }
+        changed
     }
 }
 
@@ -517,29 +548,6 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_is_read_again_only_after_a_change_in_it() {
-        let dir = vendetta_layers_testing::tempdir().unwrap();
-        let watched = dir.path().join("history");
-        let mut changes = Changes::default();
-        // Not there yet: read every time, then watched once it is.
-        assert!(changes.maybe(&watched));
-        assert!(changes.maybe(&watched));
-        std::fs::create_dir(&watched).unwrap();
-        assert!(changes.maybe(&watched));
-        assert!(!changes.maybe(&watched));
-        std::fs::write(watched.join("entry.json"), "[]").unwrap();
-        assert!(changes.maybe(&watched));
-        assert!(!changes.maybe(&watched));
-        std::fs::rename(watched.join("entry.json"), watched.join("moved.json")).unwrap();
-        assert!(changes.maybe(&watched));
-        std::fs::remove_file(watched.join("moved.json")).unwrap();
-        assert!(changes.maybe(&watched));
-        assert!(!changes.maybe(&watched));
-        changes.read = Some(Instant::now() - BACKSTOP);
-        assert!(changes.maybe(&watched));
-    }
-
-    #[test]
     fn a_named_wake_counts_only_that_file() {
         let dir = vendetta_layers_testing::tempdir().unwrap();
         let mut wake = Wake::named("vendetta.toml");
@@ -661,5 +669,37 @@ mod tests {
             "recreated records folder did not wake on write"
         );
         assert_eq!(wake.written().paths, BTreeSet::from([record]));
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_directory_is_read_again_only_after_a_change_in_it() {
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let watched = dir.path().join("history");
+        let mut changes = Changes::default();
+        // Not there yet: read every time, then watched once it is.
+        assert!(changes.maybe(&watched));
+        assert!(changes.maybe(&watched));
+        std::fs::create_dir(&watched).unwrap();
+        assert!(changes.maybe(&watched));
+        assert!(!changes.maybe(&watched));
+        std::fs::write(watched.join("entry.json"), "[]").unwrap();
+        assert!(changes.maybe(&watched));
+        assert!(!changes.maybe(&watched));
+        std::fs::rename(watched.join("entry.json"), watched.join("moved.json")).unwrap();
+        assert!(changes.maybe(&watched));
+        std::fs::remove_file(watched.join("moved.json")).unwrap();
+        assert!(changes.maybe(&watched));
+        assert!(!changes.maybe(&watched));
+        // Looked at again, the folder is as it was: its files stay unread, but not for ever.
+        changes.looked = Some(Instant::now() - BACKSTOP);
+        assert!(!changes.maybe(&watched));
+        changes.read = Some(Instant::now() - UNREAD);
+        changes.looked = changes.read;
+        assert!(changes.maybe(&watched));
     }
 }

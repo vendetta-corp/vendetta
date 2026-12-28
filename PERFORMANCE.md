@@ -126,8 +126,14 @@ changes is kept for a bounded time, never forever.
 - Listing plugins resolved `/proc/self/exe` and searched `PATH` for every plugin on every call:
   453 readlinks and ~650 stats per 2 s. The executable's path is read once, a program lookup
   kept 10 s (`crates/plugins/src/lib.rs`, `has_program`). Live: readlink 2,265 → 105 per 10 s.
-- An unchanged history folder's listing is reused for at most 2 s: the Overview statted every
-  transcript (~2,200) on each call; live it now stats ~24.
+- An unchanged history folder's listing is reused for up to 60 s: the Overview statted every
+  transcript (~2,200) on each call; live it now stats ~24. Every writer there renames its file in,
+  which changes the folder's own times. `file_wake::Changes` likewise looks at the folder alone
+  before its backstop has a caller read every file.
+- What was observed of a process stays so: its journal, once found, is remembered
+  (`history::was_observed`), not looked for by every listing for every row.
+- A live transcript is looked at once inotify tells of a write in its folder
+  (`file_wake::Wake::quiet`), else every 10 s; the publisher looked at each every 250 ms.
 - `list_projects` read the config ~274 times per call; it now reads it once.
 - A conversation's title is asked for when a file its harness named changed, at most every 5 s,
   off the scan. One not recorded yet, which its harness looks through its folders for, is asked
