@@ -2,6 +2,7 @@
 //! request, and giving each conversation's, one at a time and in their order, until its agent
 //! has it. What the log says is where it goes on after any crash.
 
+use super::hearing;
 use super::prompts::{close_shown, deliver, owners_own};
 use super::*;
 use std::sync::{Condvar, Mutex};
@@ -142,7 +143,7 @@ pub(in crate::control::methods) fn soon(conversation: &str) {
 }
 
 /// Shows `message` as its row has it.
-fn show(control: &Control, message: &Message) {
+pub(super) fn show(control: &Control, message: &Message) {
     if let Some(prompts) = &control.prompts {
         let now = chrono::Utc::now().timestamp_millis();
         prompts.lock().unwrap().keep(message, now);
@@ -208,6 +209,7 @@ fn holds_up(message: &Message) -> Option<InputBlockReason> {
         .iter()
         .take_while(|other| other.request != message.request)
         .filter(|other| other.conversation_key() == message.conversation_key())
+        .filter(|other| !hearing::steps_aside(other))
         .find_map(|other| other.reason().or_else(|| last(&other.request)))
 }
 
@@ -423,6 +425,13 @@ fn save(
     };
     show(control, &message);
     // From here on it is saved: whatever happens, that is what its sender hears.
+    if !message.kept.recordings.is_empty() {
+        let _ = message.wait(InputBlockReason::Transcribing);
+        inbox::changed();
+        let message = inbox::find(request).ok().flatten().unwrap_or(message);
+        show(control, &message);
+        return Ok(Some(named(stands(control, &args.id, &message), &message)));
+    }
     let first = claim.is_some()
         && !ended
         && !control.archives.contains_key(&args.id)
@@ -432,7 +441,8 @@ fn save(
             messages
                 .iter()
                 .take_while(before)
-                .all(|other| other.conversation_key() != conversation || !unread(control, other))
+                .filter(|other| other.conversation_key() == conversation)
+                .all(|other| !unread(control, other) || hearing::steps_aside(other))
         });
     if first {
         let sent = give(control, &args.id, &message, false);
@@ -480,15 +490,25 @@ fn written(
         }
         false => control.prompt_origin(args.origin.clone())?,
     };
-    let text = if control.already_written() {
+    let owners = owners_own(control, name, args.origin.as_ref())?;
+    // Its sender's lines are written once it has all its words.
+    let hears = !args.recordings.is_empty();
+    ensure!(!hears || owners, super::prompts::NOT_HEARD);
+    // What is said is never a command; what is typed before it may be.
+    let said = hears && hearing::said_first(&args.text, &args.recordings);
+    let text = if hears || control.already_written() {
         args.text.clone()
     } else {
         vendetta_protocol::prompt_lines::written(&origin, &args.text)
     };
-    if never_taken(&text) {
+    if !said && never_taken(&text) {
         return Ok(Err(InputBlockReason::NativeInspection));
     }
-    if !vendetta_protocol::text_ok(&text, 64 * 1024) {
+    let takes = match hears {
+        true => text.len() <= 64 * 1024 && hearing::fit(&text, &args.recordings),
+        false => vendetta_protocol::text_ok(&text, 64 * 1024),
+    };
+    if !takes {
         return Ok(Err(InputBlockReason::Unavailable));
     }
     if !attached::are_kept(&args.files) {
@@ -496,8 +516,8 @@ fn written(
     }
     let kept = Kept {
         origin,
-        owners: owners_own(control, name, args.origin.as_ref())?,
-        command: text.trim_start().starts_with('/'),
+        owners,
+        command: !said && text.trim_start().starts_with('/'),
         schedule: control.schedule_sent(args),
         naming: control.naming.clone(),
         to: None,
@@ -506,6 +526,7 @@ fn written(
         starts_by: None,
         starts: None,
         files: args.files.clone(),
+        recordings: args.recordings.clone(),
     };
     Ok(Ok((text, kept)))
 }
@@ -1104,7 +1125,7 @@ pub(crate) fn start(
 
 /// Starts to give each conversation the first of its messages that waits, when it is time; until
 /// when there is nothing to do.
-fn pass(
+pub(super) fn pass(
     tmux_socket: &Path,
     scans: Option<&vendetta_agents::agents::handle::SharedScan>,
     shown: &mut bool,
@@ -1134,12 +1155,26 @@ fn pass(
         .lock()
         .unwrap()
         .retain(|request, _| messages.iter().any(|message| message.request == *request));
+    hearing::forget(&messages);
     let mut rests = LOOKS;
     let mut seen = HashSet::new();
     for message in messages {
         let conversation = message.conversation_key();
         if seen.contains(&conversation) || message.state == inbox::State::Given && !unread(&message)
         {
+            continue;
+        }
+        if let Some(left) = hearing::holds(&message) {
+            if !left.is_zero() {
+                seen.insert(conversation);
+                rests = rests.min(left);
+            } else if message.reason() != Some(InputBlockReason::NotTranscribed)
+                && message.wait(InputBlockReason::NotTranscribed).is_ok()
+                && let (Ok(Some(now)), Some(prompts)) = (inbox::find(&message.request), &prompts)
+            {
+                let at_ms = chrono::Utc::now().timestamp_millis();
+                prompts.lock().unwrap().keep(&now, at_ms);
+            }
             continue;
         }
         let gone = message.state == inbox::State::Given && !message.its_process_runs();
@@ -1695,6 +1730,10 @@ pub(super) fn edit_prompt(control: &mut Control, name: &str, arguments: Value) -
     );
     ensure!(!never_taken(&text), InputBlockReason::NativeInspection);
     ensure!(
+        message.kept.recordings.is_empty(),
+        "A voice message can't be changed before it is transcribed; cancel it and send another"
+    );
+    ensure!(
         message.kept.files.is_empty(),
         "A message with files can't be changed; cancel it and send another"
     );
@@ -1752,7 +1791,7 @@ fn take_back(control: &Control, message: &Message) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use inbox::State;
     use vendetta_agents::agents::{discovery, message_log, owner::Owner, prompts};
@@ -1761,13 +1800,13 @@ mod tests {
     const CHAT: &str = "0b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c11";
 
     /// A worker of its own with an open log, and its owner.
-    struct Desk {
+    pub(in super::super) struct Desk {
         directory: tempfile::TempDir,
-        instance: std::sync::Arc<vendetta_instance::Instance>,
+        pub(in super::super) instance: std::sync::Arc<vendetta_instance::Instance>,
     }
 
     impl Desk {
-        fn new(name: &str) -> Self {
+        pub(in super::super) fn new(name: &str) -> Self {
             vendetta_layers_testing::serve();
             let directory = vendetta_layers_testing::tempdir().unwrap();
             let instance = vendetta_instance::Instance::new(name);
@@ -1787,7 +1826,7 @@ mod tests {
             Control::new(host).owner(Owner::Always)
         }
 
-        fn begin(&self) -> Control {
+        pub(in super::super) fn begin(&self) -> Control {
             vendetta_agents::agents::message_log::begin();
             vendetta_agents::agents::message_log::start().unwrap();
             vendetta_agents::agents::prompts::install(Default::default());
@@ -1799,7 +1838,7 @@ mod tests {
         save_first(control, provider, (CHAT, CHAT), ("words", &[], &[]), waits)
     }
 
-    fn stands(request: &str) -> (inbox::State, Option<InputBlockReason>) {
+    pub(in super::super) fn stands(request: &str) -> (inbox::State, Option<InputBlockReason>) {
         let message = inbox::find(request).unwrap().expect("saved");
         (message.state, message.reason())
     }
@@ -2020,7 +2059,7 @@ mod tests {
     }
 
     /// A past conversation its owner writes to, by the handle of a history listing.
-    fn past(control: &mut Control, boot: &str) -> String {
+    pub(in super::super) fn past(control: &mut Control, boot: &str) -> String {
         let entry: history::Entry = serde_json::from_value(json!({
             "provider": BRIDGED, "session_id": CHAT, "pid": 1, "process_start": "1", "boot": boot,
             "server": "", "pane": "", "tmux_session": "p", "project": "p", "title": "t", "cwd": "/",
@@ -2441,6 +2480,7 @@ mod tests {
             starts_by: None,
             starts: None,
             files: Vec::new(),
+            recordings: Vec::new(),
         };
         for (request, log_first, cancelled) in [
             ("restart-first", false, false),

@@ -114,7 +114,7 @@ impl Segmented for Command {
             |chunk| {
                 ensure!(
                     output.len() + chunk.len() <= MAX_TEXT_BYTES,
-                    "Transcription command printed oversized text"
+                    crate::NotHeard::new("Transcription command printed oversized text")
                 );
                 output.extend_from_slice(chunk);
                 Ok(ControlFlow::<()>::Continue(()))
@@ -123,7 +123,7 @@ impl Segmented for Command {
         drop(child);
         let _ = writer.join();
         let text = String::from_utf8(output)
-            .map_err(|_| anyhow!("Transcription command printed invalid UTF-8"))?;
+            .map_err(|_| crate::NotHeard::new("Transcription command printed invalid UTF-8"))?;
         crate::bounded_text(text)
     }
 }
@@ -159,6 +159,17 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(text, format!("{size} en"));
+    }
+
+    /// A silent recording is so for good; a program that fails may do better later.
+    #[test]
+    fn printing_nothing_is_an_answer_and_failing_is_not() {
+        let not_heard =
+            |script: &str| crate::NotHeard::of(&run(&backend(script, 5)).unwrap_err()).is_some();
+        assert!(not_heard("cat >/dev/null"));
+        assert!(not_heard("cat >/dev/null; printf ' \\n'"));
+        assert!(not_heard("head -c 70000 /dev/zero"));
+        assert!(!not_heard("cat >/dev/null; exit 1"));
     }
 
     #[test]

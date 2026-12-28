@@ -3,10 +3,13 @@
 
 Uses an owned tmux server, an owned worker with the app plugin, an isolated CLAUDE_CONFIG_DIR with
 the Mod installed, and a synthetic loopback model. First each kind of slash command goes to an idle
-Claude with a text behind it, and all of them settle. Then numbered messages go to one Claude Code
+Claude with a text behind it, and all of them settle. Then a voice
+note keeps its place before a text while it is transcribed, and lets one go ahead once its app is
+gone for a while. Then numbered messages go to one Claude Code
 session, some of them commands or text that starts with a slash, each under a request id of its own:
 from a caller of the worker, which sends one again under the same id until it hears that it was
-accepted, some with a file that has to be there afterwards, and from a paired device of the app, which sends again what it is told was lost. Meanwhile
+accepted, some with a file that has to be there afterwards, and from a paired device of the app, which
+sends again what it is told was lost, some of them voice notes a stand-in transcribes. Meanwhile
 the worker, the app plugin, the Mod's helper, its program, the Mod and Claude itself are killed or
 replaced at random moments, Claude resumed after. In the end every message is in Claude's transcript
 once and in the log as read; one that was on its way as Claude died may be told as "may have
@@ -25,6 +28,7 @@ it once. A chat whose message was sent before it was closed stays closed.
 
 `claude_saved.py [COUNT [SEED]]`; the seed of a run is printed.
 """
+import base64
 import collections
 import contextlib
 import hashlib
@@ -63,6 +67,19 @@ MARK = re.compile(r'SAVEDMSG (\d{4})')
 COMMANDS = ('/rename one', '/context', '/usage', '/model haiku', '/compact', '/mcp', '/tmp is no command')
 # Of a message that a restart of the app met on its way, when nothing sends it again by itself.
 CUT_SHORT = 'A previous owner update was interrupted. It will not be replayed.'
+# Says the number of a voice note, told by its length in tenths of a second, once no file holds it up.
+CLIPS = ((800, 9500), (600, 8000), (3, 0))
+STAND_IN = '''import pathlib, struct, sys, time
+wav = sys.stdin.buffer.read()
+rate = struct.unpack('<I', wav[24:28])[0]
+size = struct.unpack('<I', wav[wav.index(b'data') + 4:][:4])[0]
+tenths = round(size / 2 / rate * 10)
+while pathlib.Path(sys.argv[1]).exists():
+    time.sleep(.05)
+number = next(first + tenths - least for least, first in %r if tenths >= least)
+# One is silent.
+print('SAVEDMSG %%04d' %% number if number != 8004 else '')
+''' % (CLIPS,)
 chance = random.Random(SEED)
 
 
@@ -137,6 +154,19 @@ def words(number):
     return {3: f'/tmp {text}', 7: f'/rename {text}'}.get(number % 10, text)
 
 
+class Note(str):
+    """The words of a message that goes as a voice note."""
+
+    def attachment(self):
+        number = int(MARK.search(self).group(1))
+        tenths = next(number - first + least for least, first in CLIPS if number >= first)
+        data = bytes(3200 * tenths)
+        wav = (b'RIFF' + (36 + len(data)).to_bytes(4, 'little') + b'WAVEfmt ' + (16).to_bytes(4, 'little')
+               + b'\1\0\1\0' + (16000).to_bytes(4, 'little') + (32000).to_bytes(4, 'little')
+               + b'\2\0\x10\0data' + len(data).to_bytes(4, 'little') + data)
+        return {'kind': 'voice', 'mime': 'audio/wav', 'data': base64.b64encode(wav).decode(), 'duration': tenths // 10 + 1}
+
+
 class Device:
     """A paired device of the app: it keeps what it sent until the app says it has it, and sends
     that, and whatever the app says was lost, again under the same id. What the app refuses while
@@ -159,7 +189,8 @@ class Device:
     def post(self, request, text):
         with contextlib.suppress(OSError):
             if self.client and not self.held:
-                self.client.send({'type': 'send', 'client_id': request, 'topic': self.chat, 'text': text})
+                said = {'attachments': [text.attachment()]} if isinstance(text, Note) else {'text': text}
+                self.client.send({'type': 'send', 'client_id': request, 'topic': self.chat, **said})
 
     def hold(self, held):
         """Holds what it sends, or sends what it held: to a dead Claude it would have the router
@@ -196,7 +227,7 @@ class Device:
                 self.ids[frame['id']] = frame['client_id']
             elif frame['type'] == 'outcome' and frame['outcome'] == 'rejected' and frame.get('reason'):
                 refused = self.ids.pop(frame['id'], None)
-                if refused in self.sent:
+                if refused in self.sent and refused in self.accepted:
                     self.refused[frame['reason']] += 1
                     request = str(uuid.uuid4())
                     self.accepted[request] = self.accepted.pop(refused)
@@ -281,7 +312,8 @@ def main():
         # Programs of its own, which an install replaces.
         binary = root / 'bin/vendetta'
         binary.parent.mkdir()
-        for program in ('vendetta', 'vendetta-harness-claude', 'vendetta-terminal-tmux', 'vendetta-app'):
+        for program in ('vendetta', 'vendetta-harness-claude', 'vendetta-terminal-tmux', 'vendetta-app',
+                        'vendetta-speech'):
             shutil.copy2(BUILT / program, binary.parent)
         harness = binary.with_name('vendetta-harness-claude')
         config = root / 'claude-config'
@@ -294,9 +326,13 @@ def main():
         (config / 'settings.json').write_text('{}')
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         port = free_port()
+        (root / 'transcribe.py').write_text(STAND_IN)
+        gate = root / 'transcribes-later'
         (root / 'config.toml').write_text(
             owned_worker.tmux_table(socket) + f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
-            f'public_url = "wss://example.invalid:{port}/v1"\n')
+            f'public_url = "wss://example.invalid:{port}/v1"\n'
+            f'[plugins.speech.transcription]\nprovider = "command"\n'
+            f'command = ["{sys.executable}", "{root / "transcribe.py"}", "{gate}"]\n')
         state = root / 'state'
         state.mkdir(mode=0o700)
         env = {key: value for key, value in os.environ.items()
@@ -307,7 +343,7 @@ def main():
                    XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
                    VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1',
-                   VENDETTA_TEST_INBOX_STARTED_MS='15000')
+                   VENDETTA_TEST_INBOX_STARTED_MS='15000', VENDETTA_TEST_HEARING_MS='4000')
         for variable, name in (('XDG_DATA_HOME', 'd'), ('XDG_CACHE_HOME', 'k')):
             (root / name).mkdir(mode=0o700)
             env[variable] = str(root / name)
@@ -349,7 +385,7 @@ def main():
                 text = words(number)
                 if number % 3 == 0:
                     accepted[request] = number
-                    device.send(request, text)
+                    device.send(request, Note(text) if number % 6 == 0 else text)
                     time.sleep(random.choice((0, 0, .1, .5)))
                     continue
                 files = {}
@@ -442,6 +478,62 @@ def main():
         device = Device(port, token, chat, accepted)
         wait(lambda: device.client, lambda: 'The device did not connect')
 
+        def app_plugins():
+            return [pid for pid, command in children(workers[-1][1].pid) if 'vendetta-app' in command]
+
+        def connected():
+            with contextlib.suppress(OSError, EOFError, ValueError, AssertionError):
+                client = Client(port)
+                client.send({'type': 'hello', 'token': token})
+                return client, client.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
+
+        def transcribes():
+            client, snapshot = connected() or (None, {})
+            if client:
+                client.close()
+            return snapshot.get('features', {}).get('transcription')
+        wait(transcribes, lambda: 'The app has no transcription')
+
+        def said():
+            return [int(number) for file in transcripts() for line in file.read_text().splitlines()
+                    for number in MARK.findall(line) if json.loads(line).get('type') == 'user' and number[0] == '8']
+
+        def row(request):
+            return logged([request]).get(request)
+
+        asked = [str(uuid.uuid4()) for _ in range(4)]
+        gate.touch()
+        device.send(asked[0], Note('SAVEDMSG 8000'))
+        wait(lambda: row(asked[0]) == ('waiting', 'transcribing'), lambda: f'{row(asked[0])}')
+        device.send(asked[1], 'SAVEDMSG 8001')
+        wait(lambda: row(asked[1]), lambda: 'The text behind a voice note has no row')
+        time.sleep(6)  # sleep-ok: longer than one nobody transcribes holds up others
+        assert (row(asked[0]), row(asked[1])[0], said()) == (('waiting', 'transcribing'), 'waiting', []), \
+            (row(asked[0]), row(asked[1]), said())
+        gate.unlink()
+        wait(lambda: settled(asked[:2]), lambda: f'{row(asked[0])} {row(asked[1])}')
+        assert said() == [8000, 8001], said()
+        gate.touch()
+        device.send(asked[2], Note('SAVEDMSG 8002'))
+        wait(lambda: row(asked[2]) == ('waiting', 'transcribing'), lambda: f'{row(asked[2])}')
+        stopped = app_plugins()
+        for pid in stopped:
+            os.kill(pid, signal.SIGSTOP)
+        control.call('send_message', {'id': saving()['id'], 'text': 'SAVEDMSG 8003', 'request': asked[3]})
+        wait(lambda: settled(asked[3:]), lambda: f'{row(asked[3])}')
+        assert row(asked[2]) == ('waiting', 'not_transcribed'), row(asked[2])
+        gate.unlink()
+        for pid in stopped:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGCONT)
+        wait(lambda: settled(asked[2:]), lambda: f'{row(asked[2])}', timeout=90)
+        assert said() == [8000, 8001, 8003, 8002], said()
+        silent = str(uuid.uuid4())
+        device.send(silent, Note('SAVEDMSG 8004'))
+        wait(lambda: row(silent) == ('refused', 'not_heard'), lambda: f'{row(silent)}')
+        device.sent.pop(silent, None)
+        print('PASS a voice note keeps its place while it is transcribed, is refused when silent, and holds up nothing without its app', flush=True)
+
         sender = threading.Thread(target=sending)
         sender.start()
         killed = collections.Counter()
@@ -467,9 +559,6 @@ def main():
                               if agent['conversation_key'] == key]
                 return len(listed) == 1 and listed[0]['pid'] == claude()
 
-        def app_plugins():
-            return [pid for pid, command in children(workers[-1][1].pid) if 'vendetta-app' in command]
-
         def firsts():
             # Of the first messages, by their number.
             rows = log_rows(state, root / 'log-firsts')
@@ -477,12 +566,6 @@ def main():
             marked = [(MARK.search(text), row, why) for _, text, row, why in rows or ()]
             return rows and [(int(mark.group(1)), row, why) for mark, row, why in marked
                              if mark and mark.group(1).startswith('9')]
-
-        def connected():
-            with contextlib.suppress(OSError, EOFError, ValueError, AssertionError):
-                client = Client(port)
-                client.send({'type': 'hello', 'token': token})
-                return client, client.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
 
         def kill_one(app):
             if app:
@@ -694,7 +777,7 @@ def main():
                         else:
                             topic = topics[hashed[key]]
                             devices.append(Device(port, token, topic, sent))
-                            devices[-1].send(request, text)
+                            devices[-1].send(request, Note(text) if number % 2 == 0 else text)
                     time.sleep(chance.uniform(0, 3))  # sleep-ok: anywhere from the row to the message taken
                     kill_one(number % 3 == 0 and chance.random() < .5)
                 before = {9500 + chosen.index(key) for key in shut}

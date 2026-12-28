@@ -2600,6 +2600,7 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         starts: None,
         cancelled: false,
         files: Vec::new(),
+        recordings: Vec::new(),
     };
     let chat = (agent.provider.to_string(), agent.session_id.clone());
     let sent = inbox::accept(&chat, "sent", "words", &kept).unwrap();

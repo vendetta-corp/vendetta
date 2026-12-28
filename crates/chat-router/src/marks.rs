@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::app_wire::{CueEdit, Mark, MarkRect, MarkStroke, SubtitleRole};
+use crate::places::Words;
 use vendetta_app_wire::{quoted_json as json, single_line};
 use vendetta_media::subtitles::Cue;
 
@@ -168,6 +169,22 @@ pub struct Voice {
     pub message: bool,
     /// Each spoken mark note, by mark number.
     pub notes: BTreeMap<u32, String>,
+}
+
+/// A spoken note: its words, or the recording whose words go there.
+#[derive(Clone, Copy)]
+enum Spoken<'a> {
+    Words(&'a str),
+    Place(&'a str),
+}
+
+impl Spoken<'_> {
+    fn write(self, out: &mut Words) {
+        match self {
+            Self::Words(words) => out.push_str(&json(words)),
+            Self::Place(id) => out.place(id.to_owned(), true),
+        }
+    }
 }
 
 /// What a marked item is.
@@ -416,6 +433,19 @@ impl Pending {
         render(&self.marks, &self.items, &self.pictures, &voice)
     }
 
+    /// [`Self::block`] before its recordings are transcribed, each named by `id`.
+    pub(crate) fn block_to_hear(&self, id: impl Fn(&Clip) -> String) -> Words {
+        let clips = self.clips.iter();
+        let ids: Vec<_> = clips.map(|clip| (clip.mark, id(clip))).collect();
+        let notes = ids.iter();
+        let notes = notes.filter_map(|(mark, id)| Some(((*mark)?, Spoken::Place(id))));
+        compose(
+            (&self.marks, &self.items, &self.pictures),
+            ids.iter().any(|(mark, _)| mark.is_none()),
+            &notes.collect(),
+        )
+    }
+
     /// What each clip said, by its mark (`None` for the message's text).
     pub(crate) fn transcripts(&self) -> Vec<(Option<u32>, String)> {
         let Some(heard) = &self.heard else {
@@ -483,11 +513,21 @@ fn region(mark: &Mark, media: &Media) -> Option<(f64, f64, f64, f64)> {
 /// are the marked pictures' mark numbers in attachment order: picture K is
 /// image K of the prompt.
 pub fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>], voice: &Voice) -> String {
-    let mut out = format!(
+    let notes = voice.notes.iter();
+    let notes = notes.map(|(mark, note)| (*mark, Spoken::Words(note)));
+    compose((marks, items, pictures), voice.message, &notes.collect()).text
+}
+
+fn compose(
+    (marks, items, pictures): (&[Mark], &[Item], &[Vec<u32>]),
+    spoken_message: bool,
+    notes: &BTreeMap<u32, Spoken<'_>>,
+) -> Words {
+    let mut out = Words::from(format!(
         "{START}the owner marked {} {} you sent. Act on each numbered note.",
         items.len(),
         if items.len() == 1 { "thing" } else { "things" }
-    );
+    ));
     match pictures.len() {
         0 => {}
         1 => {
@@ -525,10 +565,10 @@ pub fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>], voice: &Voi
     }) {
         out.push_str(SUGGESTED);
     }
-    if voice.message {
+    if spoken_message {
         out.push_str(SPOKEN_MESSAGE);
     }
-    if voice.message || !voice.notes.is_empty() {
+    if spoken_message || !notes.is_empty() {
         out.push_str(SPOKEN);
     }
     for (index, item) in items.iter().enumerate() {
@@ -564,7 +604,7 @@ pub fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>], voice: &Voi
         }
         for mark in marks.iter().filter(|mark| mark.blob == item.id) {
             if is_cue_mark(mark) {
-                render_cue(&mut out, mark, item, voice.notes.get(&mark.number));
+                render_cue(&mut out, mark, item, notes.get(&mark.number).copied());
                 continue;
             }
             let _ = write!(out, "\n- Mark {}", mark.number);
@@ -606,12 +646,13 @@ pub fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>], voice: &Voi
             {
                 let _ = write!(out, "; image {}", picture + 1);
             }
-            let spoken = voice.notes.get(&mark.number);
+            let spoken = notes.get(&mark.number).copied();
             if !mark.note.is_empty() || spoken.is_none() {
                 let _ = write!(out, ". Note: {}", json(&mark.note));
             }
             if let Some(spoken) = spoken {
-                let _ = write!(out, ". Spoken note: {}", json(spoken));
+                out.push_str(". Spoken note: ");
+                spoken.write(&mut out);
             }
             if let Some(stroke) = &mark.stroke {
                 let _ = write!(out, "\n  Highlight path (width {:.4}):", stroke.width);
@@ -626,7 +667,7 @@ pub fn render(marks: &[Mark], items: &[Item], pictures: &[Vec<u32>], voice: &Voi
 
 /// A cue mark's lines: what to do to which cue of which track, the notes,
 /// then the cue's text and the owner's.
-fn render_cue(out: &mut String, mark: &Mark, item: &Item, spoken: Option<&String>) {
+fn render_cue(out: &mut Words, mark: &Mark, item: &Item, spoken: Option<Spoken<'_>>) {
     let Some(track) = item
         .tracks
         .iter()
@@ -674,12 +715,9 @@ fn render_cue(out: &mut String, mark: &Mark, item: &Item, spoken: Option<&String
         let _ = write!(out, " Note: {}", json(&mark.note));
     }
     if let Some(spoken) = spoken {
-        let _ = write!(
-            out,
-            "{}Spoken note: {}",
-            if mark.note.is_empty() { " " } else { ". " },
-            json(spoken)
-        );
+        out.push_str(if mark.note.is_empty() { " " } else { ". " });
+        out.push_str("Spoken note: ");
+        spoken.write(out);
     }
     if mark.cue_edit != Some(CueEdit::Add)
         && let Some(current) = current
@@ -1007,12 +1045,8 @@ fn parse_cue(
         }
         None => rest,
     };
-    if let Some(rest) = rest.strip_prefix(" Spoken note: ") {
-        let (said, rest) = json_string(rest)?;
-        if !rest.is_empty() {
-            return None;
-        }
-        spoken = Some(said);
+    if let Some(rest) = rest.strip_prefix(" Spoken note:") {
+        spoken = spoken_note(rest)?;
     } else if !rest.is_empty() {
         return None;
     }
@@ -1029,6 +1063,15 @@ fn parse_cue(
     Some((mark, spoken))
 }
 
+/// What follows a spoken note's label: its words, or none while it is still transcribed.
+fn spoken_note(text: &str) -> Option<Option<String>> {
+    if text.trim().is_empty() {
+        return Some(None);
+    }
+    let (said, rest) = json_string(text.strip_prefix(' ')?)?;
+    rest.is_empty().then_some(Some(said))
+}
+
 /// A JSON string at the start of `text`, and what follows it.
 fn json_string(text: &str) -> Option<(String, &str)> {
     if !text.starts_with('"') {
@@ -1042,7 +1085,7 @@ fn json_string(text: &str) -> Option<(String, &str)> {
 /// A mark's line, and its spoken note when it has one.
 fn parse_mark(text: &str, path: Option<&str>, item: &Parsed) -> Option<(Mark, Option<String>)> {
     const TYPED: &str = ". Note: ";
-    const SPOKEN: &str = ". Spoken note: ";
+    const SPOKEN: &str = ". Spoken note:";
     // The place before the notes has no quotes, so the first label is theirs.
     let typed = text.find(TYPED);
     let spoken_at = text.find(SPOKEN);
@@ -1056,13 +1099,7 @@ fn parse_mark(text: &str, path: Option<&str>, item: &Parsed) -> Option<(Mark, Op
     };
     let spoken = match rest {
         "" => None,
-        rest => {
-            let (spoken, rest) = json_string(rest.strip_prefix(SPOKEN)?)?;
-            if !rest.is_empty() {
-                return None;
-            }
-            Some(spoken)
-        }
+        rest => spoken_note(rest.strip_prefix(SPOKEN)?)?,
     };
     let digits = head.bytes().take_while(u8::is_ascii_digit).count();
     let number: u32 = head[..digits].parse().ok()?;

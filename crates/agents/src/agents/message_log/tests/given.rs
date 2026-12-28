@@ -674,6 +674,7 @@ fn kept(command: bool) -> inbox::Kept {
         starts: None,
         cancelled: false,
         files: Vec::new(),
+        recordings: Vec::new(),
     }
 }
 

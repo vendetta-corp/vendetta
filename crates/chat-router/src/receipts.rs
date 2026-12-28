@@ -124,6 +124,22 @@ impl Receipts {
         self.away_chats.clear();
     }
 
+    /// The owner's message that waits as `prompt`.
+    pub(super) fn followed_as(&self, prompt: &str) -> Option<(Destination, String)> {
+        let tracked = self.tracked.get(prompt)?;
+        Some((tracked.destination.clone(), tracked.message.clone()))
+    }
+
+    pub(super) fn follows(&self, message: &str) -> bool {
+        self.tracked
+            .values()
+            .any(|tracked| tracked.message == message)
+    }
+
+    pub(super) fn order_of(&self, prompt: &str) -> u64 {
+        self.tracked.get(prompt).map_or(0, |tracked| tracked.sent)
+    }
+
     fn followed(&self) -> Vec<Followed> {
         let mut tracked: Vec<_> = self.tracked.iter().collect();
         tracked.sort_by_key(|(_, tracked)| tracked.sent);
@@ -154,6 +170,17 @@ pub struct Listed {
     /// Why it waits, saved, in the worker.
     #[serde(default)]
     why: Option<InputBlockReason>,
+    /// The recordings whose words it waits for.
+    #[serde(default)]
+    recordings: Vec<String>,
+}
+
+impl Listed {
+    /// The recordings a waiting one lacks the words of.
+    pub(super) fn lacks(&self) -> Option<(&str, &[String])> {
+        (self.delivery == Some(Receipt::Waiting) && !self.recordings.is_empty())
+            .then_some((&self.prompt, &self.recordings))
+    }
 }
 
 #[derive(Deserialize)]
@@ -758,6 +785,8 @@ impl Router {
                 .receipts
                 .tracked
                 .iter()
+                // One without its words needs this router.
+                .filter(|(prompt, _)| !self.hearing.has(prompt))
                 .min_by_key(|(_, tracked)| tracked.sent)
                 .map(|(prompt, _)| prompt.clone())
             && let Some(oldest) = self.receipts.tracked.remove(&oldest)
@@ -824,6 +853,7 @@ impl Router {
         if !unanswered.is_empty() {
             self.receipts.unanswered = Some(Instant::now());
         }
+        self.hearing.follow(listed.iter(), &unanswered);
         let deliveries: HashMap<&str, Receipt> = listed
             .iter()
             .filter_map(|listed| Some((listed.prompt.as_str(), listed.delivery?)))

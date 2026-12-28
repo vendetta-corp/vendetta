@@ -461,6 +461,7 @@ mod tests {
             "harness_call",
             "harness_logo",
             "harnesses",
+            "hear_prompt",
             "host_create",
             "host_destroy",
             "host_list",
