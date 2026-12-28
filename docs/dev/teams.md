@@ -17,7 +17,7 @@ The owner's rules: change only when asked; add new ones here.
 - `delete_agent` refuses a member another manager leads, and a manager with members.
 - A member that never took a prompt has no history entry: deleting it drops it from its team once stopped; `delete` and `release` accept a key only a team holds.
 - Agents a manager creates take its team's model and effort for their provider, else its workflows' `[team]` (`[workflows.default.team]` for the owner's own), unless named. The owner sets a team's in the chooser and apps; a manager sets only its own, when the owner asks.
-- A new manager's first prompt, once it takes input, is its brief. A manager that did not ask is told of team changes through `send_message`'s guards. A refused or failed notice never undoes the change and is never retried.
+- A new manager's first prompt, once it takes input, is its brief. Where first messages are saved, so is it, before the start, and its row says whether the manager has it (`inbox::brief_saved`): never write a second one beside it. A manager that did not ask is told of team changes through `send_message`'s guards. A refused or failed notice never undoes the change and is never retried.
 
 ### Display
 

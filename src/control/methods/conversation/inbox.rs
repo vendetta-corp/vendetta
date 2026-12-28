@@ -643,14 +643,35 @@ pub(in crate::control::methods) fn first_went(
     }
 }
 
-/// Whether the brief of the new manager `conversation` is saved and still to go.
-pub(in crate::control::methods) fn brief_waits(conversation: &str) -> bool {
+/// Whether the new manager `conversation` has its brief from here, or gets it: its row says so also
+/// when the worker ended before that was noted with its team.
+pub(in crate::control::methods) fn brief_saved(conversation: &str) -> bool {
+    saved_brief(conversation).is_some()
+}
+
+fn saved_brief(conversation: &str) -> Option<Message> {
+    let inner = vendetta_protocol::sandbox_identity(conversation).map_or(conversation, |at| at.1);
+    let (_, chat) = vendetta_protocol::conversation_identity(inner)?;
     let brief = vendetta_protocol::prompt_lines::Own::ManagerBrief.origin();
-    inbox::unsettled().is_ok_and(|messages| {
-        messages.iter().any(|message| {
-            message.kept.origin == brief && message.conversation_key() == conversation
-        })
+    inbox::find(chat).ok().flatten().filter(|message| {
+        let ended = [inbox::State::Refused, inbox::State::Cancelled].contains(&message.state);
+        message.kept.origin == brief && !ended
     })
+}
+
+/// Has the brief of the new manager `conversation` say its team as it is now, by what `brief` makes
+/// of its request; whether it still waited, so that it does.
+pub(in crate::control::methods) fn brief_again(
+    conversation: &str,
+    brief: impl FnOnce(Option<&str>) -> String,
+) -> bool {
+    let Some(saved) =
+        saved_brief(conversation).filter(|saved| saved.state == inbox::State::Waiting)
+    else {
+        return false;
+    };
+    let text = brief(vendetta_agents::agents::teams::request_in(&saved.text));
+    matches!(inbox::edit(&saved.request, &text), Ok(Some(_)))
 }
 
 /// The first message saved under `chat` does not go: nothing runs for it. Whether that is noted.
@@ -1774,6 +1795,64 @@ mod tests {
         drop_first(CHAT);
         let refused = (inbox::State::Refused, Some(InputBlockReason::NotStarted));
         assert_eq!(stands(CHAT), refused);
+    }
+
+    #[test]
+    fn a_new_managers_brief_is_saved_before_it_starts_and_counts_as_its_brief() {
+        let desk = Desk::new("brief-saved");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let there = vendetta_protocol::sandbox_key("demo", &conversation).unwrap();
+        assert!(!brief_saved(&conversation));
+        let first = |control: &mut Control, words: &str| {
+            save_first(control, BRIDGED, (CHAT, CHAT), (words, &[], &[]), true)
+        };
+        assert!(
+            owner
+                .as_brief("work", &[], Some("Ship it"), false, None, first)
+                .unwrap()
+        );
+        let saved = inbox::find(CHAT).unwrap().unwrap();
+        let brief = vendetta_protocol::prompt_lines::Own::ManagerBrief.origin();
+        assert_eq!(saved.kept.origin, brief);
+        let request = vendetta_agents::agents::teams::request_in(&saved.text);
+        assert_eq!(request, Some("Ship it"));
+        // A change of its team does not send it again.
+        assert!(brief_saved(&conversation) && brief_saved(&there));
+        // Its brief says the team it has by then, and what was asked.
+        let now = |request: Option<&str>| format!("now: {}", request.unwrap());
+        assert!(brief_again(&conversation, now));
+        assert_eq!(inbox::find(CHAT).unwrap().unwrap().text, "now: Ship it");
+    }
+
+    #[test]
+    fn a_brief_that_never_went_and_a_plain_first_message_are_no_brief() {
+        let desk = Desk::new("brief-refused");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let first = |control: &mut Control, words: &str| {
+            save_first(control, BRIDGED, (CHAT, CHAT), (words, &[], &[]), true)
+        };
+        owner
+            .as_brief("work", &[], None, false, None, first)
+            .unwrap();
+        drop_first(CHAT);
+        assert!(!brief_saved(&conversation));
+        // Nor is one that ended written anew.
+        assert!(!brief_again(&conversation, |_| "later".into()));
+        let other = "7b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c22";
+        save_first(
+            &mut owner,
+            BRIDGED,
+            (other, other),
+            ("words", &[], &[]),
+            true,
+        )
+        .unwrap();
+        let other = vendetta_protocol::conversation_key("", BRIDGED, 0, "", other);
+        assert!(!brief_saved(&other));
     }
 
     #[test]

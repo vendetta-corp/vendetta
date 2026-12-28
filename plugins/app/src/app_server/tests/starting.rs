@@ -2106,6 +2106,37 @@ fn a_saved_first_message_goes_from_its_computer_and_outlasts_a_long_start() {
     }
 }
 
+/// A manager's request is saved in its brief before the chat is there, and goes from its computer.
+#[test]
+fn a_managers_brief_is_saved_before_its_chat_and_goes_from_its_computer() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let went = || json!({"outcome":"sent","row":{"source":"r","ts_ms":42}});
+    let calls = saving(socket_path.clone(), started, |_| json!([]), went);
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"m","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"claude","manager":true,"task":"Tidy up"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    let topic = reply["value"]["topic"].as_str().unwrap().to_owned();
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    let chat = carried(&fixture, &topic);
+    let calls = calls.lock().unwrap().clone();
+    let creates = of(&calls, "create_agent");
+    assert_eq!(creates.len(), 2);
+    assert_eq!(creates[0]["task"], "Tidy up");
+    assert!(creates[1]["task"].is_null() && creates[1]["save_first"].is_null());
+    let given = of(&calls, "deliver_first");
+    assert!(!given.is_empty());
+    for given in given {
+        assert!(given["prompt"].is_null());
+        assert_eq!(given["request"], chat.as_str());
+    }
+}
+
 /// The app's process ends while the launch it asked for runs: the next one waits on the agent that
 /// began, or starts it where none did, and never says that the message is lost.
 #[test]

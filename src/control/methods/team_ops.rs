@@ -376,25 +376,34 @@ impl Control {
         if caller == Some(manager) || joined.is_empty() {
             return Ok(result);
         }
-        // A manager that never took its brief gets it now, with its whole team. One whose brief is
-        // on its way is told of the change behind it.
-        let briefed = change.briefed || super::conversation::inbox::brief_waits(manager);
-        let text = if briefed {
-            vendetta_agents::agents::teams::notice(&joined, &[])?
-        } else {
+        // A manager that never took its brief gets it now, with its whole team; a brief that still
+        // waits is written anew, and one on its way is followed by the change.
+        let saved = !change.briefed && super::conversation::inbox::brief_saved(manager);
+        let whole = |control: &mut Self, request: Option<&str>| {
             let team = vendetta_agents::agents::teams::current()
                 .members(manager)
                 .to_vec();
-            let project = self.known(&[manager.to_owned()]).remove(0).project;
-            let above = self.above(manager);
+            let project = control.known(&[manager.to_owned()]).remove(0).project;
+            let above = control.above(manager);
             vendetta_agents::agents::teams::brief(
                 &project,
-                &self.known(&team),
-                None,
+                &control.known(&team),
+                request,
                 above
                     .as_ref()
                     .map(|(listed, muted)| (listed.as_slice(), *muted)),
             )
+        };
+        if saved && super::conversation::inbox::brief_again(manager, |request| whole(self, request))
+        {
+            result["notified"] = json!(true);
+            return Ok(result);
+        }
+        let briefed = change.briefed || saved;
+        let text = if briefed {
+            vendetta_agents::agents::teams::notice(&joined, &[])?
+        } else {
+            whole(self, None)
         };
         let told = if briefed {
             self.tell_manager(manager, &text)
