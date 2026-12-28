@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react"
 import { NO_LONGER_KEPT, duration, isGone } from "../kit/media";
 import type { Blob } from "../kit/models";
 import { type StreamSources, Stream, poster, posterHeld, saveMedia } from "../model/media";
-import { store } from "../model/store";
+import { store, useApp } from "../model/store";
 import { keptMedia } from "../model/kept";
 import { useLent } from "../model/viewer";
 import { claimSound } from "./Media";
@@ -70,7 +70,7 @@ export function Surface({ stream, className }: { stream: Stream; className?: str
 /** A video's poster: its first frame, made once per page, asked for when it shows. */
 function usePoster(blob: Blob): string | undefined {
   const [picture, setPicture] = useState(() => posterHeld(blob.id));
-  const online = store.isOnline;
+  const online = useApp((s) => s.isOnline);
   useEffect(() => {
     if (picture || isGone(blob)) return;
     let alive = true;
@@ -100,7 +100,8 @@ export function VideoTile({ blob, inline, onOpen }: { blob: Blob; inline: boolea
     },
     [own],
   );
-  const gone = isGone(blob) || own?.gone || store.media.held(blob.id)?.kind === "gone";
+  const removed = useApp((s) => s.media.held(blob.id)?.kind === "gone");
+  const gone = isGone(blob) || own?.gone || removed;
   const element = stream?.element;
   const playing = !!element && !element.paused && !element.ended;
   const phase = stream?.state.phase;

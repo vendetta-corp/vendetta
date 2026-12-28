@@ -20,6 +20,16 @@ pub(super) fn bridged_until(
     plugin: &str,
     ends: Option<&std::path::Path>,
 ) -> (Coordinator, PathBuf) {
+    let (toml, socket) = bridge(dir, plugin, ends);
+    (Coordinator::start(&toml), socket)
+}
+
+/// The table of a coordinator's `plugin` that is [`bridged`], and its socket.
+pub(super) fn bridge(
+    dir: &std::path::Path,
+    plugin: &str,
+    ends: Option<&std::path::Path>,
+) -> (String, PathBuf) {
     let (bridge, socket) = (dir.join("bridge.py"), dir.join("plugin.sock"));
     let ends = ends.map(|ends| {
         let wait =
@@ -32,12 +42,12 @@ pub(super) fn bridged_until(
         "ntfy" => "url = \"https://ntfy.invalid/topic\"\n",
         _ => "",
     };
-    let coordinator = Coordinator::start(&format!(
+    let toml = format!(
         "[plugins.{plugin}]\ncommand = [\"python3\", {:?}, {:?}]\n{extra}",
         bridge.to_str().unwrap(),
         socket.to_str().unwrap()
-    ));
-    (coordinator, socket)
+    );
+    (toml, socket)
 }
 
 fn connect(socket: &std::path::Path, plugin: &str) -> Client {

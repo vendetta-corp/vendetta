@@ -220,6 +220,9 @@
     "cpu.idle.control_events": {
       "value": 0.87
     },
+    "cpu.idle.message_log": {
+      "value": 0.15
+    },
     "cpu.idle.tree": {
       "value": 2.3
     },
@@ -231,6 +234,9 @@
     },
     "cpu.running.control_events": {
       "value": 1.5
+    },
+    "cpu.running.message_log": {
+      "value": 0.13
     },
     "cpu.running.tree": {
       "value": 7.2

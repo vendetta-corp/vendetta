@@ -46,8 +46,8 @@ three ways:
 
 - **Lists** (agents, history, overview, alerts, activities, notifications, projects, project files,
   notes) come from the copies each worker tells (`coordinator::joined`), and no worker is asked. A
-  worker that is off has no rows, but its projects; a linked one whose rows are missing makes
-  the list `partial` or `incomplete`, so no chat is taken for gone.
+  worker that is off has no rows, but its projects; a linked one whose rows are missing, or one
+  `awaited`, makes the list `partial` or `incomplete`, so no chat is taken for gone and what is sent waits.
 - **What a worker has** (an agent by its handle or key, a prompt, an alert, a picture, notes between
   people, what `at` names) is one whole call on that worker.
 - **The rest** (teams, order, pins, schedules, speech, tasks, plugin pages, `create_agent`,
