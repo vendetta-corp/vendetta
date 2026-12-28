@@ -272,42 +272,49 @@ fn asks_older(effects: &[Effect]) -> bool {
 }
 
 #[test]
-fn what_is_missing_among_the_messages_of_a_chat_of_the_log_is_asked_for_once_it_has_none() {
-    // One that was opened here, and one that was not.
-    for book in [Some(&mut LogBook::default()), None] {
-        let (mut chat, asked) = with_a_gap(book);
-        assert!(!asks_older(&asked));
-        // The server can't answer for it any more.
-        let topic = snapshot(None, json!([]), json!([]))["topics"][0].clone();
-        let asked = chat.apply(&event(51, "topic", json!({"topic": topic})));
-        assert!(asks_older(&asked));
-    }
-    // Or a snapshot says so.
-    let (mut chat, _) = with_a_gap(None);
-    let mut next = snapshot(None, json!([]), json!([at(40), at(41)]));
-    (next["seq"], next["older"]) = (60.into(), json!(["t1"]));
-    assert!(asks_older(&chat.apply(&next)));
+fn what_is_missing_among_the_messages_is_asked_for_unless_the_log_is_drawn() {
+    // An app that draws none of the log.
+    assert!(asks_older(&with_a_gap(None).1));
+    let mut book = LogBook::default();
+    let (mut chat, asked) = with_a_gap(Some(&mut book));
+    assert!(!asks_older(&asked));
+    // The server can't answer for it any more.
+    let mut topic = snapshot(None, json!([]), json!([]))["topics"][0].clone();
+    topic["title"] = "u".into();
+    assert!(asks_older(&chat.apply(&event(
+        51,
+        "topic",
+        json!({"topic": topic})
+    ))));
 }
 
 #[test]
-fn a_hello_lists_what_is_held_of_the_chats_drawn_from_their_messages() {
+fn a_hello_lists_what_is_held_of_the_chats_the_log_does_not_have() {
     let listed = |chat: &Chat| chat.known_keys(vendetta_kit::chat::KNOWN_KEYS).len();
     let mut messages = json!([at(1), at(2)]);
     (messages[0]["history"], messages[1]["history"]) = (true.into(), true.into());
     let mut chat = Chat::new();
     chat.apply(&snapshot(None, json!([]), messages.clone()));
     assert_eq!(listed(&chat), 2);
-    // It got its log, and shows its messages until the rows are read.
+    // It got its log, as each does after a restart of the server, and shows its messages until it
+    // is opened.
     let topic = snapshot(Some("c"), json!([]), json!([]))["topics"][0].clone();
     chat.apply(&event(2, "topic", json!({"topic": topic})));
-    assert_eq!(listed(&chat), 2);
-    let mut book = LogBook::default();
-    read(&mut book, &json!([row(1, "a/0", "One")]));
-    chat.draw_logged("t1", &mut book, 1);
+    assert!(chat.draws_messages("t1"));
     assert_eq!(listed(&chat), 0);
     // One that had its log from the start.
     let mut chat = Chat::new();
     chat.apply(&snapshot(Some("c"), json!([]), messages));
+    assert_eq!(listed(&chat), 0);
+    // What came live and has no entry here is told, as the server may know of an entry that shows it.
+    let mut live = at(3);
+    live["same"] = json!(["k"]);
+    chat.apply(&event(2, "message", json!({"message": live})));
+    let known = chat.known_keys(vendetta_kit::chat::KNOWN_KEYS);
+    assert_eq!(known, ["t1/k@3000"]);
+    let mut entry = at(4);
+    (entry["history"], entry["same"]) = (true.into(), json!(["k"]));
+    chat.apply(&event(3, "messages", json!({"messages": [entry]})));
     assert_eq!(listed(&chat), 0);
 }
 

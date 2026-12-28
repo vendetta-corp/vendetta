@@ -54,8 +54,10 @@ entry a live one stands for (`#ID+` for an agent's, `#ID+LIVE` for the owner's m
 for an agent's; one still being sent isn't listed. The snapshot and the histories
 read after it then leave out the transcript entries it holds, since the client keeps its own
 copy; the same words said again are another entry and still come. After a plugin restart, or
-a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order. A chat [drawn from its log](#a-live-chat-from-the-log)
-needs no lines: of what comes again the client keeps one, by its ID.
+a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.
+Of a chat with a [`log`](#a-live-chat-from-the-log) only live messages without a known entry
+need lines: an entry that comes again has its ID, but one of words said more than once comes without
+content keys, and only `known` keeps it from showing beside the live message.
 
 The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
