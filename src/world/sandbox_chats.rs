@@ -295,7 +295,7 @@ fn a_sharer_who_is_away_is_still_named_and_read_on_once_back() {
     let (one, _) = agent(&host, "one", "buy the milk");
     let mut ana = people::person(&host.worker, "ana", |ana, _| {
         // Her link notices soon that its other end is gone.
-        ana.set_var("VENDETTA_TEST_LINK_REFRESH_MS", "200");
+        ana.set_var("VENDETTA_TEST_PEER_REFRESH_MS", "500");
         String::new()
     });
     let sharer = format!("person:{}", people::admin());
@@ -346,7 +346,7 @@ fn a_sharer_who_is_away_is_still_named_and_read_on_once_back() {
     assert_eq!(listed(&ana)["failed"], true);
     // Nor is one this worker has not met since it started taken for one who shares nothing.
     let anew = ana
-        .leave(&["XDG_CONFIG_HOME", "VENDETTA_TEST_LINK_REFRESH_MS"])
+        .leave(&["XDG_CONFIG_HOME", "VENDETTA_TEST_PEER_REFRESH_MS"])
         .unwrap();
     people::links_end(&runtime, "ana");
     ana.come_back(anew).unwrap();

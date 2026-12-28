@@ -458,7 +458,7 @@ fn linked(
             return Ok(());
         }
         send_directory(peers, link, client)?;
-        if last_full.elapsed() >= REFRESH_EVERY {
+        if last_full.elapsed() >= vendetta_protocol::timer("PEER_REFRESH", REFRESH_EVERY) {
             link.wake(ALL);
         }
         if last.elapsed() >= REFRESH_GAP {
