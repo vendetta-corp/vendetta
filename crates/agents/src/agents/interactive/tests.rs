@@ -437,6 +437,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         "malformed",
         "missing",
         "terminal",
+        "unsent",
         "stopped",
     ] {
         let fixture = Fixture::new();
@@ -469,6 +470,9 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         if receipt == "foreign" {
             response["identity"]["session_id"] = json!("another-session");
         }
+        if receipt == "unsent" {
+            response["error"] = json!("terminal_draft");
+        }
         if receipt == "terminal" {
             response["error"] = json!("terminal_prompt");
             response["rejected"] = json!(false);
@@ -500,6 +504,10 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             .err()
             .unwrap();
         assert_eq!(rejected(&error), receipt == "rejected");
+        assert_eq!(
+            error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalDraft),
+            receipt == "unsent"
+        );
         // Dispatched, and waiting on a dialog in the terminal: told as such.
         assert_eq!(
             error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalPrompt),
@@ -1052,4 +1060,50 @@ fn a_prompt_was_withdrawn_when_its_mod_says_so_whatever_the_answer() {
         assert_eq!(ops[0]["op"], "withdraw");
         assert_eq!(ops[1]["op"], "inspect");
     }
+}
+
+/// An agent whose own integration says it shows no conversation takes the
+/// message that starts one; one only its process names has said nothing.
+#[test]
+fn an_agent_that_shows_no_conversation_is_asked_only_when_it_says_so() {
+    vendetta_layers_testing::serve();
+    let start = crate::agents::discovery::process_start(std::process::id());
+    let client = |source: &str| {
+        let mut agent = agent();
+        agent.session_id.clear();
+        agent.source = source.into();
+        Client::new(&agent, &start, "/run/interactive".into())
+    };
+    assert_eq!(client("plugin").unwrap().identity.session_id, "");
+    assert!(client("process").is_err());
+}
+
+/// What an agent runs has ended only once its bridge says so, or that it has
+/// none: one that shows another conversation by now, cannot be asked, or fails
+/// has ended nothing.
+#[test]
+fn work_has_ended_only_once_the_bridge_says_so() {
+    vendetta_layers_testing::serve();
+    let answered = |submitted: Option<bool>, error: Option<&str>| {
+        let fixture = Fixture::new();
+        let mut response = fixture.response(None, submitted);
+        if let Some(error) = error {
+            response["ok"] = json!(false);
+            response["error"] = json!(error);
+            response["rejected"] = json!(error != "internal");
+        }
+        let server = fixture.serve(vec![response]);
+        let ended = fixture.client.end().is_ok();
+        assert_eq!(server.join().unwrap()[0]["op"], "end");
+        ended
+    };
+    assert!(answered(Some(true), None));
+    assert!(answered(None, Some("unsupported")));
+    assert!(!answered(None, None));
+    for error in ["stale_identity", "unavailable", "busy", "internal"] {
+        assert!(!answered(None, Some(error)), "{error}");
+    }
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.client.socket_path()).unwrap();
+    assert!(fixture.client.end().is_err(), "no bridge");
 }

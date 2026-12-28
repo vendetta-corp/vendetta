@@ -43,6 +43,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `unconfirmed` | Sent, but its delivery could not be confirmed: marked, never resent. |
 | `handler_failed` | — |
 | `reaction_failed` | — |
+| `notice_unconfirmed` | A message of Vendetta's own to this chat was not confirmed: not repeated, unless it asks something of you. |
 
 ## Reasons
 

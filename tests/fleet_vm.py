@@ -42,8 +42,9 @@ its users, keys, and machine id are made fresh each run).
 Skipped without /dev/kvm, qemu, or xorriso.
 
 With --source, all of it on a clone of main, `bash install.sh` building Vendetta from nothing: over an
-hour on four cores, so only the whole nightly runs it. Its Rust toolchain lives on a cache disk kept
-between runs (~/.cache/vendetta-tests/fleet-vm-cache.qcow2).
+hour on four cores, so only the whole nightly runs it. Its toolchain, with what the web app of `--all`
+is built with (Bun, wasm-bindgen, the wasm32 target), lives on a cache disk kept between runs
+(~/.cache/vendetta-tests/fleet-vm-cache.qcow2).
 
 With --release TAG, the install part alone, from GitHub release TAG.
 
@@ -105,7 +106,7 @@ CACHE = Path.home() / '.cache/vendetta-tests/fleet-vm-cache.qcow2'
 PACKAGES = ['git', 'tmux', 'libasound2t64', 'libpipewire-0.3-0t64', 'curl', 'ca-certificates', 'python3', 'dbus-user-session',
             'podman', 'uidmap', 'passt', 'fuse-overlayfs', 'catatonit', 'ffmpeg']
 # What a build from source needs too.
-BUILD_PACKAGES = ['build-essential', 'pkg-config', 'clang', 'libasound2-dev', 'libpipewire-0.3-dev']
+BUILD_PACKAGES = ['build-essential', 'pkg-config', 'clang', 'libasound2-dev', 'libpipewire-0.3-dev', 'unzip']
 IMAGE_URL = 'https://cloud.debian.org/images/cloud/trixie/latest'
 IMAGE_NAME = 'debian-13-genericcloud-amd64.qcow2'
 PATH = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'
@@ -899,6 +900,13 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
             vm.ssh('mkdir -p /cache/owner/cargo /cache/owner/rustup && rm -rf /cache/owner/cargo/registry '
                    '/cache/owner/target && ln -sfn /cache/owner/cargo ~/.cargo && ln -sfn /cache/owner/rustup ~/.rustup')
             vm.ssh('test -x ~/.cargo/bin/cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal)',
+                   timeout=900)
+            # What install.sh asks for to build vendetta-web, which --all holds. Bun's installer needs unzip.
+            kit = (ROOT / 'crates/kit/Cargo.toml').read_text()
+            wants = re.search(r'^wasm-bindgen = \{ version = "=([^"]+)"', kit, re.M)[1]
+            vm.ssh(f'{PATH}; set -e; rustup target add wasm32-unknown-unknown; '
+                   f'cargo install wasm-bindgen-cli --version {wants} --locked; '
+                   'test -x ~/.cargo/bin/bun || curl -fsSL https://bun.sh/install | BUN_INSTALL=~/.cargo bash',
                    timeout=900)
             vm.ssh('sync')
             # main, as a clone. A bundle takes refs: one of this run's own names the commit while it is made.
