@@ -179,7 +179,7 @@ A UI reads the narrowest state that holds what it shows. On iOS, a view that rea
 `model.state` redraws on every change anywhere: read `model.listing` (set only when the lists
 change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
 
-- The chooser drew its whole frame every pass, 10 a second and 30 with a pane in the preview, and placed
+- The chooser drew its whole frame every pass, 10 a second and up to 30 with a pane in the preview, and placed
   the same panes again every second. It draws what is new, and once a second for ages; for 10 s after a
   key every pass, as what a key set off may come without a wake (`event_loop/preview.rs`, `Frames`). A
   capture like the last is not parsed. Mac, 119 rows, a still pane: 1.12 → 0.35% of a core.

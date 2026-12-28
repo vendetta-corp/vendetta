@@ -808,9 +808,9 @@ def chooser_idle(binary, root, env, seconds):
     for key_name in ('Home', 'Down'):
         subprocess.run([*tmux, 'send-keys', '-t', pane, key_name], env=env, check=True)
     wait_for(lambda: 'Preview' in screen(), 'its preview')
-    time.sleep(12)
+    time.sleep(12)  # sleep-ok: the ten seconds after a key are what must pass
     before, began = cpu(int(pid)), time.monotonic()
-    time.sleep(seconds)
+    time.sleep(seconds)  # sleep-ok: the window the CPU is measured over
     used = 100 * (cpu(int(pid)) - before) / (time.monotonic() - began)
     subprocess.run([*tmux, 'kill-session', '-t', '=zz-chooser'], env=env, check=True)
     print(f'chooser CPU idle: {used:.2f}% of a core')
