@@ -2,7 +2,8 @@
 
 use super::*;
 
-const PENDING_REPLY_TIMEOUT_MS: i64 = 15 * 60 * 1000;
+/// How long a reply that may have been shown holds its chat. `VENDETTA_TEST_REPLY_HELD_MS` in a test.
+const REPLY_HELD: Duration = Duration::from_secs(15 * 60);
 
 impl Router {
     /// What an earlier process was showing when it ended, where the chats live
@@ -40,6 +41,7 @@ impl Router {
 
     pub(crate) fn expire_pending_deliveries(&mut self, now_ms: i64) -> Result<()> {
         self.active()?;
+        let held = vendetta_protocol::deadline("REPLY_HELD", REPLY_HELD).as_millis() as i64;
         let mut changed = false;
         for topic in &mut self.state.topics {
             let Some(Pending::Reply {
@@ -55,7 +57,7 @@ impl Router {
                 changed = true;
                 continue;
             };
-            if now_ms.saturating_sub(started) < PENDING_REPLY_TIMEOUT_MS {
+            if now_ms.saturating_sub(started) < held {
                 continue;
             }
             let progress = topic

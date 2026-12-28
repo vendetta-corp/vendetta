@@ -20,7 +20,7 @@ impl Router {
         index: usize,
         master: bool,
     ) -> Result<bool> {
-        if !master && self.goes_saved(update, current) {
+        if self.goes_saved(update, current) {
             self.active()?;
             return Ok(true);
         }

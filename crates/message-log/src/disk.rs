@@ -39,6 +39,12 @@ impl Room {
     }
 }
 
+/// The bytes left on the disk `folder` is on.
+pub fn free(folder: &Path) -> io::Result<u64> {
+    let disk = rustix::fs::statvfs(folder)?;
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
 pub(crate) struct Disk {
     folder: PathBuf,
     room: Room,
@@ -53,8 +59,7 @@ impl Disk {
     }
 
     fn free(&self) -> io::Result<u64> {
-        let disk = rustix::fs::statvfs(&self.folder)?;
-        Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+        free(&self.folder)
     }
 
     /// Whether a new message may still come in.

@@ -626,6 +626,104 @@ fn a_chat_is_named_as_soon_as_its_agent_is() {
     assert_eq!(marked(), None);
 }
 
+/// Its files go to the copy as a turn ends, not line by line; without its worker seeing it work, too.
+#[test]
+fn a_running_chats_files_go_with_its_last_answer() {
+    let desk = Desk::new("log-answered");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let turn = desk.turn("one");
+    let (last, before) = turn.split_last().unwrap();
+    desk.write(before);
+    desk.read(&mut keeper);
+    assert_eq!(files::take_looks(), []);
+    desk.write(std::slice::from_ref(last));
+    desk.read(&mut keeper);
+    assert_eq!(files::take_looks(), [key()]);
+    // By these names a copy of the log and one of the transcript are compared.
+    let transcript = fs::read_to_string(desk.transcript()).unwrap();
+    for row in rows(&keeper) {
+        let named = format!("\"{}\"", row.source.unwrap().id);
+        assert!(transcript.contains(&named), "{named}");
+    }
+
+    let agent = |state: &str, at: i64| json!({"provider": "claude", "session_id": SESSION, "state": state, "updated_ms": at});
+    let said = |state, at| {
+        listed(&[agent(state, at)]);
+        !std::mem::take(&mut noted().said).is_empty()
+    };
+    // The first listing is the worker's start.
+    assert!(!said("idle", 1) && !said("idle", 1) && !said("running", 2));
+    assert!(said("idle", 3) && !said("idle", 3) && said("idle", 5));
+}
+
+/// It has a transcript only once something is said in it.
+#[test]
+fn a_chat_listed_before_its_transcript_is_read_once_something_is_said() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-begun");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let begun = ("fixture".to_owned(), "listed".to_owned());
+    let target = Target::unlisted(1, true);
+    keeper.targets = BTreeMap::from([(begun.clone(), target)]);
+    keeper.next_list = Instant::now() + CHECK;
+    keeper.read_to_end(&begun, None);
+    let transcript = desk.listed();
+    keeper.look(|_, _| true);
+    assert!(keeper.queue.is_empty());
+    said(&begun.0, &begun.1);
+    keeper.look_at_said(Instant::now()).unwrap();
+    assert_eq!(keeper.queue, std::slice::from_ref(&begun));
+    assert!(transcript.is_file());
+
+    // One its worker lists before the history has it.
+    keeper.targets.clear();
+    keeper.queue.clear();
+    keeper.unlisted.clear();
+    let look = |keeper: &mut Keeper| {
+        said(&begun.0, &begun.1);
+        keeper.look_at_said(Instant::now()).unwrap();
+        !keeper.queue.is_empty()
+    };
+    assert!(!look(&mut keeper));
+    listed(&[json!({"provider": begun.0, "session_id": begun.1, "state": "idle"})]);
+    assert!(look(&mut keeper));
+}
+
+/// Its worker lists it until its process is gone, and something may be said in it meanwhile.
+#[test]
+fn a_chat_just_deleted_is_not_found_again() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-just-deleted");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let begun = ("fixture".to_owned(), "listed".to_owned());
+    assert!(desk.listed().is_file());
+    listed(&[json!({"provider": begun.0, "session_id": begun.1, "state": "idle"})]);
+    let mut found = || {
+        keeper.targets.clear();
+        keeper.queue.clear();
+        keeper.next_list = Instant::now() + CHECK;
+        said(&begun.0, &begun.1);
+        keeper.look_at_said(Instant::now()).unwrap();
+        keeper.targets.contains_key(&begun)
+    };
+    assert!(found());
+    let deleted = json!([{"agent": ["", "fixture", 1, ""], "session_id": begun.1,
+        "deleted_ms": chrono::Utc::now().timestamp_millis()}]);
+    let journal = history::directory().join("deleted.json");
+    fs::write(journal, deleted.to_string()).unwrap();
+    assert!(!found());
+}
+
+/// The copy tells a made-up id by its form.
+#[test]
+fn an_id_a_reader_makes_up_is_known_as_one() {
+    let id = vendetta_harness::fallback_id("codex", 70_000, u64::MAX);
+    assert!(vendetta_message_log::is_made_up(&id), "{id}");
+}
+
 /// A message to a conversation makes its chat beside the keeper, which then has nothing to change in it.
 #[test]
 fn a_chat_made_for_a_message_is_marked_once_the_keeper_finds_it() {

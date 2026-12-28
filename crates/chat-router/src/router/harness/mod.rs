@@ -313,6 +313,9 @@ pub struct Harness {
     pub sent_as: Vec<String>,
     /// The messages whose devices were told to send them again.
     pub lost: Vec<String>,
+    /// The platform gives a message again itself, from `rich_updates`; and what it is to keep.
+    pub gives_again: bool,
+    pub kept: Vec<i64>,
     /// Each retried command's method and `request_id`, asks again included;
     /// `calls` has them without it.
     pub request_ids: Vec<(String, String)>,
@@ -420,6 +423,8 @@ pub struct Harness {
     pub confirmed_names: Vec<String>,
     pub remote_name: Option<String>,
     pub fail_confirm: bool,
+    /// The Master's terminal takes nothing yet, so its start is not confirmed.
+    pub fail_confirm_start: bool,
     pub break_store_on_rename: Option<PathBuf>,
     pub stop_after_rename: Option<Arc<AtomicBool>>,
     pub deleted_topics: Vec<Destination>,

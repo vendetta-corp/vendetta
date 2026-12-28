@@ -82,6 +82,8 @@ pub(super) struct Target {
     key: String,
     index: usize,
     ordinary_prompt: bool,
+    /// The Master, ended by a restart under way: its worker saves the message, which starts it.
+    restarting: Option<Agent>,
 }
 
 impl Router {

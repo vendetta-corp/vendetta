@@ -456,6 +456,7 @@ impl Router {
             launches = held.not_yet;
             dropped.extend(held.updates);
         }
+        self.stop_owed(key);
         let saved = self.cancel_saved(key);
         self.dropped(key, &dropped, launches)?;
         Ok(dropped_line(dropped.len() + saved))
@@ -850,7 +851,7 @@ impl Router {
                 ) {
                     self.held_prompts.get_mut(key).unwrap().behind_last_answer = true;
                 } else {
-                    self.send_held(index)?;
+                    self.send_held(index, None)?;
                 }
                 Ok(false)
             }

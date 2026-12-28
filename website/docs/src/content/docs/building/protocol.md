@@ -333,6 +333,8 @@ every try. To an agent `list_agents` gives with `saves_messages: true` (a Claude
 its Mod, on this worker or in a sandbox of its own), `submitted` then means the message is saved on the agent's computer: it
 waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
 time, in order, once. The same `request` again sends nothing and answers how the message stands.
+Under the `request` of another sender's message, or of one to another conversation, it is refused
+`id_taken: …`, and nothing is saved; the text says whether to send it again.
 So is one to an agent that ended, or that no list of agents has yet, by the `id` of a `list_history`
 entry with `saves_messages: true`, or that is being stopped or ended since it was listed, from whoever
 may call `resume_agent`, a person the chat is shared with aside. It waits as `ended`, and the
@@ -2880,7 +2882,21 @@ The answer then says the `folder` too; one that does not is an older coordinator
 worker sends again from the first that differs. `log_session_put {chat, name, from, hash?, data?, modified?}`
 puts the next piece, 256 KiB at most, `data` packed with gzip and in base64, `hash` the SHA-256 of what is
 in it; the file ends there, so what was after `from` goes. `modified` comes with the last. It answers
-`{taken, full}`.
+`{taken, full}`. Where `log_session_at` answered `looks: true`, the worker ends each look at a chat's files
+with `log_session_looked {chat, files, left_out}`, answered `{taken}`: how many it has, shared ones too, and how
+many of them the copy has not whole, as one that could not be read.
+
+Another of the owner's own workers gets a chat's copy, for the chat to go on there. `log_copy_of
+{worker, chat}` answers `{copy}`, null where `worker`'s copy has no such chat, else `{files, folder,
+shared, missing, left_out}`: its own files, the project's folder it names and the files there, each as in
+`log_session_at`, and the numbers of the messages and replies the log has after the last one in the
+transcript, null where that cannot be told. A message that waits, or was given and not read yet, has no number
+and is never in `missing`. `left_out` is how many files were not there whole at its worker's last look, null
+where that worker does not say. The copy is whole when each file has its `modified`, `missing` is empty, and
+`left_out` is 0. `log_copy_pieces {worker, chat, folder?, name}` answers as
+`log_session_pieces` does. `log_copy_part {worker, chat, folder?, name, from}` answers `{pieces, data}`: the
+pieces from `from` on, up to 512 KiB of them, `data` each one's gzip after the other in base64; none at the
+file's end, and `pieces` null where no piece starts at `from`.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;

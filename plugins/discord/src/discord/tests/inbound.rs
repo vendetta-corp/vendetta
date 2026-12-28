@@ -145,6 +145,39 @@ fn history_pages_past_one_hundred_and_restart_resumes_at_partial_ack() {
     );
 }
 
+/// Discord still has a message that was taken, by its id, with the words it has now; one deleted is
+/// gone, and one it can't read is asked for again.
+#[test]
+fn a_message_is_read_again_by_its_id() {
+    let server = Server::new(|request| match request.path.as_str() {
+        "/channels/300/messages/401" => {
+            let mut edited = message("401", "300", "42", "as edited");
+            edited["edited_timestamp"] = json!("2026-09-20T00:00:00Z");
+            Reply::json(edited)
+        }
+        "/channels/300/messages/402" => Reply {
+            status: 404,
+            ..Reply::json(json!({}))
+        },
+        "/channels/300/messages/403" => Reply {
+            status: 500,
+            ..Reply::json(json!({}))
+        },
+        _ => ordinary_reply(request),
+    });
+    let mut client = server.connect();
+    let Lost::Here(again) = client.input_lost(&destination(), "401", "").unwrap() else {
+        panic!("not read")
+    };
+    assert_eq!(again.text.as_deref(), Some("as edited"));
+    assert_eq!(again.request.as_deref(), Some("discord-401"));
+    assert!(matches!(
+        client.input_lost(&destination(), "402", "").unwrap(),
+        Lost::Gone
+    ));
+    assert!(client.input_lost(&destination(), "403", "").is_err());
+}
+
 #[test]
 fn history_missing_reference_is_fetched_and_edited_reference_does_not_edit_new_input() {
     let server = Server::new(|request| {

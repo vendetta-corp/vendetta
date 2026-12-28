@@ -840,7 +840,7 @@ fn held_behind_a_send(second: Second) {
         assert!(router.show_held(&message).unwrap());
     }
 
-    router.send_held(index).unwrap();
+    router.send_held(index, None).unwrap();
     let wait = Duration::from_secs(5);
     assert_eq!(agy_started.recv_timeout(wait).unwrap(), "first");
     let waiting = Some(crate::app_wire::Receipt::Waiting);
