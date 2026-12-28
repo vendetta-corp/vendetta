@@ -105,7 +105,8 @@ curl -X POST http://127.0.0.1:8787/hooks/deploy \
 - With `body = true` the agent gets the schedule's prompt, then the request body, marked
   as untrusted data in a fence the body cannot close. Control characters become `�`. The
   prompt and body together are at most 64 KiB; a longer body is cut, and the prompt says
-  so. The body is kept nowhere: not in the schedule, its history, or the log.
+  so. As part of the prompt the body is in the agent's conversation, and in the message log where
+  that keeps it; not in the schedule, its history, or the worker's log.
 
 | Answer | Why |
 |---|---|

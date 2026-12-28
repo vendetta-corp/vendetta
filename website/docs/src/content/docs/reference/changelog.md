@@ -9,6 +9,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- The apps stay on the server they are connected to. When it can't be reached, they say so, keep showing what they had, and offer your other computers; they move only when you choose one. A message on its way goes to its own server, once.
 - [Chats in the chooser](/using/chooser/#chats) opens on the coordinator when it runs an app, so a computer that is away doesn't take its chats with it. What you pick with Ctrl+t is remembered.
 - OpenCode's replies, tool calls, and questions come into its chat as they are said, like Claude's, in place of snapshots of its terminal. A chat keeps them, with the history from before you opened it here. Run `vendetta install opencode`, then restart its terminals; one without the plugin says so in its chat.
 - OpenCode 2: each terminal is an agent with its own chat, state, and questions, also on macOS. A message starts a conversation on its start screen, and stopping the agent ends what it runs. It needs OpenCode 2.6 or newer. `OPENCODE_PERMISSION` in your config no longer works: use `args = ["--auto"]` under `[harnesses.opencode]`.

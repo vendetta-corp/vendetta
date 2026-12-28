@@ -64,6 +64,7 @@ struct TopicListView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 ConnectionBanner()
+                UnplacedBanner()
                 HomeHeader(
                     grouping: $grouping, selecting: $selecting, compose: { newAgent = .init() })
                 ComputerLine()
