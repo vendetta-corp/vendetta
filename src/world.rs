@@ -1079,6 +1079,18 @@ pub(crate) fn agent_main() {
         std::process::exit(1);
     }
     std::fs::rename(status.with_extension("tmp"), &status).unwrap();
+    // With `tool-SESSION`, that conversation runs a tool: its own program again, which
+    // looks like an agent and never reports.
+    if dir.join(format!("tool-{session}")).exists() {
+        std::process::Command::new(std::env::args_os().next().unwrap())
+            .args(std::env::args_os().skip(1))
+            .env(AGENT_OWNER, "1")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+    }
     // With `crash`, a resume exits once the worker records its start: a quick
     // exit, not a start that never showed.
     if resumed.is_some() && dir.join("crash").exists() {
