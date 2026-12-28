@@ -31,7 +31,7 @@ use vendetta_protocol::project_file::FileStatus;
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::coordinator::{FleetCall, PickPlace, PickedPlace};
 use vendetta_protocol::rpc::deletions::{DeletedConversation, DeletionAsked, DeletionTakenBack};
-use vendetta_protocol::rpc::launch::asks_the_next;
+use vendetta_protocol::rpc::launch::{asks_the_next, none_starts};
 use vendetta_protocol::rpc::people::JobKind;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
 use vendetta_protocol::rpc::projects::{AUTO, refusals::HARNESS_NOT_READY};
@@ -1493,20 +1493,11 @@ fn create_auto(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<
         return Ok(None);
     }
     let mut launch = args.clone();
-    let harness = match (
-        args["provider"].as_str(),
-        args["session_profile"]["provider"].as_str(),
-    ) {
-        (Some(harness), _) | (None, Some(harness)) => harness.to_owned(),
-        // This computer's default, not each one's own.
-        (None, None) => {
-            let harness = vendetta_agents::agents::harnesses::default_provider()?.to_string();
-            if control.team_creator()?.is_none() {
-                launch["provider"] = json!(harness);
-            }
-            harness
-        }
-    };
+    // Found here, for the pick and the launch alike: not each computer's own default.
+    let harness = crate::control::methods::launch::harness_of(control, args)?;
+    if args["session_profile"]["provider"].is_null() {
+        launch["provider"] = json!(harness);
+    }
     let mut asked = PickPlace {
         harness,
         project_id: args["project_id"]
@@ -1530,20 +1521,8 @@ fn create_auto(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<
             Err(error) if refusals.is_empty() && picks_none(&format!("{error:#}")) => {
                 return Ok(None);
             }
-            Err(error) => match refusals.as_slice() {
-                [] => return Err(error),
-                [(_, only)] => bail!("{only}"),
-                all => {
-                    let all: Vec<String> = all
-                        .iter()
-                        .map(|(worker, why)| format!("{worker}: {why}"))
-                        .collect();
-                    bail!(
-                        "{HARNESS_NOT_READY}: no computer could start it ({})",
-                        all.join("; ")
-                    )
-                }
-            },
+            Err(error) if refusals.is_empty() => return Err(error),
+            Err(_) => bail!("{}", none_starts(&asked.harness, &refusals)),
         };
         ensure!(
             !asked.refused.contains(&picked.worker),
@@ -1598,7 +1577,10 @@ fn picks_none(error: &str) -> bool {
 /// its checkout there, or clones one first.
 fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
     let place = match args["place"].as_str() {
-        Some(AUTO) => return create_auto(control, link, args),
+        Some(AUTO) => {
+            vendetta_projects::projects::placing::auto_is_free()?;
+            return create_auto(control, link, args);
+        }
         Some(place) => place.to_owned(),
         None => {
             let Some(id) = args["project_id"].as_str().filter(|id| !id.is_empty()) else {
@@ -1645,6 +1627,10 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         (maker, run) if up(link, maker, run) => run.to_owned(),
         _ => place,
     };
+    // There it would be any computer, not the sandbox of that name.
+    if vendetta_projects::places::split(&place).1 == AUTO {
+        vendetta_projects::projects::placing::taken("sandbox")?;
+    }
     // Another worker's place goes there; this worker's own, and its
     // sandboxes', stay here (`coordinator/places.rs`).
     let workers = vendetta_projects::places::worker_names(

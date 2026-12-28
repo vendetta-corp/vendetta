@@ -21,8 +21,6 @@
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - A hook never fails agy: on failure it prints nothing. PreToolUse never prints: agy reads
   any JSON there without a `decision` as a refusal.
 - A subagent's events (`conversationId` ≠ `rootConversationId`) record and get nothing. A

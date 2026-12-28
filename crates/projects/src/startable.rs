@@ -3,6 +3,8 @@
 
 use vendetta_agents::agents::{harness_plugins, harnesses};
 use vendetta_base::harnesses as registry;
+use vendetta_people::claude_proxy;
+use vendetta_protocol::LoginProvider;
 use vendetta_protocol::rpc::{
     coordinator::HarnessHere,
     launch::LoginPick,
@@ -22,10 +24,10 @@ pub fn refused(provider: &str, login: Option<LoginPick>) -> Option<String> {
         Ok(taken) => taken,
         Err(error) => return Some(format!("{error:#}")),
     };
-    let above = vendetta_agents::agents::above::above();
     match taken.pick() {
         Some(pick) if pick.source == LoginSource::Coordinator => {
-            if above.coordinator_login() && !above.coordinator_lacks(pick.provider) {
+            // Unknown is no refusal: the launch finds out.
+            if claude_proxy::coordinator_has(pick.provider) != Some(false) {
                 return None;
             }
             unavailable(format!(
@@ -58,4 +60,15 @@ pub fn harnesses() -> Option<Vec<HarnessHere>> {
             })
             .collect(),
     )
+}
+
+/// What the coordinator says of its logins now: another answer may be another
+/// verdict of [`harnesses`].
+pub fn coordinators() -> [Option<bool>; 3] {
+    [
+        LoginProvider::Claude,
+        LoginProvider::Codex,
+        LoginProvider::Google,
+    ]
+    .map(claude_proxy::coordinator_has)
 }

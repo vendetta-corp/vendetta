@@ -13,7 +13,8 @@ use std::{
 };
 use vendetta_protocol::rpc::{
     coordinator::{HARNESSES_PROTOCOL, HarnessHere, PickPlace, PickedPlace, WorkerState},
-    projects::{CHATS_ID, HOST, ProjectRecord, refusals},
+    launch::none_starts,
+    projects::{CHATS_ID, HOST, ProjectRecord},
 };
 
 /// Whose turn was last, by name.
@@ -114,7 +115,11 @@ impl Auto {
                 // With no remote to clone, where it is.
                 false => match checkout(record, &worker.id) {
                     Some(place) => place,
-                    None => continue,
+                    None => {
+                        let here = "it lacks the project, which has no remote to clone";
+                        why.insert(worker.name, here.to_owned());
+                        continue;
+                    }
                 },
             };
             let refused = match worker.state {
@@ -136,20 +141,8 @@ impl Auto {
             }
         }
         let Some(picked) = self.next(candidates) else {
-            let why: Vec<String> = why
-                .into_iter()
-                .map(|(worker, why)| format!("{worker}: {why}"))
-                .collect();
-            bail!(
-                "{}: no computer can start {} here{}{}",
-                refusals::HARNESS_NOT_READY,
-                asked.harness,
-                if why.is_empty() { "" } else { " (" },
-                match why.is_empty() {
-                    true => String::new(),
-                    false => format!("{})", why.join("; ")),
-                }
-            );
+            let why: Vec<(String, String)> = why.into_iter().collect();
+            bail!("{}", none_starts(&asked.harness, &why));
         };
         Ok(PickedPlace {
             worker: picked.worker,

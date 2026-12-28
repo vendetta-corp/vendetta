@@ -12,8 +12,6 @@
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 ### Layout and navigation
 
 - Default is the projects view: projects left with the selected project's agents beneath, history top right, preview below. `[tui.layout]` places and sizes panels; `tree` lists every project's agents in one list. A nonsensical one falls back to the default, saying why.

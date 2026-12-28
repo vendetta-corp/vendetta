@@ -616,6 +616,39 @@ fn menu(worker: &Worker) -> (String, Vec<String>) {
     )
 }
 
+/// What Auto picks by: a login of the coordinator's is refused once it says that
+/// there is none, not while it has not said, and each time it says other.
+#[test]
+fn a_harness_is_judged_anew_when_the_coordinator_says_which_logins_it_has() {
+    timers(&[("HARNESSES", "600000")]);
+    let (_coordinator, worker) = routing(&format!("{ROUTED}[claude]\nlogin = \"coordinator\"\n"));
+    let refused = |what: &str, is: &dyn Fn(Option<&str>) -> bool| {
+        wait(
+            || what.to_owned(),
+            || {
+                let known = worker.0.run(crate::worker::harnesses::known)?;
+                let routed = known
+                    .iter()
+                    .find(|one| one.harness == vendetta_layers_testing::ROUTED)?;
+                is(routed.refused.as_deref()).then_some(())
+            },
+        );
+    };
+    refused("nothing said is no refusal", &|why| why.is_none());
+    says(
+        &worker,
+        json!({"present": false, "codex": none(), "agy": none()}),
+    );
+    refused("it has none", &|why| {
+        why.is_some_and(|why| why.contains("the coordinator has no"))
+    });
+    says(
+        &worker,
+        json!({"present": false, "codex": {"present": true}, "agy": {"present": true}}),
+    );
+    refused("it has one", &|why| why.is_none());
+}
+
 /// #736: `auto` takes from the coordinator only a login it has, or may have.
 #[test]
 fn a_login_the_coordinator_says_it_lacks_is_this_workers_own() {

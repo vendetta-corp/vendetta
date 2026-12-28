@@ -111,7 +111,11 @@ fn every_computers_alerts_reach_the_coordinators_ntfy_once() {
     drop(ntfy);
     coordinator.cut();
     let ntfy = thread::scope(|scope| {
-        let test = vendetta_instance::scoped(scope, || a.call("test_notification", json!({})));
+        // On a connection of its own: it waits for an answer, and what is asked after it on one waits too.
+        let own = || Client::connect(&vendetta_protocol_rt::socket_path()?, "test");
+        let own = a.0.run(own).unwrap();
+        let test =
+            vendetta_instance::scoped(scope, move || own.call("test_notification", json!({})));
         wait(
             || "A keeps no alert while the coordinator is away".into(),
             || {
@@ -121,6 +125,8 @@ fn every_computers_alerts_reach_the_coordinators_ntfy_once() {
         );
         coordinator.restore();
         let ntfy = connect(&socket, "ntfy");
+        // As ntfy does: A may not know yet that the one before ended, and its test waits for an answer.
+        ntfy.call("deliver_notifications", json!({})).unwrap();
         let id = wait(
             || format!("due now: {:?}", due(&ntfy)),
             || match &due(&ntfy)[..] {
@@ -133,7 +139,7 @@ fn every_computers_alerts_reach_the_coordinators_ntfy_once() {
             json!({"id": id, "delivered": true}),
         )
         .unwrap();
-        test.join().unwrap();
+        test.join().unwrap().unwrap();
         ntfy
     });
     // It has ntfy's calls alone.

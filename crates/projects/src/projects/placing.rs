@@ -166,6 +166,27 @@ impl Known {
     }
 }
 
+/// Refuses the place `auto` where something from before has that name.
+pub fn taken(what: &str) -> Result<()> {
+    bail!(
+        "{}: a {what} is called {AUTO}, which stands for any computer; rename it",
+        refusals::PLACE_UNKNOWN
+    )
+}
+
+/// Refuses the place `auto` while a computer or a sandbox here has that name:
+/// an agent meant for it never starts on another.
+pub fn auto_is_free() -> Result<()> {
+    let computers = super::registry::fleet_places();
+    if computers.iter().any(|place| place.place == AUTO) || super::registry::me() == AUTO {
+        return taken("computer");
+    }
+    if Known::read().sandboxes.iter().any(|name| name == AUTO) {
+        return taken("sandbox");
+    }
+    Ok(())
+}
+
 /// The place a project's own container would be: its name, folded as a
 /// sandbox project's is.
 fn own_container(record: &ProjectRecord) -> Option<String> {
@@ -540,6 +561,9 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
     let on_host = args["host"].as_str().map(str::to_owned);
     let check = args["check_only"] == true;
     let picked = args["picked"] == true;
+    if place.as_deref() == Some(AUTO) {
+        auto_is_free()?;
+    }
     let place = match place.as_deref() {
         // This computer, which a chat or a folder names by itself.
         Some(AUTO) if id.is_empty() => Some(HOST.to_owned()),

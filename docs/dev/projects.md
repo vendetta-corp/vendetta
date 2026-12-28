@@ -11,8 +11,6 @@ Projects as records across places (`projects::{registry,branch,placement,placing
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked.
-
 ### What makes one project
 
 - A project is a record: one repository, many checkouts, its agents wherever they run. A place is `host` or a sandbox's name (with a coordinator also `WORKER`, `WORKER/SANDBOX`).

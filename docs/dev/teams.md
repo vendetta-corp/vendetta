@@ -4,8 +4,6 @@ Managers, teams, mutes, and the relay of muted members' events (`agents::{teams,
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 ### Membership
 
 - Teams are kept by conversation key (process key until the provider names one) and follow resumes. A team started under a process key joins the one its conversation already leads, never replaces it.

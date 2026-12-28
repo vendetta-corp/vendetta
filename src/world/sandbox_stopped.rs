@@ -490,6 +490,19 @@ fn a_resumed_agent_that_ends_at_once_is_not_waited_for() {
         exited = entry(&host, &agent["conversation_key"]).unwrap_or(Value::Null);
         exited["exited"] == true
     });
+    // The owner's check comes before the call goes on to the sandbox; this harness has no folder
+    // to give.
+    let caller = host.worker.start_agent(&host.worker.dir, "caller");
+    let moved = json!({"id": agent["conversation_key"], "cwd": "/"});
+    for (asks, said) in [
+        (&caller, "owner_only"),
+        (&host.worker.owner(), "unsupported: a fixture"),
+    ] {
+        let refused = (host.worker)
+            .as_agent(asks, "resume_agent", moved.clone())
+            .unwrap_err();
+        assert!(format!("{refused:#}").contains(said), "{refused:#}");
+    }
     // In its agents' folder: the resumed one reports and ends, never listed.
     std::fs::write(host.home(NAME).join(".local/state/world/ends"), "").unwrap();
     let began = std::time::Instant::now();

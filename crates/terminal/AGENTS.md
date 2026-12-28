@@ -17,8 +17,6 @@ protocol, which changes with `rpc.rs`: `docs/terminal-protocol.md`.
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 ### Setups and keys
 
 - Three setups stay equal for every terminal: a multiplexer alone, a terminal alone, and a
@@ -73,7 +71,5 @@ The owner's rules: change only when asked; add new ones here.
 - Never use the owner's desktop: shortcuts tests use `tests/stand_in_hyprland.py` or a
   stand-in Mac app; Kitty tests isolate `XDG_CONFIG_HOME` and run an owned
   `--start-as=hidden` Kitty (needs a Wayland or X11 display, not a lit monitor).
-- `tests/kitty_input.py --to unix:/path/to/kitty.sock` (add `--socket` for a tmux server)
-  needs an owned hidden Kitty loading only `integrations/kitty.conf`, launched with `TMUX` and
-  `KITTY_*` unset: with the Kitty plugin's file loaded, Kitty takes the keys itself. Injecting
+- With the Kitty plugin's file loaded, Kitty takes the keys itself (`tests/kitty_input.py`). Injecting
   encoded bytes alone does not verify key handling.
