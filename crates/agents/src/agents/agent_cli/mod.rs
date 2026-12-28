@@ -490,6 +490,10 @@ pub enum Command {
     Resume {
         /// The conversation's key, from `vendetta agent history`.
         conversation: String,
+        /// Go on in this folder, now and whenever it is resumed: for one whose folder was renamed,
+        /// moved, or is gone. The owner's alone.
+        #[arg(long)]
+        cwd: Option<std::path::PathBuf>,
     },
     /// Name a live or exited conversation everywhere Vendetta shows it; an
     /// empty name removes it.

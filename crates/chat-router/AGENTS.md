@@ -11,8 +11,6 @@ Routing agents to one chat platform, its checkpoints, and the `Transport` trait.
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 ### Transport and topics
 
 - The router beats its 90 s watch before each bounded step; none blocks past 60 s; long work (transcription, read-aloud) runs on its own threads.

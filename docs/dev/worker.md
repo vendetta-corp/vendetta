@@ -4,7 +4,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
 
 ## Where things live
 
-- `vendetta_protocol::timer`: product timers an owned test shortens with `VENDETTA_TEST_<NAME>_MS`. Only tests set them; unit tests keep the real durations.
+- `vendetta_protocol::timer`: only tests shorten one ([instances.md](instances.md), "Time"); unit tests keep the real durations.
 - `crates/plugins/src/ui.rs`: plugin UI (docs/dev/plugin-ui.md). `services.rs`: services (docs/protocol.md, "Services"). Plugins' own schedules go through `vendetta-scheduler`'s `plugin_upsert`/`plugin_remove`.
 
 ## Rules

@@ -4,7 +4,7 @@ How the chooser opens, where it starts, project headers, the New agent dialog's 
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here. The Master and Chats, their headers, and a new agent from either: [chats.md](chats.md).
+The Master and Chats, their headers, and a new agent from either: [chats.md](chats.md).
 
 - The default `sort = "steady"` (`apps/tui/src/ui/order.rs`) shows the worker's `list_order` as given; in a project its vendetta.toml row, its schedules, then its agents in the list's order, a tab's panes in tmux order. What it lacks goes by its group. A pin shows at once, then the list read after its answer.
 - Show at once (under 150 ms): draw before any reply from `chooser-snapshot.json` (beside `chooser.json`, same tmux server, saved after navigating), then panes and agents as they arrive (read in parallel), then history; schedules separately. Say the tree is empty only once panes are read. The overview asks for its home page as soon as contributions name it.

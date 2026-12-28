@@ -2033,6 +2033,10 @@ fn answered(mod_end: &mut UnixStream) -> Option<Value> {
     let (_, body) = reply.split_once("\r\n\r\n").unwrap();
     Some(serde_json::from_str(body).unwrap())
 }
+fn polls(long: bool, turn: bool) -> Poll {
+    let poll = json!({"v": 1, "session_id": "session", "wait": true, "long": long, "turn": turn});
+    serde_json::from_value(poll).unwrap()
+}
 #[test]
 fn a_poll_is_held_only_as_asked_with_a_known_state_and_no_command() {
     let fixture = SocketFixture::new();
@@ -2060,7 +2064,7 @@ fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
     host.healthy = Some(Instant::now() - FRESH * 2);
     assert!(!host.fresh());
-    host.hold(stream, false);
+    host.hold(stream, &polls(false, false));
     host.release();
     assert!(host.fresh() && host.held.is_some());
     assert!(answered(&mut mod_end).is_none());
@@ -2079,20 +2083,20 @@ fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
 fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_claude() {
     let mut host = host();
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream, false);
+    host.hold(stream, &polls(false, false));
     host.held.as_mut().unwrap().since = Instant::now() - HOLD;
     host.release();
     let reply = answered(&mut mod_end).unwrap();
     assert!(reply["command"].is_null() && reply["again"] == true);
 
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream, false);
+    host.hold(stream, &polls(false, false));
     host.invalidate();
     assert_eq!(answered(&mut mod_end).unwrap()["again"], true);
     assert!(!host.fresh());
 
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream, false);
+    host.hold(stream, &polls(false, false));
     host.suspended();
     assert!(host.held.is_none() && host.fresh());
     assert_eq!(mod_end.read(&mut [0]).unwrap(), 0);
@@ -2103,7 +2107,7 @@ fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_clau
 
     // Closed by Claude, its command waits for the next poll.
     let (stream, mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream, false);
+    host.hold(stream, &polls(false, false));
     drop(mod_end);
     host.pending = Some(waiting());
     host.release();
@@ -2115,7 +2119,7 @@ fn an_idle_sessions_poll_is_held_longer_if_its_mod_says_it_may_be_and_no_longer_
     let mut host = host();
     let open_after = |host: &mut Host, long, time| {
         let (stream, mut mod_end) = UnixStream::pair().unwrap();
-        host.hold(stream, long);
+        host.hold(stream, &polls(long, false));
         host.held.as_mut().unwrap().since = Instant::now() - time;
         host.release();
         answered(&mut mod_end).is_none()
@@ -2126,6 +2130,28 @@ fn an_idle_sessions_poll_is_held_longer_if_its_mod_says_it_may_be_and_no_longer_
     assert!(!open_after(&mut host, false, HOLD));
     host.snapshot.as_mut().unwrap().state = State::Running;
     assert!(!open_after(&mut host, true, HOLD));
+}
+#[test]
+fn a_poll_for_the_turn_alone_ends_with_it_and_is_not_held_before_the_next() {
+    let fixture = SocketFixture::new();
+    let mut host = host();
+    host.hook = fixture.directory.join("native.json");
+    let poll = br#"{"v":1,"session_id":"session","wait":true,"long":true,"turn":true}"#;
+    host.snapshot.as_mut().unwrap().state = State::Running;
+    let reply = host.control("/poll", poll).unwrap();
+    let held = host.holds("/poll", poll, &reply).unwrap();
+    let (stream, mut mod_end) = UnixStream::pair().unwrap();
+    host.hold(stream, &held);
+    host.release();
+    assert!(answered(&mut mod_end).is_none());
+    for state in [State::Idle, State::Limited, State::Unknown] {
+        host.snapshot.as_mut().unwrap().state = state;
+        assert!(host.holds("/poll", poll, &reply).is_none());
+    }
+    host.release();
+    let reply = answered(&mut mod_end).unwrap();
+    assert!(reply["command"].is_null() && reply["again"].is_null());
+    assert!(host.fresh() && host.held.is_none());
 }
 /// A turn may be over in the Mod while this helper still reads it running: the
 /// command then runs at once there, and outlasts what a prompt is given.
@@ -2309,7 +2335,7 @@ fn listener_deadline_tracks_pending_and_freshness_before_health() {
     // A held poll is freshness itself: its own end counts instead.
     host.pending = None;
     host.healthy = Some(Instant::now() - FRESH);
-    host.hold(UnixStream::pair().unwrap().0, false);
+    host.hold(UnixStream::pair().unwrap().0, &polls(false, false));
     assert_eq!(wake_deadline(&host, health), health);
     let end = host.held.as_ref().unwrap().since + HOLD;
     assert_eq!(wake_deadline(&host, end + FRESH), end);

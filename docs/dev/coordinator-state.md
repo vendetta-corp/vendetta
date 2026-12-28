@@ -4,8 +4,6 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked.
-
 - Projects: the coordinator holds records, trust, and bindings; a worker's `projects.json`
   caches them, and what it finds while the coordinator is down merges on relink. Only a first
   sync's trust counts. One worker runs a project file (the Master's if it has a checkout, else
@@ -13,9 +11,9 @@ The owner's rules: change only when asked.
 - A joined worker's schedule runs on its one target only: a project place's worker, a plugin's
   lease holder, the worker with the project file, a folder schedule's maker, else the Master's.
   A claim is told at the target's epoch before the run; a stale one never runs. Coordinator down:
-  runs from the cache, claims told on relink, changes refused `coordinator_unreachable`.
+  runs from the cache, claims told on relink.
 - Teams and mutes are the coordinator's while a worker is joined: one copy, keys wrapped as their
-  worker's, changes refused while it is down, reads from the worker's copy. A worker's own
+  worker's, reads from the worker's copy. A worker's own
   housekeeping (renames, ended processes) touches only its own keys.
 - The teams copy also holds the global Manager updates setting (`Teams.team_updates`, not a key: a link's first merge ORs it) and each team's override (`Team.team_updates`).
 - `shared_set` is refused when it drops a team managed on another worker of the owner's or that team's members there; a contained worker's, when it changes more than its own agents' (`hosts.md`).

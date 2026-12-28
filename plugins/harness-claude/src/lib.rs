@@ -2,6 +2,7 @@
 //! records, progress, usage, models, slash commands, and workspace trust.
 //! The Mod and its helper's bridge stay in core (`src/claude/`).
 
+mod beside;
 mod blocker;
 mod commands;
 mod composer;
@@ -258,18 +259,14 @@ impl Plugin for Claude {
         resume_from_file(self.id(), target.session_file)
     }
 
-    /// Only the exact saved transcript, still naming the saved working directory.
+    /// Only the exact saved transcript. Which folder it lives in is the worker's to say.
     fn verify_resume(&self, target: &ResumeTarget<'_>) -> Result<()> {
         ensure!(
             is_session_id(target.session_id),
             "Invalid Claude session UUID"
         );
-        let (_, cwd) = session_metadata(self, Path::new(target.session_file), target.session_id)
+        session_metadata(self, Path::new(target.session_file), target.session_id)
             .context("The exact saved Claude conversation is unavailable")?;
-        ensure!(
-            cwd == target.cwd,
-            "Saved Claude working directory does not match its transcript"
-        );
         Ok(())
     }
 
@@ -609,8 +606,8 @@ impl Plugin for Claude {
 
     /// What Claude Code keeps by the conversation's id: its folder beside the transcript
     /// (subagents, large tool outputs, MCP tasks), the edit snapshots `/rewind` goes back to, its
-    /// task list, and files sent to it from the phone. What hooks saved of its environment stays
-    /// here, since that may hold secrets, and so does what a project's conversations share.
+    /// task list, files sent to it from the phone, and its plan. What hooks saved of its environment
+    /// stays here, since that may hold secrets.
     fn session_files(&self, transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
         let own = transcript.with_extension("");
         let Some(root) = usage::config_root(transcript) else {
@@ -618,7 +615,13 @@ impl Plugin for Claude {
             return (folder.to_owned(), vec![own]);
         };
         let kept = ["file-history", "tasks", "uploads"].map(|folder| root.join(folder).join(id));
-        (root, std::iter::once(own).chain(kept).collect())
+        let plans = beside::plans(&root, transcript);
+        let all = std::iter::once(own).chain(kept).chain(plans);
+        (root, all.collect())
+    }
+
+    fn project_folder(&self, transcript: &Path, project: &Path) -> Option<PathBuf> {
+        beside::memory(&usage::config_root(transcript)?, project)
     }
 
     fn quiet(&self, value: &Value) -> bool {

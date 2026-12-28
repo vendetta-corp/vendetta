@@ -213,6 +213,14 @@ impl Router {
         news
     }
 
+    /// Waits up to `most` while the agents of a worker linked beside `caller` are
+    /// on their way.
+    pub(super) fn wait_for_agents(&self, caller: &str, most: Duration) {
+        let mut others = self.others(caller);
+        others.retain(|(id, _, _)| self.registry.current(id).is_ok());
+        (self.agents).wait(most, |id| others.iter().any(|(other, ..)| other == id));
+    }
+
     /// The processes worker `id` lists in the conversation `key` names there.
     pub(super) fn processes(&self, id: &str, key: &str) -> Vec<String> {
         self.agents.processes(id, key)

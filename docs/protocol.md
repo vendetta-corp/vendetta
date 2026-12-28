@@ -227,7 +227,9 @@ the schedule tools: `list_schedules`, `create_schedule`,
 `stop_scheduler`. A listed schedule another worker fires has its `conversation` by that worker's
 key. Guards against an agent controlling itself check the calling
 process and its ancestors. A worker that begins to stop ends a `wait_for_agent` under way
-with `worker_stopping`: call it again once the worker is back. A worker just started knows its
+with `worker_stopping`: call it again once the worker is back. `resume_agent {id, cwd?}` resumes a
+conversation in the folder it lives in; with `cwd`, the owner's alone and for Claude Code, in that one,
+where it lives from then on. A worker just started knows its
 terminals and harnesses before it answers: for at most 10 s, a secret call or one that asks
 for the owner, from a process it cannot place yet, is `worker_starting`, and nothing was
 done. Call again in a moment; Vendetta's own commands do. So is every deletion for as long:
@@ -679,7 +681,7 @@ worker takes a logo only as a square, static SVG of at most 32 KiB: no script,
 
 A target's folder of skills and gateway entry (`tools/TARGET/vendetta-tools/shared/`: `.claude-plugin/plugin.json`,
 `skills/NAME`, `.mcp.json`) reaches every harness through two calls on the harness socket
-(`crates/harness`, contract 19), so the tools plugin and the harness plugins never meet.
+(`crates/harness`, contract 20), so the tools plugin and the harness plugins never meet.
 Both are idempotent, and both keep every other entry of the harness's config and its formatting; removal
 touches only what Vendetta added, never an owner's entry of the same name. The tools plugin never touches a
 harness's files, and no harness plugin reads another plugin's.
@@ -2757,11 +2759,13 @@ answers it (`list_history`, `overview`, `list_projects`, `project_files`, `alert
 
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the
-coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
+coordinator for `fleet_list {method, params, wait_ms?}` (`{workers: [{id, name, result}]}`, a
 linked worker whose call failed as `{id, name, error}`). `list_agents` and, but for a
 `list_history` that names conversations, the first seven lists above are answered from what each
 worker [told](#a-workers-agents), their agents' `id`s empty and people's agents left out; one that
-told no such list, or whose list missed a change, is named with an `error`. The event of a list
+told no such list, or whose list missed a change, is named with an `error`. Such a list is on its
+way, as right after a link: with `wait_ms`, set by an action that decides by the answer, the
+coordinator waits for it so long, 10 s at most. The event of a list
 reaches the others once the coordinator has the change. A worker opens them too for
 `fleet_call` (below),
 `list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal), `coordinator_app {}` (`{app_url?, web_address?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, and `web_address`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_chats_deleted {deleted}`
@@ -2855,7 +2859,11 @@ missing. A chat deleted there is left out.
 
 A chat's session files, its harness's own, follow the log. `log_session_at {chat}` answers `{files}`, each
 `{name, size, modified}` as the copy has it, `modified` null while the rest is to come, and `files` null
-for a chat it does not have. `log_session_pieces {chat, name}` answers `{pieces}`, each `{size, hash}`: the
+for a chat it does not have. With a `folder`, here and in the next two, it is about what the chat's project
+keeps there for all its chats, as its memory: a copy has it once, and drops it with the last chat that named it.
+The answer then says the `folder` too; one that does not is an older coordinator's, which gets no such files.
+`log_session_keep {chat, folder, names}` drops the files of a folder that are not named and answers
+`{taken}`. `log_session_pieces {chat, name}` answers `{pieces}`, each `{size, hash}`: the
 worker sends again from the first that differs. `log_session_put {chat, name, from, hash?, data?, modified?}`
 puts the next piece, 256 KiB at most, `data` packed with gzip and in base64, `hash` the SHA-256 of what is
 in it; the file ends there, so what was after `from` goes. `modified` comes with the last. It answers

@@ -1090,7 +1090,18 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
             params["method"].as_str().unwrap_or_default(),
             &params["params"],
         );
+        // What only shows a list never waits for it: an action says how long it may.
+        let most = Duration::from_millis(params["wait_ms"].as_u64().unwrap_or_default());
+        let most = most.min(super::joined::longest_wait());
+        if listing == "list_agents" {
+            coordinator.router.wait_for_agents(id, most);
+        }
         if super::joined::Joined::holds(listing, asked) {
+            // What starts by a project or its file goes by the owner's computers alone.
+            let theirs = ["project_files", "list_projects"].contains(&listing);
+            (coordinator.joined).wait(coordinator, listing, most, |of| {
+                of != id && (!theirs || coordinator.registry.is_owner_worker(of))
+            });
             return Ok((coordinator.joined).others(coordinator, id, listing, asked));
         }
         return (coordinator.router).handle(id, !contained, method, params);

@@ -2,8 +2,6 @@
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - A non-focusable Kitty layer panel in the active local terminal's top-right corner on
   Hyprland. Never change tmux status options, pane layout, or zoom.
 - Hide on other apps, undersized terminals, and while the full chooser shows on that client;

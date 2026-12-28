@@ -5,6 +5,9 @@
 //!
 //! The packed pieces of a file follow each other in one file, which `gunzip` reads as it is. A
 //! file stays when its home has it no more, and goes with its chat.
+//!
+//! What the conversations of a project share, as its memory, is here once: under its folder, which
+//! each of its chats here names. It is as its home has it now, and goes with the last of them.
 
 use crate::{Copied, Log, chat_no, types::*};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
@@ -23,7 +26,7 @@ use std::{
 pub(crate) const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS session (
     no       INTEGER PRIMARY KEY AUTOINCREMENT, -- what its packed file is called
-    chat     TEXT NOT NULL,                     -- chat.id
+    chat     TEXT NOT NULL,                     -- chat.id, or a folder's key
     name     TEXT NOT NULL,                     -- its path within the harness's folder
     size     INTEGER NOT NULL,
     packed   INTEGER NOT NULL,
@@ -37,7 +40,41 @@ CREATE TABLE IF NOT EXISTS session_piece (
     packed  INTEGER NOT NULL,
     hash    TEXT NOT NULL,
     PRIMARY KEY (session, start)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS session_folder (
+    chat   TEXT PRIMARY KEY, -- chat.id
+    folder TEXT NOT NULL     -- where its home keeps what its project's chats share
 ) WITHOUT ROWID;";
+
+/// Whose files: a chat's own, or those in the folder it shares with its project's others.
+#[derive(Clone, Copy, Debug)]
+pub struct Owner<'a> {
+    pub chat: &'a str,
+    pub folder: Option<&'a str>,
+}
+
+impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for Owner<'a> {
+    fn from(chat: &'a T) -> Self {
+        let (chat, folder) = (chat.as_ref(), None);
+        Self { chat, folder }
+    }
+}
+
+impl Owner<'_> {
+    /// What `session.chat` says of its files; none of a folder the chat does not name.
+    fn key(&self, log: &Log) -> Result<Option<String>> {
+        chat_no(&log.db, self.chat)?;
+        let Some(folder) = self.folder else {
+            return Ok(Some(self.chat.to_owned()));
+        };
+        let named =
+            "SELECT 'folder:' || folder FROM session_folder WHERE chat = ?1 AND folder = ?2";
+        let mut named = log.db.prepare_cached(named)?;
+        Ok(named
+            .query_row([self.chat, folder], |row| row.get(0))
+            .optional()?)
+    }
+}
 
 /// The most of a file one piece holds.
 pub const PIECE: usize = 256 * 1024;
@@ -88,14 +125,57 @@ fn unpack(packed: &[u8]) -> Option<Vec<u8>> {
 }
 
 impl Copied {
-    /// The files of `chat` that are here.
-    pub fn session_files(&self, chat: &str) -> Result<Vec<SessionCopy>> {
+    /// Has `chat` name the folder it shares with its project's others, and no other.
+    pub fn share_folder(&mut self, chat: &str, folder: &str) -> Result<()> {
         let log = self.log();
         chat_no(&log.db, chat)?;
+        let known = "SELECT 1 FROM session_folder WHERE chat = ?1 AND folder = ?2";
+        if !log.db.prepare_cached(known)?.exists([chat, folder])? {
+            log.db.execute(
+                "INSERT INTO session_folder (chat, folder) VALUES (?1, ?2)
+                 ON CONFLICT (chat) DO UPDATE SET folder = excluded.folder",
+                [chat, folder],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Removes the files of a folder that are not among `names`.
+    pub fn keep_shared(&mut self, chat: &str, folder: &str, names: &[String]) -> Result<()> {
+        let owner = Owner {
+            chat,
+            folder: Some(folder),
+        };
+        let log = self.log_mut();
+        let Some(key) = owner.key(log)? else {
+            return Err(Error::NotNext);
+        };
+        let gone: Vec<i64> = {
+            let mut all = (log.db).prepare("SELECT no, name FROM session WHERE chat = ?1")?;
+            let all = all.query_map([key], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let all: Vec<(i64, String)> = all.collect::<rusqlite::Result<_>>()?;
+            let gone = all.into_iter().filter(|(_, name)| !names.contains(name));
+            gone.map(|(no, _)| no).collect()
+        };
+        for no in gone {
+            cut(log, no, 0)?;
+            log.db.execute("DELETE FROM session WHERE no = ?1", [no])?;
+            // One left behind goes at the next opening.
+            let _ = fs::remove_file(self::folder(log).join(no.to_string()));
+        }
+        Ok(())
+    }
+
+    /// The files of `owner` that are here.
+    pub fn session_files<'a>(&self, owner: impl Into<Owner<'a>>) -> Result<Vec<SessionCopy>> {
+        let log = self.log();
+        let Some(key) = owner.into().key(log)? else {
+            return Ok(Vec::new());
+        };
         let mut files = log.db.prepare_cached(
             "SELECT name, size, modified FROM session WHERE chat = ?1 ORDER BY name",
         )?;
-        let files = files.query_map([chat], |row| {
+        let files = files.query_map([key], |row| {
             Ok(SessionCopy {
                 name: row.get(0)?,
                 size: row.get::<_, i64>(1)?.cast_unsigned(),
@@ -106,12 +186,19 @@ impl Copied {
     }
 
     /// The pieces of a file, in order; none of one that is not here.
-    pub fn session_pieces(&self, chat: &str, name: &str) -> Result<Vec<Piece>> {
+    pub fn session_pieces<'a>(
+        &self,
+        owner: impl Into<Owner<'a>>,
+        name: &str,
+    ) -> Result<Vec<Piece>> {
+        let Some(key) = owner.into().key(self.log())? else {
+            return Ok(Vec::new());
+        };
         let mut pieces = self.log().db.prepare_cached(
             "SELECT piece.size, hash FROM session_piece AS piece JOIN session ON no = session
              WHERE chat = ?1 AND name = ?2 ORDER BY start",
         )?;
-        let pieces = pieces.query_map([chat, name], |row| {
+        let pieces = pieces.query_map([key.as_str(), name], |row| {
             Ok(Piece {
                 size: row.get::<_, i64>(0)?.cast_unsigned(),
                 hash: row.get(1)?,
@@ -120,25 +207,25 @@ impl Copied {
         Ok(pieces.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Puts `piece` at `from` in a file of `chat`, which ends there from now on: what was after it
+    /// Puts `piece` at `from` in a file of `owner`, which ends there from now on: what was after it
     /// goes. With `modified` that was the last. A place that is no piece's end, or a piece that is
     /// not what its hash says, is [`Error::NotNext`]; with too little room no piece is taken. A
     /// packed file that is not all there is [`Error::Damaged`], until [`check`] at the next open.
-    pub fn put_session(
+    pub fn put_session<'a>(
         &mut self,
-        chat: &str,
+        owner: impl Into<Owner<'a>>,
         name: &str,
         from: u64,
         piece: Option<&NewPiece>,
         modified: Option<i64>,
     ) -> Result<()> {
         let log = self.log_mut();
-        chat_no(&log.db, chat)?;
+        let key = owner.into().key(log)?.ok_or(Error::NotNext)?;
         let from = i64::try_from(from).map_err(|_| Error::NotNext)?;
         let known: Option<(i64, i64, i64)> = log
             .db
             .prepare_cached("SELECT no, size, packed FROM session WHERE chat = ?1 AND name = ?2")?
-            .query_row([chat, name], |row| {
+            .query_row([key.as_str(), name], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })
             .optional()?;
@@ -162,7 +249,7 @@ impl Copied {
             None if from == 0 => {
                 log.db.execute(
                     "INSERT INTO session (chat, name, size, packed) VALUES (?1, ?2, 0, 0)",
-                    [chat, name],
+                    [key.as_str(), name],
                 )?;
                 (log.db.last_insert_rowid(), 0)
             }
@@ -217,13 +304,19 @@ impl Copied {
     }
 
     /// Writes a file out as its home had it. Bytes that are not what came are [`Error::Damaged`].
-    pub fn read_session(&self, chat: &str, name: &str, to: &mut impl io::Write) -> Result<()> {
+    pub fn read_session<'a>(
+        &self,
+        owner: impl Into<Owner<'a>>,
+        name: &str,
+        to: &mut impl io::Write,
+    ) -> Result<()> {
         let log = self.log();
+        let key = owner.into().key(log)?.ok_or(Error::NoRow)?;
         let no: Option<i64> = log
             .db
             .query_row(
                 "SELECT no FROM session WHERE chat = ?1 AND name = ?2",
-                [chat, name],
+                [key.as_str(), name],
                 |row| row.get(0),
             )
             .optional()?;
@@ -360,10 +453,15 @@ fn folder(log: &Log) -> PathBuf {
     folder.with_file_name("sessions")
 }
 
-/// Removes the files of chats that are here no more.
+/// Removes the files of chats that are here no more, and of folders none names any more.
 pub(crate) fn sweep(log: &Log) -> Result<()> {
+    log.db.execute(
+        "DELETE FROM session_folder WHERE chat NOT IN (SELECT id FROM chat)",
+        [],
+    )?;
     let gone = log.db.execute(
-        "DELETE FROM session WHERE chat NOT IN (SELECT id FROM chat)",
+        "DELETE FROM session WHERE chat NOT IN (SELECT id FROM chat)
+         AND chat NOT IN (SELECT 'folder:' || folder FROM session_folder)",
         [],
     )?;
     if gone > 0 {

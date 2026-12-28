@@ -15,8 +15,8 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Instant,
+    sync::{Arc, Condvar, Mutex},
+    time::{Duration, Instant},
 };
 
 /// The most bytes kept of the agents of a host that is not the owner's own.
@@ -61,7 +61,11 @@ pub(super) enum News {
 
 /// By worker id.
 #[derive(Default)]
-pub(super) struct Agents(Mutex<HashMap<String, Worker>>);
+pub(super) struct Agents(
+    Mutex<HashMap<String, Worker>>,
+    /// A list was told, or a link came or ended ([`Agents::wait`]).
+    Condvar,
+);
 
 impl Agents {
     /// Worker `id` linked: its list comes.
@@ -84,6 +88,7 @@ impl Agents {
             logged: false,
         };
         workers.insert(id.to_owned(), worker);
+        self.1.notify_all();
     }
 
     /// Worker `id`'s `link` ended, unless a newer one replaced it. Its list
@@ -98,6 +103,7 @@ impl Agents {
         if !enrolled {
             workers.remove(id);
         }
+        self.1.notify_all();
     }
 
     /// The processes worker `id` lists now in the conversation `key` names, by
@@ -148,6 +154,19 @@ impl Agents {
     /// Worker `id` is no longer enrolled.
     pub(super) fn forget(&self, id: &str) {
         self.0.lock().unwrap().remove(id);
+        self.1.notify_all();
+    }
+
+    /// Waits up to `most` while the list of a linked worker `of` takes is on its
+    /// way: for an action that decides by it, right after a link.
+    pub(super) fn wait(&self, most: Duration, of: impl Fn(&str) -> bool) {
+        let comes = |(id, worker): (&String, &Worker)| {
+            let told = worker.why.is_some() || worker.quiet || worker.list.entries().is_some();
+            worker.link.is_some() && !told && of(id)
+        };
+        let coming = |workers: &mut HashMap<String, Worker>| workers.iter().any(comes);
+        let workers = self.0.lock().unwrap();
+        drop(self.1.wait_timeout_while(workers, most, coming).unwrap());
     }
 
     /// Worker `id`, one of the `owners`' or on a host one made, told its list,
@@ -176,6 +195,7 @@ impl Agents {
         let most = if owners { MOST_BYTES } else { CONTAINED };
         let took = worker.list.take_within(told, most);
         worker.drop_told();
+        self.1.notify_all();
         let mut back = false;
         if matches!(took, Took::Changed | Took::Same) {
             worker.heard = (Instant::now(), now_ms());

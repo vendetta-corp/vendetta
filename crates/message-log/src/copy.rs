@@ -98,7 +98,10 @@ impl Copied {
         for mut log in self.earlier()? {
             let named = "SELECT 1 FROM sqlite_master WHERE name = 'session'";
             if log.db.prepare(named)?.exists([])? {
-                log.with_room(|log| sessions::sweep(log))?;
+                log.with_room(|log| {
+                    log.db.execute_batch(sessions::TABLES)?;
+                    sessions::sweep(log)
+                })?;
             }
         }
         Ok(())

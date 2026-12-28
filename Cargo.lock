@@ -5173,6 +5173,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "chrono-tz",
+ "icu_normalizer",
  "libc",
  "schemars",
  "serde",

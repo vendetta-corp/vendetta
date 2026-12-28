@@ -942,6 +942,10 @@ impl Session {
     }
 
     fn by_id(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        ensure!(
+            method != "resume_agent" || params["cwd"].is_null(),
+            "sharer_only: only the person who shares it has it go on in another folder"
+        );
         let shown = match params["id"].as_str() {
             Some(id) => {
                 let shown = self

@@ -211,6 +211,25 @@ pub struct SessionFile {
     pub modified: i64,
 }
 
+/// Where a conversation is, to find what it shares with its project's others.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRef {
+    pub transcript: PathBuf,
+    /// The project's folder, no link on the way: of a repository's worktree, its main checkout.
+    pub project: PathBuf,
+}
+
+/// What the conversations of a project share, as its memory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectFiles {
+    /// Where they are, which tells one project's from another's.
+    pub folder: PathBuf,
+    /// Named within that folder.
+    pub files: SessionFiles,
+}
+
 /// The transcript at exactly `path`, and a time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

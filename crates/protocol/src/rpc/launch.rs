@@ -5,11 +5,16 @@ use crate::Profile;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Resumes a history entry's conversation.
+/// Resumes a history entry's conversation: in the folder it lives in, or in `cwd`, where it lives
+/// from then on.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResumeAgent {
     pub id: String,
+    /// Only the owner's to give, and only for a harness that keeps the folder in its transcript
+    /// (Claude Code): for one whose folder was renamed, moved, or is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 request!(ResumeAgent = "resume_agent" => Resumed);

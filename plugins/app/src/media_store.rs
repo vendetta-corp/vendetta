@@ -1651,18 +1651,21 @@ mod tests {
         };
         let (kept, other) = (clip(&mut store, b"kept"), clip(&mut store, b"other"));
         store.await_words("7", std::slice::from_ref(&kept)).unwrap();
-        let fill = |store: &mut Store, from: usize| {
-            for number in from..from + MAX_FILES {
-                clip(store, format!("{number}").as_bytes());
-            }
+        // Newer ones up to the file bound, then one more, which needs room.
+        let fill = |store: &mut Store, last: &[u8]| {
+            let blobs = &mut store.index.blobs;
+            let mut newer = blobs.values().next().unwrap().clone();
+            newer.pinned_ms += 60_000;
+            blobs.extend((0..MAX_FILES).map(|at| (format!("{at:064x}"), newer.clone())));
+            clip(store, last);
         };
-        fill(&mut store, 0);
+        fill(&mut store, b"one");
         assert!(store.read_clip(&kept).is_some() && store.read_clip(&other).is_none());
         let mut store = Store::open(directory).unwrap();
         assert_eq!(store.awaiting_words(), ["7"]);
         store.have_words("7").unwrap();
         assert!(store.read_clip(&kept).is_some() && store.awaiting_words().is_empty());
-        fill(&mut store, MAX_FILES);
+        fill(&mut store, b"two");
         assert!(store.read_clip(&kept).is_none());
     }
 
