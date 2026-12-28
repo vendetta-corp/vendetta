@@ -434,9 +434,9 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
     pollEnds(reply) { answerPoll({ command: null, ...reply }); },
     helperEnds() { helperEnd.resolve(); },
     get polled() { return held !== null; },
-    // A quiet session's comes each 2 s, looked after each 5 s.
-    slow() { return timers.has(5000); },
-    heartbeat() { timers.get(this.slow() ? 2000 : 500)(); },
+    // A quiet session's comes each 30 s, looked after each 75 s.
+    slow() { return timers.has(75000); },
+    heartbeat() { timers.get(this.slow() ? 30000 : 500)(); },
     stateWhere(matches) {
       if (states.length && matches(states.at(-1))) return Promise.resolve(states.at(-1));
       return new Promise(resolve => waiters.push({ matches, resolve }));
@@ -4597,7 +4597,7 @@ test('a timer Claude stopped is armed again by the other, whatever becomes of th
 });
 
 // A session idle beside its helper: each native call, post and timer is counted by name from here on, and time passes
-// in 500 ms, the helper ending each poll after its 20 s.
+// in 500 ms, the helper ending each poll after its 60 s.
 async function idleHarness() {
   const harness = await nativeHookHarness();
   const { $ } = harness;
@@ -4619,7 +4619,7 @@ async function idleHarness() {
         fire();
       }
       await settle();
-      if (ends && i % 40 === 0) { harness.pollEnds({ again: true }); await settle(); }
+      if (ends && i % 120 === 0) { harness.pollEnds({ again: true }); await settle(); }
     }
   };
   await beat(12);
@@ -4636,19 +4636,19 @@ async function idleHarness() {
   return { harness, beat, counts };
 }
 
-test('an idle session costs next to nothing: three posts and few native calls a minute', { timeout: 4000 }, async () => {
+test('an idle session costs next to nothing: one post and few native calls a minute', { timeout: 4000 }, async () => {
   const { harness, beat, counts } = await idleHarness();
   try {
     await beat(120, true);
     const posts = Object.entries(counts).filter(([name]) => name.startsWith('post '));
     // Each makes Claude read the file of every session in its folder: only the polls the helper holds.
-    assert.deepEqual(posts, [['post poll', 3]]);
-    // Each fired wakes Claude: a heartbeat each 2 s, looked after each 5 s.
+    assert.deepEqual(posts, [['post poll', 1]]);
+    // Each fired wakes Claude: a heartbeat each 30 s, looked after each 75 s.
     const { timers, ...native } = counts;
-    assert.ok(timers <= 42, `${timers} timers in an idle minute`);
+    assert.ok(timers <= 3, `${timers} timers in an idle minute`);
     const calls = Object.values(native).reduce((sum, count) => sum + count, 0);
-    assert.ok(calls <= 160, `${calls} native calls in an idle minute: ${JSON.stringify(counts)}`);
-    assert.ok(counts['agent.list'] <= 30 && counts['command.list'] <= 4, JSON.stringify(counts));
+    assert.ok(calls <= 20, `${calls} native calls in an idle minute: ${JSON.stringify(counts)}`);
+    assert.ok(counts['agent.list'] <= 2 && counts['command.list'] <= 2, JSON.stringify(counts));
   } finally { await harness.close(); }
 });
 
@@ -4685,6 +4685,72 @@ test('a quiet session looks every 500 ms again as soon as something starts, and 
   } finally { await harness.close(); }
 });
 
+test('a quiet look that fails is made good within seconds: a message is taken', { timeout: 4000 }, async () => {
+  const { harness, beat } = await idleHarness();
+  try {
+    const { id } = harness.$.session;
+    harness.$.session.info = async () => ({ state: { status: 'idle' } });
+    let failed = 0;
+    harness.$.session.id = async () => { failed++; throw new Error('Raced'); };
+    while (!failed) await beat(1);
+    harness.$.session.id = id;
+    assert.ok(!harness.slow());
+    await beat(10);
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'hello', require_idle: true });
+    assert.equal((await harness.settled.promise).status, 'accepted');
+  } finally { await harness.close(); }
+});
+
+test('a quiet look stuck on a native call is left behind within a minute', { timeout: 4000 }, async () => {
+  const { harness, beat } = await idleHarness();
+  try {
+    const { id } = harness.$.session;
+    let stuck = 0;
+    harness.$.session.id = () => { stuck++; return new Promise(() => {}); };
+    while (!stuck) await beat(1);
+    let reads = 0;
+    harness.$.session.id = () => { reads++; return id(); };
+    // Overdue after 30 s, then 20 heartbeats of 500 ms, and those that slow it.
+    await beat(100);
+    assert.ok(reads > 0);
+    assert.equal(harness.states.at(-1).state, 'idle');
+  } finally { await harness.close(); }
+});
+
+test('whatever runs in a quiet session has its heartbeat look every 500 ms for what no event tells', { timeout: 4000 }, async () => {
+  const { harness, beat } = await idleHarness();
+  try {
+    let agents = [];
+    harness.$.agent.list = async () => agents;
+    // A command of the terminal's that leaves a subagent working.
+    await harness.invoke('command.run', { command: 'review', args: '' }, async () => ({ text: '' }));
+    assert.ok(!harness.slow());
+    agents = [{ id: 'a1', status: 'running', description: 'Review' }];
+    await beat(4);
+    assert.equal(harness.states.at(-1).subagents.length, 1);
+    await beat(12);
+    assert.ok(!harness.slow(), 'it works on');
+    agents = [];
+    await beat(40);
+    assert.ok(harness.slow());
+    await harness.invoke('session.state', { status: 'busy' }, async () => null);
+    assert.ok(!harness.slow());
+    await beat(12);
+    assert.ok(harness.slow());
+    // Escape at the prompt, its stop not kept: tried again at the next heartbeat.
+    const { set } = harness.$.state;
+    harness.$.state.set = async (ref, ...rest) => { if (ref.key === 'stopped') throw new Error('Raced'); return set(ref, ...rest); };
+    await harness.invoke('session.stop', {}, async () => null);
+    await settle();
+    assert.ok(!harness.slow());
+    harness.$.state.set = set;
+    await beat(1);
+    assert.ok(harness.store.get('stopped').value.session);
+    await beat(12);
+    assert.ok(harness.slow());
+  } finally { await harness.close(); }
+});
+
 test('an idle session takes a command at once, and tells its permission mode as the band above its prompt redraws', { timeout: 4000 }, async () => {
   const { harness, beat, counts } = await idleHarness();
   try {
@@ -4694,11 +4760,17 @@ test('an idle session takes a command at once, and tells its permission mode as 
     await redraw();
     assert.equal(harness.states.at(-1).permission_mode, 'plan');
     assert.equal(counts['post state'], 1);
-    // The band not drawn, as under another view: at most 2 s later.
+    // The band not drawn, as under another view: Claude says so as well.
     harness.store.set('mode', { value: 'default', version: 3 });
-    await beat(4);
+    await harness.invoke('state.set', { value: 'default' }, async () => ({ isSet: true }), { plugin: 'engine', key: 'mode' });
+    await settle();
     assert.equal(harness.states.at(-1).permission_mode, 'default');
     assert.equal(counts['post state'], 2);
+    // Told of by nothing, it is read by the next quiet heartbeat.
+    harness.store.set('mode', { value: 'plan', version: 4 });
+    await beat(60);
+    assert.equal(harness.states.at(-1).permission_mode, 'plan');
+    assert.equal(counts['post state'], 3);
     // No heartbeat between the command and its settlement, nor to the poll after it.
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'next', require_idle: true });
     await settle();
@@ -4718,7 +4790,8 @@ test('a state the helper did not get, or no longer has, is sent again; one with 
       return fetch(url, init);
     };
     harness.store.set('mode', { value: 'plan', version: 2 });
-    for (let i = 0; i < 4 && lost; i++) await beat(1);
+    await harness.invoke('state.set', { value: 'plan' }, async () => ({ isSet: true }), { plugin: 'engine', key: 'mode' });
+    await settle();
     assert.equal(lost, 0);
     assert.notEqual(harness.states.at(-1).permission_mode, 'plan');
     await beat(1);

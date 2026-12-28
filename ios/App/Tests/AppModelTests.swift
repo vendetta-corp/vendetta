@@ -2254,7 +2254,9 @@ final class AppModelTests: XCTestCase {
         model.send(text: "Only what the dashboard shows", topic: "t-question", replyTo: second.id)
         let noted = await wait { MockSocket.asked.notes[1] == "Only what the dashboard shows" }
         XCTAssertTrue(noted)
-        XCTAssertEqual(menus(model).last.flatMap(QuestionCard.init(message:))?.extras, ["Note: Only what the dashboard shows"])
+        // The server has it before the card that shows it arrives.
+        let shown = await wait { self.menus(model).last.flatMap(QuestionCard.init(message:))?.extras == ["Note: Only what the dashboard shows"] }
+        XCTAssertTrue(shown)
         // Answered, the replies fold into the question's thread with its menus.
         for text in ["Done", "Submit"] {
             let menu = try XCTUnwrap(menus(model).last)

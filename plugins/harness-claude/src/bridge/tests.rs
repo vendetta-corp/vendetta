@@ -2041,18 +2041,18 @@ fn a_poll_is_held_only_as_asked_with_a_known_state_and_no_command() {
     let wait = br#"{"v":1,"session_id":"session","wait":true}"#;
     let at_once = br#"{"v":1,"session_id":"session"}"#;
     let reply = host.control("/poll", wait).unwrap();
-    assert!(host.holds("/poll", wait, &reply));
-    assert!(!host.holds("/poll", at_once, &reply));
+    assert!(host.holds("/poll", wait, &reply).is_some());
+    assert!(host.holds("/poll", at_once, &reply).is_none());
     host.pending = Some(waiting());
     let reply = host.control("/poll", wait).unwrap();
     assert_eq!(reply["command"]["op"], "submit");
-    assert!(!host.holds("/poll", wait, &reply));
+    assert!(host.holds("/poll", wait, &reply).is_none());
     // With no state known it is answered at once, and the Mod sends it.
     host.pending = None;
     host.snapshot = None;
     let reply = host.control("/poll", wait).unwrap();
     assert!(reply["again"].is_null());
-    assert!(!host.holds("/poll", wait, &reply));
+    assert!(host.holds("/poll", wait, &reply).is_none());
 }
 #[test]
 fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
@@ -2060,7 +2060,7 @@ fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
     host.healthy = Some(Instant::now() - FRESH * 2);
     assert!(!host.fresh());
-    host.hold(stream);
+    host.hold(stream, false);
     host.release();
     assert!(host.fresh() && host.held.is_some());
     assert!(answered(&mut mod_end).is_none());
@@ -2079,20 +2079,20 @@ fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
 fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_claude() {
     let mut host = host();
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream);
-    host.held.as_mut().unwrap().deadline = Instant::now();
+    host.hold(stream, false);
+    host.held.as_mut().unwrap().since = Instant::now() - HOLD;
     host.release();
     let reply = answered(&mut mod_end).unwrap();
     assert!(reply["command"].is_null() && reply["again"] == true);
 
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream);
+    host.hold(stream, false);
     host.invalidate();
     assert_eq!(answered(&mut mod_end).unwrap()["again"], true);
     assert!(!host.fresh());
 
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream);
+    host.hold(stream, false);
     host.suspended();
     assert!(host.held.is_none() && host.fresh());
     assert_eq!(mod_end.read(&mut [0]).unwrap(), 0);
@@ -2103,12 +2103,29 @@ fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_clau
 
     // Closed by Claude, its command waits for the next poll.
     let (stream, mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream);
+    host.hold(stream, false);
     drop(mod_end);
     host.pending = Some(waiting());
     host.release();
     assert!(host.held.is_none() && host.fresh());
     assert!(!host.pending.as_ref().unwrap().dispatched);
+}
+#[test]
+fn an_idle_sessions_poll_is_held_longer_if_its_mod_says_it_may_be_and_no_longer_once_it_runs() {
+    let mut host = host();
+    let open_after = |host: &mut Host, long, time| {
+        let (stream, mut mod_end) = UnixStream::pair().unwrap();
+        host.hold(stream, long);
+        host.held.as_mut().unwrap().since = Instant::now() - time;
+        host.release();
+        answered(&mut mod_end).is_none()
+    };
+    host.snapshot.as_mut().unwrap().state = State::Idle;
+    assert!(open_after(&mut host, true, HOLD));
+    assert!(!open_after(&mut host, true, QUIET_HOLD));
+    assert!(!open_after(&mut host, false, HOLD));
+    host.snapshot.as_mut().unwrap().state = State::Running;
+    assert!(!open_after(&mut host, true, HOLD));
 }
 /// A turn may be over in the Mod while this helper still reads it running: the
 /// command then runs at once there, and outlasts what a prompt is given.
@@ -2292,9 +2309,9 @@ fn listener_deadline_tracks_pending_and_freshness_before_health() {
     // A held poll is freshness itself: its own end counts instead.
     host.pending = None;
     host.healthy = Some(Instant::now() - FRESH);
-    host.hold(UnixStream::pair().unwrap().0);
+    host.hold(UnixStream::pair().unwrap().0, false);
     assert_eq!(wake_deadline(&host, health), health);
-    let end = host.held.as_ref().unwrap().deadline;
+    let end = host.held.as_ref().unwrap().since + HOLD;
     assert_eq!(wake_deadline(&host, end + FRESH), end);
 }
 #[test]

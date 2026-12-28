@@ -7,7 +7,11 @@ import UniformTypeIdentifiers
 /// the App Group for a chat or a new chat, and the chats it offers, which the
 /// app lists for it.
 extension AppModel {
-    private var shareQueue: ShareQueue? { computers?.shares() ?? .shared() }
+    /// None in tests, whose next launch would offer again what one left unsent.
+    private var shareQueue: ShareQueue? {
+        guard let computers else { return .shared() }
+        return computers.shares()
+    }
 
     /// Sends what the extension left. A chat's share goes once Vendetta is
     /// online, so it is never failed as offline; a new chat's opens the new
