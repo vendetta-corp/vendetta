@@ -358,16 +358,17 @@ impl Joined {
     /// `method`'s list, joined, every row marked with its worker. The rows of
     /// one that is off or tells nothing are left out, but its projects, each a
     /// place that can't be reached, and its `notifications`. While those of one
-    /// that is linked are left out, the agents are `partial` and the history is
-    /// `incomplete`.
+    /// that is linked, or about to link after a restart, are left out, the
+    /// agents are `partial` and the history is `incomplete`.
     pub(super) fn answer(&self, coordinator: &Coordinator, method: &str) -> Value {
         let mut copies = match method {
             "list_agents" => agents(coordinator),
             _ => self.copies(coordinator, method),
         };
-        let left_out = |copy: &Copy| {
-            copy.why
-                .is_some_and(|why| ![OLD, NOT_LINKED].contains(&why))
+        let left_out = |copy: &Copy| match copy.why {
+            None | Some(OLD) => false,
+            Some(NOT_LINKED) => coordinator.registry.comes(&copy.id),
+            Some(_) => true,
         };
         let left_out = copies.iter().any(left_out);
         let board = match method {

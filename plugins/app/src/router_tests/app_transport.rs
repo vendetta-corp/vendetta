@@ -627,6 +627,59 @@ fn a_message_to_a_run_that_ended_goes_nowhere_and_says_so() {
     assert_eq!(sent(), 1);
 }
 
+/// The coordinator is back before a chat's computer: what was written meanwhile waits, the first
+/// as the others, and goes once and in order when that computer lists its agent.
+#[test]
+fn messages_wait_for_a_computer_that_is_back_after_the_coordinator() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let desk = "8899aabbccddeeff";
+    let worker = |state: &str| json!({"workers": [{"id": desk, "name": "desk", "state": state}]});
+    {
+        let mut h = harness.lock();
+        let (boot, provider) = ("boot", "claude");
+        let process = vendetta_protocol::process_key(boot, provider, 7, "11");
+        let key = vendetta_protocol::conversation_key(boot, provider, 7, "11", "session-a");
+        for (field, inner) in [("process_key", process), ("conversation_key", key)] {
+            h.agents[0][field] = json!(vendetta_protocol::worker_key(desk, &inner).unwrap());
+        }
+        h.agents[0]["worker"] = json!({"id": desk, "name": "desk"});
+        h.workers = Some(worker("linked"));
+    }
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let sent = || {
+        let harness = harness.lock();
+        let calls = harness
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "send_message");
+        let texts = calls.map(|(_, args)| args["text"].as_str().unwrap().to_owned());
+        texts.collect::<Vec<_>>()
+    };
+    harness.lock().partial_listing = true;
+    harness.lock().workers = Some(worker("unreachable"));
+    for text in ["first", "second"] {
+        app_text(&hub, &topic, text);
+        let _ = router.tick();
+    }
+    assert!(sent().is_empty());
+    for message in app_messages(&hub) {
+        assert_eq!(message["receipt"], "waiting", "{message}");
+        assert!(message["outcome"].is_null(), "{message}");
+    }
+    harness.lock().partial_listing = false;
+    harness.lock().workers = Some(worker("linked"));
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    let sent = sent();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(
+        sent[0].contains("first") && sent[1].contains("second"),
+        "{sent:?}"
+    );
+}
+
 /// Each open dialog has its card: a subagent's says who asks, and is answered as the agent's own.
 /// One only the terminal answers offers no buttons until it can be answered here.
 #[test]
