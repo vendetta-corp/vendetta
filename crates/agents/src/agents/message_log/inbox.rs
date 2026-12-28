@@ -114,7 +114,7 @@ pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
 /// Whether this worker saves the messages of `provider`'s agents before it gives them: one whose
 /// harness says what became of each, where a log is kept that can be read, or may be in a moment.
 pub fn saves(provider: &str) -> bool {
-    crate::agents::harness::capabilities(provider).has_mod && !never_opens()
+    crate::agents::harness::capabilities(provider).saves_messages && !never_opens()
 }
 
 /// Whether, in a sandbox, its host may save them: they are given here under the host's ids.

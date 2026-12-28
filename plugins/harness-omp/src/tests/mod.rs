@@ -1,6 +1,7 @@
 //! The harness's tests: conformance, and what its records read as, over
 //! `Served` in this process and again over a loopback socket.
 
+mod log;
 mod sessions;
 mod support;
 mod titles;

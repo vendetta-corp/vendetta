@@ -55,7 +55,7 @@ fn selection() -> Answer {
     }
 }
 
-struct Fixture {
+pub(in crate::agents) struct Fixture {
     _directory: tempfile::TempDir,
     client: Client,
     listener: UnixListener,
@@ -67,15 +67,19 @@ impl Fixture {
         let directory = vendetta_layers_testing::tempdir().unwrap();
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let root = directory.path().join("interactive");
-        fs::create_dir(&root).unwrap();
+        Self::at(directory, root, &agent())
+    }
+
+    /// The bridge of `agent`, in `root` of `directory`.
+    pub(in crate::agents) fn at(
+        directory: tempfile::TempDir,
+        root: PathBuf,
+        agent: &Agent,
+    ) -> Self {
+        fs::create_dir_all(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-        let agent = agent();
-        let client = Client::new(
-            &agent,
-            &crate::agents::discovery::process_start(agent.pid),
-            root,
-        )
-        .unwrap();
+        let start = crate::agents::discovery::process_start(agent.pid);
+        let client = Client::new(agent, &start, root).unwrap();
         let listener = UnixListener::bind(client.socket_path()).unwrap();
         fs::set_permissions(client.socket_path(), fs::Permissions::from_mode(0o600)).unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -86,14 +90,18 @@ impl Fixture {
         }
     }
 
-    fn response(&self, question: Option<Question>, submitted: Option<bool>) -> Value {
+    pub(in crate::agents) fn response(
+        &self,
+        question: Option<Question>,
+        submitted: Option<bool>,
+    ) -> Value {
         json!({
             "v": 1, "identity": self.client.identity, "ok": true,
             "question": question, "images_supported": true, "submitted": submitted,
         })
     }
 
-    fn serve(&self, responses: Vec<Value>) -> JoinHandle<Vec<Value>> {
+    pub(in crate::agents) fn serve(&self, responses: Vec<Value>) -> JoinHandle<Vec<Value>> {
         self.serve_bytes(
             responses
                 .into_iter()
@@ -677,7 +685,9 @@ fn delivers_image_batches_and_caption_with_one_native_acknowledgement() {
             .collect();
         fixture
             .client
-            .send_image(&images, "Caption with \"quotes\"\nand Unicode é")
+            .send_image(&images, "Caption with \"quotes\"\nand Unicode é", |_| {
+                Ok(None)
+            })
             .unwrap();
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 2);
@@ -777,13 +787,16 @@ fn rejects_invalid_image_batches_and_captions_before_dispatch() {
         ],
     ] {
         assert!(rejected(
-            &fixture.client.send_image(&images, "").unwrap_err()
+            &fixture
+                .client
+                .send_image(&images, "", |_| Ok(None))
+                .unwrap_err()
         ));
     }
     assert!(rejected(
         &fixture
             .client
-            .send_image(&[image()], &"x".repeat(64 * 1024 + 1))
+            .send_image(&[image()], &"x".repeat(64 * 1024 + 1), |_| Ok(None))
             .unwrap_err()
     ));
     fixture.no_dispatch();
@@ -797,7 +810,12 @@ fn refuses_images_while_question_pending_or_capability_unavailable() {
         let mut response = fixture.response(if pending { Some(question()) } else { None }, None);
         response["images_supported"] = json!(pending);
         let server = fixture.serve(vec![response]);
-        assert!(fixture.client.send_image(&[image()], "").is_err());
+        assert!(
+            fixture
+                .client
+                .send_image(&[image()], "", |_| Ok(None))
+                .is_err()
+        );
         server.join().unwrap();
         fixture.no_dispatch();
     }
@@ -806,7 +824,12 @@ fn refuses_images_while_question_pending_or_capability_unavailable() {
         fixture.response(None, None),
         fixture.response(None, None),
     ]);
-    assert!(fixture.client.send_image(&[image(), image()], "").is_err());
+    assert!(
+        fixture
+            .client
+            .send_image(&[image(), image()], "", |_| Ok(None))
+            .is_err()
+    );
     server.join().unwrap();
 }
 

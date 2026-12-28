@@ -85,6 +85,12 @@ pub struct Capabilities {
     /// It reads off its terminal's cells what has the keys there (`holds`),
     /// which stands in for `blocker` and says where typed text goes.
     pub terminal_holds: bool,
+    /// A message goes to it under the log's id, which names its record.
+    pub names_messages: bool,
+    /// Its bridge tells what became of each message, gives it back, and runs one given again once.
+    pub saves_messages: bool,
+    /// One whose state stays unknown is restarted.
+    pub restarts_unknown: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -131,6 +137,9 @@ impl Capabilities {
             screen_prompts: has(Capability::ScreenPrompts),
             idle_until_recorded: has(Capability::IdleUntilRecorded),
             terminal_holds: has(Capability::TerminalHolds),
+            names_messages: has(Capability::NamesMessages),
+            saves_messages: has(Capability::SavesMessages),
+            restarts_unknown: has(Capability::RestartsUnknown),
         }
     }
 }
@@ -842,9 +851,26 @@ pub trait Plugin: Send + Sync {
         false
     }
 
-    /// The pictures of a prompt's record.
-    fn prompt_images(&self, _value: &Value) -> Vec<vendetta_protocol::MessageImage> {
-        Vec::new()
+    /// The pictures of a prompt's record. An error that is [`NotYet`](crate::NotYet): one is still
+    /// being written.
+    fn prompt_images(
+        &self,
+        _value: &Value,
+        _context: &ParseContext<'_>,
+    ) -> Result<Vec<vendetta_protocol::MessageImage>> {
+        Ok(Vec::new())
+    }
+
+    /// What the log notes of a record that is `input`; none where it says nothing of how the agent
+    /// came to go on, as context put beside a prompt.
+    fn noted(&self, _value: &Value, input: &HiddenInput) -> Option<crate::wire::Noted> {
+        use crate::wire::Noted;
+        match input {
+            HiddenInput::Interrupt | HiddenInput::StepStop => Some(Noted::Interrupted),
+            HiddenInput::FollowUp(_) => Some(Noted::FollowUp),
+            HiddenInput::Wake => Some(Noted::Woken),
+            HiddenInput::Owner | HiddenInput::Command => None,
+        }
     }
 
     /// What its tool `name` asks the owner, when it does nothing else.

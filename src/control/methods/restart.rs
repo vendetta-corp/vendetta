@@ -320,7 +320,8 @@ impl Control {
                     >= i64::try_from(quiet.as_millis()).unwrap_or(i64::MAX)
             })
             && pane.is_some_and(|pane| self.composer_empty(agent, pane, true).is_ok())
-            && vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod
+            && vendetta_agents::agents::harness::capabilities(agent.provider.as_str())
+                .restarts_unknown
     }
 
     /// Resumes the conversation of `entry` once its `process`, told to end, and

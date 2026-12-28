@@ -53,12 +53,18 @@ pub(super) struct Hub {
     pub(super) watchers: Vec<SyncSender<Listing>>,
     /// The latest dictation, the connection that reported it, and when.
     pub(super) dictation: Option<(u64, Dictation, Instant)>,
-    /// The newest notifications, newest first, kept in memory only while a
-    /// connection subscribes to them.
+    /// The newest notifications, newest first, kept in memory only while they
+    /// are wanted.
     pub(super) notifications: std::collections::VecDeque<rpc_plugins::Notification>,
     pub(super) notified: u64,
     /// The connections of plugins that deliver alerts, such as ntfy, by plugin name.
     pub(super) deliverers: HashMap<u64, String>,
+    /// The coordinator's ntfy delivers for this worker: notifications are kept
+    /// for it while the coordinator is away too.
+    pub(super) fleet_delivers: bool,
+    /// The notifications ntfy sent, this worker's or the coordinator's: the
+    /// coordinator's, started anew, sends none of them again.
+    pub(super) sent: HashSet<u64>,
     /// Each test notification's deliveries: by plugin, whether it reported delivery.
     pub(super) tests: HashMap<u64, std::collections::BTreeMap<String, Option<bool>>>,
     /// Agents' alerts, pending and recently fired, kept in memory only.
@@ -220,13 +226,14 @@ impl Hub {
 
     /// Whether any connection subscribes to `notifications`.
     pub(super) fn notifications_wanted(&self) -> bool {
-        self.subscribers
-            .values()
-            .any(|subscriber| subscriber.topics.contains(&Topic::Notifications))
+        self.fleet_delivers
+            || (self.subscribers.values())
+                .any(|subscriber| subscriber.topics.contains(&Topic::Notifications))
     }
 
     /// Keep `notice`, numbered and timed: the newest of the last
-    /// [`NOTIFICATIONS`]. Kept only while a connection subscribes to them.
+    /// [`NOTIFICATIONS`]. Kept only while a connection subscribes to them, or
+    /// for the coordinator's ntfy.
     pub(super) fn notify(&mut self, mut notice: rpc_plugins::Notification) -> Option<u64> {
         if !self.notifications_wanted() {
             return None;
@@ -496,6 +503,9 @@ pub(super) fn test_notification(hub: &Mutex<Hub>, stop: &AtomicBool) -> rpc_plug
     }
 }
 
+/// The coordinator's ntfy, as this worker names it.
+const COORDINATORS: &str = "coordinator-ntfy";
+
 /// A supervised plugin delivers alerts, such as ntfy: each test waits for
 /// its answer while its connection lasts.
 pub(super) fn deliver_notifications(
@@ -506,7 +516,9 @@ pub(super) fn deliver_notifications(
 ) -> Result<Value> {
     let plugin = plugin.context("deliver_notifications is only available to supervised plugins")?;
     let _: rpc_plugins::DeliverNotifications = arguments(params)?;
-    hub.lock().unwrap().deliverers.insert(connection, plugin);
+    let mut hub = hub.lock().unwrap();
+    hub.fleet_delivers |= plugin == COORDINATORS;
+    hub.deliverers.insert(connection, plugin);
     done()
 }
 
@@ -520,9 +532,20 @@ pub(super) fn notification_delivered(
     let plugin =
         plugin.context("notification_delivered is only available to supervised plugins")?;
     let report: rpc_plugins::NotificationDelivered = arguments(params)?;
+    let mut hub = hub.lock().unwrap();
+    // The coordinator's tried all it does; this worker's own did while there was no link.
+    let sent = plugin == COORDINATORS || (plugin == "ntfy" && report.delivered);
+    if sent && (hub.notifications.iter()).any(|notice| notice.id == report.id) {
+        let Hub {
+            sent,
+            notifications,
+            ..
+        } = &mut *hub;
+        sent.retain(|id| notifications.iter().any(|notice| notice.id == *id));
+        sent.insert(report.id);
+        hub.publish(&Event::Notifications);
+    }
     if let Some(delivered) = hub
-        .lock()
-        .unwrap()
         .tests
         .get_mut(&report.id)
         .and_then(|deliveries| deliveries.get_mut(&plugin))

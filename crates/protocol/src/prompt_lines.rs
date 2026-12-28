@@ -112,14 +112,23 @@ pub fn read(prompt: &str) -> Option<Origin> {
     read_line(text.trim_start().lines().next()?.trim_end())
 }
 
-/// `prompt` without what Vendetta told its agent about a secret ([`SECRETS`]), and empty when that
-/// was all of it; none where it says nothing of one. Another's line that opens so goes quoted.
-pub fn without_secrets(prompt: &str) -> Option<String> {
-    let is_told = |line: &&str| line.trim().starts_with(SECRETS);
-    let mut lines = prompt.split_inclusive(LINE_BREAKS);
-    lines.by_ref().find(is_told)?;
-    let lines = prompt.split_inclusive(LINE_BREAKS);
-    let rest: String = lines.filter(|line| !is_told(line)).collect();
+/// How a team update opens, also where its first line was cut short.
+const UPDATE: &str = "Vendetta team update:";
+
+/// `prompt` as a person its agent is shared with may read it: without what Vendetta told the agent
+/// about a secret, a line, and without a team update or a change of its team, which go on to the end.
+/// Empty when that was all of it; none where it has none of them. Another's line that opens so goes quoted.
+pub fn without_notices(prompt: &str) -> Option<String> {
+    let is_secret = |line: &str| line.trim().starts_with(SECRETS);
+    let is_update = |line: &str| {
+        [UPDATE, TEAM_CHANGE]
+            .iter()
+            .any(|own| line.trim().starts_with(own))
+    };
+    let lines = || prompt.split_inclusive(LINE_BREAKS);
+    lines().find(|line| is_secret(line) || is_update(line))?;
+    let lines = lines().take_while(|line| !is_update(line));
+    let rest: String = lines.filter(|line| !is_secret(line)).collect();
     let said = crate::sharing::read_sender(&rest).map_or(&*rest, |(_, said)| said);
     Some(match said.trim().is_empty() {
         true => String::new(),
@@ -244,7 +253,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_was_told_of_a_secret_goes_and_the_rest_stays() {
+    fn notices_go_and_the_rest_stays() {
         let told = format!("{SECRETS} the owner allowed WORDS (request r).");
         let sent = "Vendetta: from \"Ana\".";
         for (prompt, rest) in [
@@ -253,10 +262,26 @@ mod tests {
             (format!("Go on\n\n{told}\n"), Some("Go on\n\n".into())),
             (format!("{told}\nGo on"), Some("Go on".into())),
             (format!("{sent}\nGo on"), None),
+            (
+                format!("{TEAM_UPDATE}\n\n- B: WORDS\n"),
+                Some(String::new()),
+            ),
+            (format!("{sent}\n{TEAM_UPDATE}\nB"), Some(String::new())),
+            (TEAM_UPDATE[..40].into(), Some(String::new())),
+            (
+                format!("Go on\n{TEAM_UPDATE}\n\nWORDS"),
+                Some("Go on\n".into()),
+            ),
+            (
+                format!("{TEAM_CHANGE} B left.\n\nC joined."),
+                Some(String::new()),
+            ),
+            (format!("{} Lead it.", Own::ManagerBrief.line()), None),
+            (written(&Origin::owner(), TEAM_UPDATE), None),
             // Another's words, quoted as `written` does.
             (written(&Origin::owner(), &told), None),
         ] {
-            assert_eq!(without_secrets(&prompt), rest, "{prompt}");
+            assert_eq!(without_notices(&prompt), rest, "{prompt}");
         }
     }
     use crate::rpc::conversation::Via;

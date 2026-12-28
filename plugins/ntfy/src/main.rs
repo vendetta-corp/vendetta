@@ -2,12 +2,13 @@
 //! due is posted to one ntfy topic, as private as `[notifications]` makes it.
 //! Each delivery is reported back to the worker, so `vendetta notify test`
 //! fails when ntfy does. Alerts are never replayed: one that expires, or that
-//! came while this plugin was down, is not sent.
+//! came while this plugin was down, is not sent. The coordinator's sends what
+//! came meanwhile: the workers know what was sent, and list the rest as due.
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     net::{Ipv4Addr, Ipv6Addr},
     sync::{
         Arc,
@@ -327,27 +328,22 @@ struct Due {
     client: Arc<Client>,
 }
 
-/// Which alerts were sent or are not to be: by the ID the connection's worker gives each, and
-/// by what it says, as another worker lists the same alert under an ID of its own.
+/// Which alerts were sent or are not to be, by what each says: a worker that
+/// starts anew gives its IDs to others.
 #[derive(Default)]
-struct Sent {
-    ids: HashSet<u64>,
-    said: HashMap<u64, i64>,
-}
+struct Sent(HashMap<u64, i64>);
 
 impl Sent {
-    /// Whether `notice` was not sent yet; it is from now on.
-    fn add(&mut self, id: u64, push: &Push) -> bool {
+    /// Whether `push` is due and was not sent yet; it is from now on.
+    fn add(&mut self, push: &Push) -> bool {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
         (&push.title, &push.body, &push.chat, push.expires_ms).hash(&mut hasher);
-        let same = self.said.insert(hasher.finish(), push.expires_ms).is_some();
-        self.ids.insert(id) && !same
+        push.expires_ms > now_ms() && self.0.insert(hasher.finish(), push.expires_ms).is_none()
     }
 
-    fn keep(&mut self, listed: &HashSet<u64>) {
-        self.ids.retain(|id| listed.contains(id));
-        self.said.retain(|_, expires_ms| *expires_ms > now_ms());
+    fn keep(&mut self) {
+        self.0.retain(|_, expires_ms| *expires_ms > now_ms());
     }
 }
 
@@ -363,6 +359,10 @@ fn deliveries(mut ntfy: Ntfy, queue: Receiver<Due>) {
             Err(RecvTimeoutError::Disconnected) => break,
         };
         let result = ntfy.deliver(&push);
+        // Given up because this one ends: the next sends it.
+        if result.is_err() && terminating() {
+            break;
+        }
         match &result {
             Ok(()) => failing = false,
             Err(failure) if !failing => {
@@ -421,8 +421,9 @@ fn run() -> Result<()> {
         client.subscribe(&[Topic::Notifications, Topic::Resync])
     })?;
     let mut client = control.client().clone();
-    // A new connection, and one before it; what was due before the first is never sent.
-    let (mut fresh, mut started) = (true, false);
+    let own = vendetta_protocol_rt::on_coordinator();
+    // A new connection, and one before it; what was due before a worker's first is never sent.
+    let (mut fresh, mut started) = (true, own);
     let mut sent = Sent::default();
     let (jobs, queue) = mpsc::sync_channel(QUEUE);
     let ntfy = Ntfy::new(settings);
@@ -434,7 +435,6 @@ fn run() -> Result<()> {
     let mut dirty = true;
     // A worker linked to a coordinator sends nothing: the coordinator's ntfy
     // delivers for every worker. Unlinked, it delivers its own again.
-    let own = vendetta_protocol_rt::on_coordinator();
     let poll = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let (mut quiet, mut checked) = (false, None::<std::time::Instant>);
     while control.running(&heartbeat)? {
@@ -445,7 +445,6 @@ fn run() -> Result<()> {
                 continue;
             }
             client = control.client().clone();
-            sent.ids.clear();
             (fresh, dirty) = (true, true);
         }
         match turn(&client, &mut dirty) {
@@ -477,11 +476,10 @@ fn run() -> Result<()> {
             fresh = false;
         }
         let first = !std::mem::replace(&mut started, true);
-        let listed: HashSet<u64> = notices.iter().map(|notice| notice.id).collect();
         // Oldest first, each once.
         for notice in notices.into_iter().rev() {
             let Some(push) = notice.push else { continue };
-            if !sent.add(notice.id, &push) || quiet || first {
+            if !sent.add(&push) || quiet || first {
                 continue;
             }
             let due = Due {
@@ -506,7 +504,7 @@ fn run() -> Result<()> {
                 Err(TrySendError::Disconnected(_)) => anyhow::bail!("Deliveries ended"),
             }
         }
-        sent.keep(&listed);
+        sent.keep();
     }
     Ok(())
 }
@@ -656,6 +654,25 @@ mod tests {
             );
             request.join().unwrap();
         }
+    }
+
+    #[test]
+    fn an_alert_is_sent_once_whatever_its_number_and_never_past_its_time() {
+        let mut sent = Sent::default();
+        let first = push();
+        assert!(sent.add(&first) && !sent.add(&first));
+        sent.keep();
+        assert!(!sent.add(&first));
+        let later = Push {
+            expires_ms: first.expires_ms + 1,
+            ..push()
+        };
+        assert!(sent.add(&later));
+        let expired = Push {
+            expires_ms: now_ms() - 1,
+            ..push()
+        };
+        assert!(!sent.add(&expired));
     }
 
     #[test]

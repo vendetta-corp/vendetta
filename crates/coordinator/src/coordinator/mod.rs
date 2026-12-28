@@ -30,6 +30,7 @@ pub mod rollout;
 pub mod route;
 pub mod schedules;
 pub mod serve;
+mod served;
 mod session;
 pub mod settings;
 pub mod setup;

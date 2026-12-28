@@ -415,9 +415,32 @@ impl State {
             }
         } else if let Some(meta) = self.held_for(agent) {
             crate::Opened::Adopt(destination(meta))
+        } else if launched().any(|(meta, launch)| self.may_have_begun(meta, launch, agent)) {
+            crate::Opened::Unsure
         } else {
             crate::Opened::None
         }
+    }
+
+    /// Whether `agent` may be what the launch of `meta` began at another person's, which takes no
+    /// id of a chat: only the launch's receipt says whose it is.
+    fn may_have_begun(
+        &self,
+        meta: &TopicMeta,
+        launch: &LaunchRecord,
+        agent: &crate::router::Agent,
+    ) -> bool {
+        let launching = meta
+            .start
+            .as_ref()
+            .is_some_and(|start| start.phase == wire::StartPhase::Launching);
+        let project = crate::project_key(agent);
+        launching
+            && launch.asked
+            && launch.process_key.is_none()
+            && crate::split_shared_project(project).is_some()
+            && meta.group.is_some()
+            && meta.group == self.group_of(project)
     }
 
     /// Chats the router bound: their launch has done its work, but one still

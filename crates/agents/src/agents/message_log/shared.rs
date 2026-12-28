@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 use vendetta_message_log::Row;
 use vendetta_protocol::{
-    prompt_lines::without_secrets,
+    prompt_lines::{Own, read, without_notices},
     rpc::chat_log::{LogRow, WITHHELD},
 };
 
@@ -21,18 +21,20 @@ pub trait Shares {
 
 /// A chat's title, as a list says it.
 pub(super) fn title(title: String) -> Option<String> {
-    let title = without_secrets(&title).unwrap_or(title);
+    let title = without_notices(&title).unwrap_or(title);
     Some(title).filter(|title| !title.is_empty())
 }
 
-/// Takes what a list may not say of a message out of it.
+/// Takes what a list may not say of a message out of it; a team update stays one, which the list
+/// passes over.
 pub(super) fn empty(row: &mut Row) {
     if row.kind == vendetta_message_log::Kind::Message {
         row.files.clear();
         if !is_taken(row.state.map(|state| state.as_str())) {
             row.text.clear();
         }
-        if let Some(rest) = without_secrets(&row.text) {
+        let is_update = read(&row.text) == Some(Own::TeamUpdate.origin());
+        if let Some(rest) = without_notices(&row.text).filter(|_| !is_update) {
             row.text = rest;
         }
     }
@@ -69,7 +71,12 @@ pub(super) fn row(row: LogRow) -> LogRow {
             if is("command") || is("unshown") || !is_taken(row.state.as_deref()) {
                 return withheld;
             }
-            if let Some(rest) = without_secrets(&said) {
+            let sender = &data["origin"];
+            let team = [Own::TeamUpdate, Own::TeamChange].map(Own::name);
+            if sender["kind"] == "worker" && team.iter().any(|name| sender["name"] == *name) {
+                return withheld;
+            }
+            if let Some(rest) = without_notices(&said) {
                 if rest.is_empty() {
                     return withheld;
                 }

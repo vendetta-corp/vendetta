@@ -44,7 +44,6 @@ pub(crate) const LISTINGS: &[&str] = &[
     "list_projects",
     "alerts",
     "live",
-    "notifications",
     "agent_notes",
     "project_files",
     "schedule_history",

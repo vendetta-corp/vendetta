@@ -154,6 +154,10 @@ pub struct Coordinator {
     pub schedules: super::schedules::Schedules,
     /// The workers' lists joined here.
     pub joined: Arc<super::joined::Joined>,
+    /// Its own plugins that hear events.
+    pub(super) subscribers: Arc<Subscribers>,
+    /// Where its ntfy delivers the workers' alerts (`served.rs`).
+    pub delivering: super::served::Delivering,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
     pub proxies: super::Proxies,
     /// Each worker's targets of them, as it last answered (`proxies.rs`).
@@ -252,6 +256,8 @@ pub fn serve() -> Result<()> {
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
         joined: Arc::default(),
+        subscribers: subscribers.clone(),
+        delivering: Default::default(),
         master: super::master::Master::new(
             super::config_path(),
             config.coordinator.master_worker.clone(),
@@ -603,11 +609,10 @@ fn accept_control(listener: UnixListener, coordinator: Arc<Coordinator>, clients
             }
         };
         let plugin = coordinator.supervision.plugin(pid);
-        // The coordinator's own app or ntfy: relayed to a worker.
-        if let Some(plugin) = plugin
-            .as_ref()
-            .filter(|plugin| vendetta_base::link::wire::relayed(plugin).is_some())
-        {
+        // The coordinator's own app: relayed to a worker.
+        if let Some(plugin) = plugin.as_ref().filter(|plugin| {
+            !super::served::serves(plugin) && vendetta_base::link::wire::relayed(plugin).is_some()
+        }) {
             let (coordinator, plugin, open) =
                 (coordinator.clone(), plugin.clone(), clients.open.clone());
             open.fetch_add(1, Ordering::AcqRel);
@@ -627,12 +632,13 @@ fn accept_control(listener: UnixListener, coordinator: Arc<Coordinator>, clients
             }
             continue;
         }
-        // The coordinator's Claude and git proxies: answered here.
+        // Every other is answered here.
         let provider = plugin
             .clone()
             .filter(|plugin| super::plugin_secrets::is_provider(plugin));
+        let served = (plugin.clone()).filter(|plugin| super::served::serves(plugin));
         let proxy = plugin.filter(|plugin| super::proxies::is_proxy(plugin));
-        if let Err(error) = clients.add(stream, pid, proxy, provider, &coordinator) {
+        if let Err(error) = clients.add(stream, pid, proxy, provider, served, &coordinator) {
             eprintln!("Coordinator: a client: {error:#}");
         }
     }
