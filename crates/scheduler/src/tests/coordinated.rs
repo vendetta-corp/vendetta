@@ -67,8 +67,13 @@ impl Agents for Coordinated {
     ) -> Result<Option<PathBuf>> {
         Fake.reusable(schedule, session_id, hint)
     }
-    fn dispatch(&self, socket: &Path, schedule: &Schedule) -> Result<serde_json::Value> {
-        Fake.dispatch(socket, schedule)
+    fn dispatch(
+        &self,
+        socket: &Path,
+        schedule: &Schedule,
+        beat: &dyn Fn(),
+    ) -> Result<serde_json::Value> {
+        Fake.dispatch(socket, schedule, beat)
     }
     fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf> {
         Fake.resolve_socket(socket)

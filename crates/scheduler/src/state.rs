@@ -100,6 +100,22 @@ pub fn records() -> Result<Vec<Record>> {
     Ok(Paths::new()?.state()?.records)
 }
 
+/// Whether a run of schedule `id` is under way: claimed, not over, and its runner holds the state.
+pub fn is_under_way(id: &str) -> bool {
+    let check = || -> Result<bool> {
+        let paths = Paths::new()?;
+        let open = paths.state()?.records.iter().any(|record| {
+            record.schedule.id == id
+                && record
+                    .last_outcome
+                    .as_ref()
+                    .is_some_and(|last| !last.finished)
+        });
+        Ok(open && paths.try_lock("state.lock")?.is_none())
+    };
+    check().unwrap_or(false)
+}
+
 pub(crate) fn snapshot_at(paths: &Paths) -> Result<Snapshot> {
     let state = paths.state()?;
     Ok(Snapshot {

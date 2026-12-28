@@ -34,6 +34,18 @@ const GUARD_TIMEOUT: Duration = Duration::from_secs(60);
 /// going then leaves the run to a later one.
 const CLONE_WAIT: Duration = Duration::from_secs(240);
 
+/// How long a run waits for a worker that is away, as one restarting is, and for the agent in its
+/// listing; `VENDETTA_TEST_SCHEDULE_WORKER_WAIT_MS` in a test.
+fn worker_wait() -> Duration {
+    vendetta_protocol::deadline("SCHEDULE_WORKER_WAIT", Duration::from_secs(60))
+}
+/// How long a listing of the worker may take.
+const WORKER_LISTS: Duration = Duration::from_secs(20);
+/// How long the worker may take over one call of a run.
+const WORKER_CALL: Duration = Duration::from_secs(60);
+/// How long until the worker is asked again.
+const WORKER_AGAIN: Duration = Duration::from_millis(200);
+
 fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
     Ok(json!({
         "completed": false, "action": action,
@@ -254,26 +266,8 @@ fn submitted_text(schedule: &Schedule) -> String {
     }
 }
 
-/// The run's prompt to `agent`, which is listed and takes input: a quiet
-/// schedule's turn is marked just before it goes, once the agent is live (a
-/// mark made earlier is dropped by a listing that does not show it yet), and
-/// unmarked when the prompt did not go out.
+/// The run's prompt to `agent`, which this process listed, through the worker.
 fn submit(
-    control: &mut dyn Handle,
-    schedule: &Schedule,
-    agent: &Value,
-    mode: &str,
-) -> Result<Value> {
-    let quiet = schedule.source.as_ref().is_some_and(|source| source.quiet);
-    let marked = agent["conversation_key"]
-        .as_str()
-        .filter(|_| quiet && agent["state"] != "running")
-        .filter(|key| mark_quiet(key, &schedule.id));
-    let result = send_prompt(control, schedule, agent, mode);
-    unmark_unless_sent(marked, &schedule.id, result)
-}
-
-fn send_prompt(
     control: &mut dyn Handle,
     schedule: &Schedule,
     agent: &Value,
@@ -294,29 +288,172 @@ fn send_prompt(
     if !guard(schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
-    let id = field(agent, "id")?;
     let mut result = receipt(schedule, agent, mode)?;
-    let text = submitted_text(schedule);
-    let submitted = vendetta_agents::agents::handle::request(
-        control,
-        &SendMessage {
-            id: id.to_owned(),
-            text,
-            require_idle: false,
-            origin: Some(Origin::of(OriginKind::Schedule, Some(schedule.id.clone()))),
-            ..Default::default()
-        },
-    )
-    .map_err(|error| uncertain(error, result.clone()))?;
-    if !submitted.submitted {
-        let submitted = serde_json::to_string(&submitted)?;
-        return Err(uncertain(
-            anyhow::anyhow!("Scheduled prompt was not submitted: {submitted}"),
-            result,
-        ));
+    let same = |listed: &Value| is_same(agent, listed, mode == "live");
+    let (taker, _) = hand_over(schedule, &submitted_text(schedule), &result, same)?;
+    // Restarted since this process listed it, it is where it runs now.
+    if taker["process_key"] != agent["process_key"]
+        && let Ok(moved) = receipt(schedule, &taker, mode)
+    {
+        result = moved;
     }
     result["submitted"] = json!(true);
     Ok(result)
+}
+
+/// Whether the worker lists `agent` as `listed`: a `live` one by its conversation, which it goes on
+/// with when it is restarted meanwhile, and one this run launched by its exact process and place.
+fn is_same(agent: &Value, listed: &Value, live: bool) -> bool {
+    let keys: &[&str] = if live && agent["conversation_key"].is_string() {
+        &["conversation_key"]
+    } else {
+        &["process_key", "pane", "session_id"]
+    };
+    keys.iter().all(|key| listed[*key] == agent[*key])
+}
+
+/// Why the worker did not say that it took a prompt.
+enum Untaken {
+    /// It was not handed over, and may be yet.
+    NotYet(anyhow::Error),
+    /// The worker refused it: its agent never gets it.
+    Refused(anyhow::Error),
+    /// It was handed over, and no answer says what became of it. With `again`, the worker knows
+    /// it by its id, and can be asked.
+    Lost { error: anyhow::Error, again: bool },
+}
+
+/// Hands the run's prompt to the worker, which alone saves messages and gives them in order, for
+/// the agent `ours` picks from its listing: that agent and `send_message`'s answer once it took
+/// the prompt, also as one that waits for its agent. A worker that is away is waited for, and a lost answer
+/// asked for again under the same id, which sends nothing twice; one that stays lost is uncertain.
+fn hand_over(
+    schedule: &Schedule,
+    text: &str,
+    receipt: &Value,
+    ours: impl Fn(&Value) -> bool,
+) -> Result<(Value, Value)> {
+    let request = vendetta_protocol_rt::process::uuid()?;
+    let mut deadline = Instant::now() + worker_wait();
+    let mut lost = None;
+    loop {
+        match offer(schedule, text, &request, lost.is_some(), &ours) {
+            Ok(taken) => return Ok(taken),
+            Err(Untaken::Refused(error)) => return Err(error),
+            Err(Untaken::NotYet(error)) if Instant::now() >= deadline => {
+                return Err(match lost {
+                    Some(lost) => uncertain(lost, receipt.clone()),
+                    None => error,
+                });
+            }
+            Err(Untaken::NotYet(_)) => {}
+            Err(Untaken::Lost { error, again }) => {
+                if !again || lost.is_some() && Instant::now() >= deadline {
+                    return Err(uncertain(error, receipt.clone()));
+                }
+                if lost.is_none() {
+                    deadline = Instant::now() + worker_wait();
+                }
+                lost = Some(error);
+            }
+        }
+        thread::sleep(WORKER_AGAIN);
+    }
+}
+
+/// One try of [`hand_over`], over a connection of its own: a listing's ids are its connection's.
+/// `asked` says that an earlier one may have arrived.
+fn offer(
+    schedule: &Schedule,
+    text: &str,
+    request: &str,
+    asked: bool,
+    ours: &impl Fn(&Value) -> bool,
+) -> Result<(Value, Value), Untaken> {
+    let client = worker_client().map_err(Untaken::NotYet)?;
+    let listed = client
+        .call_timeout("list_agents", json!({}), WORKER_LISTS)
+        .map_err(Untaken::NotYet)?;
+    let agents = listed["agents"].as_array().into_iter().flatten();
+    let mut agents = agents.filter(|agent| ours(agent));
+    let agent = agents.next().ok_or_else(|| {
+        Untaken::NotYet(anyhow::anyhow!("The worker does not list the run's agent"))
+    })?;
+    if agents.any(|other| other["process_key"] != agent["process_key"]) {
+        let error = anyhow::anyhow!("Several live agents run the schedule's conversation");
+        return Err(Untaken::NotYet(error));
+    }
+    // Only a message the worker saves is known by its id when it comes again.
+    let saves = agent["saves_messages"] == true;
+    if asked && !saves {
+        let error = anyhow::anyhow!("The worker does not save the agent's messages now");
+        return Err(Untaken::NotYet(error));
+    }
+    // The turn a quiet schedule's prompt is about to start is marked; a worker that cannot
+    // mark it leaves the reply loud, never the prompt unsent.
+    let quiet = schedule.source.as_ref().is_some_and(|source| source.quiet);
+    let mark = |on: bool| {
+        client.call_timeout(
+            "quiet_schedule",
+            json!({"agent": agent["conversation_key"], "schedule": schedule.id, "on": on}),
+            WORKER_CALL,
+        )
+    };
+    let marked = quiet && agent["state"] != "running" && mark(true).is_ok();
+    let message = SendMessage {
+        id: field(agent, "id").map_err(Untaken::NotYet)?.to_owned(),
+        text: text.to_owned(),
+        require_idle: false,
+        origin: Some(Origin::of(OriginKind::Schedule, Some(schedule.id.clone()))),
+        request: saves.then(|| request.to_owned()),
+        ..Default::default()
+    };
+    let sent = serde_json::to_value(message)
+        .map_err(anyhow::Error::from)
+        .and_then(|message| client.call_timeout("send_message", message, WORKER_CALL));
+    match sent {
+        Ok(sent) if sent["submitted"] == true => Ok((agent.clone(), sent)),
+        Ok(sent) => {
+            if marked {
+                let _ = mark(false);
+            }
+            let error = anyhow::anyhow!("Scheduled prompt was not submitted: {sent}");
+            Err(Untaken::Refused(error))
+        }
+        Err(error) if !may_have_arrived(&error) => Err(Untaken::NotYet(error)),
+        Err(error) => Err(Untaken::Lost {
+            error,
+            again: saves,
+        }),
+    }
+}
+
+/// Whether a `send_message` that failed with `error` may have reached the agent: not one never
+/// written to the worker, nor one refused with nothing done, by a worker that only just started or for a sandbox not ready.
+fn may_have_arrived(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<vendetta_protocol_rt::Answered>() {
+        Some(answer) => {
+            !answer.0.starts_with(vendetta_protocol::WORKER_STARTING)
+                && !vendetta_protocol::sandbox_not_ready(&answer.0)
+        }
+        None => vendetta_protocol_rt::uncertain(error),
+    }
+}
+
+/// Waits for the worker, which every run goes through, until it answers and lists every agent:
+/// one restarting just as a run is due would else fail it, or hide the agent it is for.
+pub(super) fn await_worker() -> Result<()> {
+    let deadline = Instant::now() + worker_wait();
+    loop {
+        let listed = worker_client()
+            .and_then(|client| client.call_timeout("list_agents", json!({}), WORKER_LISTS));
+        let late = Instant::now() >= deadline;
+        match listed {
+            Ok(listed) if late || listed["partial"] != true => return Ok(()),
+            Err(error) if late => return Err(error),
+            _ => thread::sleep(WORKER_AGAIN),
+        }
+    }
 }
 
 fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
@@ -615,48 +752,6 @@ fn dispatch_declared(
     submit(&mut *control, schedule, agent, "live")
 }
 
-/// Asks the worker to mark the turn a quiet schedule's prompt is about to
-/// start in `key`'s agent: it lists the turns, and the scheduler is a process
-/// of its own. A worker that cannot be asked leaves the reply loud, never the
-/// prompt unsent.
-fn mark_quiet(key: &str, schedule: &str) -> bool {
-    worker_client()
-        .and_then(|client| {
-            client.call(
-                "quiet_schedule",
-                json!({"agent": key, "schedule": schedule, "on": true}),
-            )
-        })
-        .is_ok()
-}
-
-/// Whether a run's prompt went out: it did not when the run failed or a guard
-/// held it back.
-fn went_out(result: &Result<Value>) -> bool {
-    result
-        .as_ref()
-        .is_ok_and(|receipt| receipt["suppressed"] != true)
-}
-
-/// Undoes a quiet mark when the prompt it was made for did not go out: the run
-/// failed or a guard held it back.
-fn unmark_unless_sent(
-    marked: Option<&str>,
-    schedule: &str,
-    result: Result<Value>,
-) -> Result<Value> {
-    if let Some(key) = marked
-        && !went_out(&result)
-        && let Ok(client) = worker_client()
-    {
-        let _ = client.call(
-            "quiet_schedule",
-            json!({"agent": key, "schedule": schedule, "on": false}),
-        );
-    }
-    result
-}
-
 /// Declared agent `id` of `folder`, once the schedule's prompt is checked.
 fn declared_agent(
     schedule: &Schedule,
@@ -784,31 +879,21 @@ fn sandbox_agents(client: &vendetta_protocol_rt::Client, sandbox: &str) -> Resul
 
 fn worker_client() -> Result<vendetta_protocol_rt::Client> {
     vendetta_protocol_rt::Client::connect(&vendetta_protocol_rt::socket_path()?, "schedule")
-        .context("A sandbox project's schedule runs through the worker, which is not running")
+        .context("A schedule runs through the worker, which is not running")
 }
 
 /// Sends the schedule's prompt to a sandbox's agent the worker listed.
-fn send_in_sandbox(
-    client: &vendetta_protocol_rt::Client,
-    schedule: &Schedule,
-    agent: &Value,
-    mut receipt: Value,
-) -> Result<Value> {
+fn send_in_sandbox(schedule: &Schedule, agent: &Value, mut receipt: Value) -> Result<Value> {
     receipt["process_key"] = agent["process_key"].clone();
     receipt["conversation_key"] = agent["conversation_key"].clone();
-    let sent = client
-        .call(
-            "send_message",
-            json!({"id": agent["id"], "text": schedule.prompt,
-                "origin": {"kind": "schedule", "name": schedule.id}}),
-        )
-        .map_err(|error| uncertain(error, receipt.clone()))?;
-    if sent["rejected"] == true {
-        return Err(uncertain(
-            anyhow::anyhow!("The sandbox's agent refused the prompt: {sent}"),
-            receipt.clone(),
-        ));
-    }
+    let key = if receipt["mode"] == "live" && agent["conversation_key"].is_string() {
+        "conversation_key"
+    } else {
+        "process_key"
+    };
+    let same = |listed: &Value| listed[key] == agent[key];
+    let (taker, sent) = hand_over(schedule, &schedule.prompt, &receipt, same)?;
+    receipt["process_key"] = taker["process_key"].clone();
     receipt["submitted"] = json!(true);
     receipt["send"] = sent;
     Ok(receipt)
@@ -839,6 +924,59 @@ fn dispatch_sandbox(sandbox: &str, schedule: &Schedule) -> Result<Value> {
     new_in_sandbox(&client, sandbox, schedule, replaced)
 }
 
+/// What a sandbox has of conversation `key`: the agent `ours` picks from its live ones, else the
+/// entry to resume it by, else neither, as it is gone. A sandbox the worker has not read yet, as
+/// one that just started, is looked at again: what it leaves out may still be there. The history is
+/// read first, and an empty one twice: a conversation that ends or is found between two reads is in
+/// neither.
+fn look_in_sandbox(
+    client: &vendetta_protocol_rt::Client,
+    sandbox: &str,
+    key: &str,
+    ours: impl Fn(&Value) -> bool,
+) -> Result<(Option<Value>, Option<Value>)> {
+    let deadline = Instant::now() + worker_wait();
+    let mut empty = false;
+    loop {
+        let history = client.call_timeout(
+            "list_history",
+            json!({"conversation_key": key}),
+            WORKER_LISTS,
+        );
+        if let Some(agent) = sandbox_agents(client, sandbox)?.into_iter().find(&ours) {
+            return Ok((Some(agent), None));
+        }
+        let unread = match history {
+            Ok(history) => {
+                let entries = history["entries"].as_array().into_iter().flatten();
+                let entry = entries
+                    .into_iter()
+                    .find(|entry| entry["conversation_key"] == key);
+                match entry {
+                    Some(entry) if entry["exited"] != false => {
+                        return Ok((None, Some(entry.clone())));
+                    }
+                    None if history["incomplete"] != true => {
+                        if empty {
+                            return Ok((None, None));
+                        }
+                        empty = true;
+                        thread::sleep(WORKER_AGAIN);
+                        continue;
+                    }
+                    _ => anyhow::anyhow!("sandbox_unreachable: {sandbox} was not read yet"),
+                }
+            }
+            Err(error) => error,
+        };
+        empty = false;
+        if Instant::now() >= deadline {
+            return Err(unread);
+        }
+        thread::sleep(WORKER_AGAIN);
+    }
+}
+
 /// A reusing run in a sandbox: `None` when its conversation is no longer
 /// there, live or in its history.
 fn reuse_in_sandbox(
@@ -856,19 +994,13 @@ fn reuse_in_sandbox(
     let mut receipt = json!({"provider": schedule.provider, "action": "reuse",
         "requested_tmux_session": schedule.tmux_session, "sandbox": sandbox,
         "session_id": session});
-    if let Some(agent) = sandbox_agents(client, sandbox)?.into_iter().find(ours) {
-        receipt["mode"] = json!("live");
-        return send_in_sandbox(client, schedule, &agent, receipt).map(Some);
-    }
-    let history = client.call("list_history", json!({"limit": 2000}))?;
-    let Some(entry) = history["entries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|entry| ours(entry))
-        .cloned()
-    else {
-        return Ok(None);
+    let entry = match look_in_sandbox(client, sandbox, &key, ours)? {
+        (Some(agent), _) => {
+            receipt["mode"] = json!("live");
+            return send_in_sandbox(schedule, &agent, receipt).map(Some);
+        }
+        (None, Some(entry)) => entry,
+        (None, None) => return Ok(None),
     };
     receipt["mode"] = json!("resumed");
     // A refusal is certain; an ended connection may have resumed it.
@@ -903,7 +1035,9 @@ fn reuse_in_sandbox(
         }
         thread::sleep(Duration::from_millis(250));
     };
-    send_in_sandbox(client, schedule, &agent, receipt).map(Some)
+    send_in_sandbox(schedule, &agent, receipt.clone())
+        .map(Some)
+        .map_err(|error| uncertain(error, receipt))
 }
 
 /// A new agent in the sandbox, then the prompt once it takes input. A
@@ -969,7 +1103,7 @@ fn new_in_sandbox(
     if let Some(session) = agent["session_id"].as_str().filter(|id| !id.is_empty()) {
         receipt["session_id"] = json!(session);
     }
-    send_in_sandbox(client, schedule, &agent, receipt)
+    send_in_sandbox(schedule, &agent, receipt.clone()).map_err(|error| uncertain(error, receipt))
 }
 
 /// A project file schedule's run for a declared agent of a sandbox: a prompt
@@ -987,24 +1121,18 @@ fn dispatch_declared_sandbox(
         "declared_not_running: {id} has no conversation yet"
     );
     let client = worker_client()?;
-    let agent = sandbox_agents(&client, sandbox)?
-        .into_iter()
-        .find(|agent| {
-            ["conversation_key", "process_key"]
-                .iter()
-                .any(|field| keys.iter().any(|key| agent[*field] == key.as_str()))
-        })
-        .with_context(|| not_running(&declared))?;
+    let ours = |agent: &Value| {
+        ["conversation_key", "process_key"]
+            .iter()
+            .any(|field| keys.iter().any(|key| agent[*field] == key.as_str()))
+    };
+    let key = declared.conversation_key().unwrap_or(&keys[0]);
+    let (agent, _) =
+        look_in_sandbox(&client, sandbox, key, ours).with_context(|| not_running(&declared))?;
+    let agent = agent.with_context(|| not_running(&declared))?;
     let receipt = json!({"provider": schedule.provider, "action": "live", "mode": "live",
         "requested_tmux_session": schedule.tmux_session, "sandbox": sandbox});
-    // The sandbox's worker keeps its agents' quiet turns: it is asked, through the host.
-    let quiet = schedule.source.as_ref().is_some_and(|source| source.quiet);
-    let marked = agent["conversation_key"]
-        .as_str()
-        .filter(|_| quiet && agent["state"] != "running")
-        .filter(|key| mark_quiet(key, &schedule.id));
-    let result = send_in_sandbox(&client, schedule, &agent, receipt);
-    unmark_unless_sent(marked, &schedule.id, result)
+    send_in_sandbox(schedule, &agent, receipt)
 }
 
 fn dispatch_target(
@@ -1280,15 +1408,6 @@ mod tests {
         assert_eq!(blocked_words(&json!({})), "It is not ready.");
     }
 
-    #[test]
-    fn a_run_whose_prompt_failed_or_was_held_back_did_not_go_out() {
-        assert!(went_out(&Ok(json!({"submitted": true}))));
-        assert!(!went_out(&Ok(
-            json!({"submitted": false, "suppressed": true})
-        )));
-        assert!(!went_out(&Err(anyhow::anyhow!("not running"))));
-    }
-
     /// A plugin's Master schedule for the agent `master` lists, resolved for
     /// its resume.
     fn hub_schedule(master: &Value, project: &str) -> Result<Schedule> {
@@ -1525,5 +1644,221 @@ mod tests {
         assert!(validate_prompt(&"a".repeat(65536)).is_ok());
         assert!(validate_prompt(&"a".repeat(65537)).is_err());
         assert!(validate_prompt("line one\n\tline two").is_ok());
+    }
+
+    /// Runs `run` against a stand-in worker, away at first, which answers each call by `answer`;
+    /// with none it drops the connection.
+    fn beside<T>(
+        wait_ms: &str,
+        answer: impl FnMut(&str, &Value) -> Option<Value> + Send + 'static,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        use std::io::{BufRead, BufReader, Write};
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("beside");
+        for name in ["XDG_RUNTIME_DIR", "XDG_STATE_HOME"] {
+            instance.set_var(name, dir.path());
+        }
+        instance.set_var("VENDETTA_TEST_SCHEDULE_WORKER_WAIT_MS", wait_ms);
+        let path = instance.run(|| vendetta_protocol_rt::socket_path().unwrap());
+        let answer = Arc::new(std::sync::Mutex::new(answer));
+        thread::spawn(move || {
+            // sleep-ok: the run begins while no worker listens, which nothing tells.
+            thread::sleep(Duration::from_millis(300));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let answer = answer.clone();
+                thread::spawn(move || {
+                    let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                    for line in lines.map_while(std::result::Result::ok) {
+                        let asked: Value = serde_json::from_str(&line).unwrap();
+                        let result = match asked["method"].as_str().unwrap() {
+                            "hello" => Some(json!({"protocol": vendetta_protocol::PROTOCOL,
+                            "tmux_socket": "/none"})),
+                            method => answer.lock().unwrap()(method, &asked["params"]),
+                        };
+                        let Some(result) = result else { break };
+                        let reply = match result.get("error") {
+                            Some(error) => {
+                                json!({"type": "response", "id": asked["id"], "error": error})
+                            }
+                            None => {
+                                json!({"type": "response", "id": asked["id"], "result": result})
+                            }
+                        };
+                        if writeln!(stream, "{reply}").is_err() {
+                            break;
+                        }
+                    }
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        });
+        instance.run(run)
+    }
+
+    fn nightly() -> Schedule {
+        serde_json::from_value(json!({
+            "id": "nightly", "enabled": true, "provider": "fixture", "session_id": "one",
+            "cwd": "/tmp", "tmux_session": "Work", "prompt": "Look around",
+        }))
+        .unwrap()
+    }
+
+    /// A run for a live agent, `chat`, handed to a worker that lists `agents` and answers the
+    /// `send_message`s with `answers`, then takes any: the outcome, and each message sent.
+    fn handed(
+        wait_ms: &str,
+        agents: Value,
+        answers: Vec<Option<Value>>,
+    ) -> (Result<(Value, Value)>, Vec<Value>) {
+        let (tell, sent) = std::sync::mpsc::channel();
+        let mut answers = answers.into_iter();
+        let took = json!({"id": "agent-1", "submitted": true, "delivery": "waiting",
+            "reason": "busy"});
+        let answer = move |method: &str, params: &Value| match method {
+            "list_agents" => Some(json!({"agents": agents})),
+            "send_message" => {
+                tell.send(params.clone()).unwrap();
+                answers.next().unwrap_or(Some(took.clone()))
+            }
+            other => panic!("{other}"),
+        };
+        let agent = json!({"conversation_key": "chat", "process_key": "before"});
+        let outcome = beside(wait_ms, answer, || {
+            let ours = |listed: &Value| is_same(&agent, listed, true);
+            hand_over(&nightly(), "Look around", &json!({"action": "live"}), ours)
+        });
+        (outcome, sent.try_iter().collect())
+    }
+
+    /// `chat`'s agent as the worker lists it.
+    fn listed(process: &str, saves: bool) -> Value {
+        json!({"id": "agent-1", "conversation_key": "chat", "process_key": process,
+            "saves_messages": saves})
+    }
+
+    #[test]
+    fn an_agent_restarted_since_it_was_listed_gets_the_prompt_and_two_never_do() {
+        let (outcome, sent) = handed("20000", json!([listed("after", true)]), vec![]);
+        assert_eq!(outcome.unwrap().0["process_key"], "after");
+        assert_eq!(sent.len(), 1, "{sent:?}");
+
+        let two = json!([listed("after", true), listed("before", true)]);
+        let (outcome, sent) = handed("600", two, vec![]);
+        let error = outcome.unwrap_err();
+        assert!(
+            error.to_string().starts_with("Several live agents"),
+            "{error:#}"
+        );
+        assert!(sent.is_empty(), "{sent:?}");
+
+        // One this run launched is that very process.
+        let agent = listed("before", true);
+        assert!(!is_same(&agent, &listed("after", true), false));
+    }
+
+    #[test]
+    fn a_sandbox_not_ready_was_sent_nothing_and_is_asked_again() {
+        let busy = json!({"error": "sandbox_updating: box is being updated"});
+        let agents = json!([listed("before", false)]);
+        let (outcome, sent) = handed("20000", agents, vec![Some(busy)]);
+        outcome.unwrap();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+    }
+
+    /// A reusing run in a sandbox whose worker reads it at the look `read`: what it did, the
+    /// conversation live there from then on when `lives`, and how often it was sent to.
+    fn reused(wait_ms: &str, read: usize, lives: bool) -> (Result<Option<Value>>, usize) {
+        let inner = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
+        let key = vendetta_protocol::sandbox_key("box", &inner).unwrap();
+        let (tell, sent) = std::sync::mpsc::channel();
+        let mut looks = 0;
+        let answer = move |method: &str, params: &Value| match method {
+            "list_history" => {
+                assert_eq!(params["conversation_key"], key.as_str());
+                looks += 1;
+                let mut history = json!({"entries": []});
+                // The sandbox is read just after this answer.
+                if looks <= read {
+                    history["incomplete"] = json!(true);
+                }
+                Some(history)
+            }
+            "list_agents" if lives && looks >= read => Some(json!({"agents": [{
+                "id": "agent-1", "conversation_key": key, "process_key": "p",
+                "saves_messages": true, "sandbox": {"name": "box"}}]})),
+            "list_agents" => Some(json!({"agents": []})),
+            "send_message" => {
+                tell.send(()).unwrap();
+                Some(json!({"id": "agent-1", "submitted": true}))
+            }
+            other => panic!("{other}"),
+        };
+        let outcome = beside(wait_ms, answer, || {
+            await_worker()?;
+            reuse_in_sandbox(&worker_client()?, "box", &nightly(), "one")
+        });
+        (outcome, sent.try_iter().count())
+    }
+
+    #[test]
+    fn a_sandbox_not_read_yet_never_reads_as_a_deleted_conversation() {
+        let (outcome, sent) = reused("20000", 3, true);
+        assert_eq!(outcome.unwrap().unwrap()["mode"], "live");
+        assert_eq!(sent, 1);
+        // Read, and not there: gone.
+        let (outcome, sent) = reused("20000", 2, false);
+        assert!(outcome.unwrap().is_none());
+        assert_eq!(sent, 0);
+        // Never read: the run fails, and nothing takes its conversation's place.
+        let (outcome, sent) = reused("600", usize::MAX, false);
+        assert!(
+            outcome
+                .unwrap_err()
+                .to_string()
+                .contains("was not read yet")
+        );
+        assert_eq!(sent, 0);
+    }
+
+    #[test]
+    fn a_lost_answer_is_asked_for_again_under_the_same_id() {
+        let (outcome, sent) = handed("20000", json!([listed("before", true)]), vec![None]);
+        // Kept, and waiting for its agent: that is a success.
+        assert_eq!(outcome.unwrap().1["delivery"], "waiting");
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(sent[0]["request"].is_string());
+        assert_eq!(sent[0], sent[1]);
+        assert_eq!(
+            sent[0]["origin"],
+            json!({"kind": "schedule", "name": "nightly"})
+        );
+    }
+
+    #[test]
+    fn a_lost_answer_of_a_message_nobody_saves_is_uncertain_and_never_sent_again() {
+        let (outcome, sent) = handed("20000", json!([listed("before", false)]), vec![None]);
+        let error = outcome
+            .unwrap_err()
+            .downcast::<DispatchUncertain>()
+            .unwrap();
+        assert_eq!(error.receipt["action"], "live");
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].get("request").is_none());
+    }
+
+    #[test]
+    fn a_refused_prompt_is_a_certain_failure() {
+        let refused = json!({"id": "agent-1", "submitted": false, "rejected": true});
+        let (outcome, sent) = handed(
+            "20000",
+            json!([listed("before", true)]),
+            vec![Some(refused)],
+        );
+        assert!(!outcome.unwrap_err().is::<DispatchUncertain>());
+        assert_eq!(sent.len(), 1, "{sent:?}");
     }
 }

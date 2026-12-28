@@ -76,7 +76,9 @@ impl vendetta_scheduler::Agents for Worker {
         dispatch::reusable(schedule, session_id, hint)
     }
 
-    fn dispatch(&self, socket: &Path, schedule: &Schedule) -> Result<Value> {
+    fn dispatch(&self, socket: &Path, schedule: &Schedule, beat: &dyn Fn()) -> Result<Value> {
+        dispatch::await_worker()?;
+        beat();
         dispatch::dispatch(&vendetta_agents::terminals::terminal::at(socket), schedule)
     }
 
