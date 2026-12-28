@@ -1064,9 +1064,11 @@ pub(crate) fn agent_main() {
     // With `ends`, a resume is over before any listing had it: one names every
     // process alive that has reported, so its report comes once it is gone.
     if resumed.is_some() && dir.join("ends").exists() {
-        std::process::Command::new("sh")
+        let mut report = std::process::Command::new("sh");
+        // In a group of its own: its terminal's end hangs up the agent's.
+        std::os::unix::process::CommandExt::process_group(&mut report, 0)
             .arg("-c")
-            .arg("trap '' HUP; while [ -e /proc/$0 ]; do sleep 0.01; done; exec mv \"$1\" \"$2\"")
+            .arg("while [ -e /proc/$0 ]; do sleep 0.01; done; exec mv \"$1\" \"$2\"")
             .arg(pid.to_string())
             .args([&status.with_extension("tmp"), &status])
             .stdin(std::process::Stdio::null())
