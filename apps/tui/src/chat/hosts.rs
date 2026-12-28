@@ -10,6 +10,59 @@ use vendetta_protocol_rt::Client;
 /// The coordinator's name for `--host`, and its [`Host::id`].
 pub(crate) const COORDINATOR: &str = "coordinator";
 
+/// This computer, as a [`Chosen`] keeps it: its id changes with its coordinator.
+pub(crate) const HERE: &str = "this computer";
+
+/// Where the chooser remembers what was picked last, in `chooser.json`.
+const REMEMBERED: &str = "chats_host";
+
+/// What the owner chose Chats to connect to.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Chosen {
+    /// [`COORDINATOR`], [`HERE`], a worker's id, or what `--host` was given.
+    pub id: String,
+    pub name: String,
+}
+
+impl Chosen {
+    /// What `--host` names, for this run only.
+    pub(crate) fn named(name: String) -> Self {
+        let id = name.clone();
+        Self { id, name }
+    }
+
+    /// The one picked last, on any run.
+    pub(crate) fn remembered() -> Option<Self> {
+        serde_json::from_value(crate::ui::remembered_value(REMEMBERED)).ok()
+    }
+
+    pub(crate) fn remember(&self) {
+        crate::ui::remember_value(REMEMBERED, json!(self));
+    }
+
+    pub(super) fn here(&self) -> bool {
+        self.id == HERE
+    }
+
+    /// As a sentence names it.
+    fn place(&self) -> String {
+        if self.id.eq_ignore_ascii_case(COORDINATOR) {
+            "the coordinator".into()
+        } else {
+            crate::dialog::one_line(&self.name).into_owned()
+        }
+    }
+}
+
+impl From<&Host> for Chosen {
+    fn from(host: &Host) -> Self {
+        Self {
+            id: if host.here { HERE } else { &host.id }.into(),
+            name: if host.here { HERE } else { &host.name }.into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Host {
     /// [`COORDINATOR`], or the worker's id; empty for a computer with no coordinator.
@@ -49,7 +102,10 @@ pub(crate) fn known(control: &Client) -> Result<Vec<Host>> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let url = |value: &Value| value["app_url"].as_str().map(str::to_owned);
     let mut hosts = Vec::new();
-    if status["state"].as_str().is_some_and(|state| state != "off") {
+    // A worker just started reads "off" until its link's first try, though it
+    // knows the coordinator's app already.
+    if status["state"].as_str().is_some_and(|state| state != "off") || status["app_url"].is_string()
+    {
         hosts.push(Host {
             id: COORDINATOR.into(),
             name: "Coordinator".into(),
@@ -88,8 +144,23 @@ pub(crate) fn known(control: &Client) -> Result<Vec<Host>> {
     Ok(hosts)
 }
 
-/// The one `wanted` names, by its id or its name in any case.
-pub(crate) fn find(hosts: &[Host], wanted: &str) -> Result<Host> {
+/// Where Chats goes when nothing was chosen: the coordinator, when it runs an
+/// app, or this computer.
+pub(crate) fn default_of(hosts: &[Host]) -> Option<&Host> {
+    (hosts
+        .iter()
+        .find(|host| host.id == COORDINATOR && host.url.is_some()))
+    .or_else(|| hosts.iter().find(|host| host.here))
+}
+
+/// The one chosen, by its id or its name in any case.
+pub(crate) fn find(hosts: &[Host], chosen: &Chosen) -> Result<Host> {
+    let wanted = &chosen.id;
+    if chosen.here()
+        && let Some(here) = hosts.iter().find(|host| host.here)
+    {
+        return Ok(here.clone());
+    }
     let by = |of: fn(&Host) -> &String| {
         hosts
             .iter()
@@ -100,6 +171,9 @@ pub(crate) fn find(hosts: &[Host], wanted: &str) -> Result<Host> {
     }
     if hosts.iter().all(|host| host.here) {
         bail!("This computer has no coordinator, so Chats knows no other computer.");
+    }
+    if chosen.name != *wanted {
+        bail!("{} is no longer one of your computers.", chosen.place());
     }
     bail!("No computer is named {wanted}.");
 }
@@ -221,19 +295,27 @@ impl ChatView {
     pub(crate) fn elsewhere(&self) -> Option<String> {
         match (&self.host, &self.chosen) {
             (Some(host), _) => (!host.here).then(|| host.place()),
-            (None, Some(named)) if !matches!(self.start, Start::Live(_)) => {
-                Some(if named.eq_ignore_ascii_case(COORDINATOR) {
-                    "the coordinator".into()
-                } else {
-                    crate::dialog::one_line(named).into_owned()
-                })
+            (None, Some(chosen)) if !chosen.here() && !matches!(self.start, Start::Live(_)) => {
+                Some(chosen.place())
             }
             _ => None,
         }
     }
 
+    /// Where Chats is when that is another computer: the coordinator shows
+    /// this one's chats too.
+    pub(crate) fn on_another_computer(&self) -> Option<String> {
+        self.elsewhere().filter(|place| place != "the coordinator")
+    }
+
+    /// Where Chats is; empty while nothing was chosen and it isn't read yet
+    /// where that leads.
     pub(super) fn place(&self) -> String {
-        self.elsewhere().unwrap_or_else(|| "this computer".into())
+        let reading = matches!(self.start, Start::Planning(_) | Start::Off(_));
+        if self.chosen.is_none() && self.host.is_none() && reading && !self.left {
+            return String::new();
+        }
+        self.elsewhere().unwrap_or_else(|| HERE.into())
     }
 
     /// Names what was picked before it is planned.
@@ -281,9 +363,9 @@ impl ChatView {
     }
 
     /// The owner chose it again: it links anew, holding what it held.
-    pub(crate) fn come_back(&mut self, chosen: Option<String>) {
-        self.start = Start::Planning(super::planning(self.wake.clone(), chosen.clone()));
-        self.chosen = chosen;
+    pub(crate) fn come_back(&mut self, chosen: Chosen) {
+        self.chosen = Some(chosen);
+        self.start = Start::Planning(super::planning(self.wake.clone(), self.chosen.clone()));
         (self.reached, self.offered) = (false, false);
         (self.offer, self.hosts_read) = (None, None);
     }
@@ -364,7 +446,8 @@ impl ChatView {
                 changed = true;
             }
         }
-        if self.chosen.is_none() || self.reached {
+        // This computer's own app being off is said, and nothing else offered.
+        if self.elsewhere().is_none() || self.reached {
             return changed;
         }
         if self.model.online() {
@@ -451,9 +534,15 @@ pub(crate) mod tests {
             ("pi", "w3"),
             ("w2", "w2"),
         ] {
-            assert_eq!(find(&hosts, wanted).unwrap().id, id, "{wanted}");
+            assert_eq!(
+                find(&hosts, &Chosen::named(wanted.into())).unwrap().id,
+                id,
+                "{wanted}"
+            );
         }
-        let unknown = find(&hosts, "shed").unwrap_err().to_string();
+        let unknown = find(&hosts, &Chosen::named("shed".into()))
+            .unwrap_err()
+            .to_string();
         assert_eq!(unknown, "No computer is named shed.");
         // With no coordinator there is only this computer.
         let alone = hosts_of(|worker| {
@@ -463,7 +552,9 @@ pub(crate) mod tests {
         });
         assert_eq!(alone.len(), 1);
         assert!(alone[0].here);
-        let none = find(&alone, COORDINATOR).unwrap_err().to_string();
+        let none = find(&alone, &Chosen::named(COORDINATOR.into()))
+            .unwrap_err()
+            .to_string();
         assert!(none.contains("no coordinator"), "{none}");
     }
 

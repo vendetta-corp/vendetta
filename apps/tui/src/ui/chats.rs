@@ -453,7 +453,9 @@ impl App {
         match outcome {
             Outcome::Stay => {}
             Outcome::Connect(host) => {
-                self.config.host = (!host.here).then(|| host.id.clone());
+                let chosen = crate::chat::hosts::Chosen::from(&host);
+                chosen.remember();
+                self.config.host = Some(chosen.clone());
                 self.notice.clear();
                 // The last one holds what it could not send for when it is chosen again.
                 if let Some(mut last) = self.chats.take()
@@ -462,8 +464,11 @@ impl App {
                     self.notice = last.waiting_words().unwrap_or_default();
                     self.chats_left.insert(id, last);
                 }
-                if let Some(mut back) = self.chats_left.remove(&self.config.host) {
-                    back.come_back(self.config.host.clone());
+                if let Some(mut back) = self
+                    .chats_left
+                    .remove(&(!host.here).then(|| host.id.clone()))
+                {
+                    back.come_back(chosen);
                     back.set_graphics(self.graphics);
                     self.chats = Some(back);
                 }
@@ -548,7 +553,7 @@ impl App {
             Outcome::TeamChoices { .. } => "These choices are",
             _ => return,
         };
-        if let Some(place) = self.chats.as_ref().and_then(ChatView::elsewhere) {
+        if let Some(place) = (self.chats.as_ref()).and_then(ChatView::on_another_computer) {
             self.notice = format!("{what} from this computer; Chats is on {place}.");
         }
     }
