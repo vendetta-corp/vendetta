@@ -4,8 +4,8 @@
 use super::Chat;
 use crate::live_log::Composed;
 use crate::log::LogBook;
-use crate::models::{AgentState, Format, Message, Sender, Topic};
-use vendetta_app_wire as wire;
+use crate::models::{AgentState, Delivery, Format, Message, Sender, Topic};
+use vendetta_app_wire::{self as wire, LogRow};
 
 /// A chat of the log as it is drawn.
 #[derive(Clone, Default)]
@@ -59,6 +59,7 @@ impl Chat {
             self.logged.remove(topic);
             return None;
         };
+        self.see_rows(topic, &book.rows(&log.worker, &log.chat));
         let read = book.stand(&log.worker, &log.chat).read;
         if self.state.unswitched.contains(topic) && !read {
             return None;
@@ -78,6 +79,28 @@ impl Chat {
         };
         self.logged.insert(topic.to_owned(), logged);
         again_ms
+    }
+
+    /// Lets go of the messages kept here, or not confirmed, whose row is among `rows`: they have arrived.
+    fn see_rows(&mut self, topic: &str, rows: &[&LogRow]) {
+        let unconfirmed = |m: &Message| {
+            m.from == Sender::Owner
+                && m.delivery == Some(Delivery::Failed)
+                && m.error.as_deref() == Some(super::UNCONFIRMED)
+        };
+        let kept = (self.list(topic).iter()).filter(|m| m.keeps() || unconfirmed(m));
+        let kept: Vec<String> = kept.filter_map(|m| m.client_id.clone()).collect();
+        for id in kept {
+            if rows.iter().any(|row| row.request.as_ref() == Some(&id)) {
+                self.update_local(&id, |m| {
+                    m.stop_waiting();
+                    m.delivery = Some(Delivery::Accepted);
+                    m.error = None;
+                    m.went_to.clear();
+                    m.let_go();
+                });
+            }
+        }
     }
 
     /// Whether a chat is drawn from its messages: one with no `log`, or that showed them as it got it

@@ -17,6 +17,8 @@ Read `coordinator.md` first. One worker's side: `projects.md`, `teams.md`, `agen
   housekeeping (renames, ended processes) touches only its own keys.
 - The teams copy also holds the global Manager updates setting (`Teams.team_updates`, not a key: a link's first merge ORs it) and each team's override (`Team.team_updates`).
 - `shared_set` is refused when it drops a team managed on another worker of the owner's or that team's members there; a contained worker's, when it changes more than its own agents' (`hosts.md`).
+- Where a chat lives that moved: `coordinator/homes.rs` alone changes the record and its term; `agents::homes` is a worker's
+  copy, told before anything else on a link. Whatever gives a message to a conversation or starts one asks `homes::ensure_here`.
 - A joined worker's team and mute changes are made on the copy last heard, held in memory with its
   version (never the file, which a failed write leaves behind).
 - Places: `projects::places` is the one reading of a place across workers (`WORKER[/SANDBOX]`;

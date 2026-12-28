@@ -492,6 +492,26 @@ pub(super) fn await_worker() -> Result<()> {
     }
 }
 
+/// Waits until the worker, just started or linked again, knows whether the conversation `schedule`
+/// goes on with lives at another computer by now; one that never hears stops waiting by itself, within
+/// a minute. One that restarts meanwhile waits anew, so it has another.
+pub(super) fn await_homes(schedule: &Schedule) -> Result<()> {
+    if schedule.session_id.is_none() && !schedule.reuse {
+        return Ok(());
+    }
+    let deadline = Instant::now() + worker_wait() * 2;
+    loop {
+        let status = worker_client()
+            .and_then(|client| client.call_timeout("coordinator_status", json!({}), WORKER_LISTS));
+        let late = Instant::now() >= deadline;
+        match status {
+            Ok(status) if late || status["awaits_homes_ms"].is_null() => return Ok(()),
+            Err(error) if late => return Err(error),
+            _ => thread::sleep(WORKER_AGAIN),
+        }
+    }
+}
+
 fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     let Some(id) = &schedule.session_id else {
         return Ok(None);
@@ -1969,6 +1989,53 @@ mod tests {
             reuse_in_sandbox(&worker_client()?, "box", &nightly(), "one")
         });
         (outcome, sent.try_iter().count())
+    }
+
+    #[test]
+    fn a_run_waits_until_the_worker_knows_where_its_conversation_lives() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        let answer = move |method: &str, _: &Value| {
+            assert_eq!(method, "coordinator_status");
+            let before = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match before {
+                // It restarts just then: the connection ends without an answer.
+                1 => None,
+                0 | 2 => Some(json!({"state": "linking", "awaits_homes_ms": 50})),
+                _ => Some(json!({"state": "linked"})),
+            }
+        };
+        let new = Schedule {
+            session_id: None,
+            ..nightly()
+        };
+        beside("20000", answer, || {
+            // A new conversation lives nowhere yet: nobody is asked.
+            await_homes(&new).unwrap();
+            while worker_client().is_err() {
+                thread::sleep(WORKER_AGAIN);
+            }
+            await_homes(&nightly()).unwrap();
+        });
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_run_waits_for_that_word_only_so_long() {
+        let waits = |answer: fn() -> Option<Value>| {
+            beside(
+                "400",
+                move |_, _| answer(),
+                || {
+                    while worker_client().is_err() {
+                        thread::sleep(WORKER_AGAIN);
+                    }
+                    await_homes(&nightly())
+                },
+            )
+        };
+        waits(|| Some(json!({"awaits_homes_ms": 50}))).unwrap();
+        waits(|| None).unwrap_err();
     }
 
     #[test]

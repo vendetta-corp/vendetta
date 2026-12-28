@@ -441,16 +441,17 @@ export const register = on => {
     return result;
   });
 
-  // An interrupted turn ends at its next step, with no request sent.
+  // An interrupted turn ends at its next step, with no request sent. A hook that
+  // returns nothing leaves the stream beneath to Claude, so the reply's pieces pass
+  // the Mod by: they are read only while an approval waits to learn how it ended.
   on('turn.step', async function* ($, e, next) {
     if (bridge.interruptsStep(e)) return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null };
-    const api = nativeApi($);
     const approved = bridge.approvedIn(e.agentId);
-    const watched = approved?.stepStarted();
+    const stream = next(e);
+    if (!approved?.stepStarted()) return;
     let stopReason = null;
-    const result = yield* (watched ? watchStop(next(e), reason => { stopReason = reason; }) : next(e));
-    if (watched) await approved.stepAnswered(api, stopReason);
-    void bridge.responded(api);
+    const result = yield* watchStop(stream, reason => { stopReason = reason; });
+    await approved.stepAnswered(nativeApi($), stopReason);
     return result;
   });
 

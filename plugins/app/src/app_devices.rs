@@ -176,6 +176,16 @@ impl Store {
         }
     }
 
+    /// When a device was paired; now, for one not known, whose earlier sends nobody can tell of.
+    pub(crate) fn paired_ms(&self, device: &str) -> i64 {
+        let devices = self.read().map(|devices| devices.devices);
+        let paired = devices.ok().and_then(|devices| {
+            let mut devices = devices.into_iter();
+            devices.find(|known| known.id == device)
+        });
+        paired.map_or_else(now_ms, |device| device.created_ms)
+    }
+
     pub(crate) fn read(&self) -> Result<Devices> {
         let devices: Devices = vendetta_protocol_rt::load_state(
             &self.directory,

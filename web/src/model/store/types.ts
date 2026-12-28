@@ -11,7 +11,7 @@ import { uploads as uploaded } from "../upload";
 
 export const FETCH_PREFIX = "fetch:";
 /** What a request without a reply says, and how long a fetch waits (the kit's `requests`). */
-export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; againOnce: string; fetchTimeoutMs: number };
+export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; againOnce: string; againTwice: string; fetchTimeoutMs: number };
 
 /** How long, in seconds, what stops or starts an agent is waited for: past what the server gives
  *  it, as a sandbox that starts for one takes minutes. */
@@ -148,6 +148,9 @@ export interface Outgoing {
   upload?: string;
 }
 
+/** Why a message with too much inline does not go. */
+export const INLINE_FULL = "A message's photos, voice notes and files up to 20 MB take 32 MB together at most.";
+
 /** Attachments as `send` and `agents create` carry them; a video or large file by its complete upload, without its bytes. */
 export function uploads(attachments: Outgoing[]): Promise<Wire.Upload[]> {
   return Promise.all(
@@ -251,8 +254,6 @@ export const UNREADABLE = "Its attachment can't be read.";
 export const CANCEL_WAITING = "n:cancel";
 
 export const CHAT_AWAY = "Its chat was away. Not sent.";
-/** A send Vendetta lost in a restart, as `lost` names it. */
-export type LostSend = { client_id: string; id: string; topic?: string | null };
 
 /** A send's uploads' IDs, from its client ID, so sending it again finds what Vendetta holds (1 to 64 characters). */
 export const uploadId = (clientId: string, index: number) => `${clientId}-${index}`;
@@ -262,9 +263,6 @@ export const PAGE_SEND_DROPPED = "The connection dropped before Vendetta replied
 
 /** Why a failed send of a page's marks does not go again from its chat. */
 export const PAGE_MARKS_AGAIN = "Send the marks again from their page.";
-
-/** What Vendetta did with a send once it passed it on: what kept it to send again goes. */
-export const PASSED_ON = new Set(["delivered", "accepted", "rejected"]);
 
 export type Listener = () => void;
 

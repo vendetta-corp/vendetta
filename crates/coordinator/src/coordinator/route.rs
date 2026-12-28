@@ -414,15 +414,22 @@ impl Router {
             call.params = json!({});
         }
         let method = call.method.clone();
+        let creates = method == "create_agent";
+        // An owner's computer names a new manager's members wherever they run.
+        let members = (creates && owner_caller)
+            .then(|| call.params.get_mut("members").map(Value::take))
+            .flatten();
         unwrap_keys(to, &mut call.params)?;
-        // A manager on any worker: that worker's own key unwrapped, as the
-        // teams it shares hold it.
-        if method == "create_agent"
-            && let Some(Value::String(manager)) = call.params.get_mut("managed_by")
-            && let Some((owner, inner)) = worker_identity(manager)
-            && owner == to
-        {
-            *manager = inner.to_owned();
+        // A manager on any worker, and those members: that worker's own keys
+        // unwrapped, as the teams it shares hold them.
+        if let Some(mut members) = members {
+            for key in members.as_array_mut().into_iter().flatten() {
+                own_again(to, key);
+            }
+            call.params["members"] = members;
+        }
+        if creates && let Some(manager) = call.params.get_mut("managed_by") {
+            own_again(to, manager);
         }
         WRAPPING.unwrap_prompts(to, &method, &mut call.params);
         let within = run_time(&method, &call.params);
@@ -649,6 +656,16 @@ pub(super) fn scoped(caller: &str, id: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(format!("{caller}\0{id}"));
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// `key` as worker `to` names it: its own unwrapped, another's as it is.
+fn own_again(to: &str, key: &mut Value) {
+    if let Value::String(key) = key
+        && let Some((owner, inner)) = worker_identity(key)
+        && owner == to
+    {
+        *key = inner.to_owned();
+    }
 }
 
 /// The keys `args` names, each worker `id`'s own again; another's is refused.

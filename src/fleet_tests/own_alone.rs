@@ -270,6 +270,8 @@ fn the_places_a_launch_names_ask_no_worker() {
                 .then_some(())
         },
     );
-    a.call("launch_options", json!({}));
+    // B is one as soon as it is linked: it has synced nothing yet.
+    let places = a.call("launch_options", json!({}))["places"].clone();
+    assert!(places.as_array().unwrap().contains(&json!("b")), "{places}");
     assert_eq!(asked.load(Ordering::SeqCst), 0);
 }

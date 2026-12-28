@@ -159,6 +159,9 @@ fn listing(control: &mut Control) -> Result<Value> {
                 vendetta_projects::projects::placing::default_place(&record, &known);
             ListedProject {
                 agents: agents.get(&record.id).copied().unwrap_or(0),
+                // Once every computer's places are in (`fleet.rs`).
+                auto: false,
+                auto_here: false,
                 places: vendetta_projects::projects::placing::places(&record, &known),
                 record,
             }
@@ -174,7 +177,11 @@ fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Va
     let args: ProjectSet = serde_json::from_value(arguments)?;
     let store = vendetta_projects::projects::registry::store();
     store.writable()?;
-    if let Some(place) = &args.default_place {
+    if let Some(place) = args
+        .default_place
+        .as_ref()
+        .filter(|place| *place != vendetta_protocol::rpc::projects::AUTO)
+    {
         store.check_place(place)?;
     }
     let before = vendetta_projects::projects::registry::records()?

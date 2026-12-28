@@ -2446,8 +2446,10 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// this one is binary, continuing one raw deflate stream (RFC 1951), each
 	/// ending at a sync flush with its last four bytes (`00 00 ff ff`) left off.
 	public let deflate_stream: Bool?
+	/// The server judges a `send` that comes again by its `ago_ms`.
+	public let send_age: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?, send_age: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -2459,6 +2461,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.voice_conversation = voice_conversation
 		self.worker_outdated = worker_outdated
 		self.deflate_stream = deflate_stream
+		self.send_age = send_age
 	}
 }
 
@@ -3090,6 +3093,12 @@ public struct WireProjectChoice: Codable, Equatable, Sendable {
 	public let color: UInt32
 	/// Where a launch with no `place` runs: `host` unless the owner set it.
 	public let default_place: String
+	/// The owner set `default_place`: a picker starts on it, not on `auto`.
+	/// `project_set` with the place `auto` ends that.
+	public let pinned: Bool?
+	/// The place `auto`, where a launch may name it: pickers list it first,
+	/// and start on it unless `pinned`.
+	public let auto: WireProjectPlace?
 	/// The built-in Chats project: agents outside any repository.
 	public let chats: Bool
 	/// Its live agents.
@@ -3099,11 +3108,13 @@ public struct WireProjectChoice: Codable, Equatable, Sendable {
 	/// Its checkouts and worktrees, by which a project's chats are grouped.
 	public let checkouts: [WireProjectCheckout]
 
-	public init(id: String, name: String, color: UInt32, default_place: String, chats: Bool, agents: UInt32, places: [WireProjectPlace], checkouts: [WireProjectCheckout]) {
+	public init(id: String, name: String, color: UInt32, default_place: String, pinned: Bool?, auto: WireProjectPlace?, chats: Bool, agents: UInt32, places: [WireProjectPlace], checkouts: [WireProjectCheckout]) {
 		self.id = id
 		self.name = name
 		self.color = color
 		self.default_place = default_place
+		self.pinned = pinned
+		self.auto = auto
 		self.chats = chats
 		self.agents = agents
 		self.places = places

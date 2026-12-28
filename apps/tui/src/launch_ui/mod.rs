@@ -9,7 +9,7 @@ use crate::{
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::{Arc, Mutex, Weak, mpsc};
-use vendetta_app_wire::{LaunchModel, PlaceKind, ProjectPlace, RunKind, Start, StartPhase};
+use vendetta_app_wire::{AUTO, LaunchModel, PlaceKind, ProjectPlace, RunKind, Start, StartPhase};
 use vendetta_kit::agent_toasts::refused;
 use vendetta_kit::launch::{self, KitLaunchPick, LaunchProject, PlaceView, RunWords};
 use vendetta_kit::new_agent::{KitNewAgent, NewAgentAsk, cannot_start, cannot_use};
@@ -38,6 +38,8 @@ pub struct Member {
 pub(crate) struct Launched {
     receipt: Option<LaunchReceipt>,
     warning: Option<String>,
+    /// The other computer it started on, by name: no pane of its is here.
+    on: Option<String>,
 }
 
 /// Where a `create_agent` receipt says the agent started. A sandbox agent's
@@ -66,6 +68,7 @@ fn launched(
         return Ok(Launched {
             receipt: None,
             warning,
+            on: None,
         });
     }
     // In another person's sandbox: nothing here opens it; it is listed once it starts.
@@ -76,6 +79,7 @@ fn launched(
                 "It started in its sharer's sandbox; it is listed here once it runs, and the apps open its chat."
                     .into(),
             ),
+            on: None,
         });
     }
     if value["sandbox"].is_object() {
@@ -92,6 +96,7 @@ fn launched(
                     process: None,
                 }),
                 warning,
+                on: None,
             },
             Err(error) => Launched {
                 receipt: None,
@@ -99,7 +104,17 @@ fn launched(
                     "It started in its sandbox, which could not be opened: {}",
                     crate::sandboxes_ui::refusal(&format!("{error:#}"))
                 )),
+                on: None,
             },
+        });
+    }
+    let key = value["process_key"].as_str().unwrap_or_default();
+    if vendetta_protocol::worker_identity(key).is_some() {
+        let place = value["place"].as_str().unwrap_or("another computer");
+        return Ok(Launched {
+            receipt: None,
+            warning,
+            on: Some(place.split('/').next().unwrap_or(place).to_owned()),
         });
     }
     let field = |name: &str, missing: &str| {
@@ -116,6 +131,7 @@ fn launched(
             process: None,
         }),
         warning,
+        on: None,
     })
 }
 
@@ -271,6 +287,7 @@ pub struct Dialog {
     error: String,
     /// What went wrong after the launch, which still happened.
     warning: String,
+    started_on: Option<String>,
     /// Start in another person's shared project, as a collaborator.
     shared: Option<SharedProject>,
     /// The project records, as `list_projects` lists them.
@@ -325,7 +342,7 @@ fn place_words(place: &PlaceView, said: bool) -> String {
 
 /// A listed project as the kit reads one, its new runs of the kinds `runs`.
 pub(crate) fn launch_project(listed: &ListedProject, runs: Vec<RunWords>) -> LaunchProject {
-    LaunchProject {
+    let project = LaunchProject {
         name: listed.record.name.clone(),
         record: Some(listed.record.id.clone()),
         default_place: listed.record.default_place.clone(),
@@ -333,6 +350,10 @@ pub(crate) fn launch_project(listed: &ListedProject, runs: Vec<RunWords>) -> Lau
         chats: listed.record.chats,
         runs,
         ..LaunchProject::default()
+    };
+    match listed.auto_place() {
+        Some(auto) => project.with_auto(auto, listed.record.pinned),
+        None => project,
     }
 }
 

@@ -3,7 +3,7 @@
 // it can start on. acme-art.shop starts on gpu-rig by default, which clones it first;
 // kernel-notes' default, mac-mini, cannot reach its remote; every project's mac-mini refuses.
 // `/checkouts` puts two of vendetta's chats in its worktree, as the plugin's `checkout` says;
-// `/chats-places` gives Chats another worker's place, vm, and one that refuses; `/fleet-places`
+// `/auto-places` offers Auto; `/chats-places` gives Chats another worker's place, vm, and one that refuses; `/fleet-places`
 // gives every other project the fleet's workers, mac (macOS, no checkout, so a start clones it
 // there first) and edge, enrolled but not linked now, and its own sandbox, not made yet.
 // `/runs` offers a new run in each, and in vendetta the one going.
@@ -27,6 +27,8 @@ interface Record_ {
   id: string;
   name: string;
   default_place: string;
+  /** The owner set `default_place`. */
+  pinned?: boolean;
   chats: boolean;
   places: Place[];
   checkouts: { place: string; path: string; name: string; gone: boolean }[];
@@ -49,6 +51,7 @@ let branches: Record<string, string> = {};
 /** The records `projects` lists, each project's folder its checkout on this host. */
 export function resetProjects(projects: { name: string; cwd: string; sandbox?: boolean }[]) {
   worktreeChats = false;
+  auto = false;
   records = [
     { id: "chats", name: "Chats", default_place: "host", chats: true, places: [{ place: "host", os: "linux", tags: [], checkout: "/home/me/.local/share/vendetta/chats", clonable: false }], checkouts: [] },
     ...projects.map((p) => {
@@ -88,6 +91,15 @@ export function fleetWorkers() {
   }
 }
 
+/** The place no computer is named, as a coordinator's worker offers it. */
+const AUTO: Place = { place: "auto", kind: "host", os: "", tags: [], clonable: true };
+let auto = false;
+
+/** `/auto-places`: the coordinator picks the computer, always gpu-rig here, or vm for a chat, unless the owner set one. */
+export function autoPlaces() {
+  auto = true;
+}
+
 /** `/runs`: every project but Chats offers a new run, which `peak-coach` cannot start for `reason`; vendetta lists the one going. */
 export function offerRuns(reason: string) {
   for (const record of records.filter((r) => !r.chats)) {
@@ -115,7 +127,7 @@ export function projectChoices(empty: boolean): J {
   return {
     projects: shown.map((r) => {
       const { places, checkouts, default_place, ...rest } = structuredClone(r);
-      return { ...rest, default_place: named({ place: default_place }).place, places: places.map(named), checkouts: checkouts.map(named), color: colors.get(r.name) ?? 0, agents: 0 };
+      return { ...rest, ...(auto ? { auto: AUTO } : {}), default_place: named({ place: default_place }).place, places: places.map(named), checkouts: checkouts.map(named), color: colors.get(r.name) ?? 0, agents: 0 };
     }),
     ...(makesRuns() ? { runs: [RUN_KIND] } : {}),
   };
@@ -129,7 +141,7 @@ const ownPlace = (place: string) => (place === relayed() ? "host" : place.replac
 
 /** Where `create` with `project_id` starts, or why it cannot. */
 export function placeFor(record: Record_, place: unknown): { place?: Place; /** The new run's name, where one is typed. */ run?: string; refusal?: string } {
-  const named = typeof place === "string" ? ownPlace(place) : record.default_place;
+  const named = place === AUTO.place && auto ? (record.chats ? "vm" : gpu.place) : typeof place === "string" ? ownPlace(place) : record.default_place;
   const listed = record.places.find((p) => p.place === named);
   const found = listed ?? record.places.find((p) => p.kind === "run" && named.startsWith(`${p.place}-`));
   if (!found) return { refusal: `place_unknown: no place is named ${named}` };
@@ -154,13 +166,15 @@ export function projectSet(args: J): { error?: string; renamed?: { from: string;
     if (records.some((r) => r.name === args.name && r !== record)) return { error: `A project is already named ${args.name}` };
     record.name = args.name;
   }
-  if (typeof args.default_place === "string") {
+  if (args.default_place === AUTO.place) record.pinned = false;
+  else if (typeof args.default_place === "string") {
     args = { ...args, default_place: ownPlace(args.default_place) };
     const at = record.places.findIndex((p) => p.place === args.default_place);
     if (at < 0) return { error: `place_unknown: no place is named ${args.default_place}` };
     // The default leads the places.
     record.places.unshift(...record.places.splice(at, 1));
     record.default_place = args.default_place;
+    record.pinned = true;
   }
   if (record.name !== from) {
     const kept = colorList([from]).find((c) => c.project === from && !c.person)?.color;

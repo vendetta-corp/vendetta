@@ -174,6 +174,24 @@ struct Persisted {
     /// The commands devices sent, by their own IDs, and what became of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     commands: Vec<ledger::Command>,
+    /// When the newest command no longer among them came: of one from before, nothing is known.
+    #[serde(default, skip_serializing_if = "never")]
+    forgotten_ms: i64,
+    /// In the file alone: when it was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_ms: Option<i64>,
+}
+
+/// The file's content, as it is written now.
+#[derive(Serialize)]
+struct Written<'a> {
+    #[serde(flatten)]
+    persisted: &'a Persisted,
+    saved_ms: i64,
+}
+
+fn never(ms: &i64) -> bool {
+    *ms == 0
 }
 
 /// Where a page was last delivered or pinned: an agent chat, or the root chat.
@@ -805,14 +823,24 @@ fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            return Ok(Persisted::default());
+            return Ok(Persisted {
+                forgotten_ms: crate::app_devices::now_ms(),
+                ..Persisted::default()
+            });
         }
         Err(error) => return Err(error),
     };
+    let placed_ms = file.metadata()?.ctime().saturating_mul(1000);
     let mut raw = Vec::new();
     file.take(8 * 1024 * 1024).read_to_end(&mut raw)?;
     let mut persisted: Persisted =
         serde_json::from_slice(&raw).context("Invalid app topic state")?;
+    // An older one put back lacks the sends since.
+    if let Some(saved_ms) = persisted.saved_ms.take()
+        && placed_ms > saved_ms + ledger::CLOCK_MS
+    {
+        persisted.forgotten_ms = crate::app_devices::now_ms();
+    }
     // A page whose name opens nothing is forgotten.
     for topic in persisted.topics.values_mut() {
         topic.pins.retain(|page| valid_page_name(page));

@@ -24,6 +24,7 @@ mod dialogs;
 mod fleet_places;
 mod fleet_projects;
 mod held_replies;
+mod homes;
 mod host_devices;
 mod hosts;
 mod joined;

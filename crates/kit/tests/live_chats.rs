@@ -151,6 +151,29 @@ fn a_chat_is_drawn_from_the_log_while_its_topic_says_so() {
 }
 
 #[test]
+fn a_message_not_confirmed_has_arrived_once_its_row_is_read() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    chat.apply(&snapshot(Some("c"), json!([line(1, 1)]), json!([])));
+    chat.add_outgoing("m", &json!({"topic": "t1", "ts": 5, "text": "Mine"}));
+    chat.keep_send(
+        "m",
+        &json!({"type": "send", "client_id": "m", "text": "Mine"}),
+    );
+    chat.went_to("m", 5);
+    chat.apply(
+        &json!({"type": "send_failed", "client_id": "m", "unsure": true, "message": "Maybe"}),
+    );
+    let mut arrived = row(2, "u", "Mine");
+    arrived["request"] = json!("m");
+    read(&mut book, &json!([arrived]));
+    chat.draw_logged("t1", &mut book, 6);
+    let message = chat.find_send("m").unwrap();
+    assert!(message.error.is_none() && message.unsent.is_none());
+    assert!(chat.is_settled("m") && !chat.is_settled("nowhere"));
+}
+
+#[test]
 fn a_chat_that_gets_its_log_draws_its_messages_until_its_rows_are_read() {
     let mut chat = Chat::new();
     let mut book = LogBook::default();

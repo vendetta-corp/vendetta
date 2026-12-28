@@ -1125,9 +1125,9 @@ impl ChatEngine {
     }
 
     /// Notes that a send is written to the server (`Chat::went_to`).
-    pub fn went_to(&self, client_id: String) -> KitReport {
+    pub fn went_to(&self, client_id: String, now_ms: i64) -> KitReport {
         self.with(|chat| {
-            chat.went_to(&client_id);
+            chat.went_to(&client_id, now_ms);
             report(chat, vec![], false)
         })
     }
@@ -1165,10 +1165,28 @@ impl ChatEngine {
         })
     }
 
-    /// A message that waited goes now (`Chat::go`).
-    pub fn go(&self, client_id: String) -> KitReport {
+    /// A message that waited goes now, or fails: this device then keeps it no longer (`Chat::go`).
+    pub fn go(&self, client_id: String, now_ms: i64) -> KitReport {
         self.with(|chat| {
-            chat.go(&client_id);
+            chat.go(&client_id, now_ms);
+            report(chat, vec![], false)
+        })
+    }
+
+    /// Whether this device still keeps a message (`Chat::keeps`).
+    pub fn keeps(&self, client_id: String) -> bool {
+        self.with(|chat| chat.keeps(&client_id))
+    }
+
+    /// How long ago a message was first written, for its `send` (`Chat::ago`).
+    pub fn ago(&self, client_id: String, now_ms: i64) -> Option<i64> {
+        self.with(|chat| chat.ago(&client_id, now_ms))
+    }
+
+    /// The owner sends a failed message again; it still shows failed when too little is kept (`Chat::again`).
+    pub fn again(&self, client_id: String, now_ms: i64) -> KitReport {
+        self.with(|chat| {
+            chat.again(&client_id, now_ms);
             report(chat, vec![], false)
         })
     }
@@ -1714,6 +1732,10 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         error: m.error,
         went_to: Vec::new(),
         unsent: None,
+        first_ms: None,
+        device: None,
+        due: false,
+        unheard: 0,
         reason: m.reason,
         history: m.history,
         transcript: m.transcript,

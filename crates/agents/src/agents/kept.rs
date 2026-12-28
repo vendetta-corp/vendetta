@@ -183,12 +183,16 @@ where
     }
 
     /// Saves `value` whole under the lock, as a coordinator's copy arrives;
-    /// nothing when it is what the file holds.
+    /// nothing when it is what the file holds. One that can't be read is replaced.
     pub fn replace(&self, value: &T) -> Result<()> {
-        self.update(|current| {
-            *current = value.clone();
-            Ok(())
-        })
+        let dir = &directory();
+        vendetta_protocol_rt::private_state_directory(dir)?;
+        let lock = vendetta_protocol_rt::open_state_file(dir, self.lock, true)?;
+        lock.lock()?;
+        if self.read(dir).is_ok_and(|before| before == *value) {
+            return Ok(());
+        }
+        self.write(dir, value)
     }
 
     pub fn read(&self, dir: &Path) -> Result<T> {

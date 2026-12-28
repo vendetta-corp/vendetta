@@ -28,6 +28,7 @@ pub mod harness_tools;
 pub mod harnesses;
 pub mod held;
 pub mod history;
+pub mod homes;
 pub mod hooks;
 pub mod idle_members;
 pub mod interactive;

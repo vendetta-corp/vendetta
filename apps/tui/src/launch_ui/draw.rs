@@ -23,13 +23,21 @@ impl Dialog {
                 "in the sandbox".to_owned()
             } else if launch::is_new_run(&choice) {
                 "in the run".to_owned()
+            } else if choice.place == AUTO {
+                return match choice.reason {
+                    Some(_) => "on this computer".to_owned(),
+                    None => "on the next of your computers".to_owned(),
+                };
             } else if choice.place == HOST {
                 "here".to_owned()
             } else {
                 format!("on {}", choice.place)
             };
-            if !launch::starts(&choice, false) {
+            if !launch::starts(&choice, self.chat()) {
                 return format!("none {at}");
+            }
+            if self.chat() {
+                return format!("a new folder {at}");
             }
             let checkout = choice.checkout.as_deref().unwrap_or("a new clone");
             match self.subdir() {
@@ -47,10 +55,7 @@ impl Dialog {
         let view = form.place.as_ref();
         let place = view.map_or_else(String::new, |view| {
             let words = place_words(view, self.by_folder() || form.run.is_some());
-            if self
-                .record()
-                .is_some_and(|p| p.record.default_place == view.place)
-            {
+            if self.launch_project().default_place == view.place {
                 format!("{words} · default")
             } else {
                 words

@@ -420,7 +420,8 @@ The answer's `place` names the one picked.
 - **Who takes a turn:** every worker that is linked and up to date, on whose host the harness is
   installed, signed in, and allowed by the [placement rules](#placement-rules). Without
   `--provider` that is the role's harness, else the default of the worker you ask. One without the
-  project clones it first; a project with no remote stays with the workers that have it. Hosts
+  project clones it first; a project with no remote stays with the workers that have it,
+  and while none is known to, each is asked. Hosts
   that workers made, their sandboxes, and runs never take one.
 - **Signed in** is known of Claude Code and Codex. Another harness counts as signed in.
 - **Another rule:** a plugin of yours can pick instead
@@ -648,6 +649,8 @@ Everything else keeps working on each worker:
 
 - Each worker still lists its own agents and runs its own schedules; the coordinator hears
   what ran once it is back.
+- A worker that starts while the coordinator can't be reached holds messages that waited there, and
+  scheduled runs that go on with a chat, for a minute: the chat may live on another worker by now.
 - Telegram, Discord, and forges keep running where they were; the Personal Hub stops
   within a minute ([Jobs that run once](#jobs-that-run-once)).
 - Teams, mutes, schedules, and projects still show from each worker's copy. Changing

@@ -140,6 +140,8 @@ pub struct Coordinator {
     pub installs: Arc<super::installs::Installs>,
     /// Deleted agents whose chats its app may still hold.
     pub deleted_chats: super::deleted_chats::DeletedChats,
+    /// Where the chats live that were moved.
+    pub homes: super::homes::Homes,
     /// The deletions that wait for a worker that is off.
     pub deletions: super::waiting_deletions::WaitingDeletions,
     /// The workers' message logs, copied.
@@ -284,6 +286,7 @@ pub fn serve() -> Result<()> {
             state.join("installs.json"),
         )?),
         deleted_chats: super::deleted_chats::DeletedChats::open(state.join("deleted-chats.json"))?,
+        homes: super::homes::Homes::open(state.join("chat-homes.json"))?,
         deletions: super::waiting_deletions::WaitingDeletions::open(
             state.join("waiting-deletions.json"),
         )?,
@@ -1085,6 +1088,12 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
         let asked = super::waiting_deletions::ask(coordinator, &serde_json::from_value(params)?)?;
         return Ok(serde_json::to_value(asked)?);
     }
+    if method == "home_move" {
+        return super::homes::begin(coordinator, params);
+    }
+    if method == "home_settle" {
+        return super::homes::settle(coordinator, id, params);
+    }
     if method == "fleet_take_back_deletion" {
         return super::waiting_deletions::take_back(coordinator, params);
     }
@@ -1402,6 +1411,9 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool)
         "No worker {id} is enrolled"
     );
     coordinator.deletions.worker_removed(id)?;
+    if by_owner {
+        coordinator.homes.worker_removed(id)?;
+    }
     coordinator.leases.drop_worker(id)?;
     drop_places(coordinator, id)?;
     coordinator.credentials.drop_worker(id)?;

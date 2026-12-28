@@ -20,6 +20,7 @@ pub mod joins;
 pub mod leases;
 pub mod message_logs;
 use vendetta_base::link;
+pub mod homes;
 pub mod master;
 pub mod plugin_secrets;
 pub mod plugins;
