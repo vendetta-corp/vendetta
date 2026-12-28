@@ -343,7 +343,10 @@ fn an_agent_cancels_only_its_own_alert_on_another_worker() {
             .find(|alert| alert["id"] == *id)
             .map(|alert| alert["state"].clone())
     };
-    assert_eq!(states(&own), Some(json!("cancelled")));
+    wait(
+        || format!("A lists it cancelled: {:?}", states(&own)),
+        || (states(&own) == Some(json!("cancelled"))).then_some(()),
+    );
     assert_eq!(states(&other), Some(json!("pending")));
     a.owner("cancel_alert", json!({"id": other}));
 }

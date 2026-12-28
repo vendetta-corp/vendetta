@@ -456,7 +456,7 @@ fn another_worker_is_told_whom_a_deletion_is_for() {
             })
         })
     };
-    let _linked = other.link(&coordinator, answer);
+    let _linked = other.link_listing(&coordinator, answer);
     let args = json!({"agent": known, "exited": true});
     wait(
         || "A reaches it".into(),
