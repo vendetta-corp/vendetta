@@ -147,7 +147,8 @@ fn the_news_name_other_chats_and_deleted_ones_in_short() {
             .map(|kept| (kept.chat.id.as_str(), kept.n))
             .collect();
         assert_eq!(chats, [("a", 1), ("b", 1)]);
-        assert_eq!(news.gone, ["c"]);
+        let gone: Vec<_> = news.gone.iter().map(|gone| &*gone.chat).collect();
+        assert_eq!(gone, ["c"]);
     }
     // What is deleted at the copy is told before its home says so.
     let at = pair.copy.position().unwrap().unwrap();
@@ -155,7 +156,11 @@ fn the_news_name_other_chats_and_deleted_ones_in_short() {
     let News::After(news) = pair.copy.news(&at, &[], 9, ALL).unwrap() else {
         panic!()
     };
-    assert!(news.gone.contains(&"b".into()), "{:?}", news.gone);
+    assert!(
+        news.gone.iter().any(|gone| gone.chat == "b"),
+        "{:?}",
+        news.gone
+    );
 }
 
 #[test]

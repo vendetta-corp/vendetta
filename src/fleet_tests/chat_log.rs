@@ -150,6 +150,13 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
         "the relayed app",
         relayed.call("chat_log_row", by_key.clone()),
     );
+    refused("the relayed app", relayed.call("chat_log", json!({})));
+    // What people share with this one it reads here: nobody shares anything.
+    let people = relayed.call("chat_log", json!({"people": true})).unwrap();
+    assert_eq!(people["computers"], json!([]));
+    let of_ana = json!({"worker": "person:ana", "chat": "c"});
+    let none = relayed.call("chat_log_page", of_ana).unwrap_err();
+    assert!(none.to_string().contains("share_none"), "{none:#}");
     refused(
         "an agent",
         b.0.as_agent(&one, "chat_log_row", by_key.clone()),
