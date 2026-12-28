@@ -72,6 +72,9 @@ A save rewrites what changed, not the whole store, and skips the write when noth
 - The messaging router rewrote its 2.17 MB state file twice per progress edit to move a
   transcript cursor. Cursors and running-turn receipts now go to a small side file
   (`crates/chat-router/src/cursors.rs`): ~2 KB per save, 5.0 → 2.1 ms.
+- The messaging router worked out what each chat shows on every tick, twice a second. It does
+  so only after a save, a changed listing or a history or deletions event
+  (`Router::sync_chats`): 1.9 → under 0.4 ms a quiet tick with 1,670 chats.
 - The message log is written as a client reads new words, not every 5 s, and each write waits for
   the disk (`synchronous = FULL`). On a Mac mini (M1), 5 agents, each at the pace of the busiest
   two minutes of a real chat (4.5 answers a second together): 1.0 → 3.3 writes a second, 58 → 150 KB

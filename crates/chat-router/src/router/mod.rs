@@ -846,6 +846,7 @@ impl Router {
     pub(crate) fn save(&mut self) -> Result<()> {
         crate::trace::counted("save", std::panic::Location::caller());
         self.unsaved = true;
+        self.chats_changed();
         if std::mem::take(&mut self.settle) {
             return self.commit();
         }
