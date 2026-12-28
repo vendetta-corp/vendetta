@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 167 slow tests to nightly, which runs every test.
+# leaves these 169 slow tests to nightly, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -129,6 +129,8 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::what_a_trusted_file_adds_waits_for_the_owner_and_main_alone_is_read)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file_idle::a_manager_waits_while_its_team_works_and_stops_once_it_is_idle)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file_idle::an_idle_agent_its_file_lets_stop_stops_and_its_schedule_or_an_agent_starts_it_again)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::prompt_lines::a_sandboxes_agent_takes_the_same_lines_from_the_same_senders)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox::tests::a_host_links_its_sandbox_whose_worker_runs_in_this_process)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_agents::a_sandbox_agent_is_listed_filed_and_scheduled_as_the_hosts_view_of_it)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_chats::a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_chats::a_shared_chat_is_read_from_its_sharers_log_while_it_is_shared)) |
