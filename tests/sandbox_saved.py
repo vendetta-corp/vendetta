@@ -131,7 +131,9 @@ public_url = "wss://example.invalid:{port}/v1"
 
     def transcript():
         read = run([*inside, 'sh', '-c', 'cat "$CLAUDE_CONFIG_DIR"/projects/*/*.jsonl'])
-        return read.stdout.splitlines()
+        # Vendetta names a new chat after its first message, with a command of its own.
+        return [line for line in read.stdout.splitlines()
+                if not (f'SAVEDMSG {FIRST}' in line and '<command-name>/rename' in line)]
 
     def records(numbers):
         """What the transcripts have of these messages, which are this test's own."""
@@ -331,7 +333,7 @@ public_url = "wss://example.invalid:{port}/v1"
         def by_another():
             read = run([*inside, 'sh', '-c', 'for file in "$CLAUDE_CONFIG_DIR"/projects/*/*.jsonl; do case "$file" in '
                         f'*{key[-36:]}*) ;; *) cat "$file";; esac; done'], check=False)
-            return len(heard(read.stdout.splitlines())[FIRST + 5])
+            return len(heard(line for line in read.stdout.splitlines() if '<command-name>/rename' not in line)[FIRST + 5])
 
         def cut_log():
             return run([*inside, 'cat', '/tmp/cut.log'], check=False).stdout

@@ -213,6 +213,8 @@ pub struct Harness {
     pub missing_status: bool,
     pub status_state_path: Option<PathBuf>,
     pub fail_interrupt: bool,
+    /// What `read_agent_question` is refused with.
+    pub question_refused: Option<&'static str>,
     /// Why the worker refuses every Stop.
     pub refuse_interrupt: Option<&'static str>,
     /// Why a Send now interrupt stops nothing (`taken`, `after_turn`).

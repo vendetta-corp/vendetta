@@ -304,7 +304,8 @@ pub(in crate::control::methods) fn take_for_sandbox(
             key: (chat.provider, chat.conversation.clone()),
             conversation: chat.conversation,
             process: chat.process,
-            ended,
+            // Nothing is started before it is known to have ended.
+            ended: ended || chat.unsure && kept.owners,
         }))
     };
     save(control, "send_message", args, (saves, true), whom)
@@ -1861,6 +1862,7 @@ mod tests {
             conversation: conversation.clone(),
             process: process.clone(),
             ended,
+            unsure: false,
         };
         let args = |request: &str, files: &[&str]| -> SendMessage {
             let args =
@@ -1883,7 +1885,15 @@ mod tests {
                 ended.then(|| process.clone())
             );
         }
-        assert_eq!(inbox::unsettled().unwrap().len(), 2);
+        // Its sandbox had just stopped, which this host did not know yet.
+        let unsure = sandboxes::Chat {
+            unsure: true,
+            ..chat(false)
+        };
+        take_for_sandbox(&mut owner, Some(unsure), &args("unsure", &[])).unwrap();
+        let saved = inbox::find("unsure").unwrap().unwrap();
+        assert_eq!(saved.kept.starts.unwrap().after, process);
+        assert_eq!(inbox::unsettled().unwrap().len(), 3);
         // A chat of an older sandbox, and a file, go as they always did.
         for (chat, args) in [
             (None, args("older", &[])),
@@ -1895,7 +1905,7 @@ mod tests {
         owner.saved_owners = Some(false);
         let sent = take_for_sandbox(&mut owner, Some(chat(true)), &args("another", &[]));
         assert!(sent.unwrap().is_none());
-        assert_eq!(inbox::unsettled().unwrap().len(), 2);
+        assert_eq!(inbox::unsettled().unwrap().len(), 3);
     }
 
     #[test]

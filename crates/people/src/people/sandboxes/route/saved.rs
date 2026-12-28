@@ -25,6 +25,8 @@ pub struct Chat {
     /// Its last process.
     pub process: String,
     pub ended: bool,
+    /// Its sandbox does not say now: it may have ended since.
+    pub unsure: bool,
 }
 
 /// Whether the messages to `entry`, an agent or a conversation as its sandbox lists it, are saved
@@ -85,6 +87,7 @@ fn chat(links: &Links, target: &Target) -> Option<Chat> {
         conversation: sandbox_key(&target.sandbox, text(&entry, "conversation_key"))?,
         process: sandbox_key(&target.sandbox, text(&entry, "process_key"))?,
         ended,
+        unsure: matches!(side(&link), Side::Unknown),
     })
 }
 
