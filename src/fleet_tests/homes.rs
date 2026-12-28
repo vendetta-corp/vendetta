@@ -3,23 +3,75 @@
 
 use super::reopen_elsewhere::{agent, gone, live};
 use super::*;
+use crate::control::methods::Control;
+use vendetta_agents::agents::{history, message_log::inbox};
+use vendetta_layers_testing::BRIDGED;
+use vendetta_protocol::conversation_key;
 
-const MOVED: &str = "words for the chat that moved";
-const STAYS: &str = "words for the chat that stays";
-
-/// `text` for `conversation`, whose agent is at work: it waits.
-fn waits(worker: &Worker, agent: &crate::world::Agent, conversation: &str, text: &str) {
-    worker
-        .0
-        .status(agent, json!({"state": "running", "detail": "Working"}));
-    worker.0.seen_running(agent);
-    let id = live(worker, conversation).unwrap()["id"].clone();
-    let sent = worker.owner("send_message", json!({"id": id, "text": text}));
-    assert_eq!(sent["delivery"], "waiting", "{sent}");
+/// The harness whose messages are saved: one for a chat that ended starts it, or tries to.
+fn key(session: &str) -> String {
+    conversation_key("", BRIDGED, 0, "", session)
 }
 
-fn has(agent: &crate::world::Agent, text: &str) -> bool {
-    agent.received().iter().any(|given| given.contains(text))
+/// Calls as the owner on one connection: an id is of that which listed it.
+fn owner(tmux: &std::path::Path) -> Control {
+    let host = vendetta_agents::terminals::terminal::open(Some(tmux.to_owned())).unwrap();
+    Control::new(host).by_owner()
+}
+
+/// Writes to each of these past chats of `worker`, whose message waits after one try to start it.
+fn written(worker: &Worker, sessions: &[&str]) {
+    let entry = |session: &&str| {
+        json!({"provider": BRIDGED, "session_id": session, "pid": 1, "process_start": session,
+            "boot": "before", "server": "", "pane": "", "tmux_session": "p", "project": "p",
+            "title": session, "cwd": "/", "state": "idle", "tab": "", "first_ms": 1,
+            "updated_ms": chrono::Utc::now().timestamp_millis()})
+    };
+    let entries: Vec<Value> = sessions.iter().map(entry).collect();
+    worker.0.run(|| {
+        std::fs::create_dir_all(history::directory()).unwrap();
+        let journal = history::directory().join("journal.json");
+        vendetta_layers_testing::write_journal(&journal, &json!(entries).to_string());
+    });
+    for session in sessions {
+        let sent = worker.0.run(|| {
+            let mut owner = owner(&worker.0.dir.join("no-tmux"));
+            let asked = json!({"conversation_key": key(session)});
+            let listed = owner.call("list_history", asked).unwrap();
+            let id = &listed["entries"][0]["id"];
+            let message = json!({"id": id, "text": "words", "request": session});
+            owner.call("send_message", message).unwrap()
+        });
+        assert_eq!(sent["delivery"], "waiting", "{sent}");
+        wait(
+            || format!("it is tried: {:?}", tries(worker, session)),
+            || (tries(worker, session) == (inbox::State::Waiting, 1)).then_some(()),
+        );
+    }
+}
+
+/// How the message for `session` stands, and how often its chat was tried to be started.
+fn tries(worker: &Worker, session: &str) -> (inbox::State, u8) {
+    let message = worker.0.run(|| inbox::find(session));
+    let message = message.unwrap().expect("saved");
+    (
+        message.state,
+        message.kept.starts.map_or(0, |starts| starts.times),
+    )
+}
+
+/// Starts `worker` again as [`crate::world::worker::Worker::leave`] left it: what waits is tried
+/// again at once, and after three times refused.
+fn back(worker: &mut Worker, next: std::sync::Arc<vendetta_instance::Instance>) {
+    next.set_var("VENDETTA_TEST_INBOX_STARTED_MS", "0");
+    worker.0.come_back(next).unwrap();
+}
+
+fn tried_on(worker: &Worker, session: &str) {
+    wait(
+        || format!("{session} is tried again: {:?}", tries(worker, session)),
+        || (tries(worker, session).1 > 1).then_some(()),
+    );
 }
 
 /// Asks the coordinator over `worker`'s link.
@@ -29,102 +81,135 @@ fn ask(worker: &Worker, method: &str, params: Value) -> Result<Value> {
     })
 }
 
+fn refused(answer: Result<Value>) {
+    let error = format!("{:#}", answer.unwrap_err());
+    assert!(error.contains("chat_moved"), "{error}");
+}
+
 fn awaits(worker: &Worker) -> bool {
     !worker.status()["awaits_homes_ms"].is_null()
 }
 
 #[test]
 fn a_computer_that_was_off_gives_nothing_to_a_chat_that_moved() {
-    timers(&[("COORDINATOR_POLL", "100"), ("AGENT_SCAN", "100")]);
+    timers(&[("COORDINATOR_POLL", "100"), ("INBOX_AGAIN", "100")]);
     let coordinator = Coordinator::start("");
-    let mut a = Worker::with_tmux("a", None, |_| String::new());
+    let mut a = Worker::start("a", "");
+    let b = Worker::start("b", "");
+    let a_id = a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    // The first to be tried is the one that moves.
+    written(&a, &["moved", "stays"]);
+
+    let next = a.0.leave(&[]).unwrap();
+    let chat = vendetta_protocol::worker_key(&a_id, &key("moved")).unwrap();
+    let moved = json!({"chat": chat, "to": b_id, "term": 1});
+    let home = ask(&b, "home_move", moved).unwrap();
+    assert_eq!(home["term"], 2, "{home}");
+    coordinator.cut();
+    back(&mut a, next);
+    // It can't know of either, and looks at them all the same: 100 ms apart, and at each change.
+    assert!(awaits(&a), "{}", a.status());
+    for _ in 0..5 {
+        a.0.run(inbox::changed);
+        a.call("list_agents", json!({}));
+    }
+    for session in ["moved", "stays"] {
+        assert_eq!(tries(&a, session), (inbox::State::Waiting, 1), "{session}");
+    }
+
+    coordinator.restore();
+    tried_on(&a, "stays");
+    assert!(!awaits(&a), "{}", a.status());
+    assert_eq!(tries(&a, "moved"), (inbox::State::Waiting, 1));
+
+    // It stands also where the coordinator can't be asked.
+    let next = a.0.leave(&[]).unwrap();
+    coordinator.cut();
+    next.set_var("VENDETTA_TEST_CHAT_HOMES_WORD_MS", "1");
+    back(&mut a, next);
+    a.0.run(inbox::changed);
+    wait(
+        || "it waits for no word any more".into(),
+        || (!awaits(&a)).then_some(()),
+    );
+    a.call("list_agents", json!({}));
+    assert_eq!(tries(&a, "moved"), (inbox::State::Waiting, 1));
+
+    // Moved back, it goes on here with what waited, once this one has it.
+    coordinator.restore();
+    let back = json!({"chat": chat, "to": a_id, "term": 2});
+    let back = wait(
+        || "it is linked again".into(),
+        || ask(&b, "home_move", back.clone()).ok(),
+    );
+    let settle = json!({"conversation": key("moved"), "term": back["term"]});
+    assert!(ask(&b, "home_settle", settle.clone()).is_err());
+    assert_eq!(tries(&a, "moved"), (inbox::State::Waiting, 1));
+    wait(
+        || "this one says that it has it".into(),
+        || ask(&a, "home_settle", settle.clone()).ok(),
+    );
+    tried_on(&a, "moved");
+}
+
+#[test]
+fn a_computer_whose_coordinator_stays_away_goes_on_by_itself() {
+    timers(&[("COORDINATOR_POLL", "100"), ("INBOX_AGAIN", "100")]);
+    let coordinator = Coordinator::start("");
+    let mut a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    written(&a, &["own"]);
+    let next = a.0.leave(&[]).unwrap();
+    coordinator.cut();
+    next.set_var("VENDETTA_TEST_CHAT_HOMES_WORD_MS", "1500");
+    back(&mut a, next);
+    tried_on(&a, "own");
+    assert!(!awaits(&a), "{}", a.status());
+}
+
+#[test]
+fn a_chat_that_moved_is_neither_written_to_nor_started_where_it_was() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::with_tmux("a", None, |_| String::new());
     let b = Worker::start("b", "");
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
     let (moved, there) = agent(&a, "moved");
     let (stays, here) = agent(&a, "stays");
-    waits(&a, &moved, &there, MOVED);
-    waits(&a, &stays, &here, STAYS);
-
-    let next = a.0.leave(&[]).unwrap();
     let chat = vendetta_protocol::worker_key(&a_id, &there).unwrap();
-    let home = ask(
+    ask(
         &b,
         "home_move",
         json!({"chat": chat, "to": b_id, "term": 1}),
     )
     .unwrap();
-    assert_eq!(home["term"], 2, "{home}");
-    coordinator.cut();
-    a.0.come_back(next).unwrap();
-    for agent in [&moved, &stays] {
-        a.0.status(agent, json!({"state": "idle", "detail": "Done"}));
-    }
-    // Both could be given now, and it can't know of either.
     wait(
-        || "both are idle".into(),
+        || "it hears of it".into(),
         || {
-            let idle = |key: &str| live(&a, key).is_some_and(|agent| agent["state"] == "idle");
-            (idle(&there) && idle(&here)).then_some(())
+            let told = std::fs::read_to_string(a.state().join("chat-homes.json"));
+            told.ok()?.contains(&b_id).then_some(())
         },
     );
-    assert!(awaits(&a), "{}", a.status());
-    assert!(!has(&moved, MOVED) && !has(&stays, STAYS));
+    a.0.run(|| {
+        let mut owner = owner(a.tmux_socket());
+        let listed = owner.call("list_agents", json!({})).unwrap();
+        let mut agents = listed["agents"].as_array().unwrap().iter();
+        let id = &agents
+            .find(|agent| agent["conversation_key"] == there.as_str())
+            .unwrap()["id"];
+        for idle in [false, true] {
+            let message = json!({"id": id, "text": "words", "require_idle": idle});
+            refused(owner.call("send_message", message));
+        }
+    });
 
-    coordinator.restore();
-    wait(
-        || format!("the chat that stays goes on: {:?}", stays.received()),
-        || has(&stays, STAYS).then_some(()),
-    );
-    assert!(!awaits(&a), "{}", a.status());
-    let id = live(&a, &there).unwrap()["id"].clone();
-    for idle in [false, true] {
-        let more = json!({"id": id, "text": "more", "require_idle": idle});
-        let error = a.try_owner("send_message", more).unwrap_err();
-        assert!(format!("{error:#}").contains("chat_moved"), "{error:#}");
-    }
-
-    // Ended, it is not started here again; the other is.
     moved.kill();
     stays.kill();
     gone(&[(&a, &there), (&a, &here)]);
     let resume = |key: &str| a.try_owner("resume_agent", json!({"id": key}));
-    let error = resume(&there).unwrap_err();
-    assert!(format!("{error:#}").contains("chat_moved"), "{error:#}");
+    refused(resume(&there));
     resume(&here).unwrap();
-    assert!(!has(&moved, MOVED), "{:?}", moved.received());
-
-    // Moved back, and settled, it goes on here: with what waited.
-    let back = json!({"chat": chat, "to": a_id, "term": 2});
-    let back = ask(&b, "home_move", back).unwrap();
-    let settle = json!({"conversation": there, "term": back["term"]});
-    assert!(ask(&b, "home_settle", settle.clone()).is_err());
-    ask(&a, "home_settle", settle).unwrap();
-    wait(
-        || "it may start here again".into(),
-        || resume(&there).ok().or_else(|| live(&a, &there)),
-    );
-}
-
-#[test]
-fn a_computer_whose_coordinator_stays_away_goes_on_by_itself() {
-    timers(&[
-        ("COORDINATOR_POLL", "100"),
-        ("AGENT_SCAN", "100"),
-        ("CHAT_HOMES_WORD", "1500"),
-    ]);
-    let coordinator = Coordinator::start("");
-    let mut a = Worker::with_tmux("a", None, |_| String::new());
-    a.join(&coordinator, "a");
-    let (own, key) = agent(&a, "own");
-    waits(&a, &own, &key, STAYS);
-    let next = a.0.leave(&[]).unwrap();
-    coordinator.cut();
-    a.0.come_back(next).unwrap();
-    a.0.status(&own, json!({"state": "idle", "detail": "Done"}));
-    wait(
-        || format!("it is given its message: {:?}", own.received()),
-        || has(&own, STAYS).then_some(()),
-    );
-    assert!(!awaits(&a), "{}", a.status());
+    wait(|| "the other goes on".into(), || live(&a, &here));
+    assert!(live(&a, &there).is_none());
 }
