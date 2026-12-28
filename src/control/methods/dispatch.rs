@@ -265,7 +265,7 @@ impl Control {
                 Ok(Some(result)) => {
                     // A manager's act on a sandbox member settles its reminder too.
                     if ACTS.contains(&name) && !self.relay {
-                        self.acted(&arguments, &result);
+                        self.acted(name, &arguments, &result);
                     }
                     return Ok(Reply::Value(result));
                 }
@@ -309,7 +309,7 @@ impl Control {
         }
         let result = handler(self, name, arguments.clone());
         if let Ok(value) = &result {
-            self.acted(&arguments, value);
+            self.acted(name, &arguments, value);
         }
         result
     }
@@ -333,7 +333,7 @@ impl Control {
 
     /// A manager acted on members, or the owner did: their reminders, the
     /// manager's or every one's, are settled. A refused act settles nothing.
-    pub(super) fn acted(&mut self, arguments: &Value, value: &Value) {
+    pub(super) fn acted(&mut self, name: &str, arguments: &Value, value: &Value) {
         if value["rejected"] == true || value["submitted"] == false {
             return;
         }
@@ -361,6 +361,9 @@ impl Control {
         match self.called_by() {
             Ok(CalledBy::Agent(caller)) => {
                 vendetta_agents::agents::relay::acted(Some(&caller), &members);
+                if ["delete_agent", "release_agents"].contains(&name) {
+                    vendetta_agents::agents::relay::let_go(&caller, &members);
+                }
             }
             Ok(CalledBy::Owner) => vendetta_agents::agents::relay::acted(None, &members),
             _ => {}

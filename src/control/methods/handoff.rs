@@ -6,7 +6,7 @@ use super::{
     ensure, may_take_input, process_gone, thread, workflows,
 };
 use serde_json::{Value, json};
-use vendetta_agents::agents::message_log::inbox;
+use vendetta_agents::agents::{bindings, message_log::inbox};
 use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::conversation::GivenRow;
 
@@ -377,8 +377,27 @@ impl Control {
 
     /// [`tell_manager`] with a team update: a turn it starts, the manager
     /// not running, is quiet.
-    pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, true, Own::TeamUpdate, None, &[])
+    pub(crate) fn tell_team_update(
+        &mut self,
+        manager: &str,
+        text: &str,
+        about: &[vendetta_agents::agents::relay::About],
+    ) -> Option<String> {
+        self.about = about.to_vec();
+        let refused = self.tell(manager, text, true, Own::TeamUpdate, None, &[]);
+        self.about.clear();
+        refused
+    }
+
+    /// Marks the turn an update is about to start in `keyed`, which is not running: whether it is
+    /// quiet. Marked before the update goes, so the turn cannot outrun it.
+    pub(super) fn begin_update(keyed: &str, process: &str) -> bool {
+        use vendetta_agents::agents::relay;
+        let quiet = !relay::update_alerts(keyed, process);
+        if quiet {
+            relay::begin_quiet(keyed, chrono::Utc::now().timestamp_millis());
+        }
+        quiet
     }
 
     /// What Vendetta sends a manager never names it, but for the owner's
@@ -431,31 +450,31 @@ impl Control {
                 else {
                     // An idle-stopped declared manager starts again for its
                     // team's update, and gets it once it takes input.
-                    if update && vendetta_agents::agents::bindings::hold_for_wake(manager, text)? {
-                        return Ok(None);
-                    }
-                    return Ok(Some(MANAGER_NOT_RUNNING.into()));
+                    let stopped = match update {
+                        true => bindings::stopped_while_idle(manager)?,
+                        false => None,
+                    };
+                    let Some(stopped) = stopped else {
+                        return Ok(Some(MANAGER_NOT_RUNNING.into()));
+                    };
+                    // On the disk first: from then on whoever finds it there wakes the manager.
+                    let held = match super::conversation::inbox::save_for(control, &stopped, text)?
+                    {
+                        true => bindings::wake(manager)?.is_some(),
+                        false => bindings::hold_for_wake(manager, text)?,
+                    };
+                    return Ok((!held).then(|| MANAGER_NOT_RUNNING.into()));
                 };
                 let id = agent["id"].as_str().unwrap_or_default().to_owned();
                 keyed = agent["conversation_key"]
                     .as_str()
                     .unwrap_or(manager)
                     .to_owned();
-                // Marked before sending, so the turn it starts cannot outrun it.
                 let mut loud = false;
                 if update && !quiet && agent["state"] != "running" {
-                    if vendetta_agents::agents::relay::update_alerts(
-                        &keyed,
-                        agent["process_key"].as_str().unwrap_or_default(),
-                    ) {
-                        loud = true;
-                    } else {
-                        quiet = true;
-                        vendetta_agents::agents::relay::begin_quiet(
-                            &keyed,
-                            chrono::Utc::now().timestamp_millis(),
-                        );
-                    }
+                    let process = agent["process_key"].as_str().unwrap_or_default();
+                    quiet = Self::begin_update(&keyed, process);
+                    loud = !quiet;
                 }
                 let sent = if images.is_empty() {
                     control.call(

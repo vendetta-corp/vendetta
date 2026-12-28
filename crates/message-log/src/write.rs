@@ -185,13 +185,34 @@ impl Log {
         self.change(chat, key, "text", text)
     }
 
+    /// Changes the words of a message that still waits, and what its row says besides, at once.
+    pub fn rewrite(&mut self, chat: &str, key: i64, text: &str, data: &str) -> Result<Row> {
+        self.disk.accepts()?;
+        let no = self.waits(chat, key)?;
+        let writing = self.begin()?;
+        let rev = next_rev(&writing)?;
+        writing
+            .prepare_cached(
+                "UPDATE row SET text = ?3, data = ?4, rev = ?5 WHERE chat = ?1 AND key = ?2",
+            )?
+            .execute(params![no, key, text, data, rev])?;
+        let row = by_key(&writing, no, key)?;
+        writing.commit()?;
+        Ok(row)
+    }
+
+    /// The number of `chat`, whose message `key` still waits.
+    fn waits(&self, chat: &str, key: i64) -> Result<i64> {
+        let no = chat_no(&self.db, chat)?;
+        match by_key(&self.db, no, key)?.state.ok_or(Error::NoRow)? {
+            State::Waiting => Ok(no),
+            now => Err(Error::Settled(now)),
+        }
+    }
+
     /// Sets the `column` of a message that still waits.
     fn change(&mut self, chat: &str, key: i64, column: &str, to: &str) -> Result<Row> {
-        let no = chat_no(&self.db, chat)?;
-        let now = by_key(&self.db, no, key)?.state.ok_or(Error::NoRow)?;
-        if now != State::Waiting {
-            return Err(Error::Settled(now));
-        }
+        let no = self.waits(chat, key)?;
         let writing = self.begin()?;
         let rev = next_rev(&writing)?;
         writing

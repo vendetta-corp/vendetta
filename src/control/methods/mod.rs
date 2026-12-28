@@ -134,6 +134,8 @@ pub(crate) struct Control {
     named_caller: Option<Value>,
     /// How what Vendetta sends in its own name names its session.
     naming: Option<vendetta_harness::native::Naming>,
+    /// What the parts of the team update being sent are about.
+    about: Vec<vendetta_agents::agents::relay::About>,
     /// In a sandbox, the id its host's log has the message now sent under.
     given_as: Option<String>,
     /// This connection's handles for sandbox agents and entries.
@@ -218,6 +220,7 @@ impl Control {
             creating_for: None,
             named_caller: None,
             naming: None,
+            about: Vec::new(),
             given_as: None,
             sandbox_handles: Default::default(),
             depth: 0,

@@ -1,7 +1,7 @@
 //! Team update formatting, reply quoting, size fitting, reminders, and
 //! idle-member notices.
 
-use super::{Event, Kind, update_alerts};
+use super::{About, Event, Kind, Part, update_alerts};
 use vendetta_protocol::{
     prompt_lines::{LINE_BREAKS, TEAM_UPDATE, lines},
     reference,
@@ -30,34 +30,64 @@ pub(super) fn idle_notice(
     idle: &[crate::agents::idle_members::Stretch],
     above: impl Into<Reach>,
     now_ms: i64,
-) -> String {
+) -> (String, Vec<About>) {
     let mut text = format!("{TEAM_UPDATE}\n");
+    let mut about = Vec::new();
+    let member = |stretch: &crate::agents::idle_members::Stretch| {
+        (stretch.member.clone(), stretch.member.clone())
+    };
+    let from = text.len();
     text.push_str(
         "These members have been idle with nothing to do. Send each its next task; once its \
          work is reported, delete it (`vendetta agent delete KEY`, then remove its worktree) or \
          release it. `vendetta agent ack KEY` leaves it idle without another notice.",
     );
+    about.push(About {
+        from,
+        to: text.len(),
+        members: idle.iter().map(member).collect(),
+        part: Part::Around,
+    });
     for stretch in idle.iter().take(WAITING_LISTED) {
         let chat = reference::link(&reference::conversation_hash(&stretch.member), None);
         let title = Some(line(&stretch.title, TITLE_CHARS))
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| "Untitled".into());
         let since = ago(now_ms, stretch.since_ms).replace(" ago", "");
+        let from = text.len();
         text.push_str(&format!(
             "\n- \"{title}\" ({}, {}, {}) [chat]({chat}), idle {since}",
             line(&stretch.provider, 20),
             line(&stretch.project, TITLE_CHARS),
             stretch.member,
         ));
+        about.push(About {
+            from,
+            to: text.len(),
+            members: vec![member(stretch)],
+            part: Part::News,
+        });
     }
     if idle.len() > WAITING_LISTED {
+        let from = text.len();
         text.push_str(&format!(
             "\n- And {} more; `vendetta agent team` lists your team.",
             idle.len() - WAITING_LISTED
         ));
+        about.push(uncounted(from, text.len()));
     }
     text.push_str(footer(above.into()));
-    text
+    (text, about)
+}
+
+/// Of events that are only counted, no member is known here: they stay.
+fn uncounted(from: usize, to: usize) -> About {
+    About {
+        from,
+        to,
+        members: Vec::new(),
+        part: Part::News,
+    }
 }
 
 /// The line a reminder adds under the team update's first.
@@ -65,12 +95,31 @@ const REMINDER_LINE: &str = "Reminder: you have not acted on these members since
      Act on each now: answer it, send it its next task, or release or delete it.";
 
 /// A team update reminding a manager of members' events it has not acted on.
-pub(super) fn reminder<T>(events: &[Event<T>], above: impl Into<Reach>, now_ms: i64) -> String {
-    notice(events, &[], above, now_ms).replacen(
-        TEAM_UPDATE,
-        &format!("{TEAM_UPDATE}\n{REMINDER_LINE}"),
-        1,
-    )
+pub(super) fn reminder<T>(
+    events: &[Event<T>],
+    above: impl Into<Reach>,
+    now_ms: i64,
+) -> (String, Vec<About>) {
+    let (text, mut about) = notice(events, &[], above, now_ms);
+    let line = format!("\n{REMINDER_LINE}");
+    let from = TEAM_UPDATE.len();
+    for part in &mut about {
+        part.from += line.len();
+        part.to += line.len();
+    }
+    let members = about.iter().flat_map(|part| part.members.clone()).collect();
+    about.insert(
+        0,
+        About {
+            from,
+            to: from + line.len(),
+            members,
+            part: Part::Around,
+        },
+    );
+    let mut text = text;
+    text.insert_str(from, &line);
+    (text, about)
 }
 
 /// How long ago `at_ms` was, in words.
@@ -192,16 +241,16 @@ pub(in crate::agents) fn notice<T>(
     waiting: &[Event<()>],
     above: impl Into<Reach>,
     now_ms: i64,
-) -> String {
+) -> (String, Vec<About>) {
     let above = above.into();
     // Less room for replies, then fewer events listed, until it fits what
     // `send_message` takes.
     let mut room = REPLIES_BYTES;
     let mut listed = NOTICE_EVENTS;
     loop {
-        let text = notice_with(events, waiting, above, now_ms, room, listed);
+        let (text, about) = notice_with(events, waiting, above, now_ms, room, listed);
         if text.len() <= NOTICE_BYTES || listed == 0 {
-            return text;
+            return (text, about);
         }
         if room > 0 {
             room /= 4;
@@ -229,9 +278,12 @@ fn notice_with<T>(
     now_ms: i64,
     mut room: usize,
     listed: usize,
-) -> String {
+) -> (String, Vec<About>) {
     let mut text = format!("{TEAM_UPDATE}\n");
+    let mut about = Vec::new();
+    let member = |event: &Event<()>| (event.member.clone(), event.process.clone());
     for event in events.iter().take(listed) {
+        let from = text.len();
         text.push_str(&who(event, now_ms));
         match event.kind {
             Kind::Finished => {
@@ -264,18 +316,41 @@ fn notice_with<T>(
             Kind::Limited => limited(&mut text, &event.text),
             Kind::Exited => exited(&mut text, event),
         }
+        let part = match event.kind {
+            Kind::Finished if !event.text.trim().is_empty() => Part::Reply {
+                anchor: event.anchor.clone(),
+                at_ms: event.at_ms,
+            },
+            _ => Part::News,
+        };
+        about.push(About {
+            from,
+            to: text.len(),
+            members: vec![(event.member.clone(), event.process.clone())],
+            part,
+        });
     }
     if events.len() > listed {
+        let from = text.len();
         text.push_str(&format!(
             "\n- And {} more events; `vendetta agent team` lists your team.",
             events.len() - listed
         ));
+        about.push(uncounted(from, text.len()));
     }
     let shown = WAITING_LISTED.min(listed);
     if !waiting.is_empty() {
+        let from = text.len();
         text.push_str("\n\n");
         text.push_str(WAITING_LINE);
+        about.push(About {
+            from,
+            to: text.len(),
+            members: waiting.iter().map(member).collect(),
+            part: Part::Around,
+        });
         for event in waiting.iter().take(shown) {
+            let from = text.len();
             text.push_str(&who(event, now_ms));
             match event.kind {
                 Kind::Finished => finished(&mut text, event),
@@ -284,6 +359,12 @@ fn notice_with<T>(
                 }
                 _ => text.push_str(" reported an error."),
             }
+            about.push(About {
+                from,
+                to: text.len(),
+                members: vec![member(event)],
+                part: Part::Around,
+            });
         }
         if waiting.len() > shown {
             text.push_str(&format!(
@@ -293,7 +374,7 @@ fn notice_with<T>(
         }
     }
     text.push_str(footer(above));
-    text
+    (text, about)
 }
 
 /// Where a manager's reply to a team update goes.
@@ -329,18 +410,20 @@ pub(super) fn reach(teams: &crate::agents::teams::Teams, manager: &str) -> Reach
 /// What a team update ends with: who its reply reaches.
 fn footer(reach: Reach) -> &'static str {
     match reach {
-        Reach::Alerts => "\n\nYour reply to this update alerts the owner as any reply does.",
-        Reach::Managers => {
-            "\n\nYour reply to this update reaches nobody unless you run `vendetta agent notify` \
-             in this turn, which sends it to your managers; do when they must know, grouped and \
-             summarized with these links."
-        }
-        Reach::Owner => {
-            "\n\nYour reply to this update alerts nobody unless you run `vendetta agent notify` \
-             in this turn; do when the owner must know, grouped and summarized with these links."
-        }
+        Reach::Alerts => FOOTERS[0],
+        Reach::Managers => FOOTERS[1],
+        Reach::Owner => FOOTERS[2],
     }
 }
+
+pub(super) const FOOTERS: [&str; 3] = [
+    "\n\nYour reply to this update alerts the owner as any reply does.",
+    "\n\nYour reply to this update reaches nobody unless you run `vendetta agent notify` \
+     in this turn, which sends it to your managers; do when they must know, grouped and \
+     summarized with these links.",
+    "\n\nYour reply to this update alerts nobody unless you run `vendetta agent notify` \
+     in this turn; do when the owner must know, grouped and summarized with these links.",
+];
 
 /// An exit's words: a manager's warns of the members it left.
 fn exited<T>(text: &mut String, event: &Event<T>) {

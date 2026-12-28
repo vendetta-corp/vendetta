@@ -7,6 +7,7 @@ use super::*;
 use std::sync::{Condvar, Mutex};
 use vendetta_agents::agents::{
     annotations::worker_note,
+    bindings,
     launch::last_start,
     message_log::{
         Sending, Went, attached,
@@ -383,6 +384,15 @@ fn save(
             return Ok(Some(refused(&args.id, reason)));
         }
     };
+    // Updates that wait for a manager go together, in one turn.
+    if args.request.is_none()
+        && is_team_update(&kept)
+        && let Some(message) = inbox::join(&key, &text, &kept)?
+    {
+        show(control, &message);
+        inbox::changed();
+        return Ok(Some(named(stands(control, &args.id, &message), &message)));
+    }
     // Sent after its agent ended, or a stop of it began.
     let ended = ended || is_stopping(&process);
     let after = process.clone();
@@ -483,9 +493,73 @@ fn written(
         cancelled: false,
         starts_by: None,
         starts: None,
+        about: match text == args.text {
+            true => control.about.clone(),
+            false => Vec::new(),
+        },
         files: args.files.clone(),
     };
     Ok(Ok((text, kept)))
+}
+
+fn is_team_update(kept: &Kept) -> bool {
+    kept.origin == vendetta_protocol::prompt_lines::Own::TeamUpdate.origin()
+}
+
+/// Saves a team update for the declared manager `stopped`, which is not running: whether its harness
+/// has that done. Nothing here starts it.
+pub(in crate::control::methods) fn save_for(
+    control: &mut Control,
+    stopped: &vendetta_agents::agents::bindings::Declared,
+    text: &str,
+) -> Result<bool> {
+    let (Some(conversation), Some(session)) = (stopped.conversation_key(), &stopped.session_id)
+    else {
+        return Ok(false);
+    };
+    let whom = Whom {
+        key: (stopped.provider.clone(), session.clone()),
+        conversation: conversation.to_owned(),
+        process: stopped.process_key.clone().unwrap_or_default(),
+        ended: true,
+    };
+    let args = SendMessage {
+        text: text.to_owned(),
+        ..Default::default()
+    };
+    let saves = (inbox::saves(&stopped.provider), false);
+    let saved = save(control, "send_message", &args, saves, |_, _| Ok(Some(whom)))?;
+    match saved {
+        Some(sent) if sent.rejected => match sent.reason {
+            Some(SendRefusal::Blocked(reason)) => Err(reason.into()),
+            _ => anyhow::bail!("It was not saved"),
+        },
+        saved => Ok(saved.is_some()),
+    }
+}
+
+/// `message`, a team update that waited, as it is to go now; none when nothing of it is left to
+/// tell, or it changed meanwhile and is looked at again.
+fn as_it_stands(control: &Control, message: Message) -> Option<Message> {
+    use vendetta_agents::agents::relay::{Left, left};
+    let manager = message.conversation_key();
+    match left(&manager, &message.text, &message.kept.about) {
+        Left::All => Some(message),
+        Left::Some(text, about) => {
+            let now = inbox::rewrite(&message, &text, about).ok().flatten()?;
+            show(control, &now);
+            Some(now)
+        }
+        Left::Nothing => {
+            // Not with an update that was added since it was read.
+            if let Ok(true) = inbox::over(&message)
+                && let Ok(Some(now)) = inbox::find(&message.request)
+            {
+                show(control, &now);
+            }
+            None
+        }
+    }
 }
 
 const IN_USE: &str = "That chat's id is in use";
@@ -1151,8 +1225,8 @@ fn later(
     // One being stopped takes nothing more: what waits is for the next one.
     let live =
         running(&mut control, &claim.0).map(|live| live.filter(|live| !is_stopping(&live.process)));
-    let id = match live {
-        Ok(Some(live)) => live.id,
+    let (id, process) = match live {
+        Ok(Some(live)) => (live.id, live.process),
         Ok(None) => {
             asked(request, Now::Ended);
             let ends = !again && nothing_starts(&message);
@@ -1169,12 +1243,38 @@ fn later(
             if !again && !ends {
                 start_again(&mut control, &claim.0);
             }
+            // The worker may have ended between saving it and waking its manager.
+            if !again
+                && is_team_update(&message.kept)
+                && let Ok(Some(stopped)) = bindings::stopped_while_idle(&claim.0)
+                && stopped.idle_stopped
+                && let Err(error) = bindings::wake(&claim.0)
+            {
+                eprintln!("Waiting messages: a manager was not woken: {error:#}");
+            }
             return;
         }
         // Whether it runs is not known.
         Err(_) => return,
     };
+    let update = !again && is_team_update(&message.kept);
+    let message = match update {
+        true => match as_it_stands(&control, message) {
+            Some(message) => message,
+            None => return,
+        },
+        false => message,
+    };
+    let idle = update && !runs_a_turn(&mut control, &id);
+    let quiet = idle && Control::begin_update(&claim.0, &process);
     let sent = give(&mut control, &id, &message, again);
+    let went = inbox::find(request)
+        .is_ok_and(|now| now.is_some_and(|now| now.state != inbox::State::Waiting));
+    if quiet && !went {
+        vendetta_agents::agents::relay::end_update_quiet(&claim.0);
+    } else if idle && !quiet && went {
+        vendetta_agents::agents::relay::end_quiet(&claim.0);
+    }
     // Its sender heard that it waits: what only the receipt says is told in the chat.
     if let Some(output) = &sent.output {
         worker_note(&claim.0, output);
@@ -1191,6 +1291,13 @@ fn later(
             &format!("A message that waited was not sent: {why}"),
         );
     }
+}
+
+/// Whether the agent `id` is in a turn, by the listing.
+fn runs_a_turn(control: &mut Control, id: &str) -> bool {
+    let listing = control.call("list_agents", json!({})).unwrap_or_default();
+    let mut agents = listing["agents"].as_array().into_iter().flatten();
+    agents.any(|agent| agent["id"] == id && agent["state"] == "running")
 }
 
 /// The agent that runs a conversation now, here or in a sandbox.
@@ -1760,6 +1867,76 @@ mod tests {
     }
 
     #[test]
+    fn an_update_that_waited_says_only_what_still_stands() {
+        use vendetta_agents::agents::relay::{About, Part, let_go};
+        use vendetta_agents::agents::teams;
+        let desk = Desk::new("update-stands");
+        let _entered = desk.instance.enter();
+        let control = desk.begin();
+        let manager = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let member = |name: &str| (format!("conv-{name}"), format!("process-{name}"));
+        let team = ["stays", "asked", "replied"].map(|name| member(name).0);
+        teams::update(|teams| teams.assign(&manager, &team)).unwrap();
+        let reply = Part::Reply {
+            anchor: "a".into(),
+            at_ms: 1,
+        };
+        let save = |request: &str| {
+            let mut text = format!("{}\n", vendetta_protocol::prompt_lines::TEAM_UPDATE);
+            let parts = [
+                ("stays", Part::News),
+                ("asked", Part::News),
+                ("replied", reply.clone()),
+            ];
+            let about = parts.map(|(name, part)| {
+                let from = text.len();
+                text.push_str(&format!("\n- {name}"));
+                About {
+                    from,
+                    to: text.len(),
+                    members: vec![member(name)],
+                    part,
+                }
+            });
+            let kept = Kept {
+                origin: vendetta_protocol::prompt_lines::Own::TeamUpdate.origin(),
+                owners: false,
+                command: false,
+                schedule: None,
+                naming: None,
+                to: None,
+                given_ms: None,
+                starts_by: None,
+                starts: None,
+                cancelled: false,
+                about: about.to_vec(),
+                files: Vec::new(),
+            };
+            let key = (BRIDGED.to_owned(), CHAT.to_owned());
+            inbox::accept(&key, request, &text, &kept).unwrap()
+        };
+        let whole = save("update-1");
+        assert_eq!(
+            as_it_stands(&control, whole.clone()).unwrap().text,
+            whole.text
+        );
+        // Gone, its question can't be answered; what it replied, nobody read yet.
+        teams::update(|teams| Ok(teams.release(&team[1..], Some(&manager)))).unwrap();
+        let left = as_it_stands(&control, whole).unwrap().text;
+        assert!(
+            left.contains("- stays") && left.contains("- replied"),
+            "{left}"
+        );
+        assert!(!left.contains("- asked"), "{left}");
+        // Its manager let that one go itself, and the last one goes too: nothing is told.
+        let_go(&manager, &team[2..]);
+        teams::update(|teams| Ok(teams.release(&team[..1], Some(&manager)))).unwrap();
+        let whole = inbox::find("update-1").unwrap().unwrap();
+        assert!(as_it_stands(&control, whole).is_none());
+        assert_eq!(stands("update-1").0, State::Cancelled);
+    }
+
+    #[test]
     fn a_create_with_an_id_in_use_is_refused() {
         let desk = Desk::new("id-in-use");
         let _entered = desk.instance.enter();
@@ -2220,6 +2397,7 @@ mod tests {
             to: None,
             given_ms: None,
             cancelled: false,
+            about: Vec::new(),
             starts_by: None,
             starts: None,
             files: Vec::new(),

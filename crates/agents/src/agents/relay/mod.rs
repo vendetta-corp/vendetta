@@ -10,6 +10,7 @@
 //! `[teams] remind_after` later.
 
 mod away;
+mod moot;
 mod notice;
 mod quiet;
 mod reminders;
@@ -17,6 +18,7 @@ mod reminders;
 mod tests;
 
 pub use away::{KEEP, Told};
+pub use moot::{About, Left, Part, joined, left, let_go};
 #[cfg(test)]
 pub(in crate::agents) use notice::notice;
 pub use notice::{from_host, limited, line, quoted};
@@ -572,9 +574,9 @@ fn deliver(
         control,
         &batch.manager,
         &events,
-        |control, text| {
+        |control, text, about| {
             control
-                .tell_team_update(&batch.manager, text)
+                .tell_team_update(&batch.manager, text, about)
                 .map_or(Told::Taken, Told::Refused)
         },
     );
@@ -648,7 +650,7 @@ fn tell_away(
         control,
         manager,
         &update.events,
-        |control, text| control.tell_elsewhere(manager, text, id),
+        |control, text, _| control.tell_elsewhere(manager, text, id),
     );
     match told {
         Told::Away { why, may_have_run } => {
@@ -725,7 +727,7 @@ fn send(
     control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
     manager: &str,
     events: &[Share],
-    tell: impl FnOnce(&mut dyn crate::agents::handle::Handle, &str) -> Told,
+    tell: impl FnOnce(&mut dyn crate::agents::handle::Handle, &str, &[About]) -> Told,
 ) -> Told {
     // A muted sub-manager's flagged reply reaches the managers above it.
     let above = reach(&crate::agents::teams::current(), manager);
@@ -737,7 +739,8 @@ fn send(
     let told = match open(tmux_socket, control) {
         Some(control) => {
             let waiting = waiting(manager, &idle(control), &shown);
-            tell(control, &build_notice(&shown, &waiting, above, now_ms))
+            let (text, about) = build_notice(&shown, &waiting, above, now_ms);
+            tell(control, &text, &about)
         }
         None => Told::Refused("No terminal".into()),
     };
@@ -775,10 +778,11 @@ fn remind(
     }
     let above = reach(&teams, manager);
     let refused = match open(tmux_socket, control) {
-        Some(control) => control.tell_team_update(
-            manager,
-            &reminder(&events, above, chrono::Utc::now().timestamp_millis()),
-        ),
+        Some(control) => {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let (text, about) = reminder(&events, above, now_ms);
+            control.tell_team_update(manager, &text, &about)
+        }
         None => Some("No terminal".into()),
     };
     if let Some(reason) = refused {
@@ -812,9 +816,8 @@ fn tell_idle(
             continue;
         }
         let above = reach(&teams, &manager);
-        if let Some(reason) =
-            control.tell_team_update(&manager, &notice::idle_notice(&idle, above, now_ms))
-        {
+        let (text, about) = notice::idle_notice(&idle, above, now_ms);
+        if let Some(reason) = control.tell_team_update(&manager, &text, &about) {
             eprintln!("Manager relay: idle members not told: {reason}");
         }
     }
