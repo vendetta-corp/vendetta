@@ -36,8 +36,12 @@ a cheap check.
   plugins with 5 idle Claude agents: 242 → 69 wake-ups a second, 1.23 → 0.98% of a core; with none
   223 → 53, 0.80 → 0.50%. The rest of the CPU is mostly the 2 s agent scan. `wake.idle.*` in
   `tests/perf/nightly.py` guards it.
-- The Claude Mod's timer fires every 2 s, not 500 ms, while its session is quiet; a turn, a command or a
-  dialog sets it back at once. The Mod's thread: 5.1 → 3.2 wake-ups a second, 0.14 → 0.07% of a core each.
+- The Claude Mod asked Claude for its session, subagents, mode, usage and commands every 2 s or so while
+  nothing happened, and its poll came anew every 20 s, each request waking Claude's threads some 110 times.
+  A quiet session now looks every 30 s: what starts something is an event, which sets the 500 ms beat back
+  at once, and Claude says itself when the mode (`state.set`) or the usage (`session.measure`) moves. An idle
+  session's poll is held for 60 s; a command still ends it at once. What the Mod adds to an idle Claude,
+  three sessions over ten minutes old: 12.0 → 3.1 wake-ups a second, 0.153 → 0.038% of a core.
 - An agent scan ran tmux twice, for the panes and for their input marks; one listing now reads both.
 - Plugin supervision polled each child with `try_wait` every 100 ms (~220 wakeups a
   second); a pidfd and an eventfd now wake it on exit (`crates/plugins/src/lib.rs`).
