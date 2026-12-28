@@ -5778,10 +5778,13 @@ fn choosing_another_computer_and_back_finds_what_was_not_sent() {
     let screen = crate::test_support::screen(140, 30, |frame| app.draw(frame));
     let said = "1 message waits for this computer; closing the chooser loses it.";
     assert!(screen.contains(said), "{screen}");
-    assert_eq!(app.config.host.as_deref(), Some("w3"));
+    let chosen = |app: &App| app.config.host.clone().unwrap().id;
+    assert_eq!(chosen(&app), "w3");
+    assert_eq!(crate::chat::hosts::Chosen::remembered(), app.config.host);
     connect(&mut app, true);
     assert!(holds(&app, &id));
-    assert_eq!(app.config.host, None);
+    assert_eq!(chosen(&app), crate::chat::hosts::HERE, "not the default");
+    assert_eq!(crate::chat::hosts::Chosen::remembered(), app.config.host);
     assert_eq!(app.notice, "", "nothing waits for pi");
 }
 

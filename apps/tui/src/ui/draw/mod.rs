@@ -147,7 +147,7 @@ impl App {
         if let Some(place) = self
             .chats
             .as_ref()
-            .and_then(crate::chat::ChatView::elsewhere)
+            .and_then(crate::chat::ChatView::on_another_computer)
         {
             header.push(Span::styled(format!(" Chats on {place}"), BLUE));
         }

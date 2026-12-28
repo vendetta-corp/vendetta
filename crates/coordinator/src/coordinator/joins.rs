@@ -110,11 +110,16 @@ pub fn numbered(id: &str, list: &str, result: &Value, plain: bool) -> Vec<Value>
         let Some(own) = entry["id"].as_u64() else {
             continue;
         };
-        entry["id"] = json!(if plain { own } else { alert_id(id, own) });
+        entry["id"] = json!(number(id, own, plain));
         entry["worker"] = json!(id);
         added.push(entry);
     }
     added
+}
+
+/// Worker `id`'s own number as [`numbered`] has it.
+pub fn number(id: &str, own: u64, plain: bool) -> u64 {
+    if plain { own } else { alert_id(id, own) }
 }
 
 /// Worker `id`'s Live Activities: an agent's named by its wrapped conversation,

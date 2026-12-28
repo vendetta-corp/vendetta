@@ -1600,6 +1600,9 @@ pub enum Opened {
         destination: Destination,
         started: String,
     },
+    /// Perhaps that of a chat whose launch has not named its process yet: the router gives it
+    /// none until it is asked again.
+    Unsure,
     /// The chat the platform still holds for this conversation from before the
     /// router's state named it (that state was reset): the router binds the
     /// agent there rather than making a second, its replies from now on.

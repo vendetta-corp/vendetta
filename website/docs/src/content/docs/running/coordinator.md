@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -150,8 +150,8 @@ A worker that lacks the plugin [installs it](#installing-plugins-on-every-worker
 confirm, and so does each one that joins later. A worker never loses a
 device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
 
-An app connects to the host it was paired with; the [chooser](/using/chooser/#chats) to this
-computer, or to the one you name. Paired with the coordinator, it shows
+An app connects to the host it was paired with; the [chooser](/using/chooser/#chats) to
+the coordinator, or to the one you pick. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
 returns once it answers; in the iPhone app you can
 [choose the computer](/using/apps/#which-computer-the-iphone-app-is-on) instead, and the
@@ -161,7 +161,7 @@ while that worker is linked. A chat whose worker can't be reached stays listed, 
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
 it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
-worker's alerts the same way.
+worker's alerts the same way, and what came due while the coordinator restarted once it is back.
 
 ## Worker icons
 
@@ -477,7 +477,7 @@ apps list it as the Master; a worker's command feed goes to it.
 A worker whose [placement rules](#placement-rules) deny its Master's harness on its host,
 with the logins that harness takes there, is skipped: the Master goes to the first enrolled
 worker that allows it. A worker a [host](/running/hosts/) runs is never chosen as the Master or
-used to relay the coordinator's plugins (if `master_worker` names one, it is skipped in favor
+asked for the coordinator's plugins (if `master_worker` names one, it is skipped in favor
 of the first allowed owner worker, or none when no other worker is enrolled).
 
 To move it, set `master_worker` to another worker's name; the coordinator rereads its

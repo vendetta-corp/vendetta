@@ -1514,8 +1514,11 @@ fn what_a_stopped_turn_never_read_is_dropped_after_a_while() {
         let name = send.name(&codex, text).unwrap();
         send.note(&codex, &start, text, name).unwrap()
     };
+    // Later than what was given before it, and earlier than what is given after.
     let stop = || {
-        let at = chrono::Utc::now() + chrono::Duration::milliseconds(5);
+        next_ms();
+        let at = chrono::Utc::now();
+        next_ms();
         json!({"type": "event_msg", "timestamp": at.to_rfc3339(),
             "payload": {"type": "turn_aborted", "reason": "interrupted"}})
     };
@@ -1534,7 +1537,6 @@ fn what_a_stopped_turn_never_read_is_dropped_after_a_while() {
     assert_eq!(named.messages(&keeper), given);
     // Given as the turn ended, one began the next.
     named.desk.write(&[Named::prompt("next", Some(&next))]);
-    std::thread::sleep(Duration::from_millis(10));
     let after = give("after");
     // Its record may be in what is not read yet.
     wait(&mut keeper);

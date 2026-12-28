@@ -250,12 +250,6 @@ fn no_answer_of_another_workers_ends_this_one_or_hides_the_rest() {
                         }
                     }
                 }
-                // One that says it is partial is held back: `starting_lists` has that.
-                for (_, answer) in &mut answers {
-                    if answer["partial"] == true {
-                        answer.as_object_mut().unwrap().remove("partial");
-                    }
-                }
                 (method.to_owned(), answers)
             })
             .collect(),
