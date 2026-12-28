@@ -159,6 +159,8 @@ pub(crate) struct Control {
     coordinator_link: bool,
     /// Every call is this worker's own to run: [`Self::whole_calls`].
     whole_calls: bool,
+    /// See [`Self::set_own_alone`].
+    own_alone: bool,
     /// Whether the linked caller is an owner worker.
     linked_owner: bool,
     /// The coordinator's link asks for one who is not the owner on the worker
@@ -228,6 +230,7 @@ impl Control {
             without_peers: false,
             coordinator_link: false,
             whole_calls: false,
+            own_alone: false,
             linked_owner: false,
             for_agent: false,
             sandboxes_only: false,
@@ -348,6 +351,17 @@ impl Control {
     pub(super) fn whole_calls(mut self, whole: bool) -> Self {
         self.whole_calls = whole;
         self
+    }
+
+    /// Whether the caller is this worker's own app, which shows this worker's
+    /// own alone, its sandboxes and people included; the coordinator's app
+    /// shows every worker's.
+    pub(crate) fn set_own_alone(&mut self, own: bool) {
+        self.own_alone = own;
+    }
+
+    pub(crate) fn own_alone(&self) -> bool {
+        self.own_alone
     }
 
     pub(crate) fn is_linked_owner(&self) -> bool {
@@ -511,7 +525,7 @@ mod desktop;
 mod handles;
 pub(crate) use handles::install_handles;
 mod hosts;
-mod launch;
+pub(crate) mod launch;
 mod links;
 mod overview;
 mod projects;

@@ -458,10 +458,12 @@ export class ConnectionSlice {
     const named = events.some((event) => event.type === "topic" && !!(event.topic as Wire.Topic).fleet_key && !stateBefore.topics[(event.topic as Wire.Topic).id]?.fleetKey);
     if (frame.type === "welcome" || frame.type === "snapshot" || named) void this.sendHeld();
     this.settleHeld();
-    if (events.some((event) => event.type === "snapshot" || event.type === "topic_deleted")) this.forgetGone(stateBefore, new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : []))));
+    const deleted = new Set(events.flatMap((event) => (event.type === "topic_deleted" ? [String(event.topic)] : [])));
+    if (deleted.size || frame.type === "snapshot") this.forgetGone(stateBefore, deleted);
     this.reconcileKept();
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();
+    if (deleted.size) this.marks.prune(deleted);
     this.rememberVoiceLimit();
     for (const effect of effects) {
       switch (effect.type) {

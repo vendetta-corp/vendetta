@@ -319,6 +319,10 @@ impl Harness for Served {
         transcripts::session_files(self.transcripts()?, session)
     }
 
+    fn project_files(&self, project: &ProjectRef) -> Result<Option<ProjectFiles>> {
+        Ok(transcripts::project_files(self.transcripts()?, project))
+    }
+
     fn said_since(&self, since: &SaidSince) -> Result<bool> {
         transcripts::said_since(self.transcripts()?, since)
     }
@@ -414,6 +418,10 @@ impl Harness for Served {
         request: &crate::wire::ModelsRequest,
     ) -> Result<Vec<crate::wire::OfferedModel>> {
         Ok(self.kit.models(request))
+    }
+
+    fn sign_in(&self, request: &crate::wire::ModelsRequest) -> Result<crate::wire::SignIn> {
+        Ok(self.kit.sign_in(request))
     }
 
     fn check_profile(&self, profile: &vendetta_protocol::Profile) -> Result<()> {

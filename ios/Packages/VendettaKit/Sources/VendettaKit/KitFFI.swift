@@ -2075,6 +2075,11 @@ public func FfiConverterTypeKitCommandLine_lower(_ value: KitCommandLine) -> Uns
 public protocol KitEndpointsProtocol: AnyObject, Sendable {
     
     /**
+     * What to say of a chat not listed on a worker's pairing.
+     */
+    func elsewhereNote()  -> String?
+    
+    /**
      * Whether the server is a coordinator with workers.
      */
     func hasWorkers()  -> Bool
@@ -2094,9 +2099,9 @@ public protocol KitEndpointsProtocol: AnyObject, Sendable {
     func save()  -> String
     
     /**
-     * `self_worker` as `welcome` and `snapshot` carry it.
+     * `self_worker` and `coordinator_web` as `welcome` and `snapshot` carry them.
      */
-    func serving(selfWorker: String?) 
+    func serving(selfWorker: String?, coordinatorWeb: String?) 
     
     /**
      * A connection was answered or failed.
@@ -2180,6 +2185,16 @@ public convenience init(server: String) {
 
     
     /**
+     * What to say of a chat not listed on a worker's pairing.
+     */
+open func elsewhereNote() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_elsewhere_note(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+    /**
      * Whether the server is a coordinator with workers.
      */
 open func hasWorkers() -> Bool  {
@@ -2224,11 +2239,12 @@ open func save() -> String  {
 }
     
     /**
-     * `self_worker` as `welcome` and `snapshot` carry it.
+     * `self_worker` and `coordinator_web` as `welcome` and `snapshot` carry them.
      */
-open func serving(selfWorker: String?)  {try! rustCall() {
+open func serving(selfWorker: String?, coordinatorWeb: String?)  {try! rustCall() {
     uniffi_vendetta_kit_fn_method_kitendpoints_serving(self.uniffiClonePointer(),
-        FfiConverterOptionString.lower(selfWorker),$0
+        FfiConverterOptionString.lower(selfWorker),
+        FfiConverterOptionString.lower(coordinatorWeb),$0
     )
 }
 }
@@ -34327,6 +34343,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitcommandline_update() != 57116) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_elsewhere_note() != 37560) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_has_workers() != 4589) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -34342,7 +34361,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_save() != 6358) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_kitendpoints_serving() != 62953) {
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_serving() != 31189) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_tried() != 17670) {

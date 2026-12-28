@@ -697,6 +697,11 @@ void uniffi_vendetta_kit_fn_free_kitendpoints(void*_Nonnull ptr, RustCallStatus 
 void*_Nonnull uniffi_vendetta_kit_fn_constructor_kitendpoints_new(RustBuffer server, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_ELSEWHERE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_ELSEWHERE_NOTE
+RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_elsewhere_note(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_HAS_WORKERS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_HAS_WORKERS
 int8_t uniffi_vendetta_kit_fn_method_kitendpoints_has_workers(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
@@ -724,7 +729,7 @@ RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_save(void*_Nonnull ptr, Ru
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_SERVING
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_SERVING
-void uniffi_vendetta_kit_fn_method_kitendpoints_serving(void*_Nonnull ptr, RustBuffer self_worker, RustCallStatus *_Nonnull out_status
+void uniffi_vendetta_kit_fn_method_kitendpoints_serving(void*_Nonnull ptr, RustBuffer self_worker, RustBuffer coordinator_web, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_TRIED
@@ -5532,6 +5537,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitcommandline_step(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITCOMMANDLINE_UPDATE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITCOMMANDLINE_UPDATE
 uint16_t uniffi_vendetta_kit_checksum_method_kitcommandline_update(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_ELSEWHERE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_ELSEWHERE_NOTE
+uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_elsewhere_note(void
     
 );
 #endif

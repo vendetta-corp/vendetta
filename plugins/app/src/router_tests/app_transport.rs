@@ -520,7 +520,7 @@ fn each_open_approvals_card_comes_back_after_the_app_restarts_and_is_answered_th
     let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
     let stop = Arc::new(AtomicBool::new(false));
     let mut router = open_with(
-        directory.path().join("state.json"),
+        directory.path().join(super::ROUTER_STATE),
         harness.clone(),
         false,
         stop.clone(),
@@ -1126,7 +1126,7 @@ fn app_root_commands_reply_in_the_root_chat() {
     let stop = Arc::new(AtomicBool::new(false));
     let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
     let mut router = open_with(
-        directory.path().join("state.json"),
+        directory.path().join(super::ROUTER_STATE),
         harness.clone(),
         true,
         stop,
@@ -4862,7 +4862,7 @@ fn a_card_open_at_a_restart_leaves_no_dead_copy() {
         let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
         let stop = Arc::new(AtomicBool::new(false));
         let mut router = open_with(
-            directory.path().join("state.json"),
+            directory.path().join(super::ROUTER_STATE),
             harness.clone(),
             false,
             stop.clone(),

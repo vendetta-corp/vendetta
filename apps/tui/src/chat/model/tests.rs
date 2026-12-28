@@ -787,7 +787,7 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
     // Paired with w1, a worker: w2's chat takes input through it, until w1
     // has no link to the coordinator and lists none linked.
     let mut endpoints = Endpoints::new("ws://127.0.0.1:1/v1");
-    endpoints.serving(Some("w1"));
+    endpoints.serving(Some("w1"), None);
     endpoints.workers(vec![worker("w1", Linked), worker("w2", Linked)]);
     model.apply(Incoming::Endpoint(Box::new(endpoints.clone())));
     assert!(model.unreachable(&topic).is_none());

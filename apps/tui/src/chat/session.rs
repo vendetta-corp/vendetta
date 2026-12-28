@@ -716,7 +716,10 @@ impl Connection {
                 });
             }
             if matches!(kind.as_str(), "snapshot" | "welcome") {
-                self.endpoints.serving(frame["self_worker"].as_str());
+                self.endpoints.serving(
+                    frame["self_worker"].as_str(),
+                    frame["coordinator_web"].as_str(),
+                );
                 self.endpoints.tried();
                 self.workers_named(&frame);
             } else if let Some(event) = workers_event(&frame) {

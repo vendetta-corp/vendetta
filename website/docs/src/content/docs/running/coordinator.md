@@ -91,8 +91,8 @@ vendetta coordinator join https://coordinator.example.ts.net CODE
 ```
 
 `CODE` may be `-` to read it from stdin, keeping it off the command line. `join` takes `--name` (the host name by default; not `host`, which is each worker's own
-place, no `/` or `~`, and no other worker's name in any case) and `--tag` (the `[worker] tags` by
-default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, saves
+place, nor `auto`, no `/` or `~`, and no other worker's name in any case) and `--tag` (the
+`[worker] tags` by default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, saves
 its id and token in `enrollment.json` there, and adds this to its config:
 
 ```toml
@@ -154,8 +154,10 @@ An app connects to the host it was paired with; the [chooser](/using/chooser/#ch
 the coordinator, or to the one you pick. Paired with the coordinator, it shows
 every worker's chats live. It stays there until you choose another computer, in the
 [iPhone app](/using/apps/#which-computer-the-iphone-app-is-on) or the [web app](/using/apps/#web-app).
-Paired with one worker, it stays there, and works in every worker's chats all the same
-while that worker is linked. A chat whose worker can't be reached stays listed, marked
+Paired with one worker, it stays there and shows that worker alone: its agents, those in
+its sandboxes and of the people on it, its projects, timers, alerts and approvals. Agents
+start only there. Chats of other workers' agents kept there are hidden, not deleted. On the
+coordinator, a chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read. When that worker's
 Vendetta is older than the coordinator's, the chat says that it needs the update.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
@@ -415,6 +417,29 @@ Trust is the coordinator's too: trusting a project file on one worker trusts it 
 While the coordinator is down, a renamed project or new trust is refused
 (`coordinator_unreachable`), declared agents keep running, and a worker records the new
 projects and checkouts it sees, to send once it is back.
+
+### Auto
+
+`vendetta agent create --place auto` leaves the computer to the coordinator, which picks your
+workers in turn, whichever worker, app, or project asks, and goes on where it was after a restart.
+The answer's `place` names the one picked.
+
+- **Who takes a turn:** every worker that is linked and up to date, on whose host the harness is
+  installed, signed in, and allowed by the [placement rules](#placement-rules). Without
+  `--provider` that is the role's harness, else the default of the worker you ask. One without the
+  project clones it first; a project with no remote stays with the workers that have it. Hosts
+  that workers made, their sandboxes, and runs never take one.
+- **Signed in** is known of Claude Code and Codex. Another harness counts as signed in.
+- **Picked once:** when the worker says it can't (the harness is missing or signed out, or its
+  git login can't read the repository), the next one is asked. When its answer is lost, no other
+  is, since the agent may already run there.
+- With `--cwd` or `--placement terminal`, without a coordinator, or while it can't be reached,
+  Auto is this computer. So it is for an agent on a host another worker made, and in an app
+  connected to one worker.
+
+Without `--place auto`, an agent's own `create` stays on its worker, and a schedule keeps its
+place. No worker, host or sandbox can be named `auto`. While one has the name from before, `auto`
+is refused as a place: a worker joins again under another name, a sandbox is made again.
 
 ## Schedules
 
@@ -738,10 +763,12 @@ coordinator's `local://`.
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
 with Claude, omp and Antigravity, with their pictures, readable by the coordinator's user alone. Their session files are
-copied too, whole: Claude's transcript, its subagents, large tool outputs, the task list, uploaded files, and the
+copied too, whole: Claude's transcript, its subagents, large tool outputs, the task list, its plans, uploaded files, and the
 versions `/rewind` goes back to; omp's transcript, its subagents, large tool outputs, and pictures; Antigravity's transcript, its plans,
 pictures, and its entry in the list of conversations, without the database `agy` resumes from. They hold
-everything tools gave back. They stay when the agent's program has cleaned up its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
+everything tools gave back. They stay when the agent's program has cleaned up its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment is not copied. The memory Claude
+keeps of a project is copied once for all its chats there: a file it removed goes from the copy too, and the rest goes with
+the last of those chats. A copy stays until you
 delete the chat. A chat you delete while its computer is off stays until the computer is back and
 confirms it; then the computer's own history and the copies all go. Until then the chat says which
 computer it waits for, and **Take back** keeps it. If the computer keeps it, as its

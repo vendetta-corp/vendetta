@@ -48,6 +48,10 @@ pub struct Snapshot {
     /// worker with no coordinator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_worker: Option<String>,
+    /// The web app's address at that worker's coordinator, where the other
+    /// workers' chats are; absent where the coordinator names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_web: Option<String>,
     /// The chat list in the order every client shows it (`list` event).
     #[serde(default, skip_serializing_if = "ChatList::is_empty")]
     pub list: ChatList,
@@ -251,6 +255,9 @@ pub struct Welcome {
     /// As the snapshot's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_worker: Option<String>,
+    /// As the snapshot's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_web: Option<String>,
     /// The chat list now, as the snapshot's; the missed events follow it.
     #[serde(default, skip_serializing_if = "ChatList::is_empty")]
     pub list: ChatList,

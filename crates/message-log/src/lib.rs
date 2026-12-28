@@ -26,7 +26,7 @@ mod write;
 
 pub use copy::{Copied, Stands, Want};
 pub use disk::{Fill, Room, Watch};
-pub use sessions::{NewPiece, PIECE, Piece, SessionCopy, hash, pack};
+pub use sessions::{NewPiece, Owner, PIECE, Piece, SessionCopy, hash, pack};
 pub use sums::{Sum, Sums};
 pub use types::*;
 

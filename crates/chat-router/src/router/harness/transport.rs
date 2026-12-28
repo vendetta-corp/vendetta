@@ -88,6 +88,7 @@ impl Transport for FakeTransport {
             shows_pages: state.shows_pages,
             opens_missed: state.opens_missed,
             away_from_worker: state.away_from_worker,
+            own_alone: state.own_alone,
             ..Capabilities::default()
         }
     }

@@ -59,6 +59,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const all = useApp((s) => s.state.messages[topic ?? ""]);
   const logged = useLogged(topic);
   const synced = useApp((s) => !!s.state.epoch);
+  const elsewhere = useApp((s) => s.endpoints?.elsewhereNote());
   // After a switch of endpoints, the open chat waits for the new one to name it.
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
   const starting = useApp((s) => {
@@ -299,6 +300,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {opening ? (
           // Create replied before the chat arrived: it starts, as its own chat will say.
           <Empty icon={<Spinner size={22} label={opening.title} />} title={opening.title} />
+        ) : synced && elsewhere ? (
+          <Empty title="This chat isn't here">{elsewhere.split(/(https?:\/\/\S+)/).map((part, at) => (at % 2 ? <a key={at} href={part}>{part}</a> : part))}</Empty>
         ) : synced ? (
           <Empty title="This chat is gone">The agent's chat was removed. Pick another from the list.</Empty>
         ) : (

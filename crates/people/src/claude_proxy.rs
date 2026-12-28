@@ -565,6 +565,16 @@ pub fn coordinator_lacks(login: LoginProvider) -> bool {
     LACKS.lock().unwrap().contains(&login)
 }
 
+/// Whether the coordinator has `login` for this worker's agents; none while that
+/// is unknown: it can't be reached, or its proxy has not reported yet.
+pub fn coordinator_has(login: LoginProvider) -> Option<bool> {
+    match coordinator_state() {
+        CoordinatorProxy::Off | CoordinatorProxy::NoProxy => Some(false),
+        CoordinatorProxy::Unreachable => None,
+        CoordinatorProxy::Serving => COORDINATOR.heard().then(|| !coordinator_lacks(login)),
+    }
+}
+
 /// A kept report, as it was given.
 fn kept(report: &crate::proxies::Report) -> Option<ProxyReport> {
     report

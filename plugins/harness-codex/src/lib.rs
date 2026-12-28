@@ -295,6 +295,13 @@ impl Plugin for Codex {
             .collect()
     }
 
+    fn sign_in(
+        &self,
+        request: &vendetta_harness::wire::ModelsRequest,
+    ) -> vendetta_harness::wire::SignIn {
+        models::sign_in(request)
+    }
+
     /// `codex exec`, ephemeral, without the user's config or rules, read-only,
     /// the prompt on standard input.
     fn complete_command(

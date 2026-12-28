@@ -69,16 +69,19 @@ impl State {
         let mut says = self.histories.says.iter();
         self.connections.reported
             && says.any(|(topic, says)| {
-                *says == wire::TopicHistory::Loading && self.topic_log(topic).is_none()
+                *says == wire::TopicHistory::Loading
+                    && self.topic_log(topic).is_none()
+                    && !self.hidden(topic)
             })
     }
 
-    /// The chats the log has nothing of. One that never had a conversation says nothing any more.
+    /// The chats the log has nothing of, but the hidden. One that never had a conversation says nothing any more.
     pub(crate) fn unlogged(&mut self) -> Vec<Unlogged> {
         if !self.connections.reported {
             return Vec::new();
         }
-        let all: Vec<String> = self.histories.says.keys().cloned().collect();
+        let all = self.histories.says.keys();
+        let all: Vec<String> = all.filter(|topic| !self.hidden(topic)).cloned().collect();
         let mut unlogged = Vec::new();
         for topic in all {
             match (self.lacks(&topic), self.conversation_keys.get(&topic)) {
@@ -96,7 +99,7 @@ impl State {
     /// On the coordinator's own app: whether no worker of its fleet is the one of conversation `key`.
     pub(crate) fn names_no_worker(&self, key: &str) -> bool {
         let named = vendetta_protocol::worker_identity(key).is_some();
-        !self.worker_ids.is_empty() && !named || self.key_gone(key)
+        !self.worker_ids.is_empty() && !named || !self.own_alone && self.key_hidden(key)
     }
 
     pub(crate) fn history_says(&mut self, topic: &str, says: Option<wire::TopicHistory>) {

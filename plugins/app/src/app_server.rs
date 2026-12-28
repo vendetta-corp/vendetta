@@ -312,6 +312,9 @@ pub(crate) fn start(
     {
         let mut state = hub.lock();
         state.has_master = options.has_master;
+        if !options.coordinator {
+            state.show_own_alone(saved_chats(&options.directory));
+        }
         state.set_settle_after(options.settle_after_ms);
     }
     hub.voice_max_seconds.store(
@@ -403,6 +406,7 @@ mod notes;
 mod page_state;
 mod people;
 mod projections;
+pub(crate) use projections::saved_chats;
 mod put_away;
 mod schedule;
 mod serve;

@@ -6,7 +6,8 @@ use std::time::Duration;
 use vendetta_protocol::{
     BuildInfo,
     rpc::coordinator::{
-        FleetInstalls, Join, Joined, Lease, LinkHello, MasterWorker, PluginsState, Proxies, Release,
+        FleetInstalls, HarnessHere, Join, Joined, Lease, LinkHello, MasterWorker, PluginsState,
+        Proxies, Release,
     },
 };
 
@@ -170,6 +171,11 @@ pub enum Own {
     /// Worker to coordinator: its plugins, whenever they change (the hello
     /// carries them first).
     PluginsState(PluginsState),
+    /// Worker to coordinator: its harnesses and which can start there, at link
+    /// and whenever that changes.
+    Harnesses {
+        harnesses: Vec<HarnessHere>,
+    },
     /// Coordinator to worker: `installs.json`, whole, at link and whenever it
     /// changes: what each worker installs without asking again.
     Installs(FleetInstalls),

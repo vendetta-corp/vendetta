@@ -211,6 +211,25 @@ pub struct SessionFile {
     pub modified: i64,
 }
 
+/// Where a conversation is, to find what it shares with its project's others.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRef {
+    pub transcript: PathBuf,
+    /// The project's folder, no link on the way: of a repository's worktree, its main checkout.
+    pub project: PathBuf,
+}
+
+/// What the conversations of a project share, as its memory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectFiles {
+    /// Where they are, which tells one project's from another's.
+    pub folder: PathBuf,
+    /// Named within that folder.
+    pub files: SessionFiles,
+}
+
 /// The transcript at exactly `path`, and a time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -666,6 +685,18 @@ pub struct ModelsRequest {
     /// once as it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub renewed: bool,
+}
+
+/// Whether a harness has a login.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    /// Absent when the harness can't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<bool>,
+    /// The files it read this from: while none changes, the answer stands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PathBuf>,
 }
 
 impl ModelsRequest {

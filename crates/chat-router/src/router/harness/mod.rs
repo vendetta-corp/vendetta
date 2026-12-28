@@ -393,6 +393,8 @@ pub struct Harness {
     pub linked_file_limit: Option<u64>,
     /// The router runs away from its worker, as the coordinator's app does.
     pub away_from_worker: bool,
+    /// The router shows its worker's agents alone, as that worker's own app does.
+    pub own_alone: bool,
     pub linked_files: Option<crate::linked_files::LinkedFiles>,
     /// Documents sent: their name, bytes, and link's text.
     pub sent_files: Vec<(String, Vec<u8>, String)>,

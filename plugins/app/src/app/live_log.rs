@@ -308,7 +308,7 @@ impl State {
     /// What a snapshot says of each chat with a log.
     pub(super) fn chat_lines(&self) -> Vec<wire::ChatLine> {
         let lines = self.logs.lines.values();
-        let shown = |topic: &str| self.topic(topic).is_some() && !self.worker_gone(topic);
+        let shown = |topic: &str| self.topic(topic).is_some() && !self.hidden(topic);
         lines.filter(|line| shown(&line.topic)).cloned().collect()
     }
 

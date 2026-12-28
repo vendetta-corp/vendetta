@@ -181,6 +181,9 @@ impl Session {
         let Frame::Request { id, method, params } = frame else {
             bail!("Control clients may only send requests");
         };
+        control.set_own_alone(peer.plugin().as_deref() == Some("app"));
+        // What is listed of this worker's own alone, for the coordinator or its own app.
+        let listed_own = own || control.own_alone();
         let _under_way = UnderWay::begin(connection, &method, peer.pid);
         // The coordinator's proxies ask what this worker's own would,
         // answered as theirs (docs/dev/coordinator-proxies.md).
@@ -341,8 +344,7 @@ impl Session {
                     "alert" => alert(hub, &mut *control, peer, params),
                     "agent_key" => agent_key(&mut *control, params),
                     "cancel_alert" => (|| {
-                        // Over the coordinator's link, one of this worker's own.
-                        let elsewhere = match own {
+                        let elsewhere = match listed_own {
                             true => None,
                             false => crate::worker::fleet::cancel_alert(control, &params)?,
                         };
@@ -360,8 +362,7 @@ impl Session {
                                 .cloned()
                                 .collect(),
                         })?;
-                        // The coordinator's link asks for this worker's own alone.
-                        Ok(if own {
+                        Ok(if listed_own {
                             local
                         } else {
                             crate::worker::fleet::alerts(local)
@@ -394,7 +395,7 @@ impl Session {
                                     .cloned()
                                     .collect(),
                             })?;
-                        Ok(if own {
+                        Ok(if listed_own {
                             local
                         } else {
                             crate::worker::fleet::live(local)
@@ -402,8 +403,7 @@ impl Session {
                     })(),
                     "prompts" => (|| -> Result<Value> {
                         let args: rpc_plugins::ListPrompts = arguments(params)?;
-                        // The coordinator's link asks for this worker's own alone.
-                        answer(if own {
+                        answer(if listed_own {
                             prompts(hub, &args)
                         } else {
                             crate::worker::fleet::prompts(args, |args| prompts(hub, args))?

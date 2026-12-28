@@ -177,6 +177,7 @@ impl State {
                 continue;
             };
             if !manager.deleted
+                && !self.hidden(id)
                 && !place.managers.contains(id)
                 && !self.teams.get(id).is_some_and(|place| place.manager)
                 && (!self.teams_read || self.away(manager))
@@ -250,7 +251,8 @@ impl State {
     /// agent's chat not bound yet, the manager whose team it joins. A new
     /// member shows under its manager from its first `topic` event.
     fn listed_place(&self, topic: &TopicMeta) -> Vec<String> {
-        let shown = |manager: &String| self.persisted.topics.contains_key(manager);
+        let shown =
+            |manager: &String| self.persisted.topics.contains_key(manager) && !self.hidden(manager);
         if let Some(place) = self.teams.get(&topic.id)
             && !place.managers.is_empty()
         {
@@ -358,7 +360,7 @@ impl State {
     pub(crate) fn chat_with_fleet_key(&self, fleet_key: &str) -> Option<&String> {
         self.conversation_keys.keys().find(|topic| {
             self.topic(topic).is_some()
-                && !self.worker_gone(topic)
+                && !self.hidden(topic)
                 && self.topic_fleet_key(topic).as_deref() == Some(fleet_key)
         })
     }
@@ -383,7 +385,7 @@ impl State {
         from: Option<&str>,
     ) -> Option<&'c String> {
         let shown = chats.into_iter().filter_map(|(topic, key)| {
-            let meta = self.topic(topic).filter(|_| !self.key_gone(key))?;
+            let meta = self.topic(topic).filter(|_| !self.key_hidden(key))?;
             Some((topic, key, self.topic_state(meta) != TopicState::Exited))
         });
         vendetta_protocol::reference::opened(shown, from)
@@ -696,6 +698,7 @@ impl State {
         self.persisted
             .groups
             .iter()
+            .filter(|(id, _)| !self.group_hidden(id))
             .filter(|(id, project)| {
                 crate::split_shared_project(project).is_none()
                     || self.received.contains_key(project.as_str())
@@ -709,12 +712,22 @@ impl State {
             .collect()
     }
 
+    /// Whether all of group `id`'s chats are hidden, and it has some.
+    fn group_hidden(&self, id: &str) -> bool {
+        let topics = self.persisted.topics.values();
+        let mut chats = topics
+            .filter(|topic| !topic.deleted && topic.group.as_deref() == Some(id))
+            .peekable();
+        chats.peek().is_some() && chats.all(|topic| self.hidden(&topic.id))
+    }
+
     /// The router's bound chats: references resolve to them, and every
     /// device gets the `topic` event of each chat whose muted or kept flag,
     /// or auto-delete time, changed.
     pub(crate) fn set_chats(&mut self, chats: Vec<BoundChat>) {
         self.hold_list();
         self.set_chats_held(chats);
+        self.mark_elsewhere();
         self.release_list();
     }
 
@@ -1295,7 +1308,13 @@ impl State {
     /// On the coordinator's own app, a chat of a worker that left or was
     /// removed: no longer the fleet's, so not listed. Joining again with its
     /// identity, the worker has its id back, and its chats return.
-    pub(crate) fn worker_gone(&self, topic: &str) -> bool {
+    ///
+    /// On a worker's own app, a chat of another worker's agent: kept, and
+    /// listed again by the coordinator's app or once its agent runs here.
+    pub(crate) fn hidden(&self, topic: &str) -> bool {
+        if self.own_alone {
+            return self.elsewhere.contains(topic);
+        }
         !self.worker_ids.is_empty()
             && self
                 .key_workers
@@ -1303,8 +1322,47 @@ impl State {
                 .is_some_and(|id| !self.worker_ids.contains(id))
     }
 
+    /// Makes this a worker's own app. `bound` are the chats the router's saved
+    /// state names, with their conversations: those of other workers' agents
+    /// are hidden from the first snapshot, before the router reports any.
+    pub(crate) fn show_own_alone(&mut self, bound: impl IntoIterator<Item = (String, String)>) {
+        self.own_alone = true;
+        self.elsewhere = bound
+            .into_iter()
+            .filter(|(_, key)| vendetta_protocol::worker_identity(key).is_some())
+            .map(|(topic, _)| topic)
+            .collect();
+    }
+
+    /// Marks the chats of other workers' agents, and has every device take
+    /// the chats anew when one is hidden or shown again.
+    fn mark_elsewhere(&mut self) {
+        if !self.own_alone {
+            return;
+        }
+        let mut marked = false;
+        for topic in self.conversation_keys.keys() {
+            marked |= match self.key_workers.contains_key(topic) {
+                true => self.elsewhere.insert(topic.clone()),
+                false => self.elsewhere.remove(topic),
+            };
+        }
+        if !marked {
+            return;
+        }
+        match super::new_epoch() {
+            Ok(epoch) => self.epoch = epoch,
+            Err(error) => eprintln!("app: the devices keep the chats they had: {error:#}"),
+        }
+        self.wakers.wake();
+        self.list_moved();
+    }
+
     /// Whether the conversation `key` is such a worker's.
-    pub(super) fn key_gone(&self, key: &str) -> bool {
+    pub(super) fn key_hidden(&self, key: &str) -> bool {
+        if self.own_alone {
+            return vendetta_protocol::worker_identity(key).is_some();
+        }
         !self.worker_ids.is_empty()
             && vendetta_protocol::worker_identity(key)
                 .is_some_and(|(id, _)| !self.worker_ids.iter().any(|known| known == id))

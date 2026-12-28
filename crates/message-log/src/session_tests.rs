@@ -289,6 +289,54 @@ fn an_older_file_put_back_keeps_only_what_is_still_right() {
 }
 
 #[test]
+fn a_shared_folder_goes_with_the_last_chat_that_names_it() {
+    let mut desk = desk();
+    let of = |chat, folder| Owner {
+        chat,
+        folder: Some(folder),
+    };
+    let put = |desk: &mut Desk, owner, name| {
+        let packed = pack(b"kept").unwrap();
+        let piece = NewPiece {
+            hash: &hash(b"kept"),
+            packed: &packed,
+        };
+        (desk.copy).put_session(owner, name, 0, Some(&piece), Some(1))
+    };
+    let names = |desk: &Desk, owner| {
+        let files = desk.copy.session_files(owner).unwrap();
+        files.into_iter().map(|file| file.name).collect::<Vec<_>>()
+    };
+    let refused = put(&mut desk, of("a", "/one"), "x");
+    assert!(matches!(refused, Err(Error::NotNext)));
+    for chat in ["a", "b"] {
+        desk.copy.share_folder(chat, "/one").unwrap();
+    }
+    for name in ["x", "y", "z"] {
+        put(&mut desk, of("a", "/one"), name).unwrap();
+    }
+    desk.put("a", 0, b"its own", Some(1)).unwrap();
+    assert_eq!(names(&desk, of("b", "/one")), ["x", "y", "z"]);
+    let kept = ["x".to_owned(), "y".to_owned()];
+    desk.copy.keep_shared("b", "/one", &kept).unwrap();
+    assert_eq!(names(&desk, of("a", "/one")), ["x", "y"]);
+    assert_eq!(desk.stored("1").len(), 3);
+    desk.reopen(SMALL);
+    let mut bytes = Vec::new();
+    let read = desk.copy.read_session(of("b", "/one"), "y", &mut bytes);
+    read.unwrap();
+    assert_eq!(bytes, b"kept");
+
+    // One chat is deleted, then the other goes on elsewhere.
+    desk.copy.delete_conversation("echo", "one").unwrap();
+    assert_eq!(desk.stored("1").len(), 2);
+    desk.copy.share_folder("b", "/two").unwrap();
+    assert_eq!(names(&desk, of("b", "/one")), [] as [&str; 0]);
+    desk.reopen(SMALL);
+    assert_eq!(desk.stored("1"), [] as [Vec<u8>; 0]);
+}
+
+#[test]
 fn files_leave_the_last_room_to_the_messages() {
     let mut desk = desk();
     let disk = rustix::fs::statvfs(desk.folder.path()).unwrap();

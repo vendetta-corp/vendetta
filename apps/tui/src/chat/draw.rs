@@ -76,7 +76,8 @@ impl ChatView {
             Start::Off(off) => Some(off.words(&self.retry_label())),
             _ if self.elsewhere().is_some() && !self.model.online() => Some(self.link_words()),
             _ if self.open().is_none() => {
-                Some("Its chat shows as soon as the app lists it.".to_owned())
+                let listed_soon = || "Its chat shows as soon as the app lists it.".to_owned();
+                Some(self.sought_elsewhere().unwrap_or_else(listed_soon))
             }
             _ => None,
         };

@@ -468,6 +468,13 @@ pub(crate) struct State {
     /// Every enrolled worker's id, on the coordinator's own app: a chat of
     /// any other is no longer the fleet's.
     pub worker_ids: Vec<String>,
+    /// This is a worker's own app, which shows that worker's agents alone.
+    pub own_alone: bool,
+    /// The chats of other workers' agents, which such an app hides: from the
+    /// router's saved bindings at the start ([`State::show_own_alone`]), then as it reports them.
+    elsewhere: HashSet<String>,
+    /// The web app's address at the coordinator, as this worker last heard it.
+    pub(crate) coordinator_web: Option<String>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -554,6 +561,12 @@ pub(crate) struct Hub {
     pub voice_max_seconds: AtomicU32,
 }
 
+/// Names one run of the chats' events: with another, a device takes them all anew.
+fn new_epoch() -> Result<String> {
+    let bytes = crate::random_bytes::<8>()?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 impl Hub {
     /// A device's input was queued: whoever waits on the hub, and the
     /// router between its polls, hear it at once.
@@ -575,10 +588,7 @@ impl Hub {
         ledger::restarted(&mut persisted.commands);
         sweep_avatars(&directory, &persisted);
         let media = crate::media_store::Store::open(directory.join("media"))?;
-        let epoch = crate::random_bytes::<8>()?
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let epoch = new_epoch()?;
         let muted: HashSet<String> = persisted
             .topics
             .values()
@@ -704,6 +714,9 @@ impl Hub {
                 workers: Vec::new(),
                 worker_names: Vec::new(),
                 worker_ids: Vec::new(),
+                own_alone: false,
+                elsewhere: HashSet::new(),
+                coordinator_web: None,
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
@@ -834,6 +847,8 @@ static SERVICE: OnceLock<Arc<Service>> = OnceLock::new();
 
 pub(crate) struct App {
     hub: Arc<Hub>,
+    /// The state's `own_alone`, which never changes while it runs.
+    own_alone: bool,
     stop: Arc<AtomicBool>,
     inbox: Option<Arc<Inbox>>,
     /// Where pages a reply links must live to travel with it.
