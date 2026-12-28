@@ -932,7 +932,35 @@ pub fn observed(entry: &Entry) -> bool {
 }
 
 fn observed_in(dir: &Path, entry: &Entry) -> bool {
-    !entry.exited || dir.join(format!("{}.json", observation(entry))).exists()
+    !entry.exited || was_observed(dir, &observation(entry))
+}
+
+/// Whether the journal `name` of an observation was ever there. One found is remembered, as what
+/// was observed stays so: a listing asks of every row, and a file is looked for once.
+fn was_observed(dir: &Path, name: &str) -> bool {
+    vendetta_instance::instance_local! {
+        static FOUND: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+            std::sync::Mutex::new(std::collections::BTreeSet::new());
+    }
+    let journal = dir.join(format!("{name}.json"));
+    let found = || {
+        FOUND
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    };
+    if found().contains(&journal) {
+        return true;
+    }
+    if !journal.exists() {
+        return false;
+    }
+    let mut found = found();
+    // Bounded: the listed ones are found again.
+    if found.len() >= 4096 {
+        found.clear();
+    }
+    found.insert(journal);
+    true
 }
 
 /// The name of the journal of what was observed of `entry`'s process.
@@ -955,8 +983,7 @@ pub fn sight<'a>(
     let new: std::collections::HashSet<(u32, &str)> = process_keys
         .filter_map(vendetta_protocol::process_identity)
         .filter(|(_, provider, pid, start)| {
-            let name = observation_of(provider, *pid, start);
-            !dir.join(format!("{name}.json")).exists()
+            !was_observed(&dir, &observation_of(provider, *pid, start))
         })
         .map(|(_, _, pid, start)| (pid, start))
         .collect();
@@ -988,12 +1015,11 @@ fn observe(dir: &Path, observation: &Entry) {
         let recorded = RECORDED
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // The journal itself must still be there: expiry may have taken it.
+        // The journal is there: a live process's is never reclaimed.
         if recorded
             .as_ref()
             .and_then(|recorded| recorded.get(&key))
             .is_some_and(|last| *last == fingerprint)
-            && dir.join(format!("{name}.json")).exists()
         {
             return;
         }
