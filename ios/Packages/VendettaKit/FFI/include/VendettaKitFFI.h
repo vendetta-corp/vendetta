@@ -409,7 +409,7 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_narration_text(void*_Nonnull
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_PLACE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_PLACE
-RustBuffer uniffi_vendetta_kit_fn_method_chatengine_place(void*_Nonnull ptr, RustBuffer client_id, RustBuffer topic, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_place(void*_Nonnull ptr, RustBuffer client_id, RustBuffer topic, RustBuffer new_id, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_PLAN_BAR

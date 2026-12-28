@@ -737,9 +737,9 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func narrationText(topic: String?, id: String)  -> String
     
     /**
-     * Puts a message no chat shows in the chat the owner picked (`Chat::place`).
+     * Puts a message no chat shows in the chat the owner picked, as `new_id` (`Chat::place`).
      */
-    func place(clientId: String, topic: String)  -> KitReport
+    func place(clientId: String, topic: String, newId: String)  -> KitReport
     
     /**
      * A chat's pinned plan as one bar, as JSON (`plan_bar::PlanBar`); none without a plan.
@@ -1251,13 +1251,14 @@ open func narrationText(topic: String?, id: String) -> String  {
 }
     
     /**
-     * Puts a message no chat shows in the chat the owner picked (`Chat::place`).
+     * Puts a message no chat shows in the chat the owner picked, as `new_id` (`Chat::place`).
      */
-open func place(clientId: String, topic: String) -> KitReport  {
+open func place(clientId: String, topic: String, newId: String) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_place(self.uniffiClonePointer(),
         FfiConverterString.lower(clientId),
-        FfiConverterString.lower(topic),$0
+        FfiConverterString.lower(topic),
+        FfiConverterString.lower(newId),$0
     )
 })
 }
@@ -17810,7 +17811,7 @@ public struct KitTopic {
      */
     public var conversation: String?
     /**
-     * Its conversation as every endpoint of the fleet names it, for `kit_carry`.
+     * Its conversation as every server of the fleet names it, by which its messages find it again.
      */
     public var fleetKey: String?
     public var provider: String?
@@ -17871,7 +17872,7 @@ public struct KitTopic {
          * Its conversation's hash, while it has one.
          */conversation: String?, 
         /**
-         * Its conversation as every endpoint of the fleet names it, for `kit_carry`.
+         * Its conversation as every server of the fleet names it, by which its messages find it again.
          */fleetKey: String?, provider: String?, 
         /**
          * While snoozed: when it comes back.
@@ -34090,7 +34091,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_narration_text() != 17294) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_place() != 58463) {
+    if (uniffi_vendetta_kit_checksum_method_chatengine_place() != 39816) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_plan_bar() != 31421) {
