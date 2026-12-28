@@ -1605,9 +1605,9 @@ final class AppModelTests: XCTestCase {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        MockSocket.cutSends = [.unheard, .unheard, .unheard]
-        model.send(text: "cut thrice", topic: "t-running")
-        let client = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "cut thrice" }?.clientId)
+        MockSocket.cutSends = [.unheard, .unheard]
+        model.send(text: "cut twice", topic: "t-running")
+        let client = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "cut twice" }?.clientId)
         var failed = false
         let accepted = await wait {
             failed = failed || self.owned(model, client).first?.delivery == .failed
@@ -1615,11 +1615,37 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertTrue(accepted)
         XCTAssertFalse(failed)
-        XCTAssertEqual(sends(client).count, 4)
+        XCTAssertEqual(sends(client).count, 3)
         XCTAssertEqual(owned(model, client).count, 1)
         await model.session?.reconnect()
         _ = await wait { model.isOnline && model.synced }
-        XCTAssertEqual(sends(client).count, 4, "seen to have arrived, it goes no more")
+        XCTAssertEqual(sends(client).count, 3, "seen to have arrived, it goes no more")
+    }
+
+    /// It may be what ends them: after three it waits for the owner, those behind it go, and Send again goes once.
+    func testASendThatEndsEachConnectionWaitsForTheOwnerAfterThree() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        MockSocket.cutSends = [.unheard, .unheard, .unheard]
+        model.send(text: "too much", topic: "t-running")
+        let client = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "too much" }?.clientId)
+        let failed = await wait { self.owned(model, client).first?.delivery == .failed }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(owned(model, client).first?.error, ChatState.unconfirmed)
+        _ = await wait { model.isOnline && model.synced }
+        XCTAssertEqual(sends(client).count, 3)
+        model.send(text: "after it", topic: "t-running")
+        let next = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "after it" }?.clientId)
+        let went = await wait { self.owned(model, next).first?.delivery == .accepted }
+        XCTAssertTrue(went)
+        let message = try XCTUnwrap(owned(model, client).first)
+        XCTAssertFalse(model.mayRunTwice(message), "its server knows when it first went")
+        model.resend(message)
+        let accepted = await wait { self.owned(model, client).first?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(sends(client).count, 4)
     }
 
     /// The app ends after Vendetta ran a send and before it heard so: the next launch sends it again, and it is there once.
