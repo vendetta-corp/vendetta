@@ -203,6 +203,7 @@ fn a_chat_of_an_agent_a_workers_own_app_does_not_show_stays_as_it_is() {
             let mut h = harness.lock();
             h.away_from_worker = false;
             h.own_alone = own_alone;
+            h.silent_renames = true;
             h.agents.clear();
             h.deleted.insert(on_b());
         }
