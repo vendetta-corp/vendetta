@@ -25,6 +25,7 @@ final class ChatPerfUITests: XCTestCase {
         app.launchEnvironment["MUX_FRAME_PROBE"] = env["VENDETTA_PERF_FRAMES"] ?? "1"
         app.launchEnvironment["MUX_SWIPE_PROBE"] = "1"
         for name in ["MUX_PERF_STREAM_MS", "MUX_LONG_CHAT", "MUX_LONG_ITEMS", "MUX_CHATS"] { app.launchEnvironment[name] = env[name] }
+        if env["VENDETTA_PERF_WORKING"] == "1" { app.launchArguments += ["-toggledSections", "review"] }
         if resume || env["VENDETTA_PERF_RESUME"] == "1" { app.launchEnvironment["MUX_RESUME"] = "1" }
         app.launch()
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 30))
@@ -149,16 +150,20 @@ final class ChatPerfUITests: XCTestCase {
     }
 
     /// Back from a chat by the finger, slowly, and once let go too early: eight swipes, read from the app's
-    /// `swipe-probe.log`. `VENDETTA_PERF_STREAMS` agents work meanwhile; `VENDETTA_PERF_CHAT` is the chat, opened by a
-    /// link where its row is out of sight.
+    /// `swipe-probe.log`. `VENDETTA_PERF_STREAMS` agents work meanwhile. The chat is `VENDETTA_PERF_CHAT`, or with
+    /// `VENDETTA_PERF_WORKING=1` the first of those at work, their section brought up by folding the one above it.
     func testPerfSwipe() {
         launch()
-        let chat = ProcessInfo.processInfo.environment["VENDETTA_PERF_CHAT"] ?? "t-perf-0"
         // Its place on the screen, once: asking for its row again reads the whole screen from the app.
-        let row = app.buttons["topic-\(chat)"]
-        let place = row.exists ? app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.minY + 16)) : nil
+        let env = ProcessInfo.processInfo.environment
+        let row = env["VENDETTA_PERF_WORKING"] == "1"
+            ? app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'topic-t-perf-'")).firstMatch
+            : app.buttons["topic-\(env["VENDETTA_PERF_CHAT"] ?? "t-perf-50")"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "in sight as the list opens")
+        let frame = row.frame
+        let place = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.minY + 16))
         for round in 0..<8 {
-            if let place { place.tap() } else { app.open(URL(string: "vendetta://topic/\(chat)")!) }
+            place.tap()
             // What arrives while the chat covers the list.
             Thread.sleep(forTimeInterval: 1.5)
             let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
