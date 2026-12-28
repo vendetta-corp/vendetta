@@ -9,7 +9,6 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
-- What you ask of a new Claude in a project sandbox by command, and of a new manager anywhere, is saved before it starts. A restart of Vendetta while it starts loses neither, and sends neither twice.
 - A chat of a sandbox that was just removed can be deleted at once, instead of being refused because its sandbox "is stopped".
 - The web app opens chats with less work. With Match project colors on, the color changes at once instead of fading.
 - The iPhone app keeps a message on the phone, with its files, the moment you tap Send. If the app ends right after, the message goes by itself at the next start, once. What agents write is saved at least once a minute, also while they work without a pause.
