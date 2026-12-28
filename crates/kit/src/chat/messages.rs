@@ -840,9 +840,8 @@ impl Chat {
     /// have been saved after it: one a server answered, or that went out since, stays as it is.
     pub fn load_send(&mut self, client_id: &str, json: Option<&str>) {
         let known = self.find_send(client_id);
-        if known.is_some_and(|m| {
-            !matches!(m.delivery, Some(Delivery::Sending | Delivery::Failed))
-        }) {
+        if known.is_some_and(|m| !matches!(m.delivery, Some(Delivery::Sending | Delivery::Failed)))
+        {
             return;
         }
         let Some(json) = json else {
