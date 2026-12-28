@@ -448,7 +448,7 @@ pub(super) fn call(
 
 /// Refuses a copy that is not known to be whole, unless the owner heard just that of it.
 fn whole_enough(copy: Option<Whole>, knowing: Option<CopyKnown>) -> Result<()> {
-    let Some(copy) = copy else {
+    let Some(copy) = copy.filter(|copy| !copy.files.is_empty()) else {
         bail!("The coordinator has no copy of this chat yet");
     };
     let count = |count: u64, what: &str| match count {

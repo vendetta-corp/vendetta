@@ -1584,7 +1584,12 @@ fn save_before_idle_stop_at(dir: &Path, entry: &Entry) -> Result<()> {
 
 /// Notes a conversation that came from another computer as one that ended here, so that it is listed
 /// and can be gone on with. Noted again, nothing changes.
-pub fn note_moved(conversation: &str, title: &str, project: &str, cwd: &str) -> Result<()> {
+pub fn note_moved(
+    conversation: &str,
+    title: &str,
+    (project, cwd): (&str, &str),
+    transcript: &Path,
+) -> Result<()> {
     let (provider, session) = vendetta_protocol::conversation_identity(conversation)
         .context("It names no conversation")?;
     if !recorded(conversation).is_empty() {
@@ -1601,7 +1606,7 @@ pub fn note_moved(conversation: &str, title: &str, project: &str, cwd: &str) -> 
         // No process of this computer: when it was noted tells it from any other's.
         "pid": 1, "process_start": now.timestamp_micros().to_string(), "session_id": session,
         "cwd": cwd, "state": "idle", "updated_ms": now.timestamp_millis(), "title": title,
-        "project": project, "tab": "",
+        "project": project, "tab": "", "session_file": transcript,
     }))?;
     let name = format!("moved-{provider}-{session}");
     save(&dir, &name, &vec![entry])

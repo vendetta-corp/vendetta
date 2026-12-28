@@ -44,16 +44,20 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
             .into_iter()
             .find(|worker| worker.name == to)
             .with_context(|| format!("worker_unreachable: no computer is named {to}"))?;
-        let asked = HomeMove {
-            chat: chat.clone(),
-            to: to.id,
-            term: how()?.home.map_or(1, |home| home.term),
-            knowing: asked.knowing,
-            project: asked.project,
-            for_manager,
-        };
-        let _: ChatHome =
-            serde_json::from_value(stands("home_move", serde_json::to_value(asked)?)?)?;
+        let home = how()?.home;
+        // Asked again, as after an answer that was lost, it is that move.
+        if home.as_ref().is_none_or(|home| home.home != to.id) {
+            let asked = HomeMove {
+                chat: chat.clone(),
+                to: to.id,
+                term: home.map_or(1, |home| home.term),
+                knowing: asked.knowing,
+                project: asked.project,
+                for_manager,
+            };
+            let _: ChatHome =
+                serde_json::from_value(stands("home_move", serde_json::to_value(asked)?)?)?;
+        }
     }
     let how = how()?;
     Ok(serde_json::to_value(AgentMoved {
@@ -75,7 +79,11 @@ fn may_move(control: &mut Control, key: &str) -> Result<bool> {
         "declared: its project's vendetta.toml says where it runs"
     );
     let caller = match control.called_by()? {
-        CalledBy::Owner => return Ok(false),
+        CalledBy::Owner => {
+            // Over a link every call is the owner's: who is behind it is asked where it was made.
+            control.require_linked_owner("move_agent")?;
+            return Ok(!control.decides_for_owner());
+        }
         CalledBy::Agent(caller) => caller,
         CalledBy::Unlisted(why) | CalledBy::Other(why) => {
             bail!("owner_only: only the owner or an agent's manager moves it: {why}")

@@ -88,10 +88,12 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
     };
     let (place, whole) = homes::fetch(&mut piece, key)?;
     heartbeat.beat();
+    reached("fetched")?;
     let title = about.title.clone().unwrap_or_default();
     let (project, cwd) = folder(provider, session, &about, heartbeat)?;
     // Before its file, which names the other computer's.
     folders::save(provider, session, &cwd)?;
+    reached("folder")?;
     let placed = SessionPlaced {
         session_id: session.to_owned(),
         own: place
@@ -107,16 +109,38 @@ fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
             .unwrap_or_else(|| PathBuf::from(&cwd)),
     };
     heartbeat.beat();
-    vendetta_agents::agents::harness_link::held(provider)?
+    let transcript = vendetta_agents::agents::harness_link::held(provider)?
         .get()
         .place_session(&placed)?;
     heartbeat.beat();
+    reached("placed")?;
     // What was fetched goes once the chat lives here, which nobody may hold then.
     drop(place);
-    history::note_moved(key, &title, &project, &cwd)?;
+    history::note_moved(key, &title, (&project, &cwd), &transcript)?;
+    reached("noted")?;
     let request = request(home);
     crate::control::methods::save_moved(key, &request, &first(&about, &cwd, &whole))?;
+    reached("said")?;
     ask("home_settle", of)?;
+    Ok(())
+}
+
+#[cfg(test)]
+vendetta_instance::instance_local! {
+    /// After which step a test has the worker stop, as if it were killed there; those it reached.
+    pub(crate) static BREAKS: std::sync::Mutex<(Option<&'static str>, Vec<&'static str>)> =
+        std::sync::Mutex::new((None, Vec::new()));
+}
+
+/// The move did `step`, and may break off here.
+#[cfg_attr(not(test), expect(clippy::unnecessary_wraps, unused_variables))]
+fn reached(step: &'static str) -> Result<()> {
+    #[cfg(test)]
+    {
+        let mut breaks = BREAKS.lock().unwrap();
+        breaks.1.push(step);
+        ensure!(breaks.0 != Some(step), "It breaks off after: {step}");
+    }
     Ok(())
 }
 
