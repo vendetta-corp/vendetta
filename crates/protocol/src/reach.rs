@@ -123,6 +123,7 @@ pub const OF_THE_OWNER: &[&str] = &[
     "host_stop",
     "host_update",
     "keep_agents",
+    "move_agent",
     "people_add",
     "people_connect",
     "people_master",
