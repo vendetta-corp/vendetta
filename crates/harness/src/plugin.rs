@@ -851,9 +851,26 @@ pub trait Plugin: Send + Sync {
         false
     }
 
-    /// The pictures of a prompt's record.
-    fn prompt_images(&self, _value: &Value) -> Vec<vendetta_protocol::MessageImage> {
-        Vec::new()
+    /// The pictures of a prompt's record. An error that is [`NotYet`](crate::NotYet): one is still
+    /// being written.
+    fn prompt_images(
+        &self,
+        _value: &Value,
+        _context: &ParseContext<'_>,
+    ) -> Result<Vec<vendetta_protocol::MessageImage>> {
+        Ok(Vec::new())
+    }
+
+    /// What the log notes of a record that is `input`; none where it says nothing of how the agent
+    /// came to go on, as context put beside a prompt.
+    fn noted(&self, _value: &Value, input: &HiddenInput) -> Option<crate::wire::Noted> {
+        use crate::wire::Noted;
+        match input {
+            HiddenInput::Interrupt | HiddenInput::StepStop => Some(Noted::Interrupted),
+            HiddenInput::FollowUp(_) => Some(Noted::FollowUp),
+            HiddenInput::Wake => Some(Noted::Woken),
+            HiddenInput::Owner | HiddenInput::Command => None,
+        }
     }
 
     /// What its tool `name` asks the owner, when it does nothing else.

@@ -150,6 +150,13 @@ fn a_bridge_without_a_mod_gets_a_message_under_its_id_and_names_its_row() {
     let bridge = Fixture::at(state, interactive::directory().unwrap(), &agent);
     let mut ready = bridge.response(None, None);
     ready["text_supported"] = json!(true);
+    // One that runs on from before would refuse a message with an id.
+    let served = bridge.serve(vec![ready.clone(), bridge.response(None, Some(true))]);
+    let mut send = Sending::default();
+    interactive::send_text(&agent, &start, "words", false, None, &mut send).unwrap();
+    assert_eq!(served.join().unwrap()[1].get("request"), None);
+    assert!(send.row().is_none());
+    ready["takes_ids"] = json!(true);
     let served = bridge.serve(vec![ready.clone(), bridge.response(None, Some(true))]);
     let mut send = Sending::default();
     interactive::send_text(&agent, &start, "words", false, None, &mut send).unwrap();
