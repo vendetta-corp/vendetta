@@ -2,8 +2,9 @@
 // Scrolling, Connections' scroll into view, a photo's decoding, and a page's own script:
 // e2e/composer-settings.spec.ts.
 import { act, fireEvent } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { conversationHash } from "../kit/rust";
+import type { AgentInfo } from "../kit/usage";
 import { type Opened, agentsSent, all, go, mock, openApp, openProject, openRow, poll, projectGroup, reloadApp, screen, sentFrames, waitFor, within } from "../test/app";
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
@@ -625,4 +626,44 @@ test("a read out as the model changes is not the one that shows", async () => {
   await waitFor(() => expect(setting()).toHaveTextContent(/^After/));
   await act(async () => answers[0]("Before"));
   expect(setting()).toHaveTextContent(/^After/);
+});
+
+test("while a turn runs in view the context is read every 30 seconds, so a compaction in its middle doesn't hide it for long", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval", "clearInterval", "Date"] });
+  let hidden = false;
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
+  try {
+    // Too narrow for the inspector, whose own reads would show it too.
+    const { store } = await openApp("#/topic/t1", { width: 900 });
+    const figure = () => document.querySelector(".composer__context");
+    await waitFor(() => expect(figure()).toHaveTextContent(/^71%$/));
+    const { info } = (await store.agentInfo("t1", true)) as { info: AgentInfo };
+    let context: AgentInfo["context"];
+    let reads = 0;
+    store.agentInfo = async () => (reads++, { info: { ...info, context } });
+    const pass = () => act(() => vi.advanceTimersByTimeAsync(30_000));
+    await pass();
+    await waitFor(() => expect(figure()).toBeNull());
+    context = { used: 130, window: 100 };
+    await pass();
+    // A smaller model than the context was counted for: full, never more.
+    await waitFor(() => expect(figure()).toHaveTextContent(/^100%$/));
+    const before = reads;
+    hidden = true;
+    await pass();
+    expect(reads).toBe(before);
+    hidden = false;
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(reads).toBe(before + 1);
+    // A harness that names no window is asked no more.
+    context = { used: 130 };
+    await pass();
+    await waitFor(() => expect(figure()).toBeNull());
+    const last = reads;
+    await pass();
+    expect(reads).toBe(last);
+  } finally {
+    Reflect.deleteProperty(document, "visibilityState");
+    vi.useRealTimers();
+  }
 });

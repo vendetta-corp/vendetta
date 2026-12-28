@@ -79,38 +79,70 @@ fn switch(output: &str) -> Option<Switch> {
         .then(|| Switch::Model(name.to_owned()))
 }
 
-/// How far back from its end [`switches`] reads a transcript.
-const SWITCH_BYTES: u64 = 256 * 1024;
+/// What Claude records once it compacted a conversation.
+const COMPACTED: &str = "\"subtype\":\"compact_boundary\"";
 
-/// What `/model` and `/effort` lines a session's transcript records from the byte
-/// `from` and the time `since` on, oldest first, and where the last ends.
-pub fn switches(transcript: &Path, session_id: &str, from: u64, since: i64) -> (Vec<Switch>, u64) {
+fn compacted(record: &Value) -> bool {
+    record["subtype"] == "compact_boundary" && record["isSidechain"] != true
+}
+
+/// How far back from its end [`recent`] reads a transcript.
+const RECENT_BYTES: u64 = 256 * 1024;
+
+/// The records of a session's transcript from the byte `from` and the time `since`
+/// on, oldest first, each with where it ends.
+fn recent(
+    transcript: &Path,
+    session_id: &str,
+    from: u64,
+    since: i64,
+    mut each: impl FnMut(&Value, u64),
+) {
     use std::io::{BufRead, Read, Seek, SeekFrom};
-    let mut found = (Vec::new(), from);
     let Ok(mut file) = fs::File::open(transcript) else {
-        return found;
+        return;
     };
     let length = file.metadata().map_or(0, |meta| meta.len());
-    let mut at = from.max(length.saturating_sub(SWITCH_BYTES));
+    let mut at = from.max(length.saturating_sub(RECENT_BYTES));
     if file.seek(SeekFrom::Start(at)).is_err() {
-        return found;
+        return;
     }
-    for line in std::io::BufReader::new(file.take(SWITCH_BYTES)).split(b'\n') {
+    for line in std::io::BufReader::new(file.take(RECENT_BYTES)).split(b'\n') {
         let Ok(line) = line else { break };
         at += line.len() as u64 + 1;
         let Ok(record) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
+        if record["sessionId"] == session_id
+            && info::timestamp_ms(&record).is_some_and(|written| written >= since)
+        {
+            each(&record, at);
+        }
+    }
+}
+
+/// Whether a session's transcript records a compaction that ended at `since` or later.
+pub fn compacted_since(transcript: &Path, session_id: &str, since: i64) -> bool {
+    let mut found = false;
+    recent(transcript, session_id, 0, since, |record, _| {
+        found |= record["type"] == "system" && compacted(record);
+    });
+    found
+}
+
+/// What `/model` and `/effort` lines a session's transcript records from the byte
+/// `from` and the time `since` on, oldest first, and where the last ends.
+pub fn switches(transcript: &Path, session_id: &str, from: u64, since: i64) -> (Vec<Switch>, u64) {
+    let mut found = (Vec::new(), from);
+    recent(transcript, session_id, from, since, |record, end| {
         if record["type"] == "user"
             && record["isSidechain"] == false
-            && record["sessionId"] == session_id
-            && info::timestamp_ms(&record).is_some_and(|written| written >= since)
             && let Some(switch) = record["message"]["content"].as_str().and_then(switch)
         {
             found.0.push(switch);
-            found.1 = at;
+            found.1 = end;
         }
-    }
+    });
     found
 }
 
@@ -120,6 +152,7 @@ impl UsageRecords for Usage {
             "\"type\":\"assistant\"",
             "\"type\":\"api-request\"",
             "\"type\":\"cost-state\"",
+            COMPACTED,
             EFFORT_SET,
             EFFORT_AUTO,
             MODEL_SET,
@@ -133,6 +166,9 @@ impl UsageRecords for Usage {
         match record["type"].as_str() {
             Some("assistant") if record["isSidechain"] == false => self.response(record),
             Some("user") if record["isSidechain"] == false => self.command(record),
+            // How much is left is known with the next response: the size Claude records here
+            // leaves out what goes with every request.
+            Some("system") if compacted(record) => self.context = None,
             Some("api-request")
                 if record["querySource"]
                     .as_str()

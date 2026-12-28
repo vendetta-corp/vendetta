@@ -55,7 +55,9 @@ fn login_line(out: &mut String, label: &str, source: &Value, again: &str, now: u
     } else {
         out.push_str(&format!(": none (run {again} there)"));
     }
-    if let Some(refresh) = source["refresh"].as_str() {
+    if let Some(refresh) = source["refresh"].as_str()
+        && refresh != vendetta_protocol::rpc::ui::SIGNED_OUT
+    {
         out.push_str(&format!("; last refresh {refresh}"));
         if let Some(at) = source["refreshed_ms"].as_u64() {
             out.push_str(&format!(" {}", ago(now, at)));
@@ -73,7 +75,16 @@ pub fn describe(status: &Value, now: u64) -> String {
         _ => "this worker",
     };
     let setting = status["default"]["setting"].as_str().unwrap_or("auto");
-    out.push_str(&format!("Default source: {setting} ({default})\n"));
+    let host_differs = default == "the coordinator"
+        && status["targets"].as_array().is_some_and(|targets| {
+            (targets.iter()).any(|target| target["id"] == "host" && target["login"] == "own")
+        });
+    let host = if host_differs {
+        "; this worker's own agents: this worker"
+    } else {
+        ""
+    };
+    out.push_str(&format!("Default source: {setting} ({default}{host})\n"));
     let sources = &status["sources"];
     if !sources["own"].is_null() {
         side_lines(&mut out, "This worker's", &sources["own"], now);
@@ -161,6 +172,21 @@ mod tests {
         );
         assert!(
             text.contains("coordinator  unavailable never used, 0 requests, 0 in / 0 out tokens (The coordinator is unreachable)"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_hosts_own_login_shows_beside_the_coordinators_default() {
+        let status = json!({"plugin": "running",
+            "default": {"setting": "auto", "login": "coordinator"},
+            "coordinator": "serving",
+            "sources": {"own": {"present": true},
+                        "coordinator": {"present": false, "refresh": "signed_out"}},
+            "targets": [{"id": "host", "login": "own", "state": "ready"}]});
+        let text = describe(&status, 1);
+        assert!(
+            text.starts_with("Default source: auto (the coordinator; this worker's own agents: this worker)\nThis worker's Claude login: present\nCoordinator's Claude login: none (run /login in Claude there)\n"),
             "{text}"
         );
     }

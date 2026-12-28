@@ -385,10 +385,10 @@ fn refresh_claude_sockets() {
     }
     // agy run by hand here signs in on its own again, unless agy's
     // agents take the coordinator's Google login by default: on
-    // the host, or in a sandbox granted it.
-    let agy = vendetta_agents::agents::logins::defaults("agy")
-        .get(&vendetta_protocol::LoginProvider::Google)
-        == Some(&vendetta_base::logins::Login::Coordinator);
+    // the host, or in a sandbox granted it. As set: one the coordinator
+    // lacks now stays for the agents that run on it.
+    let agy = vendetta_agents::agents::logins::set("agy", vendetta_protocol::LoginProvider::Google)
+        == vendetta_base::logins::Login::Coordinator;
     if !(agy && (host || vendetta_base::settings::sandboxes::inside())) {
         vendetta_people::login_bridge::clear_agy();
     }

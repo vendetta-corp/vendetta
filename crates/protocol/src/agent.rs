@@ -133,8 +133,9 @@ pub struct Agent {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
-    /// When the model or effort its next prompt runs with last changed, as its
-    /// harness says: `agent_info` names them, read again when this moves.
+    /// When the model or effort its next prompt runs with last changed, or its
+    /// context was compacted, as its harness says: `agent_info` tells of them, read
+    /// again when this moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_ms: Option<i64>,
     /// While it compacts its conversation, as its harness says: when that began,
@@ -348,8 +349,9 @@ pub struct AgentInfo {
     /// (`send_message`'s `given`), so that the host saves it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takes_given: bool,
-    /// When the model or effort its next prompt runs with last changed, as its
-    /// harness says: `agent_info` names them, read again when this moves.
+    /// When the model or effort its next prompt runs with last changed, or its
+    /// context was compacted, as its harness says: `agent_info` tells of them, read
+    /// again when this moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_ms: Option<i64>,
     /// While it compacts its conversation, as its harness says: when that began,
