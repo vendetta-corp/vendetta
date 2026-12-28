@@ -17,6 +17,8 @@ pub(super) struct Named {
 #[derive(Default)]
 struct Listed {
     agents: HashMap<Key, Named>,
+    /// Those of them in no turn, and when each last did something; none before the first listing.
+    rest: Option<HashMap<Key, i64>>,
     /// Those new or named otherwise since the keeper looked.
     changed: HashSet<Key>,
     /// The log's chats, by conversation.
@@ -40,8 +42,19 @@ fn key(entry: &Value) -> Option<Key> {
     own.then_some((text("provider")?.into(), text("session_id")?.into()))
 }
 
-/// The worker's own agents, as `list_agents` has them now.
+/// The worker's own agents, as `list_agents` has them now. What one said last is read as its turn
+/// ends.
 pub fn listed(agents: &[Value]) {
+    let rest: HashMap<Key, i64> = agents
+        .iter()
+        .filter(|agent| agent["state"] != "running")
+        .filter_map(|agent| Some((key(agent)?, agent["updated_ms"].as_i64()?)))
+        .collect();
+    // By when it last did something: a short turn may be over before any listing.
+    if let Some(before) = with(|listed| listed.rest.replace(rest.clone())) {
+        let ended = rest.iter().filter(|(key, at)| before.get(*key) != Some(at));
+        ended.for_each(|((harness, session), _)| super::said(harness, session));
+    }
     let agents: HashMap<Key, Named> = agents
         .iter()
         .filter_map(|agent| {

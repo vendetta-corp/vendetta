@@ -22,13 +22,15 @@ mod sums;
 #[cfg(test)]
 mod tests;
 mod types;
+mod whole;
 mod write;
 
 pub use copy::{Copied, Stands, Want};
-pub use disk::{Fill, Room, Watch};
+pub use disk::{Fill, Room, Watch, free};
 pub use sessions::{NewPiece, Owner, PIECE, Piece, SessionCopy, hash, pack};
 pub use sums::{Sum, Sums};
 pub use types::*;
+pub use whole::{Part, Whole};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use std::{

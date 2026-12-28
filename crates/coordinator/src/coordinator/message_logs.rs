@@ -7,6 +7,7 @@
 //! name workers and counts, never what a chat says: a batch that cannot be read is refused without
 //! the parser's words, which quote it.
 
+mod giving;
 pub(super) mod reading;
 
 use super::{link::Link, serve::Coordinator};
@@ -100,7 +101,7 @@ impl MessageLogs {
         done
     }
 
-    /// Worker `id`'s own calls on its own copy.
+    /// Worker `id`'s own calls on its own copy; [`giving`] alone is about any.
     pub fn call(&self, id: &str, method: &str, params: Value) -> Result<Value> {
         match method {
             "log_at" => {
@@ -146,6 +147,9 @@ impl MessageLogs {
                 ensure!(params.chats.len() <= SUMS, "log_sums: too many chats");
                 let sums = self.with(id, |copied| copied.sums(&params.chats))?;
                 return Ok(serde_json::to_value(sums)?);
+            }
+            "log_copy_of" | "log_copy_pieces" | "log_copy_part" => {
+                return giving::answer(self, method, params);
             }
             "log_session_at" => {
                 let params: Session = read(params, method)?;

@@ -62,7 +62,7 @@ impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for Owner<'a> {
 
 impl Owner<'_> {
     /// What `session.chat` says of its files; none of a folder the chat does not name.
-    fn key(&self, log: &Log) -> Result<Option<String>> {
+    pub(crate) fn key(&self, log: &Log) -> Result<Option<String>> {
         chat_no(&log.db, self.chat)?;
         let Some(folder) = self.folder else {
             return Ok(Some(self.chat.to_owned()));
@@ -448,7 +448,7 @@ fn holds(packed: &[u8], known: &str) -> Option<Vec<u8>> {
     unpack(packed).filter(|bytes| hash(bytes) == known)
 }
 
-fn folder(log: &Log) -> PathBuf {
+pub(crate) fn folder(log: &Log) -> PathBuf {
     let folder: &Path = &log.files;
     folder.with_file_name("sessions")
 }

@@ -2867,6 +2867,15 @@ puts the next piece, 256 KiB at most, `data` packed with gzip and in base64, `ha
 in it; the file ends there, so what was after `from` goes. `modified` comes with the last. It answers
 `{taken, full}`.
 
+Another of the owner's own workers gets a chat's copy, for the chat to go on there. `log_copy_of
+{worker, chat}` answers `{copy}`, null where `worker`'s copy has no such chat, else `{files, folder,
+shared, missing}`: its own files, the project's folder it names and the files there, each as in
+`log_session_at`, and the numbers of the messages and replies the log has after the last one in the
+transcript, null where that cannot be told. `log_copy_pieces {worker, chat, folder?, name}` answers as
+`log_session_pieces` does. `log_copy_part {worker, chat, folder?, name, from}` answers `{pieces, data}`: the
+pieces from `from` on, up to 512 KiB of them, `data` each one's gzip after the other in base64; none at the
+file's end, and `pieces` null where no piece starts at `from`.
+
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;
 the coordinator replaces what it held of them), its places `[{place, os, tags}]`, and, at

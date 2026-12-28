@@ -61,6 +61,12 @@ pub(super) fn look(at: impl IntoIterator<Item = (Key, Look)>) {
     }
 }
 
+/// Takes those to be looked at.
+#[cfg(test)]
+pub(super) fn take_looks() -> Vec<Key> {
+    looks().drain().map(|(key, _)| key).collect()
+}
+
 pub(super) fn forget(key: &Key) {
     looks().remove(key);
 }
@@ -474,7 +480,7 @@ fn tail(bytes: &[u8]) -> String {
 }
 
 /// How far a file of `size` bytes is made of `pieces`, and the [`tail`] of that much.
-fn same_until(file: &File, size: u64, pieces: &[Piece]) -> io::Result<(u64, String)> {
+pub(super) fn same_until(file: &File, size: u64, pieces: &[Piece]) -> io::Result<(u64, String)> {
     let mut same = 0;
     let mut last = Vec::new();
     let mut bytes = Vec::new();

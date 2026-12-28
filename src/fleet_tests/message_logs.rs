@@ -362,6 +362,42 @@ fn two_workers_each_keep_and_copy_their_own_agents_words() {
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that
 /// ended; the first stays on the computer and in the copy until the owner deletes it.
+/// Its computer may be off: what another one of the owner's gets is the copy's.
+#[test]
+fn another_computer_fetches_a_chat_from_the_copy() {
+    use vendetta_agents::agents::message_log::fetch::{OWN, fetch};
+    use vendetta_base::link::ask_coordinator;
+    let coordinator = Coordinator::start("");
+    let copies = Copies(&coordinator);
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    let _one = agent(&a, "one", "said-at-a");
+    let id = a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    copies.transcripts(&a, &id, &["said-at-a"]);
+    let copy = taken(&copies.folder().join(&id));
+    let copy = Copied::open(copy.path(), ROOM).unwrap();
+    let chat = copy.log().chats().unwrap()[0].id.clone();
+    let to = tempfile::tempdir().unwrap();
+    let mut ask =
+        |method: &str, params: Value| ask_coordinator(method, params, Duration::from_secs(20));
+    let mut fetched =
+        |worker: &str, chat: &str| b.0.run(|| fetch(&mut ask, worker, chat, to.path()));
+    let whole = fetched(&id, &chat).unwrap();
+    assert!(!whole.files.is_empty() && whole.files.iter().all(|file| file.modified.is_some()));
+    for file in whole.files {
+        let mut bytes = Vec::new();
+        copy.read_session(&chat, &file.name, &mut bytes).unwrap();
+        assert!(std::fs::read(to.path().join(OWN).join(&file.name)).unwrap() == bytes);
+    }
+    // Of a chat or a computer that has none there is none, and none is made.
+    assert!(fetched(&id, "none").is_err());
+    let before = std::fs::read_dir(copies.folder()).unwrap().count();
+    for worker in ["none", "../message-logs", "."] {
+        assert!(fetched(worker, &chat).is_err(), "{worker}");
+    }
+    assert_eq!(std::fs::read_dir(copies.folder()).unwrap().count(), before);
+}
+
 #[test]
 fn auto_delete_leaves_the_chat_its_process_ran_before() {
     timers(&[("AUTO_DELETE_FIRST", "500"), ("AUTO_DELETE_CHECK", "500")]);
