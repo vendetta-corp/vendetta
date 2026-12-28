@@ -158,88 +158,6 @@ pub(super) fn bump_state_generation() {
     STATE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
-pub(super) fn is_read_method(name: &str) -> bool {
-    reads_recent_scan(name)
-        || matches!(
-            name,
-            "agent_commands"
-                | "agent_in_window"
-                | "app_snapshot"
-                | "auto_delete_plan"
-                | "caller_identity"
-                | "chat_log"
-                | "chat_log_changes"
-                | "chat_log_chats"
-                | "chat_log_file"
-                | "chat_log_page"
-                | "chat_log_row"
-                | "chat_people"
-                | "check_links"
-                | "check_project_file"
-                | "conversation_unsaved"
-                | "coordinator_status"
-                | "deletions_list"
-                | "expose_targets"
-                | "fleet_resources"
-                | "harness_logo"
-                | "harnesses"
-                | "launch_options"
-                | "list_tmux_sessions"
-                | "list_workers"
-                | "notifications"
-                | "page_state"
-                | "person_notes"
-                | "picture_targets"
-                | "pins"
-                | "waiting_deletions"
-                | "preview_schedule"
-                | "read_page"
-                | "process_gone"
-                | "process_replaced"
-                | "project_files"
-                | "prompts"
-                | "read_agent"
-                | "sandbox_projects"
-                | "sandbox_stats"
-                | "schedule_snapshot"
-                | "screen"
-                | "service_call"
-                | "admin_service_call"
-                | "proxy_call"
-                | "service_reply"
-                | "service_take"
-                | "services"
-                | "shares_with_me"
-                | "team"
-                | "tools_targets"
-                | "ui_contributions"
-                | "ui_page"
-                | "ui_set_page"
-                | "worker_status"
-        )
-}
-
-/// Whether a call of another worker's changes nothing here, so that asking it
-/// twice is as good as once: the reads above, and those of its own machine.
-pub(crate) fn changes_nothing(method: &str) -> bool {
-    is_read_method(method)
-        || matches!(
-            method,
-            "agent_instructions"
-                | "agent_place"
-                | "host_list"
-                | "host_options"
-                | "jobs"
-                | "prepare_agent_messages"
-                | "read_agent_file"
-                | "read_agent_file_image"
-                | "read_final"
-                | "sandbox_project_remove_plan"
-                | "sandbox_runtimes"
-                | "wait_for_agent"
-        )
-}
-
 pub(super) fn scan_generation() -> u64 {
     SCANS.load(std::sync::atomic::Ordering::Acquire)
 }
@@ -291,36 +209,6 @@ pub(super) const CHANGES_AGENTS: &[&str] = &[
     "process_gone",
     "process_replaced",
 ];
-
-/// The reads a connection serves on a recent scan ([`Control::read`]):
-/// they change nothing, and each checks again freshly what it then reads
-/// of one agent. Writes, waits for an agent to appear, and `read_agent`,
-/// which says whether an agent takes input now, scan afresh.
-pub(crate) fn reads_recent_scan(method: &str) -> bool {
-    matches!(
-        method,
-        "list_agents"
-            | "list_history"
-            | "list_order"
-            | "list_projects"
-            | "list_sandboxes"
-            | "agent_info"
-            | "overview"
-            | "teams"
-            | "people_overview"
-            | "idle_agent_status"
-            | "project_colors"
-            | "read_agent_history"
-            | "read_agent_messages"
-            | "read_agent_progress"
-            | "read_agent_tool"
-            | "read_agent_todos"
-            | "read_agent_question"
-            | "read_agent_approval"
-            | "read_agent_dialog"
-            | "read_agent_page"
-    )
-}
 
 /// The worker's newest scan ([`SharedScan`]): a read on another connection
 /// reuses it while it is younger than [`recent_read`], so the subscribers an

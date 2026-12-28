@@ -99,7 +99,15 @@ pub(super) fn take(control: &mut dyn Handle, links: &Links, args: &Value) -> Res
     control.save_for_sandbox(chat(links, &target), args)
 }
 
-/// Carries out a stop of the agent `args` name, which takes back what still waits for it.
+/// Whether a stop that was answered so ends its agent, or may.
+fn ends(closed: &Result<Value>) -> bool {
+    match closed {
+        Ok(closed) => closed["terminated"] == true || closed["stopping"] == true,
+        Err(error) => vendetta_protocol_rt::uncertain(error),
+    }
+}
+
+/// Carries out a stop of the agent `target`, which takes back what waited for it, unless refused.
 pub(super) fn closing(
     control: &mut dyn Handle,
     links: &Links,
@@ -109,16 +117,20 @@ pub(super) fn closing(
     let Some(chat) = chat(links, target).filter(|chat| !chat.ended) else {
         return close(control);
     };
-    control.stops_in_sandbox(&chat, true);
+    let waited = control.stop_begins(&chat);
     let closed = close(control);
-    let ends = match &closed {
-        Ok(closed) => closed["terminated"] == true || closed["stopping"] == true,
-        Err(error) => vendetta_protocol_rt::uncertain(error),
-    };
-    if !ends {
-        control.stops_in_sandbox(&chat, false);
-    }
+    control.stop_over(&chat, &waited, ends(&closed));
     closed
+}
+
+/// A `send_message` of a caller here, without what only the inbox says of a message it gives.
+pub(super) fn callers(args: &Value) -> Value {
+    let mut args = args.clone();
+    if let Some(fields) = args.as_object_mut() {
+        fields.remove("given");
+        fields.remove("owner_waits");
+    }
+    args
 }
 
 /// An agent's process in its sandbox.
@@ -332,4 +344,27 @@ pub(super) fn save_first(
     let saved =
         control.save_first_for_sandbox(provider, chat, &conversation, text(args, "prompt"))?;
     Ok(saved.then_some(conversation))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stop_that_was_refused_or_reached_nothing_ends_no_agent() {
+        let refused = json!({"terminated": false, "stopping": false, "reason": "busy"});
+        assert!(!ends(&Ok(refused)));
+        let down = "sandbox_unreachable: demo's link is down";
+        assert!(!ends(&Err(anyhow::anyhow!(down))));
+        assert!(ends(&Ok(json!({"terminated": true}))));
+        assert!(ends(&Ok(json!({"terminated": false, "stopping": true}))));
+        let lost = vendetta_protocol_rt::Uncertain("The sandbox's link ended".into());
+        assert!(ends(&Err(lost.into())));
+    }
+
+    #[test]
+    fn a_callers_message_is_forwarded_with_what_a_caller_says() {
+        let args = json!({"id": "a", "text": "words", "given": "one", "owner_waits": true});
+        assert_eq!(callers(&args), json!({"id": "a", "text": "words"}));
+    }
 }

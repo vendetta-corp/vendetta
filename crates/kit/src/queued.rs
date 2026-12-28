@@ -16,6 +16,8 @@ pub const CANCEL: &str = "n:cancel";
 pub enum Waits {
     /// In the chat's queue (`queue` requests): it goes after the turn, and is the owner's to edit or remove.
     Queue,
+    /// On this device, as its server never had it (`Message::is_held`): Cancel discards it here.
+    Device,
     /// With the agent's harness, which has it already (`press` on the message): Send now and Cancel where its harness allows.
     Harness,
 }
@@ -83,7 +85,8 @@ pub fn cards(
         .filter(|m| m.from == Sender::Owner && m.receipt == Some(wire::Receipt::Waiting))
         .map(|m| {
             let mut actions = Vec::new();
-            if running && delivers_now {
+            // One that waits on this device has no agent yet.
+            if running && delivers_now && !m.is_held() {
                 actions.push(Action::SendNow);
             }
             if m.cancellable {
@@ -92,7 +95,11 @@ pub fn cards(
             Card {
                 id: m.id.clone(),
                 text: shown_text(&m.text),
-                waits: Waits::Harness,
+                waits: if m.is_held() {
+                    Waits::Device
+                } else {
+                    Waits::Harness
+                },
                 sending: false,
                 reason: m.reason.clone(),
                 actions,

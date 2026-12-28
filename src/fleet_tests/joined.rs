@@ -1,26 +1,15 @@
-//! The coordinator's own joined lists, as `vendetta coordinator compare`
-//! tells of them: the same as one worker answers for the fleet, and a worker
-//! that is off or tells nothing held apart.
+//! The coordinator's app, answered from what every worker told (`joined.rs`)
+//! and by the worker a call names (`app.rs`): with none, one or all linked.
 
-use super::*;
-use vendetta_protocol::rpc::coordinator::{CALLS_PROTOCOL, Comparison, ListComparison};
+use super::{app_delete::connect, contained::made, served::bridged, *};
+use vendetta_protocol::{Event, Topic, rpc::coordinator::WORKERS_PROTOCOL, worker_key};
+use vendetta_protocol_rt::Client;
 
-fn compare(coordinator: &Coordinator) -> Result<Comparison> {
-    let answer = coordinator.world.call("coordinator_compare", json!({}))?;
-    Ok(serde_json::from_value(answer)?)
-}
-
-fn list<'a>(compared: &'a Comparison, name: &str) -> &'a ListComparison {
-    let mut lists = compared.lists.iter();
-    lists.find(|list| list.list == name).unwrap()
-}
-
-fn same(list: &ListComparison) -> bool {
-    list.refused.is_none()
-        && list.missing.is_empty()
-        && list.extra.is_empty()
-        && list.fields.is_empty()
-}
+const QUICK: &[(&str, &str)] = &[
+    ("COORDINATOR_POLL", "200"),
+    ("AGENT_SCAN", "250"),
+    ("ADOPT_DEVICES", "0"),
+];
 
 fn key(name: &str) -> String {
     vendetta_protocol::conversation_key("boot", "claude", 7, "11", name)
@@ -47,6 +36,11 @@ fn lists(name: &str, method: &str) -> Result<Value> {
         "list_projects" => json!({"projects": [], "runs": []}),
         "project_files" => json!({"files": []}),
         "notifications" => json!({"notifications": []}),
+        "pictures" => json!({"pictures": [{"conversation_key": key(&format!("{name}-live")),
+            "picture": format!("drawn-{name}")}]}),
+        "picture_read" | "cancel_alert" | "agent_info" => json!({"id": "its own", "by": name}),
+        "subscribe" | "set_services" => json!({}),
+        "teams" => json!({"teams": [], "by": name}),
         "hello" => json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": "",
             "build": {"version": "0"}}),
         _ => bail!("{name} serves no {method}"),
@@ -58,130 +52,209 @@ fn listing(name: &'static str) -> Answer {
     Arc::new(move |method, _| lists(name, method))
 }
 
-const QUICK: &[(&str, &str)] = &[
-    ("COORDINATOR_POLL", "200"),
-    ("COMPARE_APART", "1500"),
-    ("AGENT_SCAN", "250"),
-];
+/// The rows of `method`'s `list`, by whose worker and title.
+fn rows(app: &Client, method: &str, list: &str) -> Vec<Value> {
+    let listed = app.call(method, json!({})).unwrap();
+    listed[list].as_array().unwrap().clone()
+}
+
+/// How many rows of `list` each worker has, by its name.
+fn on(rows: &[Value]) -> std::collections::BTreeMap<String, usize> {
+    let mut on = std::collections::BTreeMap::new();
+    for row in rows {
+        *on.entry(row["worker"]["name"].as_str().unwrap().to_owned())
+            .or_default() += 1;
+    }
+    on
+}
+
+fn counts(said: &[(&str, usize)]) -> std::collections::BTreeMap<String, usize> {
+    let said = said.iter();
+    said.map(|(name, rows)| ((*name).to_owned(), *rows))
+        .collect()
+}
+
+/// Waits until `list` of `method` has as many rows of each worker as `said`.
+fn has(app: &Client, method: &str, list: &str, said: &[(&str, usize)]) -> Vec<Value> {
+    wait(
+        || format!("{method}: {:#?}", rows(app, method, list)),
+        || {
+            let rows = rows(app, method, list);
+            (on(&rows) == counts(said)).then_some(rows)
+        },
+    )
+}
+
+fn refused(app: &Client, method: &str, params: Value) -> String {
+    format!("{:#}", app.call(method, params).unwrap_err())
+}
 
 #[test]
-fn the_joined_lists_are_what_one_worker_answers_for_the_fleet() {
+fn the_app_reads_every_workers_rows_and_calls_go_to_the_worker_they_name() {
     timers(QUICK);
-    let forge = Forge::new();
-    let url = forge.repo("team/shop", &[("README.md", "x\n")]);
-    let coordinator = Coordinator::start("");
-    let (a, b) = thread::scope(|scope| {
-        let start = |name: &'static str| {
-            let forge = &forge;
-            scope.spawn(move || Worker::with_tmux(name, Some(forge), |_| String::new()))
-        };
-        let (a, b) = (start("a"), start("b"));
-        (a.join().unwrap(), b.join().unwrap())
-    });
-    let a_id = a.join(&coordinator, "a");
-    let b_id = b.join(&coordinator, "b");
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    let (_, b_id) = (a.join(&coordinator, "a"), b.join(&coordinator, "b"));
+    let _ours = a.0.start_agent(&a.0.dir, "ours");
+    let theirs = b.0.start_agent(&b.0.dir, "theirs");
     for worker in [&a, &b] {
-        let checkout = worker.0.dir.join("shop");
-        forge.clone(&url, &checkout);
-        worker.owner(
-            "create_agent",
-            json!({"provider": "fixture", "cwd": checkout}),
-        );
         let at_ms = vendetta_protocol::now_ms_i64() + 3_600_000;
         worker.owner("alert", json!({"text": TITLE, "at_ms": at_ms}));
     }
     let lab = StandIn::join(&coordinator, "lab");
     let link = lab.link_listing(&coordinator, listing("lab"));
+    let app = connect(&socket);
 
-    let compared = wait(
-        || format!("{:#?}", compare(&coordinator)),
+    let all = [("a", 1), ("b", 1), ("lab", 1)];
+    let agents = has(&app, "list_agents", "agents", &all);
+    // As a worker lists the fleet, but that its own say their worker too.
+    let own = a.call("list_agents", json!({}));
+    let sorted = |rows: &[Value]| {
+        let sessions = rows.iter().map(|row| row["title"].to_string());
+        let mut sessions: Vec<_> = sessions.collect();
+        sessions.sort();
+        sessions
+    };
+    assert_eq!(sorted(&agents), sorted(own["agents"].as_array().unwrap()));
+    wait(
+        || "the history has them all".into(),
         || {
-            let compared = compare(&coordinator).unwrap();
-            let agents = list(&compared, "list_agents").today == 3;
-            let ended = list(&compared, "list_history").joined >= 4;
-            (agents && ended && compared.lists.iter().all(same)).then_some(compared)
+            let on = on(&rows(&app, "list_history", "entries"));
+            (on.len() == 3 && on["lab"] == 2).then_some(())
         },
     );
-    assert_eq!(compared.relay, a_id);
-    for (name, rows) in [("list_agents", 3), ("alerts", 3), ("live", 1)] {
-        let list = list(&compared, name);
-        assert_eq!(
-            (list.today, list.joined, list.apart),
-            (rows, rows, 0),
-            "{list:?}"
+    let one = app.call("list_history", json!({"limit": 1})).unwrap();
+    assert_eq!(one["entries"].as_array().unwrap().len(), 1);
+    let alerts = wait(
+        || format!("{:?}", rows(&app, "alerts", "alerts")),
+        || Some(rows(&app, "alerts", "alerts")).filter(|alerts| alerts.len() == 3),
+    );
+    let live = app.call("live", json!({})).unwrap();
+    assert_eq!(live["activities"][0]["id"], format!("bake:{}", lab.id));
+    // Drawn for that agent on its worker.
+    let picture = wait(
+        || "lab's agent has its picture".into(),
+        || {
+            let rows = rows(&app, "list_agents", "agents");
+            let its = rows.iter().find(|row| row["worker"]["name"] == "lab")?;
+            its["picture"].as_str().map(str::to_owned)
+        },
+    );
+    let read = app.call("picture_read", json!({"id": picture})).unwrap();
+    assert_eq!(read["by"], "lab");
+
+    // By the handle a list gave, by its key, and with the app's own rights there.
+    let of_b = agents.iter().find(|row| row["worker"]["id"] == *b_id);
+    let of_b = of_b.unwrap();
+    let info = app.call("agent_info", json!({"id": of_b["id"]})).unwrap();
+    let by_key = json!({"conversation_key": of_b["conversation_key"]});
+    let same = app.call("agent_info", by_key.clone()).unwrap();
+    for info in [&info, &same] {
+        assert!(
+            !info.to_string().contains("\"vendetta:conversation"),
+            "{info}"
         );
     }
-    assert!(list(&compared, "list_projects").joined >= 1);
-    assert!(compared.lists.iter().all(|list| list.behind.is_empty()));
-    // The numbers phones hold stay.
-    assert!(compared.lists.iter().all(|list| list.renumbered.is_empty()));
-    let told: Vec<_> = compared.told.keys().cloned().collect();
-    let mut all = vec![a_id, b_id, lab.id.clone()];
-    all.sort();
-    assert_eq!(told, all);
+    let found = app.call("list_history", by_key).unwrap();
+    assert_eq!(found["entries"][0]["worker"]["id"], *b_id, "{found}");
+    let closed = app.call("close_agent", json!({"id": of_b["id"]})).unwrap();
+    assert_eq!(closed["terminated"], true, "{closed}");
+    assert_eq!(closed["id"].is_null(), closed.get("id").is_none());
+    assert!(!theirs.alive());
+    let gone = refused(&app, "agent_info", json!({"id": "coordinator-x-9"}));
+    assert!(gone.contains("refresh list_agents"), "{gone}");
 
-    // Off, its rows stay as they were, with the time, and are held apart.
-    let before = vendetta_protocol::now_ms_i64();
-    link.close();
-    let compared = wait(
-        || format!("{:#?}", compare(&coordinator)),
-        || {
-            let compared = compare(&coordinator).unwrap();
-            let apart = list(&compared, "list_agents").apart == 1;
-            // The one that answers hears it too, and lists its rows no more.
-            let gone = ["list_agents", "list_history"].map(|name| {
-                let list = list(&compared, name);
-                list.joined > list.today
-            });
-            (apart && gone == [true, true] && compared.lists.iter().all(same)).then_some(compared)
-        },
+    // Off, its rows go and the others' stay.
+    let of_lab = agents.iter().find(|row| row["worker"]["name"] == "lab");
+    let (of_lab, alert) = (
+        of_lab.unwrap(),
+        alerts.iter().find(|row| row["worker"] == *lab.id).unwrap(),
     );
-    for name in ["list_agents", "list_history"] {
-        let list = list(&compared, name);
-        let [behind] = &list.behind[..] else {
-            panic!("{list:?}");
+    link.close();
+    has(&app, "list_agents", "agents", &[("a", 1)]);
+    let away = refused(&app, "agent_info", json!({"id": of_lab["id"]}));
+    assert!(away.starts_with("worker_unreachable: lab"), "{away}");
+    let away = refused(&app, "cancel_alert", json!({"id": alert["id"]}));
+    assert_eq!(
+        away,
+        "worker_unreachable: lab: Not linked to the coordinator now"
+    );
+}
+
+#[test]
+fn an_alert_is_cancelled_by_either_number() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    let (a_id, b_id) = (a.join(&coordinator, "a"), b.join(&coordinator, "b"));
+    let app = connect(&socket);
+    let at_ms = vendetta_protocol::now_ms_i64() + 3_600_000;
+    for (worker, id, plain) in [(&a, &a_id, true), (&a, &a_id, false), (&b, &b_id, false)] {
+        worker.owner("alert", json!({"text": TITLE, "at_ms": at_ms}));
+        let set = worker.call("alerts", json!({}))["alerts"].clone();
+        let mut set = set.as_array().unwrap().iter();
+        let mine = |alert: &&Value| alert["worker"].is_null() && alert["state"] != "cancelled";
+        let own = set.find(mine).unwrap()["id"].clone();
+        let waiting = || {
+            let mut alerts = rows(&app, "alerts", "alerts");
+            alerts.retain(|alert| alert["state"] != "cancelled");
+            alerts
         };
-        assert_eq!(behind.id, lab.id);
-        assert!(behind.as_of_ms.is_some_and(|at| at > before - 120_000));
+        let shown = wait(
+            || format!("{:?}", waiting()),
+            || waiting().first()?["id"].as_u64(),
+        );
+        let marked = vendetta_coordinator::coordinator::joins::alert_id(id, own.as_u64().unwrap());
+        let by = if plain { own.as_u64().unwrap() } else { marked };
+        // The Master's worker's keep their own numbers, which phones hold.
+        assert!(shown == by || *id == a_id, "{shown} {by}");
+        let cancelled = app.call("cancel_alert", json!({"id": by})).unwrap();
+        assert_eq!(cancelled["id"], by, "{cancelled}");
+        wait(
+            || format!("{:?}", waiting()),
+            || waiting().is_empty().then_some(()),
+        );
     }
-    let said = serde_json::to_string(&compared).unwrap();
-    assert!(!said.contains(TITLE), "{said}");
+    let unknown = refused(&app, "cancel_alert", json!({"id": 1_u64 << 52}));
+    assert!(unknown.starts_with("No alert"), "{unknown}");
 }
 
 #[test]
 fn a_worker_that_tells_nothing_holds_up_no_others_rows() {
-    timers(&[("COMPARE_FIRST", "500"), ("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start("");
-    // It answers for itself alone: the rest is the joined lists' own.
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
     let one = StandIn::join(&coordinator, "one");
     let _one = one.link_listing(&coordinator, listing("one"));
     let silent = StandIn::join(&coordinator, "silent");
-    let _silent = silent.link(&coordinator, listing("silent"));
-
-    let compared = compare(&coordinator).unwrap();
-    let history = list(&compared, "list_history");
-    assert!(same(history), "{history:?}");
-    assert_eq!((history.today, history.joined), (2, 2));
-    let [behind] = &history.behind[..] else {
-        panic!("{history:?}");
-    };
-    assert_eq!((&behind.id, behind.as_of_ms), (&silent.id, None));
-    assert_eq!(compared.told[&silent.id].lines, 0);
-    // Each list once, whole.
-    assert!(compared.told[&one.id].whole >= 8, "{compared:#?}");
+    let _silent = silent.link_telling(&coordinator, listing("silent"), false);
+    let app = connect(&socket);
+    has(&app, "list_agents", "agents", &[("one", 1)]);
+    has(&app, "list_history", "entries", &[("one", 2)]);
+    // Its own are to come: what is missing is not gone.
+    let listed = app.call("list_agents", json!({})).unwrap();
+    assert_eq!(listed["partial"], true, "{listed}");
+    let listed = app.call("list_history", json!({})).unwrap();
+    assert_eq!(listed["incomplete"], true, "{listed}");
 }
 
 /// A person may share an agent with two of the owner's computers: it is one
-/// agent, and no other worker lists it.
+/// agent, no other worker lists it, and the app alone hears that it changed.
 #[test]
-fn a_persons_agent_is_listed_once_and_told_to_no_worker() {
-    timers(&[("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start("");
+fn a_persons_agent_is_listed_once_and_only_the_app_hears_of_it() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let state = Arc::new(AtomicUsize::new(0));
     let shared = |name: &'static str, peer: &'static str| -> Answer {
         let key = vendetta_protocol::peer_key(peer, &key("theirs")).unwrap();
+        let state = state.clone();
         Arc::new(move |method, _| {
             let mut answer = lists(name, method)?;
             let theirs = json!({"id": "", "process_key": key, "conversation_key": key,
+                "title": format!("turn {}", state.load(Ordering::SeqCst)),
                 "provider": "claude", "updated_ms": 4});
             for list in ["agents", "entries", "running"] {
                 if let Some(rows) = answer[list].as_array_mut() {
@@ -198,159 +271,257 @@ fn a_persons_agent_is_listed_once_and_told_to_no_worker() {
     first.tells();
     second.tells();
 
-    let compared = compare(&coordinator).unwrap();
-    // The one that answers is the Master's: its own row of it is shown.
-    assert_eq!(compared.relay, one.id);
-    for (name, today, joined) in [("list_agents", 2, 3), ("list_history", 3, 5)] {
-        let list = list(&compared, name);
-        assert_eq!((list.today, list.joined), (today, joined), "{list:?}");
-        assert!(
-            list.missing.is_empty() && list.fields.is_empty(),
-            "{list:?}"
-        );
-    }
+    // The Master's worker's own row of it is shown.
+    let app = connect(&socket);
+    has(&app, "list_agents", "agents", &[("one", 2), ("two", 1)]);
+    has(&app, "list_history", "entries", &[("one", 3), ("two", 2)]);
     let asked = json!({"method": "list_agents", "params": {}});
     let fleet = second.call("fleet_list", asked).unwrap().to_string();
     assert!(fleet.contains("one-live"), "{fleet}");
     assert!(!fleet.contains("theirs"), "{fleet}");
+
+    // Nothing is under way any more.
+    let follows = connect(&socket);
+    follows.subscribe(&[Topic::Agents]).unwrap();
+    while let Ok(Some(_)) = follows.next_event(Duration::from_millis(700)) {}
+    second.events.lock().unwrap().clear();
+    state.store(1, Ordering::SeqCst);
+    first.tells();
+    wait(
+        || "the app hears that a person's agent changed".into(),
+        || {
+            let event = follows.next_event(Duration::from_millis(200));
+            matches!(event, Ok(Some(Event::Agents))).then_some(())
+        },
+    );
+    let rows = rows(&app, "list_agents", "agents");
+    assert!(rows.iter().any(|row| row["title"] == "turn 1"), "{rows:?}");
+    assert!(!second.events.lock().unwrap().contains(&Event::Agents));
 }
 
-/// The overview shows each worker's project files too, so it is as old as they
-/// are.
+/// One that slept through an update is named for that: not as one that is off,
+/// nor left out unsaid.
 #[test]
-fn an_overview_is_old_when_a_workers_project_files_are() {
-    timers(&[("COMPARE_FIRST", "500"), ("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start("");
-    let one = StandIn::join(&coordinator, "one");
-    let _one = one.link_listing(&coordinator, listing("one"));
-    let refusing = StandIn::join(&coordinator, "refusing");
-    let answer: Answer = Arc::new(|method, _| match method {
-        "project_files" => bail!("refused"),
-        _ => lists("refusing", method),
-    });
-    let _refusing = refusing.link_listing(&coordinator, answer);
-    let compared = compare(&coordinator).unwrap();
-    let behind = |name| &list(&compared, name).behind[..];
-    let [files] = behind("project_files") else {
-        panic!("{compared:#?}");
-    };
-    assert_eq!(files.id, refusing.id);
-    assert!(files.why.is_some() && files.as_of_ms.is_none());
-    assert_eq!(behind("overview"), behind("project_files"));
-    assert!(behind("list_history").is_empty());
-}
-
-/// An answer that comes after `compare` gave up on it is not taken for the
-/// next list's.
-#[test]
-fn a_late_answer_is_not_the_next_lists() {
-    timers(&[("COMPARE_ANSWER", "1000"), ("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start("");
-    let one = StandIn::join(&coordinator, "one");
-    // What it tells is the first, `compare`'s the second.
-    let nth = AtomicUsize::new(0);
-    let answer: Answer = Arc::new(move |method, _| {
-        if method == "list_history" && nth.fetch_add(1, Ordering::SeqCst) == 1 {
-            // sleep-ok: an answer later than COMPARE_ANSWER.
-            thread::sleep(Duration::from_millis(1_500));
-        }
-        lists("one", method)
-    });
-    let _one = one.link_listing(&coordinator, answer);
-    let compared = compare(&coordinator).unwrap();
-    assert!(list(&compared, "list_history").refused.is_some());
-    for (name, rows) in [("overview", 3), ("alerts", 1), ("live", 1)] {
-        let list = list(&compared, name);
-        assert!(same(list), "{list:?}");
-        assert_eq!(list.today, rows, "{list:?}");
-    }
-}
-
-/// One that slept through an update is named for that: not as one that is off, nor as one with no rows.
-#[test]
-fn a_worker_that_needs_the_update_is_held_apart() {
-    timers(&[("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start("");
+fn a_worker_that_needs_the_update_is_shown_as_that() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
     let one = StandIn::join(&coordinator, "one");
     let _one = one.link_listing(&coordinator, listing("one"));
     let old = StandIn::join(&coordinator, "old");
-    let slept = old.link_speaking(&coordinator, CALLS_PROTOCOL - 1, listing("old"));
-    let compared = compare(&coordinator).unwrap();
-    for name in ["list_agents", "list_history"] {
-        let list = list(&compared, name);
-        assert!(same(list), "{list:?}");
-        let [behind] = &list.behind[..] else {
-            panic!("{list:?}");
-        };
-        assert_eq!(behind.id, old.id);
-        let why = behind.why.as_deref().unwrap_or_default();
-        assert!(why.starts_with("It needs the update"), "{why}");
-    }
-
-    // So is one that takes calls but tells no lists.
-    drop(slept);
-    let told_none = vendetta_base::link::lists::PROTOCOL - 1;
-    let slept = old.link_speaking(&coordinator, told_none, listing("old"));
-    let compared = compare(&coordinator).unwrap();
-    let [behind] = &list(&compared, "list_history").behind[..] else {
-        panic!("{compared:#?}");
+    let slept = old.link_speaking(&coordinator, WORKERS_PROTOCOL - 1, listing("old"));
+    let app = connect(&socket);
+    has(&app, "list_agents", "agents", &[("one", 1)]);
+    let state = || {
+        let listed = app.call("list_workers", json!({})).unwrap();
+        let workers = listed["workers"].as_array().unwrap().clone();
+        let its = workers.iter().find(|worker| worker["name"] == "old");
+        its.unwrap()["state"].clone()
     };
-    let why = behind.why.as_deref().unwrap_or_default();
-    assert!(why.starts_with("It needs the update"), "{why}");
+    assert_eq!(state(), "needs_update");
+    let conversation = worker_key(&old.id, &key("old-live")).unwrap();
+    let named = json!({"conversation_key": conversation});
+    let said = refused(&app, "agent_info", named.clone());
+    assert!(said.contains("needs the update"), "{said}");
 
     // Updated, its rows are there as the others' are.
     drop(slept);
     let _linked = old.link_listing(&coordinator, listing("old"));
-    wait(
-        || format!("{:#?}", compare(&coordinator)),
-        || {
-            let compared = compare(&coordinator).unwrap();
-            let history = list(&compared, "list_history");
-            (history.behind.is_empty() && history.joined == 4).then_some(())
-        },
-    );
+    has(&app, "list_agents", "agents", &[("old", 1), ("one", 1)]);
+    has(&app, "list_history", "entries", &[("old", 2), ("one", 2)]);
+    assert_eq!(state(), "linked");
+    assert_eq!(app.call("agent_info", named).unwrap()["by"], "old");
 }
 
+/// With every computer off the app stays connected: it says what it serves and
+/// what it follows, reads its lists, and is connected anew once one links.
 #[test]
-fn a_change_is_told_alone_and_a_title_that_differs_is_not_said() {
-    timers(&[("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start("");
+fn an_app_with_no_worker_linked_waits_for_one() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let one = StandIn::join(&coordinator, "one");
+    let link = one.link_listing(&coordinator, listing("one"));
+    let app = connect(&socket);
+    has(&app, "list_agents", "agents", &[("one", 1)]);
+    assert_eq!(app.call("teams", json!({})).unwrap()["by"], "one");
+    link.close();
+    wait(
+        || "its connection ends with that worker's link".into(),
+        || app.closed().then_some(()),
+    );
+
+    let app = connect(&socket);
+    app.subscribe(&[Topic::Agents, Topic::Teams]).unwrap();
+    app.call("set_services", json!({"services": []})).unwrap();
+    let listed = app.call("list_agents", json!({})).unwrap();
+    assert_eq!(listed["agents"], json!([]), "{listed}");
+    let said = refused(&app, "teams", json!({}));
+    assert!(said.starts_with("coordinator_unreachable: "), "{said}");
+    assert!(!app.closed());
+    let _link = one.link_listing(&coordinator, listing("one"));
+    wait(|| "it connects anew".into(), || app.closed().then_some(()));
+    let app = connect(&socket);
+    has(&app, "list_agents", "agents", &[("one", 1)]);
+}
+
+/// What a worker tells anew is in the app's lists by the time it hears of it.
+#[test]
+fn the_app_hears_of_a_change_once_its_lists_have_it() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
     let one = StandIn::join(&coordinator, "one");
     let turn = Arc::new(AtomicUsize::new(0));
-    let count = turn.clone();
+    let now = turn.clone();
     let answer: Answer = Arc::new(move |method, _| {
         let mut answer = lists("one", method)?;
         if method == "list_history" {
-            let title = format!("{TITLE} {}", count.fetch_add(1, Ordering::SeqCst));
-            answer["entries"][0]["title"] = json!(title);
+            answer["entries"][0]["title"] = json!(format!("turn {}", now.load(Ordering::SeqCst)));
         }
         Ok(answer)
     });
     let link = one.link_listing(&coordinator, answer);
-    let compared = compare(&coordinator).unwrap();
-    let history = list(&compared, "list_history");
-    let wrapped = vendetta_protocol::worker_key(&one.id, &key("one-live")).unwrap();
-    assert_eq!(
-        history.fields,
-        [("title".to_owned(), vec![wrapped])].into(),
-        "{history:?}"
-    );
-    let said = serde_json::to_string(&compared).unwrap();
-    assert!(!said.contains(TITLE), "{said}");
+    let app = connect(&socket);
+    has(&app, "list_history", "entries", &[("one", 2)]);
+    app.subscribe(&[Topic::History]).unwrap();
+    while let Ok(Some(_)) = app.next_event(Duration::from_millis(700)) {}
+    turn.store(1, Ordering::SeqCst);
+    link.happened(Event::History);
+    let heard = app.next_event(Duration::from_secs(10)).unwrap();
+    assert_eq!(heard, Some(Event::History));
+    let rows = rows(&app, "list_history", "entries");
+    assert!(rows.iter().any(|row| row["title"] == "turn 1"), "{rows:?}");
+}
 
-    // Its event has that row told, and nothing else.
-    let before = &compared.told[&one.id];
-    link.happened(vendetta_protocol::Event::History);
-    let told = wait(
-        || "its history is not told again".into(),
-        || {
-            let told = compare(&coordinator).unwrap().told[&one.id].clone();
-            (told.lines > before.lines).then_some(told)
-        },
-    );
-    assert_eq!(
-        (told.lines, told.rows, told.whole),
-        // The overview is looked at too, and is the same.
-        (before.lines + 1, before.rows + 1, before.whole)
-    );
+/// The link goes while B stops its agent for the app: the coordinator asks B
+/// again once it is back, and the app hears of the stop B made once.
+#[test]
+fn a_call_of_the_apps_cut_off_is_asked_again_and_runs_once() {
+    timers(QUICK);
+    timers(&[("CLOSE_EXIT", "15000")]);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    // Its answer about the rest never matters here.
+    let one = StandIn::join(&coordinator, "one");
+    let _one = one.link_listing(&coordinator, listing("one"));
+    let b = Worker::start("b", "");
+    b.join(&coordinator, "b");
+    let agent = b.0.start_agent(&b.0.dir, "theirs");
+    let app = connect(&socket);
+    let rows = has(&app, "list_agents", "agents", &[("b", 1), ("one", 1)]);
+    let its = rows
+        .iter()
+        .find(|row| row["worker"]["name"] == "b")
+        .unwrap();
+    let stops = || {
+        let saved = std::fs::read(b.state().join("requests.json")).unwrap_or_default();
+        let saved: Vec<Value> = serde_json::from_slice(&saved).unwrap_or_default();
+        let stops = saved.iter().filter(|one| one["method"] == "close_agent");
+        stops.count()
+    };
+    let pid = i32::try_from(agent.pid).unwrap();
+    // It ends only once it runs again, so its stop is under way meanwhile.
+    // SAFETY: the test's own agent.
+    unsafe { libc::kill(pid, libc::SIGSTOP) };
+    let closed = thread::scope(|scope| {
+        let close = json!({"id": its["id"], "request_id": "once"});
+        let closing = scope.spawn(|| app.call_timeout("close_agent", close, WAIT));
+        wait(
+            || "B began to stop it".into(),
+            || (stops() == 1).then_some(()),
+        );
+        coordinator.cut();
+        wait(
+            || "B is not linked".into(),
+            || (b.status()["state"] != "linked").then_some(()),
+        );
+        coordinator.restore();
+        wait(
+            || "B is linked again".into(),
+            || (b.status()["state"] == "linked").then_some(()),
+        );
+        // SAFETY: the test's own agent.
+        unsafe { libc::kill(pid, libc::SIGCONT) };
+        closing.join().unwrap().unwrap()
+    });
+    assert_eq!(closed["terminated"], true, "{closed}");
+    assert_eq!(stops(), 1);
+}
+
+/// A client may keep a handle longer than the connection that gave it: on the
+/// next it names nobody, never the agent that has its place there.
+#[test]
+fn a_handle_of_an_earlier_connection_names_no_agent() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let one = StandIn::join(&coordinator, "one");
+    let names = Arc::new(Mutex::new(vec!["ends", "stays"]));
+    let sent = Arc::new(AtomicUsize::new(0));
+    let link = one.link_listing(&coordinator, {
+        let (names, sent) = (names.clone(), sent.clone());
+        Arc::new(move |method, _| match method {
+            "list_agents" => {
+                let row = |name: &&str| {
+                    let key = key(name);
+                    json!({"id": "its own", "process_key": key, "conversation_key": key,
+                        "title": name, "pid": 7, "provider": "claude"})
+                };
+                let rows: Vec<_> = names.lock().unwrap().iter().map(row).collect();
+                Ok(json!({"agents": rows}))
+            }
+            "send_message" => {
+                sent.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({"submitted": true}))
+            }
+            _ => lists("one", method),
+        })
+    });
+    let first = connect(&socket);
+    let rows = has(&first, "list_agents", "agents", &[("one", 2)]);
+    let ends = rows.iter().find(|row| row["title"] == "ends").unwrap();
+    *names.lock().unwrap() = vec!["stays"];
+    link.wake.look();
+    let next = connect(&socket);
+    let rows = has(&next, "list_agents", "agents", &[("one", 1)]);
+    assert_eq!(rows[0]["title"], "stays");
+
+    let send = |id: &Value| json!({"id": id, "text": "hello"});
+    let said = refused(&next, "send_message", send(&ends["id"]));
+    assert!(said.contains("refresh list_agents"), "{said}");
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+    next.call("send_message", send(&rows[0]["id"])).unwrap();
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+}
+
+/// Keys in a made host's answers are its own.
+#[test]
+fn a_made_hosts_answer_names_its_own_agents_alone() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (coordinator, socket) = bridged(scratch.path(), "app");
+    let one = StandIn::join(&coordinator, "one");
+    let theirs = worker_key(&one.id, &key("one-live")).unwrap();
+    let answer = || -> Answer {
+        let theirs = theirs.clone();
+        Arc::new(move |method, _| match method {
+            "agent_info" => Ok(json!({"conversation_key": theirs, "current": key("own")})),
+            _ => lists("one", method),
+        })
+    };
+    let link = one.link_listing(&coordinator, answer());
+    let host = made(&coordinator, &one, &link, "guest");
+    let _host = host.link_listing(&coordinator, answer());
+    let app = connect(&socket);
+    has(&app, "list_agents", "agents", &[("guest", 1), ("one", 1)]);
+    let info = |worker: &StandIn| {
+        let own = worker_key(&worker.id, &key("own")).unwrap();
+        let info = app.call("agent_info", json!({"conversation_key": own}));
+        let info = info.unwrap();
+        assert_eq!(info["current"], own, "{info}");
+        info["conversation_key"].clone()
+    };
+    assert_eq!(info(&one), theirs);
+    assert_ne!(info(&host), theirs);
 }

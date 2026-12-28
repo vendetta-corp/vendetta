@@ -466,7 +466,7 @@ run = "python3 tests/coordinator_apps.py"
 tier = "nightly"
 paths = ["crates/coordinator/src/coordinator/**", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "src/worker/relay.rs", "crates/coordinator/src/app_devices.rs", "src/control/server.rs", "plugins/app/src/app_server/coordinator.rs", "plugins/app/src/app/reads.rs", "plugins/app/src/live_activity.rs", "plugins/ntfy/src/main.rs", "crates/plugins/src/lib.rs", "crates/link/**", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "tests/coordinator_apps.py", "tests/coordinator.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/base/src/settings/coordinator_file.rs", "crates/coordinator/src/coordinator/client.rs"]
 before = ["itest"]
-note = "The coordinator's own app relayed to a worker: a device paired with it sees both workers' agents, prompts B's, uses its token directly on A, and gets one push for B's alert."
+note = "The coordinator's own app: a device paired with it sees both workers' agents, prompts B's, uses its token directly on A, and gets one push for B's alert."
 
 [[test]]
 run = "python3 tests/plain_terminal_control.py"
@@ -1208,7 +1208,7 @@ note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: /
 [[test]]
 run = "python3 tests/opencode_terminals.py"
 tier = "nightly"
-paths = ["plugins/harness-opencode/src/**", "plugins/harness-opencode/integrations/**", "crates/harness/integrations/interactive.ts", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/discovery/shared.rs", "crates/agents/src/agents/hooks.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/mod.rs", "src/control/methods/conversation/prompts.rs", "tests/opencode_terminals.py"]
+paths = ["plugins/harness-opencode/src/**", "plugins/harness-opencode/integrations/**", "crates/harness/integrations/interactive.ts", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/discovery/shared.rs", "crates/agents/src/agents/hooks.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/mod.rs", "src/control/methods/conversation/prompts.rs", "crates/agents/src/agents/message_log/own.rs", "tests/opencode_terminals.py"]
 before = ["itest"]
 needs = "OpenCode 2: `opencode` on PATH, or named by VENDETTA_TEST_OPENCODE"
 note = "Real OpenCode 2 in owned folders on its own server port, with a synthetic model and no other network: an install loads into an open terminal; two terminals of one server are two agents with their own session, state, question, and interrupt; a start screen takes a first message and create_agent's prompt, never over a draft; a message goes past an open model picker, which a chat dismisses before a command is typed; what a session runs ends with the last terminal that shows it, and the server stays; a closed agent is resumed with its conversation; a launch on a model is refused in words."

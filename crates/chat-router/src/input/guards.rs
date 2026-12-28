@@ -367,7 +367,11 @@ impl Router {
         }
         let baseline = (|| -> Result<bool> {
             // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
+            // With no conversation yet, this prompt starts one, read from its start.
+            let starts = current.session_id.is_empty()
+                && self.has(current.provider.as_str(), Capability::PluginTranscripts);
             if self.has(current.provider.as_str(), Capability::Transcripts)
+                && !starts
                 && self.state.topics[index].cursor.is_none()
             {
                 if root && self.master_start {

@@ -91,6 +91,8 @@ pub struct Capabilities {
     pub matches_messages: bool,
     /// Its bridge tells what became of each message, gives it back, and runs one given again once.
     pub saves_messages: bool,
+    /// Vendetta's plugin in it writes its transcripts: a conversation may have none.
+    pub plugin_transcripts: bool,
     /// One whose state stays unknown is restarted.
     pub restarts_unknown: bool,
 }
@@ -142,6 +144,7 @@ impl Capabilities {
             names_messages: has(Capability::NamesMessages),
             matches_messages: has(Capability::MatchesMessages),
             saves_messages: has(Capability::SavesMessages),
+            plugin_transcripts: has(Capability::PluginTranscripts),
             restarts_unknown: has(Capability::RestartsUnknown),
         }
     }
@@ -228,8 +231,8 @@ pub trait Plugin: Send + Sync {
         None
     }
 
-    /// The title of conversation `id`, for a harness that keeps no transcripts:
-    /// from a store of its own, one of `title_files`.
+    /// The title of conversation `id`, for a harness that keeps no transcripts
+    /// itself: from a store of its own, one of `title_files`.
     fn stored_title(&self, _id: &str) -> Option<String> {
         None
     }

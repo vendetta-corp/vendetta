@@ -1187,6 +1187,9 @@ fn a_message_to_a_sandboxs_agent_ends_as_the_sandbox_says_or_with_its_agent() {
     let id = Sending::kept(message, false)
         .give(&agent, "11", "/tmp is full")
         .unwrap();
+    let given = inbox::find("slash").unwrap().unwrap();
+    assert!(given.went_to(agent.pid, "11"));
+    assert!(!given.went_to(agent.pid, "12") && !given.went_to(agent.pid + 1, "11"));
     keeper.take_given().unwrap();
     let record = |given| vendetta_harness::wire::LogRecord {
         source: "row".into(),

@@ -6,7 +6,7 @@
 //   /fleet?renumber    each endpoint numbers its chats itself, as the real ones do: the
 //                      worker's snapshot gives each chat another id, `w` and the
 //                      coordinator's, and both give it the same `fleet_key`
-//   /fleet?vm=STATE    worker vm, with no app endpoint, reads `linked` or `unreachable`: a `workers` event says so
+//   /fleet?vm=STATE    worker vm, with no app endpoint, reads `linked` or `unreachable` (`old`: that, for want of the update): a `workers` event says so
 //   /fleet?paired      the paired server is worker desk itself (`self_worker`): its list has no endpoints,
 //                      and vm's chats take input through it while vm is linked
 //   /fleet?icon-refuse=REASON  `workers set_icon` is refused (admin_only, coordinator_unreachable)
@@ -106,12 +106,12 @@ export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
 const workers = (own = false) =>
   ([
     { ...WORKER, url: fleet.url, state: "linked" },
-    { ...VM, state: fleet.vm },
+    { ...VM, ...(fleet.vm === "old" ? { state: "unreachable", needs_update: true } : { state: fleet.vm }) },
     ...fleet.runs.map((run) => ({ ...run, state: "linked", run: RUN_KIND })),
-  ] as { id: string; name: string; url?: string; state: string }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id] ?? "linux", ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}), ...(own && fleet.down ? { state: "unreachable" } : {}) }));
+  ] as { id: string; name: string; url?: string; state: string; needs_update?: boolean }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id] ?? "linux", ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}), ...(own && fleet.down ? { state: "unreachable" } : {}) }));
 
 /** The computer chat `topic` runs on, while it is off. */
-export const offWorker = (topic?: J): string | undefined => (topic?.worker?.id === VM.id && fleet.vm === "unreachable" ? VM.name : undefined);
+export const offWorker = (topic?: J): string | undefined => (topic?.worker?.id === VM.id && fleet.vm !== "linked" ? VM.name : undefined);
 /** Whether the endpoint socket `ws` is on is worker desk's own app. */
 const onWorker = (ws: Socket) => !!ws.data.worker || fleet.paired;
 

@@ -22,7 +22,7 @@ use std::{
 };
 use tungstenite::{Message, WebSocket};
 use vendetta_protocol::rpc::coordinator::{
-    CALLS_PROTOCOL, Release, ReleaseManifest, Rollout, RolloutPhase, RolloutWorker, UpdateState,
+    Release, ReleaseManifest, Rollout, RolloutPhase, RolloutWorker, UpdateState, WORKERS_PROTOCOL,
 };
 use vendetta_protocol_rt::write_private;
 
@@ -677,7 +677,7 @@ fn left_out_lines(rollout: &Rollout) -> String {
         if host.cut_off {
             let _ = write!(
                 lines,
-                "; the release changes the link protocol (from {} to {CALLS_PROTOCOL} or newer), so it {}",
+                "; the release changes the link protocol (from {} to {WORKERS_PROTOCOL} or newer), so it {}",
                 host.link_protocol,
                 if host.run {
                     "can no longer be reached"
@@ -998,7 +998,7 @@ mod tests {
         // Last linked by a protocol calls no longer go over.
         fleet.restart(|rollout| {
             for host in &mut rollout.left_out {
-                host.link_protocol = CALLS_PROTOCOL - 1;
+                host.link_protocol = WORKERS_PROTOCOL - 1;
             }
         });
         fleet.on_the_release();
@@ -1027,10 +1027,10 @@ mod tests {
         // the coordinator that starts the next one.
         fleet.restart(|rollout| {
             rollout.phase = RolloutPhase::Done;
-            rollout.left_out[0].link_protocol = CALLS_PROTOCOL - 1;
+            rollout.left_out[0].link_protocol = WORKERS_PROTOCOL - 1;
         });
         let next = fleet.rollouts.start(&fleet.registry, "r1").unwrap();
-        assert_eq!(next.left_out[0].link_protocol, CALLS_PROTOCOL - 1);
+        assert_eq!(next.left_out[0].link_protocol, WORKERS_PROTOCOL - 1);
         assert!(next.left_out[0].cut_off);
     }
 }

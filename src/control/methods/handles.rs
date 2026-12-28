@@ -265,12 +265,20 @@ impl vendetta_people::people::sandboxes::route::Handle for Control {
         Ok(sent.map(serde_json::to_value).transpose()?)
     }
 
-    fn stops_in_sandbox(
+    fn stop_begins(
         &mut self,
         chat: &vendetta_people::people::sandboxes::route::saved::Chat,
-        begins: bool,
+    ) -> Vec<String> {
+        conversation::inbox::stop_begins(chat)
+    }
+
+    fn stop_over(
+        &mut self,
+        chat: &vendetta_people::people::sandboxes::route::saved::Chat,
+        waited: &[String],
+        ends: bool,
     ) {
-        conversation::inbox::stops_in_sandbox(self, chat, begins);
+        conversation::inbox::stop_over(self, chat, waited, ends);
     }
 
     fn save_first_for_sandbox(

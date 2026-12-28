@@ -60,8 +60,10 @@ pub trait Handle: crate::people::handle::Handle {
         chat: Option<saved::Chat>,
         args: &Value,
     ) -> Result<Option<Value>>;
-    /// A stop of the chat's agent begins, or, not `begins`, did not end it.
-    fn stops_in_sandbox(&mut self, chat: &saved::Chat, begins: bool);
+    /// A stop of the chat's agent begins: nothing is given to it meanwhile. The messages that wait.
+    fn stop_begins(&mut self, chat: &saved::Chat) -> Vec<String>;
+    /// That stop is over. When the agent `ends`, it takes back those that waited as it began.
+    fn stop_over(&mut self, chat: &saved::Chat, waited: &[String], ends: bool);
     /// Saves the first message of the conversation a create begins: whether it is saved.
     fn save_first_for_sandbox(
         &mut self,

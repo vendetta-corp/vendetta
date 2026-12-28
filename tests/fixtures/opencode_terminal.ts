@@ -9,7 +9,8 @@ import { changed } from "./solid";
 
 export type Session = {
   parentID?: string; title?: string; agent?: string; model?: { id: string }; outcome?: string;
-  running?: boolean; messages?: object[]; permissions?: object[]; forms?: { id: string; sessionID: string }[];
+  /** `queue`: the ids of the messages that wait. */
+  running?: boolean; messages?: object[]; queue?: string[]; permissions?: object[]; forms?: { id: string; sessionID: string }[];
 };
 /** `jobs` and `shells`: what the service runs in the background. */
 export type State = {
@@ -24,14 +25,17 @@ export type State = {
   shells?: { id: string; status: string; pid?: number; file?: string; metadata: { sessionID?: string } }[];
 };
 /** `created`: a subagent's session. */
-export type Message = { state?: State; started?: string; created?: { sessionID: string; parentID?: string }; fail?: string; hold?: string; stop?: true };
+export type Message = { state?: State; event?: { type: string; data: object }; started?: string; created?: { sessionID: string; parentID?: string }; fail?: string; hold?: string; stop?: true };
 
 let state: State = JSON.parse(process.argv[2]);
 // As on a Mac, where this program names processes.
 if (process.argv[3]) Object.assign(kernel, { proc: "/nowhere", argv: [process.argv[3]] });
 let fail = "", hold = "", release = () => {}, fresh = new Set<string>();
 const heard: Record<string, Set<(event: object) => void>> = Object.fromEntries(
-  ["session.execution.started", "session.created", "session.deleted"].map(type => [type, new Set()]));
+  ["session.execution.started", "session.created", "session.deleted", "permission.asked", "permission.replied",
+    "session.inbox.delivered", "session.inbox.cancelled", "session.shell.started", "session.skill.activated", "session.synthetic",
+    "session.step.streamed", "session.step.ended", "session.step.failed", "session.tool.success", "session.tool.failed",
+    "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"].map(type => [type, new Set()]));
 const tell = (type: string, data: object) => { for (const run of heard[type]) run({ data }); };
 const of = (id: string) => state.sessions[id];
 const call = (method: string) => async (input: any) => {
@@ -96,9 +100,15 @@ const context = {
     },
     // Answered once its plugins are loaded.
     command: async (input: object) => { await call("command")(input); throw Object.assign(new Error("None"), { _tag: "CommandNotFoundError" }); },
+    inbox: { list: async ({ sessionID }: any) => (of(sessionID)?.queue ?? []).map(id => ({ id })) },
     switchModel: call("switchModel"), remove: call("remove"), prompt: call("prompt"), interrupt: call("interrupt"),
     form: { reply: call("form.reply"), cancel: call("form.cancel") },
-  } },
+  }, message: { list: async ({ sessionID, limit, order, cursor }: any) => {
+    if (fail === "message.list") throw new Error("The service refused");
+    if (!cursor && order !== "desc") throw new Error("Unexpected order");
+    const from = Number(cursor ?? 0), all = [...of(sessionID)?.messages ?? []].reverse();
+    return { data: structuredClone(all.slice(from, from + limit)), cursor: from + limit < all.length ? { next: String(from + limit) } : {} };
+  } } },
 };
 
 const records = () => {
@@ -110,14 +120,15 @@ const settled = async () => {
   await Promise.all([...listeners.values()].map(({ ready }) => ready));
   await new Promise(setImmediate);
 };
-const dispose = await (terminal.setup as unknown as (context: object) => () => void)(context);
+const dispose = await (terminal.setup as unknown as (context: object) => () => Promise<void>)(context);
 process.on("message", async (message: Message) => {
   if (message.state) { state = message.state; changed(); }
   if (message.started) tell("session.execution.started", { sessionID: message.started });
   if (message.created) tell("session.created", message.created);
+  if (message.event) tell(message.event.type, message.event.data);
   if (message.fail !== undefined) fail = message.fail;
   if (message.hold !== undefined) { hold = message.hold; release(); }
-  if (message.stop) { dispose(); process.disconnect!(); }
+  if (message.stop) { await dispose(); process.disconnect!(); }
   else { await settled(); process.send!({ took: true }); }
 });
 // Its record, if it wrote one before its bridge was open.

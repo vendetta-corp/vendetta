@@ -312,6 +312,10 @@ impl Harness for Served {
             "unsupported: {} has no message log yet",
             self.kit.id
         );
+        // What the plugin wrote is no part of what the conversation goes on from.
+        if self.kit.capabilities.plugin_transcripts {
+            return Ok(None);
+        }
         transcripts::session_files(self.transcripts()?, session)
     }
 

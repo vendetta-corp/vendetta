@@ -530,6 +530,10 @@ pub struct AgentMessages {
     /// from then on (Unix ms), or once its process ended, gives it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_until_ms: Option<i64>,
+    /// Vendetta's plugin writes its harness's transcripts (`plugin_transcripts`), and none is there
+    /// of this conversation.
+    #[serde(default, skip_serializing_if = "off")]
+    pub unwritten: bool,
 }
 
 /// One completed reply.

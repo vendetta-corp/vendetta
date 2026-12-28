@@ -466,6 +466,12 @@ impl Message {
         })
     }
 
+    /// Whether it was last given to this process.
+    pub fn went_to(&self, pid: u32, start: &str) -> bool {
+        let to = self.kept.to.as_ref();
+        to.is_some_and(|(its, began)| *its == pid && began == start)
+    }
+
     /// Notes what came of it, unless its row went on since it was read; whether it was noted.
     pub fn settle(&self, to: State, why: Option<&str>) -> Result<bool, Error> {
         let log = log()?;

@@ -587,6 +587,101 @@ final class ComputersTests: XCTestCase {
         XCTAssertFalse(queue.holds(share.id))
     }
 
+    /// Written with the server away, over a restart of the app: each goes once, in the order written, the clip and the
+    /// voice note too, and one cancelled never.
+    func testWhatWasWrittenOfflineGoesByItselfOnceInOrder() async throws {
+        MockSocket.uploads.chunk = 4096
+        let first = await started()
+        MockFleet.setDown(true)
+        await until("offline") { !first.model.isOnline }
+        let voice = OutgoingAttachment(kind: .voice, mime: "audio/mp4", data: Data("speech".utf8), fileName: nil, duration: 2)
+        first.model.send(text: "waits one", topic: "t-running", attachments: [try clip()])
+        first.model.send(text: "", topic: "t-running", attachments: [voice])
+        first.model.send(text: "waits two", topic: "t-running", attachments: [])
+        first.model.send(text: "thought better", topic: "t-running", attachments: [])
+        first.model.send(text: "waits three", topic: "t-running", attachments: [])
+        let texts = ["waits one", "waits two", "thought better", "waits three"]
+        await until("they wait") { texts.allSatisfy { self.message(first.model, $0)?.isHeld == true } }
+        XCTAssertNil(message(first.model, "waits two")?.error)
+        let regretted = try XCTUnwrap(message(first.model, "thought better"))
+        XCTAssertTrue(first.model.canCancel(regretted))
+        first.model.cancelWaiting(regretted)
+        XCTAssertNil(message(first.model, "thought better"))
+        let before = MockSocket.sends.count
+        XCTAssertEqual(texts.map(sends), [0, 0, 0, 0])
+        first.model.leave()
+
+        let again = launch()
+        again.model.start()
+        await until("kept over the restart") { self.message(again.model, "waits three")?.isHeld == true }
+        MockFleet.setDown(false)
+        await online(again)
+        await until("they went") { self.message(again.model, "waits three")?.delivery == .accepted }
+        let went = MockSocket.sends.dropFirst(before)
+        XCTAssertEqual(went.map { $0["text"].string ?? "" }, ["waits one", "", "waits two", "waits three"])
+        XCTAssertEqual(Set(went.compactMap { $0["client_id"].string }).count, 4)
+        XCTAssertTrue(again.model.state.held.isEmpty)
+    }
+
+    /// Written as the link dies, before the app knows: the second doesn't pass the first on the next link.
+    func testWhatWasWrittenAsTheLinkDiedGoesInOrder() async throws {
+        let computers = await started()
+        let home = computers.model
+        MockFleet.setDown(true)
+        let texts = ["dying one", "dying two", "dying three"]
+        for text in texts { home.send(text: text, topic: "t-running", attachments: []) }
+        await until("the first waits") { self.message(home, texts[0])?.isHeld == true }
+        MockFleet.setDown(false)
+        await until("all went") { self.message(home, texts[2])?.delivery == .accepted }
+        XCTAssertEqual(MockSocket.sends.suffix(3).compactMap { $0["text"].string }, texts)
+        XCTAssertEqual(texts.map(sends), [1, 1, 1])
+    }
+
+    /// The coordinator answers, but the chat's computer is away: its messages wait on, voice notes' audio kept however many.
+    func testWhatWaitsForAComputerThatIsAwayGoesOnceItIsBack() async throws {
+        defer { MockFleet.setVmLinked(true) }
+        let computers = await started()
+        let home = computers.model
+        MockFleet.setDown(true)
+        await until("offline") { !home.isOnline }
+        home.send(text: "for vm", topic: "t-running", attachments: [])
+        for _ in 0..<22 {
+            let voice = OutgoingAttachment(kind: .voice, mime: "audio/mp4", data: Data("speech".utf8), fileName: nil, duration: 2)
+            home.send(text: "", topic: "t-running", attachments: [voice])
+        }
+        await until("they wait") { home.state.held.count == 23 }
+        home.keepVoiceNotesBounded()
+        let blobs = home.state.messages["t-running"]?.filter(\.isHeld).flatMap(\.blobs) ?? []
+        XCTAssertEqual(blobs.filter { home.blobs.isKept($0.id) }.count, 22)
+        MockFleet.setVmLinked(false)
+        MockFleet.setDown(false)
+        await online(computers)
+        await until("vm is away") { home.unreachableWorker(home.state.topics["t-running"]) != nil }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(sends("for vm"), 0)
+        XCTAssertEqual(message(home, "for vm")?.isHeld, true)
+        MockFleet.setVmLinked(true)
+        await until("they went") { home.state.held.isEmpty && self.message(home, "for vm")?.delivery == .accepted }
+        XCTAssertEqual(sends("for vm"), 1)
+    }
+
+    /// The clip's upload loses its server: it waits, and goes on from there, before what was written after it.
+    func testAClipWhoseServerGoesAwayWaitsAndGoesFirst() async throws {
+        MockSocket.uploads.chunk = 4096
+        let computers = await started()
+        let home = computers.model
+        MockFleet.setDown(true)
+        await until("offline") { !home.isOnline }
+        home.send(text: "clip first", topic: "t-running", attachments: [try clip()])
+        home.send(text: "then words", topic: "t-running", attachments: [])
+        XCTAssertEqual(message(home, "clip first")?.isHeld, true)
+        XCTAssertEqual(message(home, "then words")?.isHeld, true, "behind the clip, at once")
+        MockFleet.setDown(false)
+        await until("both went") { self.message(home, "then words")?.delivery == .accepted }
+        XCTAssertEqual(MockSocket.sends.suffix(2).compactMap { $0["text"].string }, ["clip first", "then words"])
+        XCTAssertEqual(sends("clip first"), 1)
+    }
+
     /// An answer from the lock screen connects to the coordinator behind the computer on screen, whose shares these are.
     func testALockScreenAnswerLeavesTheSharesToTheComputerOnScreen() async throws {
         let computers = await started()

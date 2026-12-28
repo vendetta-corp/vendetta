@@ -2,8 +2,8 @@
 
 use super::{
     Arc, CalledBy, Context, Control, HISTORY_REPLY, HistoryInputs, HistoryReply, METHODS, Result,
-    agents_launched, bump_state_generation, is_read_method, mark_pictures, recent_read,
-    scan::CHANGES_AGENTS, state_generation,
+    agents_launched, bump_state_generation, mark_pictures, recent_read, scan::CHANGES_AGENTS,
+    state_generation,
 };
 use serde_json::{Value, json};
 
@@ -120,7 +120,7 @@ impl Control {
             self.require_owner_decision(name)?;
         }
         // Only a caller's own call: one the worker makes while serving another stays here.
-        if self.depth == 0 && !self.local_only && !self.coordinator_link {
+        if self.depth == 0 && self.sees_fleet() {
             match crate::worker::fleet::route(self, name, &arguments) {
                 Ok(Some(mut result)) => {
                     // Other workers' entries come without pictures: this worker's own.
@@ -146,7 +146,7 @@ impl Control {
 
     /// Whether the caller's own calls reach the other workers of the fleet.
     pub(super) fn sees_fleet(&self) -> bool {
-        !self.local_only && !self.coordinator_link
+        !self.local_only && !self.coordinator_link && !self.whole_calls
     }
 
     /// [`Self::call`] without other workers: this worker's own answer with
@@ -182,7 +182,7 @@ impl Control {
         if CHANGES_AGENTS.contains(&name) {
             agents_launched();
         }
-        if !is_read_method(name) {
+        if !vendetta_protocol::reach::is_read_method(name) {
             bump_state_generation();
         }
         // Drawn pictures, on this worker's and its sandboxes' and people's entries alike.

@@ -10,7 +10,7 @@ import { readLocal, writeLocal } from "../../model/storage";
 import { store, useApp } from "../../model/store";
 import { QueueDialog } from "../Bars";
 import { Button, StateGlyph, cx } from "../common";
-import { CANCEL_WAITING, SEND_NOW } from "../MessageRow";
+import { SEND_NOW } from "../MessageRow";
 import { ProgressList } from "../Progress";
 import { StartCard } from "../Start";
 import { SubagentList } from "../Subagents";
@@ -46,13 +46,13 @@ function useWaiting(topic: string, running: boolean) {
   const act = async (card: chat.QueuedCard, action: Action) => {
     if (action === "edit") return setOrdering(true);
     setBusy(card.id);
-    // A waiting prompt's card stays pressed until the agent answers; a queue item's returns when the worker has.
+    // One that waits in this browser goes at once; another waiting prompt's card stays pressed until the agent answers; a queue item's returns when the worker has.
     if (card.waits === "queue") {
       await store.queue("remove", topic, { id: card.id });
       setBusy(undefined);
     } else {
       const message = messages?.find((m) => m.id === card.id);
-      if (!message || !store.press(action === "send_now" ? { text: "Send now", data: SEND_NOW } : { text: "Cancel", data: CANCEL_WAITING }, message)) setBusy(undefined);
+      if (!message || !(action === "send_now" ? store.press({ text: "Send now", data: SEND_NOW }, message) : store.cancelWaiting(message))) setBusy(undefined);
     }
   };
   return { cards, paused, busy, act, ordering, setOrdering };
@@ -60,7 +60,7 @@ function useWaiting(topic: string, running: boolean) {
 
 type Waiting = ReturnType<typeof useWaiting>;
 
-/** Messages the agent has not read yet, and what each can still do: nothing while its host is out of reach (`away`). `headed`: the list stands under its own "Queued". */
+/** Messages the agent has not read yet, and what each can still do: while its host is out of reach (`away`), only Cancel on one that waits here. `headed`: the list stands under its own "Queued". */
 function QueuedMessages({ cards, busy, act, away, headed = false }: Pick<Waiting, "cards" | "busy" | "act"> & { away: boolean; headed?: boolean }) {
   return (
     <ul className="queued" aria-label="Queued messages">
@@ -68,7 +68,7 @@ function QueuedMessages({ cards, busy, act, away, headed = false }: Pick<Waiting
         <li key={card.id} className="queued__card">
           {(card.sending || card.reason || !headed) && <span className="queued__label">{card.sending ? "Sending" : (card.reason ?? "Queued")}</span>}
           <span className="queued__text">{card.text}</span>
-          {card.actions.length > 0 && !away && (
+          {card.actions.length > 0 && (!away || card.waits === "device") && (
             <span className="queued__actions">
               {card.actions.includes("send_now") && (
                 <button type="button" disabled={busy === card.id} title="Stop the agent's turn so this message goes now" onClick={() => void act(card, "send_now")}>

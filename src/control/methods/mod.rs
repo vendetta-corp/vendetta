@@ -52,15 +52,16 @@ pub(in crate::control::methods) use handoff::{Handoff, name_arguments};
 #[cfg(test)]
 pub(crate) use scan::scan_generation_for_test;
 pub(in crate::control::methods) use scan::{
-    HISTORY_REPLY, HistoryInputs, HistoryReply, Identity, Scan, bump_state_generation,
-    is_read_method, recent_read, scan_generation, state_generation,
+    HISTORY_REPLY, HistoryInputs, HistoryReply, Identity, Scan, bump_state_generation, recent_read,
+    scan_generation, state_generation,
 };
 #[cfg(test)]
 pub(in crate::control::methods) use scan::{RELAYED_READ, Scans, launch_generation};
-pub(crate) use scan::{agents_launched, changes_nothing, invalidate_scans, reads_recent_scan};
+pub(crate) use scan::{agents_launched, invalidate_scans};
 pub(in crate::control::methods) use team_ops::{MAX_TEAM_CALL, conversation_of, pins_view, place};
 #[cfg(test)]
 pub(in crate::control::methods) use team_ops::{known, pinned_conversation, unlisted};
+pub(crate) use vendetta_protocol::reach::{changes_nothing, reads_recent_scan};
 
 pub(crate) struct Control {
     terminals: Arc<vendetta_agents::terminals::terminal::Terminals>,
@@ -157,6 +158,8 @@ pub(crate) struct Control {
     /// The coordinator's link: other workers' calls, answered with this
     /// worker's own entries only, never the fleet's it got back.
     coordinator_link: bool,
+    /// Every call is this worker's own to run: [`Self::whole_calls`].
+    whole_calls: bool,
     /// Whether the linked caller is an owner worker.
     linked_owner: bool,
     /// The coordinator's link asks for one who is not the owner on the worker
@@ -225,6 +228,7 @@ impl Control {
             fleet_handles: Default::default(),
             without_peers: false,
             coordinator_link: false,
+            whole_calls: false,
             linked_owner: false,
             for_agent: false,
             sandboxes_only: false,
@@ -337,6 +341,13 @@ impl Control {
     /// coordinator's link: for what this worker tells the owner's app there.
     pub(super) fn with_people(mut self, people: bool) -> Self {
         self.without_peers &= !people;
+        self
+    }
+
+    /// Holds this connection's calls to what this worker runs itself: the
+    /// coordinator read whose each is, and asks the others itself.
+    pub(super) fn whole_calls(mut self, whole: bool) -> Self {
+        self.whole_calls = whole;
         self
     }
 

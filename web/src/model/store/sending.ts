@@ -9,7 +9,7 @@ import { type SendDelivery } from "../session";
 import { keptVoice, writeHere } from "../storage";
 import { UploadFailed, UploadStopped, uploads as uploaded } from "../upload";
 import type { AppStore } from "../store";
-import { type LostSend, CHAT_AWAY, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, uploadId, uploads } from "./types";
+import { type LostSend, CANCEL_WAITING, CHAT_AWAY, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, UNREADABLE, uploadId, uploads } from "./types";
 
 export class SendingSlice {
   /** Sends a message as the owner; `page` names the page it came from. Returns its client ID. */
@@ -24,50 +24,101 @@ export class SendingSlice {
     // Its photo references show as chips while it goes, as Vendetta's copy will.
     const clientId = this.stage(photoOutgoing(trimmed, mentions, attachments.length), topic, replyTo, attachments, page, sameAs);
     if (mentions.length) this.firstSent.set(clientId, { ...this.firstSent.get(clientId), mentions });
-    if (attachments.length) {
-      this.record([clientId]);
-      this.preparing.add(clientId);
-    }
-    (async () => {
-      const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
-      if (trimmed) frame.text = trimmed;
-      if (mentions.length) frame.mentions = mentions;
-      if (typeof replyTo === "string") frame.reply_to = replyTo;
-      else if (replyTo) frame.progress_item = { plan: replyTo.plan, item: replyTo.item };
-      if (page) frame.page = page.blob;
-      if (attachments.length) {
-        // Taken meanwhile, it goes no more, in a chat a snapshot set aside too; one a restart lost
-        // does, and one found nowhere.
-        const going = () => {
-          const shown = chat.findLocal(this.state, clientId);
-          return shown ? shown.delivery === "sending" : (chat.asideSending(this.state, clientId) ?? true);
-        };
-        try {
-          await this.uploadFiles(attachments, (fraction) => this.setUploading(clientId, fraction), clientId);
-        } catch (error) {
-          this.lostUploading.delete(clientId);
-          this.setUploading(clientId, undefined);
-          // Stopped by the owner, or failed: it waits, failed, for Send again, which resumes it.
-          if (this.leaving) this.held.add(clientId);
-          else if (going()) this.failLocal(clientId, error instanceof UploadStopped ? "Upload stopped" : error instanceof UploadFailed ? error.message : "It could not be uploaded.");
-          return;
-        }
-        this.setUploading(clientId, undefined);
-        frame.attachments = await uploads(attachments);
-        if (!this.lostUploading.delete(clientId) && !going()) return;
-        // Its chat may have another ID by now, or none while it is set aside.
-        const shown = chat.findLocal(this.state, clientId);
-        if (shown) frame.topic = shown.topic ?? null;
-        else if (chat.asideSending(this.state, clientId) !== undefined) return this.failLocal(clientId, CHAT_AWAY);
-      }
-      if (typeof replyTo === "string") {
-        const entry = chat.replyEntry(this.state, (frame.topic as string | null) ?? undefined, replyTo);
-        if (entry) frame.reply_entry = entry;
-      }
-      await this.sendOwned(frame, clientId);
-    })().finally(() => this.preparing.delete(clientId));
+    const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
+    if (trimmed) frame.text = trimmed;
+    if (mentions.length) frame.mentions = mentions;
+    if (typeof replyTo === "string") {
+      frame.reply_to = replyTo;
+      const entry = chat.replyEntry(this.state, topic, replyTo);
+      if (entry) frame.reply_entry = entry;
+    } else if (replyTo) frame.progress_item = { plan: replyTo.plan, item: replyTo.item };
+    // A page hears at once when it was not sent, and asks again itself.
+    if (page) frame.page = page.blob;
+    else this.state = chat.keepSend(this.state, clientId, frame);
+    if (!this.waits(clientId, attachments)) void this.deliver(frame, clientId, attachments);
     this.scheduleSave();
     return clientId;
+  }
+
+  /** Whether a message waits rather than goes: earlier ones of its chat wait, or its server is away and it has files to upload. Others wait once the link was checked (`sendOwned`). */
+  waits(this: AppStore, clientId: string, attachments: Outgoing[]): boolean {
+    this.state = !this.isOnline && attachments.some(uploaded) ? chat.hold(this.state, clientId) : chat.holdBehind(this.state, clientId);
+    const message = chat.findLocal(this.state, clientId);
+    if (!message || !chat.isHeld(message)) return false;
+    this.keepHeld(clientId);
+    return true;
+  }
+
+  /** Keeps a message that waits, at once: it must survive the page closing right after. */
+  keepHeld(this: AppStore, clientId: string) {
+    this.record([clientId]);
+    this.flush();
+    this.changed();
+  }
+
+  /** Uploads what a message brings, then writes it; one whose server goes away before that waits. */
+  deliver(this: AppStore, frame: Record<string, unknown>, clientId: string, attachments: Outgoing[]): Promise<void> {
+    if (attachments.length) this.record([clientId]);
+    const course = this.uploadAndSend(frame, clientId, attachments).finally(() => {
+      if (this.underWay.get(clientId) === course) this.underWay.delete(clientId);
+    });
+    this.underWay.set(clientId, course);
+    return course;
+  }
+
+  async uploadAndSend(this: AppStore, frame: Record<string, unknown>, clientId: string, attachments: Outgoing[]) {
+    if (attachments.length) {
+      // Taken meanwhile, it goes no more, in a chat a snapshot set aside too; one a restart lost
+      // does, and one found nowhere.
+      const going = () => {
+        const shown = chat.findLocal(this.state, clientId);
+        return shown ? shown.delivery === "sending" : (chat.asideSending(this.state, clientId) ?? true);
+      };
+      try {
+        await this.uploadFiles(attachments, (fraction) => this.setUploading(clientId, fraction), clientId);
+      } catch (error) {
+        this.lostUploading.delete(clientId);
+        this.setUploading(clientId, undefined);
+        // Its server went away, or the owner leaves it: it waits. Stopped by the owner, or failed: Send again resumes it.
+        if (this.leaving || (!this.isOnline && !(error instanceof UploadStopped))) this.holdOr(clientId, "It could not be uploaded.");
+        else if (going()) this.failLocal(clientId, error instanceof UploadStopped ? "Upload stopped" : error instanceof UploadFailed ? error.message : "It could not be uploaded.");
+        return;
+      }
+      this.setUploading(clientId, undefined);
+      const read = await uploads(attachments).catch(() => this.readKept(clientId, attachments));
+      if (!read) return this.failLocal(clientId, UNREADABLE);
+      frame.attachments = read;
+      if (!this.lostUploading.delete(clientId) && !going()) return;
+      // Its chat may have another ID by now, or none while it is set aside.
+      const shown = chat.findLocal(this.state, clientId);
+      if (shown) frame.topic = shown.topic ?? null;
+      // Set aside with its chat, it goes once that is back.
+      else if (chat.asideSending(this.state, clientId) !== undefined) return this.holdOr(clientId, CHAT_AWAY);
+      if (typeof frame.reply_to === "string") {
+        const entry = chat.replyEntry(this.state, (frame.topic as string | null) ?? undefined, frame.reply_to);
+        if (entry) frame.reply_entry = entry;
+      }
+    }
+    await this.sendOwned(frame, clientId);
+  }
+
+  /** A message's attachments from the copies this browser kept, for a file changed or gone since it was attached. */
+  async readKept(this: AppStore, clientId: string, attachments: Outgoing[]) {
+    const message = chat.findLocal(this.state, clientId);
+    try {
+      const kept = message && (await this.savedAttachments(message));
+      return kept && (await uploads(kept.map((a, index) => ({ ...a, upload: attachments[index]?.upload }))));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Has a message wait for its server; one that can't, as a page's or one written before, fails saying `why`. */
+  holdOr(this: AppStore, clientId: string, why: string) {
+    this.state = chat.hold(this.state, clientId);
+    const message = chat.findLocal(this.state, clientId);
+    if (message ? chat.isHeld(message) : chat.asideHeld(this.state, clientId)) this.keepHeld(clientId);
+    else this.failLocal(clientId, why);
   }
 
   /**
@@ -104,19 +155,38 @@ export class SendingSlice {
   }
 
   /**
-   * Sends a frame the owner wrote, checking a silent link first, and fails it
-   * at once when it could not go: offline, it was not sent; a failed write may
+   * Sends a frame the owner wrote, checking a silent link first. Offline, it
+   * waits for its server, but for a page's, which fails at once; a failed write may
    * have reached Vendetta, so it is unconfirmed. One written whose connection
    * drops before Vendetta answers goes again once on the next (`again`), for a day at most
    * (`mayRepeat`). One the server would have known as its files began to go up (`askAgain`)
    * waits for the owner when it no longer would.
    */
-  async sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
+  sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
+    const topic = (frame.topic as string | null) ?? undefined;
+    const course = this.writeOwned(frame, clientId, again, this.writing.get(topic)).finally(() => {
+      if (this.writing.get(topic) === course) this.writing.delete(topic);
+    });
+    this.writing.set(topic, course);
+    return course;
+  }
+
+  /** `sendOwned`, once its chat's one `before` was written; when that one waits instead, it waits behind it. */
+  async writeOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again: boolean, before?: Promise<unknown>): Promise<SendDelivery> {
+    if (before) {
+      await before.catch(() => {});
+      if (this.waits(clientId, [])) {
+        this.goOn(clientId);
+        return "notSent";
+      }
+    }
     const known = (!this.askAgain.delete(clientId) && !again) || this.mayRepeat(clientId);
     if (this.leaving) {
-      this.held.add(clientId);
+      if (chat.findLocal(this.state, clientId)?.unsent) this.holdOr(clientId, UNCONFIRMED);
+      else this.held.add(clientId);
       return "notSent";
     }
+    const first = this.firstSent.get(clientId);
     if (!known) {
       this.unanswered.delete(clientId);
       this.failLocal(clientId, UNCONFIRMED);
@@ -125,23 +195,37 @@ export class SendingSlice {
     this.noteSent(clientId);
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
     if (delivery !== "notSent") this.noteWent(clientId);
+    // Nothing left this browser: however long it waits, the server never had it.
+    else if (first?.at === undefined) this.firstSent.set(clientId, { ...this.firstSent.get(clientId), at: undefined, device: undefined });
+    if (delivery !== "notSent") this.state = chat.wentTo(this.state, clientId);
     // Held as the owner leaves this server, it goes again there; or here, when leaving fails.
     if (this.leaving) {
-      this.held.add(clientId);
+      if (chat.findLocal(this.state, clientId)?.unsent) this.holdOr(clientId, UNCONFIRMED);
+      else this.held.add(clientId);
       return delivery;
     }
-    if (delivery !== "notSent") this.state = chat.wentTo(this.state, clientId);
     if (delivery === "written") this.unanswered.set(clientId, { frame, again });
     else {
       this.unanswered.delete(clientId);
-      this.failLocal(clientId, delivery === "notSent" ? "Offline. Not sent." : UNCONFIRMED);
+      if (delivery === "notSent") {
+        this.holdOr(clientId, "Offline. Not sent.");
+        this.goOn(clientId);
+      } else this.failLocal(clientId, UNCONFIRMED);
     }
     return delivery;
+  }
+
+  /** Has a message just held go when its server answers already: the next link may have come before the last was given up. */
+  goOn(this: AppStore, clientId: string) {
+    const message = chat.findLocal(this.state, clientId);
+    if (message && chat.isHeld(message)) void this.sendWaiting(message.topic);
   }
 
   /** Puts the owner's marked reply in the chat; its pictures and recordings are the marks store's. */
   stageMarked(this: AppStore, clientId: string, message: { topic?: string; text: string; replyTo: string; marks: Wire.Mark[]; marked: Wire.BlobRef[]; spoken?: Wire.Spoken[] }) {
     this.state = chat.addOutgoing(this.state, { clientId, kind: "text", blobs: [], ...message });
+    // What it sends is the marks store's too: only that it never went is kept here.
+    this.state = chat.keepSend(this.state, clientId, {});
     this.scheduleSave();
     this.changed();
   }
@@ -346,7 +430,7 @@ export class SendingSlice {
   discard(this: AppStore, message: Message) {
     if (!message.clientId) return;
     const current = chat.findLocal(this.state, message.clientId);
-    if (current?.delivery !== "failed") return;
+    if (current?.delivery !== "failed" && !(current && chat.isHeld(current))) return;
     this.state = chat.discard(this.state, message.clientId);
     this.unanswered.delete(message.clientId);
     // Its uploads are no longer wanted: Vendetta drops what it holds of them.
@@ -450,10 +534,20 @@ export class SendingSlice {
 
   saveKept(this: AppStore) {
     if (!this.keptReady) return;
-    const { kept, dropped } = boundKept(this.kept, Date.now());
-    this.kept = kept;
+    // One never written to its server is nowhere else: it stays until it goes, fails, or is cancelled.
+    const waits = (id: string) => !!chat.findLocal(this.state, id)?.unsent || chat.asideHeld(this.state, id);
+    const { dropped } = boundKept(this.kept.filter((note) => !waits(note.clientId)), Date.now());
+    const gone = new Set(dropped);
+    this.kept = this.kept.filter((note) => !gone.has(note));
     for (const note of dropped) for (const id of note.blobs) this.blobs.remove(id);
-    void keptVoice.save(kept);
+    void keptVoice.save(this.kept);
+  }
+
+  /** Takes a waiting message back: one that waits in this browser is gone, and Vendetta drops one it holds. */
+  cancelWaiting(this: AppStore, message: Message): boolean {
+    if (!chat.isHeld(message)) return this.press({ text: "Cancel", data: CANCEL_WAITING }, message);
+    this.discard(message);
+    return true;
   }
 
   /** Presses a message's button; false when it could not be sent. */

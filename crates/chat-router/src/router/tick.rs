@@ -398,6 +398,8 @@ impl Router {
         self.note_left(agents);
         self.unknown_since
             .retain(|key, _| agents.iter().any(|agent| &agent.process_key == key));
+        self.unwritten_since
+            .retain(|key, _| agents.iter().any(|agent| &agent.conversation_key == key));
         self.answered_approvals
             .retain(|key| agents.iter().any(|agent| &agent.process_key == key));
         let mut failed = false;

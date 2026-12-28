@@ -452,6 +452,12 @@ pub struct Router {
     pub unknown_since: HashMap<String, Instant>,
     #[cfg(not(feature = "testing"))]
     pub(crate) unknown_since: HashMap<String, Instant>,
+    /// Since when each listed conversation should have a transcript its harness's plugin writes;
+    /// none once it was looked for.
+    #[cfg(feature = "testing")]
+    pub unwritten_since: HashMap<String, Option<Instant>>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) unwritten_since: HashMap<String, Option<Instant>>,
     /// Processes whose permission dialog the owner answered from the app: the
     /// approval is over, whatever they report next; memory only.
     answered_approvals: HashSet<String>,
@@ -668,6 +674,7 @@ impl Router {
             reply_retry: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
             unknown_since: HashMap::new(),
+            unwritten_since: HashMap::new(),
             answered_approvals: HashSet::new(),
             observed: events::Observed::default(),
             fence_seen: HashMap::new(),

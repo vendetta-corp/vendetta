@@ -100,7 +100,7 @@ pub(super) fn by_id(
     if method == "send_message" {
         // Who sends it is the host's to say: a claim is checked as for the
         // host's own agents, and an agent's prompt is its own.
-        let mut args = args.clone();
+        let mut args = saved::callers(args);
         args["origin"] = control.origin_for_sandbox(args.get("origin").cloned())?;
         args["text"] = json!(attributed(
             links,

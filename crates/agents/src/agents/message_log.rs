@@ -16,6 +16,7 @@ mod findings;
 mod given;
 pub mod inbox;
 mod listed;
+mod own;
 mod part;
 pub mod reading;
 pub mod sandboxes;
@@ -110,6 +111,13 @@ struct Noted {
 /// history knows it as deleted for a week still.
 pub fn forget(gone: &[String]) -> std::io::Result<()> {
     let mut done = Ok(());
+    // Also where no log is kept: their plugin writes them all the same.
+    for (harness, session) in gone.iter().filter_map(|one| logged_identity(one)) {
+        if let Err(error) = own::delete(&(harness.into(), session.into())) {
+            eprintln!("Message log: a deleted chat's transcript could not be deleted: {error}");
+            done = Err(error);
+        }
+    }
     // No log was ever kept here.
     if !directory().is_dir() {
         return done;
@@ -1148,7 +1156,12 @@ impl Keeper {
             let path = note.path();
             let conversation = fs::read_to_string(&path)?;
             if let Some((harness, session)) = logged_identity(&conversation) {
-                self.delete(&(harness.to_owned(), session.to_owned()))?;
+                let key = (harness.to_owned(), session.to_owned());
+                self.delete(&key)?;
+                // The note stays until that is gone too.
+                if own::delete(&key).is_err() {
+                    continue;
+                }
             }
             fs::remove_file(&path)?;
         }
@@ -1157,16 +1170,27 @@ impl Keeper {
 
     /// Deletes those the history says were deleted, whose note a crash prevented.
     fn delete_missed(&mut self) -> Result<(), Error> {
-        let missed: Vec<Key> = self
-            .chats
-            .keys()
+        // Of a transcript that was not read yet the log has no chat.
+        let own = own::kept();
+        let missed: BTreeSet<Key> = (self.chats.keys())
+            .chain(&own)
             .filter(|key| !self.targets.contains_key(key) && !is_sandboxes(key))
-            .filter(|(harness, session)| {
-                history::conversation_deleted(harness, session).unwrap_or(false)
+            .filter(|key| {
+                history::conversation_deleted(&key.0, &key.1).unwrap_or(false)
+                    // Of a terminal opened and closed while no worker ran: no chat, and none recorded.
+                    || (own.contains(key)
+                        && !self.chats.contains_key(key)
+                        && !self.without.contains(&key.0)
+                        && own::is_old(key))
             })
             .cloned()
             .collect();
-        missed.iter().try_for_each(|key| self.delete(key))
+        for key in &missed {
+            self.delete(key)?;
+            // Tried again at the next listing.
+            let _ = own::delete(key);
+        }
+        Ok(())
     }
 
     fn delete(&mut self, key: &Key) -> Result<(), Error> {

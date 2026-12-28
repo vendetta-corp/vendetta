@@ -607,7 +607,7 @@ On a coordinator's app, `agents projects` names every place by its worker: the w
 it is relayed through by its name, never `host`, and its sandboxes `WORKER/SANDBOX`, as
 another worker's are. `create` and `project_set` take those names back.
 
-`workers` is `[{id, name, os, icon?, run?, url?, state}]`: every worker of the server's
+`workers` is `[{id, name, os, icon?, run?, url?, state, needs_update?}]`: every worker of the server's
 [coordinator](/building/protocol/#coordinator), absent from a worker with no coordinator. `os` is
 the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`, `apple`,
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
@@ -615,7 +615,8 @@ the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`
 `projects` gives it: its chats carry its name and mark. `url` is its endpoint's `wss://…/v1`, only
 on the coordinator's app, absent for a worker with no app endpoint, or an address where the
 coordinator finds nothing serving, and for a [host](/running/hosts/) a worker made; `state` is `linked` or
-`unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
+`unreachable`, as the coordinator's registry has it, `needs_update` with it when the worker is
+linked but its Vendetta is older than the coordinator's. A worker's app serves the list it last
 heard from the coordinator: while its link is down, every worker reads `unreachable`, itself too.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
 drops off or its icon changes.
@@ -882,6 +883,9 @@ send is lost, and the server tells the device that sent it with `lost
 device's `welcome` or `snapshot`, and again whenever a restart finds more. The
 device sends each again under the same `client_id`, with its attachments, and it
 runs; one it can no longer send shows as not sent.
+
+A client that can't reach the server keeps the message and sends it, once, when it can, each chat's in the
+order written. It keeps no time limit: the server never had it.
 
 Clients send an unanswered text send, `stop`, or `interrupt` again once when
 they reconnect, under the same ID, and a send with attachments too, under its
@@ -1567,7 +1571,7 @@ than the topic's now is not drawn, but an open card.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
-  log, as Claude Code's and omp's do: the row stands with `state` `waiting` until it is read. One typed to
+  log, as Claude Code's, omp's and OpenCode's do: the row stands with `state` `waiting` until it is read. One typed to
   Antigravity stands too, and is read once a record surely is it: of two equal ones that cannot be told apart both
   stay, beside the record. A row's `request`
   is the `client_id` of what an app sent: the live message with it is that row's, whatever its `sources`

@@ -685,6 +685,7 @@ pub fn open_with(
                         batch(cursor.as_deref().unwrap_or("baseline"), &[], false)
                     });
                 result["id"] = args["id"].clone();
+                result["unwritten"] = json!(harness.unwritten);
                 Ok(result)
             }
             "read_agent_progress" => {
@@ -704,6 +705,9 @@ pub fn open_with(
                 });
                 if let Some(agents) = harness.after_todos.take() {
                     harness.agents = agents;
+                    if let Some(inbox) = &harness.hears_todos {
+                        inbox.push(vendetta_protocol::Event::Agents);
+                    }
                 }
                 Ok(result)
             }

@@ -37,6 +37,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<PictureTargets>(),
         typed::<PictureReport>(),
         typed::<PictureRead>(),
+        typed::<ListPictures>(),
         typed::<ToolsCaller>(),
         typed::<ToolsReport>(),
         typed::<ToolsStatus>(),
@@ -849,6 +850,27 @@ request!(PictureRead = "picture_read" => PicturePng);
 pub struct PicturePng {
     /// Base64.
     pub png: String,
+}
+
+/// Which conversations have a drawn picture, for the coordinator to list them
+/// with; none unless a plugin draws here.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListPictures {}
+
+request!(ListPictures = "pictures" => Pictures);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Pictures {
+    #[serde(default)]
+    pub pictures: Vec<PictureOf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PictureOf {
+    pub conversation_key: String,
+    /// Its `id`, as `picture_read` takes it.
+    pub picture: String,
 }
 
 /// The targets the git proxy serves. The plugin that proxies git only.

@@ -689,11 +689,26 @@ pub(in crate::control::methods) fn first_for_sandbox(
 ) -> Option<vendetta_protocol::rpc::launch::Delivered> {
     use vendetta_protocol::rpc::launch::{Delivered, FirstOutcome};
     let chat = args.request.as_deref()?;
-    let message = inbox::find(chat).ok().flatten()?;
-    if !message.in_sandbox() {
-        return None;
-    }
     let end = Instant::now() + Duration::from_millis(args.wait_ms.clamp(1, 15_000));
+    let pause = || std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
+    let message = loop {
+        if inbox::never_opens() {
+            return None;
+        }
+        match inbox::find(chat) {
+            Ok(message) => break message.filter(Message::in_sandbox)?,
+            Err(_) if Instant::now() < end => pause(),
+            // It may be saved here: nothing goes past the log until that can be read.
+            Err(_) => {
+                return Some(Delivered {
+                    outcome: FirstOutcome::Waiting,
+                    reason: Some("Vendetta's saved messages can't be read yet".into()),
+                    conversation_key: None,
+                    row: None,
+                });
+            }
+        }
+    };
     let told = |outcome, reason: Option<&str>, row| Delivered {
         outcome,
         reason: reason.map(str::to_owned),
@@ -722,7 +737,7 @@ pub(in crate::control::methods) fn first_for_sandbox(
             }
             First::Waits | First::Given(_) => {}
         }
-        std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
+        pause();
     }
 }
 
@@ -737,6 +752,10 @@ fn give_to_sandbox(message: &Message, again: bool) -> (Result<Sent>, Went, bool)
     let Some(line) = line else {
         return no(InputBlockReason::Unavailable);
     };
+    // Another that runs it since never had it: what became of it is read from the transcript.
+    if again && !message.went_to(line.process.pid, &line.process.start) {
+        return no(InputBlockReason::Unavailable);
+    }
     let (provider, session) = (&message.harness, &message.session);
     let Some(agent) =
         vendetta_agents::agents::prompts::session_agent(provider, line.process.pid, session)
@@ -1279,22 +1298,34 @@ vendetta_instance::instance_local! {
     static STOPS: Mutex<HashMap<String, Instant>> = Mutex::new(HashMap::new());
 }
 
-/// A Stop of the agent of `chat`, in a sandbox, begins, or, not `begins`, did not end it. It takes
-/// back what still waits, as here.
-pub(in crate::control::methods) fn stops_in_sandbox(
-    control: &Control,
-    chat: &sandboxes::Chat,
-    begins: bool,
-) {
+/// A Stop of the agent of `chat`, in a sandbox, begins, which that may refuse: the messages that wait
+/// for it, which are not given meanwhile.
+pub(in crate::control::methods) fn stop_begins(chat: &sandboxes::Chat) -> Vec<String> {
     let mut stops = STOPS.lock().unwrap();
-    if !begins {
-        stops.remove(&chat.process);
-        return;
-    }
     stops.retain(|_, since| since.elapsed() < STOPPING);
     stops.insert(chat.process.clone(), Instant::now());
     drop(stops);
-    stopped(control, &chat.conversation);
+    let waiting = waiting_for(&chat.conversation).into_iter();
+    waiting.map(|message| message.request).collect()
+}
+
+/// That Stop is over: it takes back what had `waited` as it began, when the agent `ends`. Else all
+/// goes on.
+pub(in crate::control::methods) fn stop_over(
+    control: &Control,
+    chat: &sandboxes::Chat,
+    waited: &[String],
+    ends: bool,
+) {
+    if !ends {
+        STOPS.lock().unwrap().remove(&chat.process);
+        return soon(&chat.conversation);
+    }
+    for message in waiting_for(&chat.conversation) {
+        if waited.contains(&message.request) {
+            take_back(control, &message);
+        }
+    }
 }
 
 /// Whether a Stop of `process` is under way.
@@ -1636,16 +1667,23 @@ pub(in crate::control::methods) fn waits_for_restart(
 
 /// Drops what still waits for a conversation its owner stopped.
 pub(in crate::control::methods) fn stopped(control: &Control, conversation: &str) {
-    let Ok(messages) = inbox::unsettled() else {
-        return;
-    };
-    for message in messages {
-        if message.state == inbox::State::Waiting && message.conversation_key() == conversation {
-            let _ = message.settle(inbox::State::Cancelled, Some("stopped"));
-            if let Ok(Some(now)) = inbox::find(&message.request) {
-                show(control, &now);
-            }
-        }
+    for message in waiting_for(conversation) {
+        take_back(control, &message);
+    }
+}
+
+fn waiting_for(conversation: &str) -> Vec<Message> {
+    let mut messages = inbox::unsettled().unwrap_or_default();
+    messages.retain(|message| {
+        message.state == inbox::State::Waiting && message.conversation_key() == conversation
+    });
+    messages
+}
+
+fn take_back(control: &Control, message: &Message) {
+    let _ = message.settle(inbox::State::Cancelled, Some("stopped"));
+    if let Ok(Some(now)) = inbox::find(&message.request) {
+        show(control, &now);
     }
 }
 
@@ -1906,6 +1944,71 @@ mod tests {
         let sent = take_for_sandbox(&mut owner, Some(chat(true)), &args("another", &[]));
         assert!(sent.unwrap().is_none());
         assert_eq!(inbox::unsettled().unwrap().len(), 3);
+    }
+
+    /// A Stop in a sandbox may be refused: only one that ends the agent takes back what waited, and
+    /// never what its owner sent meanwhile.
+    #[test]
+    fn a_stop_in_a_sandbox_takes_back_what_waited_only_when_it_ends_the_agent() {
+        let desk = Desk::new("sandbox-stops");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        owner.saved_owners = Some(true);
+        let inner = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let process = vendetta_protocol::process_key("boot", BRIDGED, 7, "11");
+        let chat = || sandboxes::Chat {
+            provider: BRIDGED.into(),
+            conversation: vendetta_protocol::sandbox_key("demo", &inner).unwrap(),
+            process: vendetta_protocol::sandbox_key("demo", &process).unwrap(),
+            ended: false,
+            unsure: false,
+        };
+        let say = |owner: &mut Control, request: &str| {
+            let args = json!({"id": "agent-1", "text": "words", "request": request});
+            let args = serde_json::from_value(args).unwrap();
+            assert!(
+                take_for_sandbox(owner, Some(chat()), &args)
+                    .unwrap()
+                    .is_some()
+            );
+        };
+        say(&mut owner, "before");
+        let waited = stop_begins(&chat());
+        assert_eq!(waited, ["before"]);
+        assert!(is_stopping(&chat().process));
+        assert_eq!(stands("before").0, State::Waiting);
+        stop_over(&owner, &chat(), &waited, false);
+        assert!(!is_stopping(&chat().process));
+        assert_eq!(stands("before").0, State::Waiting, "refused");
+
+        let waited = stop_begins(&chat());
+        say(&mut owner, "meanwhile");
+        stop_over(&owner, &chat(), &waited, true);
+        assert_eq!(stands("before").0, State::Cancelled);
+        assert_eq!(stands("meanwhile").0, State::Waiting);
+    }
+
+    /// Its words are never sent past the log, which may have them.
+    #[test]
+    fn a_first_message_waits_while_the_log_cannot_say_whether_it_is_saved() {
+        let desk = Desk::new("sandbox-first-hidden");
+        let _entered = desk.instance.enter();
+        let args = json!({"agent": "a", "prompt": "words", "request": CHAT, "wait_ms": 1});
+        let args = serde_json::from_value(args).unwrap();
+        desk.instance
+            .set_var("VENDETTA_TEST_MESSAGE_LOG_OPEN_MS", "1");
+        message_log::begin();
+        assert!(inbox::find(CHAT).is_err());
+        let told = first_for_sandbox(&args).expect("not another way");
+        assert_eq!(
+            told.outcome,
+            vendetta_protocol::rpc::launch::FirstOutcome::Waiting
+        );
+        // Open, it says that none is saved here.
+        desk.instance
+            .set_var("VENDETTA_TEST_MESSAGE_LOG_OPEN_MS", "20000");
+        let _owner = desk.begin();
+        assert!(first_for_sandbox(&args).is_none());
     }
 
     #[test]

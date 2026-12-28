@@ -3,6 +3,9 @@
 //! that asks and the coordinator that keeps a call to ask it again both read it.
 
 use super::Unsent;
+use anyhow::Result;
+use serde_json::Value;
+use std::time::{Duration, Instant};
 use vendetta_protocol::{
     WORKER_STARTING,
     rpc::coordinator::{COORDINATOR_UNREACHABLE, STILL_RUNS, WORKER_REMOVED, WORKER_UNCERTAIN},
@@ -38,6 +41,40 @@ pub fn settles(error: &anyhow::Error) -> bool {
 /// Whether the worker asked again says that the first ask runs there.
 pub fn still_runs(error: &anyhow::Error) -> bool {
     format!("{error:#}").contains(STILL_RUNS)
+}
+
+/// How long a call that was cut off is asked again, past the last word that it
+/// still runs: a link comes back within it. `VENDETTA_TEST_FLEET_REASK_MS` in a test.
+const REASK: Duration = Duration::from_secs(10);
+const AGAIN: Duration = Duration::from_millis(200);
+
+/// The answer of a call under a request id that ended with `error`, which may
+/// have run: `ask` asks it again until `end`, its time left given, or says that
+/// there is no way to ask now.
+pub fn ask_again(
+    error: anyhow::Error,
+    end: Instant,
+    mut ask: impl FnMut(Duration) -> Option<Result<Value>>,
+) -> Result<Value> {
+    let reask = vendetta_protocol::deadline("FLEET_REASK", REASK);
+    let mut until = Instant::now() + reask;
+    loop {
+        std::thread::sleep(AGAIN);
+        let now = Instant::now();
+        if now >= end.min(until) {
+            return Err(error);
+        }
+        match ask(end - now) {
+            None => {}
+            Some(Err(again)) if !settles(&again) => {
+                // Its first ask is there: the answer is worth the whole time.
+                if still_runs(&again) {
+                    until = Instant::now() + reask;
+                }
+            }
+            Some(answer) => return answer,
+        }
+    }
 }
 
 #[cfg(test)]

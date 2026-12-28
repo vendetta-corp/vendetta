@@ -394,6 +394,8 @@ export interface Message {
   receipt?: Wire.Receipt;
   /** While it waits, Vendetta can still keep it from the agent: Cancel takes it back. */
   cancellable?: boolean;
+  /** The `send` of one never written to a server, as JSON (`isHeld`). */
+  unsent?: string;
   error?: string;
   /** Why the worker refused it, on a `rejected` one; several reasons on their own lines. */
   reason?: string;

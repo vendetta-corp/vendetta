@@ -47,8 +47,8 @@ export const asking = once((state, topic, agent): Asking | undefined => {
 export interface QueuedCard {
   id: string;
   text: string;
-  /** "queue": goes after the turn (`queue` requests); "harness": the agent's harness has it (`press`). */
-  waits: "queue" | "harness";
+  /** "queue": goes after the turn (`queue` requests); "harness": the agent's harness has it (`press`); "device": this browser, until its server answers. */
+  waits: "queue" | "harness" | "device";
   sending: boolean;
   /** What it waits for, in place of "Queued", where Vendetta knows it. */
   reason?: string;

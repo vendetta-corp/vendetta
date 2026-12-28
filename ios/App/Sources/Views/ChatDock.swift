@@ -372,7 +372,7 @@ struct QueuedCardView: View {
             Text(card.text).secondFont().foregroundStyle(Quiet.ink).lineLimit(lines)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(moves)
-            let actions = model.outOfReach(model.feed(topic).topic) == nil ? card.actions : []
+            let actions = card.waits == .device || model.outOfReach(model.feed(topic).topic) == nil ? card.actions : []
             HStack(spacing: 20) {
                 if card.sending || card.reason != nil || !headed {
                     Text(card.sending ? "Sending" : card.reason ?? "Queued").font(.footnote).foregroundStyle(Quiet.muted)
@@ -394,7 +394,7 @@ struct QueuedCardView: View {
         case .sendNow: "Send now"
         case .edit: "Edit"
         // A prompt its harness holds is cancelled, as its mark in the chat then says.
-        case .remove: card.waits == .harness ? "Cancel" : "Remove"
+        case .remove: card.waits == .queue ? "Remove" : "Cancel"
         }
     }
 
@@ -403,6 +403,8 @@ struct QueuedCardView: View {
         switch (action, card.waits) {
         case (.edit, _): edit()
         case (.remove, .queue): Task { await model.queue("remove", topic: topic, id: card.id) }
+        case (.remove, .device):
+            if let message = model.state.find(topic, id: card.id) { model.cancelWaiting(message) }
         case (.remove, .harness): model.pressWaiting(card.id, topic: topic, data: "n:cancel")
         case (.sendNow, _): model.pressWaiting(card.id, topic: topic, data: "n:now")
         }

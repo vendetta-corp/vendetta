@@ -55,7 +55,7 @@ async function quietPast15s(page: Page) {
 
 test.setTimeout(60_000);
 
-test("a send on a dead link, with no fresh one to be had, reads Offline. Not sent. within about 11 s", async ({ page }) => {
+test("a send on a dead link, with no fresh one to be had, waits, saying so within about 11 s, and goes once", async ({ page }) => {
   // The page's clock runs as usual until the retry tap holds it.
   await page.clock.install();
   await open(page, "#/topic/t4");
@@ -63,8 +63,8 @@ test("a send on a dead link, with no fresh one to be had, reads Offline. Not sen
   // Quiet past 15 s, the link must prove itself before a send goes.
   await quietPast15s(page);
   const at = await send(page, "Are you there?");
-  const failed = mine(page, "Are you there?").locator(".failed-mark");
-  await expect(failed).toContainText("Offline. Not sent.", { timeout: 15_000 });
+  const waits = mine(page, "Are you there?").locator(".receipt");
+  await expect(waits).toContainText("Its chat can't be reached. It goes by itself once it can.", { timeout: 15_000 });
   const took = (Date.now() - at) / 1000;
   expect(took).toBeGreaterThan(10);
   expect(took).toBeLessThan(13.5);
@@ -75,9 +75,9 @@ test("a send on a dead link, with no fresh one to be had, reads Offline. Not sen
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/offline-desktop.png` });
   await clearAndTapRetry(page);
   await expect(page.locator(".sidebar .banner")).toHaveCount(0);
-  // Not sent, it goes again at once.
-  await failed.click();
-  await expect(mine(page, "Are you there?").locator(".receipt")).toHaveText("Read");
+  // It goes by itself, once.
+  await expect(waits).toHaveText("Read");
+  expect((await link()).heard).toEqual(["Are you there?"]);
 });
 
 test("a send on a link silent past 15 s goes on a fresh one, once", async ({ page }) => {
