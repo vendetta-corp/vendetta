@@ -350,7 +350,7 @@ public struct Topic: Equatable, Sendable, Identifiable {
     /// Whom this person shares the chat with, its project's shares included.
     public var shares: [WireShareTo] = []
     /// A new agent's start, until it is ready: the chat shows it as
-    /// `startView` words it, and its composer queues.
+    /// `startView` words it, and what is sent waits here.
     public var start: WireStart?
     /// Its conversation's hash, as `vendetta://conversation/HASH` and command
     /// mode's `looking_at` name it, while it has one.

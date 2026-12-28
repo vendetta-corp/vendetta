@@ -783,7 +783,7 @@ extension AppModel {
         }
         // Voice mode reads the chat as this frame left it.
         voiceMode?.update()
-        command?.update(topics: !changes.topics.isEmpty || changes.list || changes.dropped)
+        command?.update(topics: !changes.topics.isEmpty || changes.list)
         guard !changes.isEmpty || chat.seq != seq else { return }
         updateBadge()
         scheduleSave()

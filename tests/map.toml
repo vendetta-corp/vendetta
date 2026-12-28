@@ -1213,6 +1213,14 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/after_turn.py"
+tier = "nightly"
+paths = ["src/control/methods/conversation/queue.rs", "src/control/methods/conversation/inbox.rs", "crates/agents/src/agents/message_log/inbox.rs", "crates/agents/src/agents/message_log/given.rs", "plugins/app/src/app/queue.rs", "plugins/app/src/app/live_log.rs", "tests/after_turn.py"]
+before = ["itest"]
+needs = "claude, and OpenCode 2 as `opencode` on PATH (each skipped without it)"
+note = "Real Claude Code and real OpenCode 2 on an owned worker with synthetic models: two messages a device queues for after the turn wait over a kill of the app plugin and of the worker, go once each in a turn of its own, and one queued before a Stop stays, paused."
+
+[[test]]
 run = "python3 tests/chat_saved.py"
 tier = "nightly"
 paths = ["src/control/methods/conversation/inbox.rs", "crates/chat-router/src/album.rs", "crates/chat-router/src/owed.rs", "crates/chat-router/src/router/tick.rs", "crates/chat-router/src/input/sending.rs", "plugins/telegram/src/telegram.rs", "plugins/discord/src/discord/**", "tests/claude_saved.py", "tests/chat_saved.py"]
