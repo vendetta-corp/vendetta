@@ -795,19 +795,23 @@ def chooser_idle(binary, root, env, seconds):
     """What an open chooser costs while nothing changes, its preview on a still pane. Read once a key's ten seconds are over: until then it draws every pass."""
     tmux = ['tmux', '-S', str(root / 'tmux.sock')]
     config = root / 'chooser.toml'
-    config.write_text(owned_worker.tmux_table(root / 'tmux.sock') + '[tui]\nicons = "text"\nview = "all"\n'
+    config.write_text('icons = "text"\n' + owned_worker.tmux_table(root / 'tmux.sock') + '[tui]\nview = "all"\n'
                       + owned_worker.TREE_LAYOUT)
     pane, pid = subprocess.check_output(
         [*tmux, 'new-session', '-d', '-s', 'zz-chooser', '-x', '200', '-y', '50', '-P', '-F', '#{pane_id} #{pane_pid}',
-         f'exec {binary.with_name("vendetta-tui")} --socket {root / "tmux.sock"} --config {config}'],
+         f'exec {binary.with_name("vendetta-tui")} --socket {root / "tmux.sock"} --config {config}',
+         ';', 'set-option', '-w', '-t', '=zz-chooser:', 'remain-on-exit', 'on'],
         env=env, text=True).split()
 
     def screen():
         return subprocess.check_output([*tmux, 'capture-pane', '-p', '-t', pane], env=env, text=True)
-    wait_for(lambda: 'proj0' in screen(), 'the chooser')
+
+    def shows(text):  # An exited chooser leaves its last words in the pane.
+        wait_for(lambda: text in screen(), lambda: f'the chooser shows no {text}:\n{screen()}')
+    shows('proj0')
     for key_name in ('Home', 'Down'):
         subprocess.run([*tmux, 'send-keys', '-t', pane, key_name], env=env, check=True)
-    wait_for(lambda: 'Preview' in screen(), 'its preview')
+    shows('Preview')
     time.sleep(12)  # sleep-ok: the ten seconds after a key are what must pass
     before, began = cpu(int(pid)), time.monotonic()
     time.sleep(seconds)  # sleep-ok: the window the CPU is measured over
