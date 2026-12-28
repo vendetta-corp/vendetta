@@ -76,6 +76,19 @@ pub fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// Checks the name of a host to be made.
+fn check_new_name(name: &str) -> Result<()> {
+    ensure!(
+        valid_name(name),
+        "A host's name is 1 to 63 of a-z, 0-9, and '-', starting with a letter"
+    );
+    ensure!(
+        name != vendetta_protocol::rpc::projects::AUTO,
+        "auto stands for any computer: pick another name for the host"
+    );
+    Ok(())
+}
+
 struct Context {
     config: vendetta_base::config::Config,
     state: PathBuf,
@@ -356,10 +369,7 @@ fn host_image(config: &vendetta_base::config::Config, kind: &str) -> Result<Stri
 /// `host_create`: checked now, then made as a job.
 pub fn create(args: HostCreate) -> Result<Job> {
     require_admin("host_create")?;
-    ensure!(
-        valid_name(&args.name),
-        "A host's name is 1 to 63 of a-z, 0-9, and '-', starting with a letter"
-    );
+    check_new_name(&args.name)?;
     vendetta_base::settings::sandboxes::validate_tags("tags", &args.tags)?;
     ensure!(
         vms::KINDS.contains(&args.kind.as_str()),

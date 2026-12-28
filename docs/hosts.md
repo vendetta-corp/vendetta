@@ -2,7 +2,8 @@
 
 A worker joined to a [coordinator](coordinator.md) can make more hosts as VMs on its own
 machine. Each runs a Vendetta worker that joins the same coordinator by itself, so its
-agents show in the chooser, `vendetta agent`, and the apps like any worker's.
+agents show in the chooser, `vendetta agent`, and the coordinator's app like any worker's. An app
+connected to one worker doesn't show them, as a made host is a computer of its own.
 
 | Kind | What it is |
 |---|---|

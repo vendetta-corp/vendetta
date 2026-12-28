@@ -411,6 +411,16 @@ pub(super) fn try_handle(
             use crate::worker::cards;
             use vendetta_protocol::secrets::{self as wire, SECRET_DECIDE, SECRET_REQUESTS};
             use vendetta_secrets::methods;
+            let named = params["also"].as_array().into_iter().flatten();
+            ensure!(
+                !control.own_alone()
+                    || !named
+                        .filter_map(Value::as_str)
+                        .chain(params["request"].as_str())
+                        .any(cards::elsewhere),
+                "{}",
+                crate::worker::fleet::OWN_ALONE
+            );
             let who = secrets_caller(&mut *control, peer, reporter)?;
             let secrets = vendetta_people::secrets::worker();
             let request = params["request"].as_str().map(str::to_owned);
@@ -444,6 +454,9 @@ pub(super) fn try_handle(
             let Some(decider) = decider else {
                 return Ok(own);
             };
+            if control.own_alone() {
+                return answer(cards::own(serde_json::from_value(own)?));
+            }
             answer(cards::requests(
                 serde_json::from_value(own)?,
                 &decider,
@@ -846,7 +859,8 @@ pub(super) fn try_handle(
         "agent_notes" => (|| -> Result<Value> {
             let _: vendetta_protocol::rpc::ui::AgentNotes = serde_json::from_value(params)?;
             // The fleet is answered with this worker's own; it asks the others itself.
-            let linked = control.is_coordinator_link();
+            // So is this worker's own app, with nobody asked.
+            let linked = control.is_coordinator_link() || control.own_alone();
             if !linked {
                 crate::worker::fleet::take_notes();
             }

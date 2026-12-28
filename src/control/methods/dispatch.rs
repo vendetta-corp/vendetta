@@ -126,7 +126,12 @@ impl Control {
             );
         }
         // Only a caller's own call: one the worker makes while serving another stays here.
-        if self.depth == 0 && self.sees_fleet() {
+        if self.depth == 0 && self.own_alone {
+            if let Some(mut result) = crate::worker::fleet::own_alone(self, name, &arguments)? {
+                mark_pictures(name, &mut result);
+                return Ok(Reply::Value(result));
+            }
+        } else if self.depth == 0 && self.sees_fleet() {
             match crate::worker::fleet::route(self, name, &arguments) {
                 Ok(Some(mut result)) => {
                     // Other workers' entries come without pictures: this worker's own.
@@ -152,7 +157,7 @@ impl Control {
 
     /// Whether the caller's own calls reach the other workers of the fleet.
     pub(super) fn sees_fleet(&self) -> bool {
-        !self.local_only && !self.coordinator_link && !self.whole_calls
+        !self.local_only && !self.coordinator_link && !self.whole_calls && !self.own_alone
     }
 
     /// [`Self::call`] without other workers: this worker's own answer with
@@ -242,6 +247,11 @@ impl Control {
                     && self.team_creator()?.is_none()
                 {
                     self.require_owner_or_worker("create_agent")?;
+                }
+                if arguments["picked"] == true
+                    && let Some(refused) = super::launch::picked_refuses(&arguments)?
+                {
+                    anyhow::bail!("{refused}");
                 }
                 super::projects::file_sessions(self);
                 let first = arguments["save_first"]

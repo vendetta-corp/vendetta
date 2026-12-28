@@ -157,6 +157,17 @@ impl Plugin for Fixture {
         }
         roots
     }
+    /// Signed out while `$FIXTURE_AGENT_DIR/signed-out` is there.
+    fn sign_in(&self, _: &vendetta_harness::wire::ModelsRequest) -> vendetta_harness::wire::SignIn {
+        let Some(root) = vendetta_instance::var_os("FIXTURE_AGENT_DIR").map(PathBuf::from) else {
+            return vendetta_harness::wire::SignIn::default();
+        };
+        let file = root.join("signed-out");
+        vendetta_harness::wire::SignIn {
+            signed_in: Some(!file.exists()),
+            files: vec![file],
+        }
+    }
     fn session_layout(&self, id: &str) -> Option<SessionLayout> {
         Some(SessionLayout {
             suffix: format!("_{id}.jsonl"),

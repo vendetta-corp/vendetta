@@ -20,7 +20,7 @@ use vendetta_harness::{
     listing::{self, Keeper, Listing, millis, now_ms},
     probe,
     usage::{label, read_json},
-    wire::{ModelsRequest, OfferedModel as Model},
+    wire::{ModelsRequest, OfferedModel as Model, SignIn},
 };
 use vendetta_socket_proxy::http::{Framing, LOGIN_AS_IS, framing, read_response_head, relay};
 
@@ -82,6 +82,62 @@ pub fn offered(request: &ModelsRequest) -> Vec<Model> {
         KEEPER.renew(&list);
     }
     list.models()
+}
+
+/// What gives Claude another login than its account's.
+const OTHER_LOGINS: [&str; 6] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+];
+
+/// Whether an agent started as `request` says has a login: its account's, which
+/// signing out takes from Claude's own file. Another login's is not known here.
+pub fn sign_in(request: &ModelsRequest) -> SignIn {
+    sign_in_with(request, |name| std::env::var_os(name).is_some())
+}
+
+/// [`sign_in`], `inherited` telling which variables an agent gets from this process.
+fn sign_in_with(request: &ModelsRequest, inherited: impl Fn(&str) -> bool) -> SignIn {
+    let Some(List::Own { config, .. }) = List::of(request, Path::new("")) else {
+        return SignIn::default();
+    };
+    let settings_file = config.join("settings.json");
+    let settings = read_json(&settings_file, LIST_BYTES);
+    let other = |name: &&str| {
+        request.variable(name).is_some()
+            || inherited(name)
+            || settings
+                .as_ref()
+                .is_some_and(|settings| settings["env"][name].is_string())
+    };
+    let signed_in = if account_json(&config).is_some_and(|account| {
+        account["oauthAccount"].is_object() || account["primaryApiKey"].is_string()
+    }) {
+        Some(true)
+    } else if OTHER_LOGINS.iter().any(other)
+        || (settings_file.exists()
+            && settings
+                .as_ref()
+                .is_none_or(|settings| !settings["apiKeyHelper"].is_null()))
+        || (crate::usage::account_file(&config).is_some_and(|file| file.exists())
+            && account_json(&config).is_none())
+    {
+        None
+    } else {
+        Some(false)
+    };
+    let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude.json"));
+    SignIn {
+        signed_in,
+        files: [config.join(".claude.json"), settings_file]
+            .into_iter()
+            .chain(home)
+            .collect(),
+    }
 }
 
 /// Where the models of the login an agent starts on are listed.
@@ -403,6 +459,37 @@ mod tests {
             &config.join(".claude.json"),
             &json!({"oauthAccount": {"organizationUuid": ORG}, "additionalModelOptionsCache": extra}),
         );
+    }
+
+    #[test]
+    fn claude_is_signed_out_only_when_nothing_gives_it_a_login() {
+        let config = tempfile::tempdir().unwrap();
+        let config = config.path();
+        let asked = |set: &[&str]| {
+            let mut environment = vec![format!("CLAUDE_CONFIG_DIR={}", config.display())];
+            environment.extend(set.iter().map(|&set| set.to_owned()));
+            let request = ModelsRequest {
+                environment,
+                ..ModelsRequest::default()
+            };
+            sign_in_with(&request, |_| false)
+        };
+        assert_eq!(asked(&[]).signed_in, Some(false));
+        assert!(asked(&[]).files.contains(&config.join(".claude.json")));
+        // A login that Claude's files don't tell of.
+        assert_eq!(asked(&["ANTHROPIC_API_KEY=k"]).signed_in, None);
+        assert_eq!(asked(&["ANTHROPIC_UNIX_SOCKET=/s"]).signed_in, None);
+        let settings = config.join("settings.json");
+        write(&settings, &json!({"apiKeyHelper": "key"}));
+        assert_eq!(asked(&[]).signed_in, None);
+        write(&settings, &json!({"model": "opus"}));
+        assert_eq!(asked(&[]).signed_in, Some(false));
+        account(config, Value::Null);
+        assert_eq!(asked(&[]).signed_in, Some(true));
+        write(&config.join(".claude.json"), &json!({"numStartups": 3}));
+        assert_eq!(asked(&[]).signed_in, Some(false));
+        fs::write(config.join(".claude.json"), "{").unwrap();
+        assert_eq!(asked(&[]).signed_in, None);
     }
 
     fn catalog(config: &Path, name: &str, fetched: i64, models: Value) {

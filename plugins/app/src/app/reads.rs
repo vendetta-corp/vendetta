@@ -59,6 +59,7 @@ impl State {
             .topics
             .values()
             .filter(|topic| !topic.deleted && !self.muted.contains(&topic.id))
+            .filter(|topic| !self.hidden(&topic.id))
             .map(|topic| topic.unread.iter().filter(|id| **id > topic.read).count())
             .sum()
     }
@@ -235,6 +236,9 @@ pub(super) fn notify_as(state: &mut State, message: &wire::Message, alerting: bo
         return;
     }
     let chat = message.topic.as_deref().unwrap_or("root");
+    if state.hidden(chat) {
+        return;
+    }
     if !pushes(message) {
         if message.quiet
             && message.format != TextFormat::Progress
@@ -369,7 +373,7 @@ pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &s
     }
     let topic = message.topic.clone();
     state.prune_foreground(std::time::Instant::now());
-    if topic.as_ref().is_some_and(|id| state.muted.contains(id))
+    if (topic.as_ref()).is_some_and(|id| state.muted.contains(id) || state.hidden(id))
         || state
             .foreground
             .values()

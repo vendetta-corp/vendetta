@@ -936,6 +936,10 @@ pub struct Capabilities {
     /// Whether the platform itself gives a message again after a restart (`Lost::Here`), so later
     /// ones of its chat wait behind it.
     pub gives_again: bool,
+    /// Whether it shows the agents of the worker it calls alone, as a
+    /// worker's own app does: chats of other workers' agents stay as they
+    /// are, hidden there, and nothing is known of their agents.
+    pub own_alone: bool,
 }
 
 impl Default for Capabilities {
@@ -965,6 +969,7 @@ impl Default for Capabilities {
             shows_from_memory: false,
             away_from_worker: false,
             gives_again: false,
+            own_alone: false,
         }
     }
 }

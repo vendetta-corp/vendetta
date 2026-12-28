@@ -89,6 +89,7 @@ impl Transport for FakeTransport {
             wants_history: state.wants_history,
             away_from_worker: state.away_from_worker,
             gives_again: state.gives_again,
+            own_alone: state.own_alone,
             ..Capabilities::default()
         }
     }

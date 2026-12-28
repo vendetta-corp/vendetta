@@ -169,6 +169,10 @@ pub fn attach(config: Option<PathBuf>, on_host: &str, name: &str) -> Result<()> 
         "{name} is no sandbox's name: 1 to 63 of a-z, 0-9, '_', '.', '-'"
     );
     ensure!(
+        name != vendetta_protocol::rpc::projects::AUTO,
+        "{name} stands for any computer: no sandbox is attached under it"
+    );
+    ensure!(
         !settings.projects.contains_key(name),
         "{name} is already a sandbox project here"
     );

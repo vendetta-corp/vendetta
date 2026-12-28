@@ -255,6 +255,8 @@ pub(crate) struct ChatView {
     start: Start,
     /// What the owner named to connect to; none, this computer.
     chosen: Option<hosts::Chosen>,
+    /// The conversation last asked for whose chat was not listed.
+    sought: Option<String>,
     /// What `chosen` is, once found: the coordinator or another computer.
     host: Option<hosts::Host>,
     /// It has answered since it was chosen.
@@ -412,6 +414,7 @@ impl ChatView {
         Self {
             start,
             chosen: config.host.clone(),
+            sought: None,
             host: None,
             reached: false,
             offer: None,
