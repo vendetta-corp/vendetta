@@ -47,9 +47,9 @@ public actor Session {
     public typealias StateHandler = @Sendable (LinkState) async -> Void
     public typealias ResumePoint = @Sendable () async -> (epoch: String, seq: UInt64)
     /// The worker serving directly, or nil on the paired server, after each change.
-    public typealias EndpointHandler = @Sendable (KitWorker?) async -> Void
-    /// Hears the worker a send is about to be written to, nil for the paired server.
-    public typealias ServerNote = @Sendable (String?) async -> Void
+    public typealias WorkersHandler = @Sendable () async -> Void
+    /// Hears that a send is about to be written.
+    public typealias ServerNote = @Sendable () async -> Void
 
     let factory: SocketFactory
     let url: URL
@@ -64,19 +64,11 @@ public actor Session {
     let onFrame: FrameHandler
     let onState: StateHandler
     let pingInterval: Double
-    /// A coordinator pairing's endpoints: where each connection goes. Without, always `url`.
+    /// What the server says of its workers.
     let endpoints: KitEndpoints?
-    let onEndpoint: EndpointHandler
-    /// While a worker serves, looks for the coordinator about once a second.
-    var retrier: Task<Void, Never>?
-    /// A connection trying the coordinator, while a worker serves.
-    var trial: SocketConnection?
-    /// The try under way, one at a time; nil once it ended or was given up.
-    private var trying: Int?
-    private var tries = 0
+    /// Told once `endpoints` may say something else.
+    let onWorkers: WorkersHandler
     var socket: SocketConnection?
-    /// The worker `socket` goes to; nil on the paired server.
-    var server: String?
     var task: Task<Void, Never>?
     /// The frame sent last, written or given up: the next one is written after it.
     private(set) var last: Task<SendDelivery, Never>?
@@ -95,14 +87,14 @@ public actor Session {
     public init(
         factory: SocketFactory, url: URL, credentials: Credentials, pingInterval: Double = 25,
         resume: @escaping ResumePoint, known: @escaping @Sendable () async -> [String] = { [] },
-        endpoints: KitEndpoints? = nil, onEndpoint: @escaping EndpointHandler = { _ in },
+        endpoints: KitEndpoints? = nil, onWorkers: @escaping WorkersHandler = {},
         liveDiffs: @escaping @Sendable () -> Bool = { true },
         onFrame: @escaping FrameHandler, onState: @escaping StateHandler
     ) {
         self.factory = factory
         self.url = url
         self.endpoints = endpoints
-        self.onEndpoint = onEndpoint
+        self.onWorkers = onWorkers
         switch credentials {
         case .token(let token): link = KitLink.withToken(token: token)
         case .pairing(let code, let name): link = KitLink.pairing(code: code, device: name)
@@ -118,25 +110,11 @@ public actor Session {
     public func start() {
         guard task == nil else { return }
         task = Task { await self.run() }
-        if endpoints != nil {
-            retrier = Task {
-                while !Task.isCancelled {
-                    // A second told late was time suspended, which is no silence of the coordinator's.
-                    endpoints?.alive(nowMs: Self.now())
-                    // Never waited for: one that hangs would hold back the next second.
-                    Task { await self.tryCoordinator() }
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                }
-            }
-        }
     }
 
     public func stop() {
         task?.cancel()
         task = nil
-        retrier?.cancel()
-        retrier = nil
-        dropTrial()
         socket?.close()
         socket = nil
         wake?.resume()
@@ -156,15 +134,9 @@ public actor Session {
     /// Replace the connection at once, as when the app returns from the
     /// background or the network does: a link left while suspended is often dead
     /// without knowing it, and would hold back the latest messages until it failed.
-    /// The coordinator's silence starts over, and while a worker serves it is tried
-    /// beside it, on a new connection: one begun before is as dead as the link.
     public func reconnect() {
         link.nudged()
-        if let endpoints {
-            endpoints.resumed(nowMs: Self.now())
-            dropTrial()
-            Task { await tryCoordinator() }
-        }
+        endpoints?.resumed()
         if let socket {
             replacing = true
             socket.close()
@@ -190,14 +162,8 @@ public actor Session {
             reconnect()
             return false
         }
-        endpoints?.answered(nowMs: Self.now())
+        endpoints?.tried()
         return true
-    }
-
-    private func dropTrial() {
-        trial?.close()
-        trial = nil
-        trying = nil
     }
 
     /// Reconnect for the full state, as when the app may have missed
@@ -216,7 +182,7 @@ public actor Session {
     /// Writes a frame after those sent before it, as a later one may take back an earlier: command mode
     /// off after on. It takes its place now, while it or one before may still wait for `ready`, the link
     /// checked, and all check at the same time. With `own`, it goes on that connection or not at all.
-    /// `noting` hears the server it goes to before it is written.
+    /// `noting` hears it before it is written.
     private func write(
         _ frame: JSON, on own: SocketConnection? = nil, noting: ServerNote? = nil,
         once ready: @escaping () async -> Bool = { true }
@@ -227,7 +193,7 @@ public actor Session {
             let live = await ready()
             _ = await before?.value
             guard live, state == .online, let socket, own == nil || own === socket else { return .notSent }
-            await noting?(server)
+            await noting?()
             do {
                 try await socket.send(text)
                 return .written
@@ -257,8 +223,7 @@ public actor Session {
     /// been silent: a ping, and a fresh connection if that goes unanswered.
     /// Written at most once and never again on its own: a send that finds no
     /// live link in time is not sent, and one whose write fails is unconfirmed.
-    /// `noting` hears where it goes, by its own connection: the app may be on
-    /// its way to another server by then.
+    /// `noting` hears that it goes.
     public func sendChecked(
         _ frame: JSON, staleAfter: Double = LinkHealth.checkAfter, pingWait: Double = LinkHealth.pingWait,
         reconnectWait: Double = LinkHealth.reconnectWait, noting: ServerNote? = nil
@@ -309,8 +274,8 @@ public actor Session {
                 continue
             }
             // A replacement on purpose is no failure; its successor's outcome counts.
-            endpoints?.failed(nowMs: Self.now())
-            // A coordinator pairing tries again soon enough to move to a worker on time.
+            endpoints?.tried()
+            await onWorkers()
             let delay = link.retryDelay(jitter: Double.random(in: 0.8...1.2), hasWorkers: endpoints?.hasWorkers() == true)
             await set(.waiting(seconds: delay))
             await sleep(delay)
@@ -344,12 +309,9 @@ public actor Session {
     /// Returns true when the server refused this device.
     func connectOnce() async throws -> Bool {
         link.connecting()
-        let (to, worker) = await target()
-        let socket = try await factory.connect(to)
+        let socket = try await factory.connect(url)
         self.socket = socket
-        server = worker
-        // A server that never opens the connection, or accepts but never welcomes, is tried again,
-        // and a coordinator so counts as down, so a worker serves on time.
+        // A server that never opens the connection, or accepts but never welcomes, is tried again.
         let before = connections
         let welcomeWait = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(LinkHealth.connectTimeout * 1_000_000_000))
@@ -385,7 +347,6 @@ public actor Session {
                 pongs += 1
                 continue
             }
-            let welcomedBefore = link.welcomed()
             var heard: Heard?
             if let type, ["error", "paired", "welcome", "snapshot"].contains(type) {
                 heard = link.heard(
@@ -402,15 +363,14 @@ public actor Session {
                 return true
             }
             if let endpoints, type == "snapshot" || type == "welcome" {
-                // A server naming itself a worker is a worker's pairing, which never falls back.
                 endpoints.serving(selfWorker: frame["self_worker"].string)
                 endpoints.workers(workers: Self.workers(frame["workers"]))
-                if !welcomedBefore { endpoints.answered(nowMs: Self.now()) }
-                await onEndpoint(endpoints.direct())
+                endpoints.tried()
+                await onWorkers()
             } else if let endpoints, let listed = Self.workersEvent(frame) {
                 // A worker linked or dropped off: as a snapshot's list, applied before the app hears it.
                 endpoints.workers(workers: Self.workers(listed))
-                await onEndpoint(endpoints.direct())
+                await onWorkers()
             }
             if let heard, heard.welcomed {
                 if socket.streams, heard.stream { socket.startStream() }
@@ -433,8 +393,8 @@ public actor Session {
 
     static func ms(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
 
-    /// `workers` as `welcome` and `snapshot` carry it; none when absent. One with no `url` is
-    /// never fallen back to; `state` says whether the coordinator hears it.
+    /// `workers` as `welcome` and `snapshot` carry it; none when absent. One with no `url`
+    /// can't be chosen; `state` says whether the coordinator hears it.
     public static func workers(_ value: JSON) -> [KitWorker] {
         (value.array ?? []).compactMap { worker in
             guard let id = worker["id"].string, let name = worker["name"].string else { return nil }
@@ -442,56 +402,6 @@ public actor Session {
                 id: id, name: name, url: worker["url"].string, linked: worker["state"].string == "linked",
                 needsUpdate: worker["needs_update"].bool == true)
         }
-    }
-
-    /// Where this connection goes: the paired server, or a worker (its ID) while the coordinator is silent.
-    func target() async -> (URL, worker: String?) {
-        guard let endpoints else { return (url, nil) }
-        let target = endpoints.target(nowMs: Self.now())
-        // Another endpoint holds other state: it is read whole.
-        if target.fresh { link.resync() }
-        await onEndpoint(target.worker)
-        return (URL(string: target.url) ?? url, target.worker?.id)
-    }
-
-    /// While a worker serves: once due, a connection to the coordinator, and back to it if it answers.
-    func tryCoordinator() async {
-        guard let endpoints, task != nil, trying == nil, let hello = link.trialHello(),
-            let due = endpoints.retryDue(nowMs: Self.now()), let url = URL(string: due)
-        else { return }
-        tries += 1
-        let this = tries
-        trying = this
-        defer { if trying == this { trying = nil } }
-        guard let trial = try? await factory.connect(url) else { return }
-        guard trying == this else { return trial.close() }
-        self.trial = trial
-        let answered = await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                do {
-                    try await trial.send(hello)
-                    while !Task.isCancelled {
-                        let type = (try? JSON.parse(try await trial.receive()))?["type"].string
-                        if let answer = linkTrialAnswer(kind: type ?? "") { return answer }
-                    }
-                } catch {}
-                return false
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(LinkHealth.connectTimeout * 1_000_000_000))
-                return false
-            }
-            let first = await group.next() ?? false
-            trial.close()
-            group.cancelAll()
-            return first
-        }
-        guard self.trial === trial else { return }
-        self.trial = nil
-        guard answered, task != nil else { return }
-        endpoints.coordinatorAnswered()
-        await onEndpoint(nil)
-        reconnect()
     }
 }
 

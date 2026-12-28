@@ -625,7 +625,12 @@ impl Plugin for Claude {
         quiet::quiet(value)
     }
 
-    fn prompt_images(&self, value: &Value, _: &ParseContext<'_>) -> Result<Vec<MessageImage>> {
+    fn prompt_images(
+        &self,
+        value: &Value,
+        _: &ParseContext<'_>,
+        _: &dyn Fn() -> Option<Value>,
+    ) -> Result<Vec<MessageImage>> {
         Ok(reminder_content(value)
             .map(content_images)
             .unwrap_or_default())

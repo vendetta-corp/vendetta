@@ -41,14 +41,14 @@ pub struct Snapshot {
     /// client knows only of the messages the snapshot carries.
     #[serde(default)]
     pub waiting: Vec<MessageReceipt>,
-    /// Every worker of this server's coordinator, which a client connects to
-    /// directly, with the same token, while the coordinator does not answer.
+    /// Every worker of this server's coordinator, which the owner can choose
+    /// in a client to connect to instead, with the same token.
     /// Empty from a worker with no coordinator.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workers: Vec<WorkerAddress>,
     /// The id of the worker this endpoint is, while it has a coordinator:
-    /// a client paired with it never falls back from it, and reads another
-    /// worker's chats read-only. Absent on the coordinator's app and on a
+    /// a client paired with it reads another worker's chats read-only while
+    /// the coordinator does not hear that worker. Absent on the coordinator's app and on a
     /// worker with no coordinator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_worker: Option<String>,
@@ -177,7 +177,7 @@ pub struct WorkerAddress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<RunKind>,
     /// Its `wss://…/v1`, on the coordinator's app only; absent for a worker
-    /// with no app endpoint, which apps never fall back to.
+    /// with no app endpoint, which no app can choose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// Whether the coordinator hears it now.

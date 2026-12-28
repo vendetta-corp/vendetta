@@ -43,7 +43,7 @@ struct ComputerItems: View {
                 } label: {
                     Text(computer.name)
                     if computer.url == nil { Text("No address for this iPhone") }
-                    if model.chosen?.id == computer.id { Image(systemName: "checkmark") }
+                    if computers.current.id == computer.id { Image(systemName: "checkmark") }
                 }
                 .disabled(computer.url == nil)
             }

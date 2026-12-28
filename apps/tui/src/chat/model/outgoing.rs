@@ -410,9 +410,8 @@ impl Model {
         Some(client_id)
     }
 
-    /// Writes a send to the server now, the one that knows its ID.
+    /// Writes a send to the server.
     fn write_send(&mut self, client_id: String, mut frame: Value) {
-        let server = self.server();
         if let Some(reply) = frame["reply_to"].as_str()
             && let Some(entry) = self.chat.reply_entry(frame["topic"].as_str(), reply)
         {
@@ -426,13 +425,12 @@ impl Model {
                 at_ms: super::now_ms(),
             });
         self.outbox.push(frame.clone());
-        self.chat.went_to(&client_id, server.as_deref());
+        self.chat.went_to(&client_id);
         self.unanswered.insert(
             client_id,
             Unanswered {
                 frame,
                 again: false,
-                server,
             },
         );
     }
@@ -443,22 +441,18 @@ impl Model {
         self.toast = Some((why.to_owned(), true));
     }
 
-    /// [`Self::known_again`], by the server that serves now: the message went to no other.
+    /// [`Self::known_again`], and the message went to no other server.
     fn known_here(&self, client_id: &str) -> bool {
-        let server = self.server();
-        let server = server.as_deref().unwrap_or(vendetta_kit::chat::PAIRED);
         let message = self.chat.find_send(client_id);
-        let elsewhere = message.is_some_and(|m| m.went_to.iter().any(|to| to != server));
-        self.known_again(client_id) && !elsewhere
+        self.known_again(client_id) && !message.is_some_and(|m| m.went_elsewhere())
     }
 
     /// Whether Send again may run `message` twice: it was never confirmed, and
-    /// another server serves than the one it went to, or none would know it
-    /// for the same one ([`Self::known_again`]).
+    /// went to another server, or this one would not know it for the same one
+    /// ([`Self::known_again`]).
     pub(crate) fn may_run_twice(&self, message: &models::Message) -> bool {
         let id = message.client_id.as_deref();
-        id.is_some_and(|id| !self.known_again(id))
-            || message.may_run_twice(self.server().as_deref())
+        id.is_some_and(|id| !self.known_again(id)) || message.may_run_twice()
     }
 
     /// The sends still going: those written and unanswered, and those uploading.

@@ -185,10 +185,10 @@ export class Session {
   reconnect() {
     if (this.stopped || this.state.kind === "refused") return;
     this.link.nudged();
-    this.options.endpoints?.resumed(Date.now());
+    this.options.endpoints?.resumed();
     const old = this.socket;
     if (!old) return this.nudge();
-    // The old socket's close must not schedule a retry of its own, nor count against its endpoint.
+    // The old socket's close must not schedule a retry of its own, nor count as the server's answer.
     this.replaced.add(old);
     old.onclose = old.onmessage = old.onerror = null;
     clearInterval(this.pinger);
@@ -307,7 +307,7 @@ export class Session {
     try {
       socket = new WebSocket(this.options.url);
     } catch {
-      this.options.endpoints?.failed(Date.now());
+      this.options.endpoints?.tried();
       this.retry();
       return;
     }
@@ -399,7 +399,6 @@ export class Session {
         return;
       }
       const type = frame.type;
-      const welcomedBefore = this.link.welcomed();
       const heard: Heard | undefined =
         typeof type === "string" && LINK_FRAMES.has(type)
           ? (JSON.parse(this.link.heard(JSON.stringify({ type, code: frame.code, id: frame.id, message: frame.message, token: frame.token, features: { deflate_stream: (frame.features as { deflate_stream?: unknown } | undefined)?.deflate_stream } }))) as Heard)
@@ -419,7 +418,7 @@ export class Session {
         // Before its list: who serves decides what the list puts out of reach.
         endpoints.serving(typeof frame.self_worker === "string" ? frame.self_worker : undefined);
         endpoints.workers(frame.workers);
-        if (!welcomedBefore) endpoints.answered(Date.now());
+        endpoints.tried();
         this.options.onEndpoint?.();
         this.options.onWorkers?.(Array.isArray(frame.workers) ? (frame.workers as WorkerAddress[]) : []);
       }
@@ -446,13 +445,13 @@ export class Session {
       closed = true;
       inflater?.free();
       inflater = undefined;
-      // Only a connection's own end counts against its endpoint: one this session replaced does not.
+      // Only a connection's own end says the server was tried: one this session replaced does not.
       const own = this.socket === socket && !this.replaced.has(socket);
       clearInterval(this.pinger);
       if (this.socket === socket) clearTimeout(this.connectTimer);
       if (this.socket === socket) this.socket = undefined;
       if (refused || this.stopped) return;
-      if (own) this.options.endpoints?.failed(Date.now());
+      if (own) this.options.endpoints?.tried();
       this.retry();
     };
     socket.onerror = () => socket.close();

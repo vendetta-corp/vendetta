@@ -1,4 +1,4 @@
-// A coordinator and one of its workers, for the fallback tests: one world
+// A coordinator and one of its workers: one world
 // served at two endpoints, `/v1` (the coordinator) and `/v1?worker=desk`.
 //   /fleet?on&url=WS   the coordinator names worker desk at WS in welcome and snapshot
 //   /fleet?down        the coordinator stops answering: its sockets close, new ones are refused
@@ -6,12 +6,6 @@
 //   /fleet?renumber    each endpoint numbers its chats itself, as the real ones do: the
 //                      worker's snapshot gives each chat another id, `w` and the
 //                      coordinator's, and both give it the same `fleet_key`
-//   /fleet?late        with renumber, the coordinator's snapshots give no `fleet_key`, as a just-started
-//                      one's before it binds its chats' conversations, until /fleet?named: a `topic` event
-//                      for each then gives it
-//   /fleet?early       with renumber, the worker's snapshot leaves out every message the page holds, as
-//                      the hello's `known` does, and holds one older than each chat's oldest, from its own
-//                      transcript, numbered by the worker below them, which the coordinator never sent
 //   /fleet?vm=STATE    worker vm, with no app endpoint, reads `linked` or `unreachable` (`old`: that, for want of the update): a `workers` event says so
 //   /fleet?paired      the paired server is worker desk itself (`self_worker`): its list has no endpoints,
 //                      and vm's chats take input through it while vm is linked
@@ -30,10 +24,10 @@ import { emit } from "./engine";
 
 type Socket = { data: Record<string, unknown>; close(): void };
 
-const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked", paired: false, iconRefuse: "", silent: "", icons: {} as Record<string, string>, runs: [] as { id: string; name: string }[] };
+const fleet = { on: false, url: "", down: false, renumber: false, vm: "linked", paired: false, iconRefuse: "", silent: "", icons: {} as Record<string, string>, runs: [] as { id: string; name: string }[] };
 
 export const WORKER = { id: "00112233aabbccdd", name: "desk" };
-/** A worker with no app endpoint, never fallen back to: `/on-workers` runs a chat there. */
+/** A worker with no app endpoint, which can't be chosen: `/on-workers` runs a chat there. */
 export const VM = { id: "8899aabbccddeeff", name: "vm" };
 /** A kind of run a plugin of the worker's makes, by its own mark. */
 export const RUN_KIND = { kind: "github", name: "GitHub run", glyph: "\uf09b", svg: readFileSync(new URL("../../plugins/provision-github/src/github.svg", import.meta.url), "utf8"), png: readFileSync(new URL("fixtures/github-mark.png", import.meta.url), "base64") };
@@ -41,9 +35,6 @@ export const RUN_KIND = { kind: "github", name: "GitHub run", glyph: "\uf09b", s
 export const RUN = { id: "a1b2c3d4e5f60718", name: "github-login" };
 /** Each worker's OS. */
 const OS: Record<string, string> = { [WORKER.id]: "linux", [VM.id]: "macos" };
-
-/** The coordinator's topics a late snapshot left without `fleet_key`. */
-let unnamed: object[] = [];
 
 /** The name a coordinator's app gives the worker it is relayed through, its places too; none elsewhere, where that worker is `host`. */
 export const relayed = (): string | undefined => (fleet.on && !fleet.paired ? WORKER.name : undefined);
@@ -56,13 +47,10 @@ export function demoHosts(mac: string) {
 
 export function resetFleet() {
   VM.name = "vm";
-  unnamed = [];
   fleet.on = false;
   fleet.url = "";
   fleet.down = false;
   fleet.renumber = false;
-  fleet.late = false;
-  fleet.early = false;
   fleet.vm = "linked";
   fleet.paired = false;
   fleet.iconRefuse = "";
@@ -105,15 +93,10 @@ export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
   if (!fleet.renumber) return fleet.on ? { ...snapshot, topics: snapshot.topics?.map((topic) => ({ ...topic, fleet_key: `fleet-${topic.id}` })) } : snapshot;
   const id = (topic: string) => (ws.data.worker ? `w${topic}` : topic);
   const topics = snapshot.topics?.map((topic) => ({ ...topic, id: id(topic.id), fleet_key: `fleet-${topic.id}`, managers: topic.managers?.map(id) }));
-  const late = fleet.late && !ws.data.worker;
-  if (late) unnamed = topics ?? [];
-  const early = fleet.early && ws.data.worker ? [...(snapshot.messages ?? []).reduce((oldest, m) => (m.topic && (m.ts ?? 0) < (oldest.get(m.topic)?.ts ?? Infinity) ? oldest.set(m.topic, m) : oldest), new Map<string, NonNullable<Snapshot["messages"]>[number]>()).values()].map((first) => {
-    return { ...first, id: "1", ts: (first.ts ?? 0) - 1, from: "agent", kind: "text", format: "plain", text: "From desk's own transcript.", history: true, same: [`early-${first.topic}`] };
-  }) : [];
   return {
     ...snapshot,
-    topics: late ? topics?.map(({ fleet_key: _, ...topic }) => topic) : topics,
-    messages: (fleet.early && ws.data.worker ? early : snapshot.messages ?? []).map((message) => (message.topic ? { ...message, topic: id(message.topic) } : message)),
+    topics,
+    messages: snapshot.messages?.map((message) => (message.topic ? { ...message, topic: id(message.topic) } : message)),
     queues: snapshot.queues?.map((queue) => ({ ...queue, topic: id(queue.topic) })),
     progress: snapshot.progress?.map((entry) => ({ ...entry, topic: id(entry.topic) })),
   };
@@ -182,13 +165,6 @@ export function fleetRequest(url: URL, sockets: Set<Socket>): Response | undefin
   }
   if (has("up")) fleet.down = false;
   if (has("renumber")) fleet.renumber = true;
-  if (has("late")) fleet.late = true;
-  if (has("named")) {
-    fleet.late = false;
-    for (const topic of unnamed) emit({ type: "topic", topic });
-    unnamed = [];
-  }
-  if (has("early")) fleet.early = true;
   if (has("paired")) fleet.paired = true;
   if (has("icon-refuse")) fleet.iconRefuse = url.searchParams.get("icon-refuse") ?? "";
   if (has("silent")) fleet.silent = url.searchParams.get("silent") ?? "";

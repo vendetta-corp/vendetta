@@ -6,7 +6,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 
 ### Link and sends
 
-- Pairs once, as "Terminal on HOSTNAME", through this worker's `service_call {service: "app", method: "pair"}`; the token is kept in `tui-app.json` (state directory, 0600) and every computer of the owner's takes it. Without `--host` or a pick (`hosts.rs`) Chats connects only to this worker's app; a chosen one is never left, the others only offered, once. App plugin off: Chats says so.
+- Pairs once, as "Terminal on HOSTNAME", through this worker's `service_call {service: "app", method: "pair"}`; the token is kept in `tui-app.json` (state directory, 0600) and every computer of the owner's takes it. `hosts.rs`: `--host` for that run, else the last pick (`chats_host` in `chooser.json`), else the coordinator if it runs an app, else this worker's. None is ever left, the others only offered, once; a worker that isn't running is said, never taken for having no coordinator. App plugin off: Chats says so.
 - Every linked worker's chat takes the same input.
 - An unreachable worker's chat (`Model::unreachable`, from the kit's `Endpoints`) is read-only: `unreachable_note`, no buttons, Ctrl+X, queue, own-message or plugin actions.
 - With nothing to connect to, Chats retries every 5 s and on Ctrl+r, and says why in plain words, no codes.

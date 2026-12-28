@@ -535,6 +535,7 @@ impl vendetta_harness::StatusRecords for WatchedRecords {
         Some(vendetta_harness::Observed {
             state: self.0?,
             question_pending: false,
+            question_call: None,
             detail: "Working".into(),
             updated_ms: 1,
             limit_resets_ms: None,

@@ -1,6 +1,6 @@
 # Coordinator: apps, calls, ntfy, webhooks, and pushes
 
-Also the devices workers share with it, and the apps' fallback when it is down. Read
+Also the devices workers share with it. Read
 `coordinator.md` first. Contracts: docs/protocol.md, "Coordinator", and docs/app-protocol.md,
 "Workers"; the apps' side is `apps.md`.
 
@@ -8,8 +8,8 @@ Also the devices workers share with it, and the apps' fallback when it is down. 
 
 The owner's rules: change only when asked.
 
-- When the coordinator is down, apps reach the workers directly with the same token (the
-  `workers` list). An empty `workers`, as after a restart, never clears the list an app knows.
+- When the coordinator is down, the owner can choose a worker in an app, which takes the same
+  token (the `workers` list); no app moves by itself. An empty `workers`, as after a restart, never clears the list an app knows.
 - The coordinator's app, ntfy, and webhooks are the shipped plugins, never reimplemented: the
   coordinator answers their calls. A webhook's `trigger_schedule` runs each schedule on its target, as any worker's
   does; a hook's secret is `env` or `command`, since `secret_config` reads the config of the worker that answers the rest.
@@ -45,7 +45,7 @@ three ways:
 
 - **Lists** (agents, history, overview, alerts, activities, notifications, projects, project files,
   notes) come from the copies each worker tells (`coordinator::joined`), and no worker is asked. A
-  worker that is off has no rows, but its projects; one that linked and has not told its rows yet makes
+  worker that is off has no rows, but its projects; a linked one whose rows are missing makes
   the list `partial` or `incomplete`, so no chat is taken for gone.
 - **What a worker has** (an agent by its handle or key, a prompt, an alert, a picture, notes between
   people, what `at` names) is one whole call on that worker.

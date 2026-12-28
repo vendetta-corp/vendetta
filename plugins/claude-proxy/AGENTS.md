@@ -24,8 +24,7 @@ The owner's rules: change only when asked; add new ones here.
   either, never logs a header value or body, and sends the token only to the API.
 - Each target has its own socket in a private folder, served into that sandbox alone
   (`/run/vendetta-link/claude`), accepting only this account (`SO_PEERCRED`), connections
-  limited per target and per person. It forwards only the allow list: `/v1/messages`,
-  `count_tokens`, `/v1/models`, `policy_limits`, and `GET /api/oauth/usage` (omp's meter).
+  limited per target and per person. It forwards only `forward::ALLOWED`.
 - Only Claude refreshes the login: one minimal `claude -p` (`token::REFRESH_ARGS`; `claude
   auth status` no longer refreshes), once a minute while due, not once per expiry: Claude may
   keep a token minutes from expiry.
@@ -39,8 +38,7 @@ The owner's rules: change only when asked; add new ones here.
   holds no credentials file. Nothing is copied into a sandbox.
 - `policy_limits`: until it loads, Claude refuses its plugins' fetches (the Mod's posts to its
   helper fail, the agent reads unknown), and Claude asks only once per session. So a kept 200
-  is served at once, even while the login has lapsed: as is for 10 minutes, then served and
-  refreshed behind it on one thread, for up to a day. Only content type and body are kept,
+  is served at once, even while the login has lapsed, and refreshed behind it. Only content type and body are kept,
   saved to `claude-proxy-policy.json` (0600) and read back at start.
 
 ### Login sources
@@ -66,15 +64,14 @@ The owner's rules: change only when asked; add new ones here.
 - Codex: placeholder `CODEX_ACCESS_TOKEN` (`at-vendetta-…`, kept 0600) and `-c` base URLs. The
   proxy reads only token, account, and plan from `auth.json`, never writes it (Codex's
   `app-server` refreshes it, only on the coordinator), answers `whoami` itself, declines the
-  WebSocket (426), and forwards only `POST /backend-api/codex/responses` and
-  `responses/compact`, `GET /backend-api/codex/models`, `GET /backend-api/wham/usage`.
+  WebSocket, and forwards only `codex::ALLOWED`.
 - agy: `CLOUD_CODE_URL`, `USER_INFO_OVERRIDE_URL`, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, and the
   key (`vendetta-agy-…`) in agy's token file with a far expiry, so agy never refreshes it. A
   token file holding another login is never touched (agy then runs on it, unbridged); the key
   leaves once the host is set to its own login, or an agy starts on its own (also one that fell
   back), which could not sign in beside it; the coordinator's sign-out alone leaves it. The proxy
-  reads only token and expiry, never writes the keyring or file, and forwards only `POST /v1internal:METHOD` for `agy::METHODS`
-  and `GET /userinfo`.
+  reads only token and expiry, never writes the keyring or file, and forwards only `agy::METHODS` and
+  `/userinfo`.
 - A target gets Codex and agy only where its `codex` and `agy` flags say: the host's agents
   always, a sandbox only by its own sharing entry, never by being shared Claude. The plugin
   binds those sockets and reads those logins only while some target gets them, and refreshes

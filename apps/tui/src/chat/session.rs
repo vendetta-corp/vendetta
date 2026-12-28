@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use tungstenite::handshake::HandshakeError;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
-use vendetta_kit::connect::{Backoff, Endpoints, Timers, Worker};
+use vendetta_kit::connect::{Backoff, Endpoints, Worker};
 
 /// The paired device's file in the state folder.
 pub(crate) const DEVICE_FILE: &str = "tui-app.json";
@@ -72,20 +72,15 @@ pub(crate) enum Credentials {
 /// Where and as whom the link connects.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
-    /// The endpoint it paired with, this worker's app; it never leaves a
-    /// worker's, and falls back from a coordinator's only while it is down.
+    /// The app's endpoint, the only one the link ever connects to.
     pub url: String,
-    /// This worker's own app endpoint, a fallback beside the fleet's workers.
-    pub local: Option<String>,
-    /// This worker's id in the fleet, whose entry falls back to `local`.
+    /// This worker's id in the fleet.
     pub own_worker: Option<String>,
     pub credentials: Credentials,
     /// The device those credentials are, as the server knows it; none until it is paired.
     pub device: String,
     /// The device file to keep the pairing in; tests keep none.
     pub keep: bool,
-    /// When a coordinator pairing falls back to a worker and tries again.
-    pub timers: Timers,
     /// Whether this connection asks the server for live diffs (`hello` `live_diffs`).
     pub live_diffs: bool,
     /// The coordinator or other computer it connects to; none on this one.
@@ -129,27 +124,21 @@ fn local_url(endpoint: &Value) -> Option<String> {
 
 /// Reads where to connect, pairing first when this device has no token.
 /// `wanted` names the computer the owner chose. Blocking: run it off the UI thread.
-pub(crate) fn plan(wanted: Option<&str>) -> Plan {
+pub(crate) fn plan(chosen: Option<&hosts::Chosen>) -> Plan {
     if let Ok(url) = std::env::var(URL_ENV) {
         let token = std::env::var(TOKEN_ENV).unwrap_or_default();
         return Plan::Ready(Box::new(Settings {
-            url: url.clone(),
-            local: Some(url),
+            url,
             own_worker: None,
             credentials: Credentials::Token(token),
             device: String::new(),
             keep: false,
-            timers: Timers::default(),
             live_diffs: true,
             host: None,
         }));
     }
     let saved = load_device();
-    let plan = match wanted {
-        Some(wanted) => plan_to(control(), saved, wanted),
-        None => plan_with(control(), saved),
-    };
-    match plan {
+    match plan_to(control(), saved, chosen) {
         Ok(plan) => plan,
         Err(error) => Plan::Failed(format!("{error:#}")),
     }
@@ -165,15 +154,23 @@ fn control() -> Result<vendetta_protocol_rt::Client> {
 const SPREADS_EVERY: Duration = Duration::from_secs(3);
 const SPREADS_WITHIN: Duration = Duration::from_secs(12);
 
-/// The plan for the computer the owner named, which the link never leaves.
+/// The plan for the one the owner chose, or the default; the link never
+/// leaves it.
 fn plan_to(
     control: Result<vendetta_protocol_rt::Client>,
     saved: Option<Device>,
-    wanted: &str,
+    chosen: Option<&hosts::Chosen>,
 ) -> Result<Plan> {
+    // This computer's app may answer while its worker doesn't.
+    if chosen.is_some_and(hosts::Chosen::here) {
+        return plan_with(control, saved);
+    }
     let control = control.context(hosts::NO_WORKER)?;
     let known = hosts::known(&control)?;
-    let host = hosts::find(&known, wanted)?;
+    let host = match chosen {
+        Some(chosen) => hosts::find(&known, chosen)?,
+        None => (hosts::default_of(&known).cloned()).context(hosts::NO_WORKER)?,
+    };
     if host.here {
         return plan_with(Ok(control), saved);
     }
@@ -202,16 +199,10 @@ fn plan_to(
     let own = known.into_iter().find(|host| host.here);
     Ok(Plan::Ready(Box::new(Settings {
         url,
-        local: None,
         own_worker: own.map(|host| host.id).filter(|id| !id.is_empty()),
         credentials: Credentials::Token(device.token),
         device: device.device,
         keep: true,
-        // The owner chose it: no fallback, however long it is down.
-        timers: Timers {
-            fallback_ms: i64::MAX,
-            ..Timers::default()
-        },
         live_diffs: true,
         host: Some(host),
     })))
@@ -219,7 +210,7 @@ fn plan_to(
 
 /// Pairs with this computer's app and keeps the device.
 fn pair_here(here: &Settings) -> Result<Device> {
-    let first = first_frame(&here.credentials, &Resume::default(), true, true);
+    let first = first_frame(&here.credentials, &Resume::default(), true);
     let paired = first_answer(&here.url, &first, &["paired"])
         .context("Could not pair with the app plugin")?;
     let token = paired["token"]
@@ -243,13 +234,11 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
         Err(_) if saved.is_some() => {
             let saved = saved.expect("checked");
             return Ok(Plan::Ready(Box::new(Settings {
-                url: saved.url.clone(),
-                local: Some(saved.url),
+                url: saved.url,
                 own_worker: None,
                 credentials: Credentials::Token(saved.token),
                 device: saved.device,
                 keep: true,
-                timers: Timers::default(),
                 live_diffs: true,
                 host: None,
             })));
@@ -266,7 +255,7 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
     let own_worker = status["worker_id"].as_str().map(str::to_owned);
     if let Some(saved) = saved {
         // The app's address now, should its listen address have moved since pairing.
-        let local = control
+        let url = control
             .call(
                 "service_call",
                 json!({"service": "app", "method": "endpoint", "args": {}}),
@@ -275,13 +264,11 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
             .and_then(|endpoint| local_url(&endpoint))
             .unwrap_or(saved.url);
         return Ok(Plan::Ready(Box::new(Settings {
-            url: local.clone(),
-            local: Some(local),
+            url,
             own_worker,
             credentials: Credentials::Token(saved.token),
             device: saved.device,
             keep: true,
-            timers: Timers::default(),
             live_diffs: true,
             host: None,
         })));
@@ -310,7 +297,6 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
     // The pairing is this worker's, and so is every link after it.
     Ok(Plan::Ready(Box::new(Settings {
         url: url.to_owned(),
-        local: Some(url.to_owned()),
         own_worker,
         credentials: Credentials::Pair {
             code: code.to_owned(),
@@ -318,7 +304,6 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
         },
         device: String::new(),
         keep: true,
-        timers: Timers::default(),
         live_diffs: true,
         host: None,
     })))
@@ -344,24 +329,13 @@ pub(crate) enum Incoming {
     Link(Link),
     /// A frame the server sent, parsed.
     Frame(Value),
-    /// The kit's endpoints as they stand: which serves now, the paired
-    /// worker, and the fleet's workers, for what is out of reach.
-    Endpoint(Box<Reach>),
+    /// What the server says of its workers, for what is out of reach.
+    Endpoint(Box<Endpoints>),
     /// This is `device` now, paired: its token is kept, or `error` says why not.
     Paired {
         device: String,
         error: Option<String>,
     },
-}
-
-/// The link's [`Endpoints`], as the view asks them what is out of reach.
-#[derive(Clone, Debug)]
-pub(crate) struct Reach(pub Endpoints);
-
-impl PartialEq for Reach {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.save() == other.0.save() && self.0.direct() == other.0.direct()
-    }
 }
 
 /// Where a `hello` resumes, kept by the model as it applies frames.
@@ -389,8 +363,8 @@ pub(crate) struct Session {
     unwritten: Arc<()>,
     pub incoming: mpsc::Receiver<Incoming>,
     pub resume: Arc<Mutex<Resume>>,
-    /// The endpoint connected to last, `ws://` or `wss://`: its `/media/` URLs.
-    pub url: Arc<Mutex<String>>,
+    /// The app's endpoint, `ws://` or `wss://`: its `/media/` URLs.
+    pub url: String,
 }
 
 impl Session {
@@ -400,15 +374,11 @@ impl Session {
         let (sender, incoming) = mpsc::channel();
         let resume = Arc::new(Mutex::new(Resume::default()));
         let shared = resume.clone();
-        let url = Arc::new(Mutex::new(settings.url.clone()));
-        let current = url.clone();
+        let url = settings.url.clone();
         std::thread::Builder::new()
             .name("chat-link".into())
             .spawn(move || {
-                let mut connection =
-                    Connection::new(settings, receiver, Reporter { sender, wake }, shared);
-                connection.url = current;
-                connection.run();
+                Connection::new(settings, receiver, Reporter { sender, wake }, shared).run();
             })
             .expect("spawn the chat link");
         Self {
@@ -475,24 +445,14 @@ pub(crate) fn frame_text(message: Message) -> Result<Option<String>> {
 }
 
 /// The first frame: `pair`, or `hello` resuming where the model is.
-pub(crate) fn first_frame(
-    credentials: &Credentials,
-    resume: &Resume,
-    fresh: bool,
-    live_diffs: bool,
-) -> Value {
+pub(crate) fn first_frame(credentials: &Credentials, resume: &Resume, live_diffs: bool) -> Value {
     match credentials {
         Credentials::Pair { code, device_name } => {
             json!({"type": "pair", "code": code, "device_name": device_name})
         }
         Credentials::Token(token) => {
-            let (epoch, seq) = if fresh {
-                ("", 0)
-            } else {
-                (resume.epoch.as_str(), resume.seq)
-            };
-            let mut hello =
-                json!({"type": "hello", "token": token, "epoch": epoch, "cursor": seq.to_string()});
+            let mut hello = json!({"type": "hello", "token": token, "epoch": resume.epoch,
+                "cursor": resume.seq.to_string()});
             if !resume.known.is_empty() {
                 hello["known"] = json!(resume.known);
             }
@@ -513,22 +473,15 @@ fn workers_event(frame: &Value) -> Option<&Value> {
     }
 }
 
-/// The workers a frame names, with this worker's entry reached at its own
-/// local endpoint: loopback is closer than its public name.
-pub(crate) fn workers_of(frame: &Value, own: Option<&str>, local: Option<&str>) -> Vec<Worker> {
-    let mut workers: Vec<Worker> = frame
+/// The workers a frame names.
+fn workers_of(frame: &Value) -> Vec<Worker> {
+    frame
         .get("workers")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|worker| serde_json::from_value(worker.clone()).ok())
-        .collect();
-    if let (Some(own), Some(local)) = (own, local)
-        && let Some(worker) = workers.iter_mut().find(|worker| worker.id == own)
-    {
-        worker.url = Some(local.to_owned());
-    }
-    workers
+        .collect()
 }
 
 fn connect(url: &str, deadline: Instant) -> Result<Socket> {
@@ -585,14 +538,10 @@ fn jitter() -> f64 {
     0.8 + f64::from(nanos % 1000) / 1000.0 * 0.4
 }
 
-use vendetta_protocol::now_ms_i64 as now_ms;
-
 /// How one connection ended.
 enum Ended {
-    /// It dropped or failed: its endpoint may be down.
+    /// It dropped or failed.
     Dropped,
-    /// This side replaced it, as for a reconnect or a move back to the coordinator.
-    Replaced,
     Stopped,
 }
 
@@ -604,12 +553,7 @@ struct Connection {
     commands: mpsc::Receiver<Command>,
     reporter: Reporter,
     resume: Arc<Mutex<Resume>>,
-    /// Where it connects now, for the view's media URLs.
-    url: Arc<Mutex<String>>,
     backoff: Backoff,
-    fresh: bool,
-    /// A connection trying the coordinator while a worker serves: its outcome.
-    trial: Option<mpsc::Receiver<bool>>,
 }
 
 impl Connection {
@@ -619,7 +563,7 @@ impl Connection {
         reporter: Reporter,
         resume: Arc<Mutex<Resume>>,
     ) -> Self {
-        let endpoints = Endpoints::new(&settings.url, settings.timers);
+        let endpoints = Endpoints::new(&settings.url);
         Self {
             credentials: settings.credentials.clone(),
             settings,
@@ -627,33 +571,28 @@ impl Connection {
             commands,
             reporter,
             resume,
-            url: Arc::default(),
             backoff: Backoff::default(),
-            fresh: false,
-            trial: None,
         }
     }
 
     fn run(mut self) {
         loop {
-            let url = self.target();
-            if let Ok(mut current) = self.url.lock() {
-                current.clone_from(&url);
-            }
             if !self.reporter.report(Incoming::Link(Link::Connecting)) {
                 return;
             }
-            let ended = match connect(&url, Instant::now() + CONNECT_TIMEOUT) {
+            let ended = match connect(&self.settings.url, Instant::now() + CONNECT_TIMEOUT) {
                 Ok(socket) => self.serve(socket),
                 Err(_) => Ended::Dropped,
             };
             match ended {
                 Ended::Stopped => return,
-                Ended::Replaced => continue,
-                Ended::Dropped => self.endpoints.failed(now_ms()),
+                Ended::Dropped => {
+                    self.endpoints.tried();
+                    self.report_endpoints();
+                }
             }
             let mut delay = self.backoff.next(jitter());
-            // A coordinator pairing tries again soon enough to move to a worker on time.
+            // A coordinator is back soon after an update.
             if self.endpoints.has_workers() {
                 delay = delay.min(2.0);
             }
@@ -683,28 +622,16 @@ impl Connection {
         }
     }
 
-    fn target(&mut self) -> String {
-        let target = self.endpoints.target(now_ms());
-        // Another endpoint holds other state: it is read whole.
-        if target.fresh {
-            self.fresh = true;
-        }
+    fn report_endpoints(&self) {
         let _ = self
             .reporter
-            .report(Incoming::Endpoint(Box::new(Reach(self.endpoints.clone()))));
-        target.url
+            .report(Incoming::Endpoint(Box::new(self.endpoints.clone())));
     }
 
     fn serve(&mut self, mut socket: Socket) -> Ended {
         let resume = self.resume.lock().map(|r| r.clone()).unwrap_or_default();
         let paired_first = matches!(self.credentials, Credentials::Pair { .. });
-        let first = first_frame(
-            &self.credentials,
-            &resume,
-            self.fresh,
-            self.settings.live_diffs,
-        );
-        self.fresh = false;
+        let first = first_frame(&self.credentials, &resume, self.settings.live_diffs);
         if socket.send(Message::text(first.to_string())).is_err() {
             return Ended::Dropped;
         }
@@ -743,10 +670,6 @@ impl Connection {
                     Err(mpsc::TryRecvError::Empty) => break,
                 }
             }
-            if self.coordinator_back() {
-                let _ = socket.close(None);
-                return Ended::Replaced;
-            }
             let message = match socket.read() {
                 Ok(message) => message,
                 Err(error) if would_block(&error) => {
@@ -784,7 +707,7 @@ impl Connection {
                 let device = Device {
                     token: token.to_owned(),
                     device: frame["device"].as_str().unwrap_or_default().to_owned(),
-                    url: self.settings.local.clone().unwrap_or_default(),
+                    url: self.settings.url.clone(),
                 };
                 let error = self
                     .settings
@@ -798,9 +721,10 @@ impl Connection {
             }
             if matches!(kind.as_str(), "snapshot" | "welcome") {
                 self.endpoints.serving(frame["self_worker"].as_str());
-                self.workers_named(&frame, !authenticated);
+                self.endpoints.tried();
+                self.workers_named(&frame);
             } else if let Some(event) = workers_event(&frame) {
-                self.workers_named(event, false);
+                self.workers_named(event);
             }
             if !authenticated && matches!(kind.as_str(), "snapshot" | "welcome") {
                 authenticated = true;
@@ -836,51 +760,10 @@ impl Connection {
         }
     }
 
-    /// The workers a `snapshot`, `welcome`, or `workers` event names;
-    /// `answered` by the endpoint's first frame.
-    fn workers_named(&mut self, frame: &Value, answered: bool) {
-        let workers = workers_of(
-            frame,
-            self.settings.own_worker.as_deref(),
-            self.settings.local.as_deref(),
-        );
-        let endpoints = &mut self.endpoints;
-        endpoints.workers(workers);
-        if answered {
-            endpoints.answered(now_ms());
-        }
-        let _ = self
-            .reporter
-            .report(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
-    }
-
-    /// While a worker serves: once due, a trial connection to the
-    /// coordinator; true once it answered, to move back to it.
-    fn coordinator_back(&mut self) -> bool {
-        if let Some(trial) = &self.trial {
-            match trial.try_recv() {
-                Ok(true) => {
-                    self.trial = None;
-                    self.endpoints.coordinator_answered();
-                    return true;
-                }
-                Ok(false) | Err(mpsc::TryRecvError::Disconnected) => self.trial = None,
-                Err(mpsc::TryRecvError::Empty) => return false,
-            }
-        }
-        let Credentials::Token(token) = &self.credentials else {
-            return false;
-        };
-        let Some(url) = self.endpoints.retry_due(now_ms()) else {
-            return false;
-        };
-        let (sender, receiver) = mpsc::channel();
-        let token = token.clone();
-        self.trial = Some(receiver);
-        std::thread::spawn(move || {
-            let _ = sender.send(answers(&url, &token));
-        });
-        false
+    /// The workers a `snapshot`, `welcome`, or `workers` event names.
+    fn workers_named(&mut self, frame: &Value) {
+        self.endpoints.workers(workers_of(frame));
+        self.report_endpoints();
     }
 }
 
@@ -1008,9 +891,19 @@ mod tests {
     }
 
     fn plan_named(wanted: &str) -> Result<Plan> {
+        plan_on(
+            hosts::tests::fleet,
+            Some(hosts::Chosen::named(wanted.into())),
+        )
+    }
+
+    fn plan_on(
+        script: impl FnOnce(&crate::server::fake::Worker),
+        chosen: Option<hosts::Chosen>,
+    ) -> Result<Plan> {
         let folder = crate::test_support::tempdir().unwrap();
         let worker = crate::server::fake::Worker::serve(&folder.path().join("tmux"));
-        hosts::tests::fleet(&worker);
+        script(&worker);
         worker.reply("service_call", json!({"listen": "127.0.0.1:2"}));
         let control = vendetta_protocol_rt::Client::over(worker.connect(), "chooser");
         let saved = Device {
@@ -1018,11 +911,60 @@ mod tests {
             device: "d".into(),
             url: "ws://127.0.0.1:1/v1".into(),
         };
-        plan_to(control, Some(saved), wanted)
+        plan_to(control, Some(saved), chosen.as_ref())
     }
 
     #[test]
-    fn a_named_computer_is_connected_to_and_never_left() {
+    fn with_nothing_chosen_it_is_the_coordinator_or_this_computer_without_one() {
+        let at = |status: serde_json::Value| {
+            let script = |worker: &crate::server::fake::Worker| {
+                worker
+                    .reply("coordinator_status", status)
+                    .reply("list_workers", json!({"workers": []}));
+            };
+            match plan_on(script, None).unwrap() {
+                Plan::Ready(settings) => (settings.url, settings.host.map(|host| host.id)),
+                other => panic!("{other:?}"),
+            }
+        };
+        let hub = ("wss://hub.example/v1".into(), Some("coordinator".into()));
+        let here = ("ws://127.0.0.1:2/v1".into(), None);
+        for state in ["linked", "unreachable", "off"] {
+            // Known before the worker's link has tried, and while it is down.
+            let status = json!({"state": state, "app_url": "wss://hub.example/v1"});
+            assert_eq!(at(status), hub, "{state}");
+        }
+        assert_eq!(at(json!({"state": "linked"})), here, "it runs no app");
+        assert_eq!(at(json!({"state": "off"})), here);
+        // Nobody knows which it is: said, and this computer not taken instead.
+        let saved = Device {
+            token: "kept".into(),
+            device: "d".into(),
+            url: "ws://127.0.0.1:1/v1".into(),
+        };
+        let down = plan_to(Err(anyhow!("down")), Some(saved), None).unwrap_err();
+        assert!(down.to_string().contains("is not running"), "{down}");
+    }
+
+    #[test]
+    fn a_remembered_computer_is_found_by_its_id_and_missed_by_its_name() {
+        let remembered = |id: &str, name: &str| {
+            let (id, name) = (id.into(), name.into());
+            plan_on(hosts::tests::fleet, Some(hosts::Chosen { id, name }))
+        };
+        let url = |plan: Result<Plan>| match plan.unwrap() {
+            Plan::Ready(settings) => settings.url,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(url(remembered("w3", "old name")), "wss://pi.example/v1");
+        let here = remembered(hosts::HERE, hosts::HERE);
+        assert_eq!(url(here), "ws://127.0.0.1:2/v1");
+        let gone = remembered("w9", "shed").unwrap_err().to_string();
+        assert_eq!(gone, "shed is no longer one of your computers.");
+    }
+
+    #[test]
+    fn a_named_computer_is_the_one_connected_to() {
         for (wanted, url, host) in [
             ("coordinator", "wss://hub.example/v1", Some("coordinator")),
             ("pi", "wss://pi.example/v1", Some("w3")),
@@ -1036,21 +978,6 @@ mod tests {
             assert_eq!(settings.credentials, Credentials::Token("kept".into()));
             assert_eq!(settings.own_worker.as_deref(), Some("w1"));
             assert_eq!(settings.host.as_ref().map(|h| h.id.as_str()), host);
-            if host.is_none() {
-                continue;
-            }
-            // Down for a year, with other computers to fall back to.
-            let mut endpoints = Endpoints::new(&settings.url, settings.timers);
-            endpoints.target(0);
-            endpoints.workers(vec![
-                serde_json::from_value(json!(
-                    {"id": "w2", "name": "attic", "url": "wss://attic.example/v1", "state": "linked"}
-                ))
-                .unwrap(),
-            ]);
-            endpoints.answered(0);
-            endpoints.failed(1);
-            assert_eq!(endpoints.target(31_536_000_000).url, url);
         }
     }
 
@@ -1059,7 +986,12 @@ mod tests {
         let why = |wanted| plan_named(wanted).unwrap_err().to_string();
         assert_eq!(why("shed"), "No computer is named shed.");
         assert_eq!(why("attic"), "There is no app to connect to on attic.");
-        let down = plan_to(Err(anyhow!("down")), None, "pi").unwrap_err();
+        let down = plan_to(
+            Err(anyhow!("down")),
+            None,
+            Some(&hosts::Chosen::named("pi".into())),
+        )
+        .unwrap_err();
         assert!(down.to_string().contains("is not running"), "{down}");
     }
 
@@ -1068,7 +1000,6 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let here = Settings {
             url: format!("ws://{}/v1", listener.local_addr().unwrap()),
-            local: None,
             own_worker: None,
             credentials: Credentials::Pair {
                 code: "123456".into(),
@@ -1076,7 +1007,6 @@ mod tests {
             },
             device: String::new(),
             keep: false,
-            timers: Timers::default(),
             live_diffs: true,
             host: None,
         };
@@ -1157,29 +1087,24 @@ mod tests {
         };
         let token = Credentials::Token("t".into());
         assert_eq!(
-            first_frame(&token, &resume, false, true),
+            first_frame(&token, &resume, true),
             json!({"type": "hello", "token": "t", "epoch": "e1", "cursor": "42", "known": ["k2", "k1"]})
         );
         // Off asks the server for no live edits.
         assert_eq!(
-            first_frame(&token, &resume, false, false),
+            first_frame(&token, &resume, false),
             json!({"type": "hello", "token": "t", "epoch": "e1", "cursor": "42", "known": ["k2", "k1"], "live_diffs": false})
-        );
-        // A fresh start asks for the whole state.
-        assert_eq!(
-            first_frame(&token, &resume, true, true)["cursor"],
-            json!("0")
         );
         let pair = Credentials::Pair {
             code: "123456".into(),
             device_name: "Terminal on box".into(),
         };
         assert_eq!(
-            first_frame(&pair, &resume, false, false),
+            first_frame(&pair, &resume, false),
             json!({"type": "pair", "code": "123456", "device_name": "Terminal on box"})
         );
         assert!(
-            first_frame(&token, &Resume::default(), false, true)
+            first_frame(&token, &Resume::default(), true)
                 .get("known")
                 .is_none()
         );
@@ -1208,17 +1133,17 @@ mod tests {
     }
 
     #[test]
-    fn this_workers_entry_falls_back_to_its_local_endpoint() {
+    fn a_frames_workers_are_read_and_a_broken_one_is_passed_over() {
         let frame = json!({"workers": [
             {"id": "w1", "name": "box", "url": "wss://box.example/v1", "state": "linked"},
             {"id": "w2", "name": "pi", "url": "wss://pi.example/v1", "state": "unreachable"},
             {"bad": true}
         ]});
-        let workers = workers_of(&frame, Some("w1"), Some("ws://127.0.0.1:8743/v1"));
+        let workers = workers_of(&frame);
         assert_eq!(workers.len(), 2);
-        assert_eq!(workers[0].url.as_deref(), Some("ws://127.0.0.1:8743/v1"));
+        assert_eq!(workers[0].url.as_deref(), Some("wss://box.example/v1"));
         assert_eq!(workers[1].url.as_deref(), Some("wss://pi.example/v1"));
-        assert!(workers_of(&json!({}), None, None).is_empty());
+        assert!(workers_of(&json!({})).is_empty());
     }
 
     #[test]
@@ -1238,12 +1163,10 @@ mod tests {
         let session = Session::start(
             Settings {
                 url: format!("ws://{}/v1", listener.local_addr().unwrap()),
-                local: None,
                 own_worker: None,
                 credentials: Credentials::Token("t".into()),
                 device: String::new(),
                 keep: false,
-                timers: Timers::default(),
                 live_diffs: true,
                 host: None,
             },
@@ -1357,7 +1280,7 @@ mod tests {
             say(&mut served, &frame);
             reported(&session, |incoming| {
                 matches!(incoming, Incoming::Endpoint(reach)
-                    if reach.0.has_workers() && reach.0.worker_unreachable(Some("w2")) == away)
+                    if reach.has_workers() && reach.worker_unreachable(Some("w2")) == away)
             });
         }
     }

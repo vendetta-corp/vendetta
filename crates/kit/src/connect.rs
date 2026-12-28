@@ -1,34 +1,16 @@
-//! Which endpoint an app connects to (docs/app-protocol.md, "Workers"): its
-//! paired server, and, when that is a coordinator that stops answering, one
-//! of its workers directly, with the same token. The iPhone app keeps one
-//! [`Endpoints`] and tells it what each connection did; it says where to
-//! connect, when to try the coordinator again, and which endpoint serves now.
-//! The web app stays on the server its owner chose, and asks only which
-//! workers are out of reach.
+//! What the server an app is connected to says of its workers
+//! (docs/app-protocol.md, "Workers"): whether it is a coordinator or one of
+//! them, and which are out of reach. An app stays on that server until its
+//! owner chooses another; nothing here moves it.
 //!
-//! - A pairing whose server never named `workers` (an ordinary worker) never
-//!   leaves it; once named, an empty list keeps them.
-//! - A server naming `self_worker` ([`Endpoints::serving`]) is a worker: the
-//!   app never leaves it. It passes on what is sent to another worker's chat.
-//!   Only the coordinator's list says which workers have an endpoint: one it
-//!   lists without is not tried any more, and a worker's list neither takes
-//!   the coordinator's endpoints away nor names any.
-//! - Once the coordinator has not answered for [`Timers::fallback_ms`], the
-//!   app connects to a worker: the one that served last, else each in the
-//!   list's order until one answers, those last heard unlinked after the
-//!   others. A move takes a fresh snapshot.
-//! - While direct, the coordinator is tried every [`Timers::retry_ms`]; once
-//!   it answers, the app moves back.
-//! - Time the app spent away (suspended in the background, a hidden tab) is
-//!   no silence, nor is time without a network: back, it tries the
-//!   coordinator first ([`Endpoints::resumed`]). An app that tells the time as
-//!   it runs ([`Endpoints::alive`]) need not notice by itself that it was away:
-//!   code that was waiting may run before the system says the app is back.
-//! - Until a connection was answered or failed since, a list that reads every
-//!   worker unlinked puts none out of reach: a worker cut off from the
-//!   coordinator, or a coordinator just started, said it.
-//!
-//! Every call takes the time as `now_ms`, so tests drive its timers.
+//! - An empty list keeps the workers known: a coordinator names none just
+//!   after it restarts, while its app cannot read them.
+//! - A server naming `self_worker` ([`Endpoints::serving`]) is a worker, which
+//!   passes on what is sent to another worker's chat.
+//! - Until a connection was answered or failed since the app started or was
+//!   back ([`Endpoints::resumed`]), a list that reads every worker unlinked
+//!   puts none out of reach: a worker cut off from the coordinator, or a
+//!   coordinator just started, said it.
 
 use serde::{Deserialize, Serialize};
 use vendetta_app_wire::WorkerState;
@@ -38,7 +20,7 @@ use vendetta_app_wire::WorkerState;
 pub struct Worker {
     pub id: String,
     pub name: String,
-    /// Its app endpoint; one without is never fallen back to.
+    /// Its app endpoint; one without can't be chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// Whether the coordinator hears it.
@@ -48,104 +30,36 @@ pub struct Worker {
     pub needs_update: bool,
 }
 
-/// How long the coordinator may be silent before a worker serves, and how
-/// often it is tried again while one does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Timers {
-    pub fallback_ms: i64,
-    pub retry_ms: i64,
-}
-
-impl Default for Timers {
-    fn default() -> Self {
-        Self {
-            fallback_ms: 10_000,
-            retry_ms: 30_000,
-        }
-    }
-}
-
-/// An app that told no time for longer than this was not running.
-const AWAY_MS: i64 = 5_000;
-/// How often a coordinator is tried just after the app is back on a worker:
-/// the network may take a moment.
-const EAGER_RETRY_MS: i64 = 2_000;
-
-/// Where the app connects now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Target {
-    pub url: String,
-    /// The worker connected directly; `None` for the paired server.
-    pub worker: Option<Worker>,
-    /// Another endpoint than the last connection's: take a fresh snapshot.
-    pub fresh: bool,
-}
-
-/// What an app keeps of its endpoints between runs.
+/// What an app keeps of its server's workers between runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
+    /// The server that said it.
     #[serde(default)]
     coordinator: String,
-    /// The workers, each with its endpoint in the coordinator's last list.
     #[serde(default)]
     listed: Vec<Worker>,
-    #[serde(default)]
-    last_worker: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     paired_worker: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoints {
-    coordinator: String,
+    server: String,
     workers: Vec<Worker>,
-    /// The paired server's `self_worker`: a worker's pairing, which never
-    /// falls back.
+    /// The server's `self_worker`, when it is a worker.
     paired_worker: Option<String>,
-    timers: Timers,
-    /// The worker connected directly, by id; `None`: the coordinator.
-    current: Option<String>,
-    /// The worker that served last.
-    last_worker: Option<String>,
-    /// Since when the coordinator has not answered.
-    down_since: Option<i64>,
-    /// When the connection to it that was not answered yet began.
-    tried_at: Option<i64>,
-    /// Workers that failed in this round of trying them.
-    failed: Vec<String>,
-    /// When the coordinator is tried again, while direct.
-    retry_at: Option<i64>,
-    /// Until when the coordinator is tried every [`EAGER_RETRY_MS`], while direct.
-    eager_until: i64,
-    /// The endpoint the last connection went to, to tell a move.
-    connected_to: Option<Option<String>>,
-    /// The worker connected directly has answered.
-    proven: bool,
     /// A connection was answered or failed since the app started or was back.
     settled: bool,
-    /// When the app last said it runs ([`Self::alive`]).
-    alive_at: Option<i64>,
 }
 
 impl Endpoints {
-    /// The endpoints of a pairing with `coordinator`, the server's URL.
-    pub fn new(coordinator: &str, timers: Timers) -> Self {
+    /// What `server`, by its URL, says; nothing yet.
+    pub fn new(server: &str) -> Self {
         Self {
-            coordinator: coordinator.to_owned(),
+            server: server.to_owned(),
             workers: Vec::new(),
             paired_worker: None,
-            timers,
-            current: None,
-            last_worker: None,
-            down_since: None,
-            tried_at: None,
-            failed: Vec::new(),
-            retry_at: None,
-            eager_until: i64::MIN,
-            connected_to: None,
-            proven: false,
             settled: false,
-            alive_at: None,
         }
     }
 
@@ -153,241 +67,33 @@ impl Endpoints {
         self.workers.iter().find(|worker| worker.id == id)
     }
 
-    /// The workers a `welcome`, `snapshot`, or `workers` event named. An empty list keeps the
-    /// one known: a worker names none, and a coordinator names none only while
-    /// its app cannot read them, as just after it restarts, when it may also
-    /// not answer at all and a worker must still serve. A pairing that never
-    /// named any is an ordinary worker's.
+    /// The workers a `welcome`, `snapshot`, or `workers` event named; an empty
+    /// list keeps those known.
     pub fn workers(&mut self, workers: Vec<Worker>) {
-        if workers.is_empty() {
-            return;
-        }
-        // By the connection it came on: a worker's list names no endpoints,
-        // so those the coordinator gave stay, and no other is taken.
-        let direct = matches!(self.connected_to, Some(Some(_)));
-        let workers = workers
-            .into_iter()
-            .map(|mut worker| {
-                if direct || self.paired_worker.is_some() {
-                    worker.url = self.worker(&worker.id).and_then(|known| known.url.clone());
-                }
-                worker
-            })
-            .collect();
-        self.workers = workers;
-        self.settled = true;
-        if let Some(id) = &self.current
-            && self.worker(id).is_none()
-        {
-            self.current = None;
-        }
-        if self
-            .last_worker
-            .as_ref()
-            .is_some_and(|id| self.worker(id).is_none())
-        {
-            self.last_worker = None;
+        if !workers.is_empty() {
+            self.workers = workers;
+            self.settled = true;
         }
     }
 
-    /// The `self_worker` a `welcome` or `snapshot` named, absent for none. The
-    /// paired server's makes the pairing a worker's; a direct worker's own is
-    /// the one the app is direct to. A pairing whose worker names none any
-    /// more left its coordinator: its workers go.
+    /// The `self_worker` a `welcome` or `snapshot` named, absent for none. A
+    /// worker that names none any more left its coordinator: its workers go.
     pub fn serving(&mut self, self_worker: Option<&str>) {
-        if self.current.is_some() {
-            return;
+        if self_worker.is_none() && self.paired_worker.is_some() {
+            self.workers.clear();
         }
-        match self_worker {
-            Some(id) => self.paired_worker = Some(id.to_owned()),
-            None if self.paired_worker.take().is_some() => {
-                self.workers.clear();
-                self.last_worker = None;
-            }
-            None => {}
-        }
+        self.paired_worker = self_worker.map(str::to_owned);
     }
 
-    /// Where to connect now.
-    pub fn target(&mut self, now_ms: i64) -> Target {
-        self.notice_away(now_ms);
-        if self.current.is_none()
-            && self.paired_worker.is_none()
-            && !self.workers.is_empty()
-            && self
-                .down_since
-                .is_some_and(|since| now_ms - since >= self.timers.fallback_ms)
-        {
-            self.current = self.next_worker();
-            self.proven = false;
-            if self.current.is_some() {
-                self.retry_at = Some(now_ms + self.timers.retry_ms);
-            }
-        }
-        let worker = self
-            .current
-            .as_ref()
-            .and_then(|id| self.worker(id))
-            .cloned();
-        let url = worker
-            .as_ref()
-            .and_then(|worker| worker.url.clone())
-            .unwrap_or_else(|| self.coordinator.clone());
-        let to = self.current.clone();
-        self.tried_at = to.is_none().then_some(now_ms);
-        let fresh = self.connected_to.as_ref().is_some_and(|last| *last != to);
-        self.connected_to = Some(to);
-        Target { url, worker, fresh }
-    }
-
-    /// The worker to try next, not yet failed this round and with an app
-    /// endpoint: those last heard linked first, and of them the one that
-    /// served last, else in the list's order.
-    fn next_worker(&self) -> Option<String> {
-        self.workers
-            .iter()
-            .filter(|worker| worker.url.is_some() && !self.failed.contains(&worker.id))
-            .min_by_key(|worker| {
-                (
-                    worker.state == WorkerState::Unreachable,
-                    self.last_worker.as_ref() != Some(&worker.id),
-                )
-            })
-            .map(|worker| worker.id.clone())
-    }
-
-    /// The current endpoint welcomed the app.
-    pub fn answered(&mut self, now_ms: i64) {
+    /// A connection was answered or failed: what the list says holds.
+    pub fn tried(&mut self) {
         self.settled = true;
-        self.tried_at = None;
-        match &self.current {
-            None => {
-                self.down_since = None;
-                self.failed.clear();
-                self.retry_at = None;
-            }
-            Some(id) => {
-                self.proven = true;
-                self.last_worker = Some(id.clone());
-                self.failed.clear();
-                self.retry_at.get_or_insert(now_ms + self.timers.retry_ms);
-            }
-        }
-    }
-
-    /// The current endpoint's connection failed or ended. A worker that
-    /// fails makes way for the next; once each has, the coordinator is tried
-    /// again, and then the workers anew. One that ended while the app was away
-    /// says nothing of its endpoint.
-    pub fn failed(&mut self, now_ms: i64) {
-        if self.notice_away(now_ms) {
-            return;
-        }
-        self.settled = true;
-        self.proven = false;
-        match self.current.take() {
-            None => {
-                // One that hung was silent from its start.
-                let since = self.tried_at.take().unwrap_or(now_ms);
-                self.down_since.get_or_insert(since);
-                // A whole round failed: the next fallback tries them all again.
-                if self.next_worker().is_none() {
-                    self.failed.clear();
-                }
-            }
-            Some(id) => {
-                if !self.failed.contains(&id) {
-                    self.failed.push(id);
-                }
-                self.current = self.next_worker();
-                if self.current.is_none() {
-                    self.retry_at = None;
-                }
-            }
-        }
-    }
-
-    /// While direct, the coordinator's URL once it is due to be tried again.
-    pub fn retry_due(&mut self, now_ms: i64) -> Option<String> {
-        let due = self.current.is_some() && self.retry_at.is_some_and(|at| now_ms >= at);
-        if !due {
-            return None;
-        }
-        let every = if now_ms < self.eager_until {
-            self.timers.retry_ms.min(EAGER_RETRY_MS)
-        } else {
-            self.timers.retry_ms
-        };
-        self.retry_at = Some(now_ms + every);
-        Some(self.coordinator.clone())
-    }
-
-    /// The app runs: told about once a second. A longer gap was time away.
-    pub fn alive(&mut self, now_ms: i64) {
-        self.notice_away(now_ms);
-        self.alive_at = Some(now_ms);
-    }
-
-    /// The app runs, but its timers are slowed, as a hidden tab's: gaps say
-    /// nothing until [`Self::alive`] is told again.
-    pub fn slowed(&mut self) {
-        self.alive_at = None;
-    }
-
-    /// Whether the app was away until now, by the time it last told; then as
-    /// [`Self::resumed`], once.
-    fn notice_away(&mut self, now_ms: i64) -> bool {
-        let away = self.alive_at.is_some_and(|at| now_ms - at > AWAY_MS);
-        if away {
-            self.alive_at = Some(now_ms);
-            self.resumed(now_ms);
-        }
-        away
     }
 
     /// The app is back from away, as suspended in the background, or has a
-    /// network again: the coordinator was not tried meanwhile, so its silence
-    /// starts over. A worker that served stays while the coordinator is tried
-    /// again at once; one that never answered makes way for the coordinator.
-    pub fn resumed(&mut self, now_ms: i64) {
+    /// network again: what the list says may be old.
+    pub fn resumed(&mut self) {
         self.settled = false;
-        if self.current.is_some() && self.proven {
-            self.retry_at = Some(now_ms);
-            self.eager_until = now_ms + self.timers.fallback_ms;
-        } else {
-            self.on_coordinator();
-        }
-    }
-
-    fn on_coordinator(&mut self) {
-        self.current = None;
-        self.proven = false;
-        self.down_since = None;
-        self.tried_at = None;
-        self.failed.clear();
-        self.retry_at = None;
-    }
-
-    /// A retry found the coordinator answering: the app moves back to it.
-    pub fn coordinator_answered(&mut self) {
-        self.on_coordinator();
-    }
-
-    /// The worker serving directly, if any: what the app shows as "direct to NAME".
-    pub fn direct(&self) -> Option<Worker> {
-        self.current
-            .as_ref()
-            .and_then(|id| self.worker(id))
-            .cloned()
-    }
-
-    pub fn coordinator(&self) -> &str {
-        &self.coordinator
-    }
-
-    /// The worker serving the app, direct or paired with it; none on the coordinator.
-    fn serving_worker(&self) -> Option<&str> {
-        self.current.as_deref().or(self.paired_worker.as_deref())
     }
 
     fn unlinked(&self, worker: &str) -> bool {
@@ -398,14 +104,14 @@ impl Endpoints {
 
     /// Whether a chat on `worker` (its `worker` id) is out of reach, and
     /// read-only (docs/app-protocol.md, "Workers"): its state reads
-    /// unreachable, and it is not the worker serving the app.
+    /// unreachable, and it is not the worker the app is connected to.
     pub fn worker_unreachable(&self, worker: Option<&str>) -> bool {
-        worker.is_some_and(|worker| self.serving_worker() != Some(worker) && self.unlinked(worker))
+        worker.is_some_and(|worker| self.paired_worker() != Some(worker) && self.unlinked(worker))
     }
 
     /// The note in an out-of-reach chat's composer's place, naming its worker,
-    /// and the one serving the app while that has no link to the coordinator,
-    /// by which it reaches every other.
+    /// and the one the app is connected to while that has no link to the
+    /// coordinator, by which it reaches every other.
     pub fn unreachable_note(&self, name: &str) -> String {
         let mut old = self.workers.iter().filter(|worker| worker.needs_update);
         if old.any(|worker| worker.name == name) {
@@ -414,18 +120,18 @@ impl Endpoints {
             );
         }
         let cut_off = self
-            .serving_worker()
+            .paired_worker()
             .filter(|serving| self.unlinked(serving))
             .and_then(|serving| self.worker(serving));
         worker_unreachable_note(name, cut_off.map(|worker| worker.name.clone()))
     }
 
-    /// Whether the paired server is a coordinator with workers to fall back to.
+    /// Whether the server is a coordinator with workers.
     pub fn has_workers(&self) -> bool {
         !self.workers.is_empty() && self.paired_worker.is_none()
     }
 
-    /// The worker the app is paired with, when that is a worker's pairing.
+    /// The worker the server is; none for a coordinator, or one without.
     pub fn paired_worker(&self) -> Option<&str> {
         self.paired_worker.as_deref()
     }
@@ -433,29 +139,25 @@ impl Endpoints {
     /// What to keep between runs, in JSON.
     pub fn save(&self) -> String {
         serde_json::to_string(&Saved {
-            coordinator: self.coordinator.clone(),
+            coordinator: self.server.clone(),
             listed: self.workers.clone(),
-            last_worker: self.last_worker.clone(),
             paired_worker: self.paired_worker.clone(),
         })
         .unwrap_or_default()
     }
 
-    /// Restores what [`Self::save`] kept for this coordinator; false when
-    /// it was another's, or unreadable.
+    /// Restores what [`Self::save`] kept for this server; false when it was
+    /// another's, or unreadable.
     pub fn load(&mut self, json: &str) -> bool {
         let Ok(saved) = serde_json::from_str::<Saved>(json) else {
             return false;
         };
-        if saved.coordinator != self.coordinator {
+        if saved.coordinator != self.server {
             return false;
         }
         self.workers = saved.listed;
-        self.settled = false;
         self.paired_worker = saved.paired_worker;
-        self.last_worker = saved
-            .last_worker
-            .filter(|id| self.workers.iter().any(|worker| worker.id == *id));
+        self.settled = false;
         true
     }
 }
@@ -484,7 +186,7 @@ impl Backoff {
 }
 
 /// The chat's note in the composer's place while its worker is out of reach:
-/// because `cut_off`, the worker serving the app, has no link to the
+/// because `cut_off`, the worker the app is connected to, has no link to the
 /// coordinator, whatever ended it; else, because the chat's own has none.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "worker_unreachable_note"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerUnreachableNote))]
@@ -535,60 +237,12 @@ mod tests {
         backoff.reset();
         assert_eq!(backoff.next(1.2), 0.6);
     }
-
-    fn workers() -> Vec<Worker> {
-        ["a", "b"]
-            .iter()
-            .map(|name| Worker {
-                id: format!("{name}{name}"),
-                name: (*name).into(),
-                url: Some(format!("wss://{name}/v1")),
-                state: WorkerState::Linked,
-                needs_update: false,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_coordinator_naming_no_workers_keeps_the_known_ones() {
-        let mut endpoints = Endpoints::new("wss://c/v1", Timers::default());
-        endpoints.workers(workers());
-        endpoints.answered(0);
-        // Just restarted, its app could not read them yet.
-        endpoints.workers(Vec::new());
-        assert!(endpoints.has_workers());
-        endpoints.failed(1_000);
-        assert_eq!(endpoints.target(11_000).url, "wss://a/v1");
-    }
-
-    #[test]
-    fn endpoints_saved_as_workers_are_not_tried() {
-        let mut endpoints = Endpoints::new("wss://c/v1", Timers::default());
-        let saved = serde_json::json!({"coordinator": "wss://c/v1", "workers": workers()});
-        assert!(endpoints.load(&saved.to_string()));
-        endpoints.failed(0);
-        assert_eq!(endpoints.target(11_000).url, "wss://c/v1");
-    }
-
-    #[test]
-    fn a_worker_serves_once_the_coordinator_is_silent_long_enough() {
-        let mut endpoints = Endpoints::new("wss://c/v1", Timers::default());
-        endpoints.workers(workers());
-        assert_eq!(endpoints.target(0).url, "wss://c/v1");
-        endpoints.answered(0);
-        endpoints.failed(1_000);
-        assert_eq!(endpoints.target(5_000).url, "wss://c/v1");
-        let target = endpoints.target(11_000);
-        assert_eq!(target.url, "wss://a/v1");
-        assert!(target.fresh);
-        assert_eq!(endpoints.direct().unwrap().name, "a");
-    }
 }
 
-/// For the web client: `Endpoints` with JSON in and out, times as JS numbers.
+/// For the web client: `Endpoints` with JSON in and out.
 #[cfg(feature = "wasm")]
 mod web {
-    use super::{Endpoints, Timers, Worker};
+    use super::{Endpoints, Worker};
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(js_name = Endpoints)]
@@ -597,8 +251,8 @@ mod web {
     #[wasm_bindgen(js_class = Endpoints)]
     impl WebEndpoints {
         #[wasm_bindgen(constructor)]
-        pub fn new(coordinator: &str) -> WebEndpoints {
-            WebEndpoints(Endpoints::new(coordinator, Timers::default()))
+        pub fn new(server: &str) -> WebEndpoints {
+            WebEndpoints(Endpoints::new(server))
         }
 
         /// `workers` as `welcome` and `snapshot` carry it, in JSON.
@@ -607,17 +261,14 @@ mod web {
             self.0.workers(workers);
         }
 
-        pub fn answered(&mut self, now_ms: f64) {
-            self.0.answered(now_ms as i64);
-        }
-
-        pub fn failed(&mut self, now_ms: f64) {
-            self.0.failed(now_ms as i64);
+        /// A connection was answered or failed.
+        pub fn tried(&mut self) {
+            self.0.tried();
         }
 
         /// The app is back from away.
-        pub fn resumed(&mut self, now_ms: f64) {
-            self.0.resumed(now_ms as i64);
+        pub fn resumed(&mut self) {
+            self.0.resumed();
         }
 
         #[wasm_bindgen(js_name = hasWorkers)]
@@ -642,7 +293,7 @@ mod web {
             self.0.unreachable_note(name)
         }
 
-        /// The worker the app is paired with, on a worker's pairing.
+        /// The worker the server is.
         #[wasm_bindgen(js_name = pairedWorker)]
         pub fn paired_worker(&self) -> Option<String> {
             self.0.paired_worker().map(str::to_owned)
@@ -661,40 +312,19 @@ mod web {
 /// For the iOS kit, through UniFFI: one `KitEndpoints` the app owns.
 #[cfg(feature = "ffi")]
 mod ffi {
-    use super::{Endpoints, Timers, Worker, WorkerState};
+    use super::{Endpoints, Worker, WorkerState};
     use std::sync::{Arc, Mutex};
 
     #[derive(uniffi::Record)]
     pub struct KitWorker {
         pub id: String,
         pub name: String,
-        /// Its app endpoint; nil for one never fallen back to.
+        /// Its app endpoint; nil for one that can't be chosen.
         pub url: Option<String>,
         /// Whether the coordinator hears it.
         pub linked: bool,
         /// Its Vendetta is older than the coordinator's.
         pub needs_update: bool,
-    }
-
-    impl From<Worker> for KitWorker {
-        fn from(worker: Worker) -> Self {
-            Self {
-                id: worker.id,
-                name: worker.name,
-                url: worker.url,
-                linked: worker.state == WorkerState::Linked,
-                needs_update: worker.needs_update,
-            }
-        }
-    }
-
-    #[derive(uniffi::Record)]
-    pub struct KitTarget {
-        pub url: String,
-        /// The worker connected directly; nil for the paired server.
-        pub worker: Option<KitWorker>,
-        /// Another endpoint than the last connection's: take a fresh snapshot.
-        pub fresh: bool,
     }
 
     #[derive(uniffi::Object)]
@@ -709,14 +339,8 @@ mod ffi {
     #[uniffi::export]
     impl KitEndpoints {
         #[uniffi::constructor]
-        pub fn new(coordinator: String, fallback_ms: i64, retry_ms: i64) -> Arc<KitEndpoints> {
-            Arc::new(KitEndpoints(Mutex::new(Endpoints::new(
-                &coordinator,
-                Timers {
-                    fallback_ms,
-                    retry_ms,
-                },
-            ))))
+        pub fn new(server: String) -> Arc<KitEndpoints> {
+            Arc::new(KitEndpoints(Mutex::new(Endpoints::new(&server))))
         }
 
         /// The workers a `welcome`, `snapshot`, or `workers` event named.
@@ -738,49 +362,17 @@ mod ffi {
             self.with(|endpoints| endpoints.workers(workers));
         }
 
-        /// Where to connect now.
-        pub fn target(&self, now_ms: i64) -> KitTarget {
-            let target = self.with(|endpoints| endpoints.target(now_ms));
-            KitTarget {
-                url: target.url,
-                worker: target.worker.map(Into::into),
-                fresh: target.fresh,
-            }
+        /// A connection was answered or failed.
+        pub fn tried(&self) {
+            self.with(Endpoints::tried);
         }
 
-        pub fn answered(&self, now_ms: i64) {
-            self.with(|endpoints| endpoints.answered(now_ms));
+        /// The app is back from away.
+        pub fn resumed(&self) {
+            self.with(Endpoints::resumed);
         }
 
-        pub fn failed(&self, now_ms: i64) {
-            self.with(|endpoints| endpoints.failed(now_ms));
-        }
-
-        /// While direct, the coordinator's URL once it is due to be tried again.
-        pub fn retry_due(&self, now_ms: i64) -> Option<String> {
-            self.with(|endpoints| endpoints.retry_due(now_ms))
-        }
-
-        pub fn coordinator_answered(&self) {
-            self.with(Endpoints::coordinator_answered);
-        }
-
-        /// The app runs, told about once a second: a longer gap was time away.
-        pub fn alive(&self, now_ms: i64) {
-            self.with(|endpoints| endpoints.alive(now_ms));
-        }
-
-        /// The app is back from away: the coordinator is tried first.
-        pub fn resumed(&self, now_ms: i64) {
-            self.with(|endpoints| endpoints.resumed(now_ms));
-        }
-
-        /// The worker serving directly, for "direct to NAME".
-        pub fn direct(&self) -> Option<KitWorker> {
-            self.with(|endpoints| endpoints.direct()).map(Into::into)
-        }
-
-        /// Whether the paired server is a coordinator with workers to fall back to.
+        /// Whether the server is a coordinator with workers.
         pub fn has_workers(&self) -> bool {
             self.with(|endpoints| endpoints.has_workers())
         }
@@ -800,7 +392,7 @@ mod ffi {
             self.with(|endpoints| endpoints.unreachable_note(&name))
         }
 
-        /// The worker the app is paired with, on a worker's pairing.
+        /// The worker the server is.
         pub fn paired_worker(&self) -> Option<String> {
             self.with(|endpoints| endpoints.paired_worker().map(str::to_owned))
         }
