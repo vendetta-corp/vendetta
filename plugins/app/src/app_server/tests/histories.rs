@@ -1945,7 +1945,7 @@ fn measures_a_restart() {
             };
             if frame["type"] == "snapshot" {
                 list = began.elapsed();
-                first = size;
+                first += size;
                 write(
                     &mut socket,
                     json!({"type": "presence", "foreground": true, "topic": app.topics[&1399]}),
