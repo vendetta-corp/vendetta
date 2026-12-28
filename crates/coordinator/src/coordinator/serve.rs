@@ -159,9 +159,9 @@ pub struct Coordinator {
     /// The workers' lists joined here.
     pub joined: Arc<super::joined::Joined>,
     /// Its own plugins that hear events.
+    pub(super) subscribers: Arc<Subscribers>,
     /// The coordinator stops, and its plugins ended: every link ends.
     pub(super) links_end: std::sync::atomic::AtomicBool,
-    pub(super) subscribers: Arc<Subscribers>,
     /// Where its ntfy delivers the workers' alerts (`served.rs`).
     pub delivering: super::served::Delivering,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
