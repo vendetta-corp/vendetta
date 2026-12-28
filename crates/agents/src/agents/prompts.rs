@@ -147,9 +147,9 @@ impl Watch {
     /// A transcript watch from the session file's length now, taken before
     /// the prompt is sent; none for a provider whose transcript is not read.
     pub fn transcript(target: &Target, text: &str) -> Option<Self> {
-        // A Mod reports its prompts' fates itself.
+        // Its bridge tells what became of its prompts.
         if !crate::agents::harness::capabilities(target.provider.as_str()).transcripts
-            || crate::agents::harness::capabilities(target.provider.as_str()).has_mod
+            || crate::agents::harness::capabilities(target.provider.as_str()).saves_messages
             || target.session_id.is_empty()
         {
             return None;

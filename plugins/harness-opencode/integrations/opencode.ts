@@ -1,103 +1,47 @@
-// Vendetta observer and private native input bridge. History remains content-free.
-// API: opencode.ai/docs/plugins and anomalyco/opencode@830d5eb5354874105cc31599635a80c1662609e8.
-import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
-import { randomBytes, randomUUID } from "node:crypto";
+// What Vendetta gives OpenCode 2 in its background service, which runs the conversations of
+// every terminal: the owner's workflows and the central tools. The service cannot tell which
+// terminal shows a session, so a terminal's state and input are `vendetta/tui.ts`'s.
+// API: `@opencode/plugin` 2.6 (opencode.ai/docs/build/plugins).
+import { execFile } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { execFile, execFileSync } from "node:child_process";
-import type { Plugin } from "@opencode-ai/plugin";
-import { createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection } from "./.vendetta/interactive.ts";
-import type { Identity, InteractiveBridge, Question, Request } from "./.vendetta/interactive.ts";
-import type { QuestionRequest, OpencodeClient, OpencodeClientConfig } from "@opencode-ai/sdk/v2/client";
+import { createReporter } from "./.vendetta/reporter.ts";
 
-type Activity = "started" | "working" | "input" | "approval" | "completed" | "error" | "stopped";
-type Signal = {
-  provider: string; pid: number; process_start: string; session_id: string;
-  state: string; activity: Activity; detail: string; updated_ms: number; turn?: string;
-};
-type Session = {
-  active: boolean; completed: boolean; failed: boolean; detail: string; imageReserved: boolean;
-  approvals: Set<string>; questions: Set<string>;
-  /** The prompt the latest assistant message answers (its `parentID`): the turn, across a brief idle. */
-  turn?: string;
-  /** The newest user message seen. A turn that does not answer it is not published. */
-  prompt?: string;
-  /** The newest turn cleared: a late reply to it or an older prompt names no turn. */
-  superseded?: string;
-  /** The turn or prompt the last running spell ended on. */
-  ended?: string;
-  /** The newest reply's own id. */
-  reply?: string;
-  /** The reply that found the conversation too long, until a newer one shows the turn went on. */
-  overflow?: string;
+type Hook = (event: any) => Promise<void> | void;
+type Editor = { get(id: string): unknown; add?(skill: unknown): void; set?(name: string, config: unknown): void };
+/** The part of OpenCode 2's plugin context this uses. */
+type ServerContext = {
+  session: {
+    get(input: { sessionID: string }): Promise<{ parentID?: string }>;
+    hook(name: "context" | "prompt", run: Hook): unknown;
+  };
+  skill: { transform(edit: (editor: Editor) => void): unknown; reload(): Promise<void> };
+  mcp: { transform(edit: (editor: Editor) => void): unknown; reload(): Promise<void> };
 };
 
-/** Ends the turn the next prompt may follow, keeping its id as the floor replies must clear. */
-function supersede(current: Session, submitted = false) {
-  // A prompt this plugin submits is newer than every prompt seen so far; one that
-  // arrived before a `busy` may be the new turn's own, so only a spell's end counts.
-  for (const id of [current.turn, current.ended, submitted ? current.prompt : undefined])
-    if (id !== undefined && (current.superseded === undefined || id > current.superseded)) current.superseded = id;
-  current.turn = undefined;
-}
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object";
+const identifier = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
-/** A running spell ends: what it answered is the newest the next prompt must clear. */
-function settle(current: Session) {
-  if (!current.active) return;
-  for (const id of [current.turn, current.prompt])
-    if (id !== undefined && (current.ended === undefined || id > current.ended)) current.ended = id;
-}
-type Observation = {
-  type: string; session: string; parent?: string; request?: string; status?: string; turn?: string; aborted?: boolean; overflow?: boolean; message?: string;
-};
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object";
-}
-
-/** A turn id as a status carries it: a short token, never free text. */
-function turnId(value: unknown): value is string {
-  return typeof value === "string" && /^[\w.:-]{1,64}$/.test(value);
-}
-
-function identifier(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-// Mirror managed.rs provenance validation. Names and cwd never prove ownership.
-function managedProject(owner: string, metadata: string, rootPid: string): string | undefined {
-  try {
-    if (!/^v1-[\da-fA-F-]{36}$/.test(owner) || !/^[1-9]\d*$/.test(rootPid)) return;
-    const saved = JSON.parse(metadata);
-    if (!saved || typeof saved !== "object" || Array.isArray(saved)
-      || Object.keys(saved).sort().join(",") !== "owner,pid,project,start"
-      || saved.owner !== owner || saved.pid !== Number(rootPid)
-      || typeof saved.start !== "string" || !saved.start
-      || typeof saved.project !== "string" || !saved.project
-      || /[\u0000-\u001f\u007f-\u009f]/.test(saved.project)) return;
-    const start = processIdentity([rootPid]).starts.get(rootPid);
-    if (start && start === saved.start) return saved.project;
-  } catch { /* Invalid provenance is never a logical project. */ }
-}
-
-// The owner's workflows for this session's role and project, as the worker
-// composes them (`vendetta workflow mine`): read at most every `every` ms,
-// each read bounded by 3 s; the last text stands while a read fails. Not
-// exported: OpenCode calls each export of a plugin file as a plugin.
-function workflowReader(argv = ["vendetta", "workflow", "mine", "--json"], every = 30000): () => Promise<string> {
+/** The owner's workflows for an agent's role and project, as the worker composes
+ * them (`vendetta workflow mine`), which takes the agent from the processes above
+ * the call and from `env`: read at most every `every` ms, each read bounded by 3 s;
+ * the last text stands while a read fails. */
+function workflowReader(env: Record<string, string>, every = 30000): () => Promise<string> {
   let text = "";
   let read = -Infinity;
   let pending: Promise<string> | null = null;
   const fetch = () => new Promise<string>((resolve) => {
-    execFile(argv[0], argv.slice(1), { timeout: 3000, maxBuffer: 1 << 20 }, (error, stdout) => {
-      try {
-        const answer = error ? undefined : JSON.parse(String(stdout));
-        if (typeof answer?.text === "string") text = answer.text;
-      } catch { /* the last text stands */ }
-      // None applying is read again next turn, as a new manager's is.
-      read = text ? Date.now() : -Infinity;
-      resolve(text);
-    });
+    execFile("vendetta", ["workflow", "mine", "--json"],
+      { timeout: 3000, maxBuffer: 1 << 20, env: { ...process.env, ...env } }, (error, stdout) => {
+        try {
+          const answer = error ? undefined : JSON.parse(String(stdout));
+          if (typeof answer?.text === "string") text = answer.text;
+        } catch { /* the last text stands */ }
+        // None applying is read again next turn, as a new manager's is.
+        read = text ? Date.now() : -Infinity;
+        resolve(text);
+      });
   });
   return () => {
     if (Date.now() - read < every) return Promise.resolve(text);
@@ -106,608 +50,141 @@ function workflowReader(argv = ["vendetta", "workflow", "mine", "--json"], every
   };
 }
 
-// The folders Vendetta registered (`tools_register`), in the file it keeps beside this
-// plugin: each adds its skills to `skills.paths` and its gateway entry to `mcp`, unless
-// the owner's config already names one `vendetta`. Not exported, as above.
-function addTools(config: Record<string, any>) {
+/** The file that lists the folders Vendetta registered (`tools_register`). */
+function toolsFile(): string {
   // A test's own home (`VENDETTA_TEST_HARNESS_HOME`) holds what the harness plugin registered.
   const root = process.env.VENDETTA_TEST_HARNESS_HOME
     ? join(process.env.VENDETTA_TEST_HARNESS_HOME, ".config/opencode")
     : process.env.OPENCODE_CONFIG_DIR
       || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode");
-  const dirs: unknown = JSON.parse(readFileSync(join(root, "plugins/.vendetta/tools.json"), "utf8")).dirs;
-  if (!Array.isArray(dirs)) return;
-  for (const dir of dirs) {
-    if (typeof dir !== "string" || !dir.startsWith("/")) continue;
+  return join(root, "plugins/.vendetta/tools.json");
+}
+
+/** The folders Vendetta registered; throws when none ever was. */
+function toolFolders(): string[] {
+  const dirs: unknown = JSON.parse(readFileSync(toolsFile(), "utf8")).dirs;
+  return Array.isArray(dirs) ? dirs.filter(dir => typeof dir === "string" && dir.startsWith("/")) : [];
+}
+
+/** A registered folder's gateway entry; throws or answers none when it has none. */
+function gatewayOf(dir: string): string[] | undefined {
+  const entry = JSON.parse(readFileSync(join(dir, ".mcp.json"), "utf8")).mcpServers?.vendetta;
+  if (typeof entry?.command !== "string") return undefined;
+  return [entry.command, ...(Array.isArray(entry.args) ? entry.args.filter((arg: unknown) => typeof arg === "string") : [])];
+}
+
+/** The most sessions whose workflows are kept. */
+const SESSIONS = 256;
+
+/** A skill's frontmatter, as OpenCode reads it, and the text below it. */
+function parsed(text: string): { data: Record<string, unknown>; content: string } | undefined {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!match) return { data: {}, content: text };
+  const yaml = (globalThis as any).Bun?.YAML;
+  let data: unknown;
+  try { data = yaml?.parse(match[1]); } catch { /* Read line by line below. */ }
+  if (!record(data)) data = Object.fromEntries([...match[1].matchAll(/^([\w-]+):[ \t]*(\S.*)$/gm)]
+    .map(([, key, value]) => [key, value.trim().replace(/^(["'])(.*)\1$/, "$2")]));
+  return { data: data as Record<string, unknown>, content: text.slice(match[0].length) };
+}
+
+/** The skills in the folders Vendetta registered. */
+function skills() {
+  const found = [];
+  for (const dir of toolFolders()) {
+    let names: string[] = [];
+    try { names = readdirSync(join(dir, "skills")).sort(); } catch { /* None there. */ }
+    for (const id of names) {
+      const path = join(dir, "skills", id, "SKILL.md");
+      try {
+        const skill = parsed(readFileSync(path, "utf8"));
+        if (!skill) continue;
+        const { name, description } = skill.data;
+        found.push({ id, name: identifier(name) ? name : id, ...(identifier(description) ? { description } : {}),
+          ...([true, "true"].includes(skill.data["disable-model-invocation"] as any) ? { autoinvoke: false } : {}),
+          path, content: skill.content });
+      } catch { /* No skill, or unreadable: the others still load. */ }
+    }
+  }
+  return found;
+}
+
+/** The gateway's command: the first registered folder's that has one. */
+function gateway(): string[] | undefined {
+  for (const dir of toolFolders()) {
     try {
-      const paths: string[] = Array.isArray(config.skills?.paths) ? config.skills.paths : [];
-      if (!paths.includes(join(dir, "skills"))) config.skills = { ...config.skills, paths: [...paths, join(dir, "skills")] };
-    } catch { /* The skills are left out; the gateway entry still goes. */ }
-    try {
-      const entry = JSON.parse(readFileSync(join(dir, ".mcp.json"), "utf8")).mcpServers?.vendetta;
-      if (typeof entry?.command !== "string" || config.mcp?.vendetta !== undefined) continue;
-      const args = Array.isArray(entry.args) ? entry.args.filter((arg: unknown) => typeof arg === "string") : [];
-      config.mcp = { ...config.mcp, vendetta: { type: "local", command: [entry.command, ...args], enabled: true } };
+      const command = gatewayOf(dir);
+      if (command) return command;
     } catch { /* A broken gateway entry never breaks OpenCode's other servers. */ }
   }
 }
 
-const vendetta: Plugin = async ({ client, directory }) => {
-  // Server plugins run inside the local TUI's Bun Worker (same PID), or inside
-  // `opencode serve`. Never use ppid: it would identify a shell, not the agent.
-  // Remote/attached TUIs cannot be attributed to a pane by a server plugin.
-  const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta");
-  const destination = join(dir, `opencode-${process.pid}.json`);
-  const token = randomUUID();
-  const sessions = new Map<string, Session>();
-  const roots = new Map<string, boolean>();
-  const deleted = new Set<string>();
-  let session = "";
-  let disposed = false;
-  let last = "";
-  let historyLast = "";
-  let queue = Promise.resolve();
-  let processStart = "";
-  let tmuxIdentity: { server: string; pane: string; tmux_session: string } | undefined;
-  let bridge: InteractiveBridge | undefined;
-  let nativeClient: OpencodeClient | undefined;
-  const nativeFactory = await import("@opencode-ai/sdk/v2/client")
-    .then(module => module.createOpencodeClient).catch(() => undefined);
-  let pending: { native: QuestionRequest; fingerprint: string; question: Question } | undefined;
-  let generation = 0;
-  let mutating = false;
-  const retired = new Set<string>();
+/** `read`'s answer, or `none` while nothing is registered. */
+function registered<T>(read: () => T, none: T): T {
+  try { return read(); } catch { return none; }
+}
 
-  function revoke() { pending = undefined; generation++; }
-
-  function identity(): Identity | null {
-    if (disposed || !session || !processStart || roots.get(session) !== true) return null;
+async function setup(context: ServerContext) {
+  // The central tools: read again before a prompt starts a turn, so a change to the folder
+  // needs no restart. One of the owner's with the same name stands.
+  let loaded = { skills: "", gateway: "" };
+  const now = () => ({
+    skills: JSON.stringify(registered(skills, [])),
+    gateway: JSON.stringify(registered(gateway, undefined) ?? null),
+  });
+  await context.skill.transform(editor => {
+    for (const skill of registered(skills, [])) if (!editor.get(skill.id)) editor.add!(skill);
+  });
+  await context.mcp.transform(editor => {
+    const command = registered(gateway, undefined);
+    if (command && !editor.get("vendetta")) editor.set!("vendetta", { type: "local", command });
+  });
+  loaded = now();
+  await context.session.hook("prompt", async () => {
     try {
-      const saved = JSON.parse(readFileSync(destination, "utf8"));
-      if (saved.provider !== "opencode" || saved.pid !== process.pid
-        || saved.process_start !== processStart || saved.session_id !== session) return null;
-    } catch { return null; }
-    return { provider: "opencode", pid: process.pid, process_start: processStart, session_id: session };
-  }
-
-  function matches(expected: Identity): boolean {
-    const current = identity();
-    return current !== null && current.provider === expected.provider && current.pid === expected.pid
-      && current.process_start === expected.process_start && current.session_id === expected.session_id;
-  }
-
-  function sdk(): OpencodeClient {
-    // PluginInput still exposes SDK v1. Reuse its exact in-process transport,
-    // not serverUrl: a normal TUI need not listen on an HTTP port.
-    if (nativeClient) return nativeClient;
-    if (!("_client" in client) || !record(client._client) || typeof client._client.getConfig !== "function")
-      throw rejection("unsupported");
-    const value: unknown = client._client.getConfig();
-    if (!record(value) || typeof value.fetch !== "function") throw rejection("unsupported");
-    // Both installed SDK generations accept the same transport configuration.
-    const config = value as OpencodeClientConfig;
-    if (!nativeFactory) throw rejection("unsupported");
-    return nativeClient = nativeFactory({ ...config,
-      headers: Object.fromEntries(new Headers(config.headers as HeadersInit).entries()), directory });
-  }
-
-  async function bounded<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const controller = new AbortController();
-    let timer: NodeJS.Timeout;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { controller.abort(); reject(new Error("internal")); }, 1500);
-      timer.unref?.();
-    });
-    try { return await Promise.race([run(controller.signal), timeout]); }
-    finally { clearTimeout(timer!); }
-  }
-
-  function normalize(native: QuestionRequest): Question | null {
-    if (!identifier(native.id) || !identifier(native.sessionID) || !Array.isArray(native.questions)
-      || native.questions.length < 1 || native.questions.length > 16
-      || native.tool !== undefined && (!record(native.tool)
-        || !identifier(native.tool.messageID) || !identifier(native.tool.callID))) return null;
-    const questions: Question["questions"] = [];
-    for (const [index, item] of native.questions.entries()) {
-      if (!record(item) || typeof item.question !== "string" || typeof item.header !== "string"
-        || item.multiple !== undefined && typeof item.multiple !== "boolean"
-        || item.custom !== undefined && typeof item.custom !== "boolean"
-        || !Array.isArray(item.options) || item.options.length > 16) return null;
-      const options: Question["questions"][number]["options"] = [];
-      const labels = new Set<string>();
-      for (const option of item.options) {
-        if (!record(option) || !identifier(option.label) || [...option.label].length > 128
-          || typeof option.description !== "string" || labels.has(option.label)) return null;
-        labels.add(option.label);
-        options.push({ label: option.label, description: option.description });
-      }
-      questions.push({ id: String(index), question: item.question, header: item.header,
-        options, multi: item.multiple === true, custom: item.custom !== false });
-    }
-    const result = { id: randomBytes(16).toString("hex"), questions };
-    return Buffer.byteLength(JSON.stringify(result)) <= 64 * 1024 ? result : null;
-  }
-
-  async function listed(api: OpencodeClient): Promise<QuestionRequest[]> {
-    const result = await bounded(signal => api.question.list({ directory }, { signal, throwOnError: true }));
-    if (!Array.isArray(result.data)) throw new Error("internal");
-    return result.data;
-  }
-
-  async function inspect() {
-    await queue;
-    const owner = identity();
-    if (!owner) throw rejection("stale_identity");
-    const revision = generation;
-    const api = await sdk();
-    const requests = await listed(api);
-    await queue;
-    if (!matches(owner) || revision !== generation) throw rejection("stale_identity");
-    const current = sessions.get(session)!;
-    for (const id of retired) {
-      if (!requests.some(item => item.sessionID === session && item.id === id)) retired.delete(id);
-    }
-    // Permissions are never inspectable or answerable through this channel.
-    const candidates = current.approvals.size ? [] : requests.filter(item =>
-      item.sessionID === session && !retired.has(item.id));
-    const native = candidates.find(item => item.id === pending?.native.id) ?? candidates[0];
-    if (!native) { pending = undefined; return { question: null, images_supported: true }; }
-    const fingerprint = JSON.stringify(native);
-    if (pending?.fingerprint !== fingerprint) {
-      const question = normalize(native);
-      pending = question ? { native, fingerprint, question } : undefined;
-    }
-    return { question: pending?.question ?? null, images_supported: true };
-  }
-
-  function answersFor(request: Request, question: Question): string[][] {
-    if (!Array.isArray(request.answers) || request.answers.length !== question.questions.length)
-      throw rejection("invalid_answer");
-    return question.questions.map((item, index) => {
-      const answer = request.answers![index];
-      if (!answer || answer.id !== item.id || !Array.isArray(answer.selected_options)
-        || answer.selected_options.some(label => typeof label !== "string")
-        || new Set(answer.selected_options).size !== answer.selected_options.length
-        || answer.selected_options.some(label => !item.options.some(option => option.label === label))
-        || answer.note !== undefined
-        || answer.custom_input !== undefined && (typeof answer.custom_input !== "string"
-          || !item.custom || !answer.custom_input.trim() || Buffer.byteLength(answer.custom_input) > 16 * 1024))
-        throw rejection("invalid_answer");
-      const selected = item.options.filter(option => answer.selected_options.includes(option.label)).map(option => option.label);
-      if (answer.custom_input !== undefined) {
-        if (selected.includes(answer.custom_input)) throw rejection("invalid_answer");
-        selected.push(answer.custom_input);
-      }
-      if (!item.multi && selected.length !== 1) throw rejection("invalid_answer");
-      return selected;
-    });
-  }
-
-  async function answer(request: Request) {
-    if (mutating) throw rejection("busy");
-    mutating = true;
-    let dispatched = false;
-    try {
-      await queue;
-      const active = pending;
-      const revision = generation;
-      if (!matches(request.identity) || !active || active.question.id !== request.question_id)
-        throw rejection("stale_question");
-      const answers = request.cancel === true ? undefined : answersFor(request, active.question);
-      if (request.cancel === true && request.answers !== undefined) throw rejection("invalid_answer");
-      const api = await sdk();
-      const requests = await listed(api);
-      await queue;
-      const stillLive = requests.some(item => item.sessionID === session && item.id === active.native.id
-        && JSON.stringify(item) === active.fingerprint);
-      if (!matches(request.identity) || revision !== generation || pending !== active || !stillLive
-        || sessions.get(session)?.approvals.size) {
-        revoke();
-        throw rejection("stale_question");
-      }
-      // Claim before dispatch; never retry an uncertain provider mutation.
-      retired.add(active.native.id);
-      revoke();
-      dispatched = true;
-      const receipt = await bounded(signal => request.cancel === true
-        ? api.question.reject({ requestID: active.native.id, directory }, { signal, throwOnError: true })
-        : api.question.reply({ requestID: active.native.id, directory, answers }, { signal, throwOnError: true }));
-      if (receipt.data !== true) throw new Error("internal");
-    } catch (error) {
-      throw dispatched ? new Error("internal") : preflightRejection(error);
-    } finally { mutating = false; }
-  }
-
-  /** Queue a prompt natively: text alone, or text with its images. */
-  async function submit(request: Request) {
-    if (mutating) throw rejection("busy");
-    mutating = true;
-    let dispatched = false;
-    try {
-      await queue;
-      if (!matches(request.identity) || (request.op === "image" ? !request.images : !request.text))
-        throw rejection("stale_identity");
-      const revision = generation;
-      const api = await sdk();
-      const status = await bounded(signal => api.session.status({ directory }, { signal, throwOnError: true }));
-      const requests = await listed(api);
-      await queue;
-      const current = sessions.get(session);
-      if (!matches(request.identity) || revision !== generation) throw rejection("stale_identity");
-      if (!current || current.imageReserved || current.approvals.size || current.questions.size
-        || requests.some(item => item.sessionID === session))
-        throw rejection("busy");
-      // Native status omits idle sessions. Busy/retry sessions accept ordinary
-      // prompts too; unknown or malformed status must still fail closed.
-      const statuses: unknown = status.data;
-      if (!record(statuses) || Array.isArray(statuses)) throw rejection("unavailable");
-      const nativeStatus = statuses[session];
-      if (nativeStatus !== undefined && (!record(nativeStatus) || Array.isArray(nativeStatus)
-        || nativeStatus.type !== "idle" && nativeStatus.type !== "busy" && nativeStatus.type !== "retry"))
-        throw rejection("unavailable");
-      const parts: NonNullable<Parameters<OpencodeClient["session"]["promptAsync"]>[0]["parts"]> = [];
-      if (request.text) parts.push({ type: "text", text: request.text });
-      for (const image of request.images ?? []) {
-        parts.push({ type: "file", mime: image.mime_type,
-          url: `data:${image.mime_type};base64,${image.data}` });
-      }
-      // Keep uncertain submissions reserved independently of running state.
-      // promptAsync adds this message to the native loop without cancelling it.
-      current.imageReserved = true;
-      // From idle this is a new turn, which no assistant message has named yet.
-      if (!current.active) supersede(current, true);
-      current.active = true; current.completed = false; current.failed = false; current.detail = "Working";
-      publish();
-      dispatched = true;
-      await bounded(signal => api.session.promptAsync({ sessionID: session, directory, parts },
-        { signal, throwOnError: true }));
-      current.imageReserved = false;
-    } catch (error) {
-      throw dispatched ? new Error("internal") : preflightRejection(error);
-    } finally { mutating = false; }
-  }
-
-  /** End the running turn natively, as Escape does. */
-  async function interrupt(request: Request) {
-    if (mutating) throw rejection("busy");
-    mutating = true;
-    let dispatched = false;
-    try {
-      await queue;
-      if (!matches(request.identity)) throw rejection("stale_identity");
-      const revision = generation;
-      const api = await sdk();
-      const status = await bounded(signal => api.session.status({ directory }, { signal, throwOnError: true }));
-      const requests = await listed(api);
-      await queue;
-      const current = sessions.get(session);
-      if (!matches(request.identity) || revision !== generation) throw rejection("stale_identity");
-      if (!current || current.approvals.size || current.questions.size
-        || requests.some(item => item.sessionID === session))
-        throw rejection("busy");
-      // Native status omits idle sessions.
-      const statuses: unknown = status.data;
-      if (!record(statuses) || Array.isArray(statuses)) throw rejection("unavailable");
-      const nativeStatus = statuses[session];
-      if (nativeStatus === undefined) throw rejection("idle");
-      if (!record(nativeStatus) || Array.isArray(nativeStatus)) throw rejection("unavailable");
-      if (nativeStatus.type !== "busy" && nativeStatus.type !== "retry")
-        throw rejection(nativeStatus.type === "idle" ? "idle" : "unavailable");
-      dispatched = true;
-      const receipt = await bounded(signal => api.session.abort({ sessionID: session, directory },
-        { signal, throwOnError: true }));
-      if (receipt.data !== true) throw new Error("internal");
-    } catch (error) {
-      throw dispatched ? new Error("internal") : preflightRejection(error);
-    } finally { mutating = false; }
-  }
-
-  // This boot, this process's start, and its tmux server's, read once: from /proc, or
-  // on macOS from the worker's `vendetta process-identity`.
-  let bootId = "";
-  try {
-    const tmux = process.env.TMUX;
-    const pane = process.env.TMUX_PANE;
-    const socketAndPid = tmux && pane && tmux.includes(",") ? tmux.slice(0, tmux.lastIndexOf(",")) : "";
-    const serverPid = socketAndPid.slice(socketAndPid.lastIndexOf(",") + 1);
-    const known = processIdentity([process.pid, ...(socketAndPid && /^\d+$/.test(serverPid) ? [serverPid] : [])]);
-    bootId = known.boot;
-    const own = known.starts.get(String(process.pid)) ?? "";
-    if (/^\d+$/.test(own)) processStart = own;
-    const start = known.starts.get(serverPid) ?? "";
-    if (socketAndPid && /^\d+$/.test(start) && bootId) tmuxIdentity = { server: `${socketAndPid},${start},${bootId}`,
-      pane: pane!, tmux_session: "$" + tmux!.slice(tmux!.lastIndexOf(",") + 1) };
-  } catch { /* Missing tmux identity must not disable current state. */ }
-
-  function atomic(file: string, value: unknown) {
-    const temporary = `${file}.${token}.tmp`;
-    try {
-      writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: "wx" });
-      renameSync(temporary, file);
-    } finally {
-      try { unlinkSync(temporary); } catch { /* Renamed or never created. */ }
-    }
-  }
-
-  function journal(signal: Signal) {
-    const boot = bootId;
-    if (!boot) return;
-    const signature = `${tmuxIdentity?.server}:${tmuxIdentity?.pane}:${signal.session_id}:${signal.activity}`;
-    if (signature === historyLast) return;
-    let project = tmuxIdentity ? "" : logicalProject(process.cwd()), tab = "", title = "";
-    let managed = false;
-    if (tmuxIdentity) try {
-      const socket = tmuxIdentity.server.split(",").slice(0, -3).join(",");
-      const location = execFileSync("tmux", ["-u", "-S", socket, "display-message", "-p",
-        "-t", `${tmuxIdentity.tmux_session}:.${tmuxIdentity.pane}`,
-        "#{session_id}\t#{pane_id}\t#{session_name}\t#{window_index}: #{s/\t/ /:window_name}\t#{pane_title}\t#{pane_pid}\t#{@vendetta_agents}\t#{@vendetta_launch}"],
-        { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\t");
-      if (location[0] === tmuxIdentity.tmux_session && location[1] === tmuxIdentity.pane) {
-        managed = managedProject(location[6], location[7], location[5]) !== undefined;
-        project = (location[6] || location[7]) && !managed ? "" : location[2] ?? "";
-        tab = location[3] ?? ""; title = location[4] ?? "";
-      }
-    } catch { /* Closed panes may still journal final events. */ }
-    const historyDir = join(dir, "history");
-    const file = join(historyDir, `hook-opencode-${process.pid}-${processStart}.json`);
-    mkdirSync(historyDir, { recursive: true, mode: 0o700 });
-    let entries: unknown[] = [];
-    try {
-      const saved = JSON.parse(readFileSync(file, "utf8"));
-      if (Array.isArray(saved)) entries = saved.slice(-255);
-    } catch { /* First event or damaged history. */ }
-    const placement = tmuxIdentity ?? { server: "", pane: "", tmux_session: "" };
-    entries.push({ ...signal, boot, ...placement, managed, title, project, tab, cwd: process.cwd() });
-    atomic(file, entries);
-    historyLast = signature;
-  }
-
-  function publish(ended = false) {
-    const current = sessions.get(session);
-    if (ended && !identity()) return;
-    if (!current || !processStart) return;
-    const state = ended ? "idle" : current.approvals.size ? "approval"
-      : current.questions.size ? "input" : current.active ? "running"
-      : current.completed ? "input" : "idle";
-    const activity: Activity = ended ? "stopped" : current.approvals.size ? "approval"
-      : current.questions.size ? "input" : current.active ? "working"
-      : current.failed ? "error" : current.completed ? "completed" : "started";
-    const detail = ended ? "Session ended" : current.approvals.size ? "Permission requested"
-      : current.questions.size ? "Question needs an answer" : current.detail;
-    // The turn only while it answers the newest prompt seen: a queued or newer
-    // prompt leaves it unnamed until an assistant message answers that one.
-    const turn = current.turn && (!current.prompt || current.turn === current.prompt) ? current.turn : undefined;
-    const signature = `${session}:${state}:${activity}:${detail}:${turn ?? ""}`;
-    if (signature === last) return;
-    const signal = { provider: "opencode", pid: process.pid, process_start: processStart,
-      session_id: session, state, activity, question_pending: !ended && current.questions.size > 0, detail, updated_ms: Date.now(),
-      ...(turn ? { turn } : {}) };
-    try {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      atomic(destination, signal);
-      last = signature;
-    } catch { /* Observability must never interrupt the agent. */ }
-    try { journal(signal); } catch { /* Journal failure is independent of state. */ }
-    if (!bridge && identity()) {
-      try { bridge = createInteractiveBridge({ identity, inspect, answer, image: submit, text: submit, interrupt }); }
-      catch { /* Remote interaction must never disable local operation. */ }
-    }
-  }
-
-  function removeCurrent() {
-    try {
-      const saved = JSON.parse(readFileSync(destination, "utf8"));
-      if (saved.provider === "opencode" && saved.process_start === processStart && saved.session_id === session)
-        unlinkSync(destination);
-    } catch { /* Already removed or another project owns the PID's state. */ }
-    revoke();
-    retired.clear();
-    bridge?.close(); bridge = undefined;
-    session = "";
-    last = "";
-  }
-
-  async function isRoot(id: string): Promise<boolean> {
-    if (deleted.has(id)) return false;
-    if (roots.has(id)) return roots.get(id)!;
-    // Do not retry unavailable metadata on every tool event. A later session
-    // created/updated event supplies authoritative identity and replaces this.
-    roots.set(id, false);
-    // Unknown IDs include resumed child sessions. Fail closed on lookup failure.
-    // The supplied SDK uses in-process fetch in a normal TUI, local HTTP in serve.
-    // A bounded lookup cannot stall the observer queue indefinitely.
-    const controller = new AbortController();
-    const timeout = Promise.withResolvers<undefined>();
-    const timer = setTimeout(() => { controller.abort(); timeout.resolve(undefined); }, 750);
-    timer.unref?.();
-    try {
-      const response = await Promise.race([
-        client.session.get({ path: { id }, signal: controller.signal }),
-        timeout.promise,
+      const held = loaded;
+      loaded = now();
+      // A gateway's handshake may take 30 s: the prompt goes on, and the tools come once they are there.
+      let timer: NodeJS.Timeout;
+      await Promise.race([
+        Promise.allSettled([
+          loaded.skills !== held.skills && context.skill.reload(),
+          loaded.gateway !== held.gateway && context.mcp.reload(),
+        ]),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, 1000); }),
       ]);
-      if (disposed || !response?.data || response.data.id !== id) return false;
-      const root = !response.data.parentID;
-      roots.set(id, root);
-      return root;
-    } catch { return false; }
-    finally { clearTimeout(timer); }
-  }
+      clearTimeout(timer!);
+    } catch { /* Never hold the owner's prompt. */ }
+  });
 
-  async function observe(event: Observation) {
-    if (disposed || deleted.has(event.session)) return;
-    if (event.type === "session.deleted") {
-      deleted.add(event.session);
-      if (event.session === session) { publish(true); removeCurrent(); }
-      roots.delete(event.session);
-      sessions.delete(event.session);
-      return;
-    }
-    if (event.type === "session.created" || event.type === "session.updated")
-      roots.set(event.session, !event.parent);
-    if (!await isRoot(event.session) || disposed) return;
-    let current = sessions.get(event.session);
-    if (!current) {
-      current = { active: false, completed: false, failed: false, detail: "Ready for a prompt", imageReserved: false,
-        approvals: new Set(), questions: new Set() };
-      sessions.set(event.session, current);
-    }
-    // There is no per-client navigation event in the server plugin API. Follow
-    // the latest root activation; passive updates and old completions cannot
-    // steal the selected session. Explicit API-driven selection is observable.
-    if (!session || event.type === "session.created" || event.type === "tui.session.select"
-      || event.type === "session.status" && event.status !== "idle") {
-      if (session !== event.session) { revoke(); retired.clear(); }
-      session = event.session;
-    }
-    switch (event.type) {
-      case "session.status":
-      case "session.idle":
-        if (event.status === "busy" || event.status === "retry") {
-          // From idle a busy may be a new turn no assistant message has named yet:
-          // it carries no id, never the last turn's. A retry is always the same turn.
-          if (!current.active && event.status === "busy") { supersede(current); current.overflow = undefined; }
-          current.active = true; current.completed = false; current.failed = false;
-          current.detail = event.status === "retry" ? "Retrying provider request" : "Working";
-        } else {
-          settle(current);
-          if (current.active && current.overflow !== undefined) {
-            current.failed = true;
-            current.detail = "Agent error · the conversation is too long for the model";
-          }
-          current.overflow = undefined;
-          current.completed ||= current.active;
-          current.active = false;
-          current.imageReserved = false;
-          current.approvals.clear(); current.questions.clear();
-          if (!current.failed && current.detail !== "Interrupted") current.detail = current.completed ? "Turn complete · ready for you" : "Ready for a prompt";
-        }
-        break;
-      case "prompt":
-        // Only a newer prompt counts: an older message updating again (its summary) is no turn.
-        if (current.prompt !== undefined && event.turn! <= current.prompt) return;
-        current.prompt = event.turn;
-        break;
-      case "answer":
-        if (event.message !== undefined && event.message !== current.reply) {
-          current.reply = event.message;
-          current.overflow = undefined;
-        }
-        // A reply names the prompt it answers; a late one for an older prompt does not rename the turn.
-        if (current.turn !== undefined && event.turn! < current.turn) return;
-        if (current.superseded !== undefined && event.turn! <= current.superseded) return;
-        current.turn = event.turn;
-        break;
-      case "permission.asked": current.approvals.add(event.request!); break;
-      case "permission.replied": current.approvals.delete(event.request!); break;
-      case "question.asked": current.questions.add(event.request!); break;
-      case "question.replied":
-      case "question.rejected": current.questions.delete(event.request!); break;
-      case "session.error":
-        // OpenCode compacts a conversation too long for the model and goes on: it is a
-        // failure only when the turn ends with no newer reply.
-        if (event.overflow && current.active) { current.overflow = current.reply ?? ""; break; }
-        settle(current);
-        // An interrupted turn arrives as an error too: it is no failure.
-        current.active = false; current.completed = !event.aborted; current.failed = !event.aborted;
-        current.imageReserved = false;
-        current.approvals.clear(); current.questions.clear();
-        current.detail = event.aborted ? "Interrupted" : "Agent error · needs attention";
-        break;
-      case "tool":
-        // Tool updates are not turn boundaries and cannot clear another tool's
-        // outstanding question/permission, or resurrect an already-ended turn.
-        if (current.active) current.detail = event.status === "running" ? "Tool running" : "Working";
-        break;
-    }
-    if (event.session === session) publish();
-  }
+  // The owner's workflows in a root session's system prompt; a subagent's answers its
+  // parent, not the owner. The session names the terminal that shows it.
+  const roots = new Map<string, () => Promise<string>>();
+  await context.session.hook("context", async (event: unknown) => {
+    try {
+      if (!record(event) || !identifier(event.sessionID) || !Array.isArray(event.system)) return;
+      let workflows = roots.get(event.sessionID);
+      if (!workflows) {
+        if ((await context.session.get({ sessionID: event.sessionID })).parentID) return;
+        workflows = workflowReader({ OPENCODE_SESSION_ID: event.sessionID });
+        if (roots.size >= SESSIONS) roots.delete(roots.keys().next().value!);
+        roots.set(event.sessionID, workflows);
+      }
+      const text = await workflows();
+      if (text && !event.system.some((part: any) => part?.text === text)) event.system.push({ type: "text", text });
+    } catch { /* Never break the provider's prompt. */ }
+  });
+}
 
-  function enqueue(event: Observation) {
-    if (event.session === session && event.type === "question.asked") {
-      retired.delete(event.request!);
-      if (pending?.native.id === event.request) revoke();
-    }
-    if (event.session === session && (event.type === "question.replied" || event.type === "question.rejected")) {
-      retired.add(event.request!);
-      if (pending?.native.id === event.request) revoke();
-    }
-    if (event.session === session && (event.type === "session.error" || event.type === "session.deleted"
-      || event.type === "session.idle" || event.type === "session.status" && event.status === "idle")) {
-      for (const id of sessions.get(session)?.questions ?? []) retired.add(id);
-      if (pending) retired.add(pending.native.id);
-      revoke();
-    }
-    queue = queue.then(() => observe(event)).catch(() => { /* Never reject a provider hook. */ });
-    return queue;
-  }
-
-  const workflows = workflowReader();
-
-  return {
-    config: async (config: Record<string, any>) => {
-      try { addTools(config); } catch { /* Nothing registered, or unreadable: OpenCode's own config stands. */ }
-    },
-    // The owner's workflows in a root session's system prompt; a subagent's
-    // answers its parent, not the owner.
-    "experimental.chat.system.transform": async (input: unknown, output: unknown) => {
-      try {
-        if (!record(input) || !identifier(input.sessionID) || !record(output) || !Array.isArray(output.system)) return;
-        if (!(await isRoot(input.sessionID))) return;
-        const text = await workflows();
-        if (text && !output.system.includes(text)) output.system.push(text);
-      } catch { /* Never break the provider's prompt. */ }
-    },
-    event: async ({ event }) => {
-      try {
-        // Plugin's SDK v1 Event union lags the actual permission/question bus.
-        // Read only the identifier/status subset of the upstream event schemas.
-        const value: unknown = event;
-        if (!record(value) || !record(value.properties) || typeof value.type !== "string") return;
-        const p = value.properties;
-        const type = value.type;
-        if (type === "session.created" || type === "session.updated" || type === "session.deleted") {
-          if (!record(p.info) || !identifier(p.info.id)) return;
-          if (p.info.parentID !== undefined && !identifier(p.info.parentID)) return;
-          return await enqueue({ type, session: p.info.id, parent: p.info.parentID });
-        } else if (type === "session.status") {
-          if (identifier(p.sessionID) && record(p.status)
-            && (p.status.type === "busy" || p.status.type === "retry" || p.status.type === "idle"))
-            return await enqueue({ type, session: p.sessionID, status: p.status.type });
-        } else if (type === "message.updated") {
-          // The assistant message's `parentID` names the turn it answers; a user
-          // message only marks the newest prompt, so a queued one never renames a running turn.
-          if (record(p.info) && identifier(p.info.sessionID)) {
-            if (p.info.role === "user" && turnId(p.info.id))
-              return await enqueue({ type: "prompt", session: p.info.sessionID, turn: p.info.id });
-            if (p.info.role === "assistant" && turnId(p.info.parentID))
-              return await enqueue({ type: "answer", session: p.info.sessionID, turn: p.info.parentID,
-                ...(turnId(p.info.id) ? { message: p.info.id } : {}) });
-          }
-        } else if (type === "session.error") {
-          const name = record(p.error) ? p.error.name : undefined;
-          if (identifier(p.sessionID)) return await enqueue({ type, session: p.sessionID,
-            aborted: name === "MessageAbortedError", overflow: name === "ContextOverflowError" });
-        } else if (type === "session.idle" || type === "tui.session.select") {
-          if (identifier(p.sessionID)) return await enqueue({ type, session: p.sessionID });
-        } else if (type === "permission.asked" || type === "question.asked") {
-          if (identifier(p.sessionID) && identifier(p.id)) return await enqueue({ type, session: p.sessionID, request: p.id });
-        } else if (type === "permission.replied" || type === "question.replied" || type === "question.rejected") {
-          if (identifier(p.sessionID) && identifier(p.requestID)) return await enqueue({ type, session: p.sessionID, request: p.requestID });
-        } else if (type === "message.part.updated" && record(p.part) && p.part.type === "tool"
-          && identifier(p.part.sessionID) && record(p.part.state)) {
-          const status = p.part.state.status;
-          if (status === "running" || status === "completed" || status === "error")
-            return await enqueue({ type: "tool", session: p.part.sessionID, status });
-        }
-      } catch { /* Malformed events and I/O errors are observer-only failures. */ }
-    },
-    dispose: async () => {
-      publish(true);
-      disposed = true;
-      removeCurrent();
-      sessions.clear(); roots.clear(); deleted.clear();
-    },
+/** What OpenCode 1 runs of this file, in its terminal: only the word that it is too old. */
+async function server() {
+  const reporter = createReporter();
+  const tell = () => {
+    if (!reporter.known()) setTimeout(tell, 5000).unref?.();
+    else reporter.publish("", { state: "unknown", activity: "started", detail: "Needs OpenCode 2: this is OpenCode 1" });
   };
-};
+  tell();
+  return {};
+}
 
-export default vendetta;
+export default { id: "vendetta", server, setup };

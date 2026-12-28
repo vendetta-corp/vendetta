@@ -227,7 +227,6 @@ impl State {
                 .update
                 .as_ref()
                 .is_some_and(|update| here(&update.destination))
-            || self.notices.iter().any(|notice| here(&notice.destination))
             || self.spoken.iter().any(|send| here(&send.destination))
             || self.waiting.iter().any(|send| here(send.destination()))
     }

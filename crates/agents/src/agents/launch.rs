@@ -111,6 +111,7 @@ impl SavedLaunch {
         let policy = crate::agents::harnesses::policy(provider)?;
         let program = crate::agents::harnesses::program(provider, Path::new(&self.cwd))?;
         let own = self.own(&policy.arguments, &ChoiceFlags::of(provider)?, profile);
+        let own = flags::still_taken(provider, own);
         Ok(self.repeated_with(&policy.beside(provider, &own)?, &program, own))
     }
 

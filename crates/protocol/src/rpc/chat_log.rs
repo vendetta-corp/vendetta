@@ -1,14 +1,34 @@
 //! The message log, read: every chat kept, whatever its age. A worker answers from its own log. A
 //! coordinator answers its own app, from the workers' copies, each named by `worker`. For the owner
-//! and what decides for them, the app, alone: nobody else reads one.
+//! and what decides for them, the app, alone: nobody else reads one. Chats another person shares are
+//! read from that person's log, whose `worker` names them ([`person_log`]).
 
 use super::request;
 use serde::{Deserialize, Serialize};
 
+/// The `worker` of the log of what `person` shares with this one.
+pub fn person_log(person: &str) -> String {
+    format!("{PERSON}{person}")
+}
+
+/// Whose log `worker` names, as [`person_log`] does.
+pub fn log_person(worker: &str) -> Option<&str> {
+    worker.strip_prefix(PERSON)
+}
+
+const PERSON: &str = "person:";
+
+/// The kind of a row of a shared chat that stays with its sharer: only its place is told.
+pub const WITHHELD: &str = "withheld";
+
 /// The computers whose logs can be read here.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ChatLog {}
+pub struct ChatLog {
+    /// The logs of those who share chats with this person instead, one each.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub people: bool,
+}
 
 request!(ChatLog = "chat_log" => ChatLogs);
 
@@ -20,7 +40,7 @@ pub struct ChatLogs {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogComputer {
-    /// Its worker's id; empty for a worker with no coordinator.
+    /// Its worker's id; empty for a worker with no coordinator. `person:NAME` for what they share.
     pub worker: String,
     /// Where its log stands; none in a copy that has nothing yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,7 +159,7 @@ pub struct LogRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// `message`, `reply`, `thinking`, `tool`, `question`, `approval`, `answer`, `file`, `decision`,
-    /// `notice` or `place`.
+    /// `notice` or `place`; `withheld` in a shared chat, for what stays with its sharer.
     pub kind: String,
     /// Of a message: `waiting`, `given`, `read`, `cancelled`, `refused` or `may_have_arrived`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -238,6 +258,9 @@ pub struct LogChanges {
 pub struct ChatLogFile {
     #[serde(default)]
     pub worker: String,
+    /// The chat whose reply has it, which another person's log asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
     pub hash: String,
     #[serde(default)]
     pub offset: u64,

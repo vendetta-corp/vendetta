@@ -298,7 +298,7 @@ def main():
         media.mkdir(mode=0o700)
 
         def send_all():
-            control = owned_worker.Control(env, 'claude-saved-test')
+            control = None
             for number in range(COUNT):
                 request = str(uuid.uuid4())
                 text = words(number)
@@ -318,6 +318,7 @@ def main():
                 while True:
                     assert time.monotonic() < deadline, f'{text} was never accepted'
                     try:
+                        control = control or owned_worker.Control(env, 'claude-saved-test')
                         listed = next((agent for agent in control.call('list_agents')['agents']
                                        if agent['provider'] == 'claude' and agent.get('saves_messages')), None)
                         if listed:
@@ -329,14 +330,11 @@ def main():
                                 accepted[request] = number
                                 break
                             assert answer.get('rejected'), answer
-                    except AssertionError as error:
-                        if 'never accepted' in str(error):
-                            raise
-                        with contextlib.suppress(Exception):
-                            control.socket.close()
-                        control = owned_worker.Control(env, 'claude-saved-test')
-                    except (OSError, ValueError, KeyError):
-                        control = owned_worker.Control(env, 'claude-saved-test')
+                    except (AssertionError, OSError, ValueError, KeyError):
+                        # The worker may die again as this connects: the next try does.
+                        if control:
+                            control.close()
+                        control = None
                     time.sleep(.1)
                 time.sleep(random.choice((0, 0, .1, .5)))
 
@@ -718,8 +716,9 @@ def main():
         expected = {f'{number}.txt' for number in range(COUNT)
                     if number % 5 == 1 and number % 3 and words(number).startswith('SAVEDMSG')}
         assert set(dates) == expected and all(now - DAY < at <= now for at in dates.values()), (dates, expected)
-        # Only Claude's own end leaves it unsaid, and it was given to one at a time.
-        assert states['may_have_arrived'] <= killed['claude'], (states, killed)
+        # Only Claude's own end leaves it unsaid, of two at most: one it had read and not written yet,
+        # and the next, given to it since.
+        assert states['may_have_arrived'] <= 2 * killed['claude'], (states, killed)
         print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile', flush=True)
         device.over = True
         new_chats()

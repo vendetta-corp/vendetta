@@ -1,7 +1,7 @@
 ---
 title: "Delivery log"
 description: "The worker logs how it handled each message you send from the apps, Telegram, or Discord as one messagingdelivery line of JSON, with ids and the fixed codes below, never what you sent."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -43,6 +43,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `unconfirmed` | Sent, but its delivery could not be confirmed: marked, never resent. |
 | `handler_failed` | — |
 | `reaction_failed` | — |
+| `notice_unconfirmed` | A message of Vendetta's own to this chat was not confirmed: not repeated, unless it asks something of you. |
 
 ## Reasons
 

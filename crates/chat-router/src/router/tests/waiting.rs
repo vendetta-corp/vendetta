@@ -629,6 +629,7 @@ fn an_album_for_an_exited_agent_waits_for_a_worker_that_just_started() {
 /// Once for each message: one whose agent exits again starts no third.
 #[test]
 fn what_waits_restores_a_conversation_whose_agent_exits_only_once() {
+    unsafe { std::env::set_var("VENDETTA_TEST_RESUME_READY_MS", "50") };
     let (_directory, harness, mut router) = waiting(true, &["first"]);
     exited(&harness);
     harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("unknown");

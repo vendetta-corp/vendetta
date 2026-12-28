@@ -29,8 +29,8 @@ use vendetta_protocol::rpc::coordinator::{
 };
 use vendetta_protocol::secrets::{Changed, SECRET_REQUESTS};
 use vendetta_protocol::{
-    Event, prompt_lines::Own, prompt_worker, rpc::control::TeamUpdate, worker_identity, worker_key,
-    worker_prompt,
+    Event, prompt_lines::Own, prompt_worker, relayed_key, rpc::control::TeamUpdate,
+    worker_identity, worker_key, worker_prompt,
 };
 use vendetta_protocol_rt::deadline;
 
@@ -82,6 +82,13 @@ pub const WRAPPING: Wrapping = Wrapping {
     marker: "worker",
     removed: &["image_refs", "local_root"],
     emptied: &[],
+};
+
+/// [`WRAPPING`] for the coordinator's own app, which shows the agents of people
+/// who share with a worker too: its keys of them are wrapped, not dropped.
+pub(super) const RELAYED: Wrapping = Wrapping {
+    key: relayed_key,
+    ..WRAPPING
 };
 
 /// Fields of a call's arguments that may hold keys, unwrapped on the way in.
@@ -202,7 +209,8 @@ impl Router {
 
     /// Worker `id` told its list of agents, or what changed in it.
     pub(super) fn told(&self, id: &str, name: &str, link: &Arc<Link>, told: agents::Told) {
-        if self.agents.told(id, name, link, told) {
+        let owners = self.registry.is_owner_worker(id);
+        if self.agents.told(id, name, link, told, owners) {
             self.event(id, Event::Agents);
         }
     }
@@ -305,7 +313,7 @@ impl Router {
                         match answer {
                             Ok(result) => {
                                 let owners = self.registry.is_owner_worker(id);
-                                let result = listed(id, owners, method, result);
+                                let result = listed(&WRAPPING, id, owners, method, result);
                                 json!({"id": id, "name": name, "result": result})
                             }
                             // Linked but not answering: named, so the caller
@@ -513,12 +521,18 @@ impl Router {
 /// the file), and one placed on another worker is that worker's already. A
 /// made host (none of the `owners`) runs no project file, so it lists none.
 /// An alert may be another worker's agent's, as an owner's worker says.
-pub(super) fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -> Value {
+pub(super) fn listed(
+    wrapping: &Wrapping,
+    id: &str,
+    owners: bool,
+    method: &str,
+    mut listing: Value,
+) -> Value {
     if method == "alerts" && owners {
         let chats: Vec<Value> = (listing["alerts"].as_array().into_iter().flatten())
             .map(|alert| alert["conversation_key"].clone())
             .collect();
-        WRAPPING.wrap_answer(id, method, &mut listing);
+        wrapping.wrap_answer(id, method, &mut listing);
         let alerts = listing["alerts"].as_array_mut().into_iter().flatten();
         for (alert, chat) in alerts.zip(chats) {
             let elsewhere = chat.as_str().and_then(worker_identity);
@@ -529,7 +543,7 @@ pub(super) fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -
         return listing;
     }
     if method != "project_files" {
-        WRAPPING.wrap_answer(id, method, &mut listing);
+        wrapping.wrap_answer(id, method, &mut listing);
         return listing;
     }
     if !owners {
@@ -667,7 +681,10 @@ mod tests {
             "agent": {"id": "added", "conversation_key": inner, "manager": "own"}}]);
         let listing = json!({"files": [{"folder": "/none"},
             {"agents": agents, "pending": pending}]});
-        let wrapped = |owners, method| listed("00112233aabbccdd", owners, method, listing.clone());
+        let wrapped = |owners, method| {
+            let listing = listing.clone();
+            listed(&WRAPPING, "00112233aabbccdd", owners, method, listing)
+        };
         // Every other word of the file is as it was written.
         let mut expected = listing.clone();
         expected["files"][1]["agents"][0]["conversation_key"] = json!(own);
@@ -688,7 +705,7 @@ mod tests {
         let chats = |owners| {
             let of = |key: &str| json!({"id": 1, "conversation_key": key});
             let alerts = json!({"alerts": [of(&inner), of(&elsewhere), of(&own), {"id": 2}]});
-            let listed = listed("00112233aabbccdd", owners, "alerts", alerts);
+            let listed = listed(&WRAPPING, "00112233aabbccdd", owners, "alerts", alerts);
             [0, 1, 2, 3].map(|at| listed["alerts"][at]["conversation_key"].clone())
         };
         let none = Value::Null;

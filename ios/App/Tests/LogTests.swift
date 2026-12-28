@@ -28,7 +28,8 @@ final class LogTests: XCTestCase {
 
     /// The app, connected: the same phone again each time, or another computer's model by its folder.
     private func start(_ computer: String? = nil) async -> AppModel {
-        let directory = computer.map { directory.appendingPathComponent($0) } ?? directory!
+        // `self.` by name: without it Xcode 26.6 never ends compiling this file.
+        let directory: URL = computer.map { self.directory.appendingPathComponent($0) } ?? self.directory
         let model = AppModel(
             factory: MockServer(),
             keychain: MemoryCredentialStore(

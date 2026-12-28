@@ -46,6 +46,7 @@ export function processIdentity(pids: Array<number | string>): { boot: string; s
   return { boot, starts };
 }
 
+/** An agent as its record names it; `session_id` is `""` while it shows no conversation. */
 export type Identity = { provider: string; pid: number; process_start: string; session_id: string };
 export type Question = {
   id: string;
@@ -57,7 +58,7 @@ export type Question = {
 };
 export type Answer = { id: string; selected_options: string[]; custom_input?: string; note?: string };
 export type Request = {
-  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "tools" | "answer" | "image" | "text" | "interrupt" | "approve" | "choice";
+  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "tools" | "answer" | "image" | "text" | "interrupt" | "end" | "approve" | "choice";
   question_id?: string; answers?: Answer[]; cancel?: boolean;
   images?: Array<{ mime_type: string; data: string }>; text?: string;
   approval_id?: string; allow?: boolean; model?: string; effort?: string;
@@ -86,7 +87,10 @@ export type TodoInspection = { supported: boolean; todos: TodoSnapshot | null };
 /** A slash command the provider runs when a message types it. */
 export type Command = { name: string; description: string; source: string };
 export type CommandInspection = { supported: boolean; commands: Command[] | null };
-export type InteractiveBridge = { close(): void };
+/** `ready`: once the worker can reach it, or it is certain that it never will. */
+export type InteractiveBridge = { ready: Promise<void>; close(): void };
+/** `moved`: the message started a conversation, which the agent shows now. */
+type Submitted = "moved" | void;
 type Options = {
   identity: () => Identity | null;
   inspect: () => Promise<Inspection> | Inspection;
@@ -96,11 +100,14 @@ type Options = {
   /** The provider's own slash commands, read-only. */
   commands?: () => Promise<CommandInspection> | CommandInspection;
   answer: (request: Request) => Promise<void>;
-  image?: (request: Request) => Promise<void>;
+  image?: (request: Request) => Promise<Submitted>;
   /** Submit a text-only prompt through the provider's own input queue. */
-  text?: (request: Request) => Promise<void>;
+  text?: (request: Request) => Promise<Submitted>;
   /** End the running turn, as Escape does; never with a question or approval open. */
   interrupt?: (request: Request) => Promise<void>;
+  /** The worker stops this process next, and no other shows its session: end the work that
+   * would go on without it, on a server. */
+  end?: (request: Request) => Promise<void>;
   /** The owner's answer to the open permission dialog `inspect` names. */
   approve?: (request: Request) => Promise<void>;
   /** Move the session to `model`, `effort`, or both, from its next request. */
@@ -108,7 +115,7 @@ type Options = {
 };
 
 const MAX_BODY = 24 * 1024 * 1024;
-type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "idle" | "unsupported" | "unavailable" | "taken";
+type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "idle" | "unsupported" | "unavailable" | "taken" | "terminal_draft";
 const rejectionKey = Symbol.for("vendetta.interactive.rejection");
 const rejectionHost = globalThis as typeof globalThis & {
   [rejectionKey]?: new (code: RejectionCode) => Error & { readonly code: RejectionCode };
@@ -133,7 +140,7 @@ function validIdentity(value: unknown): value is Identity {
     && typeof value.provider === "string" && /^(omp|opencode)$/.test(value.provider)
     && Number.isSafeInteger(value.pid) && (value.pid as number) > 0
     && typeof value.process_start === "string" && /^\d{1,32}$/.test(value.process_start)
-    && text(value.session_id, 4096) && value.session_id.length > 0;
+    && text(value.session_id, 4096);
 }
 
 function sameIdentity(a: Identity | null, b: Identity): boolean {
@@ -143,7 +150,7 @@ function sameIdentity(a: Identity | null, b: Identity): boolean {
 
 function validRequest(value: unknown): value is Request {
   if (!record(value) || value.v !== 1 || !validIdentity(value.identity)) return false;
-  if (value.op === "inspect" || value.op === "todos" || value.op === "commands" || value.op === "tools") return keys(value, ["v", "identity", "op"]);
+  if (value.op === "inspect" || value.op === "todos" || value.op === "commands" || value.op === "tools" || value.op === "end") return keys(value, ["v", "identity", "op"]);
   if (value.op === "interrupt") return keys(value, ["v", "identity", "op", "held"]) && (value.held === undefined || typeof value.held === "boolean");
   if (value.op === "answer") {
     if (!keys(value, ["v", "identity", "op", "question_id", "answers", "cancel"])
@@ -358,7 +365,7 @@ export function boundedCommands(value: unknown): Command[] | null {
   return commands;
 }
 
-type Listener = { registrations: Map<object, Options>; close(): void };
+type Listener = { registrations: Map<object, Options>; ready: Promise<void>; close(): void };
 const listenersKey = Symbol.for("vendetta.interactive.listeners");
 const bridgeHost = globalThis as typeof globalThis & { [listenersKey]?: Map<string, Listener> };
 const listeners = bridgeHost[listenersKey] ??= new Map<string, Listener>();
@@ -366,21 +373,24 @@ const listeners = bridgeHost[listenersKey] ??= new Map<string, Listener>();
 /** One request per connection; no sensitive content is written to disk or logs. */
 export function createInteractiveBridge(options: Options): InteractiveBridge {
   let initial: Identity | null;
-  try { initial = options.identity(); } catch { return { close() {} }; }
-  if (!validIdentity(initial) || initial.pid !== process.pid) return { close() {} };
+  const none = { ready: Promise.resolve(), close() {} };
+  try { initial = options.identity(); } catch { return none; }
+  if (!validIdentity(initial) || initial.pid !== process.pid) return none;
   const directory = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta", "interactive");
   const path = join(directory, `${initial.provider}-${initial.pid}-${initial.process_start}.sock`);
   const registration = {};
   const existing = listeners.get(path);
   if (existing) {
     existing.registrations.set(registration, options);
-    return { close() {
+    return { ready: existing.ready, close() {
       existing.registrations.delete(registration);
       if (!existing.registrations.size) existing.close();
     } };
   }
   const registrations = new Map([[registration, options]]);
-  const listener: Listener = { registrations, close };
+  let settle = () => {};
+  const ready = new Promise<void>(resolve => { settle = resolve; });
+  const listener: Listener = { registrations, ready, close };
   listeners.set(path, listener);
   const connections = new Set<Socket>();
   let closed = false;
@@ -405,6 +415,8 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
       const newline = chunk.indexOf(10);
       if (newline < 0) { chunks.push(chunk); return; }
       handled = true;
+      // Nothing more is read, and the answer may take longer: the lifetime bounds it.
+      socket.setTimeout(0);
       if (newline !== chunk.length - 1) { socket.destroy(); return; }
       chunks.push(chunk.subarray(0, newline));
       const body = Buffer.concat(chunks);
@@ -457,16 +469,16 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
           images_supported: !!adapter.image, supported: result.supported, todos: result.todos }) + "\n");
       } else if (value.op !== "inspect") {
         const handler = value.op === "answer" ? adapter.answer : value.op === "text" ? adapter.text
-          : value.op === "interrupt" ? adapter.interrupt : value.op === "approve" ? adapter.approve
+          : value.op === "interrupt" ? adapter.interrupt : value.op === "end" ? adapter.end : value.op === "approve" ? adapter.approve
           : value.op === "choice" ? adapter.choice : adapter.image;
         if (!handler) throw rejection("unsupported");
         // No await between this check and adapter entry. Async adapters must repeat
         // their own identity/pending checks after their final provider read.
         if (!sameIdentity(adapter.identity(), identity)) throw rejection("stale_identity");
         enteredAdapter = true;
-        await handler(value);
+        const moved = await handler(value) === "moved";
         if (closed || registrations.get(adapterKey) !== adapter
-          || !sameIdentity(adapter.identity(), identity)) throw new Error("internal");
+          || !moved && !sameIdentity(adapter.identity(), identity)) throw new Error("internal");
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, images_supported: !!adapter.image, text_supported: !!adapter.text, submitted: true }) + "\n");
       } else {
         const inspection = await adapter.inspect();
@@ -501,6 +513,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
   function close() {
     if (closed) return;
     closed = true;
+    settle();
     if (listeners.get(path) === listener) listeners.delete(path);
     registrations.clear();
     process.off("exit", removeOwnedSocket);
@@ -516,7 +529,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
       if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) throw new Error("unsafe_directory");
     }
     // Never unlink a pre-existing pathname, even a socket owned by this UID.
-    try { lstatSync(path); close(); return { close }; } catch (error) {
+    try { lstatSync(path); close(); return { ready, close }; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     server.listen(path, () => {
@@ -526,12 +539,13 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         inode = { dev: stat.dev, ino: stat.ino };
         if (closed) { removeOwnedSocket(); return; }
         chmodSync(path, 0o600);
+        settle();
       } catch { close(); }
     });
     server.unref();
     process.once("exit", removeOwnedSocket);
   } catch { close(); }
-  return { close() {
+  return { ready, close() {
     registrations.delete(registration);
     if (!registrations.size) close();
   } };

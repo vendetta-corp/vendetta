@@ -127,7 +127,6 @@ fn a_stop_archives_its_topic_though_what_it_dropped_cannot_be_said() {
     let _ = router.tick();
     assert_eq!(harness.lock().lifecycle, ["terminated"]);
     assert!(router.held_prompts.is_empty());
-    assert_eq!(router.state.notices.len(), 1, "the notice is uncertain");
     assert!(router.state.topics[0].closed);
 }
 
@@ -366,4 +365,22 @@ fn a_reset_an_agent_never_takes_says_why_while_messages_wait() {
         .unwrap();
     let said = sent_texts(&harness);
     assert!(said.iter().any(|text| text.contains(&refusal)), "{said:?}");
+}
+
+/// Refused before it was sent, a held message never reached the agent: the chat
+/// is told so, not that its outcome is uncertain.
+#[test]
+fn a_held_message_refused_before_it_was_sent_says_nothing_was_sent() {
+    let (_directory, harness, mut router) = fixture("approval");
+    harness.lock().fail_messages = true;
+    let _ = router.tick();
+    update(&mut router, &harness, 1, "held", false);
+    let _ = router.tick();
+    set_state(&harness, "idle");
+    ticks(&mut router, 3);
+    assert!(sent_prompts(&harness).is_empty());
+    let said = sent_texts(&harness);
+    let count = |what: &str| said.iter().filter(|text| text.contains(what)).count();
+    assert_eq!(count("Nothing was sent"), 1, "{said:?}");
+    assert_eq!(count("uncertain"), 0, "{said:?}");
 }
