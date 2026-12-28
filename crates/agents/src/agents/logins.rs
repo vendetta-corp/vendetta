@@ -1,7 +1,7 @@
 //! Where an agent takes each provider's login it runs on (#370): its
 //! harness's own, or the coordinator's through its proxy. A harness declares
 //! the providers it uses; `[harnesses.ID] logins` sets its agents' default,
-//! one left out following the host's Claude login; a create may name
+//! one left out following the host's source; a create may name
 //! another, kept with its launch so a resume takes the same. A sandbox's
 //! agents take what its Sharing grants.
 use anyhow::{Result, ensure};
@@ -38,23 +38,59 @@ fn in_sandbox(provider: LoginProvider) -> Login {
     }
 }
 
+/// Where `provider`'s agents take `login` as set, whether or not the
+/// coordinator has it.
+pub fn set(provider: &str, login: LoginProvider) -> Login {
+    // The harness's own login is never routed.
+    if login == LoginProvider::Native {
+        return Login::Own;
+    }
+    if vendetta_base::settings::sandboxes::inside() {
+        return in_sandbox(login);
+    }
+    crate::agents::harnesses::configured_logins(provider)
+        .get(&login)
+        .copied()
+        .unwrap_or_else(|| crate::agents::above::above().host_login())
+}
+
+/// The logins of `provider` that fall back to this worker's own, as the
+/// coordinator lacks them: none in a sandbox, nor one the config names.
+pub fn fallen(provider: &str) -> Vec<LoginProvider> {
+    if vendetta_base::settings::sandboxes::inside() {
+        return Vec::new();
+    }
+    let configured = crate::agents::harnesses::configured_logins(provider);
+    let mut fallen = uses(provider);
+    fallen.retain(|login| {
+        *login != LoginProvider::Native
+            && !configured.contains_key(login)
+            && crate::agents::above::above().falls_back(*login)
+    });
+    fallen
+}
+
 /// Where `provider`'s agents take their logins unless a create names others.
 pub fn defaults(provider: &str) -> Logins {
-    let inside = vendetta_base::settings::sandboxes::inside();
-    let configured = crate::agents::harnesses::configured_logins(provider);
-    let host = (!inside).then(|| crate::agents::above::above().host_login());
-    uses(provider)
+    let fallen = fallen(provider);
+    let logins = uses(provider)
         .into_iter()
         .map(|login| {
-            let source = match host {
-                // The harness's own login is never routed.
-                _ if login == LoginProvider::Native => Login::Own,
-                None => in_sandbox(login),
-                Some(host) => configured.get(&login).copied().unwrap_or(host),
-            };
-            (login, source)
+            let own = fallen.contains(&login);
+            (
+                login,
+                if own {
+                    Login::Own
+                } else {
+                    set(provider, login)
+                },
+            )
         })
-        .collect()
+        .collect();
+    if fallen.is_empty() {
+        return logins;
+    }
+    crate::agents::above::above().unfallen(provider, logins, &fallen)
 }
 
 /// Whether a create may name where a login comes from: on the host, while
@@ -103,7 +139,7 @@ pub fn default_taken(provider: &str) -> Taken {
 
 /// The sources a start of `provider` may take for `login` here: native's
 /// and a sandbox's only their default; else its own, and the
-/// coordinator's while it serves them.
+/// coordinator's while it serves one, or where that is the default.
 pub fn sources(provider: &str, login: LoginProvider) -> Vec<Login> {
     let default = defaults(provider)
         .get(&login)
@@ -113,7 +149,8 @@ pub fn sources(provider: &str, login: LoginProvider) -> Vec<Login> {
         return vec![default];
     }
     let mut sources = vec![Login::Own];
-    if choosable() {
+    let lacks = crate::agents::above::above().coordinator_lacks(login);
+    if choosable() && (!lacks || default == Login::Coordinator) {
         sources.push(Login::Coordinator);
     }
     sources
@@ -191,6 +228,12 @@ pub fn resolve(
         "{}: the coordinator does not serve its {} login now",
         vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
         asked.provider.name()
+    );
+    ensure!(
+        source == Login::Own || !crate::agents::above::above().coordinator_lacks(asked.provider),
+        "{}: the coordinator has no {} login",
+        vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
+        asked.provider.label()
     );
     taken.logins.insert(asked.provider, source);
     Ok(taken)

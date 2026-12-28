@@ -216,7 +216,9 @@ fn is_of_a_row(message: &Message) -> bool {
             || matches!(
                 message.delivery,
                 Some(Delivery::Rejected | Delivery::Failed)
-            );
+            )
+            // Whether its agent gets it is not said yet.
+            || message.delivery == Some(Delivery::Queued) && message.receipt.is_none();
         return message.note.is_none() && !is_kept;
     }
     let is_said = matches!(message.format, Format::Markdown | Format::Progress);
@@ -326,6 +328,11 @@ pub fn compose(memory: &mut Memory, drawn: &mut Composed, of: &Source) {
     let live = of.live.iter().filter(here);
     kept.live = kept::refreshed(std::mem::take(&mut kept.live), live, &mut kept.stamp);
     let places = &kept.places;
+    for one in kept.live.iter_mut().filter(|one| !is_local(&one.message)) {
+        let request = one.message.client_id.as_ref();
+        let row = request.and_then(|request| places.sent(of.rows, request));
+        one.name(row, &mut kept.stamp);
+    }
     let waiting = places.all[places.end..].iter();
     let waiting = waiting.filter_map(|place| {
         let row = &of.rows[&place.key];
@@ -676,12 +683,8 @@ impl<'a> Composer<'a> {
 
     /// Whether the log has a row of what this device sent, before the server said so.
     fn is_sent(&self, message: &Message) -> bool {
-        let waiting = &self.places.all[self.places.end..];
-        let mut waiting = waiting.iter().map(|place| &self.of.rows[&place.key]);
-        message.client_id.as_ref().is_some_and(|sent| {
-            self.places.by_request.contains_key(sent)
-                || waiting.any(|row| row.request.as_ref() == Some(sent))
-        })
+        let request = message.client_id.as_ref();
+        request.is_some_and(|request| self.places.sent(self.of.rows, request).is_some())
     }
 
     /// The first row the owner sent after `said_ms`, both by the clock of the chat's own computer:

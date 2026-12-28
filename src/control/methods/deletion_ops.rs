@@ -72,6 +72,9 @@ pub(super) enum Told {
 const KEPT: &str = "It is kept; stop keeping it first";
 const LEADS: &str = "It manages a team that still has members; delete or release them first";
 const UNLISTED: &str = "It still runs where Vendetta can't see it; end it there, then delete it";
+/// How long a delete waits for a process no listing has to exit;
+/// `VENDETTA_TEST_DELETE_EXIT_MS` in a test.
+const EXITING: Duration = Duration::from_secs(5);
 const KEPT_MEANWHILE: &str = "It was stopped, but its chat stays: it was kept meanwhile";
 
 /// Whether anything was said to `conversation` after `asked_ms`, or waits to be; an error is that
@@ -368,8 +371,13 @@ impl Control {
         unless_kept: bool,
     ) -> Result<std::result::Result<(usize, Option<String>), &'static str>> {
         let _turn = Deleting::begin(conversation)?;
-        if self.runs_unlisted(conversation)? {
-            return Ok(Err(UNLISTED));
+        // One whose terminal closed is listed no more while it still exits.
+        let deadline = Instant::now() + vendetta_protocol::deadline("DELETE_EXIT", EXITING);
+        while self.runs_unlisted(conversation)? {
+            if Instant::now() >= deadline {
+                return Ok(Err(UNLISTED));
+            }
+            std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(250)));
         }
         let mut continues = None;
         for agent in running {

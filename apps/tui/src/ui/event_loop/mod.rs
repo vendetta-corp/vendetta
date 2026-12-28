@@ -136,6 +136,7 @@ pub fn run(
             let here = app.presence.here(Instant::now());
             if let Some(chats) = app.chats.as_mut() {
                 chats.set_here(here);
+                chats.set_in_front(app.presence.in_front());
                 chats.poll();
                 // A plugin's chat menu item asked to show its page.
                 if let Some((plugin, page)) = chats.take_follow() {

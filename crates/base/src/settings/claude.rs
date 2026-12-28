@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// `auto`: the coordinator's while joined to one that runs it, else this
-    /// worker's own; `own` or `coordinator` always.
+    /// worker's own, which its own agents also take where the coordinator has
+    /// no such login; `own` or `coordinator` always.
     pub login: Default,
 }
 
@@ -18,7 +19,8 @@ pub struct Settings {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Default {
-    /// The coordinator's proxy while joined to one that runs it, else this worker's.
+    /// The coordinator's proxy while joined to one that runs it, else this
+    /// worker's; its own agents, this worker's too where the coordinator has none.
     #[default]
     Auto,
     Own,

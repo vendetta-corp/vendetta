@@ -251,7 +251,8 @@ Everyone. The worker's default is `[claude] login` in its config:
 ```toml
 # ~/.config/vendetta/config.toml
 [claude]
-login = "auto"  # the coordinator's while joined to one that runs it, else this worker's
+login = "auto"  # the coordinator's while joined to one that runs it, else this worker's;
+                # for this worker's own agents, also this worker's where the coordinator has none
                 # "own": always this worker's; "coordinator": always the coordinator's
 ```
 
@@ -291,7 +292,9 @@ for any `agy` started on it, the placeholder is removed and `agy` signs in as be
 
 Each harness uses some of these logins: Claude Claude's, Codex Codex's, Antigravity Google's,
 and omp Claude's and Codex's. Each follows the host's source unless its harness's
-config names another:
+config names another. With `login = "auto"`, a login the coordinator says it doesn't have, such
+as Codex where nobody signed in to it there, is this worker's own until someone signs in there.
+A source you name is never swapped:
 
 ```toml
 # ~/.config/vendetta/config.toml
@@ -304,7 +307,8 @@ the apps offers them ("Claude on desk", "Codex on the coordinator", "omp's own
 login"), and `vendetta agent create --login codex=coordinator` does the same (`--login codex`
 takes Codex from its configured source). `[harnesses.ID] login = "codex"` sets the default,
 else the first the harness runs on; the harness's other logins stay routed as configured.
-The coordinator's is offered only while joined to a coordinator that serves it. A resume keeps the
+The coordinator's is offered only while joined to a coordinator that serves it and has that
+login, or where your config names it. A resume keeps the
 agent's logins.
 The agent's details show them (`vendetta agent info`). Sandbox projects' agents take what
 Sharing grants their sandbox.

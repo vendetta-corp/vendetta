@@ -39,8 +39,13 @@ impl Presence {
         self.used = Some(now);
     }
 
-    pub(crate) fn here(&self, now: Instant) -> bool {
+    /// Whether its terminal has the focus, or never says.
+    pub(crate) fn in_front(&self) -> bool {
         self.focused != Some(false)
+    }
+
+    pub(crate) fn here(&self, now: Instant) -> bool {
+        self.in_front()
             && self
                 .used
                 .is_some_and(|used| now.saturating_duration_since(used) < IN_USE)
@@ -51,6 +56,11 @@ impl ChatView {
     /// Whether the owner is at the chooser, as its loop last saw.
     pub(crate) fn set_here(&mut self, here: bool) {
         self.here = here;
+    }
+
+    /// Whether the chooser's terminal is in front, however long it is only watched.
+    pub(crate) fn set_in_front(&mut self, in_front: bool) {
+        self.in_front = in_front;
     }
 
     /// The next frame draws no transcript, until it does.

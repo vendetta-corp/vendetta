@@ -242,8 +242,37 @@
   background: var(--hover);
   color: var(--ink);
 }
+/* Read on from the setting beside it: "Opus 5.6 · high · 42%". */
 .composer__context {
   flex: none;
+  color: var(--ink-3);
+}
+.composer__setting:not(.composer__context):has(+ .composer__context) {
+  padding-right: 0;
+}
+.composer__setting + .composer__context {
+  /* The row's gap, taken back. */
+  margin-left: -2px;
+  padding-left: 0;
+}
+.composer__setting + .composer__context::before {
+  content: " · " / "";
+  white-space: pre;
+  color: var(--ink-2);
+}
+/* Where it gets narrow the figure stays: the permission mode goes first, then the effort. */
+.composer__row {
+  container: composer / inline-size;
+}
+@container composer (max-width: 440px) {
+  .composer__setting:has(+ .composer__context) .composer__mode {
+    display: none;
+  }
+}
+@container composer (max-width: 330px) {
+  .composer__setting:has(+ .composer__context) .composer__effort {
+    display: none;
+  }
 }
 .composer__context[data-fill="mid"] {
   color: var(--tone-ask-ink);

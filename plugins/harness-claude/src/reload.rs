@@ -44,13 +44,23 @@ struct State {
 
 struct Shared {
     /// Background pass: `list_agents`, `send_message`, `annotate_agents`, `agent_note`.
-    client: Client,
+    client: Mutex<Arc<Client>>,
     /// `tools_reload`'s own `list_agents`: kept off `client` so a slow
     /// `send_message` (`/reload-plugins --force`) in `pass` never blocks a
     /// newer `tools_reload` behind it on the worker's per-connection loop.
     rpc_client: Client,
     state: Mutex<State>,
     kept_path: PathBuf,
+}
+
+impl Shared {
+    fn client(&self) -> Arc<Client> {
+        self.client.lock().unwrap().clone()
+    }
+}
+
+fn connect() -> Result<Client> {
+    Client::from_env("harness-claude-reload")
 }
 
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
@@ -78,7 +88,7 @@ fn run() -> Result<()> {
     let mut state = State::default();
     state.reloader.kept = reloader::load(&kept_path);
     let shared = Arc::new(Shared {
-        client: Client::from_env("harness-claude-reload")?,
+        client: Mutex::new(Arc::new(connect()?)),
         rpc_client: Client::from_env("harness-claude-reload-rpc")?,
         state: Mutex::new(state),
         kept_path,
@@ -89,7 +99,7 @@ fn run() -> Result<()> {
     loop {
         heartbeat.beat();
         anyhow::ensure!(
-            !shared.client.closed() && !shared.rpc_client.closed(),
+            !shared.client().closed() && !shared.rpc_client.closed(),
             "Control connection closed"
         );
         std::thread::sleep(tick);
@@ -154,7 +164,8 @@ fn pass(shared: &Shared) -> Result<()> {
     if shared.state.lock().unwrap().reloader.pending.is_empty() {
         return Ok(());
     }
-    let live = live(&shared.client, Duration::from_secs(20))?;
+    let client = shared.client();
+    let live = live(&client, Duration::from_secs(20))?;
     let mut work = Vec::new();
     {
         let mut state = shared.state.lock().unwrap();
@@ -184,7 +195,7 @@ fn pass(shared: &Shared) -> Result<()> {
             continue;
         }
         let text = "/reload-plugins --force";
-        let sent = shared.client.call_timeout(
+        let sent = client.call_timeout(
             "send_message",
             json!({"id": pending.id, "text": text, "require_idle": true}),
             SEND,
@@ -192,6 +203,14 @@ fn pass(shared: &Shared) -> Result<()> {
         let refused = matches!(&sent, Ok(receipt) if receipt["submitted"] != true);
         let mut state = shared.state.lock().unwrap();
         state.reloader.sent(&key, &pending.applied, refused, before);
+        drop(state);
+        // The reload restarts the Mod, which loses its answer, and the worker ends the
+        // connection of a call it can't answer. The rest go with the next pass, by the new
+        // one's handles.
+        if sent.is_err() && client.closed() {
+            *shared.client.lock().unwrap() = Arc::new(connect()?);
+            break;
+        }
     }
     // Confirmations: the Mod registered again after the command.
     let mut state = shared.state.lock().unwrap();
@@ -246,7 +265,7 @@ fn hand_on(shared: &Shared) {
             (marks, notes, state.reloader.kept.clone())
         };
     if !marks.is_empty() {
-        match shared.client.call_timeout(
+        match shared.client().call_timeout(
             "annotate_agents",
             json!({"set": marks.clone()}),
             CALL_WAIT,
@@ -271,7 +290,7 @@ fn hand_on(shared: &Shared) {
     }
     for (key, text) in notes {
         // A note is written once; one the worker refused is not retried.
-        if let Err(error) = shared.client.call_timeout(
+        if let Err(error) = shared.client().call_timeout(
             "agent_note",
             json!({"conversation_key": key, "text": text}),
             CALL_WAIT,
@@ -327,6 +346,10 @@ mod tests {
                         } else {
                             handler(method, &frame["params"])
                         };
+                        // As the worker ends a call whose outcome it can't know.
+                        if result == "unknown" {
+                            return;
+                        }
                         let reply = json!({"type": "response", "id": id, "result": result});
                         writeln!(writer, "{reply}").unwrap();
                         writer.flush().unwrap();
@@ -360,7 +383,9 @@ mod tests {
         });
 
         let shared = Arc::new(Shared {
-            client: Client::connect(&sock, "harness-claude-reload").unwrap(),
+            client: Mutex::new(Arc::new(
+                Client::connect(&sock, "harness-claude-reload").unwrap(),
+            )),
             rpc_client: Client::connect(&sock, "harness-claude-reload-rpc").unwrap(),
             state: Mutex::new(State::default()),
             kept_path: _dir.path().join("shared-reload.json"),
@@ -368,7 +393,7 @@ mod tests {
 
         let bg = shared.clone();
         let send_thread = std::thread::spawn(move || {
-            bg.client
+            bg.client()
                 .call_timeout(
                     "send_message",
                     json!({"id": "a", "text": "/reload-plugins --force", "require_idle": true}),
@@ -385,6 +410,75 @@ mod tests {
         let _ = release_tx.send(());
         let reply = send_thread.join().unwrap();
         assert_eq!(reply["submitted"], true);
+    }
+
+    /// The reload restarts the Mod, so its answer is lost: the chat still gets its note, once.
+    #[test]
+    fn a_reload_whose_answer_is_lost_is_noted() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let start = vendetta_protocol_rt::process::process_start(pid);
+        let key = vendetta_protocol::process_key(
+            vendetta_protocol_rt::process::boot_id(),
+            PROVIDER,
+            pid,
+            &start,
+        );
+        let listed = json!({"agents": [{"id": "a", "provider": PROVIDER, "process_key": key,
+            "conversation_key": "conv-1", "pid": pid, "state": "idle"}]});
+        let prefix = vendetta_harness::native::record_prefix(PROVIDER, pid, &start);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        // SAFETY: each test runs in a process of its own; no other thread reads it yet.
+        unsafe {
+            std::env::set_var("XDG_STATE_HOME", dir.path().join("state"));
+            std::env::set_var("XDG_RUNTIME_DIR", dir.path().join("run"));
+            std::env::set_var("VENDETTA_TEST_SHARED_SETTLED_MS", "0");
+        }
+        let records = vendetta_protocol_rt::records_directory();
+        std::fs::create_dir_all(&records).unwrap();
+        let helper = move |name: &str| {
+            std::fs::write(records.join(format!("{prefix}{name}.json")), "{}").unwrap();
+        };
+        helper("1");
+        let (_sock_dir, sock) = spawn_mock_control({
+            let (listed, seen) = (listed.clone(), seen.clone());
+            move |method, params| match method {
+                "list_agents" => listed.clone(),
+                "send_message" => {
+                    seen.lock().unwrap().push("sent".to_owned());
+                    helper("2");
+                    json!("unknown")
+                }
+                "agent_note" => {
+                    let note = params["text"].as_str().unwrap().to_owned();
+                    seen.lock().unwrap().push(note);
+                    json!({})
+                }
+                _ => json!({}),
+            }
+        });
+        // SAFETY: as above; the control stand-in reads no variable.
+        unsafe { std::env::set_var(vendetta_protocol::SOCKET_ENV, &sock) };
+        let shared = Shared {
+            client: Mutex::new(Arc::new(connect().unwrap())),
+            rpc_client: Client::connect(&sock, "harness-claude-reload-rpc").unwrap(),
+            state: Mutex::new(State::default()),
+            kept_path: dir.path().join("shared-reload.json"),
+        };
+        let now = Applied {
+            skills: "sha256:new".into(),
+            gateway: true,
+        };
+        let sessions = reloader::sessions(&listed, PROVIDER);
+        assert_eq!(sessions.len(), 1);
+        (shared.state.lock().unwrap().reloader).ask("sandbox:demo", &now, &sessions, |_| true);
+        for _ in 0..2 {
+            pass(&shared).unwrap();
+            hand_on(&shared);
+            assert!(!shared.client().closed());
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(*seen, ["sent", "Reloaded to pick up new tools"]);
     }
 
     #[test]
@@ -417,7 +511,9 @@ mod tests {
             .note("conv-1", "Reloaded to pick up new tools");
 
         let shared = Shared {
-            client: Client::connect(&sock, "harness-claude-reload").unwrap(),
+            client: Mutex::new(Arc::new(
+                Client::connect(&sock, "harness-claude-reload").unwrap(),
+            )),
             rpc_client: Client::connect(&sock, "harness-claude-reload-rpc").unwrap(),
             state: Mutex::new(state),
             kept_path,
