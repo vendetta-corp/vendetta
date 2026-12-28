@@ -1,6 +1,6 @@
 //! Conversation titles: from a title index the harness keeps beside its
 //! transcripts, read incrementally, from the transcript's own metadata, or
-//! from the store of a harness that keeps no transcripts.
+//! from the store of a harness that keeps no transcripts itself.
 
 use super::Kit;
 use crate::wire::{TitleQuery, Titles};
@@ -117,7 +117,7 @@ pub(super) fn titles(
         if !crate::safe_session_id(id) || !kit.valid_session_id(id) {
             continue;
         }
-        if !kit.capabilities.transcripts {
+        if !kit.capabilities.transcripts || kit.capabilities.plugin_transcripts {
             take(
                 id,
                 (kit.stored_title(id).and_then(clean), kit.title_files()),

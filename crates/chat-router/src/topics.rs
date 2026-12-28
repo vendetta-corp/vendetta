@@ -511,7 +511,10 @@ impl Router {
         // Transcript-backed providers need a conversation identity before a topic
         // is useful. Startup/helper processes may never acquire one; a process
         // title alone must not create an orphan beside the real conversation.
-        if self.has(agent.provider.as_str(), Capability::Transcripts) && agent.session_id.is_empty()
+        // Where a plugin tells of them, a chat's first message starts one.
+        if self.has(agent.provider.as_str(), Capability::Transcripts)
+            && !self.has(agent.provider.as_str(), Capability::PluginTranscripts)
+            && agent.session_id.is_empty()
         {
             return Ok(());
         }
@@ -1219,6 +1222,7 @@ impl Router {
                 }
             }
         }
+        self.tell_unplugged(index, agent, &destination)?;
         if shown != AgentState::Approval {
             self.seen(Ask::Approval, &destination, "")?;
         } else if !approval_shown
@@ -1253,6 +1257,29 @@ impl Router {
             self.reads_complete(&agent.process_key);
         }
         streaming.and(drained.map(|_| ()))
+    }
+
+    /// Says once why a chat stays empty: without the plugin that would write its transcript, no
+    /// conversation is known of its agent.
+    fn tell_unplugged(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        destination: &Destination,
+    ) -> Result<()> {
+        let lasts = (self.unknown_since.get(&agent.process_key))
+            .is_some_and(|since| since.elapsed() >= UNKNOWN_GRACE);
+        if !lasts
+            || !agent.session_id.is_empty()
+            || self.state.topics[index].supported == Some(false)
+            || !self.has(agent.provider.as_str(), Capability::PluginTranscripts)
+        {
+            return Ok(());
+        }
+        self.state.topics[index].supported = Some(false);
+        self.save()?;
+        let name = self.harnesses().name(agent.provider.as_str()).to_owned();
+        self.notice(destination, &format!("Vendetta can't tell which conversation this {name} terminal shows, so what is said in it doesn't come here. Its plugin may be missing: run `vendetta install {}` on that computer, then restart the terminal.", agent.provider))
     }
 
     /// The topic keeps its last known state until Unknown outlasts the grace.
