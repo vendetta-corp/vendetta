@@ -451,16 +451,17 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         super::conversation::inbox::refuse_used(control, provider, chat)?;
     }
     let has_first = args.prompt.is_some() || !images.is_empty();
-    let sends_first = has_first && !args.defer_prompt && !args.check_only;
-    let saves_first = !args.manager
-        && args.placement != Placement::Terminal
-        && (sends_first || args.save_first.is_some() && args.chat.is_some());
+    let now = !args.defer_prompt && !args.check_only;
+    let sends_first = has_first && now;
+    // A manager's is its brief, with or without a request.
+    let saves_first = args.placement != Placement::Terminal
+        && (sends_first || args.manager && now || args.save_first.is_some() && args.chat.is_some());
     let mut saved = None;
     if saves_first {
         if args.chat.is_none() {
             args.chat = Some(vendetta_protocol_rt::process::uuid()?);
         }
-        if save_first(control, provider, &args, &images)? {
+        if save_first(control, provider, &args, &images, manager.as_deref())? {
             saved.clone_from(&args.chat);
         }
     }
@@ -542,9 +543,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let chat = args.chat.take();
     // Its first message waits for this launch, and ends with one that failed when nobody else
     // starts it.
-    let mut launching = chat.as_deref().map(|chat| {
-        super::conversation::inbox::Launching::of(chat, sends_first && saved.is_some())
-    });
+    let mut launching = chat
+        .as_deref()
+        .map(|chat| super::conversation::inbox::Launching::of(chat, now && saved.is_some()));
     let receipt = vendetta_agents::agents::logins::with(logins, || {
         vendetta_agents::agents::session_profiles::for_chat(chat, || match &args.session_profile {
             Some(profile) => {
@@ -655,7 +656,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             .is_ok();
         }
         // A deferred one is the caller's to deliver, with its request.
-        if !args.defer_prompt {
+        if !args.defer_prompt && saved.is_none() {
             briefing = Some(control.brief_manager(
                 &receipt,
                 key,
@@ -667,6 +668,12 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     }
     if let (Ok(_), Some(launching)) = (&started, &mut launching) {
         launching.began();
+    }
+    if args.manager
+        && now
+        && let (Ok(key), Some(chat)) = (&started, &saved)
+    {
+        briefing = Some(control.saved_first(&receipt, key, provider, chat));
     }
     let mut prompted = None;
     if !args.manager
@@ -790,31 +797,54 @@ fn save_first(
     provider: &str,
     args: &CreateAgent,
     images: &[vendetta_media::Image],
+    above: Option<&str>,
 ) -> Result<bool> {
     let chat = args.chat.as_deref().context("Missing chat")?;
-    let words = args.prompt.as_deref().unwrap_or_default();
     let files = args.save_first.as_ref().map(|first| first.files.as_slice());
-    let first = (words, images, files.unwrap_or_default());
+    let files = files.unwrap_or_default();
     let waits = args.check_only || args.defer_prompt;
-    super::conversation::inbox::save_first(control, provider, (chat, chat), first, waits)
+    let save = |control: &mut Control, words: &str| {
+        let first = (words, images, files);
+        super::conversation::inbox::save_first(control, provider, (chat, chat), first, waits)
+    };
+    if !args.manager {
+        return save(control, args.prompt.as_deref().unwrap_or_default());
+    }
+    let above = above.map(|above| (control.known(&[above.to_owned()]), true));
+    let members = control.known(&args.members);
+    let task = args.task.as_deref();
+    control.as_brief(
+        &args.project,
+        &members,
+        task,
+        !images.is_empty(),
+        above,
+        save,
+    )
 }
 
 /// [`save_first`] for a checked launch whose checkout is still to be cloned here: the key of the
 /// conversation it is saved for.
 pub(super) fn save_before_clone(control: &mut Control, args: Value) -> Result<Option<String>> {
+    let above = match args["manager"] == true {
+        true => control.create_manager(&args)?,
+        false => None,
+    };
     let args: CreateAgent = serde_json::from_value(args)?;
-    let (Some(chat), Some(_), false) = (&args.chat, &args.save_first, args.manager) else {
+    let (Some(chat), Some(_)) = (&args.chat, &args.save_first) else {
         return Ok(None);
     };
     vendetta_agents::agents::session_profiles::check_chat(chat)?;
     let provider = vendetta_agents::agents::harnesses::launchable(args.provider.as_deref())?;
     let images = decoded(&args.images)?;
-    if args.prompt.is_none() && images.is_empty() {
+    if !args.manager && args.prompt.is_none() && images.is_empty() {
         return Ok(None);
     }
     super::conversation::inbox::refuse_used(control, &provider, chat)?;
-    Ok(save_first(control, &provider, &args, &images)?
-        .then(|| vendetta_protocol::conversation_key("", &provider, 0, "", chat)))
+    Ok(
+        save_first(control, &provider, &args, &images, above.as_deref())?
+            .then(|| vendetta_protocol::conversation_key("", &provider, 0, "", chat)),
+    )
 }
 
 /// The photos of a first message.
