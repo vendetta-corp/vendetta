@@ -5,15 +5,17 @@
 
 use super::{
     link::{Link, State},
-    route, shares,
+    route,
+    shares::{self, Shares},
 };
 use crate::people::sandboxes::chats;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::{cell::OnceCell, sync::Arc, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{cell::OnceCell, collections::BTreeSet, sync::Arc, time::Duration};
 use vendetta_agents::agents::message_log::{
     reading::{self, Position},
-    shared::NOT_SHARED,
+    shared::{self, NOT_SHARED},
 };
 use vendetta_protocol::{
     Event, peer_key, prompt_lines,
@@ -35,12 +37,43 @@ pub(super) const METHODS: [&str; 6] = [
 /// How long a call to the sharer may take: longer than it waits for its log.
 const CALL: Duration = Duration::from_secs(15);
 
-/// Whether `person` may read a conversation, by its key, as the shares say when first asked.
-fn may(person: &str) -> impl Fn(&str) -> bool {
-    let shares = OnceCell::new();
-    move |key| {
-        let shares = shares.get_or_init(shares::current);
-        shares.covering(person, &[key]).is_some() && chats::is_of_todays(key)
+/// The entries and bytes of text a full page of history has: a reader takes one with fewer for the
+/// transcript's beginning.
+const PAGE: usize = 60;
+const PAGE_BYTES: usize = 480 * 1024;
+
+/// What `person` may read, as the shares say when first asked.
+struct Given<'a> {
+    person: &'a str,
+    shares: OnceCell<Arc<Shares>>,
+}
+
+impl<'a> Given<'a> {
+    fn to(person: &'a str) -> Self {
+        Self {
+            person,
+            shares: OnceCell::new(),
+        }
+    }
+
+    fn shares(&self) -> &Shares {
+        self.shares.get_or_init(shares::current)
+    }
+}
+
+impl shared::Shares for Given<'_> {
+    fn lets(&self, key: &str) -> bool {
+        self.shares().covering(self.person, &[key]).is_some() && chats::is_of_todays(key)
+    }
+
+    /// The projects shared with them, and which sandbox each is now.
+    fn given(&self) -> String {
+        let shares = self.shares().shares.iter();
+        let shares = shares.filter(|share| share.person == self.person);
+        let projects = shares.map(|share| (&share.project, chats::todays(&share.project)));
+        let projects: BTreeSet<_> = projects.collect();
+        let hash = Sha256::digest(format!("{projects:?}"));
+        hash[..8].iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }
 
@@ -57,7 +90,7 @@ pub(super) fn serve(person: &str, method: &str, mut params: Value) -> Result<Val
     if method == "chat_log" && !has_shares(person) {
         return Ok(serde_json::to_value(ChatLogs::default())?);
     }
-    reading::shared(method, params, &may(person))
+    reading::shared(method, params, &Given::to(person))
 }
 
 /// Whether `person` is to hear that this worker's log has something new: a chat shared with them
@@ -68,7 +101,7 @@ pub(super) fn is_news(person: &str, stood: &mut Option<Position>) -> bool {
         return false;
     }
     // One that could not be read may have.
-    reading::shared_changed(stood, &may(person)).unwrap_or(true)
+    reading::shared_changed(stood, &Given::to(person)).unwrap_or(true)
 }
 
 /// What apps are told when what `person` shares may have something new in their log.
@@ -155,6 +188,57 @@ fn listed() -> ChatLogs {
     ChatLogs {
         computers: peers.links.all().into_iter().filter_map(ask).collect(),
     }
+}
+
+/// A page of a shared chat's history, as `ask` reads one: without its notices, and for each of those
+/// with an entry from before, so that only the transcript's beginning is a short page.
+pub(super) fn history(params: Value, ask: &mut dyn FnMut(Value) -> Result<Value>) -> Result<Value> {
+    let limit = params["limit"].as_u64().unwrap_or(PAGE as u64);
+    let limit = limit.clamp(1, PAGE as u64) as usize;
+    let bytes = |entries: &[Value]| -> usize {
+        let texts = entries.iter().filter_map(|entry| entry["text"].as_str());
+        texts.map(str::len).sum()
+    };
+    let is_full = |entries: &[Value]| entries.len() >= limit || bytes(entries) >= PAGE_BYTES;
+    let entries = |answer: &mut Value| match answer["messages"].take() {
+        Value::Array(entries) => entries,
+        _ => Vec::new(),
+    };
+    let id = |entry: &Value| (entry["ts_ms"].clone(), entry["key"].clone());
+    let mut answer = ask(params.clone())?;
+    if !answer["messages"].is_array() {
+        return Ok(answer);
+    }
+    let mut read = entries(&mut answer);
+    let mut goes_on = is_full(&read);
+    let mut kept: Vec<Value> = Vec::new();
+    loop {
+        let oldest = read.first().map(id);
+        let mut page = Value::Array(std::mem::take(&mut read));
+        keep_notices(&mut page);
+        if let Value::Array(mut page) = page {
+            page.append(&mut kept);
+            kept = page;
+        }
+        let Some(oldest) = oldest.filter(|_| goes_on && !is_full(&kept)) else {
+            break;
+        };
+        let mut before = params.clone();
+        before["before_ms"] = oldest.0.clone();
+        read = match ask(before) {
+            Ok(mut answer) => entries(&mut answer),
+            // Its sandbox is older and reads no page before another.
+            Err(error) if format!("{error:#}").contains("before_ms") => break,
+            Err(error) => return Err(error),
+        };
+        goes_on = is_full(&read);
+        // It ends with what the one after it began with.
+        let had = read.iter().position(|entry| id(entry) == oldest);
+        read.truncate(had.unwrap_or(read.len()));
+    }
+    kept.drain(..kept.len().saturating_sub(limit));
+    answer["messages"] = kept.into();
+    Ok(answer)
 }
 
 /// Takes the notices to a shared agent, and its team updates, out of `answer`: they stay with their
