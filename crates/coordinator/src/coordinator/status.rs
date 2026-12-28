@@ -141,6 +141,7 @@ mod tests {
             }),
             app_url: Some("wss://fleet-app.example/v1".into()),
             web_address: None,
+            awaits_homes_ms: None,
         };
         assert_eq!(
             text(&status, 181_000),

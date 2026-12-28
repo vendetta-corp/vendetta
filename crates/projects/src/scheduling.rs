@@ -79,6 +79,10 @@ impl vendetta_scheduler::Agents for Worker {
     fn dispatch(&self, socket: &Path, schedule: &Schedule, beat: &dyn Fn()) -> Result<Value> {
         dispatch::await_worker()?;
         beat();
+        if self.coordinated().is_some() {
+            dispatch::await_homes(schedule)?;
+            beat();
+        }
         dispatch::dispatch(&vendetta_agents::terminals::terminal::at(socket), schedule)
     }
 

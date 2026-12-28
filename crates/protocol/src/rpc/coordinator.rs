@@ -22,9 +22,10 @@ use serde_json::Value;
 /// worker's other lists, only the rows that changed (`list`), and the agents of
 /// people who share with it. 12: a whole call with the rights of the
 /// coordinator's own app, and which pictures it drew (`pictures`). 13: which
-/// harnesses a worker can start (`harnesses`).
+/// harnesses a worker can start (`harnesses`). 14: where the chats live that were
+/// moved (`homes`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 13;
+pub const LINK_PROTOCOL: u32 = 14;
 /// The oldest link protocol a worker sends its coordinator calls to other
 /// workers over.
 pub const CALLS_PROTOCOL: u32 = 8;
@@ -269,6 +270,10 @@ pub struct CoordinatorStatusReply {
     /// The web app's address, where links to that app open; absent when it has none of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_address: Option<String>,
+    /// How long this worker, just started or linked, still waits to hear which of its chats live
+    /// at another by now: until then it goes on with none by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awaits_homes_ms: Option<u64>,
 }
 
 /// The proxies a coordinator runs for its workers (docs/dev/coordinator-proxies.md):
@@ -364,6 +369,8 @@ pub struct LinkHello {
 
 /// The first link protocol that tells a worker's harnesses.
 pub const HARNESSES_PROTOCOL: u32 = 13;
+/// The first by which a worker leaves alone what lives elsewhere ([`super::homes`]).
+pub const HOMES_PROTOCOL: u32 = 14;
 
 /// A harness of a worker's, and why no agent of it starts on its host now: the
 /// program is missing, a placement rule denies it, or it is signed out.
@@ -974,6 +981,7 @@ mod tests {
             }),
             app_url: Some("wss://coordinator-app/v1".into()),
             web_address: Some("https://web.example".into()),
+            awaits_homes_ms: Some(3),
         });
     }
 

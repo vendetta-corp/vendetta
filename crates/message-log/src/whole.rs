@@ -41,7 +41,39 @@ pub struct Whole {
     pub left_out: Option<u64>,
 }
 
+/// What can be said of a [`Whole`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Whole,
+    /// So much is surely not here; whether that is `all` may not be known.
+    Lacks {
+        files: u64,
+        messages: u64,
+        all: bool,
+    },
+    /// Nothing is known to be missing, nor that nothing is.
+    Unclear,
+}
+
 impl Whole {
+    pub fn standing(&self) -> Standing {
+        if self.is_whole() {
+            return Standing::Whole;
+        }
+        let files = self.files.iter().chain(&self.shared);
+        let unfinished = files.filter(|file| file.modified.is_none()).count() as u64;
+        let files = self.left_out.unwrap_or(0).max(unfinished);
+        let messages = self.missing.as_ref().map_or(0, Vec::len) as u64;
+        if files + messages == 0 {
+            return Standing::Unclear;
+        }
+        Standing::Lacks {
+            files,
+            messages,
+            all: self.left_out.is_some() && self.missing.is_some(),
+        }
+    }
+
     /// Whether all its home had at the last look is here.
     pub fn is_whole(&self) -> bool {
         let mut files = self.files.iter().chain(&self.shared);
@@ -82,6 +114,11 @@ impl Part {
 }
 
 impl Copied {
+    /// The chat it has of a conversation; the last one, should there be several.
+    pub fn chat_of(&self, harness: &str, conversation: &str) -> Result<Option<String>> {
+        Ok(self.log().chats_of(harness, conversation)?.pop())
+    }
+
     pub fn whole(&self, chat: &str) -> Result<Whole> {
         let log = self.log();
         let of = chat_no(&log.db, chat).and_then(|_| log.chat(chat))?;

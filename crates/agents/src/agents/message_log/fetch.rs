@@ -41,14 +41,50 @@ struct Pieces {
 /// Asks the coordinator.
 pub type Ask<'a> = &'a mut dyn FnMut(&str, Value) -> Result<Value>;
 
-/// Has the files of `chat` in the copy of `worker` in `to`, and says how whole they are. Only the
-/// files it names are of the copy as it is now. One fetch at a time goes into a folder: another is
-/// refused.
-pub fn fetch(ask: Ask, worker: &str, chat: &str, to: &Path) -> Result<Whole> {
-    let of = json!({"worker": worker, "chat": chat});
+/// The folder one conversation is fetched into. One has it at a time, until it is dropped: a second
+/// fetch would cut off what the first goes on writing.
+pub struct Place {
+    path: PathBuf,
+    _lock: File,
+}
+
+impl Place {
+    pub fn take(path: &Path) -> Result<Self> {
+        folder(path)?;
+        let lock = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path.join(LOCK))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Self {
+                path: path.to_owned(),
+                _lock: lock,
+            }),
+            Err(fs::TryLockError::WouldBlock) => {
+                bail!("The conversation is being fetched already")
+            }
+            Err(fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn remove(self) -> Result<()> {
+        Ok(fs::remove_dir_all(&self.path)?)
+    }
+}
+
+/// Has the files of the copy of `conversation`, which moves to this computer, in `to`, and says how
+/// whole they are. Only the files it names are of the copy as it is now.
+pub fn fetch(ask: Ask, conversation: &str, to: &Place) -> Result<Whole> {
+    let of = json!({ "conversation": conversation });
     let mut now = state(ask, &of)?;
-    folder(to)?;
-    let _alone = alone(to)?;
+    let to = to.path();
     for _ in 0..TIMES {
         room(to_come(&now, to)?, free(to)?)?;
         let mut taken = HashSet::new();
@@ -77,22 +113,6 @@ fn state(ask: Ask, of: &Value) -> Result<Whole> {
     let now: Copy = serde_json::from_value(ask("log_copy_of", of.clone())?)?;
     now.copy
         .context("The coordinator has no copy of the conversation")
-}
-
-/// Holds `to` until it is dropped. A second fetch would cut off what the first goes on writing.
-fn alone(to: &Path) -> Result<File> {
-    let lock = File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(to.join(LOCK))?;
-    match lock.try_lock() {
-        Ok(()) => Ok(lock),
-        Err(fs::TryLockError::WouldBlock) => bail!("The conversation is being fetched already"),
-        Err(fs::TryLockError::Error(error)) => Err(error.into()),
-    }
 }
 
 /// How much of the copy is not in `to` yet.
@@ -260,9 +280,9 @@ mod tests {
         }
 
         fn answer(&self, method: &str, params: &Value) -> Result<Value> {
-            assert_eq!(params["worker"], "w");
+            assert_eq!(params["conversation"], "one");
             let owner = Owner {
-                chat: params["chat"].as_str().unwrap(),
+                chat: "a",
                 folder: params["folder"].as_str(),
             };
             let name = params["name"].as_str().unwrap_or_default();
@@ -284,6 +304,10 @@ mod tests {
 
         fn to(&self) -> PathBuf {
             self.dir.path().join("to")
+        }
+
+        fn place(&self) -> Place {
+            Place::take(&self.to()).unwrap()
         }
 
         fn there(&self, name: &str) -> Vec<u8> {
@@ -336,7 +360,7 @@ mod tests {
                 }
                 Ok(answer)
             };
-            let error = fetch(&mut ask, "w", "a", &desk.to()).unwrap_err();
+            let error = fetch(&mut ask, "one", &desk.place()).unwrap_err();
             assert_eq!(error.to_string().contains("hash"), wrong, "{error}");
             let there = desk.there("own/projects/p/one.jsonl");
             assert!(bytes.starts_with(&there));
@@ -345,7 +369,7 @@ mod tests {
             parts += usize::from(method == "log_copy_part");
             desk.answer(method, &params)
         };
-        let whole = fetch(&mut ask, "w", "a", &desk.to()).unwrap();
+        let whole = fetch(&mut ask, "one", &desk.place()).unwrap();
         assert!(desk.there("own/projects/p/one.jsonl") == bytes);
         assert_eq!(desk.there("shared/MEMORY.md"), b"remembered");
         assert_eq!(whole, desk.copy.whole("a").unwrap());
@@ -362,7 +386,7 @@ mod tests {
             asked.push(method.to_owned());
             desk.answer(method, &params)
         };
-        fetch(&mut ask, "w", "a", &desk.to()).unwrap();
+        fetch(&mut ask, "one", &desk.place()).unwrap();
         assert_eq!(asked, ["log_copy_of"; 2]);
     }
 
@@ -380,7 +404,7 @@ mod tests {
             (bytes.len() as u64, grown),
         ];
         let mut parts = 0;
-        let to = desk.to();
+        let to = desk.place();
         let mut ask = |method: &str, params: Value| {
             let answer = desk.answer(method, &params);
             if method == "log_copy_part" {
@@ -391,7 +415,7 @@ mod tests {
             }
             answer
         };
-        fetch(&mut ask, "w", "a", &to).unwrap();
+        fetch(&mut ask, "one", &to).unwrap();
         bytes = anew;
         assert!(desk.there("own/projects/p/one.jsonl") == bytes);
 
@@ -403,7 +427,7 @@ mod tests {
             }
             desk.answer(method, &params)
         };
-        assert!(fetch(&mut ask, "w", "a", &to).is_err());
+        assert!(fetch(&mut ask, "one", &to).is_err());
     }
 
     #[test]
@@ -438,21 +462,22 @@ mod tests {
         let mut desk = Desk::new();
         let bytes = text(3_000_000);
         desk.put(None, NAME, 0, &bytes);
-        let to = desk.to();
         let mut second = None;
+        let place = desk.place();
         let mut ask = |method: &str, params: Value| {
-            if method == "log_copy_part" && second.is_none() {
-                let mut ask = |method: &str, params: Value| desk.answer(method, &params);
-                second = Some(fetch(&mut ask, "w", "a", &to).map_err(|error| error.to_string()));
+            if method == "log_copy_part" {
+                let another = Place::take(&desk.to()).map(|_| ());
+                second = Some(another.map_err(|error| error.to_string()));
             }
             desk.answer(method, &params)
         };
-        // Twice: it is let go with the first.
-        for _ in 0..2 {
-            fetch(&mut ask, "w", "a", &to).unwrap();
-        }
+        fetch(&mut ask, "one", &place).unwrap();
         assert!(second.unwrap().unwrap_err().contains("already"));
         assert!(desk.there("own/projects/p/one.jsonl") == bytes);
+        // It is let go with the first.
+        drop(place);
+        desk.place().remove().unwrap();
+        assert!(!desk.to().exists());
     }
 
     #[test]
@@ -468,7 +493,7 @@ mod tests {
         fs::write(shared.join("NOTES.md"), "").unwrap();
         let _ = fs::hard_link(shared.join("NOTES.md"), shared.join("notes.md"));
         let mut ask = |method: &str, params: Value| desk.answer(method, &params);
-        let error = fetch(&mut ask, "w", "a", &desk.to()).unwrap_err();
+        let error = fetch(&mut ask, "one", &desk.place()).unwrap_err();
         assert!(error.to_string().contains("one name"), "{error}");
         assert_eq!(desk.there("shared/NOTES.md"), b"of one");
     }
