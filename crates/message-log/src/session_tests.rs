@@ -392,6 +392,104 @@ fn what_the_transcript_lacks_is_told_by_the_log() {
     assert_eq!(missing(&desk), None);
 }
 
+/// The log of chat `a`, whose rows have these ids, or none; and its transcript as `lines` are.
+fn said(ids: &[Option<&str>], lines: &str) -> Whole {
+    let folder = tempfile::tempdir().unwrap();
+    let mut home = Log::open(&folder.path().join("home"), SMALL).unwrap();
+    home.put_chat(&Chat {
+        conversation: Some("one".into()),
+        ..chat("a")
+    })
+    .unwrap();
+    for (n, id) in ids.iter().enumerate() {
+        let kind = [Kind::Message, Kind::Reply][n % 2];
+        let said = entry(id.unwrap_or(&format!("none-{n}")), kind);
+        home.append("a", &[said], None).unwrap();
+    }
+    let mut copy = Copied::open(&folder.path().join("copy"), SMALL).unwrap();
+    copy.take(&home.changes(None, 99, usize::MAX).unwrap())
+        .unwrap();
+    for (n, _) in (1..).zip(ids).filter(|(_, id)| id.is_none()) {
+        let gone = "UPDATE row SET source = NULL, part = NULL WHERE n = ?1";
+        assert_eq!(copy.log().db.execute(gone, [n]).unwrap(), 1);
+    }
+    let mut desk = Desk { folder, copy };
+    desk.put("a", 0, lines.as_bytes(), Some(1)).unwrap();
+    desk.copy.whole("a").unwrap()
+}
+
+#[test]
+fn a_message_never_read_back_is_missing() {
+    let ids = [Some("record-0"), Some("record-1"), None, Some("record-3")];
+    let line = |n: usize| format!("{{\"uuid\":\"record-{n}\"}}\n");
+    let missing = |lines: &str| said(&ids, lines).missing;
+    assert_eq!(missing(&(line(0) + &line(1))), Some(vec![3, 4]));
+    assert_eq!(
+        said(&ids[..3], &(line(0) + &line(1))).missing,
+        Some(vec![3])
+    );
+    // Before what is there, it is as its harness has it.
+    assert_eq!(missing(&(line(1) + &line(3))), Some(Vec::new()));
+    assert_eq!(said(&[None], "{}").missing, None);
+}
+
+#[test]
+fn a_record_is_there_by_its_own_id_alone() {
+    let ids = [Some("record-0"), Some("record-1")];
+    let missing = |line: &str| said(&ids, &format!("{{\"id\": \"record-0\"}}\n{line}")).missing;
+    for other in [
+        r#"{"type":"file-history-snapshot","messageId":"record-1","snapshot":{"messageId":"record-1"}}"#,
+        r#"{"parentUuid":"record-1"}"#,
+        r#"["record-1"]"#,
+        r#"{"text":"{\"uuid\":\"record-1\"}"}"#,
+    ] {
+        assert_eq!(missing(other), Some(vec![2]), "{other}");
+    }
+    for own in [
+        r#"{"uuid":"record-1"}"#,
+        r#"{"payload":{"id": "record-1"}}"#,
+    ] {
+        assert_eq!(missing(own), Some(Vec::new()), "{own}");
+    }
+}
+
+#[test]
+fn an_id_no_transcript_has_can_t_be_looked_for() {
+    let made_up = "codex-line-0000000000000010-00000000deadbeef";
+    assert!(is_made_up(made_up) && !is_made_up("record-line-1-2"));
+    let line = "{\"uuid\":\"record-0\"}";
+    let missing = |ids: &[Option<&str>]| said(ids, line).missing;
+    assert_eq!(missing(&[Some("record-0"), Some(made_up)]), None);
+    assert_eq!(missing(&[Some(made_up)]), None);
+    // Before the last one that is there it says nothing.
+    assert_eq!(
+        missing(&[Some(made_up), Some("record-0")]),
+        Some(Vec::new())
+    );
+}
+
+#[test]
+fn a_copy_is_whole_only_when_its_home_left_nothing_out() {
+    let mut desk = desk();
+    desk.put("a", 0, b"one", Some(1)).unwrap();
+    let whole = |desk: &Desk| desk.copy.whole("a").unwrap();
+    // Nobody said: an older worker does not.
+    assert_eq!(whole(&desk).left_out, None);
+    assert!(!whole(&desk).is_whole());
+    desk.copy.looked("a", 1, 0).unwrap();
+    assert!(whole(&desk).is_whole(), "{:?}", whole(&desk));
+    desk.copy.looked("a", 3, 1).unwrap();
+    // It knows of one alone; another went from here since.
+    assert_eq!(whole(&desk).left_out, Some(2));
+    desk.copy.looked("a", 1, 1).unwrap();
+    assert_eq!(whole(&desk).left_out, Some(1));
+    // What a file ends with is still to come.
+    desk.copy.looked("a", 1, 0).unwrap();
+    desk.put("a", 3, b"more", None).unwrap();
+    assert!(!whole(&desk).is_whole());
+    assert!(desk.copy.looked("none", 1, 0).is_err());
+}
+
 #[test]
 fn a_file_is_given_out_from_any_pieces_start() {
     let mut desk = desk();

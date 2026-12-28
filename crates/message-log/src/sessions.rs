@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS session_piece (
 CREATE TABLE IF NOT EXISTS session_folder (
     chat   TEXT PRIMARY KEY, -- chat.id
     folder TEXT NOT NULL     -- where its home keeps what its project's chats share
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS session_look (
+    chat     TEXT PRIMARY KEY, -- chat.id
+    files    INTEGER NOT NULL, -- how many it had when its home last looked, shared ones too
+    left_out INTEGER NOT NULL  -- how many of them did not come here whole
 ) WITHOUT ROWID;";
 
 /// Whose files: a chat's own, or those in the folder it shares with its project's others.
@@ -455,9 +460,9 @@ pub(crate) fn folder(log: &Log) -> PathBuf {
 
 /// Removes the files of chats that are here no more, and of folders none names any more.
 pub(crate) fn sweep(log: &Log) -> Result<()> {
-    log.db.execute(
-        "DELETE FROM session_folder WHERE chat NOT IN (SELECT id FROM chat)",
-        [],
+    log.db.execute_batch(
+        "DELETE FROM session_folder WHERE chat NOT IN (SELECT id FROM chat);
+         DELETE FROM session_look WHERE chat NOT IN (SELECT id FROM chat);",
     )?;
     let gone = log.db.execute(
         "DELETE FROM session WHERE chat NOT IN (SELECT id FROM chat)

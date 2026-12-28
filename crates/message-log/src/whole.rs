@@ -18,6 +18,10 @@ const NEWEST: usize = 200;
 const END: usize = 8 * 1024 * 1024;
 /// A shorter name of a record may stand in a transcript by chance.
 const SHORTEST: usize = 8;
+/// What a record's own id is the value of: other records may name it too, before it is there.
+const OWN: [&[u8]; 2] = [b"\"uuid\":", b"\"id\":"];
+/// The longest of them, a space, and the id's quotes.
+const AROUND: usize = 10;
 
 /// A conversation as its copy has it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,8 +32,23 @@ pub struct Whole {
     pub folder: Option<String>,
     pub shared: Vec<SessionCopy>,
     /// The numbers of the messages and replies the log has after the last one that is in the
-    /// transcript, the oldest first. None where that cannot be told.
+    /// transcript, the oldest first. None where that cannot be told. One that waits, or was given
+    /// and not read yet, has no number and is never among them.
     pub missing: Option<Vec<i64>>,
+    /// How many of its files, shared ones too, were not here whole when its home last looked at
+    /// them. None where that home does not say.
+    #[serde(default)]
+    pub left_out: Option<u64>,
+}
+
+impl Whole {
+    /// Whether all its home had at the last look is here.
+    pub fn is_whole(&self) -> bool {
+        let mut files = self.files.iter().chain(&self.shared);
+        files.all(|file| file.modified.is_some())
+            && self.left_out == Some(0)
+            && self.missing.as_ref().is_some_and(Vec::is_empty)
+    }
 }
 
 /// Pieces of a file that follow each other.
@@ -91,29 +110,55 @@ impl Copied {
             Some(transcript) => self.missing(chat, &transcript.name)?,
             None => None,
         };
+        let looked: Option<(i64, i64)> = (log.db)
+            .query_row(
+                "SELECT files, left_out FROM session_look WHERE chat = ?1",
+                [chat],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        // Fewer are here than it said: some went since, as with a backup that was put back.
+        let here = (files.len() + shared.len()) as i64;
+        let left_out = looked.map(|(files, left_out)| left_out.max(files - here).cast_unsigned());
         Ok(Whole {
             files,
             folder,
             shared,
             missing,
+            left_out,
         })
+    }
+
+    /// Its home looked at the files of `chat`, those it shares too: how many there are, and how
+    /// many of them it could not bring here whole.
+    pub fn looked(&mut self, chat: &str, files: u64, left_out: u64) -> Result<()> {
+        let log = self.log();
+        chat_no(&log.db, chat)?;
+        let few = |count: u64| i64::try_from(count).unwrap_or(i64::MAX);
+        log.db.execute(
+            "INSERT OR REPLACE INTO session_look (chat, files, left_out) VALUES (?1, ?2, ?3)",
+            params![chat, few(files), few(left_out)],
+        )?;
+        Ok(())
     }
 
     fn missing(&self, chat: &str, transcript: &str) -> Result<Option<Vec<i64>>> {
         let said = self.log().said(chat, None, NEWEST)?;
-        let mut said: Vec<(i64, String)> = (said.into_iter())
+        // One without a source was handed over and never read back: it is not there.
+        let said: Vec<(i64, Option<String>)> = (said.into_iter())
             .filter(|row| !matches!(row.state, Some(State::Cancelled | State::Refused)))
-            .filter_map(|row| Some((row.n?, row.source?.id)))
+            .filter_map(|row| Some((row.n?, row.source.map(|source| source.id))))
             .collect();
-        if said.iter().any(|(_, id)| id.len() < SHORTEST) {
-            return Ok(None);
-        }
         if said.is_empty() {
             return Ok(Some(Vec::new()));
         }
-        let lengths: BTreeSet<usize> = said.iter().map(|(_, id)| id.len()).collect();
-        // With its quotes.
-        let longest = lengths.last().map_or(0, |longest| longest + 2);
+        // No transcript has it as it is, so that it can't be told to be there, or not to be.
+        let unclear = |id: &str| id.len() < SHORTEST || is_made_up(id);
+        let ids = said.iter().filter_map(|(_, id)| id.as_deref());
+        let lengths: BTreeSet<usize> = (ids.filter(|id| !unclear(id)).map(str::len)).collect();
+        let Some(longest) = lengths.last().map(|longest| longest + AROUND) else {
+            return Ok(None);
+        };
         let Some((no, _)) = stored_as(self.log(), chat.into(), transcript)? else {
             return Ok(None);
         };
@@ -128,14 +173,18 @@ impl Copied {
             };
             let mut bytes = part.unpack().ok_or(Error::Damaged)?;
             looked += bytes.len();
-            let start = bytes[..bytes.len().min(longest)].to_vec();
             bytes.extend(&after);
-            let quoted = quoted(&bytes, &lengths);
-            if let Some(found) = (said.iter()).position(|(_, id)| quoted.contains(id.as_bytes())) {
-                said.truncate(found);
-                return Ok(Some(said.into_iter().rev().map(|(n, _)| n).collect()));
+            let there = own_ids(&bytes, &lengths);
+            let is_there =
+                |id: &Option<String>| id.as_ref().is_some_and(|id| there.contains(id.as_bytes()));
+            if let Some(found) = said.iter().position(|(_, id)| is_there(id)) {
+                let after = &said[..found];
+                let mut ids = after.iter().filter_map(|(_, id)| id.as_deref());
+                let clear = !ids.any(unclear);
+                return Ok(clear.then(|| after.iter().rev().map(|(n, _)| *n).collect()));
             }
-            after = start;
+            bytes.truncate(longest);
+            after = bytes;
         }
         Ok(None)
     }
@@ -227,14 +276,31 @@ fn read(log: &Log, no: i64, at: u64, len: usize) -> Result<Vec<u8>> {
     Ok(packed)
 }
 
-/// What stands in quotes in `bytes` and has one of these lengths.
-fn quoted<'a>(bytes: &'a [u8], lengths: &BTreeSet<usize>) -> HashSet<&'a [u8]> {
-    let quotes = (1..=bytes.len()).filter(|at| bytes[at - 1] == b'"');
+/// Whether a reader made this id up, by the place of a record that has none.
+pub fn is_made_up(id: &str) -> bool {
+    const PLACE: usize = "-line-0123456789abcdef-0123456789abcdef".len();
+    let place = id.len().checked_sub(PLACE).and_then(|at| id.get(at..));
+    place.is_some_and(|place| {
+        let numbers = place
+            .strip_prefix("-line-")
+            .and_then(|at| at.split_once('-'));
+        let number = |at: &str| at.len() == 16 && at.bytes().all(|byte| byte.is_ascii_hexdigit());
+        numbers.is_some_and(|(at, hash)| number(at) && number(hash))
+    })
+}
+
+/// The ids of the records in `bytes` that have one of these lengths.
+fn own_ids<'a>(bytes: &'a [u8], lengths: &BTreeSet<usize>) -> HashSet<&'a [u8]> {
+    let starts = (1..=bytes.len()).filter(|at| {
+        let before = &bytes[..at - 1];
+        let before = before.strip_suffix(b" ").unwrap_or(before);
+        bytes[at - 1] == b'"' && OWN.iter().any(|own| before.ends_with(own))
+    });
     let ends = |from: usize, length: usize| {
         let end = bytes.get(from + length);
         (end == Some(&b'"')).then(|| &bytes[from..from + length])
     };
-    quotes
+    starts
         .flat_map(|from| lengths.iter().filter_map(move |length| ends(from, *length)))
         .collect()
 }

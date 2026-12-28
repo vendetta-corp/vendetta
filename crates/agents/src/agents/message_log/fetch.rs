@@ -8,6 +8,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
@@ -23,6 +24,7 @@ const TIMES: usize = 5;
 /// Below the folder: the conversation's own files, and those it shares with its project's others.
 pub const OWN: &str = "own";
 pub const SHARED: &str = "shared";
+const LOCK: &str = "lock";
 
 #[derive(Deserialize)]
 struct Copy {
@@ -40,13 +42,16 @@ struct Pieces {
 pub type Ask<'a> = &'a mut dyn FnMut(&str, Value) -> Result<Value>;
 
 /// Has the files of `chat` in the copy of `worker` in `to`, and says how whole they are. Only the
-/// files it names are of the copy as it is now.
+/// files it names are of the copy as it is now. One fetch at a time goes into a folder: another is
+/// refused.
 pub fn fetch(ask: Ask, worker: &str, chat: &str, to: &Path) -> Result<Whole> {
     let of = json!({"worker": worker, "chat": chat});
     let mut now = state(ask, &of)?;
     folder(to)?;
+    let _alone = alone(to)?;
     for _ in 0..TIMES {
-        room(&now, free(to)?)?;
+        room(to_come(&now, to)?, free(to)?)?;
+        let mut taken = HashSet::new();
         for (files, shared) in [(&now.files, None), (&now.shared, now.folder.as_deref())] {
             let to = to.join(if shared.is_some() { SHARED } else { OWN });
             for file in files {
@@ -55,7 +60,7 @@ pub fn fetch(ask: Ask, worker: &str, chat: &str, to: &Path) -> Result<Whole> {
                 if let Some(shared) = shared {
                     about["folder"] = shared.into();
                 }
-                one(ask, about, file, &to)?;
+                one(ask, about, file, &to, &mut taken)?;
             }
         }
         let after = state(ask, &of)?;
@@ -74,12 +79,38 @@ fn state(ask: Ask, of: &Value) -> Result<Whole> {
         .context("The coordinator has no copy of the conversation")
 }
 
-fn room(whole: &Whole, free: u64) -> Result<()> {
-    let files = whole.files.iter().chain(&whole.shared);
-    let needs: u64 = files.map(|file| file.size).sum();
+/// Holds `to` until it is dropped. A second fetch would cut off what the first goes on writing.
+fn alone(to: &Path) -> Result<File> {
+    let lock = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(to.join(LOCK))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(fs::TryLockError::WouldBlock) => bail!("The conversation is being fetched already"),
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// How much of the copy is not in `to` yet.
+fn to_come(whole: &Whole, to: &Path) -> Result<u64> {
+    let mut needs = 0;
+    for (files, below) in [(&whole.files, OWN), (&whole.shared, SHARED)] {
+        for file in files {
+            let there = fs::symlink_metadata(place(&to.join(below), &file.name)?);
+            needs += (file.size).saturating_sub(there.map_or(0, |there| there.len()));
+        }
+    }
+    Ok(needs)
+}
+
+fn room(needs: u64, free: u64) -> Result<()> {
     ensure!(
         needs.saturating_add(ROOM) <= free,
-        "There is too little room on this computer's disk: the conversation needs {} MB",
+        "There is too little room on this computer's disk: the conversation needs {} MB more",
         needs / 1_000_000 + 1
     );
     Ok(())
@@ -111,8 +142,15 @@ fn modified(file: &File) -> Result<i64> {
 }
 
 /// Fetches what is new of one file. One written anew at the coordinator meanwhile is left as far as
-/// it is: [`fetch`] sees that it changed.
-fn one(ask: Ask, mut about: Value, file: &SessionCopy, to: &Path) -> Result<()> {
+/// it is: [`fetch`] sees that it changed. `taken` has the files of the others: names that differ in
+/// case alone are one file on some disks.
+fn one(
+    ask: Ask,
+    mut about: Value,
+    file: &SessionCopy,
+    to: &Path,
+    taken: &mut HashSet<(u64, u64)>,
+) -> Result<()> {
     let path = place(to, &file.name)?;
     folder(path.parent().context("It lies in a folder")?)?;
     let open = File::options()
@@ -123,7 +161,12 @@ fn one(ask: Ask, mut about: Value, file: &SessionCopy, to: &Path) -> Result<()> 
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(&path)?;
-    let there = open.metadata()?.len();
+    let known = open.metadata()?;
+    ensure!(
+        taken.insert((known.dev(), known.ino())),
+        "Two files of the conversation have one name on this computer's disk"
+    );
+    let there = known.len();
     if there == file.size && file.modified == Some(modified(&open)?) {
         return Ok(());
     }
@@ -370,6 +413,7 @@ mod tests {
             assert!(place(to, name).is_err(), "{name}");
         }
         assert_eq!(place(to, "a/b").unwrap(), Path::new("/to/a/b"));
+        // Only what is still to come needs room.
         let whole = Whole {
             files: vec![SessionCopy {
                 name: "a".into(),
@@ -378,6 +422,54 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(room(&whole, super::ROOM + 4).is_err() && room(&whole, super::ROOM + 5).is_ok());
+        let to = tempfile::tempdir().unwrap();
+        for there in [0, 3] {
+            folder(&to.path().join(OWN)).unwrap();
+            fs::write(to.path().join(OWN).join("a"), vec![0; there]).unwrap();
+            let needs = to_come(&whole, to.path()).unwrap();
+            assert_eq!(needs, 5 - there as u64);
+            assert!(room(needs, super::ROOM + needs - 1).is_err());
+            assert!(room(needs, super::ROOM + needs).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_folder_takes_one_fetch_at_a_time() {
+        let mut desk = Desk::new();
+        let bytes = text(3_000_000);
+        desk.put(None, NAME, 0, &bytes);
+        let to = desk.to();
+        let mut second = None;
+        let mut ask = |method: &str, params: Value| {
+            if method == "log_copy_part" && second.is_none() {
+                let mut ask = |method: &str, params: Value| desk.answer(method, &params);
+                second = Some(fetch(&mut ask, "w", "a", &to).map_err(|error| error.to_string()));
+            }
+            desk.answer(method, &params)
+        };
+        // Twice: it is let go with the first.
+        for _ in 0..2 {
+            fetch(&mut ask, "w", "a", &to).unwrap();
+        }
+        assert!(second.unwrap().unwrap_err().contains("already"));
+        assert!(desk.there("own/projects/p/one.jsonl") == bytes);
+    }
+
+    #[test]
+    fn two_names_of_one_file_are_refused() {
+        let mut desk = Desk::new();
+        desk.copy.share_folder("a", "/memory").unwrap();
+        for (name, text) in [("NOTES.md", "of one"), ("notes.md", "of the other")] {
+            desk.put(Some("/memory"), name, 0, text.as_bytes());
+        }
+        // As on a disk that knows no case, whichever this one is.
+        let shared = desk.to().join(SHARED);
+        folder(&shared).unwrap();
+        fs::write(shared.join("NOTES.md"), "").unwrap();
+        let _ = fs::hard_link(shared.join("NOTES.md"), shared.join("notes.md"));
+        let mut ask = |method: &str, params: Value| desk.answer(method, &params);
+        let error = fetch(&mut ask, "w", "a", &desk.to()).unwrap_err();
+        assert!(error.to_string().contains("one name"), "{error}");
+        assert_eq!(desk.there("shared/NOTES.md"), b"of one");
     }
 }

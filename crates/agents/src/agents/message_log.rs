@@ -726,6 +726,10 @@ impl Keeper {
         if known.is_some_and(|known| known.path.is_some()) || self.without.contains(&key.0) {
             return;
         }
+        // Its worker may list it still, and one that runs is copied though it was deleted.
+        if history::conversation_deleted(&key.0, &key.1).unwrap_or(false) {
+            return;
+        }
         let conversation = vendetta_protocol::logged_key(&key.0, &key.1);
         let target = match history::recorded(&conversation).into_iter().next() {
             Some(entry) if entry.elsewhere() => return,

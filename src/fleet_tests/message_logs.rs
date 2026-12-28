@@ -360,8 +360,6 @@ fn two_workers_each_keep_and_copy_their_own_agents_words() {
     }
 }
 
-/// After `/clear` one process has run two conversations. Auto-delete takes the second once that
-/// ended; the first stays on the computer and in the copy until the owner deletes it.
 /// Its computer may be off: what another one of the owner's gets is the copy's.
 #[test]
 fn another_computer_fetches_a_chat_from_the_copy() {
@@ -382,7 +380,11 @@ fn another_computer_fetches_a_chat_from_the_copy() {
         |method: &str, params: Value| ask_coordinator(method, params, Duration::from_secs(20));
     let mut fetched =
         |worker: &str, chat: &str| b.0.run(|| fetch(&mut ask, worker, chat, to.path()));
-    let whole = fetched(&id, &chat).unwrap();
+    // A says so a moment after its last piece.
+    let whole = wait(
+        || "the copy is known to have all of it".into(),
+        || (fetched(&id, &chat).ok()).filter(|whole| whole.left_out == Some(0)),
+    );
     assert!(!whole.files.is_empty() && whole.files.iter().all(|file| file.modified.is_some()));
     for file in whole.files {
         let mut bytes = Vec::new();
@@ -398,6 +400,8 @@ fn another_computer_fetches_a_chat_from_the_copy() {
     assert_eq!(std::fs::read_dir(copies.folder()).unwrap().count(), before);
 }
 
+/// After `/clear` one process has run two conversations. Auto-delete takes the second once that
+/// ended; the first stays on the computer and in the copy until the owner deletes it.
 #[test]
 fn auto_delete_leaves_the_chat_its_process_ran_before() {
     timers(&[("AUTO_DELETE_FIRST", "500"), ("AUTO_DELETE_CHECK", "500")]);

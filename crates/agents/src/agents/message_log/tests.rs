@@ -691,6 +691,39 @@ fn a_chat_listed_before_its_transcript_is_read_once_something_is_said() {
     assert!(look(&mut keeper));
 }
 
+/// Its worker lists it until its process is gone, and something may be said in it meanwhile.
+#[test]
+fn a_chat_just_deleted_is_not_found_again() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-just-deleted");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let begun = ("fixture".to_owned(), "listed".to_owned());
+    assert!(desk.listed().is_file());
+    listed(&[json!({"provider": begun.0, "session_id": begun.1, "state": "idle"})]);
+    let mut found = || {
+        keeper.targets.clear();
+        keeper.queue.clear();
+        keeper.next_list = Instant::now() + CHECK;
+        said(&begun.0, &begun.1);
+        keeper.look_at_said(Instant::now()).unwrap();
+        keeper.targets.contains_key(&begun)
+    };
+    assert!(found());
+    let deleted = json!([{"agent": ["", "fixture", 1, ""], "session_id": begun.1,
+        "deleted_ms": chrono::Utc::now().timestamp_millis()}]);
+    let journal = history::directory().join("deleted.json");
+    fs::write(journal, deleted.to_string()).unwrap();
+    assert!(!found());
+}
+
+/// The copy tells a made-up id by its form.
+#[test]
+fn an_id_a_reader_makes_up_is_known_as_one() {
+    let id = vendetta_harness::fallback_id("codex", 70_000, u64::MAX);
+    assert!(vendetta_message_log::is_made_up(&id), "{id}");
+}
+
 /// A message to a conversation makes its chat beside the keeper, which then has nothing to change in it.
 #[test]
 fn a_chat_made_for_a_message_is_marked_once_the_keeper_finds_it() {

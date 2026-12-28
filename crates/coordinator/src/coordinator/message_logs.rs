@@ -1,8 +1,9 @@
 //! The copies of the workers' message logs with their session files, a folder a worker
 //! (docs/dev/coordinator.md).
 //!
-//! A worker writes its own copy, on its link, and nobody else's; only the owner's app reads them
-//! ([`reading`]), and its worker may compare how many rows it has and which. Each batch comes with
+//! A worker writes its own copy, on its link, and nobody else's. The owner's app reads them
+//! ([`reading`]), another of the owner's own computers gets a chat's to go on with it ([`giving`]),
+//! and its worker may compare how many rows it has and which. Each batch comes with
 //! the place it follows on, so what is lost or comes twice shows at once. Errors and printed lines
 //! name workers and counts, never what a chat says: a batch that cannot be read is refused without
 //! the parser's words, which quote it.
@@ -162,7 +163,7 @@ impl MessageLogs {
                     Err(Error::NoChat | Error::Gone) => None,
                     files => Some(files?),
                 };
-                return Ok(json!({"files": files, "folder": params.folder}));
+                return Ok(json!({"files": files, "folder": params.folder, "looks": true}));
             }
             "log_session_pieces" => {
                 let params: SessionPieces = read(params, method)?;
@@ -170,6 +171,19 @@ impl MessageLogs {
                     copied.session_pieces(params.of.owner(), &params.name)
                 })?;
                 return Ok(json!({ "pieces": pieces }));
+            }
+            "log_session_looked" => {
+                let params: SessionLooked = read(params, method)?;
+                let taken = match self.with(id, |copied| {
+                    copied.looked(&params.chat, params.files, params.left_out)
+                }) {
+                    Err(Error::NoChat | Error::Gone) => false,
+                    noted => {
+                        noted?;
+                        true
+                    }
+                };
+                return Ok(json!({ "taken": taken }));
             }
             "log_session_keep" => {
                 let params: SessionKeep = read(params, method)?;
@@ -301,6 +315,13 @@ impl Session {
             folder: self.folder.as_deref(),
         }
     }
+}
+
+#[derive(Deserialize)]
+struct SessionLooked {
+    chat: String,
+    files: u64,
+    left_out: u64,
 }
 
 #[derive(Deserialize)]
