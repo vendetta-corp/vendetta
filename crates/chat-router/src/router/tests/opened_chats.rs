@@ -358,3 +358,31 @@ fn an_agents_child_never_takes_its_chat() {
         assert_eq!(harness.lock().creates, usize::from(!gone));
     }
 }
+
+/// An agent listed before the launch that may have begun it answered gets no chat of its own: it is
+/// bound where that launch's was opened, or given one when it is another's.
+#[test]
+fn an_agent_whose_launch_may_be_unanswered_waits_for_its_chat() {
+    for its_own in [true, false] {
+        let (_directory, harness, mut router) = fixture("idle");
+        let says = |opened| {
+            let mut harness = harness.lock();
+            harness.opened.insert("process-a".into(), opened);
+        };
+        says(crate::Opened::Unsure);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert!(router.state.topics.is_empty());
+        assert_eq!(harness.lock().creates, 0);
+        let opened = destination(Some("t7"));
+        says(match its_own {
+            true => crate::Opened::Bind(opened.clone()),
+            false => crate::Opened::None,
+        });
+        router.tick().unwrap();
+        assert_eq!(router.state.topics.len(), 1);
+        let bound = router.state.topics[0].destination.as_ref();
+        assert_eq!(bound == Some(&opened), its_own);
+        assert_eq!(harness.lock().creates, usize::from(!its_own));
+    }
+}
