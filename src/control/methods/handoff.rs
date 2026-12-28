@@ -1014,10 +1014,10 @@ impl Control {
             }
         } else {
             vendetta_people::people::sandboxes::inside::photo_prompt(images, prompt).and_then(
-                |prompt| {
+                |(prompt, files)| {
                     self.call(
                         "send_message",
-                        json!({"id": id, "text": prompt, "require_idle": false, "request": request}),
+                        json!({"id": id, "text": prompt, "files": files, "request": request}),
                     )
                 },
             )

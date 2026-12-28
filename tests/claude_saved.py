@@ -18,7 +18,8 @@ answered, and each of their messages goes once. One a killed call left goes once
 not sent. None waits for ever, and none that is told as not sent reached a Claude.
 
 Then some of those chats are closed, and a message goes to each, from the app or by a call, while its
-Claude stops or after, the worker or the app plugin killed again. Each starts its Claude, which reads
+Claude stops or after, the worker or the app plugin killed again. Some go by `vendetta agent send`, which
+settles itself what a killed worker did not answer. Each starts its Claude, which reads
 it once. A chat whose message was sent before it was closed stays closed.
 
 `claude_saved.py [COUNT [SEED]]`; the seed of a run is printed.
@@ -584,6 +585,22 @@ def main():
                             return
                     time.sleep(.3)
 
+            def command(key, request, text):
+                """`vendetta agent send`, as an agent or a script runs it: once, unless it says nothing was sent."""
+                deadline = time.monotonic() + 120
+                while time.monotonic() < deadline:
+                    ran = subprocess.run([str(binary), 'agent', 'send', key, text], env=env,
+                                         capture_output=True, text=True, timeout=180)
+                    if ran.returncode == 0:
+                        answer = json.loads(ran.stdout)
+                        assert answer['submitted'] is True and answer['prompt'], answer
+                        sent[answer['prompt']] = sent.pop(request)
+                        return
+                    if ran.returncode != 1:
+                        failures.append(AssertionError(f'{text}: {ran.returncode} {ran.stdout} {ran.stderr}'))
+                        return
+                    time.sleep(.3)
+
             def close(key):
                 with contextlib.suppress(Exception):
                     ask(key, 'close_agent', {})
@@ -612,7 +629,7 @@ def main():
                 found = {topic['conversation']: topic['id'] for topic in snapshot['topics'] if topic.get('conversation')}
                 return found if found.keys() >= set(hashed.values()) else None
             topics = wait(topics_of_all, lambda: 'The app does not show every chat')
-            sent, devices, shut, taken_back = {}, [], [], {}
+            sent, devices, shut, taken_back, commands = {}, [], [], {}, []
             try:
                 for number, key in enumerate(chosen, 9500):
                     text, request = f'SAVEDMSG {number}', str(uuid.uuid4())
@@ -631,7 +648,8 @@ def main():
                         threading.Thread(target=close, args=(key,), daemon=True).start()
                         time.sleep(chance.uniform(0, 3))  # sleep-ok: anywhere from the stop to a chat long closed
                         if number % 3:
-                            threading.Thread(target=say, args=(key, request, text), daemon=True).start()
+                            commands.append(threading.Thread(target=command, args=(key, request, text), daemon=True))
+                            commands[-1].start()
                         else:
                             topic = topics[hashed[key]]
                             devices.append(Device(port, token, topic, sent))
@@ -675,6 +693,9 @@ def main():
             finally:
                 for device in devices:
                     device.over = True
+            for thread in commands:
+                thread.join(180)
+            assert not failures, failures
             taken, running = read_by_claude(), wait(claudes, lambda: 'The worker did not answer')
             assert not any(taken[number] for number in taken_back.values()), (taken_back, taken)
             assert not any(device.refused for device in devices), [device.refused for device in devices]

@@ -18,6 +18,12 @@ Name an agent by the `process_key` or `conversation_key` that `list` prints; `hi
 lists exited conversations too. Results are JSON. Every command:
 [Managed agents](agents.md#commands) and `vendetta agent --help`.
 
+A message to a Claude is saved before `send` answers. `submitted: true` means it was taken,
+also with `delivery: "waiting"`: it goes by itself, once, when what `reason` names has
+passed. One to a Claude that has exited starts it again, and `send` doesn't wait for that;
+`vendetta agent wait KEY --state idle` does. For other harnesses `send` resumes the agent
+first, and returns once it took the message.
+
 `list`, `team`, and `history` entries carry the agent's `link`, and `messages` and
 `transcript` replies theirs: `vendetta://conversation/HASH` and
 `…/HASH/reply/ANCHOR`. Written as Markdown links, they open that chat and reply in the

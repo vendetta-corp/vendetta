@@ -1,7 +1,7 @@
 ---
 title: "Master, managers, and teams"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -24,6 +24,12 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
 Name an agent by the `process_key` or `conversation_key` that `list` prints; `history`
 lists exited conversations too. Results are JSON. Every command:
 [Managed agents](/using/agents/#commands) and `vendetta agent --help`.
+
+A message to a Claude is saved before `send` answers. `submitted: true` means it was taken,
+also with `delivery: "waiting"`: it goes by itself, once, when what `reason` names has
+passed. One to a Claude that has exited starts it again, and `send` doesn't wait for that;
+`vendetta agent wait KEY --state idle` does. For other harnesses `send` resumes the agent
+first, and returns once it took the message.
 
 `list`, `team`, and `history` entries carry the agent's `link`, and `messages` and
 `transcript` replies theirs: `vendetta://conversation/HASH` and
