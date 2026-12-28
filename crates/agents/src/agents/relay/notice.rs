@@ -204,7 +204,7 @@ const CUT: &str = "\n  > … (cut)";
 /// line a host's relay opens with is those words, said once.
 pub fn from_host(host: &str, manager: &str, text: &str) -> String {
     let head = format!(
-        "{TEAM_UPDATE}\nAll of it as the made host \"{}\" sent it:\n",
+        "{TEAM_UPDATE}\nAll that is quoted next, as the made host \"{}\" sent it:\n",
         line(host, TITLE_CHARS)
     );
     let footer = footer(reach(&crate::agents::teams::current(), manager));
@@ -321,7 +321,10 @@ fn notice_with<T>(
                 anchor: event.anchor.clone(),
                 at_ms: event.at_ms,
             },
-            _ => Part::News,
+            Kind::Finished | Kind::Error | Kind::Limited | Kind::Exited => {
+                Part::Ended { at_ms: event.at_ms }
+            }
+            Kind::Question | Kind::Approval => Part::News,
         };
         about.push(About {
             from,

@@ -1875,7 +1875,7 @@ mod tests {
         let control = desk.begin();
         let manager = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
         let member = |name: &str| (format!("conv-{name}"), format!("process-{name}"));
-        let team = ["stays", "asked", "replied"].map(|name| member(name).0);
+        let team = ["stays", "asked", "replied", "failed"].map(|name| member(name).0);
         teams::update(|teams| teams.assign(&manager, &team)).unwrap();
         let reply = Part::Reply {
             anchor: "a".into(),
@@ -1887,6 +1887,7 @@ mod tests {
                 ("stays", Part::News),
                 ("asked", Part::News),
                 ("replied", reply.clone()),
+                ("failed", Part::Ended { at_ms: 1 }),
             ];
             let about = parts.map(|(name, part)| {
                 let from = text.len();
@@ -1920,15 +1921,25 @@ mod tests {
             as_it_stands(&control, whole.clone()).unwrap().text,
             whole.text
         );
-        // Gone, its question can't be answered; what it replied, nobody read yet.
         teams::update(|teams| Ok(teams.release(&team[1..], Some(&manager)))).unwrap();
+        // With no teams to be read, nobody is taken for gone.
+        let saved = vendetta_protocol_rt::state_directory().join("teams.json");
+        let teams_now = std::fs::read(&saved).unwrap();
+        std::fs::write(&saved, "{").unwrap();
+        let unread = as_it_stands(&control, whole.clone()).unwrap();
+        assert_eq!(unread.text, whole.text);
+        std::fs::write(&saved, teams_now).unwrap();
+        // Gone, its question can't be answered; what it replied, nobody read yet, and that it
+        // failed, its manager does not know.
         let left = as_it_stands(&control, whole).unwrap().text;
         assert!(
-            left.contains("- stays") && left.contains("- replied"),
+            ["- stays", "- replied", "- failed"]
+                .iter()
+                .all(|part| left.contains(part)),
             "{left}"
         );
         assert!(!left.contains("- asked"), "{left}");
-        // Its manager let that one go itself, and the last one goes too: nothing is told.
+        // Its manager let those go itself, and the last one goes too: nothing is told.
         let_go(&manager, &team[2..]);
         teams::update(|teams| Ok(teams.release(&team[..1], Some(&manager)))).unwrap();
         let whole = inbox::find("update-1").unwrap().unwrap();

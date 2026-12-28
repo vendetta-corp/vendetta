@@ -836,7 +836,9 @@ fn every_line_of_a_members_text_is_quoted_whatever_ends_it() {
 fn a_hosts_update_opens_with_the_heading_once_and_quotes_the_rest() {
     let sent = notice(&[event(Kind::Finished, "Web", "Done.")], &[], false, 0).0;
     let told = from_host("lab", "lead", &sent);
-    let opens = format!("{TEAM_UPDATE}\nAll of it as the made host \"lab\" sent it:\n  > - ");
+    let opens = format!(
+        "{TEAM_UPDATE}\nAll that is quoted next, as the made host \"lab\" sent it:\n  > - "
+    );
     assert!(told.starts_with(&opens), "{told}");
     assert_eq!(told.matches(TEAM_UPDATE).count(), 1, "{told}");
     assert!(told.contains("\n  >   > Done.\n"), "{told}");

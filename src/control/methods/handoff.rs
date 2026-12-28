@@ -484,7 +484,13 @@ impl Control {
                     // On the disk first: from then on whoever finds it there wakes the manager.
                     let held = match super::conversation::inbox::save_for(control, &stopped, text)?
                     {
-                        true => bindings::wake(manager)?.is_some(),
+                        true => {
+                            // It gets the row either way: nobody else is to be told.
+                            if let Err(error) = bindings::wake(manager) {
+                                eprintln!("A manager was not woken for a saved update: {error:#}");
+                            }
+                            true
+                        }
                         false => bindings::hold_for_wake(manager, text)?,
                     };
                     return Ok((!held).then(|| MANAGER_NOT_RUNNING.into()));

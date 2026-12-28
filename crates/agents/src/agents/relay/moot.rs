@@ -1,7 +1,8 @@
 //! What each part of a team update is about. One that waits for its manager takes the updates after
-//! it, and leaves out what is over by the time it goes: the news of a member that is no longer in
-//! the team, and a reply its manager read meanwhile.
+//! it, and leaves out what is over by the time it goes: what a member no longer in the team
+//! asked, and a reply its manager read meanwhile.
 
+use super::SAME_EVENT_MS;
 use super::notice::{FOOTERS, NOTICE_BYTES};
 use serde::{Deserialize, Serialize};
 use vendetta_protocol::prompt_lines::TEAM_UPDATE;
@@ -11,7 +12,10 @@ use vendetta_protocol::prompt_lines::TEAM_UPDATE;
 pub enum Part {
     /// A finished turn's reply, by its anchor, and when the turn ended.
     Reply { anchor: String, at_ms: i64 },
-    /// Anything else that happened to a member.
+    /// A turn that ended without one, by an error or a usage limit too, or an exit, and when: its
+    /// manager goes on waiting for the member until it hears of it.
+    Ended { at_ms: i64 },
+    /// What only a member still there is waiting with: a question, an approval, that it is idle.
     News,
     /// The heading of those.
     Around,
@@ -21,7 +25,7 @@ pub enum Part {
 
 impl Part {
     fn is_news(&self) -> bool {
-        matches!(self, Self::Reply { .. } | Self::News)
+        matches!(self, Self::Reply { .. } | Self::Ended { .. } | Self::News)
     }
 }
 
@@ -79,9 +83,14 @@ pub fn joined(
     Some((joined, about))
 }
 
-/// What of an update that waited is still to be told to `manager`.
+/// What of an update that waited is still to be told to `manager`: all of it while the teams can't
+/// be read, or this worker may have an old copy of them.
 pub fn left(manager: &str, text: &str, about: &[About]) -> Left {
-    let teams = crate::agents::teams::current();
+    use crate::agents::{shared, teams};
+    if teams::checked().is_err() || !shared::is_current(shared::TEAMS) {
+        return Left::All;
+    }
+    let teams = teams::current();
     left_by(text, about, |(member, process), part| {
         let read = |anchor: &str, at_ms| {
             [member, process]
@@ -91,6 +100,7 @@ pub fn left(manager: &str, text: &str, about: &[About]) -> Left {
         match part {
             // Unread, it is told also when its member is gone: nobody else tells it.
             Part::Reply { anchor, at_ms } => !read(anchor, *at_ms) && !read(LET_GO, *at_ms),
+            Part::Ended { at_ms } => !read(LET_GO, *at_ms),
             Part::News | Part::Around | Part::Told => {
                 teams.manages(manager, member) || teams.manages(manager, process)
             }
@@ -107,12 +117,14 @@ pub(in crate::agents) fn untold(text: &str, about: &[About], told: &[Vec<About>]
     }
     let told: Vec<&About> = told.iter().flatten().collect();
     left_by(text, about, |(member, _), part| {
-        let Part::Reply { anchor, .. } = part else {
+        let Part::Reply { anchor, at_ms } = part else {
             return true;
         };
         anchor.is_empty()
             || !told.iter().any(|other| {
-                matches!(&other.part, Part::Reply { anchor: its, .. } if its == anchor)
+                // The same words again are another turn's.
+                matches!(&other.part, Part::Reply { anchor: its, at_ms: told }
+                    if its == anchor && told.abs_diff(*at_ms) < SAME_EVENT_MS)
                     && other.members.iter().any(|its| its.0 == *member)
             })
     })
@@ -259,6 +271,19 @@ mod tests {
         );
         let (text, about) = update(&[("a", Part::Around), ("a", reply("1"))]);
         assert_eq!(untold(&text, &about, &[before]), Left::All);
+    }
+
+    #[test]
+    fn the_same_words_of_a_later_turn_are_told_too() {
+        let done = |at_ms| Part::Reply {
+            anchor: "done".into(),
+            at_ms,
+        };
+        let (_, before) = update(&[("a", done(10_000))]);
+        for (at_ms, left) in [(10_500, Left::Nothing), (60_000, Left::All)] {
+            let (text, about) = update(&[("a", done(at_ms))]);
+            assert_eq!(untold(&text, &about, std::slice::from_ref(&before)), left);
+        }
     }
 
     #[test]
