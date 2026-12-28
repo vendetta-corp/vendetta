@@ -3034,7 +3034,12 @@ in its team, six a minute, and adds `host`; the manager gets the text quoted. A 
 on another worker adds the agent to its team, muted, and answers `team` and `muted`; it
 runs with the team's model and effort for its provider, named in the call there.
 `launch_options` lists `places`: `host`, this worker's sandboxes, then each other linked
-worker and `WORKER/SANDBOX` for its sandboxes.
+worker and `WORKER/SANDBOX` for its sandboxes, as last synced.
+
+A worker's own app (its `app` plugin) is answered with that worker's own alone, its sandboxes
+and people included. Of another worker's agent it is told `worker_unreachable`, never that it
+is gone, and what it starts or schedules runs on that worker. An agent's managers on other
+workers stay through its `set_managers` and `release_agents`, as it is shown none of them.
 
 ### The Master
 

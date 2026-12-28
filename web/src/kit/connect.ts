@@ -30,9 +30,14 @@ export class Endpoints {
     this.inner.resumed();
   }
 
-  /** The `self_worker` a `welcome` or `snapshot` carried: a worker's pairing. */
-  serving(selfWorker: string | undefined) {
-    this.inner.serving(selfWorker);
+  /** The `self_worker` and `coordinator_web` a `welcome` or `snapshot` carried: a worker's pairing. */
+  serving(selfWorker: string | undefined, coordinatorWeb?: string) {
+    this.inner.serving(selfWorker, coordinatorWeb);
+  }
+
+  /** What to say of a chat not listed, on a worker's pairing: where other computers' chats are. */
+  elsewhereNote(): string | undefined {
+    return this.inner.elsewhereNote() ?? undefined;
   }
 
   /** Whether a chat on `worker` (its `worker` id) is out of reach, and read-only: its worker reads unreachable. */

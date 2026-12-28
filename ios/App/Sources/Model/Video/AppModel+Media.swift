@@ -113,11 +113,13 @@ extension AppModel {
     }
 
     /// Drops drafts whose message or chat was deleted: the chat is gone, or
-    /// it holds messages from before and after the draft's and not it.
-    func pruneMarkDrafts() {
+    /// it holds messages from before and after the draft's and not it. A
+    /// worker's own app lists that worker's chats alone, so there only
+    /// `deleted` says a chat is gone: another computer's may be back.
+    func pruneMarkDrafts(deleted: Set<String> = []) {
         var changed = false
         for (id, draft) in markDrafts {
-            if let topic = draft.topic, state.topics[topic] == nil, synced {
+            if let topic = draft.topic, state.topics[topic] == nil, deleted.contains(topic) || (synced && pairedWorker == nil) {
                 for clip in draft.clips { blobs.release(clip.id) }
                 markDrafts[id] = nil
                 changed = true

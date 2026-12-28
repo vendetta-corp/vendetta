@@ -32,6 +32,8 @@ function stores(): { kv: UseStore; files: UseStore } {
 /** What a marked send needs of the app: the chat, and a way to send as the owner. */
 export interface MarkHost {
   readonly state: ChatState;
+  /** The worker the server is, which lists its own chats alone. */
+  readonly pairedWorker?: string;
   /** Puts the owner's message in the chat. */
   stageMarked(clientId: string, message: { topic?: string; text: string; replyTo: string; marks: Wire.Mark[]; marked: Wire.BlobRef[]; spoken?: Wire.Spoken[] }): void;
   /** Sends a frame for that message, checking a quiet link first; one that can't go fails it at once. */
@@ -143,11 +145,15 @@ export class MarkStore {
     this.releaseClips(draftClips(draft));
   }
 
-  /** Drafts whose chat is gone, once Vendetta has said which chats there are. */
-  prune() {
+  /**
+   * Drafts whose chat is gone: one of `deleted`, else, once Vendetta has said which chats there are, one it lacks.
+   * A worker lists its own alone, so there only a deletion says it: another computer's chat may be back.
+   */
+  prune(deleted?: ReadonlySet<string>) {
+    if (!deleted && this.host.pairedWorker) return;
     const gone: string[] = [];
     for (const [group, draft] of Object.entries(this.drafts)) {
-      if (draft.topic && !this.host.state.topics[draft.topic] && this.host.state.epoch) {
+      if (draft.topic && !this.host.state.topics[draft.topic] && (deleted ? deleted.has(draft.topic) : this.host.state.epoch)) {
         const { [group]: _, ...rest } = this.drafts;
         this.drafts = rest;
         this.releaseClips(draftClips(draft));

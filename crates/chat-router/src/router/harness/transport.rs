@@ -88,6 +88,7 @@ impl Transport for FakeTransport {
             shows_pages: state.shows_pages,
             wants_history: state.wants_history,
             away_from_worker: state.away_from_worker,
+            own_alone: state.own_alone,
             ..Capabilities::default()
         }
     }

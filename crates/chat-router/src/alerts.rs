@@ -18,6 +18,8 @@ pub(super) struct Alerts {
     /// with the other worker that set it; `None` until the baseline read, which
     /// hands nothing on.
     seen: Option<HashMap<u64, (State, Option<String>)>>,
+    /// When the baseline was read.
+    since_ms: i64,
     /// The worker reported a change since the last read.
     pub(super) due: bool,
 }
@@ -127,6 +129,7 @@ impl Router {
         }
         self.alerts.seen = Some(current);
         let Some(seen) = seen else {
+            self.alerts.since_ms = chrono::Utc::now().timestamp_millis();
             return;
         };
         for id in over {
@@ -138,6 +141,15 @@ impl Router {
         for alert in listed.iter().rev() {
             let before = seen.get(&alert.id).map(|(state, _)| *state);
             if before == Some(alert.state) {
+                continue;
+            }
+            // Another worker's first listed now, as its link came up after the
+            // baseline: what is from before that is no news either.
+            let at = match alert.state {
+                State::Pending => alert.set_ms,
+                State::Fired | State::Cancelled => alert.at_ms,
+            };
+            if before.is_none() && alert.worker.is_some() && at <= self.alerts.since_ms {
                 continue;
             }
             let destination = alert.conversation_key.as_deref().and_then(|key| {
