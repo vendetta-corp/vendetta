@@ -8,8 +8,8 @@
 //! Since every record is replaced by a rename, a directory whose own inode,
 //! modification and change times are as they were holds the same files with
 //! the same metadata: [`list_reusing`] then answers from its last listing
-//! instead of statting every file again, for up to [`REUSE`], so a file a
-//! writer changed in place is seen soon all the same.
+//! instead of statting every file again. [`REUSE`] bounds that, for a file
+//! whose time alone was set.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -32,7 +32,7 @@ vendetta_instance::instance_local! {
 const QUIET: Duration = Duration::from_millis(50);
 
 /// The longest a listing is reused.
-const REUSE: Duration = Duration::from_secs(2);
+const REUSE: Duration = Duration::from_secs(60);
 
 /// A directory's identity and times, which any rename, creation, or removal
 /// in it changes.
