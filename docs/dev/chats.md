@@ -4,8 +4,6 @@ Chats, the project Vendetta makes and keeps itself, and how every surface finds 
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked.
-
 - One built-in project, `Chats`, no config. The Master is the agent in Chats in the Master's folder; every other agent there is a chat. There is a Master while `[master.start]` is set.
 - Every client, plugin, and test finds the Master by `master: true`, never by project alone.
 - `create_agent` with neither project nor cwd starts a chat in a folder the worker makes.

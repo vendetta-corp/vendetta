@@ -8,8 +8,6 @@ runs a click itself.
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - The HUD never takes the keyboard and takes the pointer only over its cards.
 - One `[plugins.hud]` serves every desktop with the same settings and meaning; `platform` is
   an override, never required.

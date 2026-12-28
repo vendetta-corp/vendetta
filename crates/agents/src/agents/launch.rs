@@ -49,6 +49,14 @@ struct SavedLaunch {
 }
 
 impl SavedLaunch {
+    /// Takes the folder its conversation was given since, which a resume starts in.
+    fn follow(&mut self, provider: &str, session: &str) -> Result<()> {
+        if let Some(cwd) = crate::agents::folders::saved(provider, session)? {
+            self.cwd = cwd;
+        }
+        Ok(())
+    }
+
     fn validate(&self, entry: &crate::agents::history::Entry) -> Result<()> {
         ensure!(
             self.provider == entry.provider
@@ -155,7 +163,7 @@ impl SavedLaunch {
     }
 }
 
-fn resume_store() -> Result<PathBuf> {
+pub(super) fn resume_store() -> Result<PathBuf> {
     let dir = crate::agents::hooks::directory().join("conversation-launches");
     fs::DirBuilder::new()
         .recursive(true)
@@ -171,7 +179,7 @@ fn resume_store() -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn launch_key(parts: &[&str]) -> String {
+pub(super) fn launch_key(parts: &[&str]) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     for part in parts {
@@ -181,7 +189,7 @@ fn launch_key(parts: &[&str]) -> String {
     format!("{:x}", hash.finalize())
 }
 
-fn save_launch_value(path: &Path, value: &impl Serialize) -> Result<()> {
+pub(super) fn save_launch_value(path: &Path, value: &impl Serialize) -> Result<()> {
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -197,7 +205,7 @@ fn save_launch_value(path: &Path, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-fn read_private_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+pub(super) fn read_private_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -679,6 +687,7 @@ pub fn validate_idle_restore(
     let original = process_launch_path(&entry.server, pane_pid, pane_start)?;
     let mut saved = read_private_json::<SavedLaunch>(&original)?
         .context("missing durable launch arguments/environment")?;
+    saved.follow(&entry.provider, &entry.session_id)?;
     saved.validate(entry)?;
     let profile = saved.validate_profile(crate::agents::session_profiles::restore(entry)?)?;
     // What the resume runs must start here now, before anything is stopped.
@@ -738,14 +747,16 @@ pub fn restore<H: Terminal + ?Sized>(
         .iter()
         .flat_map(|(arguments, _)| arguments.iter().map(String::as_str))
         .collect();
-    if let Some(saved) = read_private_json::<SavedLaunch>(&process_launch_path(
+    // First: for a folder that is gone it says how to go on in another.
+    let resume = resume_arguments(&entry)?;
+    if let Some(mut saved) = read_private_json::<SavedLaunch>(&process_launch_path(
         &entry.server,
         entry.pid,
         &entry.process_start,
     )?)? {
+        saved.follow(&entry.provider, &entry.session_id)?;
         let profile = saved.validate_profile(crate::agents::session_profiles::restore(&entry)?)?;
         saved.validate(&entry)?;
-        let resume = resume_arguments(&entry)?;
         let (repeated, configured) = saved.repeated(&profile)?;
         let mut command: Vec<_> = repeated.iter().map(String::as_str).collect();
         let own = configured..command.len();
@@ -780,7 +791,6 @@ pub fn restore<H: Terminal + ?Sized>(
         }
         return Ok(receipt);
     }
-    let resume = resume_arguments(&entry)?;
     let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .with_context(|| format!("Cannot restore unknown provider: {}", entry.provider))?;
     let program = crate::agents::harnesses::program(provider, Path::new(&entry.cwd))?;
@@ -838,9 +848,10 @@ pub fn scheduled<H: Terminal + ?Sized>(
         .transpose()?;
     let destination = LaunchDestination::New { name: session };
     if let Some(id) = session_id
-        && let Some(saved) =
+        && let Some(mut saved) =
             read_private_json::<SavedLaunch>(&conversation_launch_path(provider, id)?)?
     {
+        saved.follow(provider, id)?;
         ensure!(
             provider == saved.provider && saved.session.as_deref() == Some(id) && saved.cwd == cwd,
             "Scheduled resume differs from original launch"

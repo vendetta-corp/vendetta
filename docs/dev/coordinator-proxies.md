@@ -7,8 +7,6 @@ and `plugins/{claude-proxy,git-proxy}/AGENTS.md` first.
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked.
-
 - Only the coordinator's proxy refreshes the coordinator's Claude login. A worker joined to a
   coordinator that runs git's runs none of its own (`standby`). Its Claude proxy runs, table or
   not, for targets on its own login and as the reserve.

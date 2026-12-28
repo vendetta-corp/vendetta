@@ -18,7 +18,8 @@ A folder's `AGENTS.md` holds its rules: read it before changing that folder. For
 the matching `docs/dev/` file first: `agents.md` (agents, control methods, projects, schedules), `teams.md`,
 `worker.md` (worker, plugins, protocol, secrets, alerts), `chooser*.md`, `apps*.md` (`plugins/app`, `web/`,
 `ios/`), `plugin-ui*.md`, `people.md`, `forges*.md`, `coordinator*.md`, `hosts.md`, `workflows.md`,
-`instances.md`, `dev-hooks.md` (`.claude/`, `.githooks/`). Timers, scans, caches, redraws: `PERFORMANCE.md`.
+`instances.md`, `dev-hooks.md` (`.claude/`, `.githooks/`). "Behavior to preserve" there is the owner's rules: change it only when
+asked, and add new ones to it. Timers, scans, caches, redraws: `PERFORMANCE.md`.
 Folders ruled from elsewhere: `crates/{tmux,terminal}`, `plugins/{terminal-*,shortcuts}` →
 `crates/terminal/AGENTS.md`; `crates/hyprland-ui` → `plugins/hud/`; `crates/{dictation,transcription,voice}`,
 `plugins/speech` → `plugins/dictation/`; `crates/git-proxy` → `plugins/git-proxy/`; `marketplace/` →

@@ -81,7 +81,11 @@ impl Recorded for Entry {
             && (recovered.title.is_some() || !with_title)
         {
             if let Some(cwd) = recovered.cwd {
-                self.cwd = cwd;
+                // It may have been given another since, with its transcript as it was.
+                match crate::agents::folders::saved(provider, &self.session_id) {
+                    Ok(saved) => self.cwd = saved.unwrap_or(cwd),
+                    Err(_) => return true,
+                }
             }
             if with_title && let Some(Some(title)) = recovered.title {
                 self.title = title;

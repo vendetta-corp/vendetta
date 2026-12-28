@@ -18,8 +18,6 @@ log and the chats read through `src/transcript.rs`; nothing is written to OpenCo
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - Only the owner makes approval decisions: a permission is shown, never answered.
 - The terminal alone says which conversation it shows; the server cannot tell.
 - A message on the start screen starts the conversation there, never over text the owner has
