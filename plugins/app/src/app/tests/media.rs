@@ -936,3 +936,31 @@ fn a_voice_note_without_ffmpeg_names_the_host_that_lacks_it() {
         )
     );
 }
+
+/// Another computer's worker sends its agent's pictures without where they are.
+#[test]
+fn a_reply_from_another_computer_has_its_pictures_after_a_restart() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let anchor = vendetta_protocol::reference::reply_anchor("Two plots");
+    for part in app.render_final("Two plots", &anchor).unwrap() {
+        app.send(&destination, &part).unwrap();
+    }
+    for width in [2, 3] {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, width, 1);
+        encoder.set_color(png::ColorType::Grayscale);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&vec![7; width as usize]).unwrap();
+        writer.finish().unwrap();
+        let image = vendetta_media::Image::from_bytes(bytes).unwrap();
+        app.send_image(&destination, &image, None).unwrap();
+    }
+    drop((app, hub));
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    let kept = hub
+        .media()
+        .reply_files(destination.thread.as_deref(), &anchor);
+    let widths: Vec<_> = kept.iter().map(|picture| picture.width).collect();
+    assert_eq!(widths, [Some(2), Some(3)]);
+}

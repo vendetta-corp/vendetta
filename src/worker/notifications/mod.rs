@@ -466,7 +466,7 @@ pub(crate) fn run(
                     let process = happened.process.clone();
                     if router.route(happened, &mut awaiting) && !early {
                         transitions.ended(&process, activity, at_ms);
-                        transitions.alerted(Some(held_by(&key)), Instant::now(), at_ms);
+                        transitions.alerted(Some(held_by(&key)), Instant::now(), at_ms, activity);
                     }
                 },
             )?;
@@ -505,6 +505,7 @@ pub(crate) fn run(
                     Some(held_by(&entry.conversation_key)),
                     Instant::now(),
                     entry.at_ms,
+                    sandbox_activity(entry.kind),
                 );
             }
         }
