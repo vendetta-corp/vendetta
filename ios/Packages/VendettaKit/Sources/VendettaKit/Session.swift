@@ -56,9 +56,6 @@ public actor Session {
     /// The credentials, the next hello, and the backoff (the kit's `link::Link`).
     let link: KitLink
     let resume: ResumePoint
-    /// Content keys of the messages the app holds: a snapshot leaves out
-    /// transcript history it already has.
-    let known: @Sendable () async -> [String]
     /// Whether this device shows live diffs; off, its hello says so and the server sends none.
     let liveDiffs: @Sendable () -> Bool
     let onFrame: FrameHandler
@@ -86,7 +83,7 @@ public actor Session {
 
     public init(
         factory: SocketFactory, url: URL, credentials: Credentials, pingInterval: Double = 25,
-        resume: @escaping ResumePoint, known: @escaping @Sendable () async -> [String] = { [] },
+        resume: @escaping ResumePoint,
         endpoints: KitEndpoints? = nil, onWorkers: @escaping WorkersHandler = {},
         liveDiffs: @escaping @Sendable () -> Bool = { true },
         onFrame: @escaping FrameHandler, onState: @escaping StateHandler
@@ -101,7 +98,6 @@ public actor Session {
         }
         self.pingInterval = pingInterval
         self.resume = resume
-        self.known = known
         self.liveDiffs = liveDiffs
         self.onFrame = onFrame
         self.onState = onState
@@ -320,9 +316,8 @@ public actor Session {
         defer { welcomeWait.cancel() }
         let hello = link.token() != nil
         let point = hello && !link.fresh() ? await resume() : (epoch: "", seq: UInt64(0))
-        let known = hello ? await self.known() : []
         link.setLiveDiffs(on: liveDiffs())
-        try await socket.send(link.opened(epoch: point.epoch, seq: point.seq, known: known, stream: socket.streams))
+        try await socket.send(link.opened(epoch: point.epoch, seq: point.seq, stream: socket.streams))
         lastFrame = Date()
         // Each ping gets a pong; a silent link is closed so receive fails fast.
         let pinger = Task { [pingInterval] in

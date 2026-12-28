@@ -2130,6 +2130,7 @@ fn app_text_replies_quote_owner_messages_agent_replies_and_responses() {
                 kind,
                 String::new(),
             );
+            message.format = crate::app_wire::TextFormat::Progress;
             message.responses = vec!["Looking at the chat list first".into()];
             state.push_message(message);
             id

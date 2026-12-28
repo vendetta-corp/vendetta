@@ -357,7 +357,8 @@ fn a_message_names_its_row_before_the_row_is_told_of() {
     state.push_message(message);
     drop(state);
     desk.hub().changed.notify_all();
-    desk.add(row(2, "message", now, "Go"));
+    // In other words than were sent, so the server can't tell by them whose row it is.
+    desk.add(row(2, "message", now, "As recorded"));
     // The server itself has the row by now, and the apps hear nothing of it.
     loop {
         let frame = next(&mut socket);

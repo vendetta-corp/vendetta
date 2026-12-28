@@ -487,6 +487,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_reference_reply(void*_Nonnul
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_reference_topic(void*_Nonnull ptr, RustBuffer hash, RustBuffer linked, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_REPLIED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_REPLIED
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_replied(void*_Nonnull ptr, RustBuffer topic, RustBuffer id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_ROW_COUNT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_ROW_COUNT
 uint32_t uniffi_vendetta_kit_fn_method_chatengine_row_count(void*_Nonnull ptr, RustBuffer topic, uint32_t from, RustBuffer options, RustCallStatus *_Nonnull out_status
@@ -5311,6 +5316,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_reference_reply(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_REFERENCE_TOPIC
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_REFERENCE_TOPIC
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_reference_topic(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_REPLIED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_REPLIED
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_replied(void
     
 );
 #endif

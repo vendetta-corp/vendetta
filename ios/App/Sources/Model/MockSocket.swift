@@ -141,23 +141,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         }
         return map
     }()
-    /// Chats whose history read failed (`MUX_HISTORY_FAILED=t-docs,…`), `failed`
-    /// or `retrying`, until a Retry reads it: they show none of their messages
-    /// but the newest `MUX_HISTORY_KEEP` (0) meanwhile.
-    nonisolated(unsafe) static var historyFailed: [String: String] = Dictionary(
-        uniqueKeysWithValues: (ProcessInfo.processInfo.environment["MUX_HISTORY_FAILED"] ?? "")
-            .split(separator: ",").map { (String($0), "failed") })
+    /// Chats the message log has nothing of (`MUX_HISTORY_LACKS=t-docs,…`), `unsaved` or another word of
+    /// `history`: they show none of their messages but the newest `MUX_HISTORY_KEEP` (0).
+    nonisolated(unsafe) static var historyLacks: [String: String] = Dictionary(
+        uniqueKeysWithValues: (ProcessInfo.processInfo.environment["MUX_HISTORY_LACKS"] ?? "")
+            .split(separator: ",").map { (String($0), "unsaved") })
     /// Exited chats whose conversation can't continue (`MUX_ENDED=t-legacy,…`).
     nonisolated(unsafe) static var ended = Set((ProcessInfo.processInfo.environment["MUX_ENDED"] ?? "").split(separator: ",").map(String.init))
     /// Chats of declared agents whose start failed, `crash_loop` (`MUX_START_FAILED=t-store,…`).
     nonisolated(unsafe) static var startFailed = Set((ProcessInfo.processInfo.environment["MUX_START_FAILED"] ?? "").split(separator: ",").map(String.init))
     nonisolated(unsafe) static var historyKept = Int(ProcessInfo.processInfo.environment["MUX_HISTORY_KEEP"] ?? "") ?? 0
-    /// A Retry's read fails again (`MUX_HISTORY_RETRY=fail`).
-    nonisolated(unsafe) static var historyRetryFails = ProcessInfo.processInfo.environment["MUX_HISTORY_RETRY"] == "fail"
-    /// How long a Retry's read takes, in nanoseconds (`MUX_HISTORY_RETRY_MS`, 1500).
-    nonisolated(unsafe) static var historyRetryTakes = UInt64(ProcessInfo.processInfo.environment["MUX_HISTORY_RETRY_MS"] ?? "").map { $0 * 1_000_000 } ?? 1_500_000_000
-    /// The chats each `retry_history` named, in turn.
-    nonisolated(unsafe) static var historyRetries: [String] = []
     /// Chats the restart action restarted: whether each was forced.
     nonisolated(unsafe) static var restarted: [String: Bool] = [:]
     /// How many times the app read `history`.

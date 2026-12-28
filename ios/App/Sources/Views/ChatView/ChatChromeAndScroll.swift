@@ -313,72 +313,44 @@ struct OlderRow: View {
     }
 }
 
-extension WireTopicHistory {
-    /// Why a chat with nothing more to load lacks messages.
+extension Topic {
+    /// Why a chat lacks messages from before the server started; nil while that is being found out.
     var lacks: String? {
-        switch self {
+        switch history {
+        case .unsaved: "This chat's history isn't saved yet"
+        case .away: "This chat's history can't be known while \(worker?.name ?? "its computer") is away"
         case .missing: "History not found"
         case .unconnected: "Not connected to its agent"
-        case .failed, .retrying: nil
+        case .loading, nil: nil
         }
     }
 }
 
-/// A chat with no messages whose history could not be read: says so with
-/// Retry, or that it is read again, or why it has none.
+/// A chat with no messages that the message log has nothing of: says why, or that it loads.
 struct ChatHistoryUnavailable: View {
-    let history: WireTopicHistory
-    let retry: () -> Void
+    let topic: Topic
 
     var body: some View {
-        switch history {
-        case .failed:
-            EmptyState(ChatHistoryRow.failed, "Vendetta reads it again on its own.") {
-                Button("Retry", action: retry)
-                    .buttonStyle(ChatButtonStyle(fills: false))
-                    .accessibilityIdentifier("chat-history-retry")
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("chat-history-failed")
-        case .retrying:
+        if let lacks = topic.lacks {
+            EmptyState(lacks).accessibilityIdentifier("chat-history-lacks")
+        } else {
             ProgressView("Loading history")
                 .padding(.top, 40)
-                .accessibilityIdentifier("chat-history-retrying")
-        case .missing, .unconnected:
-            EmptyState(history.lacks ?? "")
-                .accessibilityIdentifier("chat-history-lacks")
+                .accessibilityIdentifier("chat-history-loading")
         }
     }
 }
 
-/// Below a chat's messages, while its history is not read: says so
-/// with Retry, or that it is read again.
+/// The same below the messages of a chat that has some.
 struct ChatHistoryRow: View {
-    static let failed = "Couldn't load this chat's history"
-    let history: WireTopicHistory
-    let retry: () -> Void
+    let topic: Topic
 
     var body: some View {
         HStack(spacing: 10) {
-            switch history {
-            case .failed:
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(Quiet.muted)
-                Text(Self.failed).font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink2)
-                    .accessibilityIdentifier("chat-history-failed")
-                Spacer(minLength: 8)
-                Button("Retry", action: retry)
-                    .buttonStyle(QueueAction(tone: Quiet.ink))
-                    .accessibilityIdentifier("chat-history-retry")
-            case .retrying:
-                ProgressView().controlSize(.small)
-                Text("Loading history").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
-                    .accessibilityIdentifier("chat-history-retrying")
-                Spacer(minLength: 0)
-            case .missing, .unconnected:
-                Text(history.lacks ?? "").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
-                    .accessibilityIdentifier("chat-history-lacks")
-                Spacer(minLength: 0)
-            }
+            if topic.lacks == nil { ProgressView().controlSize(.small) }
+            Text(topic.lacks ?? "Loading history").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                .accessibilityIdentifier(topic.lacks == nil ? "chat-history-loading" : "chat-history-lacks")
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, minHeight: 44)

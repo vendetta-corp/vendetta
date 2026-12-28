@@ -998,7 +998,8 @@ fn walk(seed: u64, steps: usize) {
         }
     }
     // After `/clear` the agent goes on in its chat, or in a new one beside the one it left.
-    let shown: Vec<(usize, String, Vec<(bool, String)>)> = {
+    type Truth = Vec<(bool, String)>;
+    let shown: Vec<(usize, String, Truth)> = {
         let all: Vec<Chat> = fleet.lock().unwrap().kept().cloned().collect();
         let of = |(at, chat): (usize, &Chat)| {
             let topic = match at < count {

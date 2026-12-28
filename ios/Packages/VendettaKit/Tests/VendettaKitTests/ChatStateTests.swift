@@ -32,41 +32,6 @@ func topic(
 }
 
 final class ChatStateTests: XCTestCase {
-    func testKnownKeysListHeldContentNewestFirst() {
-        var state = ChatState()
-        var old = Message(id: "1", topic: "t", from: .agent, ts: 10, text: "old")
-        old.same = ["a"]
-        var new = Message(id: "2", topic: "u", from: .agent, ts: 20, text: "new")
-        new.same = ["b", "c"]
-        state.upsert(old)
-        state.upsert(new)
-        XCTAssertEqual(state.knownKeys(), ["u/b@20", "u/c@20", "t/a@10"])
-    }
-
-    func testKnownKeysNameHistoryByItsID() {
-        var state = ChatState()
-        for id in 1...3 {
-            var message = Message(id: String(id), topic: "t", from: .agent, ts: Int64(id), text: "m")
-            message.same = ["k\(id)"]
-            message.history = id < 3
-            state.upsert(message)
-        }
-        XCTAssertEqual(state.knownKeys(), ["t/k3@3", "t/#2", "t/#1"])
-    }
-
-    /// The entry a live message stands for goes by its ID (`+`): the server would else take a
-    /// repeat of its words for it.
-    func testKnownKeysNameTheEntryALiveMessageShows() {
-        var state = ChatState()
-        for id in 1...3 {
-            var message = Message(id: String(id), topic: "t", from: .agent, ts: Int64(id), text: "Done.")
-            message.same = ["done"]
-            message.history = id < 3
-            state.upsert(message)
-        }
-        XCTAssertEqual(state.knownKeys(), ["t/#2+", "t/#1"])
-    }
-
     /// The default chats as the server lists them: shop, then vendetta.
     static let list = KitChatList.written(master: "tm", [("g2", "shop", ["t3"]), ("g1", "vendetta", ["t1", "t2"])])
 

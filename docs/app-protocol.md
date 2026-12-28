@@ -46,16 +46,6 @@ are disconnected within seconds.
 
 A `hello` with `live_diffs: false` gets no [live edits](#live-edits).
 
-A `hello` may list `known`, the messages the client holds, newest first, at most
-10,000, each as `CONVERSATION/MESSAGE`, where `CONVERSATION` is the chat's `fleet_key`,
-else its id (empty for the root chat). `MESSAGE` is `#ID` for a history message and for the
-entry a live one stands for (`#ID+` for an agent's, `#ID+LIVE` for the owner's message
-`LIVE`), and `KEY@MS` for another live one: a content key (`same`) and its time, `KEY@MS+`
-for an agent's; one still being sent isn't listed. The snapshot and the histories
-read after it then leave out the transcript entries it holds, since the client keeps its own
-copy; the same words said again are another entry and still come. After a plugin restart, or
-a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.
-
 The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
 about a fifth of its size. Shorter frames are text.
@@ -86,37 +76,29 @@ Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
 message ID; the server keeps messages in memory only, and photos, videos, and voice
-recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, histories
-are read again from the conversations' transcripts, a few at a time: the chats an app
-opens first (`presence`), then running agents' chats, then the exited ones that are unread
-or were active in the last day. The rest follow slowly, one at a time, and of these only the
-newest message comes until an app opens the chat or takes part in it. Until it is read, the
-chat's topic carries `history: "retrying"`; a read that fails makes it `failed` and is tried
-again after 30 s, then less often, up to hourly, or once its worker can be reached.
-Clients show "Loading history", or "Couldn't load this chat's history" with Retry, below
-any messages the chat has, and never call such a chat empty. A chat without messages whose
-conversation no worker has any more is `missing`, "History not found". One without an agent,
-because the agent Create started is gone or never joined it, is `unconnected`, "Not connected
-to its agent", and its state is `exited`. Retry sends
-`retry_history {topic}`, which has no reply: the topic reads `retrying` while the server
-reads it at once. Once read, it loses `history` and the messages arrive, without those
-the client's `known` said it holds.
+recordings as [private copies](#photos-videos-and-audio). What a chat said before the plugin
+started comes from [the message log](#a-live-chat-from-the-log). While the log has nothing of a
+chat, its topic's `history` says why its earlier messages are not there:
 
-A snapshot's `older` lists the chats with older messages past those, in the server's memory
-or their transcript, by topic, `""` for the root chat, and `joined` those of them where nothing
-is missing between what the client holds and what the snapshot carries. `older {request, topic?, before,
-limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
-ordered before message ID `before`, whether the server still holds that one or
-not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more, joined?}`, oldest first, to
-that connection alone, after the events of what it holds; `more` says there are older ones still, `joined`
-that the client lacks nothing before these. A client asks when the
-owner scrolls up past the oldest message it holds, or opens an `older` chat
-holding none of its messages, and when a chat a snapshot or `messages` event lists as
-`older` is not `joined`: it asks before the oldest message that came until it reaches what it
-held, or `joined` is true or `more` false, so a reconnect leaves no gap. A live message, the
-owner's too, says nothing of what is before it, so only a transcript entry counts as held. One with an
-older gap not filled yet, or that got messages while the chat's `history` was unread and lost its
-connection, goes on past `joined`: the server knows what is held, not what is missing between.
+| `history` | What is known | Clients say |
+|---|---|---|
+| `loading` | not yet whether the log has the chat | "Loading history" |
+| `unsaved` | the log doesn't have it yet; its conversation may still be read | "This chat's history isn't saved yet" |
+| `away` | its computer, the topic's `worker`, can't be reached | "This chat's history can't be known while NAME is away" |
+| `missing` | no worker has its conversation any more | "History not found" |
+| `unconnected` | the agent Create started is gone or never joined it; its state is `exited` | "Not connected to its agent" |
+
+Clients show it below any messages the chat has, and never call such a chat empty. It goes by
+itself, without a request, once the log has the chat.
+
+A snapshot's `older` lists the chats with older messages past those in the server's memory, by
+topic, `""` for the root chat. `older {request, topic?, before, limit?}` reads them: up to
+`limit` (at most 100, else 50) of the chat's messages ordered before message ID `before`,
+whether the server still holds that one or not, or its newest when `before` is empty, as
+`older_result {request, topic?, before, messages, more}`, oldest first, to that connection
+alone, after the events of what it holds; `more` says there are older ones still. A client asks
+when the owner scrolls up past the oldest message it holds, or opens an `older` chat holding
+none of its messages.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -250,9 +232,8 @@ Events (`type`):
   computer was off: `waits` for that computer, `sent` while it deletes the chat, `refused` when
   it kept it, `reason` saying why. The chat stays meanwhile; clients say what it waits for, by
   the computer's name `computer`, and offer to take it back: see `take_back_deletion`.
-  `history`, live state, is `failed` while the chat's history could not be read from its
-  transcript, and `retrying` while it is not read yet, as after a restart, until it is read
-  (absent) or fails; `missing` or `unconnected` when there is none to read: see
+  `history`, live state, says why the chat's messages from before the server started are not
+  there: `loading`, `unsaved`, `away`, `missing` or `unconnected`. See
   [Synchronization](#synchronization).
   `ended`, live state, only on an `exited` chat, is why its conversation can't continue
   (its saved conversation or its project is gone), the sentence a `send` to it would be
@@ -292,11 +273,6 @@ Events (`type`):
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, links?, refs?,
   edited}`: a running turn's change at its end (see below).
 - `agent_progress` `{topic, progress?}`: a chat's [Progress](#progress) changed.
-- `messages` `{messages, topic?, catch_up?, older?, joined?, between?, copies?}`: a conversation's
-  transcript history, added at once. With `catch_up` it is what the client lacks of a history just
-  read, `older` and `joined` as in a snapshot. `between`: the server holds more after its first
-  message, so what the client lacks before its own comes by `older`. `copies` `{MESSAGE: ENTRY}`,
-  also in an `older_result`, says which entry each live message stands for.
 - `receipt` `{topic?,id,receipt?,cancellable?}`: what became of an owner message the server no
   longer holds, as after its restart, on the devices that do.
 - `buttons_cleared` `{topic,id,answerable?}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
@@ -450,19 +426,13 @@ The server prepares what clients show:
   `items` `[{header?, question, choices?, custom?, note?}]`, each question as asked
   with what was picked or typed, beside its plain text.
 
-When the plugin first sees a conversation, it adds that conversation's recent
-prompts, in-between responses, and final replies from the agent transcript as one `messages`
-event of messages with `history: true`; an in-between response or thinking block
-is a `progress` message with that one response, `thinking: [0]` for thinking. A prompt
-the chat did not send, as from the Master, the agent's terminal, or a schedule,
-joins the same way once the plugin sees its turn running or its reply. Their IDs follow their transcript time and stay the same across
-restarts. They never count as unread and never trigger a push. Each message
-carries `same`, keys of its shown content (a voice note's transcript, each
-response of a running turn); a history message that shares a key with a live
-message is that message, so clients drop it, and a live message replaces the history
-copy it shares a key with: one each, the nearest in time, since the same words said again are
-another message. `copy_of` on a live message names its entry; another one the client took for it
-shows again. `fixtures/app/` holds generated frame sequences
+What a chat said comes from the message log, each row with a message of `history: true`: a prompt,
+also one the chat did not send, as from the Master, the agent's terminal, or a schedule; an
+in-between response or thinking block, a `progress` message with that one response, `thinking: [0]`
+for thinking; and a final reply. They never count as unread and never trigger a push. A message
+carries `same`, keys of its shown content (a voice note's transcript, each response of a running
+turn). [A live chat from the log](#a-live-chat-from-the-log) says when a live message goes for its row.
+`fixtures/app/` holds generated frame sequences
 with the state clients must reach, and for some, `progress` (the `rev` and
 `responses` chosen messages end with) and `requests` (the `get_message` requests
 the client sends).
@@ -633,8 +603,7 @@ on every endpoint of the fleet: the hash of its key, an endpoint's own key wrapp
 its worker's id, or with an empty one while the worker has joined no coordinator. It then
 tells apart the worker's own agents, each sandbox's and each person's, but names no worker.
 A just-started endpoint may name a conversation only after its snapshot, in a later `topic`:
-the kit holds such a chat's messages by `fleet_key` until a `topic` or snapshot names that key,
-since the hello's `known` kept them out of the snapshot. The owner's unconfirmed ones among them
+the kit holds such a chat's messages by `fleet_key` until a `topic` or snapshot names that key. The owner's unconfirmed ones among them
 the iPhone app shows meanwhile, to put in another chat or discard.
 
 A worker's app takes everything for another worker's chat that the coordinator's app does: the
@@ -819,7 +788,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, reply_entry?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, text?, reply_to?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
@@ -848,9 +817,8 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `tool_detail {request, topic?, key}` | `tool_detail_result {request, topic?, key, detail?}` ([Tool details](#tool-details)) |
-| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more, joined?}` ([Synchronization](#synchronization)) |
+| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more}` ([Synchronization](#synchronization)) |
 | `log {request, action, args}` | `log_result {request, ok, value?, message?}` ([The message log](#the-message-log)) |
-| `retry_history {topic}` | none; the topic's `history` ([Synchronization](#synchronization)) |
 | `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
 
@@ -922,9 +890,9 @@ accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
 A reply to an open question card or prompt answers it, one to media sends that media along,
 and one to any other text gives the agent up to 2,000 characters of that text as
-quoted context. A live message's ID is its own server's, so for an agent's final reply (`anchor`) `reply_entry` names the transcript
-entry it stands for as well, and the server looks for that when it holds no `reply_to`. A send that was lost in a restart and
-went again is found under its earlier IDs too. One it holds neither of fails the send, except with [marks](#marks). Any other message sent while the agent waits on a question or an approval
+quoted context. A live message's ID is its own server's, so once the message has a row, `reply_to` names that, as `CHAT.KEY`,
+which is found after a restart too. A send that was lost in a restart and
+went again is found under its earlier IDs too. One that is not found fails the send, except with [marks](#marks). Any other message sent while the agent waits on a question or an approval
 is held with `receipt: waiting` and goes, in order, once the question is answered or
 cancelled, or the call that asked for approval has ended; a worker restart while it is held reports it unsent.
 
@@ -1552,7 +1520,7 @@ computer checks at every request that the chat is shared.
 
 A chat whose topic has `log` `{worker, chat}` is drawn from that
 chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
-leaves it out, the chat is drawn from `messages` as above. It is set only once the log, or its copy
+leaves it out, the chat is drawn from its live messages, those since the server started. It is set only once the log, or its copy
 where the app asks, can answer for that chat. A chat can get another `log`: `log_chat` beside a place `n`,
 and on a live message beside `sources` or `call`, says which `chat` it is of; an empty one is of no chat kept. An `edit`
 that brings a message its first `sources` brings its `log_chat` too; no `progress` event does. A live message of another
@@ -1587,12 +1555,10 @@ than the topic's now is not drawn, but an open card.
 - **A reply's files** come live as messages of their own, with no `sources`, and on the reply's row, which
   may come again with them under the `rev` it had. Both have the file's key in `same`: the live one
   goes once a row has it.
-- **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
-  `history` messages are never drawn: they have rows. What was sent live by a server that named no
-  rows comes as `history` too; one held from before the chat first got its `log`, with neither `sources` nor
-  `call`, is left out like it if it is of a kind that gets a row: the agent's `markdown`, `progress` and closed
+- **What to leave out.** Live messages come for such a chat as for any other. One held from before the chat first got its `log`, with neither `sources` nor
+  `call`, is left out if it is of a kind that gets a row: the agent's `markdown`, `progress` and closed
   cards, and the owner's messages but notes and those that wait, have no `outcome` yet, or were dropped, cancelled or refused. Nothing is drawn before the chat's newest page is read, but open cards;
-  a chat that showed its `messages` as it got its `log` goes on with those until then.
+  a chat that showed live messages as it got its `log` goes on with those until then.
 - **What is further up.** While there are older rows to load, a piece `said` no later than the `ts` of
   the oldest row held is not drawn. `said` has a time for each of `sources`: the row's `ts`, so both
   are by the clock of the chat's own computer. A message's `ts` is by the server's, and is never

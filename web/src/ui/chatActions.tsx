@@ -21,7 +21,7 @@ import { useHint } from "./shortcuts";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
 import { TeamChoicesDialog } from "./TeamChoices";
-import { LACKS } from "./chat/Reader";
+import { lacks } from "./chat/Reader";
 import { useLogged } from "./chat/useLogged";
 import { type SwipeAction, type SwipeSet } from "./touch";
 import { UsageDialog } from "./Usage";
@@ -40,8 +40,8 @@ function ChatPreview({ topic }: { topic: string }) {
   const drawn = useMemo(() => chat.rows(store.state, topic, { rows: 12, showThinking: true, showToolCalls: true, running }), [messages, topic, running, zone]);
   const shown = drawn.shown;
   const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : chat.displayName(s.state, topic)));
-  const failed = useApp((s) => s.state.topics[topic]?.history);
-  const history = logged ? undefined : failed;
+  const info = useApp((s) => s.state.topics[topic]);
+  const history = logged ? undefined : info?.history;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
@@ -60,7 +60,7 @@ function ChatPreview({ topic }: { topic: string }) {
           })
         ) : (
           <p className="muted">
-            {history === "failed" ? "Couldn't load this chat's history." : history ? (LACKS[history] ? `${LACKS[history]}.` : "Loading history…") : (logged && !logged.stand?.read && logged.says(true)?.instead?.title) || "No messages yet."}
+            {history && info ? (lacks(info) ? `${lacks(info)}.` : "Loading history…") : (logged && !logged.stand?.read && logged.says(true)?.instead?.title) || "No messages yet."}
           </p>
         )}
       </div>

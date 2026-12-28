@@ -325,8 +325,8 @@ public struct Topic: Equatable, Sendable, Identifiable {
     public var staleBuild: WireStaleBuild?
     /// The owner deleted it while its computer was off: what it says of that, as the kit words it.
     public var deletion: KitDeletionNote?
-    /// While its history could not be read (`failed`), or is read again at the
-    /// owner's Retry (`retrying`): the chat says so above its messages.
+    /// Why its messages from before the server started are not there, while the
+    /// message log has nothing of it.
     public var history: WireTopicHistory?
     /// Its exited conversation can't continue: why, shown with Delete in
     /// place of the composer.

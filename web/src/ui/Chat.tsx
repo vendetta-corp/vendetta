@@ -38,7 +38,7 @@ import { MessageBox } from "./chat/MessageBox";
 import { useChatBarMenu } from "./chat/chatBarMenu";
 import { HoldPlace } from "./chat/holdPlace";
 import { LogLines, LogNotices, linesUnder } from "./chat/LogLines";
-import { HistoryUnread, InterruptedMark, Reader, dayLabel } from "./chat/Reader";
+import { HistoryLacks, InterruptedMark, Reader, dayLabel } from "./chat/Reader";
 import { PAGE, useChatScroll } from "./chat/useChatScroll";
 import { useLogged } from "./chat/useLogged";
 
@@ -490,7 +490,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           </HoldPlace>
           {interrupted && <InterruptedMark />}
           {/* What it lacks is most often its newest: said where the chat opens. */}
-          {topic && history && <HistoryUnread topic={topic} state={history} below={messages.length > 0} />}
+          {info && history && <HistoryLacks topic={info} below={messages.length > 0} />}
         </div>
       </div>
       <div className="chat__bottom">

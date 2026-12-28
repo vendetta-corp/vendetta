@@ -574,9 +574,7 @@ struct ChatView: View {
     @ViewBuilder private func lineView(_ id: String, _ line: String) -> some View {
         switch id {
         case "~history":
-            if let info, let history = info.history {
-                ChatHistoryRow(history: history) { model.retryHistory(info.id) }
-            }
+            if let info, info.history != nil { ChatHistoryRow(topic: info) }
         case ChatScroll.older where line == "refused":
             Button("Earlier messages couldn't be read · Try again") { model.loadOlder(topic) }
                 .buttonStyle(ChatButtonStyle(fills: false))
@@ -596,8 +594,8 @@ struct ChatView: View {
     }
 
     @ViewBuilder private func emptyView(_ kind: String) -> some View {
-        if kind.hasPrefix("history"), let info, let history = info.history {
-            ChatHistoryUnavailable(history: history) { model.retryHistory(info.id) }
+        if kind.hasPrefix("history"), let info, info.history != nil {
+            ChatHistoryUnavailable(topic: info)
                 .padding(.top, 80)
         } else if kind.hasPrefix("log"), let instead = feed.log?.live?.says.instead {
             LogEmpty(notice: instead, again: readAgain).padding(.top, instead.loading ? 120 : 80)

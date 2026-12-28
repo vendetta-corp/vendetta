@@ -1284,7 +1284,7 @@ fn what_came_of_an_unread_chat_bounds_no_gap() {
     type Came<'a> = &'a dyn Fn(&mut Chat);
     let ways: [(&str, Came); 4] = [
         ("snapshot", &|chat| {
-            let mut frame = unread(restarted("e2", &[own()]));
+            let frame = unread(restarted("e2", &[own()]));
             chat.apply(&frame);
         }),
         ("message", &|chat| told(chat, own())),

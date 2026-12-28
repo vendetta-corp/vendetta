@@ -158,7 +158,6 @@ final class BenchmarkTests: XCTestCase {
             var state = held
             _ = state.apply(again)
         }
-        Bench.time("knownKeys over held state") { _ = held.knownKeys() }
         // Where a snapshot's apply goes.
         var wires: [WireMessage] = []
         Bench.time("  snapshot apply: decode messages", runs: 3) { wires = ChatState.each(frame["messages"], WireMessage.self) }

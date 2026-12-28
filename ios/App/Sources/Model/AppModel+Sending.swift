@@ -167,7 +167,7 @@ extension AppModel {
         if !trimmed.isEmpty { frame["text"] = .string(trimmed) }
         if let page { frame["page"] = .string(page.blob) }
         if mentions != [] { frame["mentions"] = mentions }
-        if let replyTo { frame["reply_to"] = .string(replyTo) }
+        if let replyTo { frame["reply_to"] = .string(state.replied(topic, replyTo)) }
         // One reference at a time: a message or a Progress item.
         if let progressItem { frame["progress_item"] = ["plan": .string(progressItem.plan), "item": .string(progressItem.item)] }
         if !attachments.isEmpty { frame["attachments"] = .array(attachments.map(\.wire)) }

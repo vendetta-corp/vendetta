@@ -1567,6 +1567,11 @@ impl ChatEngine {
         })
     }
 
+    /// What a reply to a message names (`Chat::replied`).
+    pub fn replied(&self, topic: Option<String>, id: &str) -> String {
+        self.with(|chat| chat.replied(topic.as_deref(), id))
+    }
+
     /// Draws a chat of the message log anew (`Chat::draw_logged`): its rows, what a reply quotes and
     /// what is spoken are of the last drawing. How long until it is to be called again though nothing
     /// changed.

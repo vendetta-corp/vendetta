@@ -1308,10 +1308,10 @@ describe("the owner's sends", () => {
     }
   });
 
-  it("as a reply with a file name the entry the message stands for, when its chat is back under another ID", async () => {
+  it("as a reply with a file name what it replies to, when its chat is back under another ID", async () => {
     const { store, checked } = sending("written");
     const { leaves, back } = chatAway(store);
-    receive(store, { type: "message", seq: 2, message: { id: "700", topic: "t1", from: "agent", ts: 5, kind: "text", text: "Done", format: "markdown", copy_of: "5500", anchor: "a1", blobs: [] } });
+    receive(store, { type: "message", seq: 2, message: { id: "700", topic: "t1", from: "agent", ts: 5, kind: "text", text: "Done", format: "markdown", anchor: "a1", blobs: [] } });
     let uploaded = () => {};
     vi.spyOn(store.videoUploads, "upload").mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
     store.send("Hi", "t1", "700", [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }]);
@@ -1321,7 +1321,7 @@ describe("the owner's sends", () => {
     uploaded();
     await settled();
     await settled();
-    expect(sends(checked)).toMatchObject([{ topic: "t2", reply_to: "700", reply_entry: "5500" }]);
+    expect(sends(checked)).toMatchObject([{ topic: "t2", reply_to: "700" }]);
   });
 
   it("taken as their file goes up again go no more, and offer no Send again, when their chat is set aside", async () => {
@@ -1793,22 +1793,6 @@ describe("restarting an agent", () => {
     expect(await forced).toMatchObject({ kind: "failed" });
     expect(store.toast).toMatchObject({ text: "No live agent has this conversation.", error: true });
     expect(sent).toHaveLength(2);
-  });
-});
-
-describe("a chat whose history could not be read", () => {
-  const topic = (fields: Record<string, unknown> = {}) => ({ id: "t", title: "Watering plan", state: "exited", group: "g1", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
-
-  it("reads its topic's history, and Retry asks for it again", () => {
-    const { store, sent, receive } = connected();
-    receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features: {}, groups: [{ id: "g1", name: "garden" }], topics: [topic({ history: "failed" })], messages: [], root_read: "0", queues: [] });
-    expect(store.state.topics.t.history).toBe("failed");
-    store.retryHistory("t");
-    expect(sent).toContainEqual({ type: "retry_history", topic: "t" });
-    receive({ type: "topic", seq: 2, topic: topic({ history: "retrying" }) });
-    expect(store.state.topics.t.history).toBe("retrying");
-    receive({ type: "topic", seq: 3, topic: topic() });
-    expect(store.state.topics.t.history).toBeUndefined();
   });
 });
 

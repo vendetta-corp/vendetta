@@ -821,6 +821,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func referenceTopic(hash: String, linked: String?)  -> String?
     
     /**
+     * What a reply to a message names (`Chat::replied`).
+     */
+    func replied(topic: String?, id: String)  -> String
+    
+    /**
      * How many rows a chat's messages from `from` on draw.
      */
     func rowCount(topic: String?, from: UInt32, options: KitRowsOptions)  -> UInt32
@@ -1477,6 +1482,18 @@ open func referenceTopic(hash: String, linked: String?) -> String?  {
     uniffi_vendetta_kit_fn_method_chatengine_reference_topic(self.uniffiClonePointer(),
         FfiConverterString.lower(hash),
         FfiConverterOptionString.lower(linked),$0
+    )
+})
+}
+    
+    /**
+     * What a reply to a message names (`Chat::replied`).
+     */
+open func replied(topic: String?, id: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_replied(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),
+        FfiConverterString.lower(id),$0
     )
 })
 }
@@ -34200,6 +34217,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_reference_topic() != 59005) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_replied() != 20243) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_row_count() != 49583) {

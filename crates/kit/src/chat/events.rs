@@ -111,8 +111,7 @@ impl Chat {
             .extend(self.state.topics.keys().cloned());
         self.changes.topics.extend(topics.keys().cloned());
         // Topics missing from a snapshot were deleted on the server, but for one
-        // it names by another id (`fleet_key`): its messages move to that chat, since
-        // the `known` the hello listed kept them out of this snapshot. One it names by
+        // it names by another id (`fleet_key`): its messages move to that chat. One it names by
         // no key yet (a just-started coordinator learns a chat's key after its
         // snapshot) keeps them until a `topic` names that key.
         let by_fleet_key: HashMap<&str, &str> = topics

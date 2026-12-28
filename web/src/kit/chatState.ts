@@ -42,11 +42,10 @@ export {
   holdNext,
   isHeld,
   keepSend,
-  knownKeys,
   referenceReply,
   referenceTopic,
   removeWhere,
-  replyEntry,
+  replied,
   wentTo,
 } from "./chatState/messages";
 export {
