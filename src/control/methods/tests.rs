@@ -480,7 +480,7 @@ const ANY_PLUGIN: &str = "
     plugin_secret_references plugin_secret_save plugin_secret_update prepare_agent_messages
     preview_schedule previous_agent process_gone process_replaced project_colors
     project_files prompts provider_inherits provider_targets proxy_report proxy_sync
-    proxy_target proxy_targets public_address quiet_schedule raise_event read_agent
+    proxy_target proxy_targets public_address queue_prompt quiet_schedule raise_event read_agent
     read_agent_approval read_agent_dialog read_agent_file read_agent_file_image
     read_agent_history read_agent_messages read_agent_page read_agent_progress
     read_agent_question read_agent_todos read_agent_tool read_final read_page record_prompt
@@ -1502,7 +1502,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 184);
+    assert_eq!(seen.len(), 185);
 }
 
 #[test]
