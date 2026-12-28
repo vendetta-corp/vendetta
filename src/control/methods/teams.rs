@@ -26,6 +26,7 @@ pub(super) const METHODS: &[Method] = &[
     ("quiet_schedule", quiet_schedule),
     ("list_order", list_order),
     ("delete_agent", delete_agent),
+    ("move_agent", super::moves::move_agent),
     ("waiting_deletions", waiting_deletions),
     ("take_back_deletion", take_back_deletion),
     ("keep_agents", keep_agents),

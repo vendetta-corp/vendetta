@@ -19,7 +19,7 @@ use anyhow::{Result, bail, ensure};
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{Mutex, MutexGuard},
+    sync::{Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use vendetta_base::enrollment::worker_id;
@@ -70,16 +70,47 @@ pub fn linked(tells: bool) {
 }
 
 /// The coordinator's word, of all chats that this worker has or had.
-pub(super) fn received(told: Vec<ChatHome>) {
-    match HOMES.replace(&told) {
+pub(super) fn received(homes: Vec<ChatHome>) {
+    match HOMES.replace(&homes) {
         Ok(()) => {
             *awaited() = None;
             sweep_soon();
+            told();
         }
         // What it said is not known here after a restart, but is asked for then.
         Err(error) => eprintln!("Coordinator link: saving where the chats live: {error:#}"),
     }
     inbox::changed();
+}
+
+vendetta_instance::instance_local! {
+    /// How often the coordinator told where the chats live, for whoever waits for that.
+    static TOLD: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+}
+
+fn told() {
+    let (times, changed) = &*TOLD;
+    *times.lock().unwrap_or_else(|poison| poison.into_inner()) += 1;
+    changed.notify_all();
+}
+
+/// Waits until the coordinator says more than it had `seen` times, at most for `rests`; how often it
+/// did by now.
+pub fn rest(seen: u64, rests: Duration) -> u64 {
+    let (times, changed) = &*TOLD;
+    let times = times.lock().unwrap_or_else(|poison| poison.into_inner());
+    let waited = changed.wait_timeout_while(times, rests, |times| *times == seen);
+    *waited.unwrap_or_else(|poison| poison.into_inner()).0
+}
+
+/// The conversations that move here now.
+pub fn coming() -> Vec<ChatHome> {
+    let Some(own) = worker_id() else {
+        return Vec::new();
+    };
+    let homes = HOMES.current();
+    let coming = homes.iter().filter(|home| moves_here(home, &own));
+    coming.cloned().collect()
 }
 
 /// Where the conversation `key`, one of this worker's own, lives, if not here.

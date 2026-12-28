@@ -748,6 +748,61 @@ pub(in crate::control::methods) fn save_first(
     Ok(true)
 }
 
+/// Saves what the agent of `conversation`, which moves here, is told first, once under `request`: it
+/// starts the agent as soon as the chat lives here ([`homes::holds`]).
+pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Result<()> {
+    let (provider, session) = vendetta_protocol::conversation_identity(conversation)
+        .context("It names no conversation")?;
+    ensure!(
+        inbox::saves(provider),
+        "unsupported: no message to a {provider} agent is saved"
+    );
+    let origin = vendetta_protocol::prompt_lines::Own::Moved.origin();
+    let kept = Kept {
+        origin,
+        owners: false,
+        command: false,
+        schedule: None,
+        naming: None,
+        to: None,
+        given_ms: None,
+        cancelled: false,
+        starts_by: None,
+        starts: Some(Starts {
+            after: String::new(),
+            times: 0,
+            at_ms: 0,
+        }),
+        about: Vec::new(),
+        files: Vec::new(),
+        recordings: Vec::new(),
+    };
+    inbox::accept(
+        &(provider.to_owned(), session.to_owned()),
+        request,
+        text,
+        &kept,
+    )?;
+    Ok(())
+}
+
+/// Takes back what [`save_moved`] saved for a chat that did not come after all.
+pub(crate) fn forget_moved() -> Result<()> {
+    let origin = vendetta_protocol::prompt_lines::Own::Moved.origin();
+    for message in inbox::unsettled()? {
+        let settled = |home: vendetta_protocol::rpc::homes::ChatHome| {
+            home.state == vendetta_protocol::rpc::homes::HomeState::Settled
+        };
+        if message.kept.origin == origin
+            && message.state == inbox::State::Waiting
+            && homes::elsewhere(&message.conversation_key()).is_some_and(settled)
+        {
+            message.settle(inbox::State::Cancelled, None)?;
+        }
+    }
+    Ok(())
+}
+
 /// What became of a first message saved under its conversation's id.
 pub(in crate::control::methods) enum First {
     /// None is saved there.

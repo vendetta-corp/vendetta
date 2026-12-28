@@ -13,7 +13,7 @@ mod constant;
 pub use constant::app_chats;
 mod copier;
 pub mod fetch;
-mod files;
+pub mod files;
 mod findings;
 mod given;
 pub mod inbox;

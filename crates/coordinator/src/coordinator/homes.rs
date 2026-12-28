@@ -6,6 +6,9 @@
 //! gives and starts nothing of a conversation that lives elsewhere by now
 //! (`agents::homes`). Whether its owner may move one is asked where the call is made.
 //!
+//! The project of one that moves is noted with it, as the coordinator knows the chat by: never by the
+//! folder the chat names, which anything may say. Where that can't be told, the owner says it.
+//!
 //! While one moves, the copy of the computer it leaves goes to the one it moves to, and to no
 //! other. A move given up, or one whose chat is deleted, ends where it began: that computer still
 //! has all of it, and nobody else wrote.
@@ -15,15 +18,21 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Mutex, MutexGuard},
 };
 use vendetta_message_log::{Standing, Whole};
 use vendetta_protocol::{
     conversation_identity,
-    rpc::homes::{COPY_LACKS, COPY_UNCLEAR, ChatHome, CopyKnown, HomeMove, HomeSettle, HomeState},
-    worker_identity,
+    rpc::{
+        homes::{
+            CHAT_MOVED, COPY_LACKS, COPY_UNCLEAR, ChatHome, CopyKnown, HomeAbout, HomeAsked,
+            HomeMove, HomeSettle, HomeStands, HomeState, HomeTrouble, PROJECT_UNKNOWN,
+        },
+        projects::CHATS_ID,
+    },
+    worker_identity, worker_key,
 };
 
 const LIMIT: usize = 8192;
@@ -35,12 +44,19 @@ struct Saved {
     value: Vec<ChatHome>,
     /// The workers whose last link knew of this: any other would go on with a chat that moved.
     knows: BTreeSet<String>,
+    /// The project of each that moves now, by its key.
+    projects: BTreeMap<String, String>,
 }
 
 pub struct Homes {
     path: PathBuf,
     saved: Mutex<Saved>,
+    /// Why a move does not go on, by its key and term, as the worker it goes to said last.
+    troubles: Mutex<HashMap<String, (i64, String)>>,
 }
+
+/// The most of a worker's reason kept.
+const WHY: usize = 400;
 
 impl Homes {
     pub fn open(path: PathBuf) -> Result<Self> {
@@ -48,6 +64,7 @@ impl Homes {
         Ok(Self {
             path,
             saved: Mutex::new(saved),
+            troubles: Mutex::default(),
         })
     }
 
@@ -56,20 +73,62 @@ impl Homes {
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Vec<ChatHome>) -> Result<T>) -> Result<T> {
+        self.change_with(None, change)
+    }
+
+    /// [`Self::change`], with the project of a conversation that is to move by it.
+    fn change_with<T>(
+        &self,
+        project: Option<(&str, &str)>,
+        change: impl FnOnce(&mut Vec<ChatHome>) -> Result<T>,
+    ) -> Result<T> {
         let mut saved = self.lock();
         let mut value = saved.value.clone();
         let answer = change(&mut value)?;
         if value != saved.value {
+            let mut projects = saved.projects.clone();
+            if let Some((conversation, project)) = project {
+                projects.insert(conversation.to_owned(), project.to_owned());
+            }
+            projects.retain(|key, _| {
+                let mut moving = value.iter().filter(|one| one.state == HomeState::Moving);
+                moving.any(|one| one.conversation == *key)
+            });
             let next = Saved {
                 version: saved.version + 1,
                 value,
                 knows: saved.knows.clone(),
+                projects,
             };
             self.save(&mut saved, next)?;
         }
         Ok(answer)
     }
 
+    fn of(&self, conversation: &str) -> Option<ChatHome> {
+        let saved = self.lock();
+        let mut list = saved.value.iter();
+        list.find(|one| one.conversation == conversation).cloned()
+    }
+
+    /// The move of the conversation to worker `id` by `term`, while it goes on.
+    fn moving(&self, conversation: &str, id: &str, term: i64) -> Result<ChatHome> {
+        self.of(conversation)
+            .filter(|one| one.state == HomeState::Moving && one.home == id && one.term == term)
+            .with_context(|| format!("{CHAT_MOVED}: The chat is not moving to this computer"))
+    }
+
+    fn trouble(&self, home: &ChatHome) -> Option<String> {
+        let troubles = self.troubles.lock().unwrap_or_else(|p| p.into_inner());
+        let (term, why) = troubles.get(&home.conversation)?;
+        (home.state == HomeState::Moving && *term == home.term).then(|| why.clone())
+    }
+
+    fn noted(&self, home: &ChatHome, why: &str) {
+        let mut troubles = self.troubles.lock().unwrap_or_else(|p| p.into_inner());
+        let why = why.chars().take(WHY).collect();
+        troubles.insert(home.conversation.clone(), (home.term, why));
+    }
     fn save(&self, saved: &mut Saved, next: Saved) -> Result<()> {
         vendetta_protocol_rt::write_private(&self.path, &serde_json::to_vec(&next)?)
             .context("Keep where a chat lives")?;
@@ -143,8 +202,15 @@ impl Homes {
 
     /// Has the conversation that lives at `from` live at `to`. Asked again before that is settled,
     /// it is the same move; back to where it came from gives that up.
-    fn begin(&self, conversation: &str, from: &str, to: &str, term: i64) -> Result<ChatHome> {
-        self.change(|list| {
+    fn begin(
+        &self,
+        conversation: &str,
+        from: &str,
+        to: &str,
+        term: i64,
+        project: &str,
+    ) -> Result<ChatHome> {
+        self.change_with(Some((conversation, project)), |list| {
             let at = match list.iter().position(|one| one.conversation == conversation) {
                 Some(at) => at,
                 None => {
@@ -230,7 +296,7 @@ fn give_up(one: &mut ChatHome) {
 }
 
 /// `home_move`: only between the owner's own workers, that both know what it means.
-pub(super) fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
+fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
     let asked: HomeMove = serde_json::from_value(params)?;
     let (from, conversation) =
         worker_identity(&asked.chat).context("It names no computer's chat")?;
@@ -241,19 +307,141 @@ pub(super) fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
     for id in [from, &asked.to] {
         can(coordinator, id)?;
     }
+    let mut project = String::new();
     // Asked before anybody hears of the move, and stops the chat; not of one under way, or back.
     if let Some(home) = coordinator.homes.settled_at(conversation, from)
         && home != asked.to
     {
+        stands_still(coordinator, &home, conversation)?;
+        ensure!(
+            !asked.for_manager || !kept(coordinator, &home, conversation),
+            "owner_only: The owner keeps this chat, so only they move it"
+        );
         whole_enough(
             coordinator.message_logs.whole_of(&home, conversation)?,
             asked.knowing,
         )?;
+        project = project_of(coordinator, &home, conversation, asked.project.as_deref())?;
+        (coordinator.projects).can_start_at(&project, &asked.to)?;
     }
-    let home = coordinator
-        .homes
-        .begin(conversation, from, &asked.to, asked.term)?;
+    let home = (coordinator.homes).begin(conversation, from, &asked.to, asked.term, &project)?;
     Ok(serde_json::to_value(home)?)
+}
+
+/// Refuses a chat whose agent runs at a computer that is linked: it would go on writing there until
+/// it heard of the move, and what it says meanwhile is not in the copy.
+fn stands_still(coordinator: &Coordinator, home: &str, conversation: &str) -> Result<()> {
+    let runs = !coordinator.router.processes(home, conversation).is_empty();
+    if runs && coordinator.router.linked(home).is_some() {
+        let name = coordinator.registry.name(home).unwrap_or_default();
+        bail!("chat_runs: Its agent runs on {name}: close it there first");
+    }
+    Ok(())
+}
+
+/// Whether the owner kept the chat, as its computer listed it last.
+fn kept(coordinator: &Coordinator, home: &str, conversation: &str) -> bool {
+    listed(coordinator, home, conversation, "kept") == Some(Value::Bool(true))
+}
+
+/// The `field` of the chat as its computer listed it last, running or past.
+fn listed(coordinator: &Coordinator, home: &str, conversation: &str, field: &str) -> Option<Value> {
+    let agents = coordinator.router.last_agents(home);
+    let agents = agents.map(|last| last.agents).unwrap_or_default();
+    let mut agents = agents.into_iter();
+    agents
+        .find(|agent| agent["conversation_key"] == conversation)
+        .or_else(|| {
+            let chat = worker_key(home, conversation)?;
+            coordinator.joined.past(coordinator, home, &chat)
+        })
+        .and_then(|entry| entry.get(field).cloned())
+}
+
+/// The project the coordinator knows the chat by: as its computer listed it last, else the one
+/// project of the name in the copy of its log, else the one the owner `says`.
+fn project_of(
+    coordinator: &Coordinator,
+    home: &str,
+    conversation: &str,
+    says: Option<&str>,
+) -> Result<String> {
+    if let Some(Value::String(id)) = listed(coordinator, home, conversation, "project_id")
+        && !id.is_empty()
+    {
+        return Ok(id);
+    }
+    let copied = coordinator.message_logs.chat(home, conversation)?;
+    let named = copied.and_then(|chat| coordinator.projects.id_of(&chat.project?));
+    if let Some(named) = named {
+        return Ok(named);
+    }
+    match says {
+        Some(id) if coordinator.projects.has(id) => Ok(id.to_owned()),
+        Some(id) => bail!("{PROJECT_UNKNOWN}: There is no project {id}"),
+        None => bail!("{PROJECT_UNKNOWN}: Which project this chat is of can't be told: name it"),
+    }
+}
+
+/// `home_about`: what worker `id`, which it moves to, needs to know of the conversation.
+fn about(coordinator: &Coordinator, id: &str, asked: &HomeSettle) -> Result<HomeAbout> {
+    let home = (coordinator.homes).moving(&asked.conversation, id, asked.term)?;
+    let from = home.past.last().map(String::as_str).unwrap_or_default();
+    let project = coordinator
+        .homes
+        .lock()
+        .projects
+        .get(&asked.conversation)
+        .cloned();
+    let chat = coordinator.message_logs.chat(from, &asked.conversation)?;
+    Ok(HomeAbout {
+        project: project.filter(|id| !id.is_empty() && id != CHATS_ID),
+        title: chat.and_then(|chat| chat.title),
+        from: coordinator.registry.name(from).unwrap_or_default(),
+    })
+}
+
+/// `home_stands`: where a conversation lives by now, for the owner to see.
+fn stands(coordinator: &Coordinator, asked: &HomeAsked) -> Result<HomeStands> {
+    let (from, conversation) =
+        worker_identity(&asked.chat).context("It names no computer's chat")?;
+    let home = coordinator.homes.of(conversation);
+    let at = home.as_ref().map_or(from, |home| &home.home);
+    Ok(HomeStands {
+        name: coordinator.registry.name(at).unwrap_or_default(),
+        trouble: home
+            .as_ref()
+            .and_then(|home| coordinator.homes.trouble(home)),
+        home,
+    })
+}
+
+/// A `home_…` call of worker `id`, an owner's own (`policy.rs`).
+pub(super) fn call(
+    coordinator: &Coordinator,
+    id: &str,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
+    match method {
+        "home_move" => begin(coordinator, params),
+        "home_settle" => settle(coordinator, id, params),
+        "home_about" => {
+            let about = about(coordinator, id, &serde_json::from_value(params)?)?;
+            Ok(serde_json::to_value(about)?)
+        }
+        "home_trouble" => {
+            let told: HomeTrouble = serde_json::from_value(params)?;
+            let home = (coordinator.homes).moving(&told.conversation, id, told.term)?;
+            coordinator.homes.noted(&home, &told.why);
+            Ok(Value::Null)
+        }
+        "home_stands" => {
+            let stands = stands(coordinator, &serde_json::from_value(params)?)?;
+            Ok(serde_json::to_value(stands)?)
+        }
+        _ => bail!("Unknown method {method} on the coordinator's link"),
+    }
 }
 
 /// Refuses a copy that is not known to be whole, unless the owner heard just that of it.
@@ -306,7 +494,7 @@ fn can(coordinator: &Coordinator, id: &str) -> Result<()> {
 }
 
 /// `home_settle`, asked by the worker `id` itself.
-pub(super) fn settle(coordinator: &Coordinator, id: &str, params: Value) -> Result<Value> {
+fn settle(coordinator: &Coordinator, id: &str, params: Value) -> Result<Value> {
     let home = (coordinator.homes).settle(id, &serde_json::from_value(params)?)?;
     Ok(serde_json::to_value(home)?)
 }
@@ -330,24 +518,24 @@ mod tests {
     fn a_move_has_one_term_however_often_it_is_asked_for() {
         let dir = tempfile::tempdir().unwrap();
         let homes = open(&dir);
-        let moved = homes.begin(CHAT, "a", "b", 1).unwrap();
+        let moved = homes.begin(CHAT, "a", "b", 1, "p").unwrap();
         assert_eq!((moved.term, moved.state), (2, HomeState::Moving));
         assert!(moved.is_not_at("a") && moved.is_not_at("b") && !moved.is_not_at("c"));
         let version = homes.version();
         // Its answer was lost, or the owner tries again: by the old term, or the new.
         for term in [1, 2] {
-            assert_eq!(homes.begin(CHAT, "a", "b", term).unwrap(), moved);
+            assert_eq!(homes.begin(CHAT, "a", "b", term, "p").unwrap(), moved);
         }
         assert_eq!(homes.version(), version);
         // Another move by the old term knows nothing of this one.
-        assert!(homes.begin(CHAT, "a", "c", 1).is_err());
+        assert!(homes.begin(CHAT, "a", "c", 1, "p").is_err());
 
         assert!(settle(&homes, "a", 2).is_err());
         assert!(settle(&homes, "b", 1).is_err());
         let settled = settle(&homes, "b", 2).unwrap();
         assert!(settled.is_not_at("a") && !settled.is_not_at("b"));
         assert_eq!(settle(&homes, "b", 2).unwrap(), settled);
-        assert!(homes.begin(CHAT, "a", "b", 2).is_err());
+        assert!(homes.begin(CHAT, "a", "b", 2, "p").is_err());
 
         // As it was, for a coordinator that restarts.
         let again = open(&dir);
@@ -360,8 +548,8 @@ mod tests {
     fn a_move_back_is_a_move_too() {
         let dir = tempfile::tempdir().unwrap();
         let homes = open(&dir);
-        homes.begin(CHAT, "a", "b", 1).unwrap();
-        let back = homes.begin(CHAT, "a", "a", 2).unwrap();
+        homes.begin(CHAT, "a", "b", 1, "p").unwrap();
+        let back = homes.begin(CHAT, "a", "a", 2, "p").unwrap();
         // It never left: nothing is to be fetched, and nobody to say that it is there.
         assert_eq!((back.term, back.state), (3, HomeState::Settled));
         assert!(!back.is_not_at("a") && back.is_not_at("b"));
@@ -369,9 +557,9 @@ mod tests {
         assert!(settle(&homes, "b", 2).is_err());
 
         // Once it lived at B, it goes back as it went.
-        homes.begin(CHAT, "a", "b", 3).unwrap();
+        homes.begin(CHAT, "a", "b", 3, "p").unwrap();
         settle(&homes, "b", 4).unwrap();
-        let back = homes.begin(CHAT, "a", "a", 4).unwrap();
+        let back = homes.begin(CHAT, "a", "a", 4, "p").unwrap();
         assert_eq!((back.term, back.state), (5, HomeState::Moving));
         assert_eq!(back.past, ["b"]);
         assert!(!settle(&homes, "a", 5).unwrap().is_not_at("a"));
@@ -384,14 +572,14 @@ mod tests {
         let gets = || ["a", "b", "c"].map(|id| homes.source(CHAT, id));
         let from = |id: &str| Some(id.to_owned());
         assert_eq!(gets(), [None, None, None]);
-        homes.begin(CHAT, "a", "b", 1).unwrap();
+        homes.begin(CHAT, "a", "b", 1, "p").unwrap();
         assert_eq!(gets(), [None, from("a"), None]);
         assert_eq!(homes.source("another", "b"), None);
         // Not on to a third, which would get B's, that is not whole.
-        assert!(homes.begin(CHAT, "a", "c", 2).is_err());
+        assert!(homes.begin(CHAT, "a", "c", 2, "p").is_err());
         settle(&homes, "b", 2).unwrap();
         assert_eq!(gets(), [None, None, None]);
-        homes.begin(CHAT, "b", "c", 2).unwrap();
+        homes.begin(CHAT, "b", "c", 2, "p").unwrap();
         assert_eq!(gets(), [None, None, from("b")]);
     }
 
@@ -399,7 +587,7 @@ mod tests {
     fn a_chat_deleted_where_it_moves_from_moves_no_more() {
         let dir = tempfile::tempdir().unwrap();
         let homes = open(&dir);
-        homes.begin(CHAT, "a", "b", 1).unwrap();
+        homes.begin(CHAT, "a", "b", 1, "p").unwrap();
         for (conversation, id) in [("another", "a"), (CHAT, "b"), (CHAT, "c")] {
             homes.deleted(conversation, id).unwrap();
             assert_eq!(homes.source(CHAT, "b").as_deref(), Some("a"));
@@ -409,7 +597,7 @@ mod tests {
         let (_, told) = homes.of_worker("b");
         assert_eq!((told[0].home.as_str(), told[0].term), ("a", 3));
         // Of one that lives elsewhere by now its former home says nothing.
-        homes.begin(CHAT, "a", "b", 3).unwrap();
+        homes.begin(CHAT, "a", "b", 3, "p").unwrap();
         let settled = settle(&homes, "b", 4).unwrap();
         homes.deleted(CHAT, "a").unwrap();
         assert_eq!(homes.of_worker("b").1, [settled]);
@@ -466,7 +654,7 @@ mod tests {
     fn a_removed_worker_is_no_former_home() {
         let dir = tempfile::tempdir().unwrap();
         let homes = open(&dir);
-        homes.begin(CHAT, "a", "b", 1).unwrap();
+        homes.begin(CHAT, "a", "b", 1, "p").unwrap();
         homes.worker_removed("c").unwrap();
         // Its copy is still what B gets.
         homes.worker_removed("a").unwrap();
@@ -476,7 +664,7 @@ mod tests {
         assert_eq!(homes.of_worker("a").1, []);
         assert_eq!(homes.of_worker("b").1.len(), 1);
         // One it moves to: it stays where it is.
-        homes.begin(CHAT, "b", "c", 2).unwrap();
+        homes.begin(CHAT, "b", "c", 2, "p").unwrap();
         homes.worker_removed("c").unwrap();
         assert!(!homes.of_worker("b").1[0].is_not_at("b"));
         homes.worker_removed("b").unwrap();

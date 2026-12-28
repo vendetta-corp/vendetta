@@ -40,10 +40,12 @@ pub enum Own {
     Secrets,
     CommandFeed,
     UsageLimit,
+    /// The chat goes on at another computer from here on.
+    Moved,
 }
 
 impl Own {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::TeamUpdate,
         Self::TeamChange,
         Self::ManagerBrief,
@@ -51,6 +53,7 @@ impl Own {
         Self::Secrets,
         Self::CommandFeed,
         Self::UsageLimit,
+        Self::Moved,
     ];
 
     /// How its first line begins.
@@ -63,6 +66,7 @@ impl Own {
             Self::Secrets => SECRETS,
             Self::CommandFeed => COMMAND_FEED,
             Self::UsageLimit => LIMIT_RESET,
+            Self::Moved => "Vendetta moved this chat:",
         }
     }
 
@@ -76,6 +80,7 @@ impl Own {
             Self::Secrets => "Vendetta secrets",
             Self::CommandFeed => "Command feed",
             Self::UsageLimit => "Usage limit reset",
+            Self::Moved => "Moved chat",
         }
     }
 

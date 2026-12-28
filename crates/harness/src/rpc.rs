@@ -52,6 +52,7 @@ pub enum Request {
     LogPart(LogRead),
     SessionFiles(SessionRef),
     ProjectFiles(ProjectRef),
+    PlaceSession(SessionPlaced),
     SaidSince(SaidSince),
     Peek(SessionRef),
     FinalText { reference: FinalReference },
@@ -111,6 +112,7 @@ impl Request {
             Self::LogPart(_) => "log_part",
             Self::SessionFiles(_) => "session_files",
             Self::ProjectFiles(_) => "project_files",
+            Self::PlaceSession(_) => "place_session",
             Self::SaidSince(_) => "said_since",
             Self::Peek(_) => "peek",
             Self::FinalText { .. } => "final_text",
@@ -169,6 +171,8 @@ impl Request {
             // A part ends with the line it is in, which may hold ten pictures.
             Self::LogPart(_) => limits(8 * KIB, vendetta_protocol::MAX_FRAME, 10),
             Self::SessionFiles(_) | Self::ProjectFiles(_) => limits(8 * KIB, 16 * MIB, 10),
+            // It writes the whole transcript.
+            Self::PlaceSession(_) => limits(16 * KIB, 8 * KIB, 30),
             // It reads the whole transcript.
             Self::SaidSince(_) => limits(8 * KIB, 64, 30),
             Self::FinalText { .. } => limits(16 * KIB, MIB + 128 * KIB, 2),
@@ -415,6 +419,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::LogPart(read) => json(harness.log_part(&read)?),
         Request::SessionFiles(session) => json(harness.session_files(&session)?),
         Request::ProjectFiles(project) => json(harness.project_files(&project)?),
+        Request::PlaceSession(placed) => json(harness.place_session(&placed)?),
         Request::SaidSince(since) => json(harness.said_since(&since)?),
         Request::Peek(session) => json(harness.peek(&session)?),
         Request::FinalText { reference } => json(harness.final_text(&reference)?),
@@ -671,6 +676,9 @@ macro_rules! by_requests {
         }
         fn project_files(&self, project: &ProjectRef) -> Result<Option<ProjectFiles>> {
             self.call(&Request::ProjectFiles(project.clone()))
+        }
+        fn place_session(&self, placed: &SessionPlaced) -> Result<PathBuf> {
+            self.call(&Request::PlaceSession(placed.clone()))
         }
         fn said_since(&self, since: &SaidSince) -> Result<bool> {
             self.call(&Request::SaidSince(since.clone()))

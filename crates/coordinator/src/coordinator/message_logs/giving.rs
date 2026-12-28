@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vendetta_message_log::{Error, Owner, Whole};
+use vendetta_message_log::{Chat, Error, Owner, Whole};
 use vendetta_protocol::{logged_identity, rpc::homes::CHAT_MOVED};
 
 /// The packed bytes of one answer.
@@ -39,6 +39,21 @@ impl MessageLogs {
         match self.with(worker, |copied| copied.whole(&chat)) {
             Err(Error::NoChat | Error::Gone) => Ok(None),
             whole => Ok(Some(whole?)),
+        }
+    }
+
+    /// What the copy says of a conversation itself; none where it has none.
+    pub(in crate::coordinator) fn chat(
+        &self,
+        worker: &str,
+        conversation: &str,
+    ) -> Result<Option<Chat>> {
+        let Some(chat) = self.chat_of(worker, conversation)? else {
+            return Ok(None);
+        };
+        match self.with(worker, |copied| copied.chat(&chat)) {
+            Err(Error::NoChat | Error::Gone) => Ok(None),
+            chat => Ok(Some(chat?)),
         }
     }
 

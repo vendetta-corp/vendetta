@@ -230,6 +230,19 @@ pub struct ProjectFiles {
     pub files: SessionFiles,
 }
 
+/// A conversation fetched from another computer, whose files are to go where its harness looks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionPlaced {
+    pub session_id: String,
+    /// The folder of its own files, named as [`SessionFiles`] names them.
+    pub own: PathBuf,
+    /// The folder of what its project shares, named as [`ProjectFiles`] names them.
+    pub shared: Option<PathBuf>,
+    /// The project's folder here, as [`ProjectRef`] has it.
+    pub project: PathBuf,
+}
+
 /// The transcript at exactly `path`, and a time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

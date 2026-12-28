@@ -310,6 +310,8 @@ pub(crate) fn run(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;
+    // Chats that move to this computer.
+    crate::worker::moves::start()?;
     // First messages and briefs the last worker held and never sent.
     vendetta_agents::agents::held::recover();
     // Private folders `vendetta secret exec` left when killed.

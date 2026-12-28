@@ -298,6 +298,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "create_agent",
             "delete_agent",
             "master_feed",
+            "move_agent",
             "plugin_prompt",
             "read_final",
             "run_schedule",

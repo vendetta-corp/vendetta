@@ -25,7 +25,7 @@ use serde_json::Value;
 /// harnesses a worker can start (`harnesses`). 14: where the chats live that were
 /// moved (`homes`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 14;
+pub const LINK_PROTOCOL: u32 = 15;
 /// The oldest link protocol a worker sends its coordinator calls to other
 /// workers over.
 pub const CALLS_PROTOCOL: u32 = 8;
@@ -369,8 +369,9 @@ pub struct LinkHello {
 
 /// The first link protocol that tells a worker's harnesses.
 pub const HARNESSES_PROTOCOL: u32 = 13;
-/// The first by which a worker leaves alone what lives elsewhere ([`super::homes`]).
-pub const HOMES_PROTOCOL: u32 = 14;
+/// The first by which a worker leaves alone what lives elsewhere, and goes on with what moves to it
+/// ([`super::homes`]).
+pub const HOMES_PROTOCOL: u32 = 15;
 
 /// A harness of a worker's, and why no agent of it starts on its host now: the
 /// program is missing, a placement rule denies it, or it is signed out.

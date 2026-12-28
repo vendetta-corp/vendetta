@@ -58,6 +58,7 @@ const OUTPUTS: &[(&str, &str)] = {
             ReadAgentProgress, ReadAgentQuestion, ReadAgentTodos, SendMessage, SetAgentPlan,
         },
         deletions::AutoDeletePlan,
+        homes::MoveAgent,
         launch::{CreateAgent, ResumeAgent},
         plugins::SendImage,
         teams::{
@@ -104,6 +105,7 @@ const OUTPUTS: &[(&str, &str)] = {
         ("close", CloseAgent::METHOD),
         ("restart", RestartAgent::METHOD),
         ("delete", DeleteAgent::METHOD),
+        ("move", MoveAgent::METHOD),
         ("info", AgentInfo::METHOD),
         ("options", LaunchOptions::METHOD),
         ("commands", AgentCommands::METHOD),
@@ -532,6 +534,22 @@ pub enum Command {
     Delete {
         /// The member, by key.
         agent: String,
+    },
+    /// Have a chat whose agent ended go on at another of your computers, from the copy the
+    /// coordinator keeps; without one, say how its move stands.
+    #[command(hide = true)]
+    Move {
+        /// The conversation, by key.
+        agent: String,
+        /// The computer's name; the one it leaves gives the move up.
+        computer: Option<String>,
+        /// Move it though the copy is known to lack something, or can't be told to be whole: the
+        /// word the refusal began with.
+        #[arg(long)]
+        knowing: Option<String>,
+        /// Its project's id, when that can't be told.
+        #[arg(long)]
+        project: Option<String>,
     },
     /// A live or exited conversation's model, context, cost, and limits.
     Info {

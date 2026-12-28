@@ -1,0 +1,94 @@
+//! `move_agent`: a chat goes on at another of the owner's computers, or says how that stands. Who
+//! may delete a chat may move it, and it is asked here, before the coordinator hears of it: from
+//! there on nobody can tell who asked.
+
+use super::*;
+use crate::control::methods::auth::CalledBy;
+use vendetta_agents::agents::teams;
+use vendetta_protocol::{
+    conversation_identity,
+    rpc::homes::{AgentMoved, ChatHome, HomeAsked, HomeMove, HomeStands, MoveAgent},
+    worker_identity,
+};
+
+const ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
+
+pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let asked: MoveAgent = serde_json::from_value(arguments)?;
+    let for_manager = may_move(control, &asked.agent)?;
+    let own = vendetta_base::enrollment::worker_id()
+        .context("A chat moves between computers that joined a coordinator")?;
+    let chat = match worker_identity(&asked.agent) {
+        Some(_) => asked.agent.clone(),
+        None => vendetta_protocol::worker_key(&own, &asked.agent)
+            .context("agent takes a conversation's key")?,
+    };
+    let provider = worker_identity(&chat)
+        .and_then(|(_, key)| conversation_identity(key))
+        .context("unsupported: a chat in a sandbox, or a person's, does not move")?
+        .0;
+    let stands =
+        |method: &str, params: Value| vendetta_base::link::ask_coordinator(method, params, ANSWER);
+    let how = || -> Result<HomeStands> {
+        let asked = HomeAsked { chat: chat.clone() };
+        let answer = stands("home_stands", serde_json::to_value(asked)?)?;
+        Ok(serde_json::from_value(answer)?)
+    };
+    if let Some(to) = asked.to {
+        ensure!(
+            crate::worker::moves::moves(provider),
+            "unsupported: a {provider} chat can't go on on another computer yet"
+        );
+        let workers = crate::worker::coordinator::workers().workers;
+        let to = workers
+            .into_iter()
+            .find(|worker| worker.name == to)
+            .with_context(|| format!("worker_unreachable: no computer is named {to}"))?;
+        let asked = HomeMove {
+            chat: chat.clone(),
+            to: to.id,
+            term: how()?.home.map_or(1, |home| home.term),
+            knowing: asked.knowing,
+            project: asked.project,
+            for_manager,
+        };
+        let _: ChatHome =
+            serde_json::from_value(stands("home_move", serde_json::to_value(asked)?)?)?;
+    }
+    let how = how()?;
+    Ok(serde_json::to_value(AgentMoved {
+        agent: asked.agent,
+        computer: how.name,
+        state: how.home.map(|home| home.state),
+        trouble: how.trouble,
+    })?)
+}
+
+/// Refuses whoever may not delete the chat; whether its manager asks.
+fn may_move(control: &mut Control, key: &str) -> Result<bool> {
+    ensure!(
+        !vendetta_base::settings::person::is_person(),
+        "owner_only: a person's chats stay on their computer"
+    );
+    ensure!(
+        !vendetta_agents::agents::bindings::is_declared(key, ""),
+        "declared: its project's vendetta.toml says where it runs"
+    );
+    let caller = match control.called_by()? {
+        CalledBy::Owner => return Ok(false),
+        CalledBy::Agent(caller) => caller,
+        CalledBy::Unlisted(why) | CalledBy::Other(why) => {
+            bail!("owner_only: only the owner or an agent's manager moves it: {why}")
+        }
+    };
+    let teams = teams::current();
+    ensure!(
+        teams.manages(&caller, key),
+        "owner_only: a manager moves only members of its own team"
+    );
+    ensure!(
+        teams.managers_of(key).len() == 1,
+        "owner_only: another manager leads it too"
+    );
+    Ok(true)
+}
