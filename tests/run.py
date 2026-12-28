@@ -1069,7 +1069,9 @@ def jobs(selected, config):
     """nightly.yml's jobs for `selected`: each group but the Rust ones, in as many shards as its share of the
     group's checks needs."""
     count = lambda entries, name: sum(group(entry, 'nightly') == name for entry in entries)
-    every = [entry for entry in config['test'] if entry['paths'] and entry.get('hosted') is not False]
+    # `selected` leaves out those whose program is not installed here.
+    every = [entry for entry in config['test'] if entry['paths'] and entry.get('hosted') is not False
+             and not missing_program(entry)]
     found = []
     for name in GROUPS[2:]:
         if (some := count(selected, name)):
