@@ -1558,14 +1558,14 @@ def bench(args, env, root, state, agents, claudes, projects, plugin, port, worke
     concurrent_readers_check(worker.pid, env, args.agents + args.managed)
     stop.set()
     running.join()
-    # Last: what the worker holds for one more client is in no other figure.
-    chooser_idle(plugin, root, env, args.seconds)
     if args.settle:
         # Once the load stops, the worker trims its heap each minute.
         threading.Event().wait(args.settle)
         memory_line(f'{args.settle} s after the load', worker.pid)
         if args.heap:
             heap_report(control, args.heap.with_suffix('.settled.json'))
+    # Last: what the worker holds for one more client is in no other figure.
+    chooser_idle(plugin, root, env, args.seconds)
     control.close()
 
 
