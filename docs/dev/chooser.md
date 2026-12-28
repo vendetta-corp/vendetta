@@ -47,7 +47,7 @@ The owner's rules: change only when asked; add new ones here.
 - Enter on an archive restores the exact recorded conversation into a fresh managed terminal on the same socket, keeping its logical project and launch profile; never reuse a pane or old tmux ID. Keep original tabs, dead/idle shells, layouts, and jobs. Needs usable provider/session/cwd metadata: never guess a session, project, or window; recover a missing cwd only from exact validated session metadata. A restored conversation replaces its archive. Hints restore through the same path, honoring `confirm_jumps` and the confirm key.
 - A project header opens its session's active tab, else a plain shell in the recorded directory, also when all conversations are archived; it never resumes or requires resume IDs.
 - `x` confirms deleting exited history (keeps conversation files and processes) and asks to clean up its chats; another worker's agent goes through `delete_agent`. Enter and `x` work on archives in either view, history panel hidden or not.
-- Closing live targets or tagged selections lists every affected conversation and topic before confirming. Offline cleanup stays pending in the worker's lifecycle journal; uncertain dispatch is never replayed. Deletion persists across refresh and reopen. Keep live idle/waiting agents.
+- Closing live targets or tagged selections lists every affected conversation and topic before confirming; a chat bound meanwhile has it ask again. Offline cleanup stays pending in the worker's lifecycle journal; uncertain dispatch is never replayed. Deletion persists across refresh and reopen. Keep live idle/waiting agents.
 
 ### Preview
 

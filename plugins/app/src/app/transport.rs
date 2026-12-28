@@ -1123,6 +1123,7 @@ impl Transport for App {
         self.quiet = false;
         self.routine = false;
         self.flagged = false;
+        self.copy_linked();
     }
 
     fn max_file_bytes(&self) -> Option<u64> {

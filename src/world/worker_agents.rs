@@ -139,8 +139,10 @@ impl Worker {
         wait("the agent reports", || {
             found = std::fs::read_dir(&hooks).ok().and_then(|entries| {
                 entries.flatten().find_map(|entry| {
-                    let record: Value =
-                        serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+                    let path = entry.path();
+                    // Not the one it still writes, which is there under another name.
+                    path.extension().filter(|kind| *kind == "json")?;
+                    let record: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
                     (record["session_id"] == session).then_some(record)
                 })
             });
