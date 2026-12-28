@@ -323,7 +323,8 @@ if provider == 'claude':
             'scratch = path.with_suffix(".tmp")\n'
             'scratch.write_text(json.dumps(hook))\n'
             'scratch.replace(path)\n'
-            'pathlib.Path(ready).write_text(str(pid))\n'
+            'pathlib.Path(ready + ".tmp").write_text(str(pid))\n'
+            'pathlib.Path(ready + ".tmp").replace(ready)\n'
             'while True:\n'
             '    time.sleep(1)\n'
         )
@@ -369,7 +370,8 @@ if mode == "ancestor":
     pathlib.Path(ready + ".ancestor").write_text(json.dumps(dict(
         result=agent("close", own), snapshot=agent("read", own, "--check-input"),
         submission=agent("send", own, "must not arrive"))))
-pathlib.Path(ready).write_text(str(pid))
+pathlib.Path(ready + ".tmp").write_text(str(pid))
+pathlib.Path(ready + ".tmp").replace(ready)
 while True:
     if mode == "ambiguous-agent" and select.select([0], [], [], .05)[0]:
         with open(ready + ".input", "ab", buffering=0) as log:
