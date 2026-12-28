@@ -690,6 +690,14 @@ fn state_of(live: &Live, now: u64) -> &'static str {
     }
 }
 
+/// A login's `refresh` in the report.
+fn said(refresh: Option<token::Refresh>, signed_out: bool) -> Option<&'static str> {
+    if signed_out {
+        return Some(vendetta_protocol::rpc::ui::SIGNED_OUT);
+    }
+    refresh.map(token::Refresh::name)
+}
+
 fn report(
     targets: &BTreeMap<String, Live>,
     login: &token::Login,
@@ -698,25 +706,28 @@ fn report(
 ) -> Value {
     let now = token::now_ms();
     let (token, refresh, refreshed) = login.status();
+    let refresh = said(refresh, token.is_none() && login.signed_out());
     // Codex's and agy's logins are read only while a target gets them.
     let beside = |gets: fn(&Target) -> bool| targets.values().any(|live| gets(&live.target));
     let codex = beside(|target| target.codex).then(|| {
         let (token, refresh, refreshed) = codex.status();
+        let refresh = said(refresh, token.is_none() && codex.signed_out());
         json!({
             "present": token.is_some(),
             "expires_ms": token.as_ref().and_then(|token| token.expires_ms),
             "refreshed_ms": refreshed,
-            "refresh": refresh.map(token::Refresh::name),
+            "refresh": refresh,
             "plan": token.as_ref().map(|token| token.plan.clone()).filter(|plan| !plan.is_empty()),
         })
     });
     let agy = beside(|target| target.agy).then(|| {
         let (token, refresh, refreshed) = agy.status();
+        let refresh = said(refresh, token.is_none() && agy.signed_out());
         json!({
             "present": token.is_some(),
             "expires_ms": token.as_ref().and_then(|token| token.expires_ms),
             "refreshed_ms": refreshed,
-            "refresh": refresh.map(token::Refresh::name),
+            "refresh": refresh,
         })
     });
     json!({
@@ -724,7 +735,7 @@ fn report(
             "present": token.is_some(),
             "expires_ms": token.as_ref().and_then(|token| token.expires_ms),
             "refreshed_ms": refreshed,
-            "refresh": refresh.map(token::Refresh::name),
+            "refresh": refresh,
             // The login synced through the coordinator (#39): off, holder, or follower.
             "synced": match login.synced() {
                 token::Synced::Off => "off",

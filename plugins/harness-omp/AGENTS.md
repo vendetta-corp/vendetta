@@ -73,7 +73,8 @@ The owner's rules: change only when asked; add new ones here.
 - The model picker: `ctx.models.list()` once per process, after omp's refresh behind its start,
   and from `omp models refresh` (`src/models.rs`, hourly; only that sets `as_of_ms`).
   Kept per login and source in `omp-models.json`; `anthropic` is Claude, `openai-codex`
-  ChatGPT, `google-*` Google, the rest `native`. A routed provider's list is the
+  ChatGPT, `google-*` Google, the rest `native`. `window` is what a model holds, which omp's
+  sessions don't name: the context's share is read against it. A routed provider's list is the
   coordinator's. A session replaces only its own logins' lists, an empty one too. Each names
   omp's default, run by a start with no model.
 

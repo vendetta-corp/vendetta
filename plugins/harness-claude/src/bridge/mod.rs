@@ -35,8 +35,9 @@ const BEAT: Duration = Duration::from_secs(2);
 /// Below Claude's own limit of a request, 30 s. A Claude that hangs, not stopped by
 /// a signal, reads live for this and [`FRESH`] more.
 const HOLD: Duration = Duration::from_secs(20);
-/// How long Claude's transcript may take to tell of a switch its header names, and
-/// how often it is looked at meanwhile. Claude writes it about 0.15 s after.
+/// How long Claude's transcript may take to tell of a switch its header names or of a
+/// compaction that ended, and how often it is looked at meanwhile. Claude writes it about
+/// 0.15 s after.
 const SWITCH_WAIT: Duration = Duration::from_secs(2);
 const SWITCH_LOOK: Duration = Duration::from_millis(50);
 /// How long, and how often, a line that took longer is still looked for.
@@ -418,6 +419,9 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
     if let Some(switching) = &host.switching {
         deadline = deadline.min(switching.look);
     }
+    if let Some(compacted) = &host.compacted {
+        deadline = deadline.min(compacted.look);
+    }
     if let Some(held) = &host.held {
         deadline = deadline.min(held.deadline);
     } else if let Some(healthy) = host.healthy {
@@ -550,6 +554,7 @@ pub(crate) fn run() -> Result<()> {
         held: None,
         header: None,
         switching: None,
+        compacted: None,
         switches: Default::default(),
         choice_ms: None,
     };

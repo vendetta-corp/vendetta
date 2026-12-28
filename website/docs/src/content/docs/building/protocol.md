@@ -331,6 +331,13 @@ every try. To an agent `list_agents` gives with `saves_messages: true` (a Claude
 its Mod, on this worker), `submitted` then means the message is saved on the agent's computer: it
 waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
 time, in order, once. The same `request` again sends nothing and answers how the message stands.
+So is the owner's to one that ended, by the `id` of a `list_history` entry with
+`saves_messages: true`, and to one being stopped or that ended since it was listed: it waits as `ended`, and the
+worker resumes the conversation for it, three times at most, across its own restarts too; then it is
+refused `not_started`. One that waited already when the agent ended starts nothing, nor does one
+sent before a close or a deletion that came after it: it goes once the agent runs again. If its
+conversation is deleted while the agent starts, that agent ends again; one started for a message
+taken back meanwhile stays, idle.
 One sent without `request` is saved the same way under an id of the worker's, the receipt's `prompt`:
 sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
@@ -413,8 +420,9 @@ present only while it runs a turn: when the worker first saw that turn running, 
 approvals and questions, and after a worker restart when its status record last changed
 state; a harness that names its turns starts a new turn when the name changes, with no idle
 between); `choice_ms`, when the model or effort its next prompt runs with last changed outside
-a turn (`/model`, `/effort`, `set_agent_choice`, its own picker): `agent_info` read once it moved
-answers with the new ones; only Claude and omp report it, Codex and Agy record a model at a turn
+a turn (`/model`, `/effort`, `set_agent_choice`, its own picker) or its context was compacted:
+`agent_info` read once it moved answers with the new ones, and with no context until the next
+response counts it; only Claude and omp report it, Codex and Agy record a model at a turn
 alone; `compacting_ms`, since when it compacts its conversation, beside whatever `state` it has,
 present only while its harness says it does (Claude for `/compact` and one that starts by
 itself, omp for the latter); and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
@@ -2379,7 +2387,7 @@ These carry names, states, and counts, never a token.
 | `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "sandbox", instance, sandbox, dir, inside, claude, codex, agy, login, shared, bridge, reserve?}]}`, the targets whose login is this worker's own (`login: "own"`; the coordinator's proxy asks for the rest, `"coordinator"`), and again, with `reserve: true` and a private folder of their own, the coordinator's that this one serves while the coordinator does not answer: each connection to such a socket only brings one the worker accepted (`SCM_RIGHTS`), answered with `0x06` once it is taken: each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a sandbox, whose link serves them there), whether it gets the Claude login (`claude`) and the Codex and Antigravity logins beside it (`codex`, `agy`: only the host's own agents for now, never a person's), and its skills and tools (`shared` `{skills, mcp, tools?}`, for the [tools plugin](#shared-skills-and-mcp-tools)), both from the [resolver](#sharing) for that target: the admin's sandboxes (`claude` always), and each person's sandboxes (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/sandboxes/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that sandbox alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
 | `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta sandbox` calls it before a sandbox starts. `{}`. |
 | `proxy_target {sandbox}` | any, on a person's worker (`vendetta sandbox` asks it) | Asks the admin over the link to make the sandbox's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served, claude_login}`, each folder, whether the admin's git proxy serves (without it, no git folder comes), and whether the sandbox takes the admin's Claude login. `proxy_unavailable` without a link to the admin. |
-| `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. |
+| `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. A login that is not `present` could not be read, unless its `refresh` is `signed_out`: the plugin looked, and there is none. |
 | `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, reserve?, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's while a target takes it, else the coordinator's); `reserve` `{state, label, text}`, joined to a coordinator that runs the proxy: this worker's login while the coordinator does not answer, `state` `off`, `starting`, `missing`, `expired`, `ready`, or `in_use`, `label` and `text` in words, with what to do; every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, codex, agy}`,

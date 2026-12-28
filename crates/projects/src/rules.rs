@@ -143,12 +143,42 @@ fn sandbox_choices(sandbox: &str, provider: &str) -> anyhow::Result<Choices> {
     })
 }
 
-/// What `provider` can start with on a place: a sandbox of this worker's
+/// What `provider` can start with on `place`: a sandbox of this worker's
 /// takes what its Sharing grants, every other place this worker's logins.
-fn choices_at(sandbox: Option<&str>, provider: &str) -> anyhow::Result<Choices> {
-    match sandbox {
-        Some(sandbox) => sandbox_choices(sandbox, provider),
-        None => Ok(choices(provider)),
+fn choices_at(place: &Place, sandbox: Option<&str>, provider: &str) -> anyhow::Result<Choices> {
+    let Some(sandbox) = sandbox else {
+        let mut choices = choices(provider);
+        choices.defaults.logins = unfallen(place, provider, choices.defaults.logins, None);
+        return Ok(choices);
+    };
+    sandbox_choices(sandbox, provider)
+}
+
+/// `logins` of a start of `provider` on `place`, those that fell back judged
+/// by its rules ([`rules::unfallen`]); `named` is the one a create names.
+fn unfallen(
+    place: &Place,
+    provider: &str,
+    logins: vendetta_base::logins::Logins,
+    named: Option<vendetta_protocol::LoginProvider>,
+) -> vendetta_base::logins::Logins {
+    let mut fallen = logins::fallen(provider);
+    fallen.retain(|login| Some(*login) != named);
+    rules::unfallen(rules::active().rules(), place, provider, logins, &fallen)
+}
+
+/// As [`unfallen`], on this worker's host.
+pub(crate) fn unfallen_here(
+    provider: &str,
+    logins: vendetta_base::logins::Logins,
+    fallen: &[vendetta_protocol::LoginProvider],
+) -> vendetta_base::logins::Logins {
+    let active = rules::active();
+    match place(HOST) {
+        Some(place) if !active.rules.is_empty() => {
+            rules::unfallen(active.rules(), &place, provider, logins, fallen)
+        }
+        _ => logins,
     }
 }
 
@@ -160,7 +190,7 @@ fn verdict(name: &str, provider: &str) -> Option<anyhow::Result<Verdict>> {
     }
     let (place, sandbox) = locate(name)?;
     Some(
-        choices_at(sandbox.as_deref(), provider)
+        choices_at(&place, sandbox.as_deref(), provider)
             .map(|choices| rules::verdict(active.rules(), &place, provider, &choices)),
     )
 }
@@ -190,11 +220,17 @@ pub fn resolve(name: &str, provider: &str, requested: Option<LoginPick>) -> anyh
     let Some((place, sandbox)) = locate(name) else {
         return logins::resolve(provider, requested);
     };
-    let choices = choices_at(sandbox.as_deref(), provider)?;
+    let choices = choices_at(&place, sandbox.as_deref(), provider)?;
     // On this worker: its logins, as a create takes them. In one of its
     // sandboxes: what Sharing grants it, the pick's provider named.
     let resolved = match &sandbox {
-        None => logins::resolve(provider, requested)?,
+        None => {
+            let mut taken = logins::resolve(provider, requested)?;
+            let named = requested.filter(|asked| asked.source.is_some());
+            let named = named.map(|asked| asked.provider);
+            taken.logins = unfallen(&place, provider, taken.logins, named);
+            taken
+        }
         Some(_) => {
             let mut start = choices.defaults.clone();
             if let Some(asked) = requested {
@@ -244,7 +280,7 @@ pub fn check(name: &str, provider: &str, taken: &Taken) -> anyhow::Result<()> {
     let Some((place, sandbox)) = locate(name) else {
         return Ok(());
     };
-    let choices = choices_at(sandbox.as_deref(), provider)?;
+    let choices = choices_at(&place, sandbox.as_deref(), provider)?;
     // A sandbox's resume takes what Sharing grants it now.
     let start = match sandbox {
         Some(_) => choices.defaults.clone(),
@@ -285,7 +321,7 @@ pub fn options<'a>(
         let mut there = BTreeMap::new();
         for provider in providers.clone() {
             // Unjudged where Sharing can't be read: a create there is refused.
-            let Ok(choices) = choices_at(sandbox.as_deref(), provider) else {
+            let Ok(choices) = choices_at(&place, sandbox.as_deref(), provider) else {
                 continue;
             };
             let found = rules::verdict(active.rules(), &place, provider, &choices);

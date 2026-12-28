@@ -174,9 +174,19 @@ impl Log {
         Ok(Some(row))
     }
 
+    /// Replaces what the row of a message that still waits says besides its words.
+    pub fn note(&mut self, chat: &str, key: i64, data: &str) -> Result<Row> {
+        self.change(chat, key, "data", data)
+    }
+
     /// Changes the words of a message that still waits.
     pub fn edit(&mut self, chat: &str, key: i64, text: &str) -> Result<Row> {
         self.disk.accepts()?;
+        self.change(chat, key, "text", text)
+    }
+
+    /// Sets the `column` of a message that still waits.
+    fn change(&mut self, chat: &str, key: i64, column: &str, to: &str) -> Result<Row> {
         let no = chat_no(&self.db, chat)?;
         let now = by_key(&self.db, no, key)?.state.ok_or(Error::NoRow)?;
         if now != State::Waiting {
@@ -185,8 +195,10 @@ impl Log {
         let writing = self.begin()?;
         let rev = next_rev(&writing)?;
         writing
-            .prepare_cached("UPDATE row SET text = ?3, rev = ?4 WHERE chat = ?1 AND key = ?2")?
-            .execute(params![no, key, text, rev])?;
+            .prepare_cached(&format!(
+                "UPDATE row SET {column} = ?3, rev = ?4 WHERE chat = ?1 AND key = ?2"
+            ))?
+            .execute(params![no, key, to, rev])?;
         let row = by_key(&writing, no, key)?;
         writing.commit()?;
         Ok(row)

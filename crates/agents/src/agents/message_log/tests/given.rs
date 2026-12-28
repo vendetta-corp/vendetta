@@ -671,6 +671,7 @@ fn kept(command: bool) -> inbox::Kept {
         to: None,
         given_ms: None,
         starts_by: None,
+        starts: None,
         cancelled: false,
         files: Vec::new(),
     }
@@ -842,9 +843,10 @@ fn a_message_given_just_before_its_chat_was_deleted_goes_with_it() {
     let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
     let taken = inbox::accept(&session_key(&agent), "kept", "words", &kept(false)).unwrap();
     let chat = taken.chat.clone();
-    Sending::kept(taken, false)
+    Sending::kept(taken.clone(), false)
         .give(&agent, &start, "")
         .unwrap();
+    assert!(!taken.chat_deleted().unwrap());
     Sending::default().give(&agent, &start, "past it").unwrap();
     super::super::forget(&[conversation]).unwrap();
     keeper.delete_noted().unwrap();
@@ -853,6 +855,10 @@ fn a_message_given_just_before_its_chat_was_deleted_goes_with_it() {
     assert!(keeper.chats.is_empty() && keeper.given.is_empty());
     assert!(keeper.log().chat_of("claude", SESSION).unwrap().is_none());
     assert!(inbox::find("kept").unwrap().is_none());
+    assert!(taken.chat_deleted().unwrap());
+    // Its conversation goes on in a chat of its own, which nobody deleted.
+    let after = inbox::accept(&session_key(&agent), "after", "words", &kept(false)).unwrap();
+    assert!(taken.chat_deleted().unwrap() && !after.chat_deleted().unwrap());
 }
 
 #[test]

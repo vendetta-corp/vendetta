@@ -166,9 +166,9 @@ export function tokens(n: number): string {
   return kit.wordsTokens(n);
 }
 
-/** Whole percent of `used` in `window`. */
+/** Whole percent of `used` in `window`, at most 100: a switch to a smaller model may leave more than it holds. */
 export function percentOf(used: number, window: number): number {
-  return window > 0 ? Math.round((used / window) * 100) : 0;
+  return window > 0 ? Math.min(100, Math.round((used / window) * 100)) : 0;
 }
 
 export type Fill = "low" | "mid" | "high";
