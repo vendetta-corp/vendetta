@@ -514,7 +514,7 @@ impl Router {
         // that briefly lost the agent's session. The running agent gets the
         // message; it is never resumed, nor the message refused.
         if !live && self.history_running(&key)? {
-            return Err(waiting::NotYet::new(
+            return Err(waiting::NotYet::because(
                 "its agent runs, and Vendetta can't reach it this moment",
             ));
         }
@@ -535,7 +535,7 @@ impl Router {
             }) = &self.state.topics[index].pending
             {
                 if sequence < *previous || agent.process_key == *previous_process {
-                    return Err(waiting::NotYet::new(STARTING));
+                    return Err(waiting::NotYet::because(STARTING));
                 }
                 self.state.topics[index].pending = None;
                 self.save()?;
@@ -550,7 +550,7 @@ impl Router {
         match self.state.topics[index].pending {
             None | Some(Pending::Input { .. }) => {}
             // Whether that launch came is not known: never another beside it.
-            Some(Pending::Resume { .. }) => return Err(waiting::NotYet::new(STARTING)),
+            Some(Pending::Resume { .. }) => return Err(waiting::NotYet::because(STARTING)),
             _ => anyhow::bail!("An earlier operation is unresolved"),
         }
         let history = self.call("list_history", json!({"conversation_key": key}))?;
@@ -564,10 +564,10 @@ impl Router {
             // Another worker's, while this one can't see that worker: not gone,
             // only out of reach, so never the advice to delete it.
             if let Some((why, _)) = self.worker_away(&key) {
-                return Err(waiting::NotYet::new(&why));
+                return Err(waiting::NotYet::because(&why));
             }
             if history["incomplete"] == true {
-                return Err(waiting::NotYet::new(
+                return Err(waiting::NotYet::because(
                     "what its agent runs on can't be reached this moment",
                 ));
             }
@@ -581,7 +581,7 @@ impl Router {
         );
         // Someone else restores it. A start that never comes is not waited for.
         if entry["resumed"] == true && !self.waited_long(&key) {
-            return Err(waiting::NotYet::new(STARTING));
+            return Err(waiting::NotYet::because(STARTING));
         }
         ensure!(
             entry["provider"] == provider
@@ -739,7 +739,7 @@ impl Router {
                 }
             }
             if Instant::now() >= deadline {
-                return Err(waiting::NotYet::new(STARTING));
+                return Err(waiting::NotYet::because(STARTING));
             }
             std::thread::sleep(
                 Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),

@@ -283,7 +283,7 @@ impl Router {
             matches!(topic.pending,
                 Some(Pending::Resume { sequence, .. }) if sequence == update.sequence)
         }) {
-            let starts = waiting::NotYet::new(targets::STARTING);
+            let starts = waiting::NotYet::because(targets::STARTING);
             return self.hold_not_yet(update, &starts).map(drop);
         }
         let Some((key, process)) =

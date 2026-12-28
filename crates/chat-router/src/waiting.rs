@@ -14,7 +14,7 @@ pub(super) const LOST_WAIT: Duration = Duration::from_secs(120);
 pub(super) struct NotYet(String);
 
 impl NotYet {
-    pub(super) fn new(why: &str) -> anyhow::Error {
+    pub(super) fn because(why: &str) -> anyhow::Error {
         Self(why.to_owned()).into()
     }
 }
@@ -30,7 +30,7 @@ impl std::error::Error for NotYet {}
 /// `error`, met before anything was sent: one that only says that nobody answered passes.
 pub(super) fn unsent(error: anyhow::Error) -> anyhow::Error {
     match sandboxes::refused(&error).is_none() && delivery_diagnostics::unanswered(&error) {
-        true => NotYet::new("Vendetta can't reach its agent this moment"),
+        true => NotYet::because("Vendetta can't reach its agent this moment"),
         false => error,
     }
 }
