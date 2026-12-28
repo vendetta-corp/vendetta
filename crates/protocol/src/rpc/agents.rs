@@ -724,6 +724,9 @@ pub struct Described {
     /// Its worker saves a message sent with a `request` before it gives it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saves_messages: bool,
+    /// Messages with `recordings` are saved too, before they are transcribed.
+    #[serde(default, skip_serializing_if = "off")]
+    pub saves_voice: bool,
     /// A message is given to it under the id its sandbox's host has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takes_given: bool,
@@ -804,6 +807,9 @@ pub struct HistoryListing {
     /// Its worker saves a message its owner sends to this handle, and starts it for that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saves_messages: bool,
+    /// Messages with `recordings` are saved too, before they are transcribed.
+    #[serde(default, skip_serializing_if = "off")]
+    pub saves_voice: bool,
     /// Once it runs, a message is given to it under the id its sandbox's host has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takes_given: bool,

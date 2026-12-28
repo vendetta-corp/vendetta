@@ -203,6 +203,20 @@ impl Control {
 
     pub(super) fn call_local_reply(&mut self, name: &str, arguments: Value) -> Result<Reply> {
         let _within = crate::control::server::Within::enter(name);
+        // The log is here, wherever the agent runs.
+        if name == "interrupt_agent"
+            && let Some(why) = arguments["held"]
+                .as_str()
+                .and_then(super::conversation::unheard)
+        {
+            let refused = vendetta_protocol::rpc::conversation::Interrupted {
+                id: arguments["id"].as_str().unwrap_or_default().to_owned(),
+                interrupt_sent: false,
+                rejected: true,
+                reason: Some(why),
+            };
+            return Ok(Reply::Value(serde_json::to_value(refused)?));
+        }
         if !self.local_only {
             match vendetta_people::people::admin::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(Reply::Value(result)),

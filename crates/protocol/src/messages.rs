@@ -382,6 +382,12 @@ pub enum InputBlockReason {
     FilesGone,
     /// The agent the message was to start did not start, or ended before it took it.
     NotStarted,
+    /// The message's recordings are being transcribed.
+    Transcribing,
+    /// They can't be transcribed now: speech, or the server that has them, can't be reached.
+    NotTranscribed,
+    /// Nothing could be made out in one of them, or it is gone.
+    NotHeard,
 }
 
 impl InputBlockReason {
@@ -455,6 +461,13 @@ impl InputBlockReason {
             }
             Self::Busy => {
                 "Another key sequence is being typed into the agent's pane; try again shortly."
+            }
+            Self::Transcribing => "Your voice is being transcribed.",
+            Self::NotTranscribed => {
+                "Your voice can't be transcribed right now; it goes once it can, and later messages go ahead of it."
+            }
+            Self::NotHeard => {
+                "Your voice could not be transcribed, so nothing was sent. Record it again."
             }
         }
     }

@@ -90,7 +90,7 @@ impl Audio {
         stop: &AtomicBool,
         deadline: Instant,
     ) -> Result<Pcm> {
-        if let Some(pcm) = self.canonical_pcm(max_seconds)? {
+        if let Some(pcm) = self.canonical_pcm(max_seconds).map_err(unreadable)? {
             return Ok(pcm);
         }
         let deadline = deadline.min(Instant::now() + NORMALIZE_TIMEOUT);
@@ -634,7 +634,7 @@ fn decode(
         Failures {
             read: "Could not read decoded audio",
             wait: "Audio decoder failed",
-            exit: "Audio is malformed or cannot be decoded within limits",
+            exit: MALFORMED,
         },
         || crate::check_running(stop, deadline),
         |chunk| {
@@ -656,10 +656,18 @@ fn decode(
         // One without the fd protocol refuses every input: say that, not that the audio is bad.
         match vendetta_protocol_rt::programs::problem("ffmpeg") {
             Some(problem) => FfmpegUnusable(problem).into(),
+            None if error.to_string() == MALFORMED => unreadable(error),
             None => error,
         }
     })?;
-    finish_pcm(samples, decoded, keep, cut.is_some())
+    finish_pcm(samples, decoded, keep, cut.is_some()).map_err(unreadable)
+}
+
+const MALFORMED: &str = "Audio is malformed or cannot be decoded within limits";
+
+/// The audio itself is at fault: another try reads it no better.
+fn unreadable(error: anyhow::Error) -> anyhow::Error {
+    crate::NotHeard::new(format!("{error:#}")).into()
 }
 
 /// ffmpeg is missing here, or too old to read audio from memory: what every format

@@ -13,6 +13,10 @@ use vendetta_protocol::rpc::conversation::{
     Recorded, Refused, SendMessage, SendRefusal, Sent, SetAgentChoice,
 };
 
+/// Without its words a message goes nowhere.
+pub(in crate::control::methods) const NOT_HEARD: &str =
+    "Recordings are not taken for this message: transcribe them first";
+
 /// `send_message`: from the owner (their terminal, the app, Telegram,
 /// Discord), a read-only panel holding a Mod-bridged agent's terminal is
 /// closed with Esc and the message sent then, its receipt naming the panel;
@@ -27,6 +31,7 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
     if let Some(sent) = super::inbox::take(control, name, &args)? {
         return Ok(serde_json::to_value(sent)?);
     }
+    ensure!(args.recordings.is_empty(), NOT_HEARD);
     // However often it is given here, or tried again under its sender's id, it is one message.
     let mut message = Sending::of(args.request);
     let mut sent = deliver(control, name, arguments, &mut message)?;

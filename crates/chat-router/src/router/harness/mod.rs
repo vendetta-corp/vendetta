@@ -457,6 +457,11 @@ pub struct Harness {
     pub cancellables: Vec<String>,
     /// What each waiting message was shown to wait for.
     pub waits: Vec<(String, String)>,
+    /// What each `hear_prompt` said, and whether its answer is lost.
+    pub heard: Vec<Value>,
+    pub fail_hearing: bool,
+    /// The recordings kept for each of the owner's messages.
+    pub recordings: HashMap<String, Vec<String>>,
     /// The worker's answer to `cancel_prompt`; it cancels when none.
     pub cancel_reply: Option<Value>,
     /// The permission dialog open in the agent, as its bridge reads it.

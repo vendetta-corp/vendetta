@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::{Command, Target};
-use crate::app_wire::quoted_json;
+use crate::{app_wire::quoted_json, places::Words};
 
 /// `update` with an id its message keeps if it has to wait, so the worker's log has it once
 /// however often it is tried.
@@ -79,10 +79,15 @@ impl Router {
             .and_then(|pending| pending.heard.as_ref())
             .and_then(|heard| heard.said.as_deref())
             .unwrap_or(text);
-        let mut prompt = text.to_owned();
+        // Saved as they are, its recordings are transcribed while it waits.
+        let hears = goes_saved && hearing::has_unheard(update);
+        let mut prompt = Words::from(text);
+        if hears && let Some(id) = hearing::own_words(update) {
+            prompt.place(id, false);
+        }
         // Marked pictures are images of the block, not an album with captions.
         if update.media_group_id.is_some() && update.marks.is_none() {
-            prompt.clear();
+            prompt = Words::default();
             for (number, member) in std::iter::once(update).chain(&update.album).enumerate() {
                 prompt.push_str(&format!(
                     "Album member {} caption (quoted): {}\n",
@@ -99,23 +104,27 @@ impl Router {
             }
         }
         if let Some(reply) = &update.reply_photo {
-            prompt = format!(
-                "Image 1 is the replied-to image. Original caption (quoted):\n{}\n\nCurrent message{}:\n{prompt}",
+            prompt = prompt.after(format!(
+                "Image 1 is the replied-to image. Original caption (quoted):\n{}\n\nCurrent message{}:\n",
                 quoted_json(reply.caption.as_deref().unwrap_or_default()),
                 if update.photo.is_some() {
                     " (image 2 is attached)"
                 } else {
                     ""
                 },
-            );
+            ));
         }
         if let Some(pending) = &update.marks {
-            let block = pending.block();
-            prompt = if prompt.trim().is_empty() {
-                block
-            } else {
-                format!("{prompt}\n\n{block}")
+            let block = match hears {
+                true => pending.block_to_hear(hearing::of_mark),
+                false => pending.block().into(),
             };
+            if prompt.is_blank() {
+                prompt = block;
+            } else {
+                prompt.push_str("\n\n");
+                prompt.append(block);
+            }
         }
         let mut documents = Vec::new();
         let mut document_bytes = 0usize;
@@ -264,7 +273,7 @@ impl Router {
             )?);
         }
         if !documents.is_empty() {
-            prompt = vendetta_media::with_documents(&documents, &prompt);
+            prompt = prompt.after(vendetta_media::with_documents(&documents, ""));
         }
         let mut images = Vec::new();
         let mut image_bytes = 0usize;
@@ -311,7 +320,10 @@ impl Router {
                 let path = self.photo_file(&current, &image);
                 let path = self.input_preflight(update, path)?;
                 files.push(path.to_string_lossy().into_owned());
-                prompt = vendetta_protocol::with_photo_file(&prompt, &path);
+                if !prompt.is_empty() {
+                    prompt.push_str("\n\n");
+                }
+                prompt.push_str(&vendetta_protocol::with_photo_file("", &path));
                 continue;
             }
             let fresh = self.target(&key, root && initial.is_none());
@@ -383,14 +395,35 @@ impl Router {
                 let path = self.photo_file(&current, &image);
                 let path = self.input_preflight(update, path)?;
                 files.push(path.to_string_lossy().into_owned());
-                prompt = vendetta_protocol::with_photo_file(&prompt, &path);
+                if !prompt.is_empty() {
+                    prompt.push_str("\n\n");
+                }
+                prompt.push_str(&vendetta_protocol::with_photo_file("", &path));
             }
         }
         if let Some(transcript) = reply_transcript {
-            prompt = format!(
-                "Replied-to voice message (transcribed, quoted context):\n{}\n\nCurrent message:\n{prompt}",
+            prompt = prompt.after(format!(
+                "Replied-to voice message (transcribed, quoted context):\n{}\n\nCurrent message:\n",
                 quoted_json(&transcript)
-            );
+            ));
+        }
+        if hears {
+            for (number, id) in hearing::replied(update) {
+                if number == 0 {
+                    let mut before =
+                        Words::from("Replied-to voice message (transcribed, quoted context):\n");
+                    before.place(id, true);
+                    before.push_str("\n\nCurrent message:\n");
+                    prompt = prompt.after(before);
+                } else {
+                    prompt.push_str(&format!(
+                        "\nAlbum member {} replied-to voice (transcribed, quoted context): ",
+                        number + 1
+                    ));
+                    prompt.place(id, true);
+                    prompt.push_str("\n");
+                }
+            }
         }
         for (number, transcript) in album_reply_transcripts {
             prompt.push_str(&format!(
@@ -423,9 +456,9 @@ impl Router {
             let author = if reply.owner { "the user" } else { "the agent" };
             let quote = quoted_json(&quote);
             if number == 0 {
-                prompt = format!(
-                    "Replied-to message from {author} (quoted context):\n{quote}\n\nCurrent message:\n{prompt}"
-                );
+                prompt = prompt.after(format!(
+                    "Replied-to message from {author} (quoted context):\n{quote}\n\nCurrent message:\n"
+                ));
             } else {
                 prompt.push_str(&format!(
                     "\nAlbum member {} replied-to message from {author} (quoted context): {quote}\n",
@@ -438,15 +471,15 @@ impl Router {
                 text: quote_excerpt(&item.text),
                 ..item.clone()
             };
-            prompt = format!("{}\n\nCurrent message:\n{prompt}", quoted.quote());
+            prompt = prompt.after(format!("{}\n\nCurrent message:\n", quoted.quote()));
         }
         if let Some(preamble) = &update.preamble {
-            prompt = format!("{preamble}\n{prompt}");
+            prompt = prompt.after(format!("{preamble}\n"));
         }
         if let Some(postscript) = &update.postscript {
-            prompt = format!("{prompt}\n\n{postscript}");
+            prompt.push_str(&format!("\n\n{postscript}"));
         }
-        if prompt.len() > 65536 {
+        if prompt.text.len() > 65536 {
             return self.rejected_input(
                 update,
                 Refusal::InvalidText,
@@ -477,14 +510,14 @@ impl Router {
         delivery_event(DeliveryEvent::Dispatching, update, None);
         let update = &with_request(update)?;
         let saved = images.is_empty() && Self::request_of(update, &current).is_some();
-        self.name_row(update, &current, &prompt, saved);
+        self.name_row(update, &current, &prompt.text, saved);
         if !images.is_empty() {
             let receipt = self
                 .control
                 .send_image(
                     &current.id,
                     &images,
-                    &prompt,
+                    &prompt.text,
                     update.request.as_deref().unwrap_or_default(),
                 )
                 .map_err(
