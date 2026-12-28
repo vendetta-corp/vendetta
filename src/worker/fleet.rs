@@ -111,6 +111,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 &unlinked(),
                 &vendetta_projects::projects::registry::fleet_places(),
             );
+            offer_auto(&mut listing, &runs());
             return Ok(Some(listing));
         }
         if name == "schedule_history" && vendetta_projects::projects::registry::coordinated() {
@@ -1403,10 +1404,7 @@ fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> R
 /// another worker has is listed with its places alone.
 fn projects(control: &mut Control, args: &Value, asked: Asked) -> Result<Value> {
     let mut listing = control.call_inner("list_projects", args.clone())?;
-    let workers = crate::worker::coordinator::workers().workers.into_iter();
-    let runs: Vec<String> = workers
-        .filter_map(|worker| worker.run.map(|_| worker.id))
-        .collect();
+    let runs = runs();
     let known = vendetta_projects::projects::registry::fleet_places();
     joins::projects(
         &mut listing,
@@ -1415,7 +1413,25 @@ fn projects(control: &mut Control, args: &Value, asked: Asked) -> Result<Value> 
         &known,
         &runs,
     );
+    offer_auto(&mut listing, &runs);
     Ok(listing)
+}
+
+/// The workers that are runs, by id.
+fn runs() -> Vec<String> {
+    let workers = crate::worker::coordinator::workers().workers.into_iter();
+    workers
+        .filter_map(|worker| worker.run.map(|_| worker.id))
+        .collect()
+}
+
+/// Offers Auto in the whole `listing`; on a host another worker made, Auto is that host.
+fn offer_auto(listing: &mut Value, runs: &[String]) {
+    use vendetta_projects::projects::registry;
+    if !registry::contained() {
+        let apart: Vec<String> = runs.iter().cloned().chain(registry::made()).collect();
+        joins::offer_auto(listing, &apart);
+    }
 }
 
 /// What a launch takes, with every place it can name: this worker's own

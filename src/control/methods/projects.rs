@@ -157,11 +157,11 @@ fn listing(control: &mut Control) -> Result<Value> {
             record.color = color_of(&record.name);
             record.default_place =
                 vendetta_projects::projects::placing::default_place(&record, &known);
-            let places = vendetta_projects::projects::placing::places(&record, &known);
             ListedProject {
                 agents: agents.get(&record.id).copied().unwrap_or(0),
-                auto: vendetta_projects::projects::placing::offers_auto(&record, &places),
-                places,
+                // Once every computer's places are in (`fleet.rs`).
+                auto: false,
+                places: vendetta_projects::projects::placing::places(&record, &known),
                 record,
             }
         })
