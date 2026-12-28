@@ -32,7 +32,8 @@ final class FormDrafts {
     private var open: [UUID: Open] = [:]
     /// The newest last.
     private var kept: [Kept] = []
-    private var sending: Set<UUID> = []
+    /// Each form being sent, by its name.
+    private var sending: [UUID: String] = [:]
     /// A link's screens are moving: what goes from the screen now goes with it.
     private(set) var moving = false
 
@@ -66,25 +67,28 @@ final class FormDrafts {
 
     /// Whether `form` stands to be filled in: not being sent, sent or closed.
     func takes(_ form: String) -> Bool {
-        open.contains { id, open in open.form == form && !open.sent && !sending.contains(id) && !open.closing() }
+        open.contains { id, open in open.form == form && !open.sent && sending[id] == nil && !open.closing() }
     }
 
     /// What `form` kept last, given once.
     func take<Draft>(_ form: String, as: Draft.Type = Draft.self) -> Draft? {
-        guard let at = kept.lastIndex(where: { $0.form == form && !sending.contains($0.id) }) else { return nil }
+        guard let at = kept.lastIndex(where: { $0.form == form && sending[$0.id] == nil }) else { return nil }
         return kept.remove(at: at).draft as? Draft
     }
 
     /// The open `form` is being sent; `settle` says how it ended.
     func send(_ form: String) -> Sending {
         let ids = Set(open.filter { $0.value.form == form && !$0.value.sent }.keys)
-        sending.formUnion(ids)
+        ids.forEach { sending[$0] = form }
         return Sending(ids: ids)
     }
 
+    /// Whether a `form` is being sent, closed meanwhile or not.
+    func sends(_ form: String) -> Bool { sending.values.contains(form) }
+
     /// What was sent went, or it was refused and is given again.
     func settle(_ send: Sending, taken: Bool) {
-        sending.subtract(send.ids)
+        send.ids.forEach { sending[$0] = nil }
         guard taken else { return }
         kept.removeAll { send.ids.contains($0.id) }
         for id in send.ids { open[id]?.sent = true }

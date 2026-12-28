@@ -219,6 +219,8 @@ struct NewChatScreen: View {
             takeShared()
         }
         .keepsDraft(Draft.form) { held }
+        // What a page wrote is not the owner's until they change it.
+        .onChange(of: text) { model.newAgentDraft = text == draft ? "" : text }
         .onDisappear {
             // Being sent, it is done with them once that went.
             if !starting, !model.forms.moving || carried.isEmpty { carried.finishShares() }
@@ -268,7 +270,8 @@ struct NewChatScreen: View {
         guard text.isEmpty, attachments.isEmpty, note == nil else { return }
         note = model.forms.take(Draft.spoken)
         let kept = model.forms.take(Draft.form, as: Draft.self)
-        text = Self.opening(draft, kept: kept?.text ?? "")
+        // One on its way to its agent is offered to no other form.
+        text = Self.opening(draft, kept: kept?.text ?? (model.forms.sends(Draft.form) ? "" : model.newAgentDraft))
         guard let kept else { return }
         carried = kept.carried
         note = note ?? kept.note
@@ -577,7 +580,7 @@ struct NewChatScreen: View {
         let launch = form.create
         let manager = managing
         let files = sent.filter(\.uploads)
-        let (from, going, draft) = (model.here(), model.forms.send(Draft.form), held)
+        let (from, going, draft, typed) = (model.here(), model.forms.send(Draft.form), held, text)
         // Closed meanwhile, it says so in a toast and is back as it opens next.
         func refused(_ why: String?) {
             starting = false
@@ -604,6 +607,7 @@ struct NewChatScreen: View {
             if ok {
                 starting = false
                 model.forms.settle(going, taken: true)
+                if model.newAgentDraft == typed { model.newAgentDraft = "" }
                 // Vendetta holds what it was given now.
                 model.cancelUploads(files.compactMap(\.upload))
                 files.forEach { Staging.remove($0.file) }
@@ -652,6 +656,7 @@ struct NewChatScreen: View {
     private func toMaster(_ master: Topic) {
         model.send(text: text, topic: master.id, attachments: attachments + (note.map { [$0] } ?? []))
         model.forms.settle(model.forms.send(Draft.form), taken: true)
+        model.newAgentDraft = ""
         carried.finishShares()
         dismiss()
         model.push(.topic(master.id))

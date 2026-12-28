@@ -25,6 +25,7 @@ final class AppModelTests: XCTestCase {
         MockSocket.said = [:]
         UserDefaults.standard.removeObject(forKey: BarLayout.storageKey)
         UserDefaults.standard.removeObject(forKey: NavPage.storageKey)
+        [AppModel.draftsKey, AppModel.draftAttachedKey, AppModel.newAgentDraftKey].forEach(UserDefaults.standard.removeObject)
     }
 
     override func tearDown() {
@@ -688,6 +689,33 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(feed.replyQuote)
         feed.composerGone(second, model.state)
         XCTAssertNil(feed.replyQuote)
+    }
+
+    /// iOS may end the app as soon as it leaves the screen: the draft is saved by then, not once typing pauses.
+    func testTheLastLettersAreSavedAsTheAppLeavesTheScreen() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        func composer(_ phase: ScenePhase) -> AnyView {
+            AnyView(Composer(topic: "t-running", replyTo: .constant(nil), replyItem: .constant(nil))
+                .environment(model).environment(AudioPlayback()).environment(\.scenePhase, phase))
+        }
+        func field(_ view: UIView) -> UITextView? {
+            (view as? UITextView) ?? view.subviews.lazy.compactMap(field).first
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let host = UIHostingController(rootView: composer(.active))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        _ = await wait { host.view.layoutIfNeeded(); return field(host.view) != nil }
+        let box = try XCTUnwrap(field(host.view))
+        box.becomeFirstResponder()
+        box.insertText("the last letters")
+        XCTAssertEqual(model.draft("t-running"), "", "typing hasn't paused")
+        host.rootView = composer(.inactive)
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(model.draft("t-running"), "the last letters")
     }
 
     /// Keeping a chat or a history entry goes through the worker; the chat's
@@ -2624,7 +2652,11 @@ final class AppModelTests: XCTestCase {
         let menu = ChatAction.menu(for: try XCTUnwrap(model.state.topics[id]), interrupt: true)
         XCTAssertTrue(menu.joined().contains(.delete))
         XCTAssertFalse(menu.joined().contains(.stop))
+        model.setDraft("typed there", for: id)
         let deleted = await model.delete([.chat(id, title: "New agent")])
+        // Its message box closes with the words still in it.
+        model.setDraft("typed there", for: id)
+        XCTAssertEqual(model.draft(id), "", "what was typed went with the chat")
         XCTAssertTrue(deleted)
         let gone = await wait { model.state.topics[id] == nil }
         XCTAssertTrue(gone)
@@ -3314,7 +3346,9 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertTrue(menu().contains(.delete))
         let title = model.state.displayName("t-coach")
+        model.setDraft("typed there", for: "t-coach")
         let deleted = await model.delete([.chat("t-coach", title: title)])
+        XCTAssertEqual(model.draft("t-coach"), "typed there", "the chat stays, and what was typed")
         XCTAssertTrue(deleted)
         XCTAssertEqual(model.toast?.text, "\(title) will be deleted when vm is back")
         XCTAssertEqual(model.toast?.isError, false)
@@ -3998,7 +4032,7 @@ final class NewChatProjectTests: XCTestCase {
 /// The mock's coordinator and its worker desk (MockFleet): what the app shows of each chat's
 /// worker, and what stays while the server is away.
 extension AppModelTests {
-    func fleetModel(vm: String = "vm") async -> AppModel {
+    func fleetModel(vm: String = "vm", before: (AppModel) -> Void = { _ in }) async -> AppModel {
         MockFleet.on = true
         addTeardownBlock { @MainActor in
             MockFleet.on = false
@@ -4009,6 +4043,7 @@ extension AppModelTests {
         }
         let model = model()
         addTeardownBlock { @MainActor in model.leave() }
+        before(model)
         model.start()
         _ = await wait { model.isOnline && model.synced && model.state.topics["t-running"]?.worker?.name == vm }
         return model
@@ -4182,6 +4217,46 @@ extension AppModelTests {
         XCTAssertTrue(went)
         XCTAssertEqual(all(), 0, "not under its old ID")
         XCTAssertEqual(sends(next).map { $0["topic"] }, ["t-thinking"])
+    }
+
+    /// What an earlier version typed on another server is kept under that server's ids. A chat listed here by its
+    /// conversation's name gets its draft as the server lists it; one that isn't shows over the list, to put in a
+    /// chat or discard, with its files.
+    func testDraftsLeftForAnotherServersChatsShowAgain() async throws {
+        var left = ChatState()
+        func desk(_ id: String, _ key: String) -> JSON {
+            guard case .object(var topic) = MockSocket.topic(id, "Plan", "idle", group: "g-mux") else { return .null }
+            topic["fleet_key"] = .string(key)
+            return .object(topic)
+        }
+        _ = left.apply([
+            "type": "snapshot", "epoch": "desk", "seq": 7, "groups": [], "messages": [],
+            "topics": [desk("d1", "fleet-t-thinking"), desk("d2", "fleet-gone"), desk("d3", "fleet-t-coach")],
+        ])
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        StatePersistence(url: directory.appendingPathComponent("state.json")).saveNow(left)
+        let model = await fleetModel { model in
+            model.draftStore = DraftAttachments(directory: self.directory.appendingPathComponent("drafts"))
+            for (id, text) in [("d1", "for its chat"), ("d2", "with a file"), ("d3", "beside another"), ("t-coach", "its own"), ("t-boss", "listed")] {
+                model.setDraft(text, for: id)
+            }
+            let note = OutgoingAttachment(kind: .document, mime: "text/plain", data: Data("notes".utf8), fileName: "a.txt", duration: nil)
+            model.setDraftAttachments([note], for: "d2")
+        }
+        let shown = await wait { model.isOnline && model.draft("t-thinking") == "for its chat" }
+        XCTAssertTrue(shown)
+        XCTAssertEqual(model.draft("t-coach"), "its own", "never written over")
+        XCTAssertEqual(
+            model.lostDrafts,
+            [.init(id: "d2", text: "with a file", files: 1), .init(id: "d3", text: "beside another", files: 0)])
+
+        model.place(draft: "d2", in: "t-thinking")
+        XCTAssertEqual(model.draft("t-thinking"), "for its chat\n\nwith a file")
+        XCTAssertEqual(model.draftAttachments("t-thinking").map(\.data), [Data("notes".utf8)])
+        XCTAssertEqual(model.path, [.topic("t-thinking")])
+        model.discard(draft: "d3")
+        XCTAssertTrue(model.lostDrafts.isEmpty)
+        XCTAssertEqual(model.draft("t-boss"), "listed")
     }
 
     /// The notice of messages whose chat isn't listed is there again after the app restarts, and one put in a chat

@@ -755,6 +755,8 @@ final class AppModel {
     /// How many attachments each chat's draft keeps on this device, for the chat list.
     var draftAttached: [String: Int]
     @ObservationIgnored var draftStore: DraftAttachments
+    /// The chats the owner deleted here since the app started: nothing typed there is kept.
+    @ObservationIgnored var deletedChats: Set<String> = []
     /// What each chat's kept attachments were last, so an unchanged set is not written again.
     @ObservationIgnored var draftKept: [String: [String]] = [:]
     /// An agent's alert over a screen that hides its chat.
