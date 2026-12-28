@@ -202,7 +202,7 @@ terminal, or a schedule, shows in its chat too.
 
 A message written while the server can't be reached waits on the device, says so, and goes by itself, once,
 when the server answers, however long that takes: photos, files, and voice notes too, each chat's in the
-order written. It survives a restart of the app; **Cancel** takes it back. **Retry** is for one Vendetta
+order written. It is saved before it shows, so it survives the app ending at any moment; **Cancel** takes it back. **Retry** is for one Vendetta
 refused. The app has to be open for it to go. A message, Stop, or
 Interrupt whose connection dropped before Vendetta answered goes once more on reconnect,
 under the same ID, so it runs at most once; unanswered again, it reads "Not confirmed"

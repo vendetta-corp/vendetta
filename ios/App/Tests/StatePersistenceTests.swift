@@ -149,3 +149,89 @@ final class StatePersistenceTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 }
+
+/// What the owner sends is on disk before a screen shows it: the app may end any moment after.
+extension AppModelTests {
+    /// The app as it starts after ending now: from what is on disk, with nothing the old one would still write.
+    private func ended(_ model: AppModel) -> AppModel {
+        model.saveTask?.cancel()
+        return self.model()
+    }
+
+    func testAMessageAndItsFileOutliveTheAppEndingRightAfterSendAndGoOnce() async throws {
+        let first = model()
+        first.start()
+        _ = await wait { first.isOnline && first.synced }
+        await first.session?.stop()
+        first.flush()
+
+        let offline = ended(first)
+        let photo = OutgoingAttachment(kind: .photo, mime: "image/jpeg", data: Data([0xFF, 0xD8, 0xFF, 0xD9]), fileName: nil, duration: nil)
+        offline.setDraft("written off", for: "t-running")
+        offline.setDraftAttachments([photo], for: "t-running")
+        offline.send(text: "written offline", topic: "t-running", attachments: [photo], draft: true)
+        let client = try XCTUnwrap(offline.state.messages["t-running"]?.last { $0.text == "written offline" }?.clientId)
+
+        // Nothing awaited since the tap. The draft it was, back as if its going had not reached the disk, goes with it.
+        UserDefaults.standard.set(["t-running": "written off", "t-boss": "another"], forKey: AppModel.draftsKey)
+        UserDefaults.standard.set(["t-running": 1], forKey: AppModel.draftAttachedKey)
+        let again = ended(offline)
+        XCTAssertEqual(owned(again, client).count, 1)
+        XCTAssertTrue(again.state.isHeld(clientId: client))
+        XCTAssertEqual(again.draft("t-running"), "")
+        XCTAssertTrue(again.draftAttachments("t-running").isEmpty)
+        XCTAssertEqual(again.draft("t-boss"), "another")
+
+        again.start()
+        let gone = await wait { self.owned(again, client).first?.delivery == .accepted }
+        XCTAssertTrue(gone)
+        XCTAssertEqual(sends(client).count, 1)
+        XCTAssertEqual(sends(client).first?["attachments"].array?.count, 1)
+        await again.session?.stop()
+        let later = ended(again)
+        later.start()
+        _ = await wait { later.isOnline && later.synced }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(sends(client).count, 1, "never twice")
+        XCTAssertLessThanOrEqual(owned(later, client).count, 1)
+        await later.session?.stop()
+    }
+
+    func testAMessageCancelledStaysCancelledThoughTheAppEndsAtOnce() async throws {
+        let first = model()
+        first.start()
+        _ = await wait { first.isOnline && first.synced }
+        await first.session?.stop()
+        first.flush()
+        let offline = ended(first)
+        offline.send(text: "not after all", topic: "t-running")
+        let client = try XCTUnwrap(offline.state.messages["t-running"]?.last { $0.text == "not after all" }?.clientId)
+        let waits = await wait { offline.state.isHeld(clientId: client) }
+        XCTAssertTrue(waits)
+        // Saved with its chat, as it is while it waits.
+        offline.flush()
+        offline.discard(try XCTUnwrap(owned(offline, client).first))
+        XCTAssertTrue(owned(ended(offline), client).isEmpty)
+    }
+
+    /// Agents at work send something all the time: what came is saved all the same.
+    func testChatsAreSavedWhileEventsKeepComing() async throws {
+        let limit = AppModel.saveLimit
+        AppModel.saveLimit = 1.5
+        defer { AppModel.saveLimit = limit }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        model.flush()
+        let connection = try XCTUnwrap(connection(of: model))
+        var saved = false
+        for n in 1...60 where !saved {
+            connection.emitMessage(topic: "t-docs", from: "agent", text: "event \(n)")
+            try await Task.sleep(nanoseconds: 100_000_000)
+            let kept = StatePersistence(url: directory.appendingPathComponent("state.json")).load()
+            saved = kept?.messages["t-docs"]?.contains { $0.text == "event 1" } == true
+        }
+        XCTAssertTrue(saved, "within the limit, not once they pause")
+        await model.session?.stop()
+    }
+}

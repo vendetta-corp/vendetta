@@ -1300,13 +1300,27 @@ impl ChatEngine {
     }
 
     /// Everything but the messages, as saved.
-    pub fn save_meta(&self) -> String {
-        self.with(|chat| chat.save_meta())
+    pub fn save_meta(&self, epoch: String, seq: u64) -> String {
+        let state = self.with(|chat| chat.meta_at(epoch, seq));
+        serde_json::to_string(&state).unwrap_or_default()
     }
 
     /// One chat's messages, as saved.
     pub fn save_chat(&self, key: String) -> String {
         self.with(|chat| chat.save_chat(&key))
+    }
+
+    /// One of the owner's messages, as saved the moment it changes (`Chat::save_send`).
+    pub fn save_send(&self, client_id: String) -> Option<String> {
+        self.with(|chat| chat.save_send(&client_id))
+    }
+
+    /// Takes what `save_send` gave, after the chats are loaded (`Chat::load_send`).
+    pub fn load_send(&self, client_id: String, json: Option<String>) -> KitReport {
+        self.with(|chat| {
+            chat.load_send(&client_id, json.as_deref());
+            report(chat, vec![], false)
+        })
     }
 
     /// The chats holding messages, by key.

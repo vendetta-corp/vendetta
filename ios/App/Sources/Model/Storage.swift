@@ -65,10 +65,33 @@ final class StatePersistence: @unchecked Sendable {
     private let queue = DispatchQueue(label: "dev.gngeorgiev.vendetta.state", qos: .utility)
     /// Each chat's messages as last written; touched only on `queue`.
     private var written: [String: [Message]] = [:]
+    /// The owner's messages as each last changed, one small file a change, until a save of the chats has them.
+    private let sends: URL
+    private let lock = NSLock()
+    /// Those files, in the order written, under `lock`.
+    private var kept: [URL] = []
+    private var keptCount = 0
+    /// The drafts the kept messages were, as `load` found them.
+    private(set) var leftDrafts: [LeftDraft] = []
+
+    /// A chat's draft as it was let go with a message.
+    struct LeftDraft: Codable, Equatable {
+        var chat: String
+        var text: String
+        var files: Int
+    }
+
+    private struct Kept: Codable {
+        var client: String
+        /// None once it is gone.
+        var message: String?
+        var draft: LeftDraft?
+    }
 
     init(url: URL) {
         self.url = url
         directory = url.deletingPathExtension().appendingPathExtension("chats")
+        sends = url.deletingPathExtension().appendingPathExtension("sends")
     }
 
     static func standard() -> StatePersistence {
@@ -89,48 +112,85 @@ final class StatePersistence: @unchecked Sendable {
                 chats[key] = (try? Data(contentsOf: file)).map { String(decoding: $0, as: UTF8.self) } ?? ""
             }
             // The engine reads them all at once; a state saved in another format starts over.
-            guard let data = try? Data(contentsOf: url),
-                let state = ChatState(meta: String(decoding: data, as: UTF8.self), chats: chats)
-            else {
-                // Chats of a state that cannot be read would mix into the next one.
-                try? FileManager.default.removeItem(at: directory)
-                return nil
-            }
+            let saved = (try? Data(contentsOf: url)).flatMap { ChatState(meta: String(decoding: $0, as: UTF8.self), chats: chats) }
+            // Chats of a state that cannot be read would mix into the next one.
+            if saved == nil { try? FileManager.default.removeItem(at: directory) }
             // What was not read is written anew, or its file goes, with the next save.
-            written = chats.mapValues { _ in [] }.merging(state.messages) { $1 }
+            written = saved.map { state in chats.mapValues { _ in [] }.merging(state.messages) { $1 } } ?? [:]
+            let sends = loadSends()
+            guard saved != nil || !sends.isEmpty else { return nil }
+            var state = saved ?? ChatState()
+            for send in sends { state.takeSend(send.client, saved: send.message) }
             return state
         }
     }
 
+    /// Writes one of the owner's messages, or that it is gone, before returning; false when it can't. It waits for no
+    /// save under way.
+    func keep(_ client: String, message: String?, draft: LeftDraft?) -> Bool {
+        lock.withLock {
+            keptCount += 1
+            let file = sends.appendingPathComponent(String(format: "%012d.json", keptCount))
+            guard let data = try? JSONEncoder().encode(Kept(client: client, message: message, draft: draft)),
+                Self.store(data, at: file)
+            else { return false }
+            kept.append(file)
+            return true
+        }
+    }
+
+    private func loadSends() -> [Kept] {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: sends, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let found = files.compactMap { file in (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) } }
+        lock.withLock {
+            kept = files
+            keptCount = files.last.flatMap { Int($0.deletingPathExtension().lastPathComponent) } ?? 0
+        }
+        leftDrafts = found.compactMap(\.draft)
+        return found
+    }
+
     /// Saves in the background and returns at once; saves run in order.
     func save(_ state: ChatState) {
-        queue.async { self.write(state) }
+        let had = lock.withLock { kept }
+        queue.async { self.write(state, having: had) }
     }
 
     /// Saves before returning, as when the app leaves the foreground.
     func saveNow(_ state: ChatState) {
-        queue.sync { write(state) }
+        let had = lock.withLock { kept }
+        queue.sync { write(state, having: had) }
     }
 
     func clear() {
         queue.sync {
             try? FileManager.default.removeItem(at: url)
             try? FileManager.default.removeItem(at: directory)
+            lock.withLock {
+                try? FileManager.default.removeItem(at: sends)
+                kept = []
+            }
             written = [:]
         }
     }
 
-    private func write(_ state: ChatState) {
-        guard Self.store(Data(state.savedMeta().utf8), at: url) else { return }
+    /// `had`: the kept messages the state has.
+    private func write(_ state: ChatState, having had: [URL]) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var whole = true
         // Unchanged lists share storage with what was written, so comparing them is quick.
         for (key, messages) in state.messages where written[key] != messages {
-            if Self.store(Data(state.savedChat(key).utf8), at: file(key)) { written[key] = messages }
+            if Self.store(Data(state.savedChat(key).utf8), at: file(key)) { written[key] = messages } else { whole = false }
         }
+        // Last: it says up to where the chats are current, and the server sends only what came after.
+        guard whole, Self.store(Data(state.savedMeta().utf8), at: url) else { return }
         for key in written.keys where state.messages[key] == nil {
             try? FileManager.default.removeItem(at: file(key))
             written[key] = nil
         }
+        had.forEach { try? FileManager.default.removeItem(at: $0) }
+        lock.withLock { kept.removeAll(where: Set(had).contains) }
     }
 
     private func file(_ key: String) -> URL {
