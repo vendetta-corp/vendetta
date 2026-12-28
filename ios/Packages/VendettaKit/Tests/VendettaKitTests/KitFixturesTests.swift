@@ -135,6 +135,49 @@ final class KitFixturesTests: XCTestCase {
         }
     }
 
+    /// What fixtures/kit/markdown.json has no case of: a cut message, and text without blocks.
+    func testReadsMarkdownCutAndInline() {
+        func run(
+            _ text: String, bold: Bool = false, italic: Bool = false, strike: Bool = false, code: Bool = false,
+            image: Bool = false, link: String? = nil
+        ) -> TextRun {
+            TextRun(text: text, bold: bold, italic: italic, strike: strike, code: code, image: image, link: link)
+        }
+        XCTAssertEqual(
+            Markdown.inline("é [**b**](https://e.x) *i* ~~s~~ `c` ![p](https://e.x/p)"),
+            [
+                run("é "), run("b", bold: true, link: "https://e.x"), run(" "), run("i", italic: true), run(" "),
+                run("s", strike: true), run(" "), run("c", code: true), run(" "),
+                run("p", image: true, link: "https://e.x/p"),
+            ])
+        XCTAssertEqual(Markdown.inline(""), [])
+        XCTAssertEqual(Markdown.linked("to a@e.co"), [run("to "), run("a@e.co", link: "mailto:a@e.co")])
+
+        let short = Markdown.rendered("- [x] done\n- [ ] open")
+        XCTAssertEqual(
+            short.blocks,
+            [
+                .list(
+                    items: [
+                        BlockItem(marker: "", checked: true, blocks: [.paragraph(runs: [run("done")])]),
+                        BlockItem(marker: "", checked: false, blocks: [.paragraph(runs: [run("open")])]),
+                    ], joined: false)
+            ])
+        XCTAssertNil(short.start)
+        XCTAssertNil(short.end)
+
+        let line = String(repeating: "x", count: 100)
+        let long = Markdown.rendered(Array(repeating: line, count: 40).joined(separator: "\n\n"))
+        XCTAssertEqual(long.blocks, Array(repeating: .paragraph(runs: [run(line)]), count: 40))
+        XCTAssertEqual(long.start, 0..<12)
+        XCTAssertEqual(long.end, 35..<40)
+        let list = Markdown.rendered(Array(repeating: "- \(line)", count: 40).joined(separator: "\n"))
+        let joined = list.blocks.map { if case .list(_, let joined) = $0 { joined } else { false } }
+        XCTAssertEqual(joined, [false, true, true])
+        XCTAssertEqual(list.start, 0..<1)
+        XCTAssertEqual(list.end, 2..<3)
+    }
+
     func testFindsWhatFoundationFinds() throws {
         let grid = try fixture("search")
         let texts = (grid["texts"].array ?? []).compactMap(\.string)

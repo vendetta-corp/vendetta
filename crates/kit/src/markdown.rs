@@ -182,7 +182,6 @@ fn tool(line: &str) -> Option<Block> {
 }
 
 /// The blocks of a message's Markdown.
-#[cfg_attr(feature = "ffi", uniffi::export(name = "markdown_blocks"))]
 pub fn blocks(text: &str) -> Vec<Block> {
     let mut out = Vec::new();
     let mut pieces = lines::pieces(text).into_iter().peekable();

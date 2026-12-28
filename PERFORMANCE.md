@@ -335,6 +335,11 @@ sampled 6.3 → 5.1 ns (8 threads: 0.64 ns, 1.14 → 0.92 ns).
   deletion listing are shared (`Arc`), not copied per call. Bench, `--readers 30` beside the
   app: `list_history` 15.9 → 8.6 ms; control connections 6.3 → 4.0% of a core with agents
   running, 3.1 → 1.6% idle; the worker 10.6 → 8.2%.
+- What the kit hands Swift in hundreds of small records crosses packed in one buffer that
+  `Pack` reads, not as UniFFI records, whose every field is a checked read of its own: a reply's
+  Markdown is a run per change of style, seven fields each. On a Mac, release build: a one-line
+  message 8.1 → 1.2 µs, a 5.5 KB reply 402 → 63 µs, of which the parser is 0.8 and 39
+  (`crates/kit/src/ffi_markdown.rs`).
 
 ## Read through the coordinator only what another worker changed
 

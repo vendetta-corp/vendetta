@@ -118,6 +118,8 @@ mod ffi_log;
 #[cfg(feature = "ffi")]
 mod ffi_mark_draft;
 #[cfg(feature = "ffi")]
+mod ffi_markdown;
+#[cfg(feature = "ffi")]
 mod ffi_media;
 #[cfg(feature = "ffi")]
 mod ffi_menus;
