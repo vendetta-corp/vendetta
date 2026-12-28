@@ -311,8 +311,17 @@ fn a_number_used_again_belongs_to_the_new_stream_alone() {
         assert!(Instant::now() < deadline, "the peer's end did not arrive");
         std::thread::sleep(Duration::from_millis(10));
     }
-    let second = coordinator.open_stream().unwrap();
-    assert!(coordinator.streams.lock().unwrap().contains_key(&c));
+    // Its stream goes before its number is free: until then the next ones take others.
+    let mut others = Vec::new();
+    let second = loop {
+        let next = coordinator.open_stream().unwrap();
+        if coordinator.streams.lock().unwrap().contains_key(&c) {
+            break next;
+        }
+        assert!(Instant::now() < deadline, "the number was not let go");
+        others.push(next);
+        std::thread::sleep(Duration::from_millis(10));
+    };
     drop(first);
     second
         .set_read_timeout(Some(Duration::from_secs(5)))
