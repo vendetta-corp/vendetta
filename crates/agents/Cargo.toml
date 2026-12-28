@@ -40,6 +40,7 @@ rustix = { workspace = true, features = ["fs"] }
 tempfile.workspace = true
 vendetta-protocol-rt = { path = "../protocol-rt", features = ["test-hooks"] }
 vendetta-layers-testing = { path = "../layers-testing" }
+vendetta-harness-agy = { path = "../../plugins/harness-agy" }
 vendetta-harness-claude = { path = "../../plugins/harness-claude" }
 vendetta-harness-codex = { path = "../../plugins/harness-codex" }
 vendetta-harness-opencode = { path = "../../plugins/harness-opencode" }

@@ -4689,6 +4689,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-base",
  "vendetta-harness",
+ "vendetta-harness-agy",
  "vendetta-harness-claude",
  "vendetta-harness-codex",
  "vendetta-harness-opencode",
@@ -5149,6 +5150,7 @@ name = "vendetta-harness-agy"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "chrono",
  "libc",
  "rusqlite",
@@ -5159,6 +5161,7 @@ dependencies = [
  "vendetta-instance",
  "vendetta-protocol",
  "vendetta-protocol-rt",
+ "vendetta-safe-fs",
 ]
 
 [[package]]

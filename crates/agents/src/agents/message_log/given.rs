@@ -301,7 +301,7 @@ impl Sending {
     }
 
     /// The harness surely never got what was last given.
-    pub(crate) fn refused(&mut self) {
+    pub fn refused(&mut self) {
         self.refused = true;
     }
 }
@@ -793,6 +793,9 @@ impl Keeper {
     ) -> Result<Option<Vec<StoredRow>>, Error> {
         // Whatever the part holds was given before it was read.
         self.take_given()?;
+        if crate::agents::harness::capabilities(&key.0).matches_messages {
+            return self.matched(key, part).map(Some);
+        }
         self.ask(key)?;
         let Some(messages) = self.given.get(key) else {
             return Ok(Some(Vec::new()));
@@ -897,6 +900,59 @@ impl Keeper {
         Ok(Some(kept))
     }
 
+    /// Which messages the prompts of `part` are where nothing names them: those of its words, in
+    /// the order given, before it. Where more than one could be meant none is said to be. Whatever
+    /// waits there is taken in with the next prompt: a message that is in none of a later one may
+    /// have been taken back, as an interrupt does, and is no longer waited for.
+    fn matched(&mut self, key: &Key, part: &LogPart) -> Result<Vec<StoredRow>, Error> {
+        let Some(messages) = self.given.get(key) else {
+            return Ok(Vec::new());
+        };
+        let chat = self.chats.get(key).map(|chat| chat.id.clone());
+        let open = messages.open.iter();
+        let mut left: Vec<&Open> = open.filter(|open| !open.command && !open.waits).collect();
+        let mut tied = Vec::new();
+        let mut passed = Vec::new();
+        for record in &part.records {
+            let LogSaid::Prompt {
+                text,
+                command: false,
+                ..
+            } = &record.said
+            else {
+                continue;
+            };
+            let source = Source {
+                id: record.source.clone(),
+                part: record.part.into(),
+            };
+            // One in the log already stays as it was told then.
+            if let Some(chat) = &chat
+                && self.log().find(chat, &source)?.is_some()
+            {
+                continue;
+            }
+            if let Some(run) = only_run(text, record.ts_ms, &left) {
+                let rows = (record.part..).zip(left.drain(run));
+                tied.extend(rows.map(|(part, open)| StoredRow {
+                    id: open.request.clone(),
+                    row: record.source.clone(),
+                    part,
+                }));
+            }
+            // It may be typed for a while after it was noted.
+            let is_passed = |open: &&Open| open.at_ms + WORD.as_millis() as i64 <= record.ts_ms;
+            passed.extend(
+                left.extract_if(.., |open| is_passed(open))
+                    .map(|open| open.request.clone()),
+            );
+        }
+        self.settle_given(key, State::MayHaveArrived, None, |open| {
+            passed.contains(&open.request)
+        })?;
+        Ok(tied)
+    }
+
     /// The rows `read` were written. One given before them may still wait in its harness, and stays
     /// open as long as its agent runs.
     pub(super) fn given_read(&mut self, key: &Key, read: &[StoredRow]) {
@@ -912,6 +968,31 @@ impl Keeper {
             self.given.remove(key);
         }
     }
+}
+
+/// The messages, one after another in `open`, whose lines a prompt's text is; none when others of
+/// them could be it as well. Its harness stamps it to the second, so one of that second counts.
+fn only_run(text: &str, at_ms: i64, open: &[&Open]) -> Option<std::ops::Range<usize>> {
+    let lines = |text: &str| -> Vec<String> {
+        let lines = text.trim().lines();
+        lines.map(|line| line.trim_end().to_owned()).collect()
+    };
+    let text = lines(text);
+    let given = open.partition_point(|open| open.at_ms / 1000 <= at_ms / 1000);
+    let mut found = None;
+    for from in 0..given {
+        let mut whole = Vec::new();
+        for (at, open) in open.iter().enumerate().take(given).skip(from) {
+            whole.extend(lines(&open.text));
+            if whole.len() >= text.len() {
+                if whole == text && found.replace(from..at + 1).is_some() {
+                    return None;
+                }
+                break;
+            }
+        }
+    }
+    found
 }
 
 /// The messages, one after another in `open`, that a prompt's text is: where they begin, and how

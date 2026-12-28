@@ -55,6 +55,10 @@ pub const SCREENED: &str = "screened";
 /// approval, and a title with `ASKS` asks for the owner.
 pub const KEYED: &str = "keyed";
 
+/// The harness the tests of what the worker does for a harness whose record of a typed message
+/// names none (`matches_messages`, as agy) reach.
+pub const MATCHED: &str = "matched";
+
 /// The conversations whose titles were read of [`TITLED`], in order.
 pub static TITLES_ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -105,6 +109,7 @@ pub fn serve() {
             &Titled,
             &Screened,
             &Keyed,
+            &Matched,
             &Shared,
             &SelfShown,
             &Routed,
@@ -317,6 +322,24 @@ impl Plugin for Screened {
         } else {
             Typed::Absent
         })
+    }
+}
+
+struct Matched;
+
+impl Plugin for Matched {
+    fn id(&self) -> &'static str {
+        MATCHED
+    }
+    fn declaration(&self) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": MATCHED,
+            "name": "Matched",
+            "icon": {"glyph": "M", "fallback": "Matched", "color": "#789abc"},
+            "capabilities": ["matches_messages"],
+            "detect": {"names": ["matched-agent"]},
+        }))
+        .unwrap()
     }
 }
 

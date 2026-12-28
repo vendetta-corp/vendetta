@@ -1552,7 +1552,9 @@ than the topic's now is not drawn, but an open card.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
-  log, as Claude Code's and omp's do: the row stands with `state` `waiting` until it is read. A row's `request`
+  log, as Claude Code's and omp's do: the row stands with `state` `waiting` until it is read. One typed to
+  Antigravity stands too, and is read once a record surely is it: of two equal ones that cannot be told apart both
+  stay, beside the record. A row's `request`
   is the `client_id` of what an app sent: the live message with it is that row's, whatever its `sources`
   say or lack, so the two never both show. The row of any other comes from the transcript, and an `edit`
   names it then: the `log` event of that row waits up to 250 ms for it. Later than that, while the
@@ -1594,7 +1596,7 @@ than the topic's now is not drawn, but an open card.
   are older rows to load, and else goes as a piece whose row never comes.
 - **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
   `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
-  on its own row. Claude Code's and omp's have them; a call a rule allowed with no dialog has none.
+  on its own row. Claude Code's and omp's have them, and Antigravity's where the owner refused; a call a rule allowed with no dialog has none.
 - **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
   last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
   some rows off, no more.

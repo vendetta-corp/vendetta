@@ -251,9 +251,11 @@ fn drawn(log: &Log, chat: &str, apps: &[Drawn], most: usize) -> Result<Vec<(Draw
 /// Rows of one record, last first: drawn as one where the apps draw them so, else each.
 fn as_drawn(rows: &[Row], apps: &[Drawn]) -> Vec<(Drawn, i64)> {
     let texts: Vec<&str> = rows.iter().rev().map(|row| row.text.as_str()).collect();
-    match Drawn::of(Kind::Message, &texts.join("\n\n")) {
-        Some(one) if apps.contains(&one) => vec![(one, rows[0].at_ms)],
-        _ => rows
+    // As Claude's Mod joins them, or as agy does.
+    let joined = ["\n\n", "\n"].map(|between| Drawn::of(Kind::Message, &texts.join(between)));
+    match joined.into_iter().flatten().find(|one| apps.contains(one)) {
+        Some(one) => vec![(one, rows[0].at_ms)],
+        None => rows
             .iter()
             .filter_map(|row| Some((Drawn::of(row.kind, &row.text)?, row.at_ms)))
             .collect(),

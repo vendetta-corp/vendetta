@@ -1,0 +1,327 @@
+//! What the message log takes from agy's records. `recorded.jsonl` is a session agy 1.6.3 wrote,
+//! against a model made for it: commands, questions, two equal messages queued, a compaction, an
+//! interrupt, and a rewind, after which agy goes on in the same file with step numbers it used.
+
+use super::*;
+use std::{collections::BTreeSet, fs, io::Write};
+use vendetta_harness::{
+    Harness,
+    served::Served,
+    wire::{DecidedBy, LogPart, LogRead, LogRecord, LogSaid, Noted, SaidSince, SessionRef},
+};
+
+const RECORDED: &str = include_str!("recorded.jsonl");
+
+/// A conversation in agy's folder, which its index has.
+struct Conversation {
+    id: String,
+    path: PathBuf,
+    _index: rusqlite::Connection,
+}
+
+impl Conversation {
+    fn new(id: &str) -> Self {
+        let data = index::data_dir(None).unwrap();
+        let path = transcript(&data, id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let index = index::fixture(&data);
+        index::write(&index, id, "Title", r#"["file:///w"]"#);
+        Self {
+            id: id.into(),
+            path,
+            _index: index,
+        }
+    }
+
+    fn part(&self, offset: u64, mark: u64) -> LogPart {
+        let read = LogRead {
+            session: SessionRef {
+                session_id: self.id.clone(),
+                hint: Some(self.path.clone()),
+            },
+            offset,
+            mark,
+        };
+        Served::unguarded(&Agy).log_part(&read).unwrap().unwrap()
+    }
+
+    fn said(&self, records: &[Value]) -> Vec<LogRecord> {
+        let lines: String = records.iter().map(|record| format!("{record}\n")).collect();
+        fs::write(&self.path, lines).unwrap();
+        self.part(0, 0).records
+    }
+}
+
+fn prompts(records: &[LogRecord]) -> Vec<&str> {
+    let said = records.iter().filter_map(|record| match &record.said {
+        LogSaid::Prompt { text, .. } => Some(&**text),
+        _ => None,
+    });
+    said.collect()
+}
+
+fn step(step: u64, kind: &str, more: Value) -> Value {
+    let mut record = json!({"step_index": step, "type": kind, "source": "MODEL", "status": "DONE",
+        "created_at": "2026-12-28T01:05:32Z"});
+    for (name, value) in more.as_object().unwrap() {
+        record[name] = value.clone();
+    }
+    record
+}
+
+fn typed(at: u64, text: &str) -> Value {
+    step(
+        at,
+        "USER_INPUT",
+        json!({"source": "USER_EXPLICIT", "content": format!(
+        "<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>")}),
+    )
+}
+
+#[test]
+fn a_recorded_session_is_read_once_and_the_same_however_it_grew() {
+    let chat = Conversation::new("29b9e4ed-91ee-47ad-951b-2511b14712c5");
+    fs::write(&chat.path, RECORDED).unwrap();
+    let whole = chat.part(0, 0);
+    // A name for each, though two steps after the rewind have a number used before.
+    let names: BTreeSet<_> = (whole.records.iter())
+        .map(|record| (record.source.clone(), record.part))
+        .collect();
+    assert_eq!(names.len(), whole.records.len());
+    assert!(!(whole.records.iter()).any(|record| matches!(
+        record.said,
+        LogSaid::Notice {
+            what: Noted::UnknownForm | Noted::Unreadable,
+            ..
+        }
+    )));
+    let texts = prompts(&whole.records);
+    assert!(texts.contains(&"same\nsame") && texts.contains(&"same\nafter the rewind"));
+
+    // Every call has its end, and each end is of a call.
+    let mut calls = Vec::new();
+    let mut ends = Vec::new();
+    let mut answers = Vec::new();
+    for record in &whole.records {
+        match &record.said {
+            LogSaid::Call { .. } => calls.push(record.source.clone()),
+            LogSaid::Result {
+                call,
+                failed,
+                answer,
+                ..
+            } => {
+                ends.push(call.clone());
+                answers.extend(answer.clone());
+                assert!(!(*failed && answer.is_some()));
+            }
+            _ => {}
+        }
+    }
+    assert!(calls.len() >= 9);
+    assert_eq!(calls, ends);
+    // One passed over was not answered.
+    assert_eq!(answers, ["Blue", "color? Red\nsize? my own size"]);
+
+    // Read as each line came, also with a part that begins at a step.
+    fs::write(&chat.path, "").unwrap();
+    let mut file = fs::File::options().append(true).open(&chat.path).unwrap();
+    let (mut to, mut mark) = (0, 0);
+    let mut grown = Vec::new();
+    for line in RECORDED.lines() {
+        writeln!(file, "{line}").unwrap();
+        let part = chat.part(to, mark);
+        assert_eq!(part.from, to);
+        (to, mark) = (part.to, part.mark);
+        grown.extend(part.records);
+    }
+    assert!(grown == whole.records);
+}
+
+#[test]
+fn a_refusal_is_the_owners_and_a_step_cut_short_is_no_interrupt() {
+    let chat = Conversation::new("73df303d-90e6-4e18-a680-0c6ca6a14546");
+    let run = |name: &str| json!({"name": name, "args": {"CommandLine": "x"}});
+    let refused = |error: &str| json!({"status": "ERROR", "error": error, "content": error});
+    let records = chat.said(&[
+        typed(0, "go"),
+        step(
+            1,
+            "PLANNER_RESPONSE",
+            json!({"tool_calls": [run("a"), run("b"), run("c"), run("d"), run("e")]}),
+        ),
+        step(
+            2,
+            "GENERIC",
+            refused(
+                "permission check failed for command \"echo hi\": user denied permission to run command:\necho hi",
+            ),
+        ),
+        // The command's own words say it, a rule refused it.
+        step(
+            3,
+            "GENERIC",
+            refused(
+                r#"permission check failed for command "x \": user denied permission": denied by your permission settings (x)"#,
+            ),
+        ),
+        step(4, "GENERIC", json!({"status": "CANCELED"})),
+        step(5, "GENERIC", json!({"exit_code": 1, "content": "A1: no"})),
+        step(6, "GENERIC", json!({"exit_code": 0, "content": "A1: no"})),
+    ]);
+    let ends: Vec<_> = records
+        .iter()
+        .filter_map(|record| match &record.said {
+            LogSaid::Result {
+                failed,
+                decided,
+                answer,
+                ..
+            } => {
+                assert_eq!(*answer, None);
+                Some((*failed, decided.map(|end| (end.allowed, end.by))))
+            }
+            LogSaid::Notice { .. } => panic!("nothing is noted"),
+            _ => None,
+        })
+        .collect();
+    let owners = Some((false, DecidedBy::Owner));
+    assert_eq!(
+        ends,
+        [
+            (true, owners),
+            (true, None),
+            (true, None),
+            (true, None),
+            (false, None)
+        ]
+    );
+}
+
+#[test]
+fn the_owners_words_are_whole_and_what_a_hook_adds_is_not_noted() {
+    let chat = Conversation::new("8450c25d-669c-4a04-9749-d85544c1b90d");
+    let words = [
+        "<div>why?</div>",
+        "<3 thanks",
+        "what is </USER_REQUEST> for?",
+        "[image: /tmp/a.png] this",
+    ];
+    let mut records: Vec<Value> = (0..).zip(words).map(|(at, text)| typed(at, text)).collect();
+    let system = |at, content: &str| step(at, "SYSTEM_MESSAGE", json!({"content": content}));
+    records.push(system(
+        4,
+        "The following system message was injected by a SessionStart hook:\nnote",
+    ));
+    records.push(system(5, "content=Task id \"t/1\" finished"));
+    records.push(system(6, "sender=another says hello"));
+    records.push(step(7, "PLANNER_RESPONSE", json!({"status": "CANCELED"})));
+    records.push(step(8, "CHECKPOINT", json!({"content": "# Resuming"})));
+    records.push(step(9, "SOMETHING_NEW", json!({"content": "words"})));
+    let said = chat.said(&records);
+    assert_eq!(prompts(&said), words);
+    let noted: Vec<Noted> = (said.iter())
+        .filter_map(|record| match record.said {
+            LogSaid::Notice { what, .. } => Some(what),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        noted,
+        [
+            Noted::FollowUp,
+            Noted::Woken,
+            Noted::Interrupted,
+            Noted::UnknownForm
+        ]
+    );
+}
+
+/// A deleted chat stays deleted while nobody said anything to it; what may be words leaves it.
+#[test]
+fn only_what_is_surely_nobodys_words_is_no_use_of_a_chat() {
+    let chat = Conversation::new("8450c25d-669c-4a04-9749-d85544c1b90e");
+    let used = |later: &[Value]| {
+        let mut records = vec![
+            typed(0, "before"),
+            step(
+                1,
+                "PLANNER_RESPONSE",
+                json!({"tool_calls": [{"name": "ask_question",
+                "args": {"questions": [{"question": "q", "options": ["a"]}]}}]}),
+            ),
+        ];
+        records.extend(later.iter().cloned().map(|mut record| {
+            record["created_at"] = json!("2026-12-28T02:00:00Z");
+            record
+        }));
+        chat.said(&records);
+        let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T01:30:00Z").unwrap();
+        Served::unguarded(&Agy).said_since(&SaidSince {
+            session_id: chat.id.clone(),
+            path: chat.path.clone(),
+            at_ms: at.timestamp_millis(),
+        })
+    };
+    let system = |content: &str| step(3, "SYSTEM_MESSAGE", json!({"content": content}));
+    let call = json!({"tool_calls": [{"name": "run_command", "args": {}}]});
+    let result = step(4, "GENERIC", json!({"content": "A1: a", "exit_code": 0}));
+    let quiet = [
+        step(3, "PLANNER_RESPONSE", call),
+        result,
+        step(5, "CHECKPOINT", json!({"content": "x"})),
+        system("content=Task id \"t/1\" finished"),
+    ];
+    assert!(!used(&quiet).unwrap());
+    assert!(used(&[typed(2, "after")]).unwrap());
+    assert!(used(&[step(2, "GENERIC", json!({"content": "A1: a"}))]).unwrap());
+    assert!(used(&[system("sender=another says hello")]).is_err());
+}
+
+#[test]
+fn a_conversations_files_are_its_transcript_plans_pictures_and_index_entry() {
+    let chat = Conversation::new("8450c25d-669c-4a04-9749-d85544c1b90f");
+    fs::write(&chat.path, format!("{}\n", typed(0, "go"))).unwrap();
+    let folder = chat.path.ancestors().nth(3).unwrap().to_owned();
+    for name in [
+        "plan.md",
+        "scratch/big.mp4",
+        ".system_generated/logs/media/a.png",
+        ".system_generated/logs/chunks/transcript_full/00000000.jsonl",
+        ".system_generated/steps/1/output.txt",
+    ] {
+        let path = folder.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "x").unwrap();
+    }
+    let session = SessionRef {
+        session_id: chat.id.clone(),
+        hint: Some(chat.path.clone()),
+    };
+    let files = || {
+        let files = Served::unguarded(&Agy).session_files(&session).unwrap();
+        let files = files.unwrap().files;
+        let mut named: Vec<_> = files
+            .into_iter()
+            .map(|file| (file.name, file.modified))
+            .collect();
+        named[1..].sort();
+        named
+    };
+    let first = files();
+    let names: Vec<&str> = first.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(
+        names,
+        [
+            ".system_generated/logs/transcript_full.jsonl",
+            ".system_generated/logs/media/a.png",
+            "plan.md",
+            "scratch/.vendetta-index.json",
+        ]
+    );
+    assert_eq!(files(), first, "an entry that stays is not written again");
+    let entry = fs::read(folder.join("scratch/.vendetta-index.json")).unwrap();
+    let entry: Value = serde_json::from_slice(&entry).unwrap();
+    assert_eq!(entry["conversation_id"], json!(chat.id));
+    assert_eq!(entry["title"], "Title");
+}

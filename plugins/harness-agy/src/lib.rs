@@ -11,6 +11,7 @@ mod commands;
 pub mod hook;
 pub mod index;
 mod install;
+mod log;
 
 /// What `tools_register` answers once the links are as asked.
 fn registered(
@@ -45,6 +46,7 @@ use std::{
 use vendetta_harness::{
     Command, HiddenInput, HookStatus, Message, ParseContext, Plugin, ProgressItem, Reported,
     ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, owned,
+    wire::{Asks, Decided, Noted},
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, ProviderId, Services,
@@ -155,6 +157,7 @@ impl Plugin for Agy {
                 ScreenPrompts,
                 IdleUntilRecorded,
                 DefersBaseline,
+                MatchesMessages,
             ],
             detect: Detect {
                 names: owned(&["agy"]),
@@ -536,22 +539,58 @@ impl Plugin for Agy {
 
     /// A call made up an ID from its step, as its edits do.
     fn call_ids(&self, value: &Value) -> Vec<Option<String>> {
-        let step = value["step_index"].as_u64().unwrap_or_default();
         (0..self.calls(value).len())
-            .map(|index| Some(format!("agy-{step}-{index}")))
+            .map(|index| Some(log::call_id(value, index)))
             .collect()
     }
 
-    /// agy's transcript says nothing of what a call returned.
+    fn keeps_log(&self) -> bool {
+        true
+    }
+    fn session_files(&self, transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
+        log::session_files(transcript, id)
+    }
+    fn placed(&self, value: Value, before: &mut dyn FnMut() -> Option<Value>) -> Value {
+        log::placed(value, before)
+    }
+    fn result_ids<'v>(&self, value: &'v Value) -> Vec<&'v str> {
+        log::answered(value).into_iter().collect()
+    }
+    fn failed<'v>(&self, value: &'v Value) -> Vec<&'v str> {
+        let call = log::answered(value).filter(|_| log::failed(value));
+        call.into_iter().collect()
+    }
+    fn asks(&self, name: &str) -> Option<Asks> {
+        log::asks(name)
+    }
+    fn asked(&self, name: &str, input: &Value) -> Option<String> {
+        log::asked(name, input)
+    }
+    fn answer(&self, value: &Value, id: &str) -> Option<String> {
+        log::answer(value, id)
+    }
+    fn decided(&self, value: &Value, id: &str) -> Option<Decided> {
+        log::decided(value, id)
+    }
+    fn noted(&self, value: &Value, input: &HiddenInput) -> Option<Noted> {
+        log::noted(value, input)
+    }
+    fn quiet(&self, value: &Value) -> bool {
+        log::quiet(value)
+    }
+    fn holds_words(&self, value: &Value) -> bool {
+        log::holds_words(value)
+    }
+
+    /// A step's record names no call: only the log finds which one it answers.
     fn records_results(&self) -> bool {
         false
     }
 
     /// agy's calls carry no ID and are never answered: their edits show applied.
     fn edit_calls(&self, value: &Value) -> Vec<vendetta_harness::edits::EditCall> {
-        let step = value["step_index"].as_u64().unwrap_or_default();
         vendetta_harness::edits::edit_calls(self.calls(value), |index| {
-            Some(format!("agy-{step}-{index}"))
+            Some(log::call_id(value, index))
         })
     }
 
@@ -636,7 +675,8 @@ pub fn valid_id(id: &str) -> bool {
 pub fn request(content: &str) -> String {
     content
         .split_once("<USER_REQUEST>")
-        .and_then(|(_, rest)| rest.split_once("</USER_REQUEST>"))
+        // The last: the owner's own words may have one.
+        .and_then(|(_, rest)| rest.rsplit_once("</USER_REQUEST>"))
         .map_or(content, |(request, _)| request)
         .trim_matches('\n')
         .to_owned()
