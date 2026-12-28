@@ -62,6 +62,9 @@ for an agent's; one still being sent isn't listed. The snapshot and the historie
 read after it then leave out the transcript entries it holds, since the client keeps its own
 copy; the same words said again are another entry and still come. After a plugin restart, or
 a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.
+Of a chat with a [`log`](#a-live-chat-from-the-log) only live messages without a known entry
+need lines: an entry that comes again has its ID, but one of words said more than once comes without
+content keys, and only `known` keeps it from showing beside the live message.
 
 The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
@@ -1593,7 +1596,8 @@ than the topic's now is not drawn, but an open card.
   may come again with them under the `rev` it had. Both have the file's key in `same`: the live one
   goes once a row has it.
 - **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
-  `history` messages are never drawn: they have rows. What was sent live by a server that named no
+  `history` messages are never drawn: they have rows. The client keeps them for its search and for
+  when the chat has no `log`, as at first after a server restart. What was sent live by a server that named no
   rows comes as `history` too; one held from before the chat first got its `log`, with neither `sources` nor
   `call`, is left out like it if it is of a kind that gets a row: the agent's `markdown`, `progress` and closed
   cards, and the owner's messages but notes and those that wait, have no `outcome` yet, or were dropped, cancelled or refused. Nothing is drawn before the chat's newest page is read, but open cards;
