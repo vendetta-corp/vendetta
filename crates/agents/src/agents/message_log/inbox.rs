@@ -608,6 +608,31 @@ pub fn edit(request: &str, text: &str) -> Result<Option<Message>, Error> {
     }
 }
 
+/// How many of a manager's latest rows are looked through for what it was told.
+const TOLD: usize = 64;
+
+/// What of a team update for the conversation `key` its log does not have yet.
+pub fn untold(
+    key: &super::Key,
+    text: &str,
+    about: &[crate::agents::relay::About],
+) -> Result<crate::agents::relay::Left, Error> {
+    let log = log()?;
+    let log = lock(&log);
+    let mut told = Vec::new();
+    if let Some(chat) = log.chat_of(&key.0, &key.1)? {
+        let page = log.page(&chat.id, None, TOLD)?;
+        for row in page.rows.iter().chain(&page.waiting) {
+            if !matches!(row.state, Some(State::Refused | State::Cancelled))
+                && let Some(kept) = kept_in(row.data.as_deref())
+            {
+                told.push(kept.about);
+            }
+        }
+    }
+    Ok(crate::agents::relay::untold(text, about, &told))
+}
+
 /// Adds a team update to the one that waits for the conversation `key`, when that is the last there:
 /// the row they share. None when one of its own is due, as when that one is being given.
 pub fn join(key: &super::Key, text: &str, kept: &Kept) -> Result<Option<Message>, Error> {

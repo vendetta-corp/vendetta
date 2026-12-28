@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
@@ -48,7 +49,7 @@ def main():
     root = Path(tempfile.mkdtemp(prefix='vt-ctu-', dir='/tmp')).resolve()
     socket = str(root / 'tmux.sock')
     cli = [str(BINARY), '--socket', socket, '--config', str(root / 'config.toml'), 'agent']
-    release, doomed, workers = threading.Event(), [], []
+    release, doomed, workers, link = threading.Event(), [], [], []
 
     def reply(_, request):
         if not request.get('stream') or not request.get('tools'):
@@ -56,6 +57,7 @@ def main():
         users = [json.dumps(message['content']) for message in request['messages'] if message['role'] == 'user']
         last = users[-1]
         if 'WORK ' in last and UPDATE not in last:
+            time.sleep(1.5)  # sleep-ok: a turn long enough for a listing to show it running
             return 'REPORT ' + last.split('WORK ')[1][:4]
         if 'tool_result' in last or UPDATE in last:
             return 'ok'
@@ -76,8 +78,11 @@ def main():
         config = root / 'claude-config'
         config.mkdir()
         folders = {name: root / name for name in ('lead', 'shop', *MEMBERS)}
-        for folder in folders.values():
-            subprocess.run(['git', 'init', '-q', str(folder)], check=True, env=git_env.clean())
+        for name, folder in folders.items():
+            if name == 'shop':
+                owned_worker.git_repo(folder)
+            else:
+                subprocess.run(['git', 'init', '-q', str(folder)], check=True, env=git_env.clean())
         (config / '.claude.json').write_text(json.dumps({
             'hasCompletedOnboarding': True, 'theme': 'dark',
             'projects': {str(folder): {'hasTrustDialogAccepted': True} for folder in folders.values()},
@@ -92,7 +97,8 @@ def main():
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
-                   VENDETTA_TEST_RELAY_WINDOW_MS='300', VENDETTA_TEST_FAST_RESTARTS='1',
+                   VENDETTA_TEST_RELAY_WINDOW_MS='300', VENDETTA_TEST_AGENT_SCAN_MS='250',
+                   VENDETTA_TEST_ALERT_HOLD_MS='250', VENDETTA_TEST_ALERT_REPEAT_MS='100', VENDETTA_TEST_FAST_RESTARTS='1',
                    VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env,
                        capture_output=True)
@@ -104,13 +110,15 @@ def main():
         def start_worker():
             owned = owned_worker.worker(BINARY, socket, root / 'config.toml', env, root / 'worker.log')
             workers.append((owned, owned.__enter__()))
+            link[:] = [owned_worker.Control(env, 'claude-team-updates')]
 
         def kill_worker():
             workers[-1][1].kill()
             workers[-1][1].wait()
 
         def call(method, args=None, timeout=60):
-            return owned_worker.Control(env, 'claude-team-updates').call(method, args or {}, timeout=timeout)
+            # An agent's handle is its connection's.
+            return link[0].call(method, args or {}, timeout=timeout)
 
         def agent(name, *states):
             try:
@@ -132,9 +140,17 @@ def main():
             assert sent['submitted'] is True, sent
 
         def updates():
-            """The rows of the log that are team updates: their words and state, in order."""
+            """The rows of the log that are team updates: their words and state."""
             return [(text, stands) for _, text, stands, _ in log_rows(state, root / 'log') or ()
                     if text.startswith(UPDATE)]
+
+        def since(before):
+            """Those that came since `before` was read, by their state."""
+            rows = [row for row in updates() if row[0] not in {text for text, _ in before}]
+            return sorted(rows, key=lambda row: row[1])
+
+        def standing(before):
+            return [stands for _, stands in since(before)]
 
         def heard(session):
             """The updates a manager's transcript has, each as one message."""
@@ -152,14 +168,14 @@ def main():
             is_(name, 'idle')
             send(name, f'WORK {number}')
             wait(lambda: any(f'REPORT {number}' in text for text, _ in updates()),
-                 lambda: f'No update of {number}: {updates()}\n{screens()}', timeout=60)
+                 lambda: f'No update of {number}: {updates()}\n{screens()}', timeout=30)
 
         def settled(before, session, count):
             """The updates since `before`, once all are over and the manager rests."""
             def over():
-                rows = updates()[before:]
+                rows = since(before)
                 return rows if all(stands not in ('waiting', 'given') for _, stands in rows) else None
-            rows = wait(over, lambda: f'{updates()[before:]}\n{screens()}', timeout=60)
+            rows = wait(over, lambda: f'{since(before)}\n{screens()}', timeout=60)
             wait(lambda: len(heard(session)) >= count, lambda: f'{rows}\n{heard(session)}', timeout=30)
             is_('lead', 'idle')
             return rows
@@ -176,15 +192,17 @@ def main():
         told = call('assign_agents', {'manager': lead['conversation_key'], 'members': list(keys.values())})
         assert told['notified'] is True, told
         call('mute_agents', {'agents': list(keys.values()), 'muted': True})
-        is_('lead', 'idle')
+        # The greetings' own updates are over with this one's.
+        works('one', 'Z000')
+        settled([], lead['session_id'], 1)
 
         # It works: the first update is given to it, and what follows waits as one.
-        before, heard_before = len(updates()), len(heard(lead['session_id']))
+        before, heard_before = updates(), len(heard(lead['session_id']))
         send('lead', HOLD)
         is_('lead', 'running')
         for number, name in enumerate(MEMBERS, 1):
             works(name, f'A00{number}')
-        rows = updates()[before:]
+        rows = since(before)
         assert [stands for _, stands in rows] == ['given', 'waiting'], rows
         assert all(f'REPORT A00{number}' in rows[1][0] for number in (2, 3, 4)), rows
         kill_worker()
@@ -199,26 +217,26 @@ def main():
         # It deletes two members itself: what waits about them is dropped.
         release.clear()
         doomed[:] = [keys['two'], keys['three']]
-        before, heard_before = len(updates()), len(heard(lead['session_id']))
+        before, heard_before = updates(), len(heard(lead['session_id']))
         send('lead', DELETE)
         is_('lead', 'running')
         for name, number in (('one', 'B001'), ('two', 'B002'), ('three', 'B003')):
             works(name, number)
-        assert [stands for _, stands in updates()[before:]] == ['given', 'waiting'], updates()[before:]
+        assert standing(before) == ['given', 'waiting'], since(before)
         release.set()
         rows = settled(before, lead['session_id'], heard_before + 1)
-        assert [stands for _, stands in rows] == ['read', 'cancelled'], rows
+        assert [stands for _, stands in rows] == ['cancelled', 'read'], rows
         texts = heard(lead['session_id'])[heard_before:]
         assert len(texts) == 1 and 'REPORT B001' in texts[0], texts
         print('PASS an update that waited about members the manager deleted is dropped')
 
         # It waits for an approval: both go in one once that is answered.
-        before, heard_before = len(updates()), len(heard(lead['session_id']))
+        before, heard_before = updates(), len(heard(lead['session_id']))
         send('lead', ASK)
         is_('lead', 'approval')
         works('one', 'C001')
         works('four', 'C002')
-        rows = updates()[before:]
+        rows = since(before)
         assert len(rows) == 1 and rows[0][1] == 'waiting', rows
         tmux('send-keys', '-t', 'lead', 'Enter')
         settled(before, lead['session_id'], heard_before + 1)
@@ -228,6 +246,7 @@ def main():
 
         # Stopped while idle by its project file, it is started for an update.
         owned_worker.Committed(folders['shop']).write_text(FILE)
+        tmux('new-session', '-d', '-s', 'shop', '-x', '160', '-y', '50', '-c', str(folders['shop']), 'sleep', '100000')
 
         def listed():
             files = call('project_files')['files']
@@ -241,14 +260,14 @@ def main():
         call('assign_agents', {'manager': shop['conversation_key'], 'members': [keys['four']]})
         call('release_agents', {'manager': lead['conversation_key'], 'agents': [keys['four']]})
         wait(lambda: stands() == 'idle_stopped', lambda: f'It did not stop: {listed()}', timeout=90)
-        before, heard_before = len(updates()), len(heard(shop['session_id']))
+        before, heard_before = updates(), len(heard(shop['session_id']))
         works('four', 'D001')
         kill_worker()
         start_worker()
         woken = is_('shop')
         assert woken['conversation_key'] == shop['conversation_key'], (woken, shop)
-        wait(lambda: len(heard(shop['session_id'])) > heard_before, lambda: f'{updates()[before:]}', timeout=90)
-        wait(lambda: [stands for _, stands in updates()[before:]] == ['read'], lambda: f'{updates()[before:]}')
+        wait(lambda: len(heard(shop['session_id'])) > heard_before, lambda: f'{since(before)}', timeout=90)
+        wait(lambda: standing(before) == ['read'], lambda: f'{since(before)}')
         texts = heard(shop['session_id'])[heard_before:]
         assert len(texts) == 1 and 'REPORT D001' in texts[0], texts
         print('PASS a manager stopped while idle is started for an update and gets it once, the worker killed')

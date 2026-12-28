@@ -347,7 +347,7 @@ fn notice_with<T>(
             from,
             to: text.len(),
             members: waiting.iter().map(member).collect(),
-            part: Part::Around,
+            part: Part::Told,
         });
         for event in waiting.iter().take(shown) {
             let from = text.len();
@@ -363,7 +363,7 @@ fn notice_with<T>(
                 from,
                 to: text.len(),
                 members: vec![member(event)],
-                part: Part::Around,
+                part: Part::Told,
             });
         }
         if waiting.len() > shown {

@@ -13,8 +13,16 @@ pub enum Part {
     Reply { anchor: String, at_ms: i64 },
     /// Anything else that happened to a member.
     News,
-    /// What only stands around those: a heading, or members told of before.
+    /// The heading of those.
     Around,
+    /// A member that still waits since it was told of before, and the heading of these.
+    Told,
+}
+
+impl Part {
+    fn is_news(&self) -> bool {
+        matches!(self, Self::Reply { .. } | Self::News)
+    }
 }
 
 /// One part of an update's text, by its bytes there, and the members it is about: the conversation
@@ -40,11 +48,21 @@ pub fn joined(
     (text, about): (&str, &[About]),
     (later, its): (&str, &[About]),
 ) -> Option<(String, Vec<About>)> {
-    // Where the reply goes is said once, at the end.
+    // Who still waits is said once, by the last, and only of those with no news here.
+    let (text, about) = cut(text, about, |part| part.part != Part::Told)?;
+    let news = |member: &(String, String)| {
+        let news = about.iter().filter(|part| part.part.is_news());
+        news.flat_map(|part| &part.members)
+            .any(|other| other.0 == member.0)
+    };
+    let (later, its) = cut(later, its, |part| {
+        part.part != Part::Told || !part.members.iter().all(news)
+    })?;
+    // Where the reply goes is said once too, at the end.
     let text = FOOTERS
         .iter()
         .find_map(|footer| text.strip_suffix(footer))
-        .unwrap_or(text);
+        .unwrap_or(&text);
     let news = later.strip_prefix(TEAM_UPDATE)?;
     let mut joined = format!("{text}\n");
     let start = joined.len();
@@ -52,7 +70,7 @@ pub fn joined(
     if joined.len() > NOTICE_BYTES {
         return None;
     }
-    let mut about = about.to_vec();
+    let mut about = about;
     about.extend(its.iter().map(|part| About {
         from: part.from - TEAM_UPDATE.len() + start,
         to: part.to - TEAM_UPDATE.len() + start,
@@ -73,33 +91,59 @@ pub fn left(manager: &str, text: &str, about: &[About]) -> Left {
         match part {
             // Unread, it is told also when its member is gone: nobody else tells it.
             Part::Reply { anchor, at_ms } => !read(anchor, *at_ms) && !read(LET_GO, *at_ms),
-            Part::News | Part::Around => {
+            Part::News | Part::Around | Part::Told => {
                 teams.manages(manager, member) || teams.manages(manager, process)
             }
         }
     })
 }
 
-fn left_by(text: &str, about: &[About], stands: impl Fn(&(String, String), &Part) -> bool) -> Left {
-    let stays = |part: &&About| {
-        part.members.is_empty() || part.members.iter().any(|member| stands(member, &part.part))
-    };
-    let kept: Vec<&About> = about.iter().filter(stays).collect();
-    if kept.len() == about.len() {
+/// What of an update no other told: a worker that ended before it noted what its managers were told
+/// has the next one tell them again. `told` are the updates a manager has or is to get. A reminder
+/// repeats what it does on purpose.
+pub(in crate::agents) fn untold(text: &str, about: &[About], told: &[Vec<About>]) -> Left {
+    if about.iter().any(|part| part.part == Part::Around) {
         return Left::All;
     }
-    if kept.iter().all(|part| part.part == Part::Around) {
+    let told: Vec<&About> = told.iter().flatten().collect();
+    left_by(text, about, |(member, _), part| {
+        let Part::Reply { anchor, .. } = part else {
+            return true;
+        };
+        anchor.is_empty()
+            || !told.iter().any(|other| {
+                matches!(&other.part, Part::Reply { anchor: its, .. } if its == anchor)
+                    && other.members.iter().any(|its| its.0 == *member)
+            })
+    })
+}
+
+fn left_by(text: &str, about: &[About], stands: impl Fn(&(String, String), &Part) -> bool) -> Left {
+    let stays = |part: &About| {
+        part.members.is_empty() || part.members.iter().any(|member| stands(member, &part.part))
+    };
+    if about.iter().all(stays) {
+        return Left::All;
+    }
+    let news = |part: &About| part.part.is_news() && stays(part);
+    if !about.iter().any(news) {
         return Left::Nothing;
     }
+    cut(text, about, stays).map_or(Left::All, |(text, about)| Left::Some(text, about))
+}
+
+/// `text` with only the parts that stay; none when they are not its own.
+fn cut(
+    text: &str,
+    about: &[About],
+    stays: impl Fn(&About) -> bool,
+) -> Option<(String, Vec<About>)> {
     let (mut shown, mut parts, mut at) = (String::new(), Vec::new(), 0);
     for part in about {
-        let (Some(before), Some(words)) = (text.get(at..part.from), text.get(part.from..part.to))
-        else {
-            return Left::All;
-        };
-        shown.push_str(before);
+        shown.push_str(text.get(at..part.from)?);
+        let words = text.get(part.from..part.to)?;
         at = part.to;
-        if stays(&part) {
+        if stays(part) {
             let from = shown.len();
             shown.push_str(words);
             parts.push(About {
@@ -109,8 +153,8 @@ fn left_by(text: &str, about: &[About], stands: impl Fn(&(String, String), &Part
             });
         }
     }
-    shown.push_str(&text[at..]);
-    Left::Some(shown, parts)
+    shown.push_str(text.get(at..)?);
+    Some((shown, parts))
 }
 
 /// In place of an anchor: all a member ever said.
@@ -170,11 +214,51 @@ mod tests {
 
     #[test]
     fn what_stands_around_the_news_goes_with_it() {
-        let (text, about) = update(&[("a", Part::News), ("told before", Part::Around)]);
+        let (text, about) = update(&[("a", Part::News), ("told before", Part::Told)]);
         let left = left_by(&text, &about, |(member, _), _| member != "a");
         assert_eq!(left, Left::Nothing);
         // One that says nothing of its parts is never cut.
         assert_eq!(left_by(&text, &[], |_, _| false), Left::All);
+    }
+
+    #[test]
+    fn who_still_waits_is_said_once_and_not_of_one_with_news() {
+        let told = |member: &str| (member.to_owned(), Part::Told);
+        let of = |parts: &[(String, Part)]| {
+            let parts: Vec<_> = parts
+                .iter()
+                .map(|(member, part)| (member.as_str(), part.clone()))
+                .collect();
+            update(&parts)
+        };
+        let (one, about) = of(&[("a".into(), Part::News), told("old")]);
+        let (two, its) = of(&[("b".into(), Part::News), told("a"), told("old")]);
+        let (text, about) = joined((&one, &about), (&two, &its)).unwrap();
+        for member in ["a", "b", "old"] {
+            assert_eq!(text.matches(&format!("- {member}")).count(), 1, "{text}");
+        }
+        assert_eq!(about.len(), 3);
+    }
+
+    #[test]
+    fn a_reply_told_before_is_not_told_again() {
+        let reply = |anchor: &str| Part::Reply {
+            anchor: anchor.into(),
+            at_ms: 1,
+        };
+        let (_, before) = update(&[("a", reply("1"))]);
+        let (text, about) = update(&[("a", reply("1")), ("a", reply("2")), ("b", reply("1"))]);
+        let Left::Some(_, left) = untold(&text, &about, std::slice::from_ref(&before)) else {
+            panic!("one was told before");
+        };
+        assert_eq!(left.len(), 2);
+        let (text, about) = update(&[("a", reply("1"))]);
+        assert_eq!(
+            untold(&text, &about, std::slice::from_ref(&before)),
+            Left::Nothing
+        );
+        let (text, about) = update(&[("a", Part::Around), ("a", reply("1"))]);
+        assert_eq!(untold(&text, &about, &[before]), Left::All);
     }
 
     #[test]

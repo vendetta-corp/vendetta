@@ -101,6 +101,24 @@ pub(super) struct HeldBrief {
     task: Option<String>,
 }
 
+/// What of a team update `manager` was not told yet, as far as its messages are saved.
+fn told_before(
+    manager: &str,
+    text: &str,
+    about: &[vendetta_agents::agents::relay::About],
+) -> vendetta_agents::agents::relay::Left {
+    use vendetta_protocol::{conversation_identity, sandbox_identity};
+    let key = match sandbox_identity(manager) {
+        Some((_, inner)) => conversation_identity(inner).map(|(provider, _)| (provider, manager)),
+        None => conversation_identity(manager),
+    };
+    key.filter(|(provider, _)| inbox::saves(provider))
+        .and_then(|(provider, session)| {
+            inbox::untold(&(provider.to_owned(), session.to_owned()), text, about).ok()
+        })
+        .unwrap_or(vendetta_agents::agents::relay::Left::All)
+}
+
 /// `reason` without its full stop, to go on after it.
 pub(super) fn unended(reason: &str) -> &str {
     reason.trim_end_matches('.')
@@ -383,8 +401,14 @@ impl Control {
         text: &str,
         about: &[vendetta_agents::agents::relay::About],
     ) -> Option<String> {
-        self.about = about.to_vec();
-        let refused = self.tell(manager, text, true, Own::TeamUpdate, None, &[]);
+        use vendetta_agents::agents::relay::Left;
+        let (text, about) = match told_before(manager, text, about) {
+            Left::All => (text.to_owned(), about.to_vec()),
+            Left::Some(text, about) => (text, about),
+            Left::Nothing => return None,
+        };
+        self.about = about;
+        let refused = self.tell(manager, &text, true, Own::TeamUpdate, None, &[]);
         self.about.clear();
         refused
     }

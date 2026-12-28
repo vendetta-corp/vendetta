@@ -18,6 +18,7 @@ mod reminders;
 mod tests;
 
 pub use away::{KEEP, Told};
+pub(in crate::agents) use moot::untold;
 pub use moot::{About, Left, Part, joined, left, let_go};
 #[cfg(test)]
 pub(in crate::agents) use notice::notice;
