@@ -929,7 +929,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let its_file = vendetta_agents::agents::bindings::declared_here(&conversation, &process);
     if let Some(cwd) = &args.cwd {
         ensure!(
-            !its_file,
+            !vendetta_agents::agents::bindings::is_declared(&conversation, &process),
             "declared: its project's vendetta.toml says which folder it runs in"
         );
         // First: what fails from here on leaves it living there.

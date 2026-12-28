@@ -524,7 +524,7 @@ fn gone(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<
 
 /// The transcript of a conversation a reusing schedule may take on: one the
 /// owner has not deleted, whose transcript is where it was (`hint`) or where
-/// its provider keeps them, and which ran in the schedule's folder.
+/// its provider keeps them, and which began in the schedule's folder or lives there now.
 pub fn reusable(
     schedule: &Schedule,
     session_id: &str,
@@ -537,11 +537,16 @@ pub fn reusable(
         return Ok(None);
     }
     let hint = hint.filter(|file| file.is_file());
-    // One given another folder since still ran in the schedule's, and goes on in its own.
-    let found = vendetta_agents::agents::harness::sessions::began(provider, session_id, hint)?;
-    Ok(found
-        .filter(|found| Path::new(&found.cwd) == Path::new(&schedule.cwd))
-        .map(|found| found.path))
+    // It goes on in its own folder either way.
+    use vendetta_agents::agents::harness::sessions::{began, locate};
+    for of in [began, locate] {
+        if let Some(found) = of(provider, session_id, hint)?
+            && Path::new(&found.cwd) == Path::new(&schedule.cwd)
+        {
+            return Ok(Some(found.path));
+        }
+    }
+    Ok(None)
 }
 
 /// A reusing schedule names the conversation it remembers as `session_id`, or
@@ -1227,8 +1232,15 @@ fn dispatch_target(
         Path::new(&schedule.cwd).is_absolute()
             && Path::new(&schedule.cwd).is_dir()
             && !schedule.cwd.chars().any(char::is_control),
-        "Scheduled cwd must be an existing absolute directory: {}",
-        schedule.cwd
+        "Scheduled cwd must be an existing absolute directory: {}{}",
+        schedule.cwd,
+        if schedule.session_id.is_some()
+            && vendetta_agents::agents::harness::capabilities(provider).transcript_cwd
+        {
+            " (`vendetta agent resume KEY --cwd FOLDER` has its conversation go on in another)"
+        } else {
+            ""
+        }
     );
 
     // No provider's fuzzy picker, last-session default, or new-session fallback
@@ -1553,6 +1565,10 @@ mod tests {
         schedule.cwd = given_folder(&schedule).unwrap().unwrap();
         assert_eq!(schedule.cwd, now);
         assert!(saved_session(&schedule).unwrap().is_some());
+        // Set to that folder too, it keeps its conversation; to a third, it has none there.
+        assert_eq!(reusable(&schedule, id, Some(&path)).unwrap(), Some(found));
+        schedule.cwd = "/third".into();
+        assert_eq!(reusable(&schedule, id, Some(&path)).unwrap(), None);
     }
 
     fn agent(provider: &str, session: &str, process: &str, pane: &str) -> Value {

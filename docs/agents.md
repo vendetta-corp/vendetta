@@ -212,6 +212,8 @@ folder, say where it is now:
 vendetta agent resume KEY --cwd ~/projects/new-name
 ```
 
+A relative path or `~` counts where you type it, also for a chat on another computer.
+
 The whole conversation goes on there, in the same transcript, and so does every later resume:
 yours, a message to it, a schedule, or the one after an idle stop. Only you can do this, not an
 agent, and not for one a `vendetta.toml` declares, which runs where that file says.
