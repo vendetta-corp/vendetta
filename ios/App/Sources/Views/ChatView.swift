@@ -531,8 +531,8 @@ struct ChatView: View {
         }
         // Its history is not read yet, or could not be: said below what it has, where the chat
         // opens, as what it lacks is most often its newest.
-        if !feed.isLogged, let history = info?.history, history != .missing, !messages.isEmpty {
-            items.append(ChatItem(id: "~history", look: .line("history \(history)")))
+        if !feed.isLogged, let lacks = info?.lacks, lacks != .missing, !messages.isEmpty {
+            items.append(ChatItem(id: "~history", look: .line("history \(lacks)")))
         }
         return items
     }
@@ -540,7 +540,7 @@ struct ChatView: View {
     /// What an empty chat shows, by name; nil while its rows are on their way.
     private func emptyKind(away: WireTopicWorker?, starting: Bool) -> String? {
         if !feed.isLogged {
-            if let history = info?.history { return "history \(history)" }
+            if let lacks = info?.lacks { return "history \(lacks)" }
             if let topic, model.awaitingHistory.contains(topic) { return "loading history" }
         }
         // Its start shows above the composer.
