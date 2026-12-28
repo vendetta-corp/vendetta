@@ -19,8 +19,8 @@ VendettaKit's benchmarks, and takes each metric's median over the runs:
   *_fresh twins on one that hears none, which scans afresh each call, as a CLI reads.
   Times and CPU shares follow the runner's CPU (the bench prints it), so their tolerances are
   wide, fresh scans' widest (see DEFAULTS). cpu.*: % of a core, idle and with agents
-  running, for the worker tree, the worker and its control-events thread. mem.*: the
-  worker's PSS heap in MB.
+  running, for the worker tree, the worker and its control-events thread, without the threads
+  that read old conversations into the message log. mem.*: the worker's PSS heap in MB.
 - wake.idle.*: how often a second the threads of the worker's tree, and of the worker, wake
   while nothing happens, without those that read old conversations: polling that costs
   power and that a share of CPU hides.

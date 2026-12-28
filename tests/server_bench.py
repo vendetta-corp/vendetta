@@ -1205,13 +1205,16 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         by = collections.Counter()
         for pid, value in after.items():
             by[names[pid]] += value - before.get(pid, 0)
-        print(f'CPU {label}: {100 * sum(by.values()) / args.seconds:.1f}% of a core  '
-              + '  '.join(f'{name}={100 * v / args.seconds:.2f}%' for name, v in by.most_common(12)))
+        threads = collections.Counter({key: value - threads_before.get(key, 0)
+                                       for key, value in threads_after.items()})
         # Not the message log's reading of the old conversations, nor the harness's part in it:
-        # that is work, which ends.
+        # that is work, which ends. `thread CPU` and `thread wake-ups` have both.
         reading = {('vendetta', 'message-log'), ('vendetta-harnes', 'harness-connect')}
         for thread in reading:
+            by[thread[0]] -= threads[thread]
             woken[thread[0]] -= woken_threads[thread]
+        print(f'CPU {label}: {100 * sum(by.values()) / args.seconds:.1f}% of a core  '
+              + '  '.join(f'{name}={100 * v / args.seconds:.2f}%' for name, v in by.most_common(12)))
         print(f'wake-ups {label}: {sum(woken.values()) / woken_for:.1f} a second  '
               + '  '.join(f'{name}={count / woken_for:.1f}' for name, count in woken.most_common(12)))
         print(f'thread wake-ups {label}: ' + '  '.join(f'{process}/{thread}={count / woken_for:.1f}'
@@ -1224,8 +1227,6 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         for pid in after:
             anon[names[pid]] += pss(pid, 'Pss_Anon')
         print(f'PSS anon MB {label}: ' + '  '.join(f'{name}={anon[name]:.1f}' for name, _ in memory.most_common(12)))
-        threads = collections.Counter({key: value - threads_before.get(key, 0)
-                                       for key, value in threads_after.items()})
         print(f'thread CPU {label}: ' + '  '.join(f'{process}/{thread}={100 * v / args.seconds:.2f}%'
                                                   for (process, thread), v in threads.most_common(12) if v > 0))
 
