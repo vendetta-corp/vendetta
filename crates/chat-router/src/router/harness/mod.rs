@@ -371,6 +371,8 @@ pub struct Harness {
     pub reject_answer: bool,
     pub answer_receipt: Option<Value>,
     pub question_call: Option<String>,
+    /// The conversations have no transcript of their plugin's.
+    pub unwritten: bool,
     pub sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
     /// Linked documents attach, as on a chat service, up to 1 KiB each.
     pub takes_files: bool,

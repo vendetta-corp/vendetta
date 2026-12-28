@@ -41,6 +41,8 @@ The owner's rules: change only when asked; add new ones here.
 - Two terminals may write one line twice: no lock, as the log takes a record's id once. So each line is
   one appending write and has an id of its own, a call's result too (`CALL:end`). A conversation's
   history to date comes as one new file, never half of it.
+- `session.step.streamed` comes before OpenCode says how a reply ended, also of one stopped, failed or
+  cut off: a reply is written once it is `completed`, or waits for a tool here.
 - Reverted messages stay in the transcript. A message still queued at an interrupt waits for the next
   prompt; only `session.inbox.cancelled` ends it.
 - OpenCode 1 loads `vendetta.ts` through its `server` export, which only says it is too old; under

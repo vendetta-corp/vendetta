@@ -503,7 +503,9 @@ const over = { type: "session.execution.succeeded", data: { sessionID: "ses_a" }
 test("an old conversation is kept whole and in order at once, for the owner alone, with its own times", async () => {
   const dir = folder("kept");
   const old = Array.from({ length: 450 }, (_, n) => [asks(`msg_u${n}`, `<ask> ${n}`), says(`msg_a${n}`, [words(`reply ${n}`)]), idle("succeeded", n)]).flat();
-  const at = await terminal(dir, showing("ses_a", { ses_a: { messages: old } }));
+  const at = await terminal(dir, { route: { type: "home" }, sessions: {} });
+  // Told of it once it runs: too much for an argument on Linux.
+  await at.show(showing("ses_a", { ses_a: { messages: old } }));
   await until(() => kept(dir, "ses_a").length, 901);
   expect(kept(dir, "ses_a")[0]).toEqual({ type: "session", id: "ses_a", cwd: "/w/app" });
   expect(said(dir, "ses_a").slice(0, 4)).toEqual(["user: <ask> 0", "assistant: reply 0: stop", "user: <ask> 1", "assistant: reply 1: stop"]);
@@ -665,6 +667,31 @@ test("a conversation that cannot be read is tried again, and one deleted here co
   }
   await until(() => said(dir, "ses_b"), ["user: b"]);
   expect(kept(dir, "ses_a")).toEqual([]);
+});
+
+test("a reply is kept once how it ended is known, never as whole when it was stopped, failed or cut off", async () => {
+  const dir = folder("ends");
+  const asked = [asks("msg_1", "go")];
+  const at = await terminal(dir, showing("ses_a", { ses_a: { running: true, messages: asked } }));
+  await until(() => said(dir, "ses_a"), ["user: go"]);
+  const step = (type: string) => at.send({ event: { type, data: { sessionID: "ses_a" } } });
+  const kinds = ["user: go"];
+  for (const [n, [extra, stop]] of ([
+    [{ error: { type: "aborted" }, finish: undefined }, "toolUse"], [{ error: { type: "unknown" }, finish: "error" }, "toolUse"],
+    [{ finish: "length" }, "length"], [{}, "stop"],
+  ] as const).entries()) {
+    // The service says first that all was streamed, whatever came of it.
+    const streamed = says(`msg_r${n}`, [words(`half ${n}`)], { finish: undefined, time: { created: T, streamed: T + 1 } });
+    await at.show(showing("ses_a", { ses_a: { running: true, messages: [...asked, streamed] } }));
+    await step("session.step.streamed");
+    await Bun.sleep(20); // sleep-ok: nothing tells that nothing was written
+    expect(said(dir, "ses_a")).toEqual(kinds);
+    asked.push(says(`msg_r${n}`, [words(`half ${n}`)], { ...extra, time: { created: T, streamed: T + 1, completed: T + 2 } }) as any);
+    await at.show(showing("ses_a", { ses_a: { messages: asked } }));
+    await step("error" in extra ? "session.step.failed" : "session.step.ended");
+    kinds.push(`assistant: half ${n}: ${stop}`);
+    await until(() => said(dir, "ses_a"), kinds);
+  }
 });
 
 test("what was said last is kept as the terminal closes", async () => {

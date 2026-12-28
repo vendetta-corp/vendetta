@@ -1175,8 +1175,13 @@ impl Keeper {
         let missed: BTreeSet<Key> = (self.chats.keys())
             .chain(&own)
             .filter(|key| !self.targets.contains_key(key) && !is_sandboxes(key))
-            .filter(|(harness, session)| {
-                history::conversation_deleted(harness, session).unwrap_or(false)
+            .filter(|key| {
+                history::conversation_deleted(&key.0, &key.1).unwrap_or(false)
+                    // Of a terminal opened and closed while no worker ran: no chat, and none recorded.
+                    || (own.contains(key)
+                        && !self.chats.contains_key(key)
+                        && !self.without.contains(&key.0)
+                        && own::is_old(key))
             })
             .cloned()
             .collect();

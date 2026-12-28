@@ -143,7 +143,8 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   Escape in its terminal or Codex's turn is stopped before it, turns 👎 with a "Not delivered" notice (Discord gives
   the notice alone); send it again to retry. Nothing is resent for you.
 - **Replies** from omp, Codex, Claude, OpenCode, and Antigravity come from their transcripts,
-  formatted. An OpenCode terminal that runs without Vendetta's plugin has none: its chat says so.
+  formatted. An OpenCode terminal without Vendetta's plugin, or with an older one, writes none: its chat
+  says so.
 - **While it works**, one message is edited as the agent goes; the apps label it
   Activity. It holds commentary and quoted reasoning:
 

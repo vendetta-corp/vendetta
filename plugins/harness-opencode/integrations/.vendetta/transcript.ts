@@ -77,6 +77,9 @@ export function linesOf(message: Listed): { lines: Line[]; done: boolean } {
       if (!at) return { lines: [], done: false };
       const parts = message.content ?? [];
       const tools = parts.filter(part => part.type === "tool");
+      // Streamed comes first, also of a reply that was stopped, failed or cut off: how it ended comes after.
+      // Only one that waits for a tool here is no end already.
+      if (!time.completed && tools.every(part => part.executed)) return { lines: [], done: false };
       const content = parts.flatMap((part): object[] => part.type === "tool"
         ? [{ type: "toolCall", id: callID(id, part.id!), name: part.name, arguments: shortened(typeof part.state?.input === "object" ? part.state.input : {}) }]
         : !part.text ? [] : part.type === "reasoning" ? [{ type: "thinking", thinking: part.text }]

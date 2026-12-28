@@ -655,6 +655,7 @@ impl Router {
             observed_ms: None,
             cursor,
             supported: None,
+            unplugged_told: false,
             progress: Vec::new(),
             question_id: None,
             question_pending: false,
@@ -1270,27 +1271,53 @@ impl Router {
         Ok(cursor.to_owned())
     }
 
-    /// Says once why a chat stays empty: without the plugin that would write its transcript, no
-    /// conversation is known of its agent.
+    /// Says once why a chat stays empty: its terminal runs without the plugin that writes its
+    /// transcript, or that can't write. Then no conversation is known of its agent, or one it ran a
+    /// turn of has no transcript.
     fn tell_unplugged(
         &mut self,
         index: usize,
         agent: &Agent,
         destination: &Destination,
     ) -> Result<()> {
-        let lasts = (self.unknown_since.get(&agent.process_key))
-            .is_some_and(|since| since.elapsed() >= UNKNOWN_GRACE);
-        if !lasts
-            || !agent.session_id.is_empty()
-            || self.state.topics[index].supported == Some(false)
+        if self.state.topics[index].unplugged_told
             || !self.has(agent.provider.as_str(), Capability::PluginTranscripts)
         {
             return Ok(());
         }
-        self.state.topics[index].supported = Some(false);
+        if agent.session_id.is_empty() {
+            let since = self.unknown_since.get(&agent.process_key);
+            if since.is_none_or(|since| since.elapsed() < UNKNOWN_GRACE) {
+                return Ok(());
+            }
+        } else if !self.stays_unwritten(agent) {
+            return Ok(());
+        }
+        self.state.topics[index].unplugged_told = true;
         self.save()?;
         let name = self.harnesses().name(agent.provider.as_str()).to_owned();
-        self.notice(destination, &format!("Vendetta can't tell which conversation this {name} terminal shows, so what is said in it doesn't come here. Its plugin may be missing: run `vendetta install {}` on that computer, then restart the terminal.", agent.provider))
+        self.notice(destination, &format!("What is said in this {name} terminal doesn't come here: Vendetta's plugin in it is missing, too old, or can't write. Run `vendetta install {}` on that computer, and restart the terminal if this doesn't help.", agent.provider))
+    }
+
+    /// Whether the conversation still has no transcript a while after a turn of it was first seen.
+    fn stays_unwritten(&mut self, agent: &Agent) -> bool {
+        let key = &agent.conversation_key;
+        let ran = matches!(agent.state, AgentState::Running | AgentState::Input);
+        match self.unwritten_since.get(key) {
+            None if ran => {
+                self.unwritten_since
+                    .insert(key.clone(), Some(Instant::now()));
+                return false;
+            }
+            Some(Some(since)) if since.elapsed() >= UNKNOWN_GRACE => {}
+            _ => return false,
+        }
+        let read = self.call("read_agent_messages", json!({"id": agent.id}));
+        let unwritten = read.map(|read| read["id"] == agent.id && read["unwritten"] == true);
+        // Once it is there it stays; one that can't be read now is asked for again.
+        let next = unwritten.is_err().then(Instant::now);
+        self.unwritten_since.insert(key.clone(), next);
+        unwritten.unwrap_or(false)
     }
 
     /// The topic keeps its last known state until Unknown outlasts the grace.

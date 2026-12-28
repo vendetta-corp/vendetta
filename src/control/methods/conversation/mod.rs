@@ -179,8 +179,11 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             }
         }
     }
+    let unwritten = result.path.is_none()
+        && vendetta_agents::agents::harness::capabilities(&provider).plugin_transcripts;
     Ok(serde_json::to_value(AgentMessages {
         id: args.id,
+        unwritten,
         cursor: result.cursor,
         messages,
         supported: result.supported,

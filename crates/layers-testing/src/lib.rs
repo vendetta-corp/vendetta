@@ -34,8 +34,8 @@ pub const RECORDED: &str = "recorded";
 pub const WATCHED: &str = "watched";
 
 /// The harness the tests of what the worker does for a harness that keeps its
-/// conversations' titles in a store and no transcripts (as OpenCode) reach:
-/// each title is `$FIXTURE_AGENT_DIR/titles/<id>`.
+/// conversations in a store, whose transcripts Vendetta's plugin writes (`plugin_transcripts`, as
+/// OpenCode), reach: the fixture's transcripts, and each title is `$FIXTURE_AGENT_DIR/titles/<id>`.
 pub const STORED: &str = "stored";
 
 /// The harness the tests of what the worker does for a harness that titles its
@@ -416,10 +416,29 @@ impl Plugin for Stored {
             "id": STORED,
             "name": "Stored",
             "icon": {"glyph": "T", "fallback": "Stored", "color": "#56789a"},
-            "capabilities": ["conversation_titles"],
+            "capabilities": ["conversation_titles", "transcripts", "plugin_transcripts"],
             "detect": {"names": ["stored-agent"]},
         }))
         .unwrap()
+    }
+    fn session_roots(&self, home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+        fixture::Fixture.session_roots(home)
+    }
+    fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
+        fixture::Fixture.session_layout(id)
+    }
+    fn session_header(
+        &self,
+        reader: &mut dyn std::io::BufRead,
+        id: &str,
+    ) -> Option<(String, String)> {
+        fixture::Fixture.session_header(reader, id)
+    }
+    fn stops_turn(&self, value: &serde_json::Value) -> bool {
+        fixture::Fixture.stops_turn(value)
+    }
+    fn user_text(&self, value: &serde_json::Value) -> Option<String> {
+        fixture::Fixture.user_text(value)
     }
     fn stored_title(&self, id: &str) -> Option<String> {
         std::fs::read_to_string(stored_titles()?.join(id)).ok()

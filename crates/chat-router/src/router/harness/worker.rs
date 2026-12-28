@@ -685,6 +685,7 @@ pub fn open_with(
                         batch(cursor.as_deref().unwrap_or("baseline"), &[], false)
                     });
                 result["id"] = args["id"].clone();
+                result["unwritten"] = json!(harness.unwritten);
                 Ok(result)
             }
             "read_agent_progress" => {

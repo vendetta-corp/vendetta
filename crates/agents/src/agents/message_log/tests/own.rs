@@ -196,10 +196,31 @@ fn a_transcript_goes_with_its_chat_also_when_no_worker_saw_the_deletion() {
     let mut keeper = own.keeper(&["ses_b"]);
     keeper.delete_noted().unwrap();
     keeper.delete_missed().unwrap();
-    assert_eq!(own::kept(), [session("ses_b")]);
+    assert_eq!(own::kept(), BTreeSet::from([session("ses_b")]));
     assert!(!Own::path("ses_a").with_extension("").exists());
     let chats: Vec<_> = keeper.chats.keys().cloned().collect();
     assert_eq!(chats, [session("ses_b")]);
+
+    // Of a terminal opened and closed while the worker was off: nothing else knows it.
+    let old = std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60);
+    for (id, old) in [
+        ("ses_b", Some(old)),
+        ("ses_lone", Some(old)),
+        ("ses_new", None),
+    ] {
+        Own::write(id, WRITTEN);
+        for path in [Own::path(id), Own::path(id).with_extension("")] {
+            let file = fs::File::open(path).unwrap();
+            if let Some(old) = old {
+                file.set_modified(old).unwrap();
+            }
+        }
+    }
+    drop(keeper);
+    let mut keeper = own.keeper(&[]);
+    keeper.delete_missed().unwrap();
+    let left = ["ses_b", "ses_new"].map(session);
+    assert_eq!(own::kept(), BTreeSet::from(left));
 }
 
 /// OpenCode keeps what is queued when a turn is stopped, for its next prompt: unlike Codex, whose

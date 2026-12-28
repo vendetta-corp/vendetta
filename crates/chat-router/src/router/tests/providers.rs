@@ -227,7 +227,7 @@ fn a_chat_whose_terminal_runs_without_the_plugin_says_so_once() {
         let sent = &harness.lock().sent;
         let texts = sent.iter().filter_map(|message| message["text"].as_str());
         texts
-            .filter(|text| text.contains("run `vendetta install opencode`"))
+            .filter(|text| text.contains("Run `vendetta install opencode`"))
             .count()
     };
     {
@@ -254,4 +254,38 @@ fn a_chat_whose_terminal_runs_without_the_plugin_says_so_once() {
     lasts(&mut router);
     router.tick().unwrap();
     assert_eq!(told(&harness), 1, "a restart says it no second time");
+}
+
+#[test]
+fn a_chat_whose_terminal_has_an_older_plugin_says_so_once_a_turn_left_no_transcript() {
+    let told = |harness: &Arc<Mutex<Harness>>| {
+        let sent = &harness.lock().sent;
+        let texts = sent.iter().filter_map(|message| message["text"].as_str());
+        texts
+            .filter(|text| text.contains("Run `vendetta install opencode`"))
+            .count()
+    };
+    let lasts = |router: &mut Router| {
+        for since in router.unwritten_since.values_mut().flatten() {
+            *since = Instant::now() - UNKNOWN_GRACE;
+        }
+    };
+    for unwritten in [true, false] {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().agents[0]["provider"] = json!("opencode");
+        harness.lock().unwritten = unwritten;
+        router.tick().unwrap();
+        // One saved as unsupported before was told nothing.
+        router.state.topics[0].supported = Some(false);
+        // Nothing was said in it yet, so it has none.
+        assert!(router.unwritten_since.is_empty());
+        harness.lock().agents[0]["state"] = json!("running");
+        router.tick().unwrap();
+        assert_eq!(told(&harness), 0);
+        for _ in 0..2 {
+            lasts(&mut router);
+            router.tick().unwrap();
+        }
+        assert_eq!(told(&harness), usize::from(unwritten));
+    }
 }
