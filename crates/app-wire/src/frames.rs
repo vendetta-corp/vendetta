@@ -785,7 +785,10 @@ pub struct LogArgs {
     /// The computer, for all but `computers`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
-    /// `page`'s and `delete`'s chat.
+    /// `computers`: also who shares chats with the owner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub people: bool,
+    /// `page`'s and `delete`'s chat, and that of a `file` someone shares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
     /// `chats`: those after this one, its `ts` and `id`.

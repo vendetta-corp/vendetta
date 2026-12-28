@@ -24,11 +24,19 @@ pub struct LogEpoch {
     pub until: Rev,
 }
 
+/// What the `worker` of a person who shares chats begins with; the rest is their name.
+const PERSON: &str = "person:";
+
+/// Whose chats `worker` names, where someone shares them. An app keeps nothing of those on the device.
+pub fn shared_by(worker: &str) -> Option<&str> {
+    worker.strip_prefix(PERSON)
+}
+
 /// A computer whose chats can be read here: `computers`' answer lists them.
 #[typeshare]
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogComputer {
-    /// Its worker's ID, empty for one with no coordinator.
+    /// Its worker's ID, empty for one with no coordinator; `person:NAME` for who shares chats.
     pub worker: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -52,6 +60,9 @@ pub struct LogComputer {
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogComputers {
     pub computers: Vec<LogComputer>,
+    /// Who shares chats could not be asked for: those not here may still.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partly: bool,
 }
 
 /// A kept chat, whatever its age.

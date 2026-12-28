@@ -1506,10 +1506,10 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 
 `log {request, action, args}` replies `log_result {request, action, ok, value?, message?}`:
 
-- `computers` → `{computers: [{worker, name?, at?, as_of?, failed?, earlier}]}`: `as_of` is when one that can't be
+- `computers {people?}` → `{computers: [{worker, name?, at?, as_of?, failed?, earlier}], partly?}`: `as_of` is when one that can't be
   reached was last there; one that `failed` can't be read now. `earlier` counts the logs it lost that are read
   here with it: when it differs from before, here or in `changes`,
-  read its `chats` again.
+  read its `chats` again. With `people`, also [who shares chats](#shared-chats-from-the-log).
 - `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
   one's `[ts, id]`. `fleet_key` names a chat's conversation, as a live chat's does: of two with one, the
   later told is it, the other from a log that was lost.
@@ -1519,7 +1519,7 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 - `changes {worker, at, open}` → `{rows, chats, gone, at, more, earlier}`: what is new after the place `at`,
   with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
   far. `anew`: read that computer's chats again.
-- `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
+- `file {worker, chat?, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
 - `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does;
   refused, with why in `message`, while it works or its computer is off.
 
@@ -1533,6 +1533,20 @@ the row again in `changes`, with the same `rev`.
 
 `log {worker?}` tells a connection that asked for the log that `worker`'s, or any, has something new:
 once, until it asks again.
+
+#### Shared chats from the log
+
+A chat someone shares is read from their own log, as `worker` `person:NAME`, by the same actions; their
+computer checks at every request that the chat is shared.
+
+- **Nothing of it is kept on the device:** not its rows, nor its files, for which `file` names the `chat`.
+- `computers {people: true}` lists them. One who is away has `as_of` or `failed`: keep what is on screen. One
+  who shares nothing any more is missing, and their chats go. With `partly`, somebody who is missing was not
+  asked: keep theirs too.
+- Their topics have `shared_log` in place of `log`; all of the next section holds for it.
+- News of them (`log {worker: "person:NAME"}`) goes only to a connection that asked for people.
+- An app takes at most 5,000 chats of one person, and pictures of up to 32 MB.
+- `delete` is refused: only who shares a chat can delete it.
 
 #### A live chat from the log
 

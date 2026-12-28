@@ -1,5 +1,5 @@
 // The message log's mock (docs/app-protocol.md, "The message log"): two computers' chats, one of which can't be
-// reached, with changes, pages and a stored picture. `/log/…` moves it as a test asks.
+// reached, with changes, pages and a stored picture, and what a person shares. `/log/…` moves it as a test asks.
 import type { J } from "./base";
 import { now, sockets } from "./base";
 import { emit, out } from "./engine";
@@ -9,6 +9,7 @@ const minute = 60_000;
 const day = 24 * 60 * minute;
 const DESK = "w-desk";
 const ATTIC = "w-attic";
+const ANA = "person:ana";
 /** Rows a page brings at most. */
 const PAGE = 50;
 /** A 1 × 1 PNG, sent in two parts. */
@@ -70,6 +71,17 @@ export function resetLog() {
 }
 resetLog();
 
+/** Ana shares a chat with a picture, or shares nothing. */
+function share(on: boolean) {
+  computers = computers.filter((c) => c.worker !== ANA);
+  if (!on) return;
+  const ana: Computer = { worker: ANA, name: "Ana", epoch: "ana-1", rev: 0, chats: new Map(), rows: [], gone: [] };
+  computers.push(ana);
+  chat(ana, "c-ana", { title: "Garden plan", project: "garden" });
+  row(ana, "c-ana", "message", now - 9 * minute, { text: "This is the garden", from: "owner", files: [{ hash: "ab12", size: PICTURE.length, mime: "image/png" }] });
+  row(ana, "c-ana", "reply", now - 8 * minute, { text: "Plant the beans in May." });
+}
+
 const place = (computer: Computer) => ({ epoch: computer.epoch, rev: computer.rev, seen: computer.rev });
 const wireChat = ({ rev: _, ...listed }: J) => listed;
 
@@ -78,7 +90,7 @@ export function handleLog(ws: unknown, frame: J) {
   const answer = (value: J) => out(ws, JSON.stringify({ type: "log_result", request: frame.request, action: frame.action, ok: true, value }));
   const refuse = (message: string) => out(ws, JSON.stringify({ type: "log_result", request: frame.request, action: frame.action, ok: false, message }));
   const args: J = frame.args ?? {};
-  if (frame.action === "computers") return answer({ computers: computers.map((c) => ({ worker: c.worker, name: c.name, ...(c.failed ? { failed: true } : { at: place(c) }), ...(c.as_of ? { as_of: c.as_of } : {}) })) });
+  if (frame.action === "computers") return answer({ computers: computers.filter((c) => args.people || c.worker !== ANA).map((c) => ({ worker: c.worker, name: c.name, ...(c.failed ? { failed: true } : { at: place(c) }), ...(c.as_of ? { as_of: c.as_of } : {}) })) });
   const computer = computers.find((c) => c.worker === args.worker);
   if (!computer) return refuse("No such computer");
   if (computer.failed) return refuse("The log can't be read");
@@ -105,6 +117,7 @@ export function handleLog(ws: unknown, frame: J) {
     }
     case "file": {
       if (args.hash !== "ab12") return answer({});
+      if (computer.worker === ANA && args.chat !== "c-ana") return refuse("No such chat");
       const offset = args.offset ?? 0;
       return answer({ data: PICTURE.subarray(offset, offset ? undefined : 40).toString("base64") });
     }
@@ -117,7 +130,7 @@ export function handleLog(ws: unknown, frame: J) {
 export const chatLines = () => [...lines.values()];
 
 function line(topic: string, fields: J = {}): J {
-  const { chat: id } = topics[topic].log;
+  const { chat: id } = topics[topic].log ?? topics[topic].shared_log;
   const held = computers.flatMap((c) => [...c.chats.values()]).find((c) => c.id === id)!;
   const made: J = { topic, active_ms: held.ts, unread: 0, read_n: 0, preview: "", ...lines.get(topic), newest_n: held.n, log_chat: id, ...fields };
   lines.set(topic, made);
@@ -126,7 +139,7 @@ function line(topic: string, fields: J = {}): J {
 
 /** `read` of a chat drawn from the log: both marks move. */
 export function readLine(read: J) {
-  if (!read.topic || !lines.has(read.topic) || read.log_chat !== topics[read.topic]?.log?.chat) return;
+  if (!read.topic || !lines.has(read.topic) || read.log_chat !== (topics[read.topic]?.log ?? topics[read.topic]?.shared_log)?.chat) return;
   // One read further down stays unread.
   const all = Number(read.n) >= Number(line(read.topic).newest_n);
   emit({ type: "chat_line", ...line(read.topic, { read_n: read.n, ...(all ? { unread: 0 } : {}) }) });
@@ -142,7 +155,7 @@ function tell(worker: string) {
  * `/log/delete?chat=&anew=` a chat goes, with `anew` in a log read anew, which tells of none; `/log/behind?worker=&on=` a server
  * without the newest; `/log/live?topic=&chat=` the app's chat is drawn from this one, without `chat` from its messages; `/log/row?chat=&row=` a row is
  * written, or with its `key` changed, `{kind, text, from, source, line, waits, …}`; `/log/message?message=` a live message, or with its `id` an edit;
- * `/log/line?topic=&unread=&preview=` what the list says of it; `/log/fail?worker=&on=&older=` a log, or its older rows, that can't be read; `/log/reach?worker=&as_of=` a computer that can (no `as_of`) or can't be reached.
+ * `/log/share?on=` Ana shares a chat, or nothing; `/log/line?topic=&unread=&preview=` what the list says of it; `/log/fail?worker=&on=&older=` a log, or its older rows, that can't be read; `/log/reach?worker=&as_of=` a computer that can (no `as_of`) or can't be reached.
  */
 export function logRoute(url: URL): Response | undefined {
   if (!url.pathname.startsWith("/log/")) return undefined;
@@ -166,8 +179,14 @@ export function logRoute(url: URL): Response | undefined {
   }
   if (url.pathname === "/log/live" && !of) {
     delete topics[topic].log;
+    delete topics[topic].shared_log;
     lines.delete(topic);
     emit({ type: "topic", topic: topics[topic] });
+    return new Response("ok");
+  }
+  if (url.pathname === "/log/share") {
+    share(url.searchParams.get("on") === "1");
+    tell(ANA);
     return new Response("ok");
   }
   const computer = computers.find((c) => c.worker === url.searchParams.get("worker") || c.chats.has(of));
@@ -178,7 +197,7 @@ export function logRoute(url: URL): Response | undefined {
       if (url.searchParams.has("anew")) computer.epoch += "+";
       break;
     case "/log/live":
-      topics[topic].log = { worker: computer.worker, chat: of };
+      topics[topic][computer.worker === ANA ? "shared_log" : "log"] = { worker: computer.worker, chat: of };
       // What was sent before a server names rows comes as history.
       for (const m of messages) if (m.topic === topic) m.history = true;
       emit({ type: "topic", topic: topics[topic] });
