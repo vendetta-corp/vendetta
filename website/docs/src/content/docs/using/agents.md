@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -209,6 +209,19 @@ A Claude agent whose state Vendetta has lost for two minutes is restarted by the
 note in its chat, once its last turn is over, its background work has ended, and its prompt is
 empty; at most once in 30 minutes. Messages wait meanwhile. One you started by hand in a terminal
 is left alone: a note in its chat says so, and **Restart agent** brings it back.
+
+## A folder that moved
+
+A Claude Code conversation goes on in the folder it began in. After you renamed or moved that
+folder, say where it is now:
+
+```sh
+vendetta agent resume KEY --cwd ~/projects/new-name
+```
+
+The whole conversation goes on there, in the same transcript, and so does every later resume:
+yours, a message to it, a schedule, or the one after an idle stop. Only you can do this, not an
+agent, and not for one a `vendetta.toml` declares, which runs where that file says.
 
 ## Usage limits
 
