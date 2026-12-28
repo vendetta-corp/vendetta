@@ -159,6 +159,8 @@ pub struct Coordinator {
     /// The workers' lists joined here.
     pub joined: Arc<super::joined::Joined>,
     /// Its own plugins that hear events.
+    /// The coordinator stops, and its plugins ended: every link ends.
+    pub(super) links_end: std::sync::atomic::AtomicBool,
     pub(super) subscribers: Arc<Subscribers>,
     /// Where its ntfy delivers the workers' alerts (`served.rs`).
     pub delivering: super::served::Delivering,
@@ -282,6 +284,7 @@ pub fn serve() -> Result<()> {
         )?),
         runs_app: vendetta_plugins::enabled_plugins(&super::plugins::plugins(&config)?)
             .any(|(name, _)| name == vendetta_plugins::APP),
+        links_end: Default::default(),
         app_relay: Default::default(),
         relays: Default::default(),
         app_waits: Default::default(),
@@ -447,7 +450,11 @@ pub fn serve() -> Result<()> {
         if let Some(signal) = stopping() {
             // Said, so a coordinator that ended is never a mystery in its log.
             eprintln!("Coordinator: stopping on {signal}");
+            // The links outlast the plugins: the app hears of no computer that is away
+            // only because this stops, and its calls on their way are answered.
             coordinator.plugins_supervisor.lock().unwrap().clear();
+            coordinator.registry.stopping();
+            coordinator.links_end.store(true, Ordering::Release);
             handover_on_stop(&coordinator);
             return Ok(());
         }

@@ -6,7 +6,7 @@
 
 use super::{
     Line, Own,
-    serve::{Coordinator, FOLDERS, Slot, SuspendedPipeEntry, TICK, prepare, send, stopping},
+    serve::{Coordinator, FOLDERS, Slot, SuspendedPipeEntry, TICK, prepare, send},
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -543,7 +543,10 @@ impl Told {
             self.installs = Some(installs.version);
             link.send(&Line::Other(Own::Installs(installs)))?;
         }
-        Ok(stopping().is_none() && coordinator.registry.holds(id, at.session))
+        Ok(!coordinator
+            .links_end
+            .load(std::sync::atomic::Ordering::Acquire)
+            && coordinator.registry.holds(id, at.session))
     }
 }
 
