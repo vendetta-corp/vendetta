@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use vendetta_protocol::rpc::projects::{CHATS_ID, HOST, ProjectRecord};
+use vendetta_protocol::rpc::projects::{CHATS_ID, CheckoutState, HOST, ProjectRecord};
 
 /// The most records one sandbox reports.
 pub const MAX_RECORDS: usize = 256;
@@ -99,6 +99,11 @@ impl Own {
         }
     }
 
+    /// Whether the checkout at `path` is the clone itself, not something in it.
+    fn is_clone(&self, path: &str) -> bool {
+        Path::new(path) == self.clone
+    }
+
     /// The id the host keys `id` by, for something in checkout `path`.
     fn id(&self, id: &str, path: Option<&str>) -> Option<String> {
         let id = project_id(&self.name, id)?;
@@ -119,9 +124,10 @@ impl Own {
 
 /// The sandbox's records, as checkouts on this sandbox: each record's id
 /// keyed as the host keys it, its checkouts its own (`host` there) only.
+/// What it holds of its own project in several records is one here.
 pub fn records(own: &Own, listed: &Value) -> Vec<ProjectRecord> {
     let sandbox = own.name.as_str();
-    let mut records = Vec::new();
+    let mut records: Vec<ProjectRecord> = Vec::new();
     for item in listed["projects"].as_array().into_iter().flatten() {
         if records.len() >= MAX_RECORDS {
             break;
@@ -149,15 +155,17 @@ pub fn records(own: &Own, listed: &Value) -> Vec<ProjectRecord> {
         // from which a launch makes the sandbox again once it is gone.
         if own.own_id.as_deref() == Some(id.as_str()) {
             record.name = sandbox.to_owned();
+            // A repository inside the clone is not what the sandbox is made from.
+            let whole = record.checkouts.iter().any(|it| own.is_clone(&it.path));
             record.origin = record
                 .id
                 .strip_prefix("git:")
+                .filter(|_| whole)
                 .map(|normalized| format!("https://{normalized}"));
         } else {
             record.origin = None;
         }
         record.id = id;
-        record.checkouts.truncate(MAX_CHECKOUTS);
         for checkout in &mut record.checkouts {
             checkout.place = sandbox.to_owned();
         }
@@ -166,7 +174,25 @@ pub fn records(own: &Own, listed: &Value) -> Vec<ProjectRecord> {
         record.default_place = sandbox.to_owned();
         // Its file is the host's to read and trust (#40 T4).
         record.file = None;
-        records.push(record);
+        // The clone's old `local:` record beside its `git:` one, or another
+        // repository inside it: the same project here.
+        if let Some(held) = records.iter_mut().find(|held| held.id == record.id) {
+            held.origin = held.origin.take().or(record.origin);
+            held.checkouts.append(&mut record.checkouts);
+        } else {
+            records.push(record);
+        }
+    }
+    for record in &mut records {
+        if own.own_id.as_deref() == Some(record.id.as_str()) {
+            // The clone first, and of a folder held twice the one still there.
+            record
+                .checkouts
+                .sort_by_key(|it| (!own.is_clone(&it.path), it.state != CheckoutState::Present));
+            let mut seen = std::collections::HashSet::new();
+            record.checkouts.retain(|it| seen.insert(it.path.clone()));
+        }
+        record.checkouts.truncate(MAX_CHECKOUTS);
     }
     records
 }
@@ -280,6 +306,44 @@ mod tests {
                                    "checkout": {"place": "host", "path": "/s/m/api"}});
         place_entry(&lab(Some(own)), &mut elsewhere);
         assert_eq!(elsewhere["project_id"], "git:h.dev/o/api");
+    }
+
+    /// Its clone was a plain folder once, and holds another repository: whichever
+    /// the sandbox lists last, one project points at the clone and its origin.
+    #[test]
+    fn what_a_sandbox_holds_of_its_own_project_is_one_record() {
+        vendetta_agents::agents::above::stand_in();
+        let gone = json!({"id": "local:host:ab", "name": "lab",
+            "checkouts": [{"place": "host", "path": "/s/m/lab", "state": "gone"}]});
+        let clone = json!({"id": "git:h.dev/o/lab", "name": "lab-repo",
+            "checkouts": [{"place": "host", "path": "/s/m/lab"}, {"place": "host", "path": "/s/m/lab/.wt/a", "worktree": true}]});
+        let inside = json!({"id": "git:h.dev/o/tool", "name": "tool",
+            "checkouts": [{"place": "host", "path": "/s/m/lab/vendor/tool"}]});
+        let other = json!({"id": "local:host:cd", "name": "other",
+            "checkouts": [{"place": "host", "path": "/s/m/x"}]});
+        let own = "local:lab:00ff";
+        for order in [
+            [&gone, &clone, &inside, &other],
+            [&inside, &other, &clone, &gone],
+            [&clone, &inside, &gone, &other],
+        ] {
+            let records = records(&lab(Some(own)), &json!({"projects": order}));
+            assert_eq!(records.len(), 2, "{records:?}");
+            let lab = records.iter().find(|it| it.id == own).unwrap();
+            assert_eq!(lab.name, "lab");
+            assert_eq!(lab.origin.as_deref(), Some("https://h.dev/o/lab"));
+            assert_eq!(lab.checkouts[0].path, "/s/m/lab");
+            assert_eq!(lab.checkouts[0].state, CheckoutState::Present);
+            let mut paths: Vec<_> = lab.checkouts.iter().map(|it| it.path.as_str()).collect();
+            paths.sort_unstable();
+            assert_eq!(
+                paths,
+                ["/s/m/lab", "/s/m/lab/.wt/a", "/s/m/lab/vendor/tool"]
+            );
+        }
+        // Without the clone's own record, no other repository gives the origin.
+        let records = records(&lab(Some(own)), &json!({"projects": [inside]}));
+        assert_eq!((records.len(), &records[0].origin), (1, &None));
     }
 
     #[test]
