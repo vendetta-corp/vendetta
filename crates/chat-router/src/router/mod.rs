@@ -102,6 +102,8 @@ mod delivery_timeout;
 mod events;
 #[path = "../fence_expiry.rs"]
 mod fence_expiry;
+#[path = "../hearing.rs"]
+mod hearing;
 #[path = "../histories.rs"]
 mod histories;
 #[path = "../idle_timeout.rs"]
@@ -478,6 +480,8 @@ pub struct Router {
     pub receipts: receipts::Receipts,
     #[cfg(not(feature = "testing"))]
     pub(crate) receipts: receipts::Receipts,
+    /// The recordings its waiting messages lack the words of.
+    pub(super) hearing: hearing::Hearings,
     /// Chats other people share with this one, and shares that ended.
     shared: shared::Shared,
     /// While the worker holds agents' alerts until this transport shows their
@@ -685,6 +689,7 @@ impl Router {
             notes: notes::Notes::default(),
             person_notes: person_notes::PersonNotes::default(),
             receipts,
+            hearing: Default::default(),
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),

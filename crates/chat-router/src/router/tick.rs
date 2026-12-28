@@ -29,6 +29,7 @@ impl Router {
         self.deliver_notes();
         self.deliver_person_notes();
         self.deliver_receipts();
+        self.hear();
         crate::trace::phase("deliveries");
         // What keeps messaging blocked this tick, each source with its first error: the
         // tick's error names them, never a message's content.

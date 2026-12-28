@@ -859,6 +859,19 @@ pub fn open_with(
                 }
                 Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
             }
+            "hear_prompt" => {
+                harness.heard.push(args["came"].clone());
+                ensure!(!harness.fail_hearing, "Lost hearing receipt");
+                let waits = matches!(args["came"].as_str(), Some("goes" | "away"));
+                if !waits {
+                    for prompt in &mut harness.prompts {
+                        if prompt["prompt"] == args["prompt"] {
+                            prompt["recordings"] = json!([]);
+                        }
+                    }
+                }
+                Ok(json!({"prompt": args["prompt"], "waits": waits}))
+            }
             "cancel_prompt" => Ok(harness
                 .cancel_reply
                 .clone()

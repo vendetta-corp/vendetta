@@ -34,6 +34,7 @@ mod expiry;
 mod fleet_keys;
 mod guards;
 mod health;
+mod hearing;
 mod held_approvals;
 mod held_commands;
 mod held_passing;

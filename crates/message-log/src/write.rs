@@ -188,38 +188,40 @@ impl Log {
     /// Changes the words of a message that still waits, and what its row says besides, at once.
     pub fn rewrite(&mut self, chat: &str, key: i64, text: &str, data: &str) -> Result<Row> {
         self.disk.accepts()?;
-        let no = self.waits(chat, key)?;
-        let writing = self.begin()?;
-        let rev = next_rev(&writing)?;
-        writing
-            .prepare_cached(
-                "UPDATE row SET text = ?3, data = ?4, rev = ?5 WHERE chat = ?1 AND key = ?2",
-            )?
-            .execute(params![no, key, text, data, rev])?;
-        let row = by_key(&writing, no, key)?;
-        writing.commit()?;
-        Ok(row)
+        let set = "text = ?3, rev = ?4, data = ?5";
+        self.update(chat, key, set, &[text, data])
     }
 
-    /// The number of `chat`, whose message `key` still waits.
-    fn waits(&self, chat: &str, key: i64) -> Result<i64> {
-        let no = chat_no(&self.db, chat)?;
-        match by_key(&self.db, no, key)?.state.ok_or(Error::NoRow)? {
-            State::Waiting => Ok(no),
-            now => Err(Error::Settled(now)),
-        }
+    /// Gives a message that still waits its words and what its row says besides, at once; it waits
+    /// for no reason any more.
+    pub fn complete(&mut self, chat: &str, key: i64, text: &str, data: &str) -> Result<Row> {
+        self.disk.accepts()?;
+        let set = "text = ?3, rev = ?4, data = ?5, why = NULL";
+        self.update(chat, key, set, &[text, data])
     }
 
     /// Sets the `column` of a message that still waits.
     fn change(&mut self, chat: &str, key: i64, column: &str, to: &str) -> Result<Row> {
-        let no = self.waits(chat, key)?;
+        self.update(chat, key, &format!("{column} = ?3, rev = ?4"), &[to])
+    }
+
+    /// Of a message that still waits: `set`, with the first of `to` as `?3` and the rest from `?5` on.
+    fn update(&mut self, chat: &str, key: i64, set: &str, to: &[&str]) -> Result<Row> {
+        let no = chat_no(&self.db, chat)?;
+        let now = by_key(&self.db, no, key)?.state.ok_or(Error::NoRow)?;
+        if now != State::Waiting {
+            return Err(Error::Settled(now));
+        }
         let writing = self.begin()?;
         let rev = next_rev(&writing)?;
+        let mut values: Vec<rusqlite::types::Value> =
+            vec![no.into(), key.into(), to[0].to_owned().into(), rev.into()];
+        values.extend(to[1..].iter().map(|to| (*to).to_owned().into()));
         writing
             .prepare_cached(&format!(
-                "UPDATE row SET {column} = ?3, rev = ?4 WHERE chat = ?1 AND key = ?2"
+                "UPDATE row SET {set} WHERE chat = ?1 AND key = ?2"
             ))?
-            .execute(params![no, key, to, rev])?;
+            .execute(rusqlite::params_from_iter(values))?;
         let row = by_key(&writing, no, key)?;
         writing.commit()?;
         Ok(row)

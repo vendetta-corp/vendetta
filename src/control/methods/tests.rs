@@ -483,7 +483,7 @@ const ANY_PLUGIN: &str = "
     deliver_notifications dictation_state disable_schedule edit_prompt enable_schedule
     expose_public expose_report expose_sync expose_targets fleet_resources focus_agent
     focus_sandbox_agent focus_window git_login git_report git_targets harness_call
-    harness_logo harnesses hello hold_alerts host_calls host_list host_options host_reply
+    harness_logo harnesses hear_prompt hello hold_alerts host_calls host_list host_options host_reply
     host_take idle_agent_status interrupt_agent jobs kill_agent launch_options lease_fence
     leave_share list_agents list_history list_order list_projects list_releases
     list_sandboxes list_schedules list_tmux_sessions list_workers live live_end live_set
@@ -1517,7 +1517,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 183);
+    assert_eq!(seen.len(), 184);
 }
 
 #[test]

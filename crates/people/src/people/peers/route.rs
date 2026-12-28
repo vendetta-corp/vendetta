@@ -56,7 +56,15 @@ const WRAPPING: Wrapping = Wrapping {
     prompt: |_, id| id.to_owned(),
     prompt_of: |_| None,
     marker: "peer",
-    removed: &["image_refs", "local_root", "cwd", "share", "shares"],
+    // Its words are rewritten on their way there: a recording's place in them would not fit.
+    removed: &[
+        "image_refs",
+        "local_root",
+        "cwd",
+        "share",
+        "shares",
+        "saves_voice",
+    ],
     emptied: &[],
 };
 
@@ -910,7 +918,7 @@ mod tests {
     fn what_a_person_returns_names_only_their_own() {
         let mine = conversation("a");
         let mut value = json!({"conversation_key": mine, "managers": ["not a key"],
-            "cwd": "/home/georgi/x", "image_refs": ["/x.png"],
+            "cwd": "/home/georgi/x", "image_refs": ["/x.png"], "saves_voice": true,
             "members": [mine, "junk"],
             "early_keys": [mine, "junk"],
             "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "sandbox": "groceries"}});
@@ -922,6 +930,7 @@ mod tests {
         assert_eq!(value["managers"], json!([]));
         assert!(value.get("cwd").is_none());
         assert!(value.get("image_refs").is_none());
+        assert!(value.get("saves_voice").is_none());
         assert_eq!(value["members"].as_array().unwrap().len(), 1);
         assert_eq!(value["early_keys"], json!([value["conversation_key"]]));
         assert_eq!(value["final_reference"]["peer"], "georgi");

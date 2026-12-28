@@ -209,6 +209,10 @@ pub struct Kept {
     /// The files its text names ([`attached`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Those whose words its text lacks yet, and where they go: beside the text, which has no mark
+    /// there. Until it has them it goes nowhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recordings: Vec<vendetta_protocol::rpc::conversation::Recording>,
 }
 
 /// A message of the inbox, as its row was when it was read.
@@ -567,6 +571,29 @@ impl Message {
     /// back ([`given_back`]).
     pub fn wait(&self, why: InputBlockReason) -> Result<bool, Error> {
         self.settle(State::Waiting, Some(&code(why)))
+    }
+
+    /// It has all its words now, `text`: both are written at once. Whether it still waited for them.
+    pub fn heard(&self, text: &str) -> Result<bool, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let Some(row) = log.sent(&self.request)? else {
+            return Ok(false);
+        };
+        let data = row.data.as_deref();
+        let Some(kept) = kept_in(data).filter(|kept| !kept.recordings.is_empty()) else {
+            return Ok(false);
+        };
+        let kept = Kept {
+            recordings: Vec::new(),
+            ..kept
+        };
+        let data = data_with(data, KEPT, json!(kept));
+        match log.complete(&self.chat, self.key, text, &data) {
+            Ok(_) => Ok(true),
+            Err(Error::Settled(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Its harness ran it, and wrote nothing of it: a panel's answer, which only Vendetta gave.
