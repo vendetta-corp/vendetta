@@ -529,9 +529,16 @@ pub(super) struct Poll {
     #[serde(default)]
     pub(super) turn: bool,
 }
+/// Where a poll left open is answered.
+pub(super) enum Asked {
+    /// The event of this number, on the Mod's pipe.
+    Pipe(u64),
+    /// A request on the control socket, from a Mod of the release before.
+    Http(UnixStream),
+}
 /// The Mod's poll, left unanswered until a command comes for it.
 pub(super) struct Held {
-    pub(super) stream: UnixStream,
+    pub(super) asked: Asked,
     pub(super) since: Instant,
     pub(super) long: bool,
     pub(super) turn: bool,

@@ -28,7 +28,8 @@ use std::{
 };
 use vendetta_people::people::remote::{SECTIONS, sort_history, sort_overview, text};
 use vendetta_protocol::{
-    Event, peer_identity, rpc::overview::Dashboard, worker_identity, worker_key,
+    Event, peer_identity, rpc::coordinator::HARNESSES_PROTOCOL, rpc::overview::Dashboard,
+    worker_identity, worker_key,
 };
 
 /// The newest notes kept.
@@ -889,6 +890,15 @@ fn projects(coordinator: &Coordinator, copies: &[Copy]) -> Value {
     let known = coordinator.projects.places(&coordinator.registry.list());
     let mut listing = json!({"projects": [], "runs": []});
     joins::projects(&mut listing, answered, unanswered.collect(), &known, &runs);
+    let apart = records
+        .iter()
+        .filter(|record| record.run.is_some() || record.made());
+    let apart: Vec<String> = apart.map(|record| record.id.clone()).collect();
+    // An app's launch goes to one worker, which may not know the place yet in an update.
+    let knows = |id: &str| (coordinator.registry).speaks(id, HARNESSES_PROTOCOL);
+    if super::plugins::pick(coordinator).is_some_and(|(id, _)| knows(&id)) {
+        joins::offer_auto(&mut listing, &apart);
+    }
     listing
 }
 

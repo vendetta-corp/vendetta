@@ -2,12 +2,14 @@
 """`vendetta agent create --place auto`, on owned processes only: an owned coordinator and three
 owned workers, each with its own tmux server and fixture agents (never a real provider). `a` has a
 checkout of one fixture repository, `b` none, and `c` lacks the harness. The computers take turns:
-`a` starts one in its checkout, `b` clones the project first, and `c` is passed over. Then `b` takes
+`a` starts one in its checkout, `b` clones the project first, and `c` is passed over. Then the
+example plugin of docs/plugins.md picks the one with the fewest agents instead. At last `b` takes
 a launch and its worker is killed before it answers: the launch says so, and no computer starts
 a second agent."""
 import contextlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -68,12 +70,21 @@ def main():
 
         coordinator_env = environment('coordinator')
         port = waiting.free_port()
-        (temp / 'coordinator/c/vendetta/coordinator.toml').write_text(
-            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
+        settings = temp / 'coordinator/c/vendetta/coordinator.toml'
+        settings.write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
         log = stack.enter_context(open(temp / 'coordinator.log', 'ab'))
-        coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=owned_worker.guarded(coordinator_env),
-                                       stdout=log, stderr=log)
-        stack.callback(lambda: (coordinator.terminate(), coordinator.wait(timeout=30)))
+        running = []
+
+        def start():
+            running.append(subprocess.Popen([str(BINARY), 'coordinator', 'run'], stdout=log, stderr=log,
+                                            env=owned_worker.guarded(coordinator_env)))
+
+        def stop():
+            running[-1].terminate()
+            running[-1].wait(timeout=30)
+
+        start()
+        stack.callback(stop)
 
         def answers():
             try:
@@ -145,16 +156,45 @@ def main():
                      lambda: f'The agents run elsewhere: {[began(worker) for worker in (a, b, c)]}', 30)
         print('PASS a and b take turns, b clones the project first, and c without the harness is passed over')
 
+        # The one with the fewest agents, whosever turn it is.
+        picker = temp / 'fewest-agents.py'
+        section = (Path(__file__).parents[1] / 'docs/plugins.md').read_text().split('### Pick the computer yourself')[1]
+        picker.write_text(re.search(r'```python\n(.*?)```', section, re.S).group(1))
+        stop()
+        with settings.open('a') as file:
+            file.write(f'[plugins.places]\ncommand = ["{sys.executable}", "{picker}"]\n')
+        start()
+
+        def serves():
+            return any('/fewest-agents.py' in line for line in subprocess.run(
+                ['ps', '-axo', 'command'], capture_output=True, text=True).stdout.splitlines() if str(temp) in line)
+
+        def listed(count):
+            return len(a['control'].call('list_agents')['agents']) == count
+        waiting.wait(answers, 'The coordinator did not start again', 30)
+        waiting.wait(serves, 'The plugin did not start', 30)
+        places = []
+        for count in (4, 5, 6):
+            waiting.wait(lambda: a['control'].call('coordinator_status')['state'] == 'linked' and listed(count),
+                         'a does not list every agent', 30)
+            started = create('--project', 'shop')
+            assert started.returncode == 0, started
+            places.append(json.loads(started.stdout)['place'])
+        # In turn: b, a, b. Even at last, the next in turn of the two.
+        assert places == ['b', 'b', 'a'], places
+        waiting.wait(lambda: [began(worker) for worker in (a, b, c)] == [4, 3, 0], 'The agents run elsewhere', 30)
+        print("PASS the docs' example plugin picks the computer with the fewest agents")
+
         # b's turn: its agent began, and its worker ends before it says so.
         (b['fixtures'] / 'hold').touch()
         launch = subprocess.Popen([str(BINARY), '--config', str(a['config']), 'agent', 'create', '--provider', 'omp',
                                    '--place', 'auto', '--project', 'shop', '--prompt', 'Hello'],
                                   env=a['env'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        waiting.wait(lambda: began(b) == 2, 'b did not begin its agent', 60)
+        waiting.wait(lambda: began(b) == 4, 'b did not begin its agent', 60)
         b['process'].kill()
         out, error = launch.communicate(timeout=90)
         assert launch.returncode != 0 and 'may have run' in error, (out, error)
-        assert [began(worker) for worker in (a, b, c)] == [3, 2, 0]
+        assert [began(worker) for worker in (a, b, c)] == [4, 4, 0]
         print('PASS a launch whose answer was lost starts no second agent')
 
         started = create('--project', 'shop')

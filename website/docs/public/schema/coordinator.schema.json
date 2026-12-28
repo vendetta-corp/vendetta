@@ -171,7 +171,8 @@
           "git-proxy",
           "tools",
           "local-secrets",
-          "webhooks"
+          "webhooks",
+          "places"
         ]
       },
       "type": "object"

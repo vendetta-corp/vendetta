@@ -349,6 +349,27 @@ fn leave_out_runs(listing: &mut Value, runs: &[String]) {
     }
 }
 
+/// Marks each project of the whole `listing` that a launch may name the place
+/// `auto` for: there is more than one computer to pick from, those with a
+/// checkout alone where none can be cloned. The workers `apart`, by id or name,
+/// take no turn: runs, and hosts that workers made.
+pub fn offer_auto(listing: &mut Value, apart: &[String]) {
+    for project in listing["projects"].as_array_mut().into_iter().flatten() {
+        let clones = project["chats"] == true || text(project, "id").starts_with("git:");
+        let places = project["places"].as_array().into_iter().flatten();
+        let computers = places
+            .filter(|place| place["kind"] == "host")
+            .filter(|place| clones || place["checkout"].is_string())
+            .filter(|place| {
+                let named = |field| apart.iter().any(|worker| worker == text(place, field));
+                !named("worker") && !named("place")
+            });
+        if computers.count() > 1 {
+            project["auto"] = json!(true);
+        }
+    }
+}
+
 /// Each enrolled worker given, as a place of every project that lacks it,
 /// with its system and tags as the coordinator last said and its checkout
 /// there when the record knows one. One linked (its listing failed, or
@@ -437,6 +458,30 @@ mod tests {
             assert_ne!(there, alert_id("8ce1217ea890d002", own + 1));
             assert_ne!(there, alert_id("9810591106d197ad", own));
         }
+    }
+
+    #[test]
+    fn auto_is_offered_where_several_computers_take_turns() {
+        let place = |name: &str, kind: &str| json!({"place": name, "worker": name, "kind": kind});
+        let offered = |id: &str, places: Vec<Value>| {
+            let mut listing = json!({"projects": [{"id": id, "places": places}]});
+            offer_auto(&mut listing, &["run".into(), "made".into()]);
+            listing["projects"][0]["auto"] == true
+        };
+        let (host, b) = (place("host", "host"), place("b", "host"));
+        assert!(offered("git:x/y", vec![host.clone(), b.clone()]));
+        // A sandbox, a run and a host another worker made take no turn.
+        let others = ["run", "made"].map(|name| place(name, "host"));
+        let mut one = vec![host.clone(), place("b/box", "sandbox")];
+        one.extend(others);
+        assert!(!offered("git:x/y", one));
+        // With no remote to clone, those that have it alone.
+        assert!(!offered("path:x", vec![host.clone(), b.clone()]));
+        let has = |mut place: Value| {
+            place["checkout"] = json!("/x");
+            place
+        };
+        assert!(offered("path:x", vec![has(host), has(b)]));
     }
 
     #[test]

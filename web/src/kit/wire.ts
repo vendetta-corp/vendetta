@@ -2052,6 +2052,16 @@ export interface ProjectChoice {
 	color: number;
 	/** Where a launch with no `place` runs: `host` unless the owner set it. */
 	default_place: string;
+	/**
+	 * The owner set `default_place`: a picker starts on it, not on `auto`.
+	 * `project_set` with the place `auto` ends that.
+	 */
+	pinned?: boolean;
+	/**
+	 * The place `auto`, where a launch may name it: pickers list it first,
+	 * and start on it unless `pinned`.
+	 */
+	auto?: ProjectPlace;
 	/** The built-in Chats project: agents outside any repository. */
 	chats: boolean;
 	/** Its live agents. */
