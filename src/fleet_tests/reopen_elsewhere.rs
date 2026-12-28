@@ -191,6 +191,31 @@ fn an_ended_member_on_another_worker_is_resumed_as_one_here() {
         .unwrap();
     let again = resumed("an agent of A's");
 
+    // Another folder is the owner's to give, asked before the call goes on to another computer.
+    end(&again, &everywhere);
+    let folder = b.0.dir.join("elsewhere");
+    std::fs::create_dir(&folder).unwrap();
+    let moved = |id: &str| json!({"id": id, "cwd": folder});
+    for said in [
+        a.0.as_agent(&bystander, "resume_agent", moved(&known)),
+        a.0.as_agent(&lead, "resume_agent", moved(&known)),
+        b.0.as_agent(&theirs, "resume_agent", moved(&member)),
+    ] {
+        let said = said.unwrap_err().to_string();
+        assert!(said.contains("owner_only"), "{said}");
+    }
+    // The owner's reaches it: this harness has no folder to give.
+    for (worker, id) in [(&a, &known), (&b, &member)] {
+        let said = worker.try_owner("resume_agent", moved(id)).unwrap_err();
+        assert!(
+            format!("{said:#}").contains("unsupported: a fixture"),
+            "{said:#}"
+        );
+    }
+    a.0.as_agent(&bystander, "resume_agent", args.clone())
+        .unwrap();
+    let again = resumed("an agent of A's again");
+
     // `send` resumes it first, and sends once.
     end(&again, &everywhere);
     cli(&a, &["send", &known, TEXT]).unwrap();

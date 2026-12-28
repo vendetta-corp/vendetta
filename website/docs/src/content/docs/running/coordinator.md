@@ -423,7 +423,8 @@ workers in turn, whichever worker, app, or project asks, and goes on where it wa
 The answer's `place` names the one picked.
 
 - **Who takes a turn:** every worker that is linked and up to date, on whose host the harness is
-  installed, signed in, and allowed by the [placement rules](#placement-rules). One without the
+  installed, signed in, and allowed by the [placement rules](#placement-rules). Without
+  `--provider` that is the role's harness, else the default of the worker you ask. One without the
   project clones it first; a project with no remote stays with the workers that have it. Hosts
   that workers made, their sandboxes, and runs never take one.
 - **Signed in** is known of Claude Code and Codex. Another harness counts as signed in.
@@ -436,8 +437,8 @@ The answer's `place` names the one picked.
   Auto is this computer. So it is for an agent on a host another worker made.
 
 Without `--place auto`, an agent's own `create` stays on its worker, and a schedule keeps its
-place. No worker can be named `auto`; one that has the name from before has to join again under
-another.
+place. No worker, host or sandbox can be named `auto`. While one has the name from before, `auto`
+is refused as a place: a worker joins again under another name, a sandbox is made again.
 
 ## Schedules
 

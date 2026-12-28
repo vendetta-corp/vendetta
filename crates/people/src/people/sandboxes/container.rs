@@ -265,6 +265,10 @@ pub fn resolve(
         !super::RESERVED.contains(&name.as_str()),
         "{became} is one of Vendetta's own names there: pick another"
     );
+    ensure!(
+        name != vendetta_protocol::rpc::projects::AUTO,
+        "{became} stands for any computer: pick another name"
+    );
     // A person's Chats is a sandbox project of their own; the admin's is on the host.
     ensure!(
         !name.eq_ignore_ascii_case(vendetta_protocol::CHATS) || config_loaded.person.is_some(),
@@ -1148,6 +1152,16 @@ mod tests {
             assert!(error.contains(&format!("from: {named}")), "{error}");
             assert!(!error.contains("invented-pw"), "{error}");
         }
+    }
+
+    #[test]
+    fn no_new_sandbox_is_called_auto() {
+        let source = Source::New("Auto".into());
+        let error = resolve(None, source, false, false, Placement::default()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("stands for any computer"),
+            "{error:#}"
+        );
     }
 
     #[test]

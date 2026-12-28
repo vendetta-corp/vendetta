@@ -227,7 +227,9 @@ the schedule tools: `list_schedules`, `create_schedule`,
 `stop_scheduler`. A listed schedule another worker fires has its `conversation` by that worker's
 key. Guards against an agent controlling itself check the calling
 process and its ancestors. A worker that begins to stop ends a `wait_for_agent` under way
-with `worker_stopping`: call it again once the worker is back. A worker just started knows its
+with `worker_stopping`: call it again once the worker is back. `resume_agent {id, cwd?}` resumes a
+conversation in the folder it lives in; with `cwd`, the owner's alone and for Claude Code, in that one,
+where it lives from then on. A worker just started knows its
 terminals and harnesses before it answers: for at most 10 s, a secret call or one that asks
 for the owner, from a process it cannot place yet, is `worker_starting`, and nothing was
 done. Call again in a moment; Vendetta's own commands do. So is every deletion for as long:

@@ -511,7 +511,7 @@ mod desktop;
 mod handles;
 pub(crate) use handles::install_handles;
 mod hosts;
-mod launch;
+pub(crate) mod launch;
 mod links;
 mod overview;
 mod projects;
