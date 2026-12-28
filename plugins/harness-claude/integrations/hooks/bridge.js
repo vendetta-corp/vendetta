@@ -1201,12 +1201,12 @@ export class NativeBridge {
     } catch { /* Unknown stays absent. */ }
     return this.permissionMode !== before;
   }
-  async post(api, socket, path, body, timeoutMs = undefined) {
+  async post(api, socket, path, body) {
     let response;
     try {
       response = await api.http.fetch(`http://localhost/${path}`, {
         socketPath: socket, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        ...(timeoutMs ? { timeoutMs } : {}),
+        ...(path === 'poll' ? { timeoutMs: POLL_MS } : {}),
       });
     } catch (error) {
       if (POLICY_REFUSED.test(String(error?.message ?? error))) void this.notePolicy(api);
@@ -1622,7 +1622,7 @@ export class NativeBridge {
       await this.publish(api);
       let response;
       this.polling = true;
-      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true, long: true }, POLL_MS); }
+      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true, long: true }); }
       finally { this.polling = false; }
       if (!this.enabled) return;
       await this.refresh(api);
