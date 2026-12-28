@@ -380,6 +380,11 @@ impl Plugin for Omp {
     fn other_forms(&self, value: &Value) -> Vec<OtherForm> {
         log::other_forms(value)
     }
+    /// Every word of it: omp has no context in a user's record, so one that begins with `<` is
+    /// the owner's too.
+    fn history_text(&self, value: &Value) -> Option<String> {
+        records::reminder_content(value).map(log::text)
+    }
     fn command_typed(&self, value: &Value) -> Option<String> {
         log::command_typed(value)
     }

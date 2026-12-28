@@ -19,7 +19,7 @@ use vendetta_harness::{
 const ASK: &str = "ask";
 
 /// The text of a content that is a string or blocks.
-fn text(content: &Value) -> String {
+pub(crate) fn text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => {
@@ -283,7 +283,9 @@ pub(crate) fn decided(value: &Value, id: &str) -> Option<Decided> {
 
 /// What was found in a transcript up to an offset: omp writes one anew under another inode.
 #[derive(Default)]
-struct Scan {
+pub(crate) struct Scan {
+    /// When it was last asked for, counted up.
+    pub(crate) used: u64,
     inode: u64,
     to: u64,
     blobs: BTreeSet<String>,
@@ -291,7 +293,8 @@ struct Scan {
 
 /// The transcripts read for their pictures before, by path.
 static SCANS: Mutex<Option<HashMap<PathBuf, Scan>>> = Mutex::new(None);
-const SCANS_KEPT: usize = 256;
+/// More than a computer's sessions are: a listing of more would find none of them kept.
+const SCANS_KEPT: usize = 4096;
 
 /// The folder beside a transcript, of its subagents and long outputs, and the pictures that these
 /// and the transcript name in the store all sessions share.
@@ -322,16 +325,27 @@ pub(crate) fn session_files(transcript: &Path) -> (PathBuf, Vec<PathBuf>) {
     let mut blobs = BTreeSet::new();
     let mut scans = SCANS.lock().unwrap_or_else(|poison| poison.into_inner());
     let scans = scans.get_or_insert_default();
-    if scans.len() > SCANS_KEPT {
-        scans.clear();
-    }
+    let used = 1 + scans.values().map(|scan| scan.used).max().unwrap_or(0);
     for path in transcripts {
         let scan = scans.entry(path.clone()).or_default();
+        scan.used = used;
         // What could not be read now is read on from there the next time.
         let _ = scan_blobs(&path, scan);
         blobs.extend(scan.blobs.iter().map(|hash| root.join("blobs").join(hash)));
     }
+    drop_oldest(scans, SCANS_KEPT);
     (root.to_owned(), std::iter::once(own).chain(blobs).collect())
+}
+
+/// Leaves the `kept` scans asked for last.
+pub(crate) fn drop_oldest(scans: &mut HashMap<PathBuf, Scan>, kept: usize) {
+    while scans.len() > kept {
+        let oldest = scans.iter().min_by_key(|(_, scan)| scan.used);
+        let Some(oldest) = oldest.map(|(path, _)| path.clone()) else {
+            return;
+        };
+        scans.remove(&oldest);
+    }
 }
 
 fn scan_blobs(path: &Path, scan: &mut Scan) -> std::io::Result<()> {
@@ -341,6 +355,7 @@ fn scan_blobs(path: &Path, scan: &mut Scan) -> std::io::Result<()> {
     let now = file.metadata()?;
     if now.ino() != scan.inode || now.len() < scan.to {
         *scan = Scan {
+            used: scan.used,
             inode: now.ino(),
             ..Scan::default()
         };

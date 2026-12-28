@@ -55,13 +55,17 @@ impl Home {
     }
 
     fn read(&self) -> anyhow::Result<LogPart> {
+        self.read_from(0, 0)
+    }
+
+    fn read_from(&self, offset: u64, mark: u64) -> anyhow::Result<LogPart> {
         let read = LogRead {
             session: SessionRef {
                 session_id: "s".into(),
                 hint: Some(self.transcript()),
             },
-            offset: 0,
-            mark: 0,
+            offset,
+            mark,
         };
         let part = vendetta_harness::testing::harness(&Omp).log_part(&read)?;
         Ok(part.unwrap())
@@ -304,6 +308,75 @@ fn a_prompt_has_its_pictures_and_waits_for_one_still_being_written() {
     let seen = home.said(&[prompt(&lost, OLD), after]);
     assert_eq!(pictures(&seen), Vec::<String>::new());
     assert_eq!(seen.len(), 2);
+}
+
+/// A few lines can name pictures of any size: together they count towards what one part holds.
+#[test]
+fn a_part_ends_once_its_pictures_are_large_and_the_next_reads_on() {
+    let home = Home::new();
+    let mut bytes = STANDARD.decode(PNG).unwrap();
+    bytes.resize(1024 * 1024, 0);
+    let hash = format!("{:x}", Sha256::digest(&bytes));
+    fs::write(home.0.path().join("blobs").join(&hash), bytes).unwrap();
+    let image = json!({"type": "image", "mimeType": "image/png",
+        "data": format!("blob:sha256:{hash}")});
+    let ids = ["a", "b", "c"];
+    home.write(&ids.map(|id| message(id, json!({"role": "user", "content": [image]}))));
+    let (mut offset, mut mark) = (0, 0);
+    for id in ids {
+        let part = home.read_from(offset, mark).unwrap();
+        assert_eq!(part.from, offset);
+        assert_eq!(part.records.len(), 1, "{id}");
+        assert_eq!(part.records[0].source, id);
+        match &part.records[0].said {
+            LogSaid::Prompt { images, .. } => assert_eq!(images.len(), 1),
+            _ => panic!("another form"),
+        }
+        assert_eq!(part.more, id != "c");
+        (offset, mark) = (part.to, part.mark);
+    }
+}
+
+/// omp marks no context in a user's record: words that begin as a tag are the owner's.
+#[test]
+fn a_prompt_that_begins_with_a_tag_is_the_owner_s() {
+    let home = Home::new();
+    let blocks = json!([{"type": "text", "text": "<div>hi</div> does not render"},
+        {"type": "text", "text": "fix it"}]);
+    let said = home.said(&[
+        message("a", json!({"role": "user", "content": "<3 thanks"})),
+        message("b", json!({"role": "user", "content": blocks})),
+    ]);
+    let texts: Vec<_> = said
+        .iter()
+        .map(|record| match &record.said {
+            LogSaid::Prompt { text, .. } => (record.source.as_str(), text.as_str()),
+            _ => panic!("another form"),
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            ("a", "<3 thanks"),
+            ("b", "<div>hi</div> does not render\nfix it")
+        ]
+    );
+}
+
+#[test]
+fn the_transcripts_asked_for_longest_ago_are_forgotten_first() {
+    let scan = |used| {
+        let mut scan = crate::log::Scan::default();
+        scan.used = used;
+        scan
+    };
+    let mut scans = [("a", 2), ("b", 1), ("c", 3)]
+        .map(|(path, used)| (PathBuf::from(path), scan(used)))
+        .into();
+    crate::log::drop_oldest(&mut scans, 2);
+    let mut left: Vec<_> = scans.into_keys().collect();
+    left.sort();
+    assert_eq!(left, [PathBuf::from("a"), PathBuf::from("c")]);
 }
 
 /// omp gives the records of its oldest sessions ids when it loads one: until then the log would have
