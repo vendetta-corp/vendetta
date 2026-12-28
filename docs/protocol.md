@@ -396,8 +396,10 @@ prompt is `owner` only from the owner's terminal or a plugin relaying them, else
 a `schedule` or `dictation` with `origin {kind, name?}`; an agent's prompt is
 always its own, and any other claim is refused. `record_prompt {conversation_key,
 text_hash, origin}` records the same for a prompt a process without the
-worker's prompts submitted (the scheduler's runs): the owner's, and the schedule
-worker's of this state directory as its own record names it.
+worker's prompts submitted: the owner's, and the schedule
+worker's of this state directory as its own record names it. A schedule's run, also one
+`vendetta schedule run-now` or `tick` makes in an agent's shell, hands its prompt over by `send_message`
+as `origin {kind: "schedule", name: ID}`, which holds while that schedule's run is under way.
 
 A `list_agents` answer has `partial: true` for the first seconds of a worker, while a terminal or
 harness plugin has not connected yet: an agent missing from it may be running. Other

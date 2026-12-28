@@ -109,7 +109,11 @@ pub(crate) fn run(
             let minute = now.div_euclid(60);
             execute(
                 agents,
-                &|schedule| agents.dispatch(socket, schedule),
+                &|schedule| {
+                    // Each run may wait for a worker that is away.
+                    heartbeat.beat();
+                    agents.dispatch(socket, schedule, &|| heartbeat.beat())
+                },
                 paths,
                 crate::dispatch::DispatchOptions {
                     explicit: None,

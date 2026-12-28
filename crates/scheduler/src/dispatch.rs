@@ -179,7 +179,7 @@ pub fn trigger(
     );
     Ok(serde_json::to_value(execute(
         agents,
-        &|schedule| agents.dispatch(&socket, schedule),
+        &|schedule| agents.dispatch(&socket, schedule, &|| ()),
         &paths,
         DispatchOptions {
             explicit: Some(id),

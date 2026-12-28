@@ -295,7 +295,7 @@ pub(crate) fn request_at(
         Command::Run { .. } => bail!("Foreground Run is CLI-only"),
         Command::Tick => Ok(serde_json::to_value(execute(
             agents,
-            &|schedule| agents.dispatch(socket, schedule),
+            &|schedule| agents.dispatch(socket, schedule, &|| ()),
             paths,
             crate::dispatch::DispatchOptions {
                 explicit: None,
@@ -307,7 +307,7 @@ pub(crate) fn request_at(
         )?)?),
         Command::RunNow { id } => Ok(serde_json::to_value(execute(
             agents,
-            &|schedule| agents.dispatch(socket, schedule),
+            &|schedule| agents.dispatch(socket, schedule, &|| ()),
             paths,
             crate::dispatch::DispatchOptions {
                 explicit: Some(&id),

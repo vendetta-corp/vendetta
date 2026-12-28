@@ -37,8 +37,8 @@ pub use cli::{Cli, cli};
 pub use commands::{Command, ScheduleArgs, command, request, request_confirmed, serve};
 pub use dispatch::{DispatchUncertain, MAX_HOOK_DATA, Trigger, trigger, uncertain};
 pub use state::{
-    SCHEDULE_PREFIX, conversation_of, normalize_at, normalize_given_at, private, records,
-    schedule_id, snapshot, validate, validate_prompt,
+    SCHEDULE_PREFIX, conversation_of, is_under_way, normalize_at, normalize_given_at, private,
+    records, schedule_id, snapshot, validate, validate_prompt,
 };
 pub use sync::{
     Change, Claimed, Committed, MAX_PLUGIN_SCHEDULES, cache, left, plugin_remove, plugin_upsert,
@@ -73,7 +73,8 @@ pub trait Agents {
     ) -> Result<Option<PathBuf>>;
     /// Runs `schedule` on tmux server `socket`: its receipt, or why it failed;
     /// a [`DispatchUncertain`] error when it may have run.
-    fn dispatch(&self, socket: &Path, schedule: &Schedule) -> Result<Value>;
+    /// `beat` is called between its waits, for the caller's heartbeat.
+    fn dispatch(&self, socket: &Path, schedule: &Schedule, beat: &dyn Fn()) -> Result<Value>;
     /// The tmux server a command names, or the configured one.
     fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf>;
     /// The config file the worker was given.
