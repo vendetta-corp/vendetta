@@ -1,5 +1,5 @@
 import { CircleCheck, CircleMinus, CircleX, Info } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { ApprovalCard as Card } from "../kit/approval";
 import type { Choice, Message } from "../kit/models";
 import { store } from "../model/store";
@@ -7,6 +7,7 @@ import { useAnswerGuard } from "./answerGuard";
 import { ApprovalCall, CallMaker, PartialNote } from "./ApprovalCall";
 import { Button, ConfirmDialog, QuietLine, StateGlyph, cx } from "./common";
 import { Markdown, ToolIcon } from "./Markdown";
+import { usePressed } from "./pressed";
 
 /** As many characters as Vendetta takes with a plan's rejection (docs/app-protocol.md). */
 const MAX_WORDS = 4000;
@@ -33,8 +34,7 @@ export function ApprovalHead({ children }: { children?: ReactNode }) {
  */
 export function ApprovalCard({ card, message, buttons: shown }: { card: Card; message: Message; buttons: boolean }) {
   const [opened, setOpened] = useState(false);
-  const [pressed, setPressed] = useState<string | null>(null);
-  useEffect(() => setPressed(null), [message.buttons]);
+  const [pressed, setPressed] = usePressed(message.buttons);
   const full = card.open || opened;
   const answerable = card.open && shown;
   const [held, answers] = useAnswerGuard(answerable ? message.id : undefined);

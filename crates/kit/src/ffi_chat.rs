@@ -1319,7 +1319,9 @@ impl ChatEngine {
     }
 
     pub fn load_chat(&self, key: String, json: String) -> bool {
-        self.with(|chat| chat.load_chat(&key, &json))
+        // Read before the lock is taken, so chats are read side by side.
+        let saved = serde_json::from_str(&json).ok();
+        self.with(|chat| chat.take_saved(&key, saved))
     }
 
     /// What a chat's row says under its title while its agent is in `state`;

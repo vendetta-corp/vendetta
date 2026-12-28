@@ -765,6 +765,7 @@ struct CompactTabs: View {
                     .tag(place)
             }
         }
+        .id(model.barResets)
         .environment(\.overTabBar, true)
         .tint(Quiet.ink)
     }

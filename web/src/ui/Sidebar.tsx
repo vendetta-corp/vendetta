@@ -42,10 +42,12 @@ const HISTORY_OF: { value: HistoryOf; label: string }[] = [
   { value: "log", label: "All chats" },
 ];
 
+const NO_HISTORY: readonly HistoryEntry[] = [];
+
 /** Every project's agents counted by state, exited chats and history's exited conversations included. */
 function useSummaries() {
   const state = useApp((s) => s.view);
-  const history = useApp((s) => s.history);
+  const history = useApp((s) => s.history) ?? NO_HISTORY;
   const online = useApp((s) => s.link.kind === "online");
   useEffect(() => {
     // Exited conversations come from history: the counts wait for it.
@@ -53,9 +55,10 @@ function useSummaries() {
   }, [online]);
   const files = useApp((s) => s.projectFiles);
   // Every project home lists, in this order, each chat once under its manager when shown.
-  const all = useMemo(() => homeTree(state), [state]);
-  const summaries = useMemo(() => projectSummaries(state, all, history ?? [], files), [state, all, history, files]);
-  return { all, summaries, history: history ?? [], files };
+  const all = homeTree(state);
+  const { topics } = state;
+  const summaries = useMemo(() => projectSummaries({ topics }, all, history, files), [topics, all, history, files]);
+  return { summaries, history, files };
 }
 
 function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: ListBy; query: string; scope: SearchScope; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
@@ -63,21 +66,20 @@ function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: 
   const narrow = useNarrow();
   const own = useWaitingCards();
   const state = s.view;
-  const { all: home, summaries: allSummaries, history, files } = useSummaries();
+  const { summaries: allSummaries, history, files } = useSummaries();
   const route = s.route;
   const selected = route.kind === "topic" ? route.topic : undefined;
   const searching = searchable(query);
   const titles = !searching || findsTitles(scope);
   // All agents (live and exited) stay in one unified list; status dot distinguishes them.
-  const rawTree = useMemo(
-    () => chat.tree(state, titles ? query : "", true, { once: true, dropEmpty: searching && titles }),
-    [state, titles, searching, query, s.state.pinned, home],
-  );
+  const rawTree = chat.tree(state, titles ? query : "", true, { once: true, dropEmpty: searching && titles });
+  // What the list shows of the chats: the same object while they are, whatever their agents say.
+  const { topics } = state;
   // By project: the kit's order, Needs you first in each project, snoozed and settled chats in folded sections after them.
   const projectSections = useSections("project");
-  const { tree, away } = useMemo(() => (searching ? { tree: rawTree, away: [] } : arrangeProjects(state, rawTree, projectSections)), [searching, state, rawTree, projectSections]);
+  const { tree, away } = useMemo(() => (searching ? { tree: rawTree, away: [] } : arrangeProjects({ topics }, rawTree, projectSections)), [searching, topics, rawTree, projectSections]);
   // A project's header counts the chats it lists: snoozed and settled ones are in their own sections.
-  const summaries = useMemo(() => (searching ? allSummaries : projectSummaries(state, tree, history, files)), [searching, allSummaries, state, tree, history, files]);
+  const summaries = useMemo(() => (searching ? allSummaries : projectSummaries({ topics }, tree, history, files)), [searching, allSummaries, topics, tree, history, files]);
   // By its section: two projects may share a name, as on two workers.
   const summaryOf = useMemo(() => new Map(summaries.map((p) => [p.section?.id ?? p.name, p])), [summaries]);
   // Titles filter as the owner types; messages wait for a pause, and a newer query cancels them.
@@ -105,20 +107,20 @@ function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: 
     () =>
       grouped
         ? kitSections.sections
-            .map((section) => ({ ...section, topics: flatTopics(state, section) }))
+            .map((section) => ({ ...section, topics: flatTopics({ topics }, section) }))
             .filter((section) => section.topics.length > 0)
         : [],
-    [grouped, kitSections, state],
+    [grouped, kitSections, topics],
   );
   // By project's trailing Snoozed and Settled, flat as By state lists them.
   const awayListed = useMemo(
     () =>
       !grouped && !searching
         ? away
-            .map((section) => ({ ...section, topics: flatTopics(state, section) }))
+            .map((section) => ({ ...section, topics: flatTopics({ topics }, section) }))
             .filter((section) => section.topics.length > 0)
         : [],
-    [grouped, searching, away, state],
+    [grouped, searching, away, topics],
   );
   // As the owner last left it, else as the kit gives it; one the kit folds opens for the chat on screen.
   const folds = s.sectionFolds;
@@ -135,6 +137,13 @@ function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tree, filtering, s.foldedTeams, s.dragging],
   );
+  /** Each row's siblings, by its section, how many it lists, and its place: worked out once while the rows are the same. */
+  const siblings = useMemo(() => new Map<string, string[] | undefined>(), [shownRows]);
+  const siblingsAt = (section: string, visible: chat.TreeRow[], at: number) => {
+    const key = `${visible.length} ${at} ${section}`;
+    if (!siblings.has(key)) siblings.set(key, siblingsOf(visible, at));
+    return siblings.get(key);
+  };
   const rowsOf = (section: chat.TreeSection) => shownRows.get(section.id)?.rows ?? section.rows;
   const limitOf = (section: chat.TreeSection) => {
     if (searching || s.projectLimit <= 0) return rowsOf(section).length;
@@ -214,7 +223,7 @@ function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: 
                     .map((r) => ({ ...r, key: chat.rowKey(r) }))
                     .map((r, at) => {
                       const { topic, depth, above, key } = r;
-                      const siblings = !filtering ? siblingsOf(visible, at) : undefined;
+                      const siblings = !filtering ? siblingsAt(section.id, visible, at) : undefined;
                       return (
                         <TopicRow
                           key={key}

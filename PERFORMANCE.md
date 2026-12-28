@@ -171,6 +171,14 @@ change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
 - A tool start rebuilt the whole listing: `Listing.holds` skips it when only tools changed,
   0.65 → 0.001 ms at 1,168 chats.
 - The web keeps a `ui` list that arrives equal to the one it has, so nothing rerenders.
+- The web's rows came from the kit as new objects each time, so one change in a chat drew all its
+  rows again, and each row with pictures grouped the whole chat's media for a menu nobody had
+  opened. `chat.rows` keeps what reads as before (`kit/kept.ts`), and a row asks for the media as
+  its menu opens. Its list worked out its trees and sections for every message anywhere: `tree`
+  and `sectionsNow` keep theirs while the chats they are made of are the same. A chat of 600 rows
+  drawn, 12 agents streaming, CPU slowed four times, medians of three: a letter typed
+  5,560 → 248 ms, Enter to the message shown 387 → 224 ms, scrolling 1 → 6 fps; an event
+  elsewhere, 35 → 24 ms of script (`redraws.test.tsx` pins both).
 - iOS chats were a SwiftUI lazy stack whose every row reported its place (`onGeometryChange`),
   and the hidden home list redrew for every message elsewhere (rows and menus read `model.state`).
   Now a chat is a `UICollectionView` that draws a row again only when its look changes, and the
@@ -184,6 +192,10 @@ change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
   build, 100 chats, medians of 7 to 16 swipes (`ChatPerfUITests.testPerfSwipe`): with 12 agents at
   work, frames late by 246 → 152 ms a swipe and the main thread 621 → 514 ms; with none, 133 → 106
   and 552 → 388 ms.
+- The iPhone's badge counted every chat's unread messages again at each event. It adds up the counts
+  its feeds hold (`AppModel.unreadCount`). Simulator, release build, 100 kept chats of 450 unread
+  messages: the main thread's work in the 17 s after a start 14.3 → 5.5 s, frames late by
+  2.6 → 0.5 s. With less unread it gains less.
 - The project's screen, search, the sheets that pick an agent and the forms went through every
   chat each time they were drawn, a letter typed or a count that changed included. A
   `WorkedOut` keeps what a screen lists until the listing (told apart by identity, not chat by
@@ -366,6 +378,10 @@ sampled 6.3 → 5.1 ns (8 threads: 0.64 ns, 1.14 → 0.92 ns).
   Markdown is a run per change of style, seven fields each. On a Mac, release build: a one-line
   message 8.1 → 1.2 µs, a 5.5 KB reply 402 → 63 µs, of which the parser is 0.8 and 39
   (`crates/kit/src/ffi_markdown.rs`).
+- The iPhone read its kept chats one after another before its first screen. It reads them on every
+  core, takes a loaded list as it is rather than sorting it into a second one, gives it its room at
+  once, and reads the cards' JSON with `JSON.parse`. 45,000 messages in 116 chats, on a Mac:
+  500 → 225 ms and 642 → 585 MB; in the simulator the list appears after 2.07 → 1.73 s.
 
 ## Read through the coordinator only what another worker changed
 

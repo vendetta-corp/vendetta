@@ -224,6 +224,14 @@ final class AppModel {
     var bar = BarLayout(stored: UserDefaults.standard.string(forKey: BarLayout.storageKey) ?? "") {
         didSet { UserDefaults.standard.set(bar.stored, forKey: BarLayout.storageKey) }
     }
+    /// Counts the owner's Resets: each builds the phone's tabs anew.
+    private(set) var barResets = 0
+    /// The owner's bar as it was at first, its tabs built anew: with every tab but the shown one changed in place at
+    /// once, iOS 26 now and then shows another's screen under it.
+    func resetBar() {
+        bar = BarLayout()
+        barResets += 1
+    }
     /// What stands open on each tab but Inbox, whose stack is `path`; a tab with nothing open has none.
     var stacks: [HomeTabID: [Route]] = [:]
     /// The More tab's own stack.

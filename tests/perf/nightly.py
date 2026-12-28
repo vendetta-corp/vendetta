@@ -19,8 +19,9 @@ VendettaKit's benchmarks, and takes each metric's median over the runs:
   *_fresh twins on one that hears none, which scans afresh each call, as a CLI reads.
   Times and CPU shares follow the runner's CPU (the bench prints it), so their tolerances are
   wide, fresh scans' widest (see DEFAULTS). cpu.*: % of a core, idle and with agents
-  running, for the worker tree, the worker and its control-events thread. mem.*: the
-  worker's PSS heap in MB.
+  running, for the worker tree, the worker and its control-events thread. The threads that
+  read old conversations into the message log, most of it in the minutes after a start, are
+  in neither: the worker's has a row of its own. mem.*: the worker's PSS heap in MB.
 - wake.idle.*: how often a second the threads of the worker's tree, and of the worker, wake
   while nothing happens, without those that read old conversations: polling that costs
   power and that a share of CPU hides.
@@ -149,8 +150,9 @@ def parse_bench(text):
         match = re.match(r'thread CPU (idle|\d+ running)[^:]*:(.*)', line)
         if match:
             phase = 'idle' if match.group(1) == 'idle' else 'running'
-            events = re.search(r'\bvendetta/control-events=([\d.]+)%', match.group(2))
-            metrics[f'cpu.{phase}.control_events'] = float(events.group(1)) if events else 0.0
+            for thread in ('control-events', 'message-log'):
+                used = re.search(rf'\bvendetta/{thread}=([\d.]+)%', match.group(2))
+                metrics[f'cpu.{phase}.{thread.replace("-", "_")}'] = float(used.group(1)) if used else 0.0
             continue
         match = re.match(r'PSS anon MB (idle|\d+ running)[^:]*:(.*)', line)
         if match:
@@ -373,7 +375,7 @@ app history   median   16.3 ms  min   13.8  61736 bytes  agents_result
 CPU idle, one app connected: 3.6% of a core  vendetta=2.59%  vendetta-termin=0.55%
 wake-ups idle, one app connected: 41.5 a second  vendetta=20.1  vendetta-app=12.4
 PSS anon MB idle, one app connected: vendetta=22.1  vendetta-app=12.3
-thread CPU idle, one app connected: vendetta/control-events=2.11%  vendetta/project-files=0.20%
+thread CPU idle, one app connected: vendetta/control-events=2.11%  vendetta/message-log=0.20%
 CPU 5 running: 12.6% of a core  vendetta=8.51%  vendetta-app=0.40%
 app wire total: stream 21450 B in 310 frames; per-frame deflate and whole reads 98012 B in 312 frames
 thread CPU 5 running: vendetta/control-connect=3.97%
@@ -384,7 +386,7 @@ counts per call overview: all=40  proc_stat=0  proc_other=0  stat=30  history_st
     want = {'time.list_agents': 26.3, 'time.list_history': 37.0, 'time.list_history_one_chat': 43.4, 'time.list_agents_fresh': 11.2,
             'time.app_history': 16.3, 'cpu.idle.tree': 3.6, 'cpu.idle.worker': 2.59, 'mem.idle.worker_heap': 22.1,
             'wake.idle.tree': 41.5, 'wake.idle.worker': 20.1,
-            'cpu.idle.control_events': 2.11, 'cpu.running.tree': 12.6, 'cpu.running.worker': 8.51,
+            'cpu.idle.control_events': 2.11, 'cpu.idle.message_log': 0.2, 'cpu.running.tree': 12.6, 'cpu.running.worker': 8.51,
             'cpu.running.control_events': 0.0, 'count.idle_per_minute.proc_stat': 900.0,
             'count.overview.history_stat': 24.0, 'cpu.running.app': 0.4,
             'wire.running.stream': 21450.0, 'wire.running.per_frame': 98012.0}

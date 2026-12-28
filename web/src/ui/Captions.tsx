@@ -4,7 +4,7 @@ import { Captions as CaptionsIcon, CaptionsOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { captionText, trackTitle, tracks } from "../kit/vtt";
 import type * as Wire from "../kit/wire";
-import { store } from "../model/store";
+import { store, useApp } from "../model/store";
 import { useSubtitles } from "../model/subtitles";
 import { cx, Menu, useMenu } from "./common";
 import "../styles/subs.css";
@@ -47,9 +47,10 @@ export function useVideoClock(video: HTMLMediaElement | null | undefined): numbe
 export function Captions({ video, ms, compact, lift, flow }: { video: Video; ms: number; compact?: boolean; lift?: number; flow?: boolean }) {
   const subtitles = useSubtitles(store.subtitles);
   const track = subtitles.chosen(video);
+  const online = useApp((s) => s.isOnline);
   useEffect(() => {
     if (track) void subtitles.load(track);
-  }, [subtitles, track]);
+  }, [subtitles, track, online]);
   const text = track ? captionText(subtitles.captions[track.id], ms) : undefined;
   if (!text) return null;
   return (

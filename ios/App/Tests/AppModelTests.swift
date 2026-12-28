@@ -1687,10 +1687,19 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(unmuted)
         XCTAssertGreaterThan(model.state.unread("t-running"), 0)
         XCTAssertEqual(model.state.totalUnread, unmutedUnread + model.state.unread("t-running"))
+        // Every event brings the badge up to date: from the counts held, never by counting messages again.
+        KitCalls.counting = true
+        defer { KitCalls.counting = false }
+        let before = KitCalls.count
+        let badge = model.unreadCount
+        XCTAssertEqual(KitCalls.count, before)
+        KitCalls.counting = false
+        XCTAssertEqual(badge, model.state.totalUnread)
         XCTAssertTrue(model.muting.isEmpty)
         await model.setMuted(topic: "t-coach", true)
         let muted = await wait { model.state.topics["t-coach"]?.muted == true }
         XCTAssertTrue(muted)
+        XCTAssertEqual(model.unreadCount, model.state.totalUnread)
         await model.setMuted(topic: "t-coach", false)
         await model.setMuted(topic: "t-running", true)
     }
@@ -2245,7 +2254,9 @@ final class AppModelTests: XCTestCase {
         model.send(text: "Only what the dashboard shows", topic: "t-question", replyTo: second.id)
         let noted = await wait { MockSocket.asked.notes[1] == "Only what the dashboard shows" }
         XCTAssertTrue(noted)
-        XCTAssertEqual(menus(model).last.flatMap(QuestionCard.init(message:))?.extras, ["Note: Only what the dashboard shows"])
+        // The server has it before the card that shows it arrives.
+        let shown = await wait { self.menus(model).last.flatMap(QuestionCard.init(message:))?.extras == ["Note: Only what the dashboard shows"] }
+        XCTAssertTrue(shown)
         // Answered, the replies fold into the question's thread with its menus.
         for text in ["Done", "Submit"] {
             let menu = try XCTUnwrap(menus(model).last)
