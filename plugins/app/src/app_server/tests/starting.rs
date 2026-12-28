@@ -2365,12 +2365,18 @@ fn a_launch_nobody_answered_goes_on_with_the_agent_it_began() {
 /// Sent once more, a lost answer would offer Resend for a message that is saved.
 #[test]
 fn a_voice_note_a_lost_launch_saved_goes_from_there() {
-    for (delivery, asked, manager) in [
-        ("waiting", 1, false),
-        ("read", 0, false),
-        ("waiting", 1, true),
-        ("read", 0, true),
-    ] {
+    saved_goes_from_there(false);
+}
+
+#[test]
+fn a_managers_voice_note_a_lost_launch_saved_goes_from_there() {
+    saved_goes_from_there(true);
+}
+
+fn saved_goes_from_there(manager: bool) {
+    // SAFETY: called first in a test, before it starts a thread; nextest gives each its own process.
+    unsafe { std::env::set_var("VENDETTA_TEST_START_LOOK_MS", "20") };
+    for (delivery, asked) in [("waiting", 1), ("read", 0)] {
         lost_launch(
             Some(delivery),
             false,

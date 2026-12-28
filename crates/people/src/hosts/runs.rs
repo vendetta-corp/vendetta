@@ -126,17 +126,22 @@ fn call<T: DeserializeOwned>(driver: &Driver, request: HostRequest, within: Dura
 /// The run kinds installed here, as last described; none for a person's
 /// Vendetta, which makes no hosts. Described again behind the caller.
 pub fn kinds() -> Vec<RunKind> {
+    read_kinds().0
+}
+
+/// [`kinds`], and whether they were old as they were read.
+fn read_kinds() -> (Vec<RunKind>, bool) {
     if vendetta_base::settings::person::is_person() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let mut known = KNOWN.lock().unwrap();
-    let kinds = known.kinds.clone();
-    if known.old() && !known.describing {
+    let (kinds, old) = (known.kinds.clone(), known.old());
+    if old && !known.describing {
         known.describing = true;
         drop(known);
         behind(describe_all, |known| known.describing = false);
     }
-    kinds
+    (kinds, old)
 }
 
 impl Known {
@@ -224,9 +229,10 @@ fn describe(name: &str) -> Result<Option<RunKind>> {
 /// When none known has it, the provisioner it begins with is asked now, and
 /// no other.
 pub fn parse(place: &str) -> Option<(RunKind, Option<String>)> {
-    parse_in(&kinds(), place).or_else(|| {
-        let old = KNOWN.lock().unwrap().old();
-        if !old || vendetta_base::settings::person::is_person() {
+    // Both at once: described in between, one that `kinds` lacks would be none.
+    let (kinds, old) = read_kinds();
+    parse_in(&kinds, place).or_else(|| {
+        if !old {
             return None;
         }
         let its = installed().find(|kind| named_in(kind, place).is_some())?;

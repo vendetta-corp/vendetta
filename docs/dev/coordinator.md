@@ -12,8 +12,6 @@ Wire types:
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked.
-
 - A worker with no `[coordinator]` table has no link, lease, or merged view.
   `coordinator_status` reads `off`; a coordinator's methods are refused `not_coordinator:`.
 - `vendetta coordinator run` is a mode of the one binary, self-hostable, with its own config
@@ -82,15 +80,9 @@ readable, or its tick is due. A link that stops reading for the peer's write dea
 and every call in flight turns uncertain. So:
 
 - Short socket read and write timeouts once the link runs (`serve::prepare`, `worker::coordinator::prepare`).
-- An unread write stays in the socket buffer while the loop reads on; nothing more is queued until it drains.
 - A wake fd every queued line writes wakes it, so a line goes out at once.
-- The coordinator holds no thread per connection: clients (`clients.rs`), links, and the channels
-  workers open (`base::link::Calls`) wait in pollers (`base::park`), a link on its socket and its
-  wake fd, no poller nested in another. Three pools (`serve::Pools`): links, which also read the
-  channels and answer their `hello`, so a call waiting on a worker never holds up the link that
-  brings its answer; clients; and the channels' calls, capped at `CALLS`, so calls stuck on one
-  worker hold up no other worker nor any client.
-- Writes to a channel's local stream time out after `LOCAL_WRITE`, ending that channel, never the link.
+- The coordinator holds no thread per connection: they wait in pollers (`base::park`), and are answered by
+  three pools (`serve::Pools` says why), so calls stuck on one worker hold up nobody else.
 
 ## Leases on a worker
 
@@ -111,7 +103,6 @@ and every call in flight turns uncertain. So:
 - An action that decides by such a list waits for one on its way (`fleet.rs` `listed_to_act`,
   `Joined::wait`), and what it refuses after says whose list is missing. What only shows a list or
   a picture never waits, nor do the calls beside a waiting one on the app's connection (`app.rs` `cancel_later`).
-- `coordinator::setup` never writes over a `coordinator.toml` without `--force`.
 - `src/worker/coordinator.rs` rereads the table and enrollment every `COORDINATOR_POLL`, so join
   and leave need no restart. It keeps the Master's worker in `master.json`.
 - `people::identity`: `identity.pk8` and `seal.key` are 0600.

@@ -15,8 +15,6 @@
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 ### Claude login
 
 - The login never leaves `vendetta-claude-proxy`: it reads only the access token and expiry

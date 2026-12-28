@@ -6,8 +6,6 @@ Also the devices workers share with it. Read
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked.
-
 - When the coordinator is down, the owner can choose a worker in an app, which takes the same
   token (the `workers` list); no app moves by itself. An empty `workers`, as after a restart, never clears the list an app knows.
 - A coordinator that stops ends its plugins before its links, and one that started says nothing of reach while a worker is `awaited`: apps never show a computer away because the coordinator restarts.
@@ -72,8 +70,6 @@ Rules:
   coordinator never reads a vault.
 - No app shows or changes `config.toml` or the shared layer: `[[shared]]` is edited in
   `coordinator.toml`, and a fleet install is confirmed from a terminal (`plugin-install.md`).
-- No loops: a relayed channel sees the fleet; the coordinator's routing channels see only the
-  worker's own and never relay.
 - Failover: a link that drops, flaps or hangs never ends the app (`Kept`). Its connections that use
   the rest move together to the next linked worker, and stay there while one is open. With none linked
   only the rest fails; the app connects anew once one links.

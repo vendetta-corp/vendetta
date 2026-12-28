@@ -104,6 +104,11 @@ fn a_declared_agent_on_another_worker_stays_stopped_wherever_it_is_closed() {
         // A has seen it gone, and leaves it.
         writer(&a, folder, "paused");
         assert_eq!(running(), None);
+        // Its folder is the file's to say, whichever computer has that.
+        let moved = json!({"id": key, "cwd": worker.0.dir});
+        let said = worker.try_owner("resume_agent", moved).unwrap_err();
+        assert!(format!("{said:#}").contains("declared: "), "{said:#}");
+        writer(&a, folder, "paused");
         ask("resume_agent", json!({"id": key})).unwrap();
         writer(&a, folder, "running");
     }

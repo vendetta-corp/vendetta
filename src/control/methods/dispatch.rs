@@ -119,6 +119,12 @@ impl Control {
         {
             self.require_owner_decision(name)?;
         }
+        if self.depth == 0 && name == "resume_agent" && !arguments["cwd"].is_null() {
+            anyhow::ensure!(
+                self.goes_on_with_a_chat()?,
+                "owner_only: only the owner has a conversation go on in another folder"
+            );
+        }
         // Only a caller's own call: one the worker makes while serving another stays here.
         if self.depth == 0 && self.sees_fleet() {
             match crate::worker::fleet::route(self, name, &arguments) {

@@ -573,6 +573,20 @@ fn target(session_id: &str, session_file: &str, cwd: &str) -> vendetta_harness::
     }
 }
 
+/// That `cwd` is the folder the conversation lives in, for a harness that resumes it only there.
+fn lives_in(provider: &str, session_id: &str, session_file: &str, cwd: &str) -> Result<()> {
+    if !crate::agents::harness::capabilities(provider).transcript_cwd {
+        return Ok(());
+    }
+    let file = std::path::Path::new(session_file);
+    let found = crate::agents::harness::sessions::locate(provider, session_id, Some(file))?;
+    anyhow::ensure!(
+        found.is_some_and(|found| found.cwd == cwd),
+        "The saved working directory is not the one this conversation lives in"
+    );
+    Ok(())
+}
+
 /// Whether `provider`'s saved conversation still holds `session_id`, in its
 /// saved working directory, to resume.
 pub fn verify_resume(
@@ -583,7 +597,8 @@ pub fn verify_resume(
 ) -> Result<()> {
     harness_link::held(provider)?
         .get()
-        .verify_resume(&target(session_id, session_file, cwd))
+        .verify_resume(&target(session_id, session_file, cwd))?;
+    lives_in(provider, session_id, session_file, cwd)
 }
 
 /// The arguments that resume `provider`'s exact conversation, verified first.
@@ -593,9 +608,12 @@ pub fn resume(
     session_file: &str,
     cwd: &str,
 ) -> Result<Vec<String>> {
-    harness_link::held(provider)?
-        .get()
-        .resume(&target(session_id, session_file, cwd))
+    let arguments =
+        harness_link::held(provider)?
+            .get()
+            .resume(&target(session_id, session_file, cwd))?;
+    lives_in(provider, session_id, session_file, cwd)?;
+    Ok(arguments)
 }
 
 /// Readies `cwd` for a launch of `provider` there. A harness that cannot be
