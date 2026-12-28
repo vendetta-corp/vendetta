@@ -2292,6 +2292,61 @@ fn orphan_recovery_preserves_live_unknown_and_wrong_root_provenance() {
             .is_symlink()
     );
 }
+/// Claude kills a helper with the Mod it unloads, at any moment: what it had begun to bind once
+/// kept every later one of that Claude from starting.
+#[test]
+fn what_a_helper_killed_as_it_binds_leaves_stops_no_later_one() {
+    let whole = br#"{"root":42,"root_start":"77","helper":15543,"helper_start":"17985"#;
+    for note in [None, Some(&whole[..0]), Some(&whole[..])] {
+        for socket in [true, false] {
+            if note.is_none() && !socket {
+                continue;
+            }
+            let mut fixture = SocketFixture::new();
+            let owner = fixture.path.with_extension("owner");
+            if let Some(note) = note {
+                fs::write(&owner, note).unwrap();
+                fs::set_permissions(&owner, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            if !socket {
+                fs::remove_file(&fixture.path).unwrap();
+            }
+            let bind = || Socket::bind(fixture.path.clone(), 42, "77", "9");
+            // Just made, it may be another's that still starts; so may one that takes connections.
+            assert!(bind().is_err());
+            for path in [&owner, &fixture.path] {
+                if path.exists() {
+                    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+                    let old = [libc::timeval {
+                        tv_sec: 1_000_000_000,
+                        tv_usec: 0,
+                    }; 2];
+                    // SAFETY: a path that ends in a zero, and two times.
+                    assert_eq!(unsafe { libc::utimes(path.as_ptr(), old.as_ptr()) }, 0);
+                }
+            }
+            if socket {
+                assert!(bind().is_err() && fixture.path.exists());
+            }
+            drop(fixture.listener.take());
+            // Closed, macOS takes a moment to refuse its connections.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let bound = loop {
+                match Socket::bind(fixture.path.clone(), 42, "77", "9") {
+                    Ok(bound) => break bound,
+                    Err(error) => assert!(Instant::now() < deadline, "{error}"),
+                }
+                std::thread::yield_now();
+            };
+            let note: SocketOwner = serde_json::from_slice(&fs::read(&owner).unwrap()).unwrap();
+            assert_eq!((note.root, note.ino), (42, bound.ino));
+            // Nothing else stays beside them.
+            assert_eq!(fs::read_dir(&fixture.directory).unwrap().count(), 2);
+            drop(bound);
+            assert_eq!(fs::read_dir(&fixture.directory).unwrap().count(), 0);
+        }
+    }
+}
 #[test]
 fn listener_wait_wakes_for_either_endpoint() {
     let control = SocketFixture::new();
