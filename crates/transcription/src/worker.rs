@@ -192,9 +192,11 @@ impl Transcriber for Worker {
             match reply.recv_timeout(STOP_INTERVAL) {
                 Ok(result) => {
                     let reply = result.map_err(|error| {
-                        match error.to_string().starts_with("service_unknown") {
-                            true => anyhow!(NOT_CONFIGURED),
-                            false => error,
+                        let said = error.to_string();
+                        match said.strip_prefix(crate::NotHeard::CODE) {
+                            Some(why) => crate::NotHeard::new(why).into(),
+                            None if said.starts_with("service_unknown") => anyhow!(NOT_CONFIGURED),
+                            None => error,
                         }
                     })?;
                     return Ok(Transcript {

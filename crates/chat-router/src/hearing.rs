@@ -72,6 +72,10 @@ fn read(name: &str) -> Option<(ClipKind, RemoteVoice)> {
     Some((kind, voice))
 }
 
+fn away(cause: &str) -> Outcome {
+    Outcome::Unreachable(String::new(), cause.to_owned())
+}
+
 fn is_mark(kind: ClipKind) -> bool {
     matches!(kind, ClipKind::Mark(_))
 }
@@ -208,7 +212,11 @@ impl Router {
                 }
                 // It would lose a mark's note.
                 Outcome::Heard(_) => Some("The voice in this marked message is longer than Vendetta transcribes in one send. Nothing was sent: record less, then send it again.".to_owned()),
-                Outcome::Unreachable(_) => {
+                Outcome::Unreachable(_, cause) => {
+                    // It passes by itself, or it is the owner's to set right: the second time says why.
+                    if heard.tries == 1 {
+                        let _ = self.notice(destination, &format!("Your voice can't be transcribed: {cause}. It waits, and goes once it can."));
+                    }
                     let again = crate::timer("HEAR_AGAIN", AGAIN);
                     heard.next = now + (again * (1 << heard.tries.min(4))).min(RARELY);
                     heard.tries += 1;
@@ -251,7 +259,7 @@ impl Router {
     /// Starts on the recordings of `heard`; what came of that already, if it could not.
     fn start_hearing(&mut self, heard: &mut Heard) -> Option<Outcome> {
         let Some(transcriber) = self.transcriber.clone() else {
-            return Some(Outcome::Unreachable("No transcription is offered".into()));
+            return Some(away("no speech service answers"));
         };
         let marked = heard.recordings.iter().any(|(kind, _)| is_mark(*kind));
         let subject = if marked {
@@ -271,7 +279,7 @@ impl Router {
                         "The recording of your {subject} could not be read. It was not sent; send it again."
                     );
                     return Some(match heard.looks < LOOKS {
-                        true => Outcome::Unreachable(why),
+                        true => away("the recording could not be read"),
                         false => Outcome::Failed(why),
                     });
                 }
@@ -293,7 +301,7 @@ impl Router {
         let (places, deadline) = (self.spoken_places.clone(), self.spoken_deadline);
         match Job::start(transcriber, &places, subject, clips, deadline) {
             Ok(job) => heard.job = Some(job),
-            Err(error) => return Some(Outcome::Unreachable(error.to_string())),
+            Err(error) => return Some(away(&error.to_string())),
         }
         heard.told = Instant::now();
         None

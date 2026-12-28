@@ -352,7 +352,8 @@ quotation marks. The message is saved at once and waits as `transcribing`, and `
 came of it. Those sent later wait behind it. Once two minutes pass with nothing heard, or since `away`
 was first said, it waits as `not_transcribed` and later ones go ahead of it. Nothing made out in a
 recording refuses it `not_heard`. Whose message it is was decided as it was saved. What is said is
-never a command. Any other agent refuses `recordings`: transcribe first.
+never a command; what is typed before it may be. `recordings` are the owner's alone, and any other
+agent refuses them: transcribe first.
 A sandbox's agent has its messages saved on the sandbox's host, which keeps the log, and is given them
 over the link: `given` is the id the host's log has for one, 32 hexadecimal digits, for an agent the
 sandbox lists with `takes_given: true`. The same `given` again sends nothing and answers how the

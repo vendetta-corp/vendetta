@@ -15,7 +15,7 @@ use vendetta_protocol::rpc::conversation::{
 
 /// Without its words a message goes nowhere.
 pub(in crate::control::methods) const NOT_HEARD: &str =
-    "A message with recordings is saved until they are transcribed, and this agent's are not saved";
+    "Recordings are not taken for this message: transcribe them first";
 
 /// `send_message`: from the owner (their terminal, the app, Telegram,
 /// Discord), a read-only panel holding a Mod-bridged agent's terminal is

@@ -159,18 +159,43 @@ fn a_recording_goes_with_a_message_that_never_gets_its_words() {
 /// One in which nothing can be made out is refused, and says why.
 #[test]
 fn a_silent_recording_is_refused() {
-    let (gate, _, transcriber) = gated(" ", 1, false);
-    gate.store(true, Ordering::SeqCst);
-    let (_directory, harness, mut router) = saved(Some(transcriber));
+    let (_directory, harness, mut router) = saved(Some(command("cat >/dev/null")));
     until(&mut router, &harness, |h| {
         h.heard.contains(&json!("failed"))
     });
+    assert!(!harness.lock().heard.contains(&json!("away")));
     assert!(harness.lock().recordings.is_empty());
     let said = sent_text(&harness);
     assert!(
         said.iter().any(|said| said.contains("send it again")),
         "{said:?}"
     );
+}
+
+/// A service that fails may work again: the note waits, and its chat says once what is wrong.
+#[test]
+fn a_failing_service_is_tried_again() {
+    let failing = command("cat >/dev/null; exit 1");
+    let (_directory, harness, mut router) = saved(Some(failing));
+    let aways = |h: &Harness| h.heard.iter().filter(|came| **came == "away").count();
+    for tries in 1..=3 {
+        router.hearing.try_now();
+        until(&mut router, &harness, |h| aways(h) >= tries);
+    }
+    assert!(!harness.lock().heard.contains(&json!("failed")));
+    assert_eq!(harness.lock().recordings.len(), 1);
+    let said = sent_text(&harness);
+    let why = said
+        .iter()
+        .filter(|said| said.contains("Transcription command failed"));
+    assert_eq!(why.count(), 1, "{said:?}");
+}
+
+/// The real provider that runs `script`.
+fn command(script: &str) -> Arc<dyn vendetta_transcription::Transcriber> {
+    let settings = json!({"provider": "command", "command": ["sh", "-c", script]});
+    let settings = serde_json::from_value(settings).unwrap();
+    vendetta_transcription::create(&settings).unwrap().into()
 }
 
 /// A worker that does not know recordings gets the words, as ever.
@@ -202,7 +227,8 @@ fn a_worker_that_saves_no_voice_gets_it_transcribed() {
 #[test]
 fn a_message_saved_unheard_reads_as_one_transcribed_first() {
     const WORDS: &str = "say \"so\"\nand so";
-    let shapes: [(&str, fn(&mut Incoming), usize); 5] = [
+    type Shape = (&'static str, fn(&mut Incoming), usize);
+    let shapes: [Shape; 5] = [
         ("a text answers a voice note", answers, 1),
         (
             "a voice note answers one",

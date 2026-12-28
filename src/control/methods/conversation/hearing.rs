@@ -31,6 +31,29 @@ pub(super) fn fit(text: &str, recordings: &[Recording]) -> bool {
         && Recording::fill(text, recordings, &vec![String::new(); recordings.len()]).is_some()
 }
 
+/// Whether nothing is written before the first of `recordings`.
+pub(super) fn said_first(text: &str, recordings: &[Recording]) -> bool {
+    let first = recordings.first().and_then(|first| text.get(..first.at));
+    first.is_some_and(|before| before.trim().is_empty())
+}
+
+/// Why the message `prompt`, asked to go now, can't: it lacks its words, or waits behind one that
+/// does. Ending its agent's turn would bring it no further.
+pub(in crate::control::methods) fn unheard(prompt: &str) -> Option<InputBlockReason> {
+    let messages = inbox::unsettled().ok()?;
+    let place = messages.iter().position(|sent| sent.request == prompt)?;
+    let asked = &messages[place];
+    if asked.state != inbox::State::Waiting {
+        return None;
+    }
+    let lacks = |message: &&Message| !message.kept.recordings.is_empty();
+    let before = messages[..place].iter().filter(lacks).find(|before| {
+        before.conversation_key() == asked.conversation_key() && !steps_aside(before)
+    });
+    let lacking = Some(asked).filter(lacks).or(before)?;
+    Some(lacking.reason().unwrap_or(InputBlockReason::Transcribing))
+}
+
 /// How much longer `message` holds up those behind it for its words: nothing once it no longer does,
 /// none for one that has them.
 pub(super) fn holds(message: &Message) -> Option<Duration> {
@@ -112,7 +135,8 @@ pub(super) fn hear_prompt(control: &mut Control, name: &str, arguments: Value) -
                 .context("Those are not the words of its recordings")?;
             let text = vendetta_protocol::prompt_lines::written(&message.kept.origin, &text);
             // What is said is never a command.
-            let text = text.trim_start_matches(|ch: char| ch == '/' || ch.is_whitespace());
+            let said = said_first(&message.text, &message.kept.recordings);
+            let text = text.trim_start_matches(|ch: char| ch.is_whitespace() || said && ch == '/');
             if text.is_empty() || !vendetta_protocol::text_ok(text, 64 * 1024) {
                 let why = inbox::code(InputBlockReason::NotHeard);
                 message.settle(inbox::State::Refused, Some(&why))?;
@@ -287,6 +311,70 @@ mod tests {
             stands("note"),
             (State::Waiting, Some(InputBlockReason::NotTranscribed))
         );
+    }
+
+    /// Send now ends no turn for a message that could not go then.
+    #[test]
+    fn send_now_is_refused_for_a_note_without_its_words_and_for_what_waits_behind_it() {
+        let desk = Desk::new("voice-send-now");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        send(&mut owner, "note");
+        let id = past(&mut owner, "boot");
+        let behind = json!({"id": id, "request": "behind", "text": "typed"});
+        super::super::prompts::send_message(&mut owner, "send_message", behind).unwrap();
+        let mut now = |held: &str| {
+            let args = json!({"id": "history-1", "held": held});
+            owner.call_local("interrupt_agent", args)
+        };
+        for held in ["note", "behind"] {
+            let refused = now(held).unwrap();
+            assert_eq!(
+                (
+                    &refused["rejected"],
+                    &refused["interrupt_sent"],
+                    &refused["reason"]
+                ),
+                (&json!(true), &json!(false), &json!("transcribing")),
+                "{held}"
+            );
+        }
+        // It steps aside: what is behind it goes, and it still can't.
+        LAST.lock().unwrap().get_mut("note").unwrap().at -= hearing_holds();
+        assert_eq!(unheard("behind"), None);
+        assert!(unheard("note").is_some());
+        came(&mut owner, "note", json!({"words": ["a", "b"]})).unwrap();
+        assert_eq!(unheard("note"), None);
+    }
+
+    #[test]
+    fn typed_words_before_a_recording_keep_their_slash() {
+        let desk = Desk::new("voice-slash");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let id = past(&mut owner, "boot");
+        let args = json!({"id": id, "request": "typed", "text": "/tmp/x is wrong: ",
+            "recordings": [{"id": "mark1:1:a", "at": 17, "quoted": true}]});
+        super::super::prompts::send_message(&mut owner, "send_message", args).unwrap();
+        came(&mut owner, "typed", json!({"words": ["so"]})).unwrap();
+        assert_eq!(message("typed").text, "/tmp/x is wrong: \"so\"");
+    }
+
+    #[test]
+    fn only_the_owners_own_message_has_recordings() {
+        let desk = Desk::new("voice-owner");
+        let _entered = desk.instance.enter();
+        let mut other = desk.begin();
+        let id = past(&mut other, "boot");
+        other.saved_owners = Some(false);
+        let args = json!({"id": id, "request": "note", "text": "",
+            "recordings": [{"id": "voice:1:a", "at": 0}]});
+        let sent = super::super::prompts::send_message(&mut other, "send_message", args);
+        assert_eq!(
+            sent.unwrap_err().to_string(),
+            super::super::prompts::NOT_HEARD
+        );
+        assert!(inbox::unsettled().unwrap().is_empty());
     }
 
     #[test]

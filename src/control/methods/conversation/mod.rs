@@ -3,6 +3,7 @@
 mod files;
 mod hearing;
 pub(in crate::control) mod inbox;
+pub(super) use hearing::unheard;
 mod interaction;
 pub(in crate::control::methods) mod prompts;
 

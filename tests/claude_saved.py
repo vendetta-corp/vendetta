@@ -74,7 +74,9 @@ size = struct.unpack('<I', wav[wav.index(b'data') + 4:][:4])[0]
 tenths = round(size / 2 / rate * 10)
 while pathlib.Path(sys.argv[1]).exists():
     time.sleep(.05)
-print('SAVEDMSG %%04d' %% next(first + tenths - least for least, first in %r if tenths >= least))
+number = next(first + tenths - least for least, first in %r if tenths >= least)
+# One is silent.
+print('SAVEDMSG %%04d' %% number if number != 8004 else '')
 ''' % (CLIPS,)
 chance = random.Random(SEED)
 
@@ -223,7 +225,7 @@ class Device:
                 self.ids[frame['id']] = frame['client_id']
             elif frame['type'] == 'outcome' and frame['outcome'] == 'rejected' and frame.get('reason'):
                 refused = self.ids.pop(frame['id'], None)
-                if refused in self.sent:
+                if refused in self.sent and refused in self.accepted:
                     self.refused[frame['reason']] += 1
                     request = str(uuid.uuid4())
                     self.accepted[request] = self.accepted.pop(refused)
@@ -524,7 +526,11 @@ def main():
                 os.kill(pid, signal.SIGCONT)
         wait(lambda: settled(asked[2:]), lambda: f'{row(asked[2])}', timeout=90)
         assert said() == [8000, 8001, 8003, 8002], said()
-        print('PASS a voice note keeps its place while it is transcribed, and holds up nothing without its app', flush=True)
+        silent = str(uuid.uuid4())
+        device.send(silent, Note('SAVEDMSG 8004'))
+        wait(lambda: row(silent) == ('refused', 'not_heard'), lambda: f'{row(silent)}')
+        device.sent.pop(silent, None)
+        print('PASS a voice note keeps its place while it is transcribed, is refused when silent, and holds up nothing without its app', flush=True)
 
         sender = threading.Thread(target=sending)
         sender.start()

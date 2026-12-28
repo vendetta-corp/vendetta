@@ -468,14 +468,18 @@ fn written(
         }
         false => control.prompt_origin(args.origin.clone())?,
     };
+    let owners = owners_own(control, name, args.origin.as_ref())?;
     // Its sender's lines are written once it has all its words.
     let hears = !args.recordings.is_empty();
+    ensure!(!hears || owners, super::prompts::NOT_HEARD);
+    // What is said is never a command; what is typed before it may be.
+    let said = hears && hearing::said_first(&args.text, &args.recordings);
     let text = if hears || control.already_written() {
         args.text.clone()
     } else {
         vendetta_protocol::prompt_lines::written(&origin, &args.text)
     };
-    if !hears && never_taken(&text) {
+    if !said && never_taken(&text) {
         return Ok(Err(InputBlockReason::NativeInspection));
     }
     let takes = match hears {
@@ -490,8 +494,8 @@ fn written(
     }
     let kept = Kept {
         origin,
-        owners: owners_own(control, name, args.origin.as_ref())?,
-        command: !hears && text.trim_start().starts_with('/'),
+        owners,
+        command: !said && text.trim_start().starts_with('/'),
         schedule: control.schedule_sent(args),
         naming: control.naming.clone(),
         to: None,

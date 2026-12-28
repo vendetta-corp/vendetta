@@ -102,8 +102,8 @@ pub enum Outcome {
     Heard(Vec<Said>),
     /// Why the send fails; nothing reaches the agent.
     Failed(String),
-    /// The same, where another try may do better: speech could not be reached.
-    Unreachable(String),
+    /// The same, where another try may do better: speech could not be reached. And the cause.
+    Unreachable(String, String),
 }
 
 /// One send's recordings being transcribed.
@@ -202,7 +202,13 @@ impl Job {
                 Ok((index, Err(error))) => {
                     // Transcription errors never carry headers or bodies (crates/transcription/src/http.rs).
                     eprintln!("Transcribing {} failed: {error:#}", self.labels[index]);
-                    return Some(self.unreachable(format!(
+                    if let Some(why) = vendetta_transcription::NotHeard::of(&error) {
+                        return Some(self.fail(format!(
+                            "Transcribing {} failed: {why}. The {subject} was not sent; send it again.",
+                            self.labels[index]
+                        )));
+                    }
+                    return Some(self.unreachable(&format!("{error:#}"), format!(
                         "Transcribing {} failed: {error:#}. Check the configured transcription service, then send the {subject} again. Nothing was sent.",
                         self.labels[index]
                     )));
@@ -227,16 +233,16 @@ impl Job {
             ));
         }
         (now >= self.deadline).then(|| {
-            self.unreachable(format!(
+            self.unreachable("it took too long", format!(
                 "Transcribing the {subject}'s voice took longer than {} seconds. Nothing was sent; send it again.",
                 DEADLINE.as_secs()
             ))
         })
     }
 
-    fn unreachable(&mut self, why: String) -> Outcome {
+    fn unreachable(&mut self, cause: &str, why: String) -> Outcome {
         self.cancel.store(true, Ordering::Relaxed);
-        Outcome::Unreachable(why)
+        Outcome::Unreachable(why, cause.to_owned())
     }
 
     fn fail(&mut self, why: String) -> Outcome {
@@ -338,7 +344,7 @@ mod tests {
                             ["heard", "heard"]
                         );
                     }
-                    Some(Outcome::Failed(why) | Outcome::Unreachable(why)) => panic!("{why}"),
+                    Some(Outcome::Failed(why) | Outcome::Unreachable(why, _)) => panic!("{why}"),
                     None => {
                         assert!(started.elapsed() < Duration::from_secs(30));
                         std::thread::sleep(Duration::from_millis(2));

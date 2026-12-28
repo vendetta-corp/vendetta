@@ -1045,12 +1045,8 @@ fn parse_cue(
         }
         None => rest,
     };
-    if let Some(rest) = rest.strip_prefix(" Spoken note: ") {
-        let (said, rest) = json_string(rest)?;
-        if !rest.is_empty() {
-            return None;
-        }
-        spoken = Some(said);
+    if let Some(rest) = rest.strip_prefix(" Spoken note:") {
+        spoken = spoken_note(rest)?;
     } else if !rest.is_empty() {
         return None;
     }
@@ -1067,6 +1063,15 @@ fn parse_cue(
     Some((mark, spoken))
 }
 
+/// What follows a spoken note's label: its words, or none while it is still transcribed.
+fn spoken_note(text: &str) -> Option<Option<String>> {
+    if text.trim().is_empty() {
+        return Some(None);
+    }
+    let (said, rest) = json_string(text.strip_prefix(' ')?)?;
+    rest.is_empty().then_some(Some(said))
+}
+
 /// A JSON string at the start of `text`, and what follows it.
 fn json_string(text: &str) -> Option<(String, &str)> {
     if !text.starts_with('"') {
@@ -1080,7 +1085,7 @@ fn json_string(text: &str) -> Option<(String, &str)> {
 /// A mark's line, and its spoken note when it has one.
 fn parse_mark(text: &str, path: Option<&str>, item: &Parsed) -> Option<(Mark, Option<String>)> {
     const TYPED: &str = ". Note: ";
-    const SPOKEN: &str = ". Spoken note: ";
+    const SPOKEN: &str = ". Spoken note:";
     // The place before the notes has no quotes, so the first label is theirs.
     let typed = text.find(TYPED);
     let spoken_at = text.find(SPOKEN);
@@ -1094,13 +1099,7 @@ fn parse_mark(text: &str, path: Option<&str>, item: &Parsed) -> Option<(Mark, Op
     };
     let spoken = match rest {
         "" => None,
-        rest => {
-            let (spoken, rest) = json_string(rest.strip_prefix(SPOKEN)?)?;
-            if !rest.is_empty() {
-                return None;
-            }
-            Some(spoken)
-        }
+        rest => spoken_note(rest.strip_prefix(SPOKEN)?)?,
     };
     let digits = head.bytes().take_while(u8::is_ascii_digit).count();
     let number: u32 = head[..digits].parse().ok()?;
