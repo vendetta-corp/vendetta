@@ -445,7 +445,7 @@ note = "Nightly: the in-process `fleet_tests::schedules` covers targets, claims,
 [[test]]
 run = "python3 tests/coordinator_webhooks.py"
 tier = "nightly"
-paths = ["crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/route.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/relay.rs", "src/worker/fleet.rs", "src/control/methods/schedules.rs", "src/control/server.rs", "plugins/webhooks/**", "crates/scheduler/src/lib.rs", "tests/coordinator_webhooks.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/served.rs", "crates/coordinator/src/coordinator/route.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/relay.rs", "src/worker/fleet.rs", "src/control/methods/schedules.rs", "src/control/server.rs", "plugins/webhooks/**", "crates/scheduler/src/lib.rs", "tests/coordinator_webhooks.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "An owned coordinator running the webhooks plugin and two owned workers: a hook's wrong token is refused, the right one runs its schedule on B, the worker that holds it, never A; A's own hook for the same schedule still runs, on B; a vault reference in a coordinator hook is refused."
 
@@ -1840,7 +1840,7 @@ note = "Nightly: the in-process `world::secrets` covers visibility, scopes, deci
 [[test]]
 run = "python3 tests/coordinator_secrets.py"
 tier = "nightly"
-paths = ["crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/proxies.rs", "src/worker/relay.rs", "crates/secrets/src/policy.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/asks.rs", "plugins/ntfy/**", "plugins/webhooks/**", "tests/coordinator_secrets.py", "tests/secrets_world.py", "crates/base/src/link/**"]
+paths = ["crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/served.rs", "crates/coordinator/src/coordinator/proxies.rs", "src/worker/relay.rs", "crates/secrets/src/policy.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/asks.rs", "plugins/ntfy/**", "plugins/webhooks/**", "tests/coordinator_secrets.py", "tests/secrets_world.py", "crates/base/src/link/**"]
 before = ["itest"]
 note = "coordinator.toml's { secret } references: confirmed on the relay worker, on an agent's card, then read by the coordinator's ntfy."
 
@@ -1868,7 +1868,7 @@ note = "Nightly: the in-process `world::secrets` covers tokens, origins, cards, 
 [[test]]
 run = "python3 tests/ntfy.py"
 tier = "nightly"
-paths = ["plugins/ntfy/**", "src/worker/alerts.rs", "src/worker/notifications.rs", "crates/base/src/settings/notifications.rs", "crates/base/src/files.rs", "crates/base/src/worker_state.rs"]
+paths = ["plugins/ntfy/**", "crates/coordinator/src/coordinator/served.rs", "src/worker/alerts.rs", "src/worker/notifications.rs", "crates/base/src/settings/notifications.rs", "crates/base/src/files.rs", "crates/base/src/worker_state.rs"]
 before = ["itest"]
 
 [[test]]
