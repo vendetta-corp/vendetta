@@ -62,9 +62,9 @@ for an agent's; one still being sent isn't listed. The snapshot and the historie
 read after it then leave out the transcript entries it holds, since the client keeps its own
 copy; the same words said again are another entry and still come. After a plugin restart, or
 a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.
-Of a chat with a [`log`](#a-live-chat-from-the-log) only live messages without a known entry
-need lines: an entry that comes again has its ID, but one of words said more than once comes without
-content keys, and only `known` keeps it from showing beside the live message.
+A chat with a [`log`](#a-live-chat-from-the-log) of which the client holds only transcript entries
+needs no lines, as an entry that comes again has its ID. With a live message among them it is listed
+whole: `known` alone tells which entries the live ones show, and that none before them is missing.
 
 The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),

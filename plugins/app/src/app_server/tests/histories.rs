@@ -1854,22 +1854,85 @@ fn every_app_has_every_message_once_whatever_happened() {
 /// the message log, for an app that lists what it holds and one that lists none of it; also of a
 /// server that read every chat before the app came.
 /// `VENDETTA_MEASURE_S` seconds are watched.
+/// An app that holds all of `all`, which the log has, `live` of a hundred as they came live.
+fn holding(
+    all: &[Chat],
+    topics: &BTreeMap<usize, String>,
+    live: usize,
+) -> vendetta_kit::chat::Chat {
+    let mut app = vendetta_kit::chat::Chat::new();
+    let named = all.iter().map(|chat| {
+        json!({"id": topics[&chat.number], "title": "", "state": "idle", "read": "0",
+               "master": false, "manager": false, "muted": false, "kept": false,
+               "ephemeral": false, "reload_pending": false, "created_ms": 1,
+               "fleet_key": chat.fleet_key(),
+               "log": {"worker": WORKER, "chat": chat.log_chat()}})
+    });
+    let messages = all.iter().flat_map(|chat| {
+        chat.turns.iter().map(move |turn| {
+            let entry = (turn.ts_ms as u64 * 1000 + 500 + turn.key % 500).to_string();
+            let from = [wire::Sender::Agent, wire::Sender::Owner][usize::from(turn.owner)];
+            let of = Some(topics[&chat.number].clone());
+            let (kind, text) = (wire::Kind::Text, turn.text.clone());
+            let mut message = wire::Message::new(entry.clone(), of, from, turn.ts_ms, kind, text);
+            crate::app_wire::derive(&mut message);
+            if chat.number * 37 % 100 < live {
+                message.id = (turn.ts_ms as u64 * 1000).to_string();
+                message.copy_of = Some(entry);
+            } else {
+                message.history = true;
+            }
+            message
+        })
+    });
+    app.apply(&json!({"type": "snapshot", "epoch": "before", "seq": 1,
+        "topics": named.collect::<Vec<_>>(), "messages": messages.collect::<Vec<_>>()}));
+    let logged = |chat: &Chat| app.log_of(Some(&topics[&chat.number])).is_some();
+    assert!(all.iter().all(logged));
+    let held = all.iter().map(|chat| app.list(&topics[&chat.number]).len());
+    assert_eq!(
+        held.sum::<usize>(),
+        all.iter().map(|chat| chat.turns.len()).sum::<usize>()
+    );
+    app
+}
+
 #[test]
 #[ignore = "a measurement"]
 fn measures_a_restart() {
     let window = std::env::var("VENDETTA_MEASURE_S").map_or(45, |text| text.parse().unwrap());
     type Known = fn(&Chat) -> Vec<String>;
+    type Case = (String, Known, u64, Option<(usize, bool)>, bool);
     let (all, none): (Known, Known) = (|chat| chat.listed(0), |_| Vec::new());
-    let apps: [(&str, Known, u64, bool, bool); 8] = [
-        ("up to date", all, 2000, false, false),
-        ("one behind", |chat| chat.listed(1), 2000, false, false),
-        ("new", none, 2000, false, false),
-        ("up to date, the rest at once", all, 1, false, false),
-        ("in the log, listed", all, 2000, true, false),
-        ("in the log, not listed", none, 2000, true, false),
-        ("in the log, listed, all read", all, 1, true, true),
-        ("in the log, not listed, all read", none, 1, true, true),
+    let mut apps: Vec<Case> = vec![
+        ("up to date".into(), all, 2000, None, false),
+        (
+            "one behind".into(),
+            |chat| chat.listed(1),
+            2000,
+            None,
+            false,
+        ),
+        ("new".into(), none, 2000, None, false),
+        ("up to date, the rest at once".into(), all, 1, None, false),
     ];
+    // Chats the log has, some of them held live, all listed or as the kit lists them.
+    for read in [false, true] {
+        for live in [0, 2, 10, 25] {
+            for whole in [true, false] {
+                let (how, by) = (["as the kit lists", "all listed"], ["anew", "all read"]);
+                let (how, by) = (how[usize::from(whole)], by[usize::from(read)]);
+                let name = format!("in the log, {live}% live, {how}, {by}");
+                apps.push((
+                    name,
+                    none,
+                    if read { 1 } else { 2000 },
+                    Some((live, whole)),
+                    read,
+                ));
+            }
+        }
+    }
     let only = std::env::var("VENDETTA_MEASURE").unwrap_or_default();
     let apps = apps.into_iter().filter(|(name, ..)| name.contains(&only));
     for (name, known, pace, in_log, all_read) in apps {
@@ -1892,7 +1955,7 @@ fn measures_a_restart() {
             turn.text = format!("{begins}: {}", words.collect::<Vec<_>>().join(" "));
         }
         let fleet = Fleet::new(all.clone());
-        if in_log {
+        if in_log.is_some() {
             fleet.lock().unwrap().log.keeps = (0..all.len()).collect();
         }
         let unread: Vec<usize> = (1330..1340).collect();
@@ -1910,13 +1973,27 @@ fn measures_a_restart() {
             // sleep-ok: a measurement, once the last read is taken
             thread::sleep(Duration::from_secs(2));
         }
-        let began = Instant::now();
+        let mut phone = in_log.map(|(live, _)| holding(&all, &app.topics, live));
         // As an app lists them: each chat's newest, then the rest, as many as a `hello` takes.
-        let held: Vec<Vec<String>> = all.iter().rev().map(known).collect();
-        let newest = held.iter().filter_map(|lines| lines.first());
-        let rest = held.iter().flat_map(|lines| lines.iter().skip(1));
-        let known = newest.chain(rest).take(vendetta_kit::chat::KNOWN_KEYS);
-        let known: Vec<String> = known.cloned().collect();
+        let known: Vec<String> = match (&phone, in_log) {
+            (Some(phone), Some((_, whole))) => {
+                let mut state = phone.state.clone();
+                for topic in state.topics.values_mut().filter(|_| whole) {
+                    topic.log = None;
+                }
+                let mut lists = vendetta_kit::chat::Chat::new();
+                lists.state = state;
+                lists.known_keys(vendetta_kit::chat::KNOWN_KEYS)
+            }
+            _ => {
+                let held: Vec<Vec<String>> = all.iter().rev().map(known).collect();
+                let newest = held.iter().filter_map(|lines| lines.first());
+                let rest = held.iter().flat_map(|lines| lines.iter().skip(1));
+                let known = newest.chain(rest).take(vendetta_kit::chat::KNOWN_KEYS);
+                known.cloned().collect()
+            }
+        };
+        let began = Instant::now();
         let hello = json!({"type": "hello", "token": app.token, "epoch": "before", "cursor": "1",
             "known": known});
         let (ws, _) = tungstenite::connect(format!("ws://{}{PATH}", alone.address)).unwrap();
@@ -1930,6 +2007,7 @@ fn measures_a_restart() {
         write(&mut socket, hello);
         let (mut first, mut newest, mut list) = (0, None, Duration::ZERO);
         let (mut frames, mut bytes, mut messages) = (0, 0, 0);
+        let (mut pages, mut paged) = (0, 0);
         let open = &all[1399];
         while began.elapsed() < Duration::from_secs(window) {
             let (size, frame): (usize, Value) = match socket.ws.read() {
@@ -1950,9 +2028,19 @@ fn measures_a_restart() {
                     &mut socket,
                     json!({"type": "presence", "foreground": true, "topic": app.topics[&1399]}),
                 );
+            } else if frame["type"] == "older_result" {
+                pages += 1;
+                paged += size;
             } else {
                 frames += 1;
                 bytes += size;
+            }
+            for effect in phone.iter_mut().flat_map(|phone| phone.apply(&frame)) {
+                if let vendetta_kit::chat::Effect::Older { topic, before } = effect {
+                    let ask = json!({"type": "older", "request": format!("{topic:?}"),
+                        "topic": topic, "before": before});
+                    write(&mut socket, ask);
+                }
             }
             for part in &parts {
                 let said = texts(part);
@@ -1965,7 +2053,7 @@ fn measures_a_restart() {
         let read = reads();
         let took = alone.took();
         println!(
-            "{name}: hello {sent} B; list {list:?}; newest message {newest:?}; snapshot {first} B; then {frames} frames, {bytes} B, {messages} messages; {read} reads; {took}"
+            "{name}: hello {sent} B; list {list:?}; newest message {newest:?}; snapshot {first} B; then {frames} frames, {bytes} B, {messages} messages; {pages} pages, {paged} B; {read} reads; {took}"
         );
     }
 }

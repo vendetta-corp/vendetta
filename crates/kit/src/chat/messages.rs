@@ -176,14 +176,15 @@ impl Chat {
     /// chat before the rest, newest first, at most `limit`: a `hello` lists it as `known`, so the server sends only the transcript
     /// history missing here. A transcript's entry goes by its ID, `#ID`, `#ID+` where a reply is
     /// known to show it and `#ID+LIVE` where the owner's message LIVE is; another live message by its content keys (`same`) and time,
-    /// `KEY@MS`, a running turn's with a `+`. Of a chat the message log has only the last kind:
-    /// an entry sent again is known here by its ID, but which live message shows it the server may have to say.
+    /// `KEY@MS`, a running turn's with a `+`. A chat of the message log of which only transcript
+    /// entries are held is left out: one sent again is known here by its ID. With a live message
+    /// among them it is listed whole, as only the list tells which entries the live ones show.
     pub fn known_keys(&self, limit: usize) -> Vec<String> {
-        let held = self.state.messages.iter().flat_map(|(k, list)| {
-            let whole = self.log_of(Some(k)).is_none();
-            list.iter().filter(move |m| whole || lacks_entry(m))
-        });
-        let mut all: Vec<&Message> = held.collect();
+        let held =
+            self.state.messages.iter().filter(|(k, list)| {
+                self.log_of(Some(k)).is_none() || list.iter().any(|m| !m.history)
+            });
+        let mut all: Vec<&Message> = held.flat_map(|(_, list)| list).collect();
         all.sort_by_key(|a| std::cmp::Reverse(a.ts));
         // One being sent is not the server's yet: it says itself which it is.
         all.retain(|m| m.delivery != Some(Delivery::Rejected) && !m.id.starts_with("local-"));
@@ -1011,12 +1012,6 @@ fn keep_entries(
         entry.same = None;
     }
     freed
-}
-
-/// Whether a message came live, and which transcript entries it stands for is not all known.
-fn lacks_entry(message: &Message) -> bool {
-    let turn = message.format == wire::TextFormat::Progress;
-    !message.history && (turn || message.copies.is_empty())
 }
 
 fn shown(message: &Message) -> Shown<'_> {

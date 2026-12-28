@@ -427,13 +427,20 @@ build, the plugin in a process of its own, the first 45 s (`measures_a_restart`)
   messages → 75.
 - The rest take 45 min at their pace, 23 s of CPU and 0.5 MB sent in all.
 
-Of a chat the message log has, `known` lists only live messages without a known entry: the kit
-recognises an entry it holds by its ID. The same 1,400 chats, all in the log, an app that is up to
-date, over 1.35 Mbit/s up, 8.1 down and 85 ms, medians of 3:
+`known` leaves out a chat the message log has when only transcript entries are held of it: the kit
+recognises those by their IDs. One live message, and the chat is listed whole: only the list tells
+the server which entries the live ones show, and that nothing before them is missing. The same 1,400
+chats, all in the log, an app that is up to date, over 1.35 Mbit/s up, 8.1 down and 85 ms, by how
+many of them were held live, medians of 3:
 
-- The hello 424 KB → 111 B. The last snapshot after 3.24 → 1.13 s, the first after 0.18 s.
-- What comes back: 0.49 → 0.54 MB of snapshots and 2 → 292 KB after them, as chats are read again.
-- From a server that has read every chat: 0.50 → 1.02 MB, after 3.28 → 1.35 s.
+| Held live | Hello, all listed → now | Last snapshot after |
+|---|---|---|
+| none | 424 KB → 111 B | 3.35 → 0.94 s |
+| 2% | 425 → 70 KB | 3.37 → 1.36 s |
+| 10% | 430 → 347 KB | 3.39 → 2.99 s |
+| 25% | 439 → 495 KB | 3.44 → 3.87 s |
+
+From a tenth on it saves little: the list is full at 8,000 lines, and a live message's is longer.
 
 ## Keep JSON as text
 

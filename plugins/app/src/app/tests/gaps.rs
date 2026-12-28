@@ -13,6 +13,8 @@ struct Rig {
     chat: String,
     start: i64,
     phone: Chat,
+    /// The message log has the chat.
+    logged: bool,
 }
 
 impl Rig {
@@ -28,6 +30,7 @@ impl Rig {
             chat,
             start: crate::app_devices::now_ms() - 3_600_000,
             phone: Chat::new(),
+            logged: false,
         };
         rig.read(0..10);
         rig.connect();
@@ -85,8 +88,11 @@ impl Rig {
         let known = Known::new(known, crate::app_devices::now_ms());
         let state = self.hub.lock();
         let snapshot = state.snapshot("d", wire::Features::default(), &known);
-        let effects = self.phone.apply(&wire::frame("snapshot", &snapshot));
-        (known, effects)
+        let mut frame = wire::frame("snapshot", &snapshot);
+        if self.logged {
+            frame["topics"][0]["log"] = json!({"worker": "w", "chat": "c"});
+        }
+        (known, self.phone.apply(&frame))
     }
 
     /// Connects, and gets what the app asks for, `most` pages at most; how many.
@@ -124,6 +130,14 @@ impl Rig {
             hub.lock().direct.pop().unwrap().payload
         });
         hub.lock().page_without_known(page, known)
+    }
+
+    /// The server starts anew, with none of the chat read.
+    fn restarts(&mut self) {
+        let mut state = self.hub.lock();
+        state.messages.clear();
+        state.copies.clear();
+        state.epoch.push('+');
     }
 
     fn lacks(&self, all: u64) -> Vec<u64> {
@@ -185,12 +199,7 @@ fn what_is_missing_before_the_part_a_server_read_is_asked_for() {
         for at in first..all {
             rig.say(at, true);
         }
-        {
-            let mut state = rig.hub.lock();
-            state.messages.clear();
-            state.copies.clear();
-            state.epoch = "e2".into();
-        }
+        rig.restarts();
         rig.phone.apply(&json!({"type": "resynced"}));
         rig.read(all - 60..all);
         rig.fill(30);
@@ -199,30 +208,72 @@ fn what_is_missing_before_the_part_a_server_read_is_asked_for() {
     }
 }
 
-/// An app that holds all of a chat, the owner's messages with the entries they stand for, asks for
-/// nothing at a new snapshot from the same server.
+/// An app that holds all of a chat, live messages with the entries they stand for, asks for
+/// nothing at a new snapshot, from the same server or one that started anew.
 #[test]
 fn an_app_up_to_date_asks_for_nothing_at_a_new_snapshot() {
-    let mut rig = Rig::new();
-    for at in 10..340 {
-        rig.say(at, false);
+    for logged in [false, true] {
+        let mut rig = Rig::new();
+        rig.logged = logged;
+        for at in 10..340 {
+            rig.say(at, false);
+        }
+        rig.read(0..340);
+        // It gets each with the entry it stands for.
+        rig.phone = Chat::new();
+        rig.fill(30);
+        while let Some(before) = rig.phone.load_older(Some(&rig.chat)) {
+            let page = rig.older(Some(rig.chat.clone()), before, &Known::default());
+            rig.phone.apply(&page);
+        }
+        assert_eq!(rig.lacks(340), [0; 0]);
+        let known = rig.phone.known_keys(8000);
+        let own = known.iter().filter(|line| {
+            let entry = line.split_once("/#").and_then(|(_, id)| id.split_once('+'));
+            entry.is_some_and(|(_, live)| !live.is_empty())
+        });
+        assert!(own.count() > 100, "the owner's go by their entries");
+        for _ in 0..3 {
+            assert_eq!(rig.fill(30), 0, "logged {logged}");
+        }
+        rig.restarts();
+        rig.read(280..340);
+        assert_eq!(rig.fill(30), 0, "logged {logged}, server anew");
+        assert_eq!(rig.phone.list(&rig.chat).len(), 340);
     }
-    rig.read(0..340);
-    // It gets each with the entry it stands for.
-    rig.phone = Chat::new();
-    rig.fill(30);
-    while let Some(before) = rig.phone.load_older(Some(&rig.chat)) {
-        let page = rig.older(Some(rig.chat.clone()), before, &Known::default());
-        rig.phone.apply(&page);
-    }
-    assert_eq!(rig.lacks(340), [0; 0]);
-    let known = rig.phone.known_keys(8000);
-    let own = known.iter().filter(|line| {
-        let entry = line.split_once("/#").and_then(|(_, id)| id.split_once('+'));
-        entry.is_some_and(|(_, live)| !live.is_empty())
-    });
-    assert!(own.count() > 100, "the owner's go by their entries");
-    for _ in 0..3 {
-        assert_eq!(rig.fill(30), 0);
+}
+
+/// The owner says the same twice, and the second waits as the server starts anew: it is told which
+/// entry the first one is, or it would take that for the second's and send the second's too.
+#[test]
+fn the_same_words_said_twice_show_twice_after_a_restart() {
+    for logged in [false, true] {
+        let mut rig = Rig::new();
+        rig.logged = logged;
+        let mut entries = rig.entries(0..10);
+        let mut again = |rig: &mut Rig, at: Option<u64>, taken: Option<u64>| {
+            if let Some(at) = at {
+                let mut message = rig.live(at);
+                message.text = "continue".into();
+                message.same.clear();
+                rig.hub.lock().push_message(message);
+            }
+            if let Some(taken) = taken {
+                let entry = rig.entries(taken..taken + 1).remove(0);
+                let text = "continue".into();
+                entries.push(crate::HistoryEntry { text, ..entry });
+            }
+            rig.app.show_history(&rig.destination, &entries).unwrap();
+            rig.hub.lock().set_history_read(&rig.chat);
+        };
+        again(&mut rig, Some(20), Some(60));
+        again(&mut rig, Some(100), None);
+        rig.connect();
+        rig.restarts();
+        again(&mut rig, None, Some(400));
+        rig.connect();
+        let shown = rig.phone.list(&rig.chat).iter();
+        let shown = shown.filter(|message| message.text == "continue");
+        assert_eq!(shown.count(), 2, "logged {logged}");
     }
 }

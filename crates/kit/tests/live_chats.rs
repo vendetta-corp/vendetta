@@ -289,7 +289,7 @@ fn what_is_missing_among_the_messages_is_asked_for_unless_the_log_is_drawn() {
 }
 
 #[test]
-fn a_hello_lists_what_is_held_of_the_chats_the_log_does_not_have() {
+fn a_hello_leaves_out_a_chat_of_the_log_of_which_only_entries_are_held() {
     let listed = |chat: &Chat| chat.known_keys(vendetta_kit::chat::KNOWN_KEYS).len();
     let mut messages = json!([at(1), at(2)]);
     (messages[0]["history"], messages[1]["history"]) = (true.into(), true.into());
@@ -306,16 +306,16 @@ fn a_hello_lists_what_is_held_of_the_chats_the_log_does_not_have() {
     let mut chat = Chat::new();
     chat.apply(&snapshot(Some("c"), json!([]), messages));
     assert_eq!(listed(&chat), 0);
-    // What came live and has no entry here is told, as the server may know of an entry that shows it.
+    // One that came live has the whole chat listed: which entry shows it, the list alone tells.
     let mut live = at(3);
     live["same"] = json!(["k"]);
     chat.apply(&event(2, "message", json!({"message": live})));
     let known = chat.known_keys(vendetta_kit::chat::KNOWN_KEYS);
-    assert_eq!(known, ["t1/k@3000"]);
+    assert_eq!(known, ["t1/k@3000", "t1/#2", "t1/#1"]);
     let mut entry = at(4);
     (entry["history"], entry["same"]) = (true.into(), json!(["k"]));
     chat.apply(&event(3, "messages", json!({"messages": [entry]})));
-    assert_eq!(listed(&chat), 0);
+    assert_eq!(listed(&chat), 3);
 }
 
 #[test]
