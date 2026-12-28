@@ -471,14 +471,14 @@ fn delete_controls_and_reactions_over_the_bot_api() {
 }
 
 /// A photo whose `getFile` hangs as the plugin is told to stop: the router ends at once, and its
-/// next run tells the owner, who sent it once and sees no answer.
+/// next run takes the photo again, as Telegram still gives it, and says what became of it.
 #[test]
-fn a_stop_cuts_a_photos_download_and_the_next_run_tells_the_owner() {
+fn a_stop_cuts_a_photos_download_and_the_next_run_takes_it_again() {
     use vendetta_chat_router::testing::http::Reply;
     let stop = Arc::new(AtomicBool::new(false));
     let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
     // One for each run: the first sits in its hung request.
-    let serve = |stopping: Arc<AtomicBool>| {
+    let serve = |stopping: Arc<AtomicBool>, hangs: bool| {
         let served = calls.clone();
         vendetta_chat_router::testing::http::Server::new(move |request| {
             let method = request.path.rsplit('/').next().unwrap().to_owned();
@@ -495,6 +495,11 @@ fn a_stop_cuts_a_photos_download_and_the_next_run_tells_the_owner() {
                 "getUpdates" => json!([]),
                 "createForumTopic" => json!({"message_thread_id":77,"name":payload["name"]}),
                 "sendMessage" => json!({"message_id":500,"chat":{"id":42},"message_thread_id":77}),
+                "getFile" if !hangs => {
+                    return Reply::json(
+                        json!({"ok":false,"error_code":400,"description":"Bad Request: no such file"}),
+                    );
+                }
                 "getFile" => {
                     return Reply {
                         delay: Duration::from_secs(60),
@@ -507,7 +512,7 @@ fn a_stop_cuts_a_photos_download_and_the_next_run_tells_the_owner() {
             Reply::json(json!({"ok":true,"result":result}))
         })
     };
-    let hanging = serve(stop.clone());
+    let hanging = serve(stop.clone(), true);
     let (directory, harness, mut fixture_router) = fixture("idle");
     let backend = std::mem::replace(
         &mut fixture_router.control,
@@ -553,15 +558,24 @@ fn a_stop_cuts_a_photos_download_and_the_next_run_tells_the_owner() {
             .collect::<Vec<_>>()
     };
     assert_eq!(told(), [""; 0]);
-    let server = serve(Arc::default());
+    let server = serve(Arc::default(), false);
     let mut router = run(&server, backend, Arc::default());
-    let _ = router.tick();
-    router.tick().unwrap();
+    let started = Instant::now();
+    while told().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(20), "nothing said");
+        let _ = router.tick();
+    }
     assert!(
-        told().iter().any(|text| text.contains("interrupted")),
+        told()[0].contains("could not be downloaded"),
         "{:?}",
         told()
     );
+    let asked = calls
+        .lock()
+        .iter()
+        .filter(|(method, _)| method == "getFile")
+        .count();
+    assert_eq!(asked, 2);
     assert!(mutations(&harness).is_empty());
 }
 

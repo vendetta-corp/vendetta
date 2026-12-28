@@ -708,10 +708,13 @@ impl Transport for App {
         destination: &Destination,
         message_id: &str,
         request: &str,
-    ) -> Result<bool> {
+    ) -> Result<vendetta_chat_router::Lost> {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
-        Ok(state.send_lost(request, message_id, &topic))
+        Ok(match state.send_lost(request, message_id, &topic) {
+            true => vendetta_chat_router::Lost::Asked,
+            false => vendetta_chat_router::Lost::Gone,
+        })
     }
 
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {

@@ -342,6 +342,32 @@ impl Router {
         Ok(true)
     }
 
+    /// Collects the album of `update` anew: a restart cut it short, and its worker never got it.
+    pub(super) fn reopen_album(&mut self, update: &Incoming) -> Result<()> {
+        let mut receipts = self.state.albums.iter();
+        let receipt = receipts.position(|receipt| {
+            receipt.destination == update.destination
+                && Some(&receipt.group) == update.media_group_id.as_ref()
+        });
+        let Some(receipt) = receipt.filter(|_| !self.collects(update)) else {
+            return Ok(());
+        };
+        let target = self.album_binding(&update.destination)?;
+        self.state.albums[receipt].collecting = true;
+        self.state.albums[receipt].message_ids.clear();
+        let now = Instant::now();
+        self.albums.push(Collection {
+            receipt,
+            first: now,
+            last: now,
+            members: Vec::new(),
+            target,
+            rejection: None,
+            size: update.album_size,
+        });
+        Ok(())
+    }
+
     pub(super) fn finish_albums(&mut self) -> Result<()> {
         // A collecting receipt without an in-memory collection was interrupted.
         let interrupted: Vec<_> = self

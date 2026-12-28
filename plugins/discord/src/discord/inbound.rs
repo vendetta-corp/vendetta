@@ -347,11 +347,39 @@ impl Discord {
             } else if data.get("referenced_message").is_some() {
                 return Ok(None);
             }
+            let id = data["id"].as_str().unwrap_or_default();
+            // The same after a restart, so its worker saves it once.
+            incoming.request = Some(format!("discord-{id}"));
+            incoming.message_id = Some(id.to_owned());
             incoming.text = content.text;
             incoming.photo = content.photo;
             incoming.voice = content.voice;
         }
         Ok(Some(incoming))
+    }
+
+    /// The owner's message `id` of `destination`, read once more; none where it is no input now.
+    pub(super) fn read_again(
+        &mut self,
+        destination: &Destination,
+        id: &str,
+    ) -> Result<Option<Incoming>> {
+        ensure!(snowflake(id), "Invalid Discord message ID");
+        self.check_destination(destination)?;
+        let thread = destination.thread.as_deref();
+        let channel = thread.unwrap_or(&destination.channel);
+        let path = format!("/channels/{channel}/messages/{id}");
+        let mut message = self.request("GET", &path, None, true)?;
+        if message["id"] != id || message["channel_id"] != channel {
+            return Ok(None);
+        }
+        if message.get("guild_id").is_none() {
+            message["guild_id"] = json!(self.guild);
+        }
+        // Edited since, it is still the message that was taken.
+        message["edited_timestamp"] = Value::Null;
+        let event = json!({"t": "MESSAGE_CREATE", "d": message});
+        self.decode(&event, destination, false)
     }
 
     fn enqueue(&mut self, mut incoming: Incoming) -> Result<()> {

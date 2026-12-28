@@ -95,7 +95,8 @@ impl Router {
                     Ok(sent) => {
                         self.sending[index].why = sent.standing.why();
                         let request = self.sending[index].update.request.as_deref();
-                        let standing = request.and_then(|request| sent.standing.of(request));
+                        let key = &self.sending[index].key;
+                        let standing = request.and_then(|request| sent.standing.of(key, request));
                         self.answer_of(index, Self::map_control_result(sent.result), standing)?
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => None,
@@ -419,6 +420,8 @@ impl Router {
         update.request.is_some()
             && update.callback.is_none()
             && update.reply_to.is_none()
+            // A chat service's recordings are not kept: their words come first.
+            && !(self.transport.capabilities().gives_again && hearing::has_unheard(update))
             && !self.held_prompts.contains_key(key)
             && !self.held_stops.contains_key(key)
     }
