@@ -1061,12 +1061,22 @@ pub(crate) fn agent_main() {
     }
     let status = hooks.join(format!("{pid}.json"));
     std::fs::write(status.with_extension("tmp"), record.to_string()).unwrap();
-    std::fs::rename(status.with_extension("tmp"), &status).unwrap();
-    // With `ends`, a resume exits as soon as it has reported, before any
-    // listing had it.
+    // With `ends`, a resume is over before any listing had it: one names every
+    // process alive that has reported, so its report comes once it is gone.
     if resumed.is_some() && dir.join("ends").exists() {
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg("trap '' HUP; while [ -e /proc/$0 ]; do sleep 0.01; done; exec mv \"$1\" \"$2\"")
+            .arg(pid.to_string())
+            .args([&status.with_extension("tmp"), &status])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         std::process::exit(1);
     }
+    std::fs::rename(status.with_extension("tmp"), &status).unwrap();
     // With `crash`, a resume exits once the worker records its start: a quick
     // exit, not a start that never showed.
     if resumed.is_some() && dir.join("crash").exists() {
