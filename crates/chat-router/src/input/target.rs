@@ -65,6 +65,7 @@ impl Router {
                 ));
             }
         }
+        let mut restarting = None;
         let key = if let Some(expected) = initial {
             ensure!(
                 update.authorized
@@ -127,7 +128,8 @@ impl Router {
                     .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
                 && (update.voice.is_none() || self.transcriber.is_some())
             {
-                // The Master's own restart brings it back: starting one competes.
+                // The Master's own restart brings it back: starting another competes. What its
+                // worker saves goes to it at once.
                 let master = self.state.topics.iter().position(|topic| {
                     self.last_master.as_ref() == Some(&topic.conversation_key) && !topic.deleted
                 });
@@ -137,17 +139,28 @@ impl Router {
                     let topic = &self.state.topics[index];
                     let (key, process) =
                         (topic.conversation_key.clone(), topic.process_key.clone());
-                    return done(self.hold_for_exit(update, &key, &process));
-                }
-                match self.start_root_master() {
-                    Ok(master) => master.conversation_key,
-                    Err(error) => return done(self.rejected_input(
-                        update,
-                        Refusal::NoMaster,
-                        &format!(
-                            "Nothing was submitted and this prompt will not be replayed. {error}"
-                        ),
-                    )),
+                    let ended = self.ended_target(index, update).map_err(waiting::unsent);
+                    if let Err(error) = &ended
+                        && waiting::passes(error).is_some()
+                    {
+                        return ended.map(|_| None);
+                    }
+                    restarting = self.input_preflight(update, ended)?;
+                    if restarting.is_none() {
+                        return done(self.hold_for_exit(update, &key, &process));
+                    }
+                    key
+                } else {
+                    match self.start_root_master() {
+                        Ok(master) => master.conversation_key,
+                        Err(error) => return done(self.rejected_input(
+                            update,
+                            Refusal::NoMaster,
+                            &format!(
+                                "Nothing was submitted and this prompt will not be replayed. {error}"
+                            ),
+                        )),
+                    }
                 }
             } else if !self.has_master {
                 return done(self.rejected_input(
@@ -404,6 +417,7 @@ impl Router {
             key,
             index,
             ordinary_prompt,
+            restarting,
         }))
     }
 }

@@ -851,7 +851,7 @@ impl Router {
                 ) {
                     self.held_prompts.get_mut(key).unwrap().behind_last_answer = true;
                 } else {
-                    self.send_held(index)?;
+                    self.send_held(index, None)?;
                 }
                 Ok(false)
             }

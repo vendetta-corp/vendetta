@@ -1302,6 +1302,46 @@ fn the_main_chat_takes_a_message_before_the_master_takes_input() {
     assert_eq!(sent_text(&harness).len(), told, "{:?}", sent_text(&harness));
 }
 
+/// What waits here for an agent whose worker saves goes there whatever the agent does, in order
+/// with what comes after, up to one that worker does not save.
+#[test]
+fn what_waited_here_goes_to_the_worker_before_what_comes_after() {
+    let (_directory, harness, mut router) = saving("running", None);
+    harness.lock().agents[0]["state"] = json!("approval");
+    harness.lock().agents[0]["saves_messages"] = json!(false);
+    for (sequence, text) in [(1, "first"), (2, "second")] {
+        say(&harness, &router, sequence, text);
+        router.tick().unwrap();
+    }
+    assert_eq!(router.held_prompts["conversation-a"].len(), 2);
+    assert!(harness.lock().sent_as.is_empty());
+    harness.lock().agents[0]["saves_messages"] = json!(true);
+    router.tick().unwrap();
+    say(&harness, &router, 3, "third");
+    until(&mut router, &harness, |h| h.sent_as.len() == 3);
+    assert!(router.held_prompts.is_empty());
+    assert_eq!(
+        harness.lock().sent_as,
+        ["request-1", "request-2", "request-3"]
+    );
+}
+
+/// The Master's restart ended it: a message in the main chat is saved by its worker, which starts
+/// it, and no other Master is started.
+#[test]
+fn a_main_chat_message_during_the_masters_restart_is_saved() {
+    let (_directory, harness, mut router) = saving("running", None);
+    configure_master(&harness, &mut router);
+    router.configure_master_start(true);
+    router.tick().unwrap();
+    ended(&harness, false);
+    harness.lock().ended.insert("process-a".into(), "restarted");
+    write(&harness, &destination(None), 1, "in the gap");
+    until(&mut router, &harness, |h| h.sent_as.len() == 1);
+    assert!(router.held_prompts.is_empty());
+    assert_eq!(master_launch_count(&harness), 0);
+}
+
 /// One edited to a command before it is read again is not run late.
 #[test]
 fn a_message_edited_to_a_command_is_not_given_again() {
