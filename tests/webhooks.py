@@ -272,10 +272,11 @@ secret = {{ env = "OWNED_ABSENT" }}
             state = Path(env['XDG_STATE_HOME']) / 'vendetta'
             marker = json.loads(body)['marker']
             for path in [*state.rglob('*'), Path(tmux_control.TMUX_TERMINALS[tmux_control.state_of(env)][1])]:
-                if path.is_file():
+                # The message log alone keeps conversations, and the prompt with the body is in one.
+                if path.is_file() and not path.is_relative_to(state / 'log'):
                     assert marker.encode() not in path.read_bytes(), f'Body kept in {path}'
             assert marker not in worker_log()
-            print('PASS the request body is kept nowhere in Vendetta state or logs')
+            print('PASS the request body is in the message log alone, not in other Vendetta state or logs')
             for agent in agents():
                 rpc.call('close_agent', {'id': agent['id']})
         finally:
