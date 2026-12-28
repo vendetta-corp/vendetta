@@ -14,8 +14,6 @@
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - A root session's system prompt gets the `vendetta` skill line and the owner's workflows
   (`vendetta workflow mine`, at most every 30 s, last text kept on failure) in
   `before_agent_start`; a task agent's gets neither.
@@ -94,8 +92,3 @@ The worker gives omp sockets, never a token; without a shared login nothing chan
 - Sandboxes: the image pins omp by version and checksum, keeps omp's folder in the state volume
   (`PI_CODING_AGENT_DIR`, installed each start), and launches it with the same variables on
   `/run/vendetta-link/claude`; `VENDETTA_CLAUDE_PROXY=own` gives none (`proxy_check.rs` checks).
-
-## Validation
-
-`bun test tests/omp.test.ts`;
-`cargo test -p vendetta-harness-omp`.

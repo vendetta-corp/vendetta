@@ -12,8 +12,6 @@ before the container starts.
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - The login never leaves `vendetta-git-proxy`: its token comes from the configured
   `TokenSource` (run as the admin, with the host's `env` and session bus), is held in memory
   only, never written or logged, and goes only to `https://HOST` for a configured host.

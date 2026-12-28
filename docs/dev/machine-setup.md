@@ -16,26 +16,13 @@
 
 ## tests/slot
 
-Slots are `flock`s under `$XDG_RUNTIME_DIR/vendetta-slots` (else `/tmp`), shared by every checkout;
-first come, first served; counts from `VENDETTA_SLOTS`, `VENDETTA_GATE_SLOTS`, `VENDETTA_INTEGRATION_SLOTS`.
-
-- Linux with a systemd user manager: it runs under `vendetta_tests.slice` (idle CPU priority, capped
-  CPU and memory). A new integration test waits while the slice's CPU pressure is over
-  `VENDETTA_MAX_CPU_PRESSURE`. `VENDETTA_SLICE=0`, or no `systemd-run`, runs bare with no cap.
-- What checks and builds leave ends before the slot is free, but containers; `env -u VENDETTA_TEST_RUN CMD` stays.
-- sccache: one server for every checkout; on Linux with systemd the user unit
-  `vendetta-sccache.service`, else `tests/slot` starts it. Our crates compile incrementally and skip it.
-  `vendetta-sccache-watch.service` ends a hung one.
-- macOS runs at nice 10. Builds and gate checks share three quarters of the cores, at most a job
-  per 2 GB of memory. A new integration test waits while load is over `VENDETTA_MAX_LOAD`.
-  `VENDETTA_PORTABLE=1` takes the macOS paths on Linux.
+Slots, limits and their variables: its header and comments. A new integration test waits while the slice's
+CPU pressure is over `VENDETTA_MAX_CPU_PRESSURE`. Our crates compile incrementally and skip sccache.
 
 ## Disk
 
-- The seed is a reflink clone, so it needs btrfs, XFS with reflink, or APFS. Without (ext4) the
-  first build starts cold; `VENDETTA_SEED_COPY=1` makes a plain copy (tens of GiB).
-- sccache keeps up to `SCCACHE_CACHE_SIZE` (40G).
-- Remove a merged worktree with `git worktree remove`; its `target/` goes with it.
+The seed is a reflink clone, so it needs btrfs, XFS with reflink, or APFS; `tests/fixtures/seed_target.py` says
+what happens without.
 
 ## Which checks run where
 
