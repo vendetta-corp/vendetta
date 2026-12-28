@@ -18,6 +18,9 @@ pub const HANDOVER_ACK_ENV: &str = "VENDETTA_HANDOVER_ACK";
 
 static TERMINATE: AtomicBool = AtomicBool::new(false);
 static STANDBY: AtomicBool = AtomicBool::new(false);
+static STOP_AT_ONCE: AtomicBool = AtomicBool::new(false);
+/// Whether a SIGTERM came.
+static SIGNALS: AtomicBool = AtomicBool::new(false);
 
 /// The socket a signal writes a byte to, for the thread that then wakes every wait.
 static SIGNALLED: AtomicI32 = AtomicI32::new(-1);
@@ -31,6 +34,9 @@ pub const QUIET: Duration = Duration::from_secs(30);
 static RESTS: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 
 extern "C" fn on_terminate(_: i32) {
+    if SIGNALS.swap(true, Ordering::AcqRel) {
+        STOP_AT_ONCE.store(true, Ordering::Release);
+    }
     TERMINATE.store(true, Ordering::Release);
     let one = 1u8;
     // SAFETY: write is async-signal-safe, and the nonblocking socket is never closed.
@@ -70,15 +76,15 @@ pub fn terminating_standby() -> bool {
     STANDBY.load(Ordering::Acquire)
 }
 
-/// Clears the termination flag so a second signal can interrupt a draining loop.
-pub fn reset_termination() {
-    TERMINATE.store(false, Ordering::Release);
-}
-
-/// Exposes the termination atomic flag for poll/handover loops that must stop
-/// on a second `SIGTERM`.
+/// What [`terminating`] reads, for a wait that takes a flag.
 pub fn terminating_flag() -> &'static AtomicBool {
     &TERMINATE
+}
+
+/// Set by the second SIGTERM: a plugin that drains stops at once. One stop is stdin's end and
+/// a SIGTERM, in either order, so stdin's end never counts.
+pub fn stop_at_once() -> &'static AtomicBool {
+    &STOP_AT_ONCE
 }
 
 /// Notifies the supervisor that this plugin has stopped accepting and is ready
@@ -300,6 +306,66 @@ mod tests {
         resting.join().unwrap();
         assert!(terminating());
         println!("ended, standby {}", terminating_standby());
+    }
+
+    /// Run in a child by `one_stop_is_never_the_second`: drains once asked to end, until the
+    /// second SIGTERM.
+    #[test]
+    #[ignore]
+    fn draining_child() {
+        if vendetta_instance::var_os("VENDETTA_DRAINING_CHILD").is_none() {
+            return;
+        }
+        watch_termination().unwrap();
+        println!("it runs");
+        while !terminating() {
+            rest(QUIET);
+        }
+        // Both signs of the one stop are in: the signal here, stdin's end below.
+        while !SIGNALS.load(Ordering::Acquire) {
+            thread::yield_now();
+        }
+        let _ = std::io::stdin().read(&mut [0u8; 1]);
+        assert!(!stop_at_once().load(Ordering::Acquire), "cut short");
+        println!("it drains");
+        while !stop_at_once().load(Ordering::Acquire) {
+            thread::yield_now();
+        }
+        println!("it stopped");
+    }
+
+    #[test]
+    fn one_stop_is_never_the_second() {
+        use std::io::{BufRead, BufReader};
+        for round in 0..40 {
+            let mut child = vendetta_instance::command(std::env::current_exe().unwrap())
+                .args(["--exact", "supervised::tests::draining_child"])
+                .args(["--ignored", "--nocapture"])
+                .env("VENDETTA_DRAINING_CHILD", "1")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
+            let mut says = |what: &str| said.any(|line| line.unwrap().contains(what));
+            let pid = child.id() as i32;
+            // SAFETY: the child is ours and unreaped.
+            let signal = || unsafe { libc::kill(pid, libc::SIGTERM) };
+            assert!(says("it runs"));
+            // As the supervisor stops it, and the other way round.
+            if round % 2 == 0 {
+                drop(child.stdin.take());
+                signal();
+            } else {
+                signal();
+                drop(child.stdin.take());
+            }
+            assert!(says("it drains"), "round {round}");
+            signal();
+            assert!(says("it stopped"), "round {round}");
+            assert!(!says("nothing more"));
+            assert!(child.wait().unwrap().success());
+        }
     }
 
     #[test]

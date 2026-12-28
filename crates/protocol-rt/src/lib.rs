@@ -50,7 +50,7 @@ pub use state::{
 };
 pub use supervised::{
     HANDOVER_ACK_ENV, LAST_ERROR_ENV, QUIET, control_socket, error_line, handover_ack, idle,
-    last_error_file, leave_error, reset_termination, rest, run_main, supervise, take_last_error,
+    last_error_file, leave_error, rest, run_main, stop_at_once, supervise, take_last_error,
     terminating, terminating_flag, terminating_standby, watch_termination,
 };
 pub use terminal_tmux::{TERMINAL_TMUX, TerminalTmux, default_tmux_socket};

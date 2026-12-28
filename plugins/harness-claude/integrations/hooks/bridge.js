@@ -2080,6 +2080,7 @@ export class NativeBridge {
     this.approved.leftOver();
     const command = { id, name, model: name === 'model' ? args.trim().toLowerCase() : null, asks: false, looks: 0, dialog: dialogId() };
     this.command = command;
+    this.stir(api);
     command.told = new Promise(resolve => { command.tell = () => resolve('terminal'); });
     const model = async () => { try { return await api.session.model(); } catch { return null; } };
     const before = command.model === null ? null : model();
@@ -2193,6 +2194,7 @@ export class NativeBridge {
     const waitingOn = e.status === 'waiting' ? clip(e.waitingFor, 128) || 'input needed' : null;
     if (waitingOn === this.waitingOn) return;
     this.waitingOn = waitingOn;
+    this.stir(api);
     this.waits++;
     this.waitingBeats = 0;
     if (this.dialog?.key.startsWith('waiting:')) this.closeDialog(api);

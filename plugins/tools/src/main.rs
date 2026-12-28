@@ -316,7 +316,7 @@ fn run() -> Result<()> {
             .name("live-skills".into())
             .spawn(move || {
                 let mut watch = library::live::Watch::default();
-                while !stop.load(Ordering::Acquire) {
+                while !stop.load(Ordering::Acquire) && !vendetta_protocol_rt::terminating() {
                     for (name, error) in
                         watch.tick(&live, &|name, files| consumer.put_live(name, files))
                     {

@@ -80,7 +80,10 @@ fn serve(client: Client, hub: &Arc<Hub>, stop: &AtomicBool, heartbeat: &Heartbea
         heartbeat.beat();
         // A call that starts wakes it.
         let wait = if hub.in_call() { TICK } else { QUIET };
-        match client.next_event(wait) {
+        let event = client.next_event(wait);
+        // The wait counts against no call to the worker.
+        heartbeat.beat();
+        match event {
             Ok(Some(Event::ServiceCall { call, service })) if service == SERVICE => {
                 let Ok(taken) = client
                     .call("service_take", json!({"call": call}))

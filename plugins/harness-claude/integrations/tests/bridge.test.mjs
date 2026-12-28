@@ -4666,6 +4666,22 @@ test('a quiet session looks every 500 ms again as soon as something starts, and 
     harness.helperEnds();
     await settle();
     assert.ok(!harness.slow());
+    await beat(12);
+    assert.ok(harness.slow());
+    // Claude waits on someone, as under a panel.
+    await harness.invoke('session.state', { status: 'waiting', waitingFor: 'input needed' }, async () => null);
+    assert.ok(!harness.slow());
+    await harness.invoke('session.state', { status: 'idle' }, async () => null);
+    await beat(12);
+    assert.ok(harness.slow());
+    // A slash command from an app, which may open a dialog.
+    const runs = deferred();
+    harness.$.command.run = () => runs.promise;
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: '/compact', require_idle: true });
+    await settle();
+    assert.ok(!harness.slow());
+    runs.resolve({ text: '' });
+    await settle();
   } finally { await harness.close(); }
 });
 

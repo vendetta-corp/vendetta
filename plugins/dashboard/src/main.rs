@@ -183,6 +183,8 @@ fn run() -> Result<()> {
                 }
             }
         }
+        // The wait counts against no call to the worker.
+        heartbeat.beat();
         if summary_read.elapsed() >= every {
             summary_read = Instant::now();
             let fresh = resources_summary(&client);
