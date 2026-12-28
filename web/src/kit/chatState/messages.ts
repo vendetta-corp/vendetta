@@ -62,8 +62,33 @@ export function failUnconfirmed(state: ChatState, uploading: string[] = []): [Ch
 }
 
 /** Notes the server a send is written to, the only one that knows its ID: the worker serving directly, or the paired one. */
-export function wentTo(state: ChatState, clientId: string): ChatState {
-  return call(state, (e) => e.wentTo(clientId))[0];
+export function wentTo(state: ChatState, clientId: string, at = Date.now()): ChatState {
+  return call(state, (e) => e.wentTo(clientId, at))[0];
+}
+
+/** Whether a message arrived or was refused, so nothing of it is kept; one found nowhere may be in chats not loaded. */
+export const isSettled = (state: ChatState, clientId: string): boolean => engineOf(state).isSettled(clientId);
+
+/** Whether this browser keeps a message still, to send again at each connection: it is not seen to have arrived. */
+export const keeps = (state: ChatState, clientId: string): boolean => engineOf(state).keeps(clientId);
+
+/** Whether Send again may run a message twice. */
+export const mayRunTwice = (state: ChatState, clientId: string): boolean => engineOf(state).mayRunTwice(clientId);
+
+/** How long ago a message was first written, for its `send`'s `ago_ms`; undefined for one that goes for the first time. */
+export const ago = (state: ChatState, clientId: string): number | undefined => engineOf(state).ago(clientId, Date.now());
+
+/** The owner sends a failed message again; it stays failed when too little of it is kept. */
+export function again(state: ChatState, clientId: string): ChatState {
+  return call(state, (e) => e.again(clientId, Date.now()))[0];
+}
+
+/** One of the owner's messages, to keep apart from its chat (`loadSend`). */
+export const saveSend = (state: ChatState, clientId: string): string | undefined => engineOf(state).saveSend(clientId);
+
+/** Takes what `saveSend` gave into the chats loaded. */
+export function loadSend(state: ChatState, clientId: string, saved: string): ChatState {
+  return call(state, (e) => e.loadSend(clientId, saved))[0];
 }
 
 /** A message that waits in this browser, to write now: its `send` but for its attachments. */
@@ -74,9 +99,9 @@ export interface Held {
 }
 
 /** Whether a message waits in this browser for its server, which never had it: Cancel discards it here. */
-export const isHeld = (message: Message): boolean => !!message.unsent && message.receipt === "waiting";
+export const isHeld = (message: Message): boolean => !!message.unsent && message.delivery === "sending" && message.receipt === "waiting";
 
-/** Keeps the `send` of a message just put in its chat, until it is written: it then waits for its server instead of failing. */
+/** Keeps the `send` of a message in its chat, until it is seen to have arrived. */
 export function keepSend(state: ChatState, clientId: string, frame: Record<string, unknown>): ChatState {
   return call(state, (e) => e.keepSend(clientId, JSON.stringify(frame)))[0];
 }
@@ -96,12 +121,12 @@ export function holdNext(state: ChatState, clientId: string): ChatState {
   return call(state, (e) => e.holdNext(clientId))[0];
 }
 
-/** A message that waited goes now. */
+/** A message that waited goes now; one its server would run twice fails instead. */
 export function go(state: ChatState, clientId: string): ChatState {
-  return call(state, (e) => e.go(clientId))[0];
+  return call(state, (e) => e.go(clientId, Date.now()))[0];
 }
 
-/** The messages that wait in this browser, in the order written; one whose chat the server doesn't list is not among them. */
+/** The messages to write at this connection, in the order written; one whose chat the server doesn't list is not among them. */
 export function held(state: ChatState): Held[] {
   return JSON.parse(engineOf(state).held()) as Held[];
 }

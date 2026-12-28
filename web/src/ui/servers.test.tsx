@@ -1,9 +1,9 @@
 // A page at an address of its own, paired with several servers: which one it is on, choosing another,
 // and what is unsent waiting for its own. Both servers here are the file's mock, under two names.
 import { readFileSync } from "node:fs";
-import { createStore, get, keys, delMany, update } from "idb-keyval";
+import { createStore, get, keys, delMany } from "idb-keyval";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { MOCK, all, mock, online, openApp, reloadApp, screen, sentFrames, waitFor, within } from "../test/app";
+import { MOCK, all, mock, openApp, reloadApp, screen, sentFrames, waitFor, within } from "../test/app";
 
 const at = (host: string) => MOCK.replace(/^http:\/\/[^:]+/, `ws://${host}`) + "/v1";
 const SERVERS = [
@@ -12,11 +12,9 @@ const SERVERS = [
 ];
 const OFF = { key: "off", server: "ws://127.0.0.1:9/v1", token: "mock-token" };
 
-/** What waits for the first server, and the same as if it had waited `hours` longer. */
 const state = () => createStore("vendetta-state.one", "kv");
-type Held = Record<string, { at: number; device?: string; message?: { text: string } }>;
-const kept = async () => (await get<Held>("held", state())) ?? {};
-const older = (hours: number) => update<Held>("held", (held) => Object.fromEntries(Object.entries(held!).map(([id, send]) => [id, { ...send, at: send.at - hours * 60 * 60 * 1000 }])), state());
+/** The messages kept beside the first server's chats, by ID, as the kit saves them. */
+const kept = async () => Object.fromEntries(Object.entries((await get<Record<string, string>>("held", state())) ?? {}).map(([id, saved]) => [id, JSON.parse(saved) as { text: string }]));
 
 type User = Awaited<ReturnType<typeof openApp>>["user"];
 const mine = (text: string) => all(".message--owner").filter((el) => el.textContent?.includes(text));
@@ -78,78 +76,17 @@ test("a message not confirmed goes to its own server alone, under the same id, o
   expect(await heard()).toEqual([id]);
 }, 60_000);
 
-test("a message held for more than a day waits for the owner, as its server no longer knows the id", async () => {
+test("a message its server no longer knows waits for the owner once that is chosen again", async () => {
   let { user } = await open();
   await mock("/link?deaf");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Days ago{Enter}");
   await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
   ({ user } = await choose(user, "localhost"));
   await mock("/link?clear");
-  await older(24);
+  await mock("/lost?forget");
   await choose(user, "127.0.0.1");
   await go("t4");
   await waitFor(() => expect(mine("Days ago")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"));
-  expect(await heard()).toEqual([]);
-}, 60_000);
-
-test("the day counts from when a message first went, not from when its server is left", async () => {
-  let { user, store } = await open();
-  await mock("/link?deaf");
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "Sent early{Enter}");
-  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
-  const [id] = JSON.parse(await mock("/link")).unread;
-  // The page stayed open, its server silent, for most of the day.
-  const first = store.firstSent.get(id)!;
-  expect((await kept())[id].at).toBe(first.at);
-  first.at! -= 24 * 60 * 60 * 1000;
-  ({ user } = await choose(user, "localhost"));
-  expect((await kept())[id].at).toBe(first.at);
-  await mock("/link?clear");
-  await choose(user, "127.0.0.1");
-  await go("t4");
-  await waitFor(() => expect(mine("Sent early")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"));
-  expect(await heard()).toEqual([]);
-}, 60_000);
-
-test("on a page left open for more than a day, a message waits for the owner as the link comes back", async () => {
-  const { user, store } = await open();
-  await mock("/link?deaf");
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "Overnight{Enter}");
-  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
-  const [id] = JSON.parse(await mock("/link")).unread;
-  const first = store.firstSent.get(id)!;
-  expect(store.mayRepeat(id)).toBe(true);
-  // A clock that was two days ahead, since set right.
-  first.at! += 48 * 60 * 60 * 1000;
-  expect(store.mayRepeat(id)).toBe(false);
-  first.at! -= 72 * 60 * 60 * 1000;
-  await mock("/link?clear");
-  store.session!.reconnect();
-  await waitFor(() => expect(mine("Overnight")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"), { timeout: 10_000 });
-  await online();
-  expect(await heard()).toEqual([]);
-  // The owner may still send it; the time it first went stays until it is answered.
-  await user.click(mine("Overnight")[0].querySelector<HTMLElement>(".failed-mark")!);
-  const ask = screen.queryByRole("dialog", { name: "Send this again?" });
-  if (ask) await user.click(within(ask).getByRole("button", { name: "Send again" }));
-  await waitFor(async () => expect(await heard()).toEqual([id]));
-  await waitFor(async () => expect(await kept()).toEqual({}));
-}, 60_000);
-
-test("a message sent before its server was paired with again waits for the owner, as another device's", async () => {
-  let { user } = await open("#/topic/t4", [{ ...SERVERS[0], device: "first" }, SERVERS[1]]);
-  await mock("/link?deaf");
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "Before pairing{Enter}");
-  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
-  ({ user } = await choose(user, "localhost"));
-  await mock("/link?clear");
-  const { credentials } = await import("../model/servers");
-  credentials.save({ server: SERVERS[0].server, token: "mock-token", device: "second" });
-  sessionStorage.setItem("server", "one");
-  await reloadApp();
-  await go("t4");
-  await waitFor(() => expect(mine("Before pairing")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"));
-  expect(await heard()).toEqual([]);
 }, 60_000);
 
 test("a tab whose pairing another tab ended loads again and saves nothing more", async () => {
@@ -163,38 +100,21 @@ test("a tab whose pairing another tab ended loads again and saves nothing more",
   expect(save).not.toHaveBeenCalled();
 }, 60_000);
 
-test("a message held since before stays as old as it is when its server is left again", async () => {
-  let { user } = await open();
-  await mock("/link?deaf");
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "Still waiting{Enter}");
-  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
-  const [id] = JSON.parse(await mock("/link")).unread;
-  ({ user } = await choose(user, "localhost"));
-  await older(20);
-  const { at } = (await kept())[id];
-  // Its server is silent this time too.
-  ({ user } = await choose(user, "127.0.0.1"));
-  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toContain(id));
-  await choose(user, "localhost");
-  expect((await kept())[id].at).toBe(at);
-  await mock("/link?clear");
-}, 60_000);
-
 test("a failed message keeps its Send again, its file and its id", async () => {
   let { user } = await open("#/topic/t5");
-  await mock("/drop?request=send&times=2");
+  await mock("/fail?request=send&message=Try%20again");
   const files = document.querySelector<HTMLInputElement>("input[type=file][multiple]:not([accept])")!;
   await user.upload(files, new File(["the plan"], "plan.txt", { type: "text/plain" }));
   await waitFor(() => expect(all(".tray__item")[0]).toHaveTextContent("plan.txt"));
   await user.click(screen.getByRole("button", { name: "Send" }));
   const failed = () => all(".message--owner").at(-1)?.querySelector<HTMLElement>(".failed-mark");
-  await waitFor(() => expect(failed()).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
-  await online();
+  await waitFor(() => expect(failed()).toHaveTextContent("Try again"), { timeout: 15_000 });
   const [id] = await heard();
   ({ user } = await choose(user, "localhost"));
   ({ user } = await choose(user, "127.0.0.1"));
   await go("t5");
-  await waitFor(() => expect(failed()).toHaveTextContent("Not confirmed"));
+  await waitFor(() => expect(failed()).toHaveTextContent("Try again"));
+  await mock("/fail?request=send&clear");
   await user.click(failed()!);
   const ask = screen.queryByRole("dialog", { name: "Send this again?" });
   if (ask) await user.click(within(ask).getByRole("button", { name: "Send again" }));
@@ -260,10 +180,10 @@ test("a page that can't keep what is unsent stays where it is and says so", asyn
 
 test("what waits survives another tab still on that server, whose copy of the chats lacks it", async () => {
   let { user } = await open("#/topic/t5");
-  await mock("/drop?request=send&times=2");
+  await mock("/fail?request=send&message=Try%20again");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Failed here{Enter}");
-  await waitFor(() => expect(mine("Failed here")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
-  await online();
+  await waitFor(() => expect(mine("Failed here")[0]?.querySelector(".failed-mark")).toHaveTextContent("Try again"), { timeout: 15_000 });
+  await mock("/fail?request=send&clear");
   const failedIds = await heard();
   await mock("/link?deaf");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "On its way{Enter}");
@@ -276,64 +196,60 @@ test("what waits survives another tab still on that server, whose copy of the ch
   await delMany(chats, state());
   await choose(user, "127.0.0.1");
   await go("t5");
-  await waitFor(() => expect(within(mine("On its way")[0]).getByLabelText("Delivered")).toBeInTheDocument());
+  await waitFor(() => expect(within(mine("On its way")[0]).getByLabelText("Accepted")).toBeInTheDocument());
   expect(mine("On its way")).toHaveLength(1);
   expect((await heard()).filter((sent) => sent === id)).toHaveLength(1);
   expect(mine("Failed here")).toHaveLength(1);
   expect(failedIds).not.toContain(id);
-  expect(mine("Failed here")[0].querySelector(".failed-mark")).toHaveTextContent("Not confirmed");
+  expect(mine("Failed here")[0].querySelector(".failed-mark")).toHaveTextContent("Try again");
   // The failed one's record stays as long as the message does.
-  await waitFor(async () => expect(Object.values(await kept()).map((held) => held.message?.text)).toEqual(["Failed here"]));
+  await waitFor(async () => expect(Object.values(await kept()).map((held) => held.text)).toEqual(["Failed here"]));
 }, 60_000);
 
 /** Another tab still on the first server saves its copy of the chats, which lacks what is unsent here. */
 const overwritten = async () => delMany((await keys<string>(state())).filter((key) => key.startsWith("chat:")), state());
-const notConfirmed = (text: string) => waitFor(() => expect(mine(text)[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
 
-test("a message not confirmed stays through a reload when another tab saved its copy of the chat", async () => {
+test("a refused message stays through a reload when another tab saved its copy of the chat", async () => {
   const { user } = await open();
-  await mock("/drop?request=send&times=2");
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "Never answered{Enter}");
-  await notConfirmed("Never answered");
-  await online();
-  const sent = await heard();
+  await mock("/fail?request=send&message=Try%20again");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Refused{Enter}");
+  const refused = () => waitFor(() => expect(mine("Refused")[0]?.querySelector(".failed-mark")).toHaveTextContent("Try again"), { timeout: 15_000 });
+  await refused();
   await overwritten();
   await reloadApp();
-  await notConfirmed("Never answered");
-  expect(mine("Never answered")).toHaveLength(1);
-  // The owner's to send again: it doesn't go by itself.
-  expect(await heard()).toEqual(sent);
+  await refused();
+  expect(mine("Refused")).toHaveLength(1);
 }, 60_000);
 
-test("one still on its way as the tab closed waits for the owner too", async () => {
+test("one still on its way as the tab closed goes again, though another tab saved its copy", async () => {
   const { user } = await open();
   await mock("/link?deaf");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Cut short{Enter}");
-  await waitFor(async () => expect(Object.values(await kept()).map((held) => held.message?.text)).toEqual(["Cut short"]));
+  await waitFor(async () => expect(Object.values(await kept()).map((held) => held.text)).toEqual(["Cut short"]));
   await overwritten();
   await mock("/link?clear");
   await reloadApp();
-  await notConfirmed("Cut short");
-  expect(await heard()).toEqual([]);
+  await waitFor(async () => expect(await heard()).toHaveLength(1), { timeout: 15_000 });
+  await waitFor(() => expect(mine("Cut short")[0]?.querySelector(".receipt")).toBeTruthy());
+  expect(mine("Cut short")).toHaveLength(1);
 }, 60_000);
 
-test("one held that failed after it went again waits for the owner, whatever another tab saves", async () => {
+test("one refused as it went again waits for the owner, whatever another tab saves", async () => {
   let { user } = await open();
   await mock("/link?deaf");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Failed on return{Enter}");
   await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
   ({ user } = await choose(user, "localhost"));
   await mock("/link?clear");
-  await mock("/drop?request=send&times=2");
+  await mock("/fail?request=send&message=Try%20again");
   await choose(user, "127.0.0.1");
   await go("t4");
-  await notConfirmed("Failed on return");
-  await online();
+  const refused = () => waitFor(() => expect(mine("Failed on return")[0]?.querySelector(".failed-mark")).toHaveTextContent("Try again"), { timeout: 15_000 });
+  await refused();
   const sent = await heard();
-  expect(sent.length).toBeGreaterThan(0);
   await overwritten();
   await reloadApp();
-  await notConfirmed("Failed on return");
+  await refused();
   expect(await heard()).toEqual(sent);
 }, 60_000);
 
@@ -388,7 +304,7 @@ test("a deleted chat takes its failed messages' records with it, deleted while t
     await user.type(screen.getByRole("textbox", { name: "Message" }), `${text}{Enter}`);
     await waitFor(() => expect(mine(text)[0]?.querySelector(".failed-mark")).toBeTruthy());
   };
-  const texts = async () => Object.values(await kept()).map((held) => held.message?.text).sort();
+  const texts = async () => Object.values(await kept()).map((held) => held.text).sort();
   await fails("t4", "In the first");
   await fails("t5", "In the second");
   await waitFor(async () => expect(await texts()).toEqual(["In the first", "In the second"]));

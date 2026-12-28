@@ -64,7 +64,7 @@ test("a file over 20 MB uploads first and is saved from Vendetta's copy", async 
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const row = mine(page).locator(".document");
   await expect(row).toContainText("big.zip");
-  await expect(mine(page).getByLabel("Delivered")).toBeVisible({ timeout: 20_000 });
+  await expect(mine(page).getByLabel("Accepted")).toBeVisible({ timeout: 20_000 });
   const log = await uploads();
   expect(log.starts[0]).toMatchObject({ kind: "document", size: 21 * 1024 * 1024 });
   const download = page.waitForEvent("download");

@@ -167,13 +167,14 @@ class Note(str):
 
 
 class Device:
-    """A paired device of the app: it keeps what it sent until the app says it has it, and sends
-    that, and whatever the app says was lost, again under the same id. The app refuses none."""
+    """A paired device of the app: it keeps what it sent until its outcome, and sends that at each
+    connection, and whatever the app says was lost, again under the same id. The app refuses none."""
 
     def __init__(self, port, token, chat, accepted):
         self.port, self.token, self.chat, self.accepted = port, token, chat, accepted
         self.ids, self.refused, self.failed = {}, collections.Counter(), collections.Counter()
         self.unsent, self.sent, self.resent = {}, {}, 0
+        self.first, self.open = {}, set()
         self.client = None
         self.over = self.held = False
         self.lock = threading.Lock()
@@ -188,6 +189,10 @@ class Device:
         with contextlib.suppress(OSError):
             if self.client and not self.held:
                 said = {'attachments': [text.attachment()]} if isinstance(text, Note) else {'text': text}
+                if first := self.first.get(request):
+                    said['ago_ms'] = int((time.time() - first) * 1000)
+                self.first.setdefault(request, time.time())
+                self.open.add(request)
                 self.client.send({'type': 'send', 'client_id': request, 'topic': self.chat, **said})
 
     def hold(self, held):
@@ -207,8 +212,8 @@ class Device:
                 client.sock.settimeout(None)
                 with self.lock:
                     self.client = client
-                    for request, text in self.unsent.items():
-                        self.post(request, text)
+                    for request in [*self.unsent, *(self.open & self.sent.keys())]:
+                        self.post(request, self.unsent.get(request) or self.sent[request])
                 while True:
                     self.take(client.receive())
             except (OSError, EOFError, ValueError, AssertionError):
@@ -220,6 +225,10 @@ class Device:
         if frame['type'] == 'closed':
             raise EOFError
         with self.lock:
+            if frame['type'] == 'sent' and frame.get('outcome'):
+                self.open.discard(frame['client_id'])
+            elif frame['type'] == 'outcome':
+                self.open.discard(self.ids.get(frame['id']))
             if frame['type'] == 'sent' and frame['client_id'] in self.unsent:
                 self.sent[frame['client_id']] = self.unsent.pop(frame['client_id'])
                 self.ids[frame['id']] = frame['client_id']

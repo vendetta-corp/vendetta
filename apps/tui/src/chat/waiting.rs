@@ -1,7 +1,7 @@
-//! The owner's messages that wait for their server, kept over the chooser's end: a file each, mode
+//! The owner's messages not yet seen to have arrived, kept over the chooser's end: a file each, mode
 //! 0600, in `tui-waiting/` in the state directory, another computer's in a folder of their own, with
-//! their clipboard images. A file goes as its message is written, cancelled, or fails; an image,
-//! which Send again may still need, a day later. The chooser
+//! their clipboard images. A file goes as its message is seen to have arrived, is refused, or is
+//! discarded; an image left without one, a day later. The chooser
 //! that shows a message holds its file's lock, so of several open ones a single one sends it.
 use super::attach::{self, Attachment};
 use super::hosts::COORDINATOR;
@@ -28,6 +28,9 @@ pub(super) struct Waited {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attachment>,
     pub ts: i64,
+    /// As the kit has it (`Chat::save_send`): when it went, or that it failed, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
 }
 
 #[derive(Default)]
@@ -61,8 +64,9 @@ impl Waiting {
         Self::at(vendetta_protocol_rt::state_directory().join(folder))
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.held.is_empty()
+    /// The messages this chooser shows of those kept.
+    pub(super) fn ids(&self) -> impl Iterator<Item = &String> {
+        self.held.keys()
     }
 
     /// Whether the message is kept over the chooser's end.
@@ -86,13 +90,15 @@ impl Waiting {
         }
     }
 
-    /// Keeps a message until [`Self::forget`]; false when it is only held while the chooser runs.
+    /// Keeps a message as it now is, until [`Self::forget`]; false when it is only held while the
+    /// chooser runs.
     pub(super) fn keep(&mut self, client_id: &str, message: &Waited) -> bool {
-        if !self.held.contains_key(client_id) {
-            let file = self.dir.as_ref().and_then(|dir| {
-                vendetta_protocol_rt::private_state_directory(dir).ok()?;
-                write(dir, client_id, message).ok()
-            });
+        let file = self.dir.as_ref().and_then(|dir| {
+            vendetta_protocol_rt::private_state_directory(dir).ok()?;
+            write(dir, client_id, message).ok()
+        });
+        // One that could not be written anew stays as it was.
+        if file.is_some() || !self.held.contains_key(client_id) {
             self.held.insert(client_id.to_owned(), file);
         }
         self.dir.is_none() || self.keeps(client_id)
@@ -214,6 +220,7 @@ mod tests {
             mentions: vec![("task".into(), "9".into())],
             files: Vec::new(),
             ts,
+            kept: None,
         }
     }
 

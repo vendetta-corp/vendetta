@@ -1620,6 +1620,8 @@ export interface Features {
 	 * ending at a sync flush with its last four bytes (`00 00 ff ff`) left off.
 	 */
 	deflate_stream?: boolean;
+	/** The server judges a `send` that comes again by its `ago_ms`. */
+	send_age?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */

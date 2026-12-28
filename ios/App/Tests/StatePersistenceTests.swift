@@ -299,7 +299,7 @@ extension AppModelTests {
         try share.commit(target: .chat(id: "t-running"), caption: "shared once")
         let pending = queue.root.appendingPathComponent("pending/\(share.id)"), copy = directory.appendingPathComponent("copy")
         try FileManager.default.copyItem(at: pending, to: copy)
-        func went() -> Int { MockSocket.sends.filter { $0["text"].string == "shared once" }.count }
+        func went() -> [JSON] { MockSocket.sends.filter { $0["text"].string == "shared once" } }
         let first = model()
         first.start()
         _ = await wait { first.isOnline && first.synced }
@@ -317,7 +317,9 @@ extension AppModelTests {
         let finished = await wait { !queue.holds(share.id) }
         XCTAssertTrue(finished)
         try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertEqual(went(), 1)
+        // Not seen to have arrived by the copy that was saved, it goes again: the same message, which runs once.
+        XCTAssertEqual(Set(went().map { $0["client_id"].string }), [share.id])
+        XCTAssertTrue(went().dropFirst().allSatisfy { $0["ago_ms"].number != nil })
         XCTAssertEqual(again.state.messages["t-running"]?.filter { $0.text == "shared once" }.count, 1)
         await again.session?.stop()
     }
