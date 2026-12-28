@@ -225,8 +225,8 @@ export class ServersSlice {
         }
         await this.sendWaited(next);
         const after = chat.findLocal(this.state, id);
-        // Not even written: the next connection has it go.
-        if (after && chat.isHeld(after)) break;
+        // Not even written: this link is ending, or another has just come.
+        if (after && chat.isHeld(after)) await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     } finally {
       this.waitingChats.delete(topic);

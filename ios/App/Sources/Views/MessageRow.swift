@@ -394,8 +394,8 @@ struct ReceiptMark: View {
     var body: some View {
         switch receipt {
         case .waiting:
-            // Send now and Cancel are on the queued card above the composer.
-            mark(message.reason ?? "Queued", "clock").accessibilityIdentifier("receipt-waiting")
+            // Send now and Cancel are on the queued card above the composer, as is why one waits on this iPhone.
+            mark(message.isHeld ? "Not sent yet" : message.reason ?? "Queued", "clock").accessibilityIdentifier("receipt-waiting")
             .task(id: message.id) {
                 // Send now needs the chat's harness, which history names.
                 if let topic = message.topic, model.isOnline, !model.history.contains(where: { $0.topic == topic }) {

@@ -1009,6 +1009,20 @@ describe("the owner's sends", () => {
     }
   });
 
+  it("written as the link dies go in the order written, though the next link is there before the last is given up", async () => {
+    const { store, checked } = sending("written");
+    let giveUp = (_: string) => {};
+    const first = vi.fn(() => new Promise<string>((resolve) => (giveUp = resolve)));
+    Object.assign(store, { session: { send: () => true, sendChecked: first } });
+    const ids = [store.send("First", "t1")!, store.send("Second", "t1")!];
+    await settled();
+    expect(first).toHaveBeenCalledTimes(1);
+    back(store, checked);
+    giveUp("notSent");
+    await vi.waitFor(() => expect(sends(checked)).toHaveLength(2));
+    expect(sends(checked).map((frame) => frame.client_id)).toEqual(ids);
+  });
+
   it("that wait are taken back in this browser, and never go", async () => {
     const { store, checked } = sending("written");
     away(store);

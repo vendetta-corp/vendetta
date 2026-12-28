@@ -149,7 +149,24 @@ export class SendingSlice {
    * (`mayRepeat`). One the server would have known as its files began to go up (`askAgain`)
    * waits for the owner when it no longer would.
    */
-  async sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
+  sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
+    const topic = (frame.topic as string | null) ?? undefined;
+    const course = this.writeOwned(frame, clientId, again, this.writing.get(topic)).finally(() => {
+      if (this.writing.get(topic) === course) this.writing.delete(topic);
+    });
+    this.writing.set(topic, course);
+    return course;
+  }
+
+  /** `sendOwned`, once its chat's one `before` was written; when that one waits instead, it waits behind it. */
+  async writeOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again: boolean, before?: Promise<unknown>): Promise<SendDelivery> {
+    if (before) {
+      await before.catch(() => {});
+      if (this.waits(clientId, [])) {
+        this.goOn(clientId);
+        return "notSent";
+      }
+    }
     const known = (!this.askAgain.delete(clientId) && !again) || this.mayRepeat(clientId);
     if (this.leaving) {
       if (chat.findLocal(this.state, clientId)?.unsent) this.holdOr(clientId, UNCONFIRMED);
@@ -177,10 +194,18 @@ export class SendingSlice {
     if (delivery === "written") this.unanswered.set(clientId, { frame, again });
     else {
       this.unanswered.delete(clientId);
-      if (delivery === "notSent") this.holdOr(clientId, "Offline. Not sent.");
-      else this.failLocal(clientId, UNCONFIRMED);
+      if (delivery === "notSent") {
+        this.holdOr(clientId, "Offline. Not sent.");
+        this.goOn(clientId);
+      } else this.failLocal(clientId, UNCONFIRMED);
     }
     return delivery;
+  }
+
+  /** Has a message just held go when its server answers already: the next link may have come before the last was given up. */
+  goOn(this: AppStore, clientId: string) {
+    const message = chat.findLocal(this.state, clientId);
+    if (message && chat.isHeld(message)) void this.sendWaiting(message.topic);
   }
 
   /** Puts the owner's marked reply in the chat; its pictures and recordings are the marks store's. */

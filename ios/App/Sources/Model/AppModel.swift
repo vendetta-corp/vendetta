@@ -275,6 +275,8 @@ final class AppModel {
     var missed: String?
     /// Messages being written to the connection, by client ID, and the chats whose waiting ones go now.
     @ObservationIgnored var writes: [String: Task<Void, Never>] = [:]
+    /// Each chat's newest one: the next is written after it.
+    @ObservationIgnored var lastWrite: [String?: Task<Void, Never>] = [:]
     @ObservationIgnored var waitingChats: Set<String?> = []
     /// Tries that failed since the server last answered; whether it did since it was chosen.
     @ObservationIgnored var misses = 0

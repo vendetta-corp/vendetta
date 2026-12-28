@@ -623,6 +623,20 @@ final class ComputersTests: XCTestCase {
         XCTAssertTrue(again.model.state.held.isEmpty)
     }
 
+    /// Written as the link dies, before the app knows: the second doesn't pass the first on the next link.
+    func testWhatWasWrittenAsTheLinkDiedGoesInOrder() async throws {
+        let computers = await started()
+        let home = computers.model
+        MockFleet.setDown(true)
+        let texts = ["dying one", "dying two", "dying three"]
+        for text in texts { home.send(text: text, topic: "t-running", attachments: []) }
+        await until("the first waits") { self.message(home, texts[0])?.isHeld == true }
+        MockFleet.setDown(false)
+        await until("all went") { self.message(home, texts[2])?.delivery == .accepted }
+        XCTAssertEqual(MockSocket.sends.suffix(3).compactMap { $0["text"].string }, texts)
+        XCTAssertEqual(texts.map(sends), [1, 1, 1])
+    }
+
     /// The clip's upload loses its server: it waits, and goes on from there, before what was written after it.
     func testAClipWhoseServerGoesAwayWaitsAndGoesFirst() async throws {
         MockSocket.uploads.chunk = 4096

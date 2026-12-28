@@ -833,7 +833,16 @@ extension AppModel {
     private func write(_ clientId: String) {
         guard let frame = unanswered[clientId]?.frame else { return }
         let session = session
-        writes[clientId] = Task(priority: .userInitiated) { [weak self] in
+        let topic = frame["topic"].string
+        let before = lastWrite[topic]
+        let write = Task(priority: .userInitiated) { [weak self] in
+            await before?.value
+            if let self, waits(clientId, files: false) {
+                writes[clientId] = nil
+                unanswered[clientId] = nil
+                letSleep(clientId)
+                return sendWaiting()
+            }
             let delivery =
                 await session?.sendChecked(frame) { [weak self] in await self?.went(clientId) } ?? .notSent
             guard let self else { return }
@@ -860,6 +869,7 @@ extension AppModel {
                 unanswered[clientId]?.due = true
             }
         }
+        (writes[clientId], lastWrite[topic]) = (write, write)
     }
 
     /// Notes that a send is written to the server, the only one that knows its ID.
