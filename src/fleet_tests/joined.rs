@@ -152,8 +152,16 @@ fn a_coordinator_that_stops_tells_its_app_of_no_computer_that_goes() {
         coordinator
             .world
             .run(vendetta_coordinator::coordinator::serve::stop);
-        // Longer than a link's tick, which ends it.
-        assert_eq!(app.next_event(Duration::from_millis(1500)).unwrap(), None);
+        // Longer than a link's tick, which ends it. Its name, told at the tick
+        // after it linked, may come yet: news of agents and history alone,
+        // where one that goes is news of every list.
+        let end = Instant::now() + Duration::from_millis(1500);
+        while let Some(event) = app
+            .next_event(end.saturating_duration_since(Instant::now()))
+            .unwrap()
+        {
+            assert!(matches!(event, Event::Agents | Event::History), "{event:?}");
+        }
         assert_eq!(state(), "linked");
         assert_eq!(has(&app, "list_agents", "agents", &[("lab", 1)]).len(), 1);
         std::fs::write(&answers, "").unwrap();
