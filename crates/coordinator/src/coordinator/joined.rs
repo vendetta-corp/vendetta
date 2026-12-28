@@ -366,9 +366,12 @@ impl Joined {
             sort_history(&mut answer);
             let most = params["limit"].as_u64();
             let most = most.map_or(HISTORY, |most| most as usize);
+            // Of too many, the running ones stay, as the worker itself cuts them.
             if let Some(entries) = answer["entries"].as_array_mut() {
+                entries.sort_by_key(|entry| entry["exited"] == true);
                 entries.truncate(most);
             }
+            sort_history(&mut answer);
         }
         let mut result = route::listed(&route::WRAPPING, id, owners, method, answer);
         if method == "list_projects" && !owners {

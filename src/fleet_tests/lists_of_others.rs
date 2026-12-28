@@ -60,17 +60,20 @@ fn the_others_lists_are_read_with_none_of_them_asked() {
         StandIn::join(&coordinator, "a"),
         StandIn::join(&coordinator, "b"),
     );
+    // Over the link: its own threads that tell its lists ask them too.
     let asked = Arc::new(AtomicUsize::new(0));
     let counts = asked.clone();
     let _link = b.link_listing(
         &coordinator,
         Arc::new(move |method, _| {
-            counts.fetch_add(1, Ordering::SeqCst);
+            let telling = thread::current();
+            if !["stand-in lists", "stand-in agents"].contains(&telling.name().unwrap_or("")) {
+                counts.fetch_add(1, Ordering::SeqCst);
+            }
             lists(method)
         }),
     );
     let asker = a.link_listing(&coordinator, Arc::new(|method, _| lists(method)));
-    let before = asked.load(Ordering::SeqCst);
     let key = |name: &str| json!(worker_key(&b.id, &own(name)).unwrap());
     for (method, list) in LISTS_OF_OTHERS {
         let read = read(&asker, method, json!({}));
@@ -94,7 +97,38 @@ fn the_others_lists_are_read_with_none_of_them_asked() {
     let newest = newest[0]["result"]["entries"].as_array().unwrap();
     assert_eq!(newest.len(), 1);
     assert_eq!(newest[0]["conversation_key"], key("new"));
-    assert_eq!(asked.load(Ordering::SeqCst), before, "it was asked");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "it was asked");
+}
+
+/// An agent that runs is in the list, however long it has been idle; the rows left go newest first.
+#[test]
+fn a_running_agent_stays_when_the_history_is_cut() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (
+        StandIn::join(&coordinator, "a"),
+        StandIn::join(&coordinator, "b"),
+    );
+    let row = |name: &str, updated: i64, exited: bool| {
+        json!({"id": "h", "conversation_key": own(name), "process_key": own(name), "title": "t",
+            "updated_ms": updated, "exited": exited})
+    };
+    let mut rows = vec![row("idle", 1, false)];
+    rows.extend((2..=300).map(|at| row(&format!("ended-{at}"), at, true)));
+    let history = json!({"entries": rows});
+    let answer: Answer = Arc::new(move |method, _| match method {
+        "list_history" => Ok(history.clone()),
+        _ => lists(method),
+    });
+    let _link = b.link_listing(&coordinator, answer);
+    let asker = a.link_listing(&coordinator, Arc::new(|method, _| lists(method)));
+    let key = |name: &str| json!(worker_key(&b.id, &own(name)).unwrap());
+    for (params, most) in [(json!({}), 256), (json!({"limit": 2}), 2)] {
+        let read = read(&asker, "list_history", params);
+        let entries = read[0]["result"]["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), most);
+        assert_eq!(entries[0]["conversation_key"], key("ended-300"));
+        assert_eq!(entries[most - 1]["conversation_key"], key("idle"));
+    }
 }
 
 /// Its rows are missing, not none.
