@@ -324,7 +324,7 @@ every try. To an agent `list_agents` gives with `saves_messages: true` (a Claude
 its Mod, on this worker or in a sandbox of its own), `submitted` then means the message is saved on the agent's computer: it
 waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
 time, in order, once. The same `request` again sends nothing and answers how the message stands.
-So is the owner's to one that ended, by the `id` of a `list_history` entry with
+So is the owner's to one that ended, or that no list of agents has yet, by the `id` of a `list_history` entry with
 `saves_messages: true`, and to one being stopped or that ended since it was listed: it waits as `ended`, and the
 worker resumes the conversation for it, three times at most, across its own restarts too; then it is
 refused `not_started`. One that waited already when the agent ended starts nothing, nor does one

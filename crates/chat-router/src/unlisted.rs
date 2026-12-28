@@ -278,6 +278,14 @@ impl Router {
                 && !topic.deleted
                 && !topic.superseded
         });
+        // Its agent is being launched for it: it waits for that one, never for another beside it.
+        if topic.is_some_and(|topic| {
+            matches!(topic.pending,
+                Some(Pending::Resume { sequence, .. }) if sequence == update.sequence)
+        }) {
+            let starts = waiting::NotYet::new(targets::STARTING);
+            return self.hold_not_yet(update, &starts).map(drop);
+        }
         let Some((key, process)) =
             topic.map(|topic| (topic.conversation_key.clone(), topic.process_key.clone()))
         else {

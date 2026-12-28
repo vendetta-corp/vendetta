@@ -22,7 +22,8 @@ not sent. None waits for ever, and none that is told as not sent reached a Claud
 
 Then some of those chats are closed, and a message goes to each, from the app or by a call, while its
 Claude stops or after, the worker or the app plugin killed again. Each starts its Claude, which reads
-it once. A chat whose message was sent before it was closed stays closed.
+it once: the app refuses none, and none has to be sent anew. A chat whose message was sent before it
+was closed stays closed.
 
 `claude_saved.py [COUNT [SEED]]`; the seed of a run is printed.
 """
@@ -63,8 +64,6 @@ SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10000)
 MARK = re.compile(r'SAVEDMSG (\d{4})')
 # Run at once by an idle Claude: kept as a line of the system, as input, with a panel, or not at all.
 COMMANDS = ('/rename one', '/context', '/usage', '/model haiku', '/compact', '/mcp', '/tmp is no command')
-# Of a message that a restart of the app met on its way, when nothing sends it again by itself.
-CUT_SHORT = 'A previous owner update was interrupted. It will not be replayed.'
 # Says the number of a voice note, told by its length in tenths of a second, once no file holds it up.
 CLIPS = ((800, 9500), (600, 8000), (3, 0))
 STAND_IN = '''import pathlib, struct, sys, time
@@ -167,15 +166,14 @@ class Note(str):
 
 class Device:
     """A paired device of the app: it keeps what it sent until the app says it has it, and sends
-    that, and whatever the app says was lost, again under the same id. What the app refuses while
-    Claude is dead, which it says with a reason, the owner sends again as a new message."""
+    that, and whatever the app says was lost, again under the same id. The app refuses none."""
 
     def __init__(self, port, token, chat, accepted):
         self.port, self.token, self.chat, self.accepted = port, token, chat, accepted
         self.ids, self.refused, self.failed = {}, collections.Counter(), collections.Counter()
         self.unsent, self.sent, self.resent = {}, {}, 0
         self.client = None
-        self.over = self.held = self.resent_anew = False
+        self.over = self.held = False
         self.lock = threading.Lock()
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -224,14 +222,8 @@ class Device:
                 self.sent[frame['client_id']] = self.unsent.pop(frame['client_id'])
                 self.ids[frame['id']] = frame['client_id']
             elif frame['type'] == 'outcome' and frame['outcome'] == 'rejected' and frame.get('reason'):
-                refused = self.ids.pop(frame['id'], None)
-                if refused in self.sent and refused in self.accepted:
+                if self.ids.get(frame['id']) in self.sent:
                     self.refused[frame['reason']] += 1
-                    request = str(uuid.uuid4())
-                    self.accepted[request] = self.accepted.pop(refused)
-                    self.unsent[request] = self.sent.pop(refused)
-                    time.sleep(.5)  # sleep-ok: the owner reads why before they send it again
-                    self.post(request, self.unsent[request])
             elif frame['type'] == 'send_failed' and frame['client_id'] in self.unsent:
                 # As the app's own: what is not taken stays with the device, and goes again.
                 self.failed[frame['message']] += 1
@@ -723,14 +715,6 @@ def main():
                     kill_one(number % 3 == 0 and chance.random() < .5)
                 before = {9500 + chosen.index(key) for key in shut}
 
-                def cut_short(device):
-                    """The app said in the chat that a restart cut its message short, and that it does not go."""
-                    client, snapshot = connected() or (None, {'messages': []})
-                    if client:
-                        client.close()
-                    return any(CUT_SHORT in json.dumps(message) for message in snapshot['messages']
-                               if message.get('topic') == device.chat)
-
                 def over():
                     rows = firsts()
                     ends = collections.defaultdict(set)
@@ -738,17 +722,6 @@ def main():
                         if number >= 9500:
                             ends[number].add(state)
                     asked = set(sent.values()) - before
-                    for device in devices:
-                        with device.lock:
-                            missing = [request for request in device.sent if sent.get(request) not in ends]
-                        # As its owner, who reads that it was cut short: sent anew, once.
-                        if rows is not None and missing and not device.resent_anew and cut_short(device):
-                            device.resent_anew = True
-                            number = sent.pop(missing[0])
-                            request = str(uuid.uuid4())
-                            sent[request] = number
-                            device.send(request, f'SAVEDMSG {number}')
-                            print(f'{number} was cut short, as its chat says, and sent anew', flush=True)
                     # What a closed chat's Claude was given gets its end too, a little after Claude's own.
                     if any('given' in states for states in ends.values()):
                         return None
@@ -826,8 +799,8 @@ def main():
         twice = {number: records for number, records in seen.items() if len(records) > 1}
         unheard = sorted(accepted[request] for request, (row, _) in rows.items()
                          if row != 'may_have_arrived' and not seen[accepted[request]])
-        print(f'in the log: {dict(states)}; the device sent {device.resent} again, '
-              f'and as new after {dict(device.refused)}', flush=True)
+        print(f'in the log: {dict(states)}; the device sent {device.resent} again', flush=True)
+        assert not device.refused, device.refused
         if twice or unheard or set(states) - {'read', 'may_have_arrived'}:
             raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}')
         now = time.time()

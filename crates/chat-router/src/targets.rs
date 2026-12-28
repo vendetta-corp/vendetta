@@ -6,7 +6,7 @@ use vendetta_protocol::{ResumedReadiness, resumed_agent_readiness};
 
 /// How often a prompt to a chat history lists as running looks for its
 /// agent again, and how long it waits between looks, before refusing.
-const STARTING: &str = "its agent is starting";
+pub(super) const STARTING: &str = "its agent is starting";
 const UNCHECKED_WORKER: &str =
     "Which worker this chat's agent runs on can't be checked now. Send it again shortly";
 
@@ -568,7 +568,7 @@ impl Router {
             }
             if history["incomplete"] == true {
                 return Err(waiting::NotYet::new(
-                    "its sandbox can't be reached this moment",
+                    "what its agent runs on can't be reached this moment",
                 ));
             }
             let process_key = self.state.topics[index].process_key.clone();

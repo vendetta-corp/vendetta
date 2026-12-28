@@ -1922,6 +1922,30 @@ pub(super) mod tests {
         assert!(inbox::find("one").unwrap().is_none());
     }
 
+    /// History has it, and nothing says that its process ended: the message is saved, starts it once
+    /// that did, and nothing before.
+    #[test]
+    fn a_message_to_a_past_chat_not_known_to_have_ended_is_saved_and_starts_nothing() {
+        let desk = Desk::new("past-unsure");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let id = past(&mut owner, vendetta_ui_common::process::boot_id());
+        let entry = Arc::make_mut(owner.archives.get_mut(&id).unwrap());
+        entry.pid = std::process::id();
+        entry.process_start = discovery::process_start(entry.pid);
+        assert!(!owner.agent_ended(&id));
+        let args = json!({"id": id, "text": "go on", "request": "m"});
+        let sent = owner.call("send_message", args).unwrap();
+        assert_eq!(sent["delivery"], "waiting", "{sent}");
+        let kept = || inbox::find("m").unwrap().unwrap().kept.starts.unwrap();
+        assert_eq!(kept().times, 0);
+        // Its history says that it runs: nothing is started beside it.
+        let runs = json!({"process_key": kept().after, "exited": false});
+        assert!(matches!(next(&kept(), 0, Some(&runs), 1), Next::Waits));
+        let ended = json!({"process_key": kept().after, "exited": true});
+        assert!(matches!(next(&kept(), 0, Some(&ended), 1), Next::Starts(_)));
+    }
+
     /// The agent runs in a sandbox: its owner's message is saved here, by the sandbox's key, and
     /// starts the agent when it was sent after that ended.
     #[test]

@@ -176,3 +176,31 @@ fn a_message_to_a_chat_not_known_to_have_ended_is_saved_by_its_worker() {
     assert_eq!(harness.lock().sent_as, ["request-1"]);
     assert!(router.held_prompts.is_empty() && resume_calls(&harness).is_empty());
 }
+
+/// The agents can't be listed as its launch is under way: it waits for that agent, and no second
+/// one is launched, though the process before is gone.
+#[test]
+fn a_collected_message_whose_launch_is_under_way_launches_no_second_agent() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    router.retry_after = Duration::ZERO;
+    prepare_dead_resume(&harness);
+    let launched = harness.lock().resumed_agents.take().unwrap();
+    harness.lock().gone = (true, false);
+    say(&harness, &router, 1, "sentinel");
+    let update = harness.lock().rich_updates.pop().unwrap();
+    router.state.offset = Some(2);
+    router.state.topics[0].pending = Some(Pending::Resume {
+        sequence: 1,
+        previous_process: router.state.topics[0].process_key.clone(),
+    });
+    router.hold_unlisted(&update).unwrap();
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(resume_calls(&harness).is_empty() && sent(&harness).is_empty());
+    harness.lock().agents = launched;
+    router.tick().unwrap();
+    assert_eq!(sent(&harness), ["sentinel"]);
+    assert!(resume_calls(&harness).is_empty());
+}
