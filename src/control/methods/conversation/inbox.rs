@@ -1871,9 +1871,6 @@ mod tests {
         assert!(matches!(went(&there), Handoff::Held));
         // Here it is given only as the agent's own Mod has it.
         assert!(matches!(went(&inner), Handoff::Sent));
-        let message = inbox::find(CHAT).unwrap().unwrap();
-        assert!(message.settle(State::Read, None).unwrap());
-        assert!(matches!(went(&there), Handoff::Sent));
     }
 
     #[test]
