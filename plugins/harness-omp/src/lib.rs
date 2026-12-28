@@ -407,6 +407,7 @@ impl Plugin for Omp {
         &self,
         value: &Value,
         context: &ParseContext<'_>,
+        _: &dyn Fn() -> Option<Value>,
     ) -> Result<Vec<MessageImage>> {
         records::prompt_images(value, context.blob_root)
     }

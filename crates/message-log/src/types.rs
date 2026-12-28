@@ -390,6 +390,18 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Error {
+    /// Whether what was written of one chat is the cause: the log itself, and every other chat, is
+    /// well.
+    pub fn is_of_a_chat(&self) -> bool {
+        match self {
+            Self::NoRow | Self::Settled(_) | Self::Tied => true,
+            Self::Sql(error) => {
+                error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether a full disk can be the cause. SQLite says so only of writes: a log it cannot make,
     /// lengthen or cut is another error, by file system.
     pub(crate) fn may_be_full(&self) -> bool {

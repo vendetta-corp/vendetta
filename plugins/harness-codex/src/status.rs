@@ -11,6 +11,8 @@ pub(crate) struct Rollout {
     status: Option<Observed>,
     /// The call of a question awaiting its answer.
     pending_input: Option<String>,
+    /// That call is the question itself, not code that asks it.
+    asks: bool,
     /// The current turn ended on the account's usage limit.
     limited: bool,
     /// Why the current turn ends as failed, if the error is its last word.
@@ -164,6 +166,7 @@ impl Rollout {
                         .unwrap_or_default();
                     if crate::questions::waits(name, input) {
                         self.pending_input = p["call_id"].as_str().map(String::from);
+                        self.asks = crate::questions::asks(name);
                         question_pending = true;
                         next = Some((State::Input, "Question needs an answer".into()));
                     } else {
@@ -193,6 +196,11 @@ impl Rollout {
                     .flatten(),
                 state,
                 question_pending,
+                question_call: self
+                    .pending_input
+                    .as_deref()
+                    .filter(|_| question_pending && self.asks)
+                    .map(vendetta_harness::edits::key_of),
                 detail,
                 turn: self.turn.clone(),
                 updated_ms: value["timestamp"]
@@ -379,6 +387,8 @@ mod tests {
         rollout.observe(&json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"other"}}));
         assert_eq!(state(&rollout), State::Input);
         assert!(rollout.status().unwrap().question_pending);
+        let call = rollout.status().unwrap().question_call;
+        assert_eq!(call, Some(vendetta_harness::edits::key_of("q")));
         rollout.observe(
             &json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"q"}}),
         );

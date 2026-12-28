@@ -108,6 +108,9 @@ pub struct AgentDialog {
     /// message box, or a screen not recognised (Codex).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<InputBlockReason>,
+    /// The key of the tool call that asks it, where the agent's records say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
 
 /// Ends an agent's running turn, as Escape or Ctrl+C does.

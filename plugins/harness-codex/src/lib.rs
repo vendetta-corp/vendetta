@@ -6,7 +6,9 @@ mod composer;
 mod field;
 mod hooks;
 mod models;
+mod pictures;
 mod questions;
+mod quiet;
 mod server;
 mod shown;
 mod status;
@@ -18,13 +20,15 @@ mod view;
 use anyhow::Result;
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     io::BufRead,
     path::{Path, PathBuf},
 };
 use vendetta_harness::{
-    Command, HiddenInput, HookSettings, HookStatus, Message, ParseContext, Plugin, ProgressBlocks,
-    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line,
-    fallback_id, header_identity, safe_session_id,
+    Command, HiddenInput, HookSettings, HookStatus, Message, OtherForm, ParseContext, Plugin,
+    ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords,
+    complete_line, fallback_id, header_identity, safe_session_id,
+    wire::{Asks, Decided, DecidedBy},
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, PaneTitle,
@@ -127,6 +131,7 @@ impl Plugin for Codex {
                 // Its SessionStart hook runs with its first prompt.
                 IdleUntilRecorded,
                 TerminalHolds,
+                NamesMessages,
             ],
             detect: Detect {
                 names: vendetta_harness::owned(&["codex"]),
@@ -365,8 +370,10 @@ impl Plugin for Codex {
         true
     }
 
+    /// All of it, also what begins as a tag does: context is never in a prompt's event.
     fn history_text(&self, value: &Value) -> Option<String> {
-        questions::answered(&self.user_text(value)?)
+        let text = self.user_text(value)?;
+        Some(questions::answered(&text).unwrap_or(text))
     }
 
     fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
@@ -537,6 +544,80 @@ impl Plugin for Codex {
         .collect()
     }
 
+    fn keeps_log(&self) -> bool {
+        true
+    }
+
+    /// Its rollout, and those of the sub-agents it spawned.
+    fn session_files(&self, transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
+        subagents::files(transcript, id)
+    }
+
+    fn quiet(&self, value: &Value) -> bool {
+        quiet::quiet(value)
+    }
+
+    fn prompt_images(
+        &self,
+        value: &Value,
+        _context: &ParseContext<'_>,
+        before: &dyn Fn() -> Option<Value>,
+    ) -> Result<Vec<vendetta_protocol::MessageImage>> {
+        Ok(pictures::of_prompt(value, before))
+    }
+
+    /// The `clientUserMessageId` a turn was started with: ours, or that of a terminal, which names
+    /// what is typed there since 0.180. A chat begun before items were recorded, or forked from
+    /// one, goes on with the older event.
+    fn given_name(&self, value: &Value) -> Option<String> {
+        prompt(value)?;
+        let event = &value["payload"];
+        let name = event["item"]["client_id"].as_str();
+        let name = name.or_else(|| event["client_id"].as_str())?;
+        (!name.is_empty() && name.len() <= MAX_MESSAGE_ID_BYTES).then(|| name.to_owned())
+    }
+
+    /// The owner's `!` line, which Codex runs and tells the agent of.
+    fn other_forms(&self, value: &Value) -> Vec<OtherForm> {
+        let message = &value["payload"];
+        if value["type"] != "response_item"
+            || message["type"] != "message"
+            || message["role"] != "user"
+        {
+            return Vec::new();
+        }
+        let blocks = message["content"].as_array().into_iter().flatten();
+        let ran = blocks.filter_map(|block| {
+            let ran = block["text"]
+                .as_str()?
+                .strip_prefix("<user_shell_command>")?;
+            let (command, _) = ran.split_once("<command>")?.1.split_once("</command>")?;
+            Some(OtherForm::Command(format!("!{}", command.trim())))
+        });
+        ran.collect()
+    }
+
+    fn asks(&self, name: &str) -> Option<Asks> {
+        questions::asks(name).then_some(Asks::Question)
+    }
+
+    fn asked(&self, name: &str, input: &Value) -> Option<String> {
+        self.asks(name)?;
+        questions::asked(input)
+    }
+
+    fn answer(&self, value: &Value, id: &str) -> Option<String> {
+        questions::answer(&self.result_text(value, id)?)
+    }
+
+    /// Only a refusal is written. A call that was allowed has its result alone.
+    fn decided(&self, value: &Value, id: &str) -> Option<Decided> {
+        declined(&self.result_text(value, id)?).then_some(Decided {
+            allowed: false,
+            by: DecidedBy::Owner,
+        })
+    }
+
     /// The tool call a tool-output record answers.
     fn answered<'v>(&self, value: &'v Value) -> Vec<&'v str> {
         let output = &value["payload"];
@@ -557,24 +638,25 @@ impl Plugin for Codex {
         if output["call_id"] != id {
             return None;
         }
-        let text = output["output"].as_str().unwrap_or_default();
+        let text = output_text(output);
         Some(
-            serde_json::from_str::<Value>(text)
+            serde_json::from_str::<Value>(&text)
                 .ok()
                 .and_then(|json| json["output"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| text.to_owned()),
+                .unwrap_or_else(|| text.into_owned()),
         )
     }
 
-    /// A patch that did not apply, or a command that exited nonzero.
+    /// A patch that did not apply, a command that exited nonzero, or one the owner declined.
     fn failed<'v>(&self, value: &'v Value) -> Vec<&'v str> {
         let output = &value["payload"];
-        let text = output["output"].as_str().unwrap_or_default();
+        let text = &*output_text(output);
         let nonzero = serde_json::from_str::<Value>(text)
             .ok()
             .and_then(|json| json["metadata"]["exit_code"].as_i64())
             .is_some_and(|code| code != 0)
             || text.starts_with("apply_patch verification failed")
+            || declined(text)
             || text
                 .split_once("Process exited with code ")
                 .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
@@ -589,6 +671,25 @@ impl Plugin for Codex {
     fn parse_final(&self, value: &Value, context: &ParseContext<'_>) -> Result<Option<Message>> {
         Ok(parse_final(value, context.line_start, context.line_hash))
     }
+}
+
+/// What a tool wrote: a text, or a list of them beside its pictures.
+fn output_text(output: &Value) -> Cow<'_, str> {
+    match &output["output"] {
+        Value::String(text) => text.into(),
+        Value::Array(parts) => {
+            let texts = parts.iter().filter_map(|part| part["text"].as_str());
+            texts.collect::<String>().into()
+        }
+        _ => "".into(),
+    }
+}
+
+/// Whether a call never ran since the owner said no, by what Codex writes in place of its output.
+/// A command that ran has a line of its own above what it wrote.
+fn declined(output: &str) -> bool {
+    output.starts_with("exec_command failed")
+        && output.contains(r#"Rejected(\"rejected by user\")"#)
 }
 
 /// What the owner's prompt says, from its event: a `user_message`'s text, or

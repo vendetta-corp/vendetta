@@ -7,6 +7,8 @@ use serde_json::Value;
 const ASKS: &str = "request_user_input";
 /// What the tool that does not wait is called further.
 const ASIDE: &str = "_async";
+/// What words of the owner's own start with, beside the option they picked.
+const NOTE: &str = "user_note: ";
 /// What an answer given in the terminal is sent in.
 const REPLY: (&str, &str) = (
     "<send_user_message_question_reply>",
@@ -21,6 +23,65 @@ pub(crate) fn waits(name: &str, input: &str) -> bool {
         found.any(|(at, _)| !text[at + what.len()..].starts_with(ASIDE))
     };
     calls(name, ASKS) || calls(input, &format!("functions.{ASKS}"))
+}
+
+/// Whether the call `name` is itself such a question.
+pub(crate) fn asks(name: &str) -> bool {
+    waits(name, "")
+}
+
+/// What such a call asks, in Markdown, as the owner reads it.
+pub(crate) fn asked(input: &Value) -> Option<String> {
+    let questions = input["questions"].as_array()?.iter();
+    let asked = questions.filter_map(|question| {
+        let mut asked = format!("**{}**", question["question"].as_str()?.trim());
+        let options = question["options"].as_array().into_iter().flatten();
+        for (at, option) in options.enumerate() {
+            let break_ = if at == 0 { "\n\n" } else { "\n" };
+            asked += &format!("{break_}- {}", option["label"].as_str()?);
+            let more = option["description"].as_str().unwrap_or_default().trim();
+            if !more.is_empty() {
+                asked += &format!(": {more}");
+            }
+        }
+        Some(asked)
+    });
+    let asked: Vec<String> = asked.collect();
+    (!asked.is_empty()).then(|| asked.join("\n\n"))
+}
+
+/// What the call's result says of each question, by its id.
+fn answers(result: &str) -> Option<Vec<(String, String)>> {
+    let result: Value = serde_json::from_str(result).ok()?;
+    let answers = result["answers"].as_object()?.iter();
+    let answered = answers.filter_map(|(id, given)| {
+        let given = given["answers"].as_array()?.iter();
+        let given = given.filter_map(Value::as_str);
+        let lines: Vec<_> = given
+            .map(|line| line.strip_prefix(NOTE).unwrap_or(line))
+            .collect();
+        (!lines.is_empty()).then(|| (id.clone(), lines.join("\n")))
+    });
+    Some(answered.collect())
+}
+
+/// Whether a call's result is an answer to its questions, also an empty one.
+pub(crate) fn holds_answers(result: &str) -> bool {
+    answers(result).is_some()
+}
+
+/// What the owner answered; none where they did not. Several each follow the question's id: what
+/// was asked is in the call alone.
+pub(crate) fn answer(result: &str) -> Option<String> {
+    let mut answers = answers(result)?;
+    match answers.len() {
+        0 => None,
+        1 => Some(answers.remove(0).1),
+        _ => {
+            let lines = answers.iter().map(|(id, answer)| format!("{id}: {answer}"));
+            Some(lines.collect::<Vec<_>>().join("\n"))
+        }
+    }
 }
 
 /// The message an event says to the owner beside its turn, a question or not:
@@ -69,6 +130,19 @@ mod tests {
         assert!(!waits("request_user_input_async", "{}"));
         assert!(!waits("exec", "functions.request_user_input_async(a)"));
         assert!(!waits("exec", "grep request_user_input"));
+    }
+
+    #[test]
+    fn what_was_answered_is_said_without_what_codex_wraps_it_in() {
+        let answered =
+            |answers: Value| answer(&serde_json::json!({"answers": answers}).to_string());
+        let one = serde_json::json!({"way": {"answers": ["Left", "user_note: by noon"]}});
+        assert_eq!(answered(one).unwrap(), "Left\nby noon");
+        let two = serde_json::json!({"a": {"answers": ["Left"]}, "b": {"answers": ["Up"]}});
+        assert_eq!(answered(two).unwrap(), "a: Left\nb: Up");
+        assert_eq!(answered(serde_json::json!({})), None);
+        assert_eq!(answered(serde_json::json!({"a": {"answers": []}})), None);
+        assert_eq!(answer("The question was cancelled"), None);
     }
 
     #[test]

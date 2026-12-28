@@ -2194,7 +2194,7 @@ both! {
             assert_eq!(Vec::from_iter(named), Vec::from_iter(rows), "{what}, by its row");
             let said = part.records.iter().filter(|record| record.source == "said");
             let said: Vec<_> = said.filter_map(|record| match &record.said {
-                LogSaid::Prompt { text, images, command: false, unshown, given } => Some(format!(
+                LogSaid::Prompt { text, images, command: false, unshown, given, .. } => Some(format!(
                     "{}{}{} {text}",
                     if *given { "G" } else { "" },
                     if *unshown { "p" } else { "P" },
