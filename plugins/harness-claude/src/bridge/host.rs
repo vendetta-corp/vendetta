@@ -1,15 +1,16 @@
 //! Session state machine, record persistence, and control/external handlers for the Claude Mod bridge.
 
+use super::pipe::{Event, answer};
 use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
-    Call, CommandList, Compacted, Ended, External, Fate, HeaderEffort, Held, Identity,
+    Asked, Call, CommandList, Compacted, Ended, External, Fate, HeaderEffort, Held, Identity,
     MAX_OUTPUT_CHARS, Operation, Pending, Poll, Queued, Settle, Settlement, Snapshot, Stored,
     SwitchLines, Switching, command_id,
 };
 use super::{
-    BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
-    QUIET_HOLD, background_shells, command_time, limit, login_renewed, nonce, parent, peer, store,
-    uid, valid_cwd, valid_session, without_shells,
+    BEAT, BODY_LIMIT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed,
+    POLICY_WAIT_FOR, QUIET_HOLD, background_shells, command_time, limit, login_renewed, nonce,
+    parent, peer, store, uid, valid_cwd, valid_session, without_shells,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -65,6 +66,8 @@ pub(super) struct Host {
     pub(super) policy_wait: Option<Instant>,
     /// The Mod's poll waiting for a command: while it is open, the Mod is there.
     pub(super) held: Option<Held>,
+    /// What goes to the Mod over its pipe next, a line each ([`super::pipe`]).
+    pub(super) out: Vec<Value>,
     /// The model and effort Claude's header last named.
     pub(super) header: Option<HeaderEffort>,
     pub(super) switching: Option<Switching>,
@@ -96,10 +99,10 @@ impl Host {
             .flatten()
             .filter(|poll| poll.wait && !(poll.turn && self.rests()))
     }
-    /// Leaves the poll on `stream` open until a command comes ([`Host::release`]).
-    pub(super) fn hold(&mut self, stream: UnixStream, poll: &Poll) {
+    /// Leaves the poll `asked` open until a command comes ([`Host::release`]).
+    pub(super) fn hold(&mut self, asked: Asked, poll: &Poll) {
         self.held = Some(Held {
-            stream,
+            asked,
             since: Instant::now(),
             long: poll.long,
             turn: poll.turn,
@@ -124,7 +127,7 @@ impl Host {
         };
         let now = Instant::now();
         let waits = self.pending.as_ref().is_some_and(|p| p.command.is_some());
-        if readable(&held.stream) {
+        if matches!(&held.asked, Asked::Http(stream) if readable(stream)) {
             self.held = None;
         } else if waits || now >= held.since + self.hold_for(held) {
             self.end_held();
@@ -137,18 +140,53 @@ impl Host {
         self.healthy = Some(now);
     }
     /// A suspended Claude keeps its poll open and reads nothing: the poll no
-    /// longer says that the Mod is there.
+    /// longer says that the Mod is there. On the pipe it is answered, which the
+    /// Mod reads as it goes on, and asks again.
     pub(super) fn suspended(&mut self) {
-        if self.held.take().is_some() {
+        match self.held.as_ref().map(|held| &held.asked) {
+            None => return,
+            Some(Asked::Pipe(_)) => self.end_held(),
+            Some(Asked::Http(_)) => self.held = None,
+        }
+        self.healthy = Some(Instant::now());
+    }
+    /// The Mod's pipe closed, and with it a poll left open there.
+    pub(super) fn closed(&mut self) {
+        if matches!(&self.held, Some(held) if matches!(held.asked, Asked::Pipe(_))) {
+            self.held = None;
             self.healthy = Some(Instant::now());
         }
+    }
+    /// One line of the Mod's pipe; what answers it goes to [`Self::out`].
+    pub(super) fn heard(&mut self, line: &[u8]) -> Result<()> {
+        let event: Event = serde_json::from_slice(line)?;
+        ensure!(event.v == 1, "Bridge version mismatch");
+        let path = format!("/{}", event.event);
+        let result = if line.len() > BODY_LIMIT {
+            Err(anyhow::anyhow!("Event exceeds limit"))
+        } else {
+            self.control(&path, line)
+        };
+        let Some(n) = event.n else {
+            return Ok(());
+        };
+        if let Ok(reply) = &result
+            && let Some(poll) = self.holds(&path, line, reply)
+        {
+            self.hold(Asked::Pipe(n), &poll);
+            return Ok(());
+        }
+        self.out.push(answer(n, result));
+        Ok(())
     }
     fn end_held(&mut self) {
         self.answer_held(&json!({"v":1,"command":null,"again":true}));
     }
     fn answer_held(&mut self, reply: &Value) {
-        if let Some(mut held) = self.held.take() {
-            respond_http(&mut held.stream, Ok(reply.clone()));
+        match self.held.take().map(|held| held.asked) {
+            Some(Asked::Http(mut stream)) => respond_http(&mut stream, Ok(reply.clone())),
+            Some(Asked::Pipe(n)) => self.out.push(answer(n, Ok(reply.clone()))),
+            None => (),
         }
     }
     pub(super) fn ready(&self) -> bool {

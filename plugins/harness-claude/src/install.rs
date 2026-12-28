@@ -9,10 +9,10 @@ use std::{
 };
 use vendetta_harness::config_edit::{self, Whose};
 
-/// The oldest Claude Code the Mod loads in: every event it registers exists
-/// (`session.state` came in 2.1.333). Claude refuses a Mod naming an unknown event
+/// The oldest Claude Code the Mod works in: every event it registers exists, and
+/// `$.process.open`, its helper's pipe, which came in 2.1.336. Claude refuses a Mod naming an unknown event
 /// whole, so the sandbox image's pin is at least this.
-const MINIMUM: [u32; 3] = [2, 1, 333];
+const MINIMUM: [u32; 3] = [2, 1, 336];
 
 const FILES: &[(&str, &str)] = &[
     (
@@ -140,7 +140,7 @@ pub(crate) fn install() -> Result<()> {
 pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> Result<PathBuf> {
     let version = match Command::new(claude).arg("--version").output() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(
-            "Claude Code is not installed, or `{}` is not on your PATH; install 2.1.333 or newer, then run `vendetta install claude` again",
+            "Claude Code is not installed, or `{}` is not on your PATH; install 2.1.336 or newer, then run `vendetta install claude` again",
             claude.display()
         ),
         output => output.context("Run `claude --version`")?,
@@ -158,7 +158,7 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
         .context("A stable Claude Code release is required")?;
     ensure!(
         parts.len() == 3 && parts.as_slice() >= MINIMUM.as_slice(),
-        "Upgrade Claude Code to 2.1.333 or newer before installing the native integration"
+        "Upgrade Claude Code to 2.1.336 or newer before installing the native integration"
     );
     let settings_path = config.join("settings.json");
     let settings = match fs::read_to_string(&settings_path) {

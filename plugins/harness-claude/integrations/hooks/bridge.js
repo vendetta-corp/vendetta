@@ -36,6 +36,9 @@ const QUIET_WATCH_MS = 75000;
 const UNWATCHED_TICKS = 8;
 // The longest a poll may take, above what the helper holds an idle session's (QUIET_HOLD).
 const POLL_MS = 75000;
+// The longest any other answer of the helper's may take: Claude's own limit of a request.
+const ANSWER_MS = 30000;
+const LINE_LIMIT = 262144;
 // Heartbeats spent waiting on one still busy before it is left behind.
 const STUCK_BEATS = 20;
 // Subagents' calls in flight, of which the snapshot shows the newest few.
@@ -1203,7 +1206,10 @@ export class NativeBridge {
     } catch { /* Unknown stays absent. */ }
     return this.permissionMode !== before;
   }
+  // Tells the helper something, and gives its answer: a line of its pipe each, or a
+  // request where the helper is of the release before and knows none.
   async post(api, socket, path, body) {
+    if (this.child?.pipe && this.child.socket === socket) return this.ask(api, this.child, path, body);
     let response;
     try {
       response = await api.http.fetch(`http://localhost/${path}`, {
@@ -1218,6 +1224,41 @@ export class NativeBridge {
     const data = JSON.parse(response.text);
     if (data.v !== 1) throw new Error('Bridge version mismatch');
     return data;
+  }
+  // One event on the helper's pipe: a JSON object on a line, its answer the line whose `re` is
+  // its `n`. An event without `n` gets none.
+  ask(api, child, path, body) {
+    const n = ++child.asked;
+    const line = JSON.stringify({ ...body, n, event: path });
+    if (line.length > LINE_LIMIT) return Promise.reject(new Error('Bridge unavailable'));
+    return new Promise((resolve, reject) => {
+      child.waiting.set(n, { resolve, reject, ms: path === 'poll' ? POLL_MS : ANSWER_MS });
+      api.process.send({ token: child.token, text: `${line}\n` }).catch(error => { child.waiting.delete(n); reject(error); });
+    });
+  }
+  // A line from the helper: the answer to an event. What else a newer one says is passed over.
+  heard(child, line) {
+    const { re, failed, ...reply } = JSON.parse(line);
+    const asked = child.waiting.get(re);
+    if (!asked) return;
+    child.waiting.delete(re);
+    if (failed || reply.v !== 1) asked.reject(new Error('Bridge unavailable'));
+    else asked.resolve(reply);
+  }
+  // Gives up on what a helper that hangs has not answered in its time, `ms` later than last looked.
+  overdue(ms) {
+    for (const [n, asked] of this.child?.waiting ?? []) {
+      asked.ms -= ms;
+      if (asked.ms > 0) continue;
+      this.child.waiting.delete(n);
+      asked.reject(new Error('Bridge unavailable'));
+    }
+  }
+  endHelper(api) {
+    const { child } = this;
+    if (!child) return;
+    child.over = true;
+    if (child.token) void api.process.close({ token: child.token }).catch(() => {});
   }
   // Claude refuses these posts until its organization policy loads: the
   // helper hears of it from a process, which the policy does not gate, and
@@ -1373,6 +1414,7 @@ export class NativeBridge {
     this.timer?.cancel();
     this.timer = api.clock.every(this.slow ? QUIET_MS : BEAT_MS, () => {
       this.ticks++;
+      this.overdue(this.slow ? QUIET_MS : BEAT_MS);
       if (this.enabled && ++this.unwatched > UNWATCHED_TICKS) this.armWatch(api);
       void this.heartbeat(api);
       void this.poll(api);
@@ -1577,43 +1619,63 @@ export class NativeBridge {
     } catch { /* Delivered at the next reread. */ }
   }
   spawn(api) {
-    const bootstrapSession = this.session;
-    // Started from /, never the session's folder: a session outlives its
-    // folder being deleted, and a child cannot start in a deleted one.
-    const child = api.process.spawn({ argv: [executable, 'bridge'], cwd: '/', input: JSON.stringify({ v: 1, session_id: this.session, cwd: this.cwd }) + '\n' });
+    const child = { token: null, socket: null, pipe: false, asked: 0, waiting: new Map(), over: false };
     this.child = child;
-    void (async () => {
-      let line = '';
-      let ready = false;
-      try {
-        for await (const chunk of child) {
-          if (chunk.stream !== 'stdout' || ready) continue;
-          line += chunk.text;
-          if (line.length > 8192) break;
-          const end = line.indexOf('\n');
-          if (end < 0) continue;
-          const hello = JSON.parse(line.slice(0, end));
-          if (hello.v !== 1 || typeof hello.control_socket !== 'string' || !hello.control_socket.startsWith('/') || hello.control_socket.includes('\0') || hello.identity?.provider !== 'claude' || hello.identity.session_id !== bootstrapSession || !Number.isSafeInteger(hello.identity.pid) || hello.identity.pid <= 0 || typeof hello.identity.process_start !== 'string') break;
-          ready = true;
-          line = '';
-          this.socket = hello.control_socket;
-          this.root = `${hello.identity.pid}:${hello.identity.process_start}`;
-          if (hello.named === true) this.named = bootstrapSession;
-          await this.publish(api);
-          void this.tellRows(api);
-          void this.poll(api);
+    void this.runHelper(api, child, this.session);
+  }
+  async runHelper(api, child, bootstrapSession) {
+    let rest = '';
+    try {
+      // Started from /, never the session's folder: a session outlives its
+      // folder being deleted, and a child cannot start in a deleted one.
+      const bootstrap = JSON.stringify({ v: 1, session_id: bootstrapSession, cwd: this.cwd }) + '\n';
+      ({ token: child.token } = await api.process.open({ argv: [executable, 'bridge'], cwd: '/' }));
+      if (child.over) return;
+      await api.process.send({ token: child.token, text: bootstrap });
+      for (;;) {
+        const piece = await api.process.read({ token: child.token });
+        if (piece.exit) return;
+        if (piece.stream !== 'stdout') continue;
+        if (typeof piece.text !== 'string') return;
+        rest += piece.text;
+        for (let end; (end = rest.indexOf('\n')) >= 0;) {
+          const line = rest.slice(0, end);
+          rest = rest.slice(end + 1);
+          if (child.socket) this.heard(child, line);
+          else if (!this.greeted(api, child, JSON.parse(line), bootstrapSession)) return;
         }
-      } catch { /* Integration failures never break native input. */ }
-      finally {
-        if (this.child === child) { this.child = null; this.socket = null; this.stir(api); }
-        // A lost command is never replayed into a replacement helper.
+        if (rest.length > LINE_LIMIT) return;
       }
+    } catch { /* Integration failures never break native input. */ }
+    finally {
+      if (this.child === child) { this.child = null; this.socket = null; this.stir(api); }
+      // A lost command is never replayed into a replacement helper.
+      for (const asked of child.waiting.values()) asked.reject(new Error('Bridge unavailable'));
+      child.waiting.clear();
+      if (child.token) void api.process.close({ token: child.token }).catch(() => {});
+    }
+  }
+  // The helper's first line; whether it is this session's helper.
+  greeted(api, child, hello, bootstrapSession) {
+    if (hello.v !== 1 || typeof hello.control_socket !== 'string' || !hello.control_socket.startsWith('/') || hello.control_socket.includes('\0') || hello.identity?.provider !== 'claude' || hello.identity.session_id !== bootstrapSession || !Number.isSafeInteger(hello.identity.pid) || hello.identity.pid <= 0 || typeof hello.identity.process_start !== 'string') return false;
+    child.socket = hello.control_socket;
+    child.pipe = hello.pipe === true;
+    this.socket = hello.control_socket;
+    this.root = `${hello.identity.pid}:${hello.identity.process_start}`;
+    if (hello.named === true) this.named = bootstrapSession;
+    // Not awaited: the answers come through the loop that called this.
+    void (async () => {
+      await this.publish(api);
+      void this.tellRows(api);
+      void this.poll(api);
     })();
+    return true;
   }
   // Asks for a command. The helper leaves the request open until one comes, 60 s
   // at most, 20 s while something goes on, and has the Mod ask again for it. One answered with nothing,
   // or not at all, is asked again at the next heartbeat, the state sent first:
-  // the helper may have none. In a headless session it is open only while a turn is at work.
+  // the helper may have none. In a headless session a request is open only while a turn is at
+  // work, as Claude ends once none is; the pipe holds up no end.
   async poll(api) {
     if (this.pollBusy || !this.socket || this.suspended || !this.enabled) return;
     this.pollBusy = true;
@@ -1625,7 +1687,7 @@ export class NativeBridge {
       await this.publish(api);
       let response;
       this.polling = true;
-      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true, long: true, turn: this.headless }); }
+      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true, long: true, turn: this.headless && !this.child?.pipe }); }
       finally { this.polling = false; }
       if (!this.enabled) return;
       await this.refresh(api);

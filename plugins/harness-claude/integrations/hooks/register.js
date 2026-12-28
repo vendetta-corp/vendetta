@@ -23,7 +23,13 @@ function nativeApi($) {
     settings: { read: () => $.settings.read() },
     vcs: { detect: input => $.vcs.detect(input), diff: input => $.vcs.diff(input) },
     http: { fetch: (url, init) => $.http.fetch(url, init) },
-    process: { spawn: request => $.process.spawn(request) },
+    process: {
+      spawn: request => $.process.spawn(request),
+      open: request => $.process.open(request),
+      send: input => $.process.send(input),
+      read: input => $.process.read(input),
+      close: input => $.process.close(input),
+    },
     clock: {
       now: () => $.clock.now(),
       every: (ms, callback) => $.clock.every(ms, callback),
@@ -168,7 +174,7 @@ export const register = on => {
         bridge.enabled = false;
         bridge.timer?.cancel();
         bridge.watchTimer?.cancel();
-        void bridge.child?.return().catch(() => {});
+        bridge.endHelper(api);
       }
     }
   });

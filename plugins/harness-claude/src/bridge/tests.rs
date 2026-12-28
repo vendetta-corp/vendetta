@@ -97,6 +97,7 @@ fn host() -> Host {
         shells: Vec::new(),
         policy_wait: None,
         held: None,
+        out: Vec::new(),
         header: None,
         switching: None,
         compacted: None,
@@ -2064,7 +2065,7 @@ fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
     host.healthy = Some(Instant::now() - FRESH * 2);
     assert!(!host.fresh());
-    host.hold(stream, &polls(false, false));
+    host.hold(Asked::Http(stream), &polls(false, false));
     host.release();
     assert!(host.fresh() && host.held.is_some());
     assert!(answered(&mut mod_end).is_none());
@@ -2083,20 +2084,20 @@ fn a_held_poll_keeps_the_mod_fresh_and_ends_as_a_command_comes_without_it() {
 fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_claude() {
     let mut host = host();
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream, &polls(false, false));
+    host.hold(Asked::Http(stream), &polls(false, false));
     host.held.as_mut().unwrap().since = Instant::now() - HOLD;
     host.release();
     let reply = answered(&mut mod_end).unwrap();
     assert!(reply["command"].is_null() && reply["again"] == true);
 
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream, &polls(false, false));
+    host.hold(Asked::Http(stream), &polls(false, false));
     host.invalidate();
     assert_eq!(answered(&mut mod_end).unwrap()["again"], true);
     assert!(!host.fresh());
 
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream, &polls(false, false));
+    host.hold(Asked::Http(stream), &polls(false, false));
     host.suspended();
     assert!(host.held.is_none() && host.fresh());
     assert_eq!(mod_end.read(&mut [0]).unwrap(), 0);
@@ -2107,7 +2108,7 @@ fn a_held_poll_ends_with_its_time_its_session_its_connection_or_a_suspended_clau
 
     // Closed by Claude, its command waits for the next poll.
     let (stream, mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream, &polls(false, false));
+    host.hold(Asked::Http(stream), &polls(false, false));
     drop(mod_end);
     host.pending = Some(waiting());
     host.release();
@@ -2119,7 +2120,7 @@ fn an_idle_sessions_poll_is_held_longer_if_its_mod_says_it_may_be_and_no_longer_
     let mut host = host();
     let open_after = |host: &mut Host, long, time| {
         let (stream, mut mod_end) = UnixStream::pair().unwrap();
-        host.hold(stream, &polls(long, false));
+        host.hold(Asked::Http(stream), &polls(long, false));
         host.held.as_mut().unwrap().since = Instant::now() - time;
         host.release();
         answered(&mut mod_end).is_none()
@@ -2141,7 +2142,7 @@ fn a_poll_for_the_turn_alone_ends_with_it_and_is_not_held_before_the_next() {
     let reply = host.control("/poll", poll).unwrap();
     let held = host.holds("/poll", poll, &reply).unwrap();
     let (stream, mut mod_end) = UnixStream::pair().unwrap();
-    host.hold(stream, &held);
+    host.hold(Asked::Http(stream), &held);
     host.release();
     assert!(answered(&mut mod_end).is_none());
     for state in [State::Idle, State::Limited, State::Unknown] {
@@ -2301,6 +2302,7 @@ fn listener_wait_wakes_for_either_endpoint() {
             control.listener.as_ref().unwrap(),
             external.listener.as_ref().unwrap(),
             None,
+            None,
             Instant::now() + Duration::from_secs(1),
         )
         .unwrap();
@@ -2335,7 +2337,10 @@ fn listener_deadline_tracks_pending_and_freshness_before_health() {
     // A held poll is freshness itself: its own end counts instead.
     host.pending = None;
     host.healthy = Some(Instant::now() - FRESH);
-    host.hold(UnixStream::pair().unwrap().0, &polls(false, false));
+    host.hold(
+        Asked::Http(UnixStream::pair().unwrap().0),
+        &polls(false, false),
+    );
     assert_eq!(wake_deadline(&host, health), health);
     let end = host.held.as_ref().unwrap().since + HOLD;
     assert_eq!(wake_deadline(&host, end + FRESH), end);
@@ -2920,4 +2925,107 @@ fn the_permission_mode_and_a_new_turn_reach_the_record() {
     // A mode that is not a short token is dropped on arrival.
     let wire = br#"{"v":1,"seq":2,"session_id":"s","cwd":"/","state":"idle","can_submit":true,"permission_mode":"not a token"}"#;
     assert_eq!(Snapshot::read(wire).unwrap().permission_mode, None);
+}
+/// The two ends of a pipe as [`pipe::Pipe`] has them, and the Mod's: where it writes, what it reads.
+fn piped() -> (pipe::Pipe, fs::File, std::io::BufReader<fs::File>) {
+    let (theirs, input) = UnixStream::pair().unwrap();
+    let (reads, output) = UnixStream::pair().unwrap();
+    let file = |stream: UnixStream| fs::File::from(std::os::fd::OwnedFd::from(stream));
+    let pipe = pipe::Pipe::new(file(input), file(output)).unwrap();
+    (pipe, file(theirs), std::io::BufReader::new(file(reads)))
+}
+#[test]
+fn events_come_whole_off_the_pipe_and_what_has_a_number_is_answered_under_it() {
+    let fixture = SocketFixture::new();
+    let mut host = host();
+    host.hook = fixture.directory.join("native.json");
+    let (mut pipe, mut mod_end, _) = piped();
+    assert!(pipe.lines().unwrap().is_empty());
+    let row = r#"{"v":1,"n":1,"event":"row","session_id":"session","row":"r1","prompts":[]}"#;
+    let (one, two) = row.split_at(30);
+    mod_end.write_all(one.as_bytes()).unwrap();
+    assert!(pipe.lines().unwrap().is_empty());
+    // One no helper knows yet, without a number; one refused; one that is no event.
+    let rest = concat!(
+        "\n{\"v\":1,\"event\":\"text\",\"text\":\"hello\"}\n",
+        "{\"v\":1,\"n\":2,\"event\":\"row\",\"session_id\":\"another\",\"row\":\"r1\",\"prompts\":[]}\n",
+        "nothing\n"
+    );
+    mod_end
+        .write_all(format!("{two}{rest}").as_bytes())
+        .unwrap();
+    let lines = pipe.lines().unwrap();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0], row.as_bytes());
+    let heard: Vec<bool> = lines.iter().map(|line| host.heard(line).is_ok()).collect();
+    assert_eq!(heard, [true, true, true, false]);
+    assert_eq!(
+        host.out,
+        [
+            json!({"v":1,"ok":true,"re":1}),
+            json!({"v":1,"ok":false,"failed":true,"re":2})
+        ]
+    );
+    // An event over the limit is refused by its number; the pipe goes on.
+    host.out.clear();
+    let long = format!(
+        r#"{{"v":1,"n":3,"event":"row","session_id":"session","row":"r2","prompts":[],"pad":"{}"}}"#,
+        "x".repeat(BODY_LIMIT)
+    );
+    host.heard(long.as_bytes()).unwrap();
+    assert_eq!(host.out[0]["failed"], true);
+    drop(mod_end);
+    assert!(pipe.lines().unwrap().is_empty());
+    assert!(pipe.waits_on().is_none());
+}
+#[test]
+fn a_poll_on_the_pipe_is_left_open_and_asks_for_the_mod_to_take_the_command() {
+    let fixture = SocketFixture::new();
+    let mut host = host();
+    host.hook = fixture.directory.join("native.json");
+    let poll = |n: u64| {
+        format!(
+            r#"{{"v":1,"n":{n},"event":"poll","session_id":"session","wait":true,"long":true}}"#
+        )
+    };
+    host.heard(poll(7).as_bytes()).unwrap();
+    host.release();
+    assert!(host.held.is_some() && host.out.is_empty() && host.fresh());
+    // The command itself never goes to a poll left open: a Claude that hangs would run it late.
+    host.pending = Some(waiting());
+    host.release();
+    assert_eq!(
+        std::mem::take(&mut host.out),
+        [json!({"v":1,"command":null,"again":true,"re":7})]
+    );
+    assert!(!host.pending.as_ref().unwrap().dispatched);
+    host.heard(poll(8).as_bytes()).unwrap();
+    let out = std::mem::take(&mut host.out);
+    assert_eq!(
+        (&out[0]["re"], &out[0]["command"]["op"]),
+        (&json!(8), &json!("submit"))
+    );
+    assert!(host.pending.as_ref().unwrap().dispatched);
+    host.pending = None;
+    // A suspended Claude reads the answer as it goes on, and asks again.
+    host.heard(poll(9).as_bytes()).unwrap();
+    host.suspended();
+    assert!(host.held.is_none());
+    assert_eq!(std::mem::take(&mut host.out)[0]["again"], true);
+    // Gone with the pipe.
+    host.heard(poll(10).as_bytes()).unwrap();
+    host.closed();
+    assert!(host.held.is_none() && host.out.is_empty());
+}
+#[test]
+fn a_line_to_a_mod_that_reads_nothing_ends_the_pipe_and_never_waits_long() {
+    let (mut pipe, _mod_end, mut reads) = piped();
+    pipe.send(&json!({"v":1,"re":1})).unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut reads, &mut line).unwrap();
+    assert_eq!(line, "{\"re\":1,\"v\":1}\n");
+    let since = Instant::now();
+    let big = json!({"v":1,"pad":"x".repeat(4 * 1024 * 1024)});
+    assert!(pipe.send(&big).is_err());
+    assert!(since.elapsed() >= IO_TIME && since.elapsed() < IO_TIME * 8);
 }

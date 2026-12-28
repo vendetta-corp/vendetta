@@ -27,10 +27,14 @@ The owner's rules: change only when asked; add new ones here.
   unread at its event; its two timers re-arm each other; one whose native call never settles
   is left behind. They slow down (`pace`) while the session is `quiet`, to a beat that only looks after what no
   event told of; what ends that calls `stir`, what may leave something untold `rouse`.
-- Every `$.http.fetch` makes Claude read the file of every session in its folder: post only what
-  changed, and wait for commands on the one poll the helper leaves open (`HOLD`). That one
-  never carries a command, only has the Mod ask for it: a Claude that hangs must not take one.
-  While none is open, each heartbeat posts the state.
+- The Mod opens the helper (`$.process.open`) and talks over its input and output, one JSON
+  object a line (`src/bridge/pipe.rs`): whole events out, a numbered one answered under its
+  number; one without a number asks for no answer, and an unknown event is passed over. Never
+  `$.http.fetch`, which makes Claude read a file of every open session: it is there only for a
+  helper of the release before, as the control socket is for such a Mod.
+- Tell only what changed, and wait for commands on the one poll the helper leaves open (`HOLD`).
+  That one never carries a command, only has the Mod ask for it: a Claude that hangs must not take
+  one. While none is open, each heartbeat tells the state.
   In a session no one sits at (`claude -p`) it is open only while a turn is at work: Claude ends
   only once no request of a Mod's is.
 - Commands expire without replay; reloads, session changes, and process replacement
