@@ -12,6 +12,19 @@ use vendetta_protocol::{
 /// Said alike of a chat that is not shared, or no longer, and of one there is none of.
 pub const NOT_SHARED: &str = "share_none: this is not shared with you, or no longer";
 
+/// What a person may read of a log: which conversations, by their keys, and a word for what is shared
+/// with them, another once that is. Both are asked anew for each answer.
+pub trait Shares {
+    fn lets(&self, conversation: &str) -> bool;
+    fn given(&self) -> String;
+}
+
+/// A chat's title, as a list says it.
+pub(super) fn title(title: String) -> Option<String> {
+    let title = without_secrets(&title).unwrap_or(title);
+    Some(title).filter(|title| !title.is_empty())
+}
+
 /// Takes what a list may not say of a message out of it.
 pub(super) fn empty(row: &mut Row) {
     if row.kind == vendetta_message_log::Kind::Message {
@@ -82,7 +95,9 @@ pub(super) fn row(row: LogRow) -> LogRow {
     }
     LogRow {
         kind: row.kind,
-        source: row.source,
+        source: row
+            .source
+            .filter(|source| Some(source) != row.request.as_ref()),
         state: row.state,
         about: row.about,
         erased: row.erased,

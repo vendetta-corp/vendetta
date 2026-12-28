@@ -225,11 +225,38 @@ fn a_shared_chat_is_read_from_its_sharers_log_while_it_is_shared() {
     let mut raw = people::Linked::to_admin(&host.worker, "ana", "ana");
     let mut raw_page = || raw.call("chat_log_page", json!({"chat": id}));
     assert!(raw_page().is_ok());
+    // Where she has read up to; and whether her chats are to be read anew from there.
+    let place = || logs()[0]["at"].clone();
+    let is_anew = |at: &Value| {
+        let changes = json!({"worker": sharer, "after": at, "open": []});
+        read("chat_log_changes", changes).unwrap()["anew"] == true
+    };
+    let shared = place();
+    assert!(!is_anew(&shared));
     share(&host, false);
     assert_eq!(raw_page().unwrap_err(), NOT_SHARED);
     assert!(page().unwrap_err().to_string().contains(NOT_SHARED));
+    assert!(is_anew(&shared), "a share that ended");
     share(&host, true);
     assert!(raw_page().is_ok());
+
+    // One its sharer deletes is told of by its id, also where it is not open.
+    let (_three, third) = agent(&host, "three", "buy the rice");
+    let chats = read("chat_log_chats", json!({"worker": sharer})).unwrap();
+    let key = vendetta_protocol::peer_key(&people::admin(), third.as_str().unwrap());
+    let mut chats = chats["chats"].as_array().unwrap().iter();
+    let chat = chats.find(|chat| chat["conversation"].as_str() == key.as_deref());
+    let deleted = chat.unwrap()["id"].clone();
+    let at = place();
+    let answer = delete(&host, &third).unwrap();
+    assert_eq!(answer["deleted"], true, "{answer}");
+    let after = json!({"worker": sharer, "after": at, "open": []});
+    wait("the deletion is told", || {
+        let changes = read("chat_log_changes", after.clone()).unwrap();
+        assert_ne!(changes["anew"], true);
+        changes["gone"].as_array().unwrap().contains(&deleted)
+    });
+    let at = place();
 
     // Another sandbox of that name is shared now, not the first one's chats; its owner has both.
     host.sandbox(Command::Remove {
@@ -242,6 +269,7 @@ fn a_shared_chat_is_read_from_its_sharers_log_while_it_is_shared() {
     host.create(NAME);
     let (_two, second) = agent(&host, "two", "buy the salt");
     assert_eq!(raw_page().unwrap_err(), NOT_SHARED);
+    assert!(is_anew(&at), "another sandbox of its name");
     let listed = raw.call("chat_log_chats", json!({})).unwrap();
     let listed: Vec<_> = (listed["chats"].as_array().unwrap().iter())
         .map(|chat| chat["conversation"].clone())
