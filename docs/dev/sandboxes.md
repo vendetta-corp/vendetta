@@ -46,7 +46,6 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 
 - One link per sandbox: `vendetta sandbox-report` inside, through the runtime's Engine API socket (no CLI process per sandbox) or else `exec_command`; JSON lines on `crates/link`'s envelope, the host dialing.
 - Each proxied connection is a pipe joined on the host to the socket of that name only, never a path the sandbox names.
-- Each pipe direction holds its window unacked at most.
 - Any change to the lines or to channel/pipe numbering bumps `LINK_PROTOCOL`.
 - A relink's backoff resets only once its events are subscribed: a reporter that says hello and dies still backs off.
 - Its chats' transcripts are copied out part by part (`sandboxes/chats.rs`), never while nothing changed, on a thread of their own: a sandbox that doesn't answer costs one bounded call, then a backoff. The store (`agents::message_log::sandboxes`) takes every byte as untrusted: no name or path from inside is used as one, each field and each total is bounded, and a transcript written anew begins another copy.
