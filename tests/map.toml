@@ -1201,7 +1201,7 @@ needs = "claude"
 [[test]]
 run = "python3 tests/claude_saved.py 30"
 tier = "nightly"
-paths = ["src/control/methods/conversation/inbox.rs", "src/control/methods/launch.rs", "src/control/methods/handoff.rs", "crates/agents/src/agents/launch.rs", "plugins/app/src/app_server/starting.rs", "crates/agents/src/agents/message_log/**", "crates/chat-router/src/owed.rs", "crates/chat-router/src/input/sending.rs", "crates/chat-router/src/targets.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "src/control/methods/conversation/hearing.rs", "crates/chat-router/src/hearing.rs", "crates/chat-router/src/places.rs", "plugins/app/src/media_store.rs", "tests/claude_saved.py"]
+paths = ["src/control/methods/conversation/inbox.rs", "src/control/methods/launch.rs", "src/control/methods/handoff.rs", "crates/agents/src/agents/launch.rs", "plugins/app/src/app_server/starting.rs", "crates/agents/src/agents/message_log/**", "crates/chat-router/src/owed.rs", "crates/chat-router/src/input/sending.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/waiting.rs", "crates/chat-router/src/idle_timeout.rs", "src/control/methods/agents.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "src/control/methods/conversation/hearing.rs", "crates/chat-router/src/hearing.rs", "crates/chat-router/src/places.rs", "plugins/app/src/media_store.rs", "tests/claude_saved.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -1340,6 +1340,14 @@ tier = "nightly"
 paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
+
+[[test]]
+run = "python3 tests/claude_print.py"
+tier = "nightly"
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge/**", "tests/claude_print.py"]
+before = ["itest"]
+needs = "claude"
+note = "Real `claude -p` with the Mod and a synthetic model ends with its answer, not once the helper's poll does."
 
 [[test]]
 run = "python3 tests/claude_quiet_turn.py"

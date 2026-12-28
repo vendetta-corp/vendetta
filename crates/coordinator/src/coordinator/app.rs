@@ -203,6 +203,68 @@ fn ask(coordinator: &Coordinator, plugin: &str, call: Direct) -> Result<Value> {
     Ok(answer)
 }
 
+/// The worker that set an alert and its own number of it; `None` when no list
+/// tells, and the Master's worker is asked.
+type Place = Result<Option<(String, u64)>>;
+
+/// Cancels the alert `params` name as its worker `on` numbers it.
+fn cancel_on(
+    coordinator: &Coordinator,
+    plugin: &str,
+    params: &Value,
+    (worker, own): (String, u64),
+) -> Result<Value> {
+    let call = Direct::to(&worker, "cancel_alert", &json!({"id": own}));
+    let mut cancelled = ask(coordinator, plugin, call)?;
+    cancelled["id"] = params["id"].clone();
+    Ok(cancelled)
+}
+
+/// `why` the worker `name` can't say whether it has what a call names.
+fn unsaid((name, why): (String, &str)) -> anyhow::Error {
+    anyhow::anyhow!("worker_unreachable: {name}: {why}")
+}
+
+/// The worker that set the alert `params` name, by its number in the joined
+/// list or that worker's own, waiting so long at most for a list on its way; and
+/// whether one still is that may have it.
+fn place_alert(coordinator: &Coordinator, params: &Value, most: Duration) -> (Place, bool) {
+    let Some(id) = params["id"].as_u64() else {
+        return (Ok(None), false);
+    };
+    let joined = &coordinator.joined;
+    let find = || joined.own_number(coordinator, "alerts", id);
+    let place = |(worker, own): (String, u64)| {
+        // Off now: its list is as it last was.
+        match joined.away(coordinator, &worker) {
+            Some(away) => Err(unsaid(away)),
+            None => Ok(Some((worker, own))),
+        }
+    };
+    if id & joins::ELSEWHERE != 0 {
+        let its = |worker: &str| joins::alert_id(worker, id) == id;
+        let comes = joined.wait(coordinator, "alerts", most, its).is_some();
+        return match (find(), joined.silent(coordinator, "alerts", its)) {
+            (Some(found), _) => (place(found), false),
+            (None, Some(silent)) => (Err(unsaid(silent)), comes),
+            (None, None) => (Err(anyhow::anyhow!("No alert {id} is waiting")), false),
+        };
+    }
+    // The Master's worker's own number, which phones hold, before any other's.
+    let master = super::joined::master(coordinator);
+    let its = |worker: &str| master.as_deref() == Some(worker);
+    let silent = joined.wait(coordinator, "alerts", most, its);
+    match find() {
+        Some(found) if silent.is_none() || its(&found.0) => return (place(found), false),
+        _ => {}
+    }
+    let owners = |worker: &str| coordinator.registry.is_owner_worker(worker);
+    match silent.or_else(|| joined.wait(coordinator, "alerts", most, owners)) {
+        Some(silent) => (Err(unsaid(silent)), true),
+        None => (find().map_or(Ok(None), place), false),
+    }
+}
+
 /// One connection of the app's.
 struct App {
     coordinator: Arc<Coordinator>,
@@ -301,6 +363,9 @@ impl App {
         if LISTS.contains(&method) && whole(method, &params) {
             return Ok(Some(self.list(method, &params)));
         }
+        if method == "cancel_alert" && self.cancel_later(id, &params)? {
+            return Ok(None);
+        }
         if let Some(answer) = self.direct(method, &params)? {
             return Ok(Some(answer));
         }
@@ -370,16 +435,28 @@ impl App {
         match method {
             "prompts" => return self.prompts(params),
             "list_history" => return self.history(params),
-            "cancel_alert" => return self.cancel_alert(params),
+            "cancel_alert" => {
+                let on = place_alert(&coordinator, params, Duration::ZERO).0?;
+                let cancel = |on| cancel_on(&coordinator, &self.plugin, params, on);
+                return on.map(cancel).transpose();
+            }
+            // Never waited for: the app reads one between a device's frames, and
+            // devices ask again.
+            "picture_read" => {
+                let joined = &coordinator.joined;
+                let Some(worker) = joined.drew(&coordinator, handle) else {
+                    let all = |_: &str| true;
+                    return match joined.wait(&coordinator, "pictures", Duration::ZERO, all) {
+                        Some(silent) => Err(unsaid(silent)),
+                        None => Ok(None),
+                    };
+                };
+                return ask(Direct::to(&worker, method, params)).map(Some);
+            }
             "cancel_prompt" | "edit_prompt" | "hear_prompt" => {
                 let prompt = params["prompt"].as_str().unwrap_or_default();
                 let worker = vendetta_protocol::prompt_worker(prompt);
                 let call = worker.map(|(worker, _)| Direct::to(worker, method, params));
-                return call.map(ask).transpose();
-            }
-            "picture_read" => {
-                let drew = coordinator.joined.drew(&coordinator, handle);
-                let call = drew.map(|worker| Direct::to(&worker, method, params));
                 return call.map(ask).transpose();
             }
             _ => {}
@@ -559,39 +636,31 @@ impl App {
         Ok(Some(listing))
     }
 
-    /// Cancels an alert on the worker that set it, by its number in the joined
-    /// list or that worker's own.
-    fn cancel_alert(&self, params: &Value) -> Result<Option<Value>> {
-        let coordinator = &self.coordinator;
-        let Some(id) = params["id"].as_u64() else {
-            return Ok(None);
-        };
-        let away = |name: &str| {
-            anyhow::anyhow!("worker_unreachable: {name}: Not linked to the coordinator now")
-        };
-        let Some((worker, own)) = coordinator.joined.own_number(coordinator, "alerts", id) else {
-            if id & joins::ELSEWHERE == 0 {
-                return Ok(None);
-            }
-            // Set on a computer that is away since before its list came.
-            let mut records = coordinator.registry.records().into_iter();
-            let silent = records.find(|record| {
-                joins::alert_id(&record.id, id) == id
-                    && coordinator.router.link(&record.id).is_err()
-            });
-            match silent {
-                Some(record) => return Err(away(&record.name)),
-                None => bail!("No alert {id} is waiting"),
-            }
-        };
-        if coordinator.router.linked(&worker).is_none() {
-            let name = coordinator.registry.name(&worker);
-            return Err(away(&name.unwrap_or_default()));
+    /// Cancels the alert `params` name on a thread of its own, once the lists that
+    /// say whose it is have come, and answers request `id`: the calls after it on
+    /// this connection go on. False when none is on its way.
+    fn cancel_later(&self, id: u64, params: &Value) -> Result<bool> {
+        if !place_alert(&self.coordinator, params, Duration::ZERO).1 {
+            return Ok(false);
         }
-        let call = Direct::to(&worker, "cancel_alert", &json!({"id": own}));
-        let mut cancelled = ask(coordinator, &self.plugin, call)?;
-        cancelled["id"] = json!(id);
-        Ok(Some(cancelled))
+        let (coordinator, plugin) = (self.coordinator.clone(), self.plugin.clone());
+        let (conduit, params) = (self.conduit.clone(), params.clone());
+        vendetta_instance::Builder::new()
+            .name("coord-app-waits".into())
+            .spawn(move || {
+                let most = super::joined::longest_wait();
+                let answer = (place_alert(&coordinator, &params, most).0)
+                    .and_then(|on| match on {
+                        Some(on) => Ok(on),
+                        // As the rest goes: the Master's worker says what it knows of it.
+                        None => super::joined::master(&coordinator)
+                            .zip(params["id"].as_u64())
+                            .context("worker_unreachable: the Master's worker is not known"),
+                    })
+                    .and_then(|on| cancel_on(&coordinator, &plugin, &params, on));
+                let _ = respond(&conduit, &mut Reply::default(), id, answer);
+            })?;
+        Ok(true)
     }
 
     fn subscribe(&mut self, id: u64, params: Value) -> Result<Option<Value>> {
