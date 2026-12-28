@@ -4685,6 +4685,38 @@ test('a quiet session looks every 500 ms again as soon as something starts, and 
   } finally { await harness.close(); }
 });
 
+test('a quiet look that fails is made good within seconds: a message is taken', { timeout: 4000 }, async () => {
+  const { harness, beat } = await idleHarness();
+  try {
+    const { id } = harness.$.session;
+    harness.$.session.info = async () => ({ state: { status: 'idle' } });
+    let failed = 0;
+    harness.$.session.id = async () => { failed++; throw new Error('Raced'); };
+    while (!failed) await beat(1);
+    harness.$.session.id = id;
+    assert.ok(!harness.slow());
+    await beat(10);
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'hello', require_idle: true });
+    assert.equal((await harness.settled.promise).status, 'accepted');
+  } finally { await harness.close(); }
+});
+
+test('a quiet look stuck on a native call is left behind within a minute', { timeout: 4000 }, async () => {
+  const { harness, beat } = await idleHarness();
+  try {
+    const { id } = harness.$.session;
+    let stuck = 0;
+    harness.$.session.id = () => { stuck++; return new Promise(() => {}); };
+    while (!stuck) await beat(1);
+    let reads = 0;
+    harness.$.session.id = () => { reads++; return id(); };
+    // Overdue after 30 s, then 20 heartbeats of 500 ms, and those that slow it.
+    await beat(100);
+    assert.ok(reads > 0);
+    assert.equal(harness.states.at(-1).state, 'idle');
+  } finally { await harness.close(); }
+});
+
 test('whatever runs in a quiet session has its heartbeat look every 500 ms for what no event tells', { timeout: 4000 }, async () => {
   const { harness, beat } = await idleHarness();
   try {

@@ -20,8 +20,9 @@ a cheap check.
 - The Claude Mod polled its helper every 250 ms and posted its state every 500 ms. For each
   `$.http.fetch` Claude lists its `sessions` folder and reads every file in it, so an idle
   session cost more with each session beside it, and with each file a restarted container left.
-  The helper now holds one poll until a command comes, 20 s at most, and an unchanged state is
-  not sent again. Posts of an idle session: 360 → 3 a minute. With 951 session files, on top of
+  The helper now holds one poll until a command comes, 60 s at most in an idle session and 20 s
+  in any other, and an unchanged state is not sent again. Posts of an idle session: 360 → 3 a
+  minute. With 951 session files, on top of
   Claude alone: 14.4 → 0.7% of a core each (2.1.356), 18.4 → 1.4% (2.1.337); 11,430 → 97 reads a
   second. `bridge.test.mjs` counts an idle minute's posts and native calls.
 - Keep a beat well inside the reader's freshness window. A 5 s beat against the worker's 5 s

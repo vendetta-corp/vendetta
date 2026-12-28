@@ -1415,8 +1415,9 @@ export class NativeBridge {
   }
   async heartbeat(api) {
     if (!this.enabled) return;
-    // A heartbeat whose native call never settles is left behind.
-    if (this.heartbeatBusy && ++this.busyBeats <= STUCK_BEATS) return;
+    // A heartbeat whose native call never settles is left behind, soon also in
+    // a quiet session: with one overdue, the next come at the usual pace.
+    if (this.heartbeatBusy && ++this.busyBeats <= STUCK_BEATS) { this.rouse(api); return; }
     const run = ++this.beatRun;
     if (this.heartbeatBusy) this.refreshing = null;
     this.heartbeatBusy = true;
@@ -1457,7 +1458,7 @@ export class NativeBridge {
       await this.publish(api, !this.polling);
       await this.rememberLoop(api);
       await this.syncCommands(api);
-    } catch { this.state = 'unknown'; }
+    } catch { this.state = 'unknown'; this.stir(api); }
     finally { if (run === this.beatRun) this.heartbeatBusy = false; }
   }
   // Claude reloads a changed Mod only between turns, and a reloaded one starts
