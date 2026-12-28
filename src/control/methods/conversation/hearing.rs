@@ -5,11 +5,8 @@
 use super::*;
 use std::sync::Mutex;
 use vendetta_agents::agents::message_log::inbox::{self, Message};
-use vendetta_protocol::rpc::conversation::{HearPrompt, Heard, Hearing, Recording};
+use vendetta_protocol::rpc::conversation::{HearPrompt, Heard, Hearing, Recording, hearing_holds};
 
-/// How long later messages wait behind one whose recordings nobody transcribes: its server is away,
-/// or can't reach speech. `VENDETTA_TEST_HEARING_MS` in a test.
-const HOLDS: Duration = Duration::from_secs(120);
 /// An album's, or a marked message's.
 const MOST: usize = 64;
 
@@ -50,8 +47,7 @@ pub(super) fn holds(message: &Message) -> Option<Duration> {
         .entry(message.request.clone())
         .or_insert(now)
         .at;
-    let holds = vendetta_protocol::timer("HEARING", HOLDS);
-    Some(holds.saturating_sub(at.elapsed()))
+    Some(hearing_holds().saturating_sub(at.elapsed()))
 }
 
 /// Whether those behind `message` go ahead of it.
@@ -256,19 +252,19 @@ mod tests {
         let mut owner = desk.begin();
         send(&mut owner, "note");
         let note = message("note");
-        assert!(holds(&note).is_some_and(|left| left > HOLDS / 2));
+        assert!(holds(&note).is_some_and(|left| left > hearing_holds() / 2));
         let earlier = |by: Duration| {
             LAST.lock().unwrap().get_mut("note").unwrap().at -= by;
         };
-        earlier(HOLDS / 2);
+        earlier(hearing_holds() / 2);
         assert!(came(&mut owner, "note", json!("goes")).unwrap());
-        earlier(HOLDS / 2);
+        earlier(hearing_holds() / 2);
         assert!(!steps_aside(&note));
         assert_eq!(stands("note").1, Some(InputBlockReason::Transcribing));
         // Tried again and again in vain, it holds nothing up for longer.
         assert!(came(&mut owner, "note", json!("away")).unwrap());
         assert_eq!(stands("note").1, Some(InputBlockReason::NotTranscribed));
-        earlier(HOLDS);
+        earlier(hearing_holds());
         for tried in ["goes", "away"] {
             assert!(came(&mut owner, "note", json!(tried)).unwrap());
             assert!(steps_aside(&note));

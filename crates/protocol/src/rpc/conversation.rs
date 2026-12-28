@@ -541,6 +541,13 @@ pub enum Hearing {
 
 request!(HearPrompt = "hear_prompt" => Heard);
 
+/// How long later messages wait behind one whose recordings nobody transcribes: its server is away,
+/// or can't reach speech. Who transcribes them says so several times in it.
+/// `VENDETTA_TEST_HEARING_MS` in a test.
+pub fn hearing_holds() -> std::time::Duration {
+    crate::timer("HEARING", std::time::Duration::from_secs(120))
+}
+
 /// What [`HearPrompt`] did.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Heard {

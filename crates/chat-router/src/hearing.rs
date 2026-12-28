@@ -11,9 +11,6 @@ use vendetta_protocol::rpc::conversation::{Hearing, Recording};
 /// How soon what could not be transcribed is tried again, and how seldom at last.
 const AGAIN: Duration = Duration::from_secs(15);
 const RARELY: Duration = Duration::from_secs(240);
-/// How often its worker hears that a message is still being transcribed: it lets later ones go
-/// ahead once it hears nothing for a while.
-const TOLD: Duration = Duration::from_secs(30);
 /// How often a recording is looked for before it is gone.
 const LOOKS: u8 = 3;
 
@@ -189,7 +186,7 @@ impl Router {
             };
             let Some(outcome) = outcome else {
                 if heard.job.is_some() && now >= heard.told {
-                    heard.told = now + TOLD;
+                    heard.told = now + vendetta_protocol::rpc::conversation::hearing_holds() / 4;
                     return self.came(prompt, &Hearing::Goes).unwrap_or(true);
                 }
                 return true;
