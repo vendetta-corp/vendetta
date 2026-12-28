@@ -70,9 +70,10 @@ function CueMarkText({ mark, video }: { mark: DraftMark; video?: Wire.BlobRef })
   const subtitles = useSubtitles(store.subtitles);
   // The cue's own words, once its track loads; a new cue has none.
   const kept = !!track && track.cues > 0 && cue.edit !== "add";
+  const online = useApp((s) => s.isOnline);
   useEffect(() => {
     if (kept) void subtitles.load(track);
-  }, [subtitles, kept, track]);
+  }, [subtitles, kept, track, online]);
   const current = kept ? subtitles.cues[track.id]?.find((c) => c.number === cue.cue)?.text : undefined;
   const words = cueWords(wireMark(mark), current);
   return (

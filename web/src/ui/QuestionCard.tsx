@@ -11,6 +11,7 @@ import { store } from "../model/store";
 import { AnswerableNote } from "./ApprovalCard";
 import { useAnswerGuard } from "./answerGuard";
 import { Button, QuietLine, StateGlyph, cx } from "./common";
+import { usePressed } from "./pressed";
 import { takeDigits } from "./questionKeys";
 import { stepWaiting } from "./shortcuts";
 import { covered, isTextField } from "./viewport";
@@ -180,8 +181,7 @@ export function QuestionCard({ card: shown, message, buttons = true, onReply, la
 
 /** Native buttons for confirmations and other non-question menus. */
 export function ChoiceButtons({ message }: { message: Message }) {
-  const [pressed, setPressed] = useState<string | null>(null);
-  useEffect(() => setPressed(null), [message.buttons]);
+  const [pressed, setPressed] = usePressed(message.buttons);
   const [held, answers] = useAnswerGuard(message.id);
   return (
     <div ref={answers} className="choices">
@@ -196,8 +196,7 @@ export function ChoiceButtons({ message }: { message: Message }) {
                 busy={pressed === button.data}
                 held={held}
                 onClick={() => {
-                  setPressed(button.data);
-                  store.press(button, message);
+                  if (store.press(button, message)) setPressed(button.data);
                 }}
               >
                 {button.text}
