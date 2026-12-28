@@ -93,9 +93,9 @@ pub(super) struct Transitions {
     #[cfg(test)]
     pub(super) opened_now: HashMap<String, i64>,
     pub(super) pending: Vec<(Instant, Observed)>,
-    /// The latest alert by app link hash: when it was processed, and when
-    /// its event happened (0 when unknown).
-    pub(super) recent: HashMap<String, (Instant, i64)>,
+    /// The latest alert by app link hash: when it was processed, when its
+    /// event happened (0 when unknown), and what it was.
+    pub(super) recent: HashMap<String, (Instant, i64, Activity)>,
     /// Quiet turns' ends an event told, as `recent` keeps alerts: they hold
     /// back only a listing's showing of that same end.
     pub(super) quiet_ended: HashMap<String, (Instant, i64)>,
@@ -294,8 +294,8 @@ impl Transitions {
             .collect();
         let alerted = self.recent.iter();
         let alerted = alerted
-            .filter(|(chat, (_, at_ms))| *at_ms > 0 && !relayed_chats.contains(*chat))
-            .map(|(chat, (_, at_ms))| (chat.clone(), *at_ms));
+            .filter(|(chat, (_, at_ms, _))| *at_ms > 0 && !relayed_chats.contains(*chat))
+            .map(|(chat, (_, at_ms, _))| (chat.clone(), *at_ms));
         Kept {
             saved_ms,
             alerted: alerted.take(RUNNING_KEPT).collect(),
@@ -402,10 +402,11 @@ impl Transitions {
             // Only a listing that shows this failure takes it as seen: discovery
             // may know of one that a listing still to come tells, while this
             // one shows the failure before it.
-            let shown_failed = agent["detail"]
-                .as_str()
-                .filter(|detail| detail.starts_with("Agent error"))
-                .and(agent["updated_ms"].as_i64());
+            let shown_failed = agent["updated_ms"].as_i64().filter(|_| {
+                !agent["auth_failed"].is_null()
+                    || (agent["detail"].as_str())
+                        .is_some_and(|detail| detail.starts_with("Agent error"))
+            });
             let failed_unseen = match failed_turn
                 .filter(|(_, at)| shown_failed.is_some_and(|shown| shown >= *at))
             {
@@ -566,9 +567,15 @@ impl Transitions {
         std::mem::take(&mut self.exited)
     }
 
-    pub(super) fn alerted(&mut self, chat: Option<String>, now: Instant, at_ms: i64) {
+    pub(super) fn alerted(
+        &mut self,
+        chat: Option<String>,
+        now: Instant,
+        at_ms: i64,
+        activity: Activity,
+    ) {
         if let Some(chat) = chat {
-            self.recent.insert(chat, (now, at_ms));
+            self.recent.insert(chat, (now, at_ms, activity));
         }
     }
 
@@ -581,7 +588,7 @@ impl Transitions {
     pub(super) fn due(&mut self, now: Instant) -> Vec<Observed> {
         let repeat = vendetta_protocol::timer("ALERT_REPEAT", REPEAT);
         self.recent
-            .retain(|_, (at, _)| now.saturating_duration_since(*at) < repeat);
+            .retain(|_, (at, ..)| now.saturating_duration_since(*at) < repeat);
         self.quiet_ended
             .retain(|_, (at, _)| now.saturating_duration_since(*at) < repeat);
         let (due, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
@@ -626,16 +633,18 @@ impl Transitions {
             // happened where both say: a notifier behind under load takes
             // two questions seconds apart at once, and both are news.
             // A failure soon after another event is news too: only its own
-            // hook's copy, of the same moment, holds it back.
-            let window = if observed.activity == Activity::Error {
+            // hook's copy, a failure of the same moment, holds it back.
+            let failed = observed.activity == Activity::Error;
+            let window = if failed {
                 repeat.min(SAME_FAILURE)
             } else {
                 repeat
             };
-            let repeated = self.recent.get(&chat).is_some_and(|(_, at_ms)| {
-                *at_ms == 0
-                    || observed.updated_ms == 0
-                    || observed.updated_ms.abs_diff(*at_ms) < window.as_millis() as u64
+            let repeated = self.recent.get(&chat).is_some_and(|(_, at_ms, told)| {
+                (!failed || *told == Activity::Error)
+                    && (*at_ms == 0
+                        || observed.updated_ms == 0
+                        || observed.updated_ms.abs_diff(*at_ms) < window.as_millis() as u64)
             });
             if current.is_none_or(|(state, _)| state == "running") {
                 continue;
@@ -648,7 +657,8 @@ impl Transitions {
                 continue;
             }
             if observed.background == 0 {
-                self.recent.insert(chat, (now, observed.updated_ms));
+                self.recent
+                    .insert(chat, (now, observed.updated_ms, activity));
             }
             alerts.push(observed);
         }

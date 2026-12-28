@@ -119,9 +119,6 @@ pub(crate) struct Control {
     /// The text this control sends is as the agent gets it already
     /// (`prompt_lines::written`).
     pub(in crate::control) as_written: bool,
-    /// What this control sends goes to its agent now or not at all, whatever its request: its sender
-    /// tries it again itself.
-    pub(in crate::control) past_inbox: bool,
     /// Whether the message of the inbox this control gives was written by the
     /// owner themselves, as was decided when it was taken.
     saved_owners: Option<bool>,
@@ -214,7 +211,6 @@ impl Control {
             prompts: vendetta_agents::agents::prompts::installed(),
             sending_as: None,
             as_written: false,
-            past_inbox: false,
             saved_owners: None,
             saved_schedule: None,
             creating_for: None,

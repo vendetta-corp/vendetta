@@ -1086,19 +1086,14 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
         return Ok(json!({"workers": []}));
     }
     if method == "fleet_list" {
-        let asked = params["method"] == "list_projects";
-        // Before the call and after: one may leave, or join, while it is asked.
-        let mut made = if asked {
-            made_workers(coordinator)
-        } else {
-            Vec::new()
-        };
-        let mut answer = (coordinator.router).handle(id, !contained, method, params)?;
-        if asked {
-            made.extend(made_workers(coordinator));
-            leave_out_made_runs(&made, &mut answer);
+        let (listing, asked) = (
+            params["method"].as_str().unwrap_or_default(),
+            &params["params"],
+        );
+        if super::joined::Joined::holds(listing, asked) {
+            return Ok((coordinator.joined).others(coordinator, id, listing, asked));
         }
-        return Ok(answer);
+        return (coordinator.router).handle(id, !contained, method, params);
     }
     if method.starts_with("shared_") {
         let name = hello_name(coordinator, id);
@@ -1248,7 +1243,17 @@ fn whole_call(
         return history_of_former(coordinator, &to, &call.params);
     }
     if call.method != "create_agent" {
-        return router.call(id, true, &to, call);
+        let deletes = (call.method == "delete_agent")
+            .then(|| call.key.clone())
+            .flatten();
+        let answer = router.call(id, true, &to, call)?;
+        if let Some(key) = deletes.filter(|_| answer["deleted"] == true) {
+            coordinator.joined.deleted(&to, &key);
+            coordinator
+                .joined
+                .tell_others(coordinator, &to, "list_history");
+        }
+        return Ok(answer);
     }
     // While an agent starts on a contained worker for a manager's team, that
     // worker may add it.
@@ -1267,17 +1272,6 @@ fn made_workers(coordinator: &Coordinator) -> Vec<(String, String)> {
     let records = coordinator.registry.records().into_iter();
     let made = records.filter(super::registry::Record::made);
     made.map(|record| (record.id, record.name)).collect()
-}
-
-/// Drops the runs contained workers, `made`, offer in a `fleet_list` of
-/// `list_projects`: they make none.
-fn leave_out_made_runs(made: &[(String, String)], answer: &mut Value) {
-    for worker in answer["workers"].as_array_mut().into_iter().flatten() {
-        if !made.iter().any(|(id, _)| worker["id"] == *id) {
-            continue;
-        }
-        super::joins::leave_out_made_runs(&mut worker["result"]);
-    }
 }
 
 /// Refuses the answer of worker `id`, one of the contained workers `made`, that it

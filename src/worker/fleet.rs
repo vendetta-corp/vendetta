@@ -1276,14 +1276,11 @@ fn sandboxes(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Va
 
 fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut board = control.call_inner("overview", args.clone())?;
-    // Both asked at once, in the time of one: a caller waits for a listing no longer.
+    // Both in one listing's time, though the coordinator hangs.
     let by = std::time::Instant::now() + deadline::within(LISTING_TIME);
-    let (boards, listings) = std::thread::scope(|scope| {
-        let listings = vendetta_instance::scoped(scope, || {
-            deadline::by(by, || fleet(link, "project_files", &json!({})))
-        });
-        let boards = deadline::by(by, || fleet(link, "overview", args));
-        (boards, listings.join().unwrap_or_default())
+    let (boards, listings) = deadline::by(by, || {
+        let boards = fleet(link, "overview", args);
+        (boards, fleet(link, "project_files", &json!({})))
     });
     for (id, name, result) in boards {
         for section in SECTIONS {

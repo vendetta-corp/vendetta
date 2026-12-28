@@ -35,18 +35,14 @@ use vendetta_protocol::{
 };
 use vendetta_protocol_rt::deadline;
 
-/// The listings a worker may ask the fleet's of.
+/// The listings a worker may ask the fleet's of, beside those the coordinator
+/// has copies of (`Joined::others`). Of `list_history` these are the
+/// conversations named by key.
 pub(crate) const LISTINGS: &[&str] = &[
     "list_agents",
     "list_history",
     "list_sandboxes",
-    "overview",
     "resources_snapshot",
-    "list_projects",
-    "alerts",
-    "live",
-    "agent_notes",
-    "project_files",
     "schedule_history",
     "secret_requests",
 ];
