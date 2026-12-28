@@ -1116,7 +1116,7 @@ fn a_message_to_a_sandboxs_agent_ends_as_the_sandbox_says_or_with_its_agent() {
     let inner = vendetta_protocol::conversation_key("", "claude", 0, "", SESSION);
     let whole = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
     let agent = crate::agents::prompts::session_agent("claude", 7, &whole).unwrap();
-    let mut give = |keeper: &mut Keeper, request: &str| {
+    let give = |keeper: &mut Keeper, request: &str| {
         let message = inbox::accept(&session_key(&agent), request, request, &kept(false)).unwrap();
         let id = Sending::kept(message, false)
             .give(&agent, "11", "")

@@ -160,7 +160,7 @@ listen = "{relay_socket}"
         if what == 'worker':
             workers[-1][1].send_signal(signal.SIGKILL)
             workers[-1][1].wait()
-            time.sleep(chance.random())
+            time.sleep(chance.random())  # sleep-ok: a worker that is away for a moment
             start_worker()
         elif what == 'app':
             for pid, command in children(workers[-1][1].pid):
