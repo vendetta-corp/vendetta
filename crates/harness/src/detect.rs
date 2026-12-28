@@ -64,6 +64,10 @@ pub fn accepting(detect: &Detect, command: &[String]) -> Detect {
         }
         return detect;
     }
+    // The program is named outright: its own path need not pass the folder.
+    if !in_folder(&detect, &name, program.as_bytes()) {
+        detect.folders.remove(&name);
+    }
     if !detect.names.contains(&name) {
         detect.names.push(name);
     }
@@ -192,12 +196,31 @@ pub fn started_as<'a>(name: &'a str, command_line: &'a [u8]) -> &'a str {
         .unwrap_or(name)
 }
 
+/// The process `name` with `command_line` is `detect`'s own executable: it has
+/// one of its names and, where another program has that name too, was started
+/// by a path through the folder declared for it.
+pub fn is_own(detect: &Detect, name: &str, command_line: &[u8]) -> bool {
+    detect.names.iter().any(|own| own == name) && in_folder(detect, name, command_line)
+}
+
+fn in_folder(detect: &Detect, name: &str, command_line: &[u8]) -> bool {
+    let Some(folder) = detect.folders.get(name) else {
+        return true;
+    };
+    command_line
+        .split(|byte| *byte == 0)
+        .next()
+        .and_then(|program| std::str::from_utf8(program).ok())
+        .and_then(|program| Path::new(program).parent())
+        .is_some_and(|parent| parent.iter().any(|part| part == folder.as_str()))
+}
+
 /// A process named `name` with NUL-separated `command_line` is one of
 /// `detect`'s agents: its own executable, not starting a service, or a
 /// runtime running its script or module.
 pub fn identifies(detect: &Detect, name: &str, command_line: &[u8]) -> bool {
     let name = started_as(name, command_line);
-    if detect.names.iter().any(|own| own == name) {
+    if is_own(detect, name, command_line) {
         return !is_service(detect, command_line);
     }
     Runtime::of(name)
@@ -219,7 +242,7 @@ pub fn is_service(detect: &Detect, command_line: &[u8]) -> bool {
 pub fn is_shared_server(detect: &Detect, name: &str, command_line: &[u8]) -> bool {
     let name = started_as(name, command_line);
     detect.shared_server.is_some()
-        && detect.names.iter().any(|own| own == name)
+        && is_own(detect, name, command_line)
         && is_service(detect, command_line)
 }
 
@@ -320,6 +343,32 @@ mod tests {
         assert!(!identifies(&detect, "other", b"echo\0"));
         assert!(!identifies(&detect, "3d", b"echo\0"));
         assert!(!versioned("python3") && !versioned("2") && versioned("2.1.335"));
+    }
+
+    #[test]
+    fn a_name_another_program_has_too_is_its_own_only_from_its_folder() {
+        let mut detect = detect();
+        detect.folders = [("echo".to_owned(), "echo-cli".to_owned())].into();
+        let is = |detect: &Detect, line: &[u8]| identifies(detect, "echo", line);
+        assert!(is(&detect, b"/opt/echo-cli/1.0,2/echo\0fix\0"));
+        assert!(!is(&detect, b"/opt/echo-cli/1.0,2/echo\0serve\0"));
+        for other in [
+            b"/usr/share/echo/echo\0".as_slice(),
+            b"/usr/share/echo/echo\0/src/echo-cli/echo\0",
+            b"/opt/my-echo-cli/echo\0",
+            b"/opt/echo-cli\0",
+            b"echo\0",
+            b"",
+        ] {
+            assert!(!is(&detect, other), "{other:?}");
+        }
+        // The program a worker is told to run is its agent wherever it is.
+        let kept = accepting(&detect, &command(&["/opt/echo-cli/2/echo"]));
+        assert!(!is(&kept, b"/usr/share/echo/echo\0"));
+        assert!(is(
+            &accepting(&detect, &command(&["/b/echo"])),
+            b"/b/echo\0"
+        ));
     }
 
     fn command(argv: &[&str]) -> Vec<String> {

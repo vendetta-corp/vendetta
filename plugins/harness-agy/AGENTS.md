@@ -19,6 +19,9 @@
 - `src/cached.rs`: `agy usage` and `agy models` in the background; while agy's token file holds
   the login bridge key they use the bridge (`plugins/claude-proxy/AGENTS.md`).
 
+- agy is also called `antigravity` (Homebrew's), as the desktop app is on Linux: only one started
+  through a folder `antigravity-cli` is agy (`folders`, `src/lib.rs`).
+
 ## Behavior to preserve
 
 - A hook never fails agy: on failure it prints nothing. PreToolUse never prints: agy reads
