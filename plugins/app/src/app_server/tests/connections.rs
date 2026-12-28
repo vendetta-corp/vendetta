@@ -472,3 +472,15 @@ fn a_sandboxes_page_opens_as_it_now_is_and_an_own_one_asks_nobody() {
         [json!({"page": "groceries--plan"})]
     );
 }
+
+/// The chats it may show changed: a connected device takes them all anew.
+#[test]
+fn a_connected_device_takes_the_chats_anew_when_their_epoch_changes() {
+    let fixture = fixture();
+    let (mut socket, _, first) = pair(&fixture);
+    fixture.hub.lock().epoch = "0011223344556677".into();
+    fixture.hub.changed.notify_all();
+    let snapshot = next_of(&mut socket, "snapshot");
+    assert_ne!(snapshot["epoch"], first["epoch"]);
+    assert_eq!(snapshot["epoch"], "0011223344556677");
+}

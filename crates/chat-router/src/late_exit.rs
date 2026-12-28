@@ -191,7 +191,7 @@ impl Router {
             self.follow(index, agent)?;
         }
         if !unsettled {
-            self.send_held(index)?;
+            self.send_held(index, None)?;
         }
         archived.map(|_| ()).and(said)
     }
@@ -252,13 +252,25 @@ impl Router {
     }
 
     /// Sends what waited for the topic's agent to exit, in order, each as if
-    /// it came now: the first restores the conversation.
-    pub(super) fn send_held(&mut self, index: usize) -> Result<()> {
+    /// it came now: the first restores the conversation. `saves`: the agent that
+    /// runs and whose worker saves them, up to the first it does not save.
+    pub(super) fn send_held(&mut self, index: usize, saves: Option<&Agent>) -> Result<()> {
         let key = self.state.topics[index].conversation_key.clone();
         let Some(mut held) = self.held_prompts.remove(&key) else {
             return Ok(());
         };
+        if saves.is_some() {
+            (held.after_exit, held.not_yet) = (false, false);
+        }
         while let Some(mut update) = held.updates.pop_front() {
+            if let Some(agent) = saves {
+                if !self.saved_from_here(&update, agent) {
+                    held.updates.push_front(update);
+                    self.held_prompts.insert(key, held);
+                    break;
+                }
+                self.retry(&key, &update);
+            }
             self.release_held_input(&key, update.sequence);
             if let Some((_, process)) = &mut update.album_target {
                 process.clone_from(&self.state.topics[index].process_key);

@@ -256,7 +256,10 @@ pub fn open_with(
                         "pane":"%1","server_key":"server-exact","project":vendetta_protocol::CHATS,"created":true}),
                 )
             }
-            "confirm_master_start" => Ok(json!({"confirmed":true})),
+            "confirm_master_start" => {
+                ensure!(!harness.fail_confirm_start, "Input is not ready");
+                Ok(json!({"confirmed":true}))
+            }
             "report_shown" => Ok(json!({})),
             "alerts" => Ok(json!({"alerts":harness.alerts})),
             "live" => Ok(json!({"activities": []})),

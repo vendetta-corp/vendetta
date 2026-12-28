@@ -349,3 +349,171 @@ fn files_leave_the_last_room_to_the_messages() {
     assert!(matches!(put, Err(Error::DiskFull)));
     assert!(!desk.copy.answer().unwrap().full);
 }
+
+#[test]
+fn what_the_transcript_lacks_is_told_by_the_log() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut home = Log::open(&folder.path().join("home"), SMALL).unwrap();
+    home.put_chat(&Chat {
+        conversation: Some("one".into()),
+        ..chat("a")
+    })
+    .unwrap();
+    let id = |n: usize| format!("record-{n:04}");
+    let kind = |n: usize| [Kind::Message, Kind::Reply][n % 2];
+    let said: Vec<Entry> = (0..6).map(|n| entry(&id(n), kind(n))).collect();
+    home.append("a", &said, None).unwrap();
+    let mut copy = Copied::open(&folder.path().join("copy"), SMALL).unwrap();
+    copy.take(&home.changes(None, 99, usize::MAX).unwrap())
+        .unwrap();
+    let mut desk = Desk { folder, copy };
+    let missing = |desk: &Desk| desk.copy.whole("a").unwrap().missing;
+    // Nothing is there of it.
+    assert_eq!(missing(&desk), None);
+    let line = |n: usize| format!("{{\"uuid\":\"{}\"}}\n", id(n)).into_bytes();
+    // A record that names none, one cut by the end of a piece, and much after it.
+    let head = [b"{\"uuid\":\"record-0005x\"}\n".to_vec(), line(2)].concat();
+    let cut = line(3);
+    desk.put("a", 0, &[&head[..], &cut[..14]].concat(), None)
+        .unwrap();
+    let at = (head.len() + 14) as u64;
+    desk.put("a", at, &cut[14..], Some(1)).unwrap();
+    assert_eq!(missing(&desk), Some(vec![5, 6]));
+    let mut end = at + cut.len() as u64 - 14;
+    for text in [vec![b'"'; 1000], line(5), vec![b'x'; 1000]] {
+        desk.put("a", end, &text, Some(2)).unwrap();
+        end += text.len() as u64;
+        let there = missing(&desk).unwrap();
+        assert!(there == [5, 6] || there.is_empty());
+    }
+    assert_eq!(missing(&desk), Some(Vec::new()));
+    // Written anew with none of them.
+    desk.put("a", 0, b"other", Some(3)).unwrap();
+    assert_eq!(missing(&desk), None);
+}
+
+/// The log of chat `a`, whose rows have these ids, or none; and its transcript as `lines` are.
+fn said(ids: &[Option<&str>], lines: &str) -> Whole {
+    let folder = tempfile::tempdir().unwrap();
+    let mut home = Log::open(&folder.path().join("home"), SMALL).unwrap();
+    home.put_chat(&Chat {
+        conversation: Some("one".into()),
+        ..chat("a")
+    })
+    .unwrap();
+    for (n, id) in ids.iter().enumerate() {
+        let kind = [Kind::Message, Kind::Reply][n % 2];
+        let said = entry(id.unwrap_or(&format!("none-{n}")), kind);
+        home.append("a", &[said], None).unwrap();
+    }
+    let mut copy = Copied::open(&folder.path().join("copy"), SMALL).unwrap();
+    copy.take(&home.changes(None, 99, usize::MAX).unwrap())
+        .unwrap();
+    for (n, _) in (1..).zip(ids).filter(|(_, id)| id.is_none()) {
+        let gone = "UPDATE row SET source = NULL, part = NULL WHERE n = ?1";
+        assert_eq!(copy.log().db.execute(gone, [n]).unwrap(), 1);
+    }
+    let mut desk = Desk { folder, copy };
+    desk.put("a", 0, lines.as_bytes(), Some(1)).unwrap();
+    desk.copy.whole("a").unwrap()
+}
+
+#[test]
+fn a_message_never_read_back_is_missing() {
+    let ids = [Some("record-0"), Some("record-1"), None, Some("record-3")];
+    let line = |n: usize| format!("{{\"uuid\":\"record-{n}\"}}\n");
+    let missing = |lines: &str| said(&ids, lines).missing;
+    assert_eq!(missing(&(line(0) + &line(1))), Some(vec![3, 4]));
+    assert_eq!(
+        said(&ids[..3], &(line(0) + &line(1))).missing,
+        Some(vec![3])
+    );
+    // Before what is there, it is as its harness has it.
+    assert_eq!(missing(&(line(1) + &line(3))), Some(Vec::new()));
+    assert_eq!(said(&[None], "{}").missing, None);
+}
+
+#[test]
+fn a_record_is_there_by_its_own_id_alone() {
+    let ids = [Some("record-0"), Some("record-1")];
+    let missing = |line: &str| said(&ids, &format!("{{\"id\": \"record-0\"}}\n{line}")).missing;
+    for other in [
+        r#"{"type":"file-history-snapshot","messageId":"record-1","snapshot":{"messageId":"record-1"}}"#,
+        r#"{"parentUuid":"record-1"}"#,
+        r#"["record-1"]"#,
+        r#"{"text":"{\"uuid\":\"record-1\"}"}"#,
+    ] {
+        assert_eq!(missing(other), Some(vec![2]), "{other}");
+    }
+    for own in [
+        r#"{"uuid":"record-1"}"#,
+        r#"{"payload":{"id": "record-1"}}"#,
+    ] {
+        assert_eq!(missing(own), Some(Vec::new()), "{own}");
+    }
+}
+
+#[test]
+fn an_id_no_transcript_has_can_t_be_looked_for() {
+    let made_up = "codex-line-0000000000000010-00000000deadbeef";
+    assert!(is_made_up(made_up) && !is_made_up("record-line-1-2"));
+    let line = "{\"uuid\":\"record-0\"}";
+    let missing = |ids: &[Option<&str>]| said(ids, line).missing;
+    assert_eq!(missing(&[Some("record-0"), Some(made_up)]), None);
+    assert_eq!(missing(&[Some(made_up)]), None);
+    // Before the last one that is there it says nothing.
+    assert_eq!(
+        missing(&[Some(made_up), Some("record-0")]),
+        Some(Vec::new())
+    );
+}
+
+#[test]
+fn a_copy_is_whole_only_when_its_home_left_nothing_out() {
+    let mut desk = desk();
+    desk.put("a", 0, b"one", Some(1)).unwrap();
+    let whole = |desk: &Desk| desk.copy.whole("a").unwrap();
+    // Nobody said: an older worker does not.
+    assert_eq!(whole(&desk).left_out, None);
+    assert!(!whole(&desk).is_whole());
+    desk.copy.looked("a", 1, 0).unwrap();
+    assert!(whole(&desk).is_whole(), "{:?}", whole(&desk));
+    desk.copy.looked("a", 3, 1).unwrap();
+    // It knows of one alone; another went from here since.
+    assert_eq!(whole(&desk).left_out, Some(2));
+    desk.copy.looked("a", 1, 1).unwrap();
+    assert_eq!(whole(&desk).left_out, Some(1));
+    // What a file ends with is still to come.
+    desk.copy.looked("a", 1, 0).unwrap();
+    desk.put("a", 3, b"more", None).unwrap();
+    assert!(!whole(&desk).is_whole());
+    assert!(desk.copy.looked("none", 1, 0).is_err());
+}
+
+#[test]
+fn a_file_is_given_out_from_any_pieces_start() {
+    let mut desk = desk();
+    let texts = [&b"first "[..], b"second ", b"third"];
+    let mut starts = vec![0];
+    for text in texts {
+        let from = *starts.last().unwrap();
+        desk.put("a", from, text, Some(1)).unwrap();
+        starts.push(from + text.len() as u64);
+    }
+    let part = |from, most| desk.copy.session_part("a", NAME, from, most);
+    for (n, from) in starts.iter().enumerate() {
+        for (most, pieces) in [(usize::MAX, 3 - n), (0, (3 - n).min(1))] {
+            let part = part(*from, most).unwrap();
+            assert_eq!(part.pieces.len(), pieces);
+            assert_eq!(part.unpack().unwrap(), texts[n..n + pieces].concat());
+        }
+    }
+    assert!(matches!(part(1, 9), Err(Error::NotNext)));
+    // Anything but those pieces is none.
+    let whole = part(0, usize::MAX).unwrap();
+    let mut fewer = whole.clone();
+    fewer.pieces.pop();
+    let mut other = whole;
+    other.pieces.swap(0, 1);
+    assert!(fewer.unpack().is_none() && other.unpack().is_none());
+}

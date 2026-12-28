@@ -1,7 +1,7 @@
 //! The Discord adapter: one bot, the owner, a private control channel, and a private category of conversation channels per project.
 
 use super::{
-    Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, RenameOutcome,
+    Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, Lost, RenameOutcome,
     Rendered, ReplyPhoto, ReplyText, StatusCreateOutcome, Transport,
 };
 use super::{discord_components as components, presentation};
@@ -150,6 +150,10 @@ impl Discord {
     pub(crate) fn connect(settings: &DiscordSettings, stop: Arc<AtomicBool>) -> Result<Self> {
         check_stop(&stop)?;
         let token = settings.token.load(&stop)?;
+        #[cfg(test)]
+        if let Ok(api) = std::env::var("VENDETTA_CHAT_SAVED_API") {
+            return Self::connect_for_test(settings, stop, &api, &token);
+        }
         let mut client = Self::new(settings, token, stop)?;
         client.verify_identity()?;
         let response = client.request("GET", "/gateway/bot", None, true)?;

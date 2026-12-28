@@ -22,6 +22,9 @@ impl Router {
         let index = target.index;
         let ordinary_prompt = target.ordinary_prompt;
         let restore_prompt = ordinary_prompt && self.state.topics[index].session_known;
+        if let Some(master) = &target.restarting {
+            return Ok(Some(master.clone()));
+        }
         if restore_prompt && initial.is_none() {
             let ended = self.ended_target(index, update).map_err(waiting::unsent);
             if ended

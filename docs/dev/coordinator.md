@@ -18,8 +18,8 @@ Wire types:
   and state. A coordinator holds metadata and routes. Routing never depends on reading a payload.
 - Of prompts, answers, and messages it stores the workers' message logs and session files alone
   (`message_logs.rs`), each written by its worker; the owner's app alone reads the logs (`log_sums` counts
-  and hashes ids for their worker), no call the files. Below 4 GB free it takes no session files, below
-  2 GB only deletions. A chat deleted while its worker is off waits (`deletion.md`).
+  and hashes ids for their worker), and the owner's own workers alone get a chat's files (`giving.rs`).
+  Below 4 GB free it takes no session files, below 2 GB only deletions. A chat deleted while its worker is off waits (`deletion.md`).
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key; the coordinator keeps public keys and token digests only. The same identity
   key may redeem its code again for 60 s until it first links, so a lost answer costs no new code.

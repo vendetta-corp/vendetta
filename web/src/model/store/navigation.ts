@@ -76,6 +76,8 @@ export class NavigationSlice {
       this.pendingPush = undefined;
       if (location.hash !== pending.from) return;
       if (from && from.key !== here) return visit();
+      const elsewhere = this.isOnline ? this.endpoints?.elsewhereNote() : undefined;
+      if (elsewhere) return this.showSaid({ text: elsewhere, tone: "error", stays: true });
       this.showToast(this.isOnline ? "That chat is no longer in Vendetta" : "Couldn't reach Vendetta to open that chat", true);
     }, from && from.key !== here ? testMs("PUSH_VISIT", 8000) : testMs("PUSH_WAIT", 30_000));
   }

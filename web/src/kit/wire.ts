@@ -1888,6 +1888,11 @@ export interface Snapshot {
 	 * worker with no coordinator.
 	 */
 	self_worker?: string;
+	/**
+	 * The web app's address at that worker's coordinator, where the other
+	 * workers' chats are; absent where the coordinator names none.
+	 */
+	coordinator_web?: string;
 	/** The chat list in the order every client shows it (`list` event). */
 	list?: ChatList;
 	/** The owner's pins (`pinned` event). */
@@ -1936,6 +1941,8 @@ export interface Welcome {
 	workers?: WorkerAddress[];
 	/** As the snapshot's. */
 	self_worker?: string;
+	/** As the snapshot's. */
+	coordinator_web?: string;
 	/** The chat list now, as the snapshot's; the missed events follow it. */
 	list?: ChatList;
 }

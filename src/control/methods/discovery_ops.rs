@@ -416,90 +416,20 @@ impl Control {
         agents::offered(open, &found, &kept, |folder| Path::new(folder).is_dir())
     }
 
-    /// Scheduling must distinguish an empty discovery result from unavailable
-    /// process discovery before deciding that it is safe to start another agent.
+    /// This worker's agents, as a schedule's run looks for its own among them,
+    /// each with its transcript. What another chat's agent is doing, or runs,
+    /// is never the run's concern: an agent's children are its own
+    /// (`discovery::without_nested`), and a resume checks for itself that its
+    /// conversation does not run yet (`launch::ResumeGuard`).
     pub(crate) fn schedule_agents(&mut self) -> Result<Value> {
-        self.schedule_agents_launching(None)
-    }
-
-    /// [`Self::schedule_agents`] while a run waits for the agent it just
-    /// launched in `launched` (server, pane): that pane's harness process is
-    /// not yet listed until its harness reports, and only it is let be.
-    pub(crate) fn schedule_agents_launching(
-        &mut self,
-        launched: Option<(&str, &str)>,
-    ) -> Result<Value> {
-        let panes = self.terminals.panes()?;
-        // This worker's agents alone: a run for another worker's goes there, and
-        // another worker's agents carry fleet handles no prompt here resolves.
+        // Without another worker's agents: a run for those goes there, and
+        // they carry fleet handles no prompt here resolves.
         let mut listed = self.call("list_agents", json!({"local": true}))?;
-        let processes = discovery::processes();
+        // An empty listing is no proof that nothing runs when no process was read.
         ensure!(
-            processes.contains_key(&std::process::id()),
+            discovery::processes().contains_key(&std::process::id()),
             "Scheduling process discovery is unavailable"
         );
-        let agents = listed["agents"]
-            .as_array()
-            .context("Invalid agent discovery result")?;
-        for pane in panes.iter().filter(|pane| {
-            !pane.dead
-                && launched.is_none_or(|(server, id)| !(pane.server == server && pane.id == id))
-        }) {
-            ensure!(
-                processes.contains_key(&pane.pid),
-                "Pane {} changed during scheduling discovery; refusing to launch",
-                pane.id
-            );
-            for (&pid, (_, name)) in &processes {
-                let mut parent = pid;
-                let mut belongs = false;
-                for _ in 0..128 {
-                    if parent == pane.pid {
-                        belongs = true;
-                        break;
-                    }
-                    let Some((next, _)) = processes.get(&parent) else {
-                        break;
-                    };
-                    if *next == parent {
-                        break;
-                    }
-                    parent = *next;
-                }
-                if !belongs {
-                    continue;
-                }
-                // Agents constantly start short-lived children. One that exited
-                // since the process listing, reaped or not, cannot be an
-                // untracked live agent.
-                let command = match vendetta_protocol_rt::process::command_line(pid) {
-                    Some(command) => command,
-                    None if !vendetta_protocol_rt::process::alive(pid)
-                        || vendetta_protocol_rt::process::zombie(pid) =>
-                    {
-                        continue;
-                    }
-                    None if others_program(name, vendetta_protocol_rt::process::owner(pid)) => {
-                        continue;
-                    }
-                    None => bail!("A pane process is unreadable during scheduling discovery"),
-                };
-                if let Some(harness) =
-                    vendetta_agents::agents::harness::detect::harness(name, &command)
-                {
-                    ensure!(
-                        agents.iter().any(|agent| {
-                            agent["pid"].as_u64() == Some(u64::from(pid))
-                                && agent["provider"].as_str() == Some(harness.id().as_str())
-                                && agent["pane"].as_str() == Some(pane.id.as_str())
-                                && agent["server_key"].as_str() == Some(pane.server.as_str())
-                        }),
-                        "Agent process {pid} in pane {} lacks a stable scheduling identity",
-                        pane.id
-                    );
-                }
-            }
-        }
         // Private scheduling discovery retains profile-specific transcript locations.
         // Generic session-root discovery cannot safely find isolated Master profiles.
         // Sandboxes' and people's agents, listed with this worker's, carry
@@ -708,15 +638,6 @@ impl Control {
             receipt: Default::default(),
         })
     }
-}
-
-/// Whether the process `name`, whose command line cannot be read, is another user's and
-/// not an agent by its name: macOS shows none of another user's, such as `sudo` or `top`
-/// in a pane. An agent under `sudo` that runs as `node` or `python` passes for one too.
-pub(super) fn others_program(name: &str, owner: Option<u32>) -> bool {
-    owner.is_some_and(|owner| owner != vendetta_protocol_rt::process::uid())
-        && vendetta_agents::agents::harness::detect::named(name).is_none()
-        && !vendetta_harness::detect::versioned(name)
 }
 
 /// What a conversation key names, a live agent before a recorded

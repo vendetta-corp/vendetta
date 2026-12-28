@@ -933,6 +933,13 @@ pub struct Capabilities {
     /// coordinator's app does: a file it writes reaches no agent, so photos
     /// go to the worker as bytes, which writes them where its agent reads.
     pub away_from_worker: bool,
+    /// Whether the platform itself gives a message again after a restart (`Lost::Here`), so later
+    /// ones of its chat wait behind it.
+    pub gives_again: bool,
+    /// Whether it shows the agents of the worker it calls alone, as a
+    /// worker's own app does: chats of other workers' agents stay as they
+    /// are, hidden there, and nothing is known of their agents.
+    pub own_alone: bool,
 }
 
 impl Default for Capabilities {
@@ -961,8 +968,20 @@ impl Default for Capabilities {
             wants_history: false,
             shows_from_memory: false,
             away_from_worker: false,
+            gives_again: false,
+            own_alone: false,
         }
     }
+}
+
+/// What became of the words of a message that never reached its agent.
+pub enum Lost {
+    /// Nobody has them any more.
+    Gone,
+    /// Its device sends it again, under the same id.
+    Asked,
+    /// The message as it was.
+    Here(Box<Incoming>),
 }
 
 pub trait Transport: Send {
@@ -1019,15 +1038,18 @@ pub trait Transport: Send {
     fn input_cancellable(&mut self, _destination: &Destination, _message_id: &str) -> Result<bool> {
         Ok(false)
     }
-    /// The owner's message `request` never reached its agent, and only its device still has the
-    /// words: whether that is told to send it again, under the same id.
+    /// The messages not saved by their worker yet, by sequence, before each poll: a platform that
+    /// gives them again keeps them.
+    fn keep(&mut self, _owed: &[i64]) {}
+    /// The owner's message `request` never reached its agent, and only its platform or device still
+    /// has the words. An error: it can't tell now, and is asked again.
     fn input_lost(
         &mut self,
         _destination: &Destination,
         _message_id: &str,
         _request: &str,
-    ) -> Result<bool> {
-        Ok(false)
+    ) -> Result<Lost> {
+        Ok(Lost::Gone)
     }
     /// Which row of the message log the owner's message is, none for one it never had.
     fn input_row(

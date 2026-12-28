@@ -37,7 +37,7 @@
 [before]
 # In this order. These two before itest: a GitHub job builds them while another still builds that.
 harness-echo = "cargo build --profile itest --locked -p vendetta-harness --example harness-echo"
-test-binary = "cargo test -p vendetta-telegram -p vendetta-chat-router --lib --locked --no-run"  # the chat smokes' unit-test executables
+test-binary = "cargo test -p vendetta-telegram -p vendetta-discord -p vendetta-chat-router --lib --locked --no-run"  # the chat smokes' unit-test executables
 itest = "python3 tests/fixtures/itest_build.py"  # test-hooks: the fake provisioner (tests/fixtures/build.py), the stand-in microphone
 sandbox = "python3 tests/fixtures/sandbox_build.py"  # the image's binaries, built in its base
 hud = "cargo build --profile itest --locked -p vendetta-hud"
@@ -269,9 +269,9 @@ note = "The chooser's Chats in an owned tmux server: pairs through the worker's 
 [[test]]
 run = "python3 tests/tmux_chats_fleet.py"
 tier = "nightly"
-paths = ["apps/tui/src/chat/session.rs", "apps/tui/src/chat/hosts.rs", "apps/tui/src/chat/naming.rs", "apps/tui/src/chat/list.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/sandboxes_ui.rs", "crates/coordinator/src/coordinator/status.rs", "crates/coordinator/src/coordinator/mod.rs", "plugins/app/src/app_server/coordinator.rs", "tests/tmux_chats_fleet.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["apps/tui/src/chat/session.rs", "apps/tui/src/chat/hosts.rs", "apps/tui/src/chat/naming.rs", "apps/tui/src/chat/list.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/sandboxes_ui.rs", "crates/coordinator/src/coordinator/status.rs", "crates/coordinator/src/coordinator/mod.rs", "plugins/app/src/app_server/coordinator.rs", "src/worker/fleet.rs", "tests/tmux_chats_fleet.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
-note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat. A chooser paired with A itself sends to B's agent through A, once; its open chat turns read-only as B's link is cut and takes a message once B is back; with the coordinator down it says why it can't. A device paired with A renames, restarts, stops, and deletes B's agents. A chooser started on A joined, after leaving, and after joining again, from its agent to its chat and back to its terminal."
+note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat. A chooser and a device paired with A itself list A's chat and none of B's, the chooser with the coordinator down too. On the coordinator's app B's open chat turns read-only as B's link is cut and takes a message once B is back, and a device renames, restarts, stops, and deletes B's agents. A chooser started on A joined, after leaving, and after joining again, from its agent to its chat and back to its terminal."
 
 [[test]]
 run = "python3 tests/tmux_input.py"
@@ -1210,6 +1210,13 @@ run = "python3 tests/claude_saved.py 30"
 tier = "nightly"
 paths = ["src/control/methods/conversation/inbox.rs", "src/control/methods/launch.rs", "src/control/methods/handoff.rs", "crates/agents/src/agents/launch.rs", "plugins/app/src/app_server/starting.rs", "crates/agents/src/agents/message_log/**", "crates/chat-router/src/owed.rs", "crates/chat-router/src/input/sending.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/waiting.rs", "crates/chat-router/src/idle_timeout.rs", "src/control/methods/agents.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "src/control/methods/conversation/hearing.rs", "crates/chat-router/src/hearing.rs", "crates/chat-router/src/places.rs", "plugins/app/src/media_store.rs", "tests/claude_saved.py"]
 before = ["itest"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/chat_saved.py"
+tier = "nightly"
+paths = ["src/control/methods/conversation/inbox.rs", "crates/chat-router/src/album.rs", "crates/chat-router/src/owed.rs", "crates/chat-router/src/router/tick.rs", "crates/chat-router/src/input/sending.rs", "plugins/telegram/src/telegram.rs", "plugins/discord/src/discord/**", "tests/claude_saved.py", "tests/chat_saved.py"]
+before = ["itest", "test-binary"]
 needs = "claude"
 
 [[test]]

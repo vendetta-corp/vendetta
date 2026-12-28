@@ -23,7 +23,7 @@ fn endpoints_follow_the_fixture() {
                 "tried" => endpoints.tried(),
                 "resumed" => endpoints.resumed(),
                 "workers" => endpoints.workers(listed(&step["workers"])),
-                "serving" => endpoints.serving(step["worker"].as_str()),
+                "serving" => endpoints.serving(step["worker"].as_str(), None),
                 "unreachable" => assert_eq!(
                     endpoints.worker_unreachable(step["worker"].as_str()),
                     expect.as_bool().unwrap(),

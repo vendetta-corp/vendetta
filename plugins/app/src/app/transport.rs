@@ -30,8 +30,10 @@ impl App {
     }
 
     pub(crate) fn with_hub(hub: Arc<Hub>, stop: Arc<AtomicBool>) -> Self {
+        let own_alone = hub.lock().own_alone;
         Self {
             hub,
+            own_alone,
             stop,
             inbox: None,
             pages: pages_directory(),
@@ -570,6 +572,7 @@ impl Transport for App {
             // Messages live in the hub's memory; the apps read history from transcripts.
             shows_from_memory: true,
             away_from_worker: crate::app_server::coordinator::own_app(),
+            own_alone: self.own_alone,
             ..Capabilities::default()
         }
     }
@@ -705,10 +708,13 @@ impl Transport for App {
         destination: &Destination,
         message_id: &str,
         request: &str,
-    ) -> Result<bool> {
+    ) -> Result<vendetta_chat_router::Lost> {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
-        Ok(state.send_lost(request, message_id, &topic))
+        Ok(match state.send_lost(request, message_id, &topic) {
+            true => vendetta_chat_router::Lost::Asked,
+            false => vendetta_chat_router::Lost::Gone,
+        })
     }
 
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {
