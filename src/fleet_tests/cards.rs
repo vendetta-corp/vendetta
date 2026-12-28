@@ -667,6 +667,19 @@ fn a_slow_workers_cards_are_left_out_soon_and_this_workers_own_wait_for_none() {
             Ok(json!({"requests": []}))
         }),
     );
+    // Asked before it was told of the slow one, which may have joined just now.
+    let mut told = wait(
+        || "it is told of the slow one".into(),
+        || {
+            let told = a.call("list_workers", json!({}));
+            let mut workers = told["workers"].as_array()?.iter();
+            let slow = workers.find(|worker| worker["id"] == slow.id.as_str())?;
+            (slow["state"] == "linked").then(|| told.clone())
+        },
+    );
+    let workers = told["workers"].as_array_mut().unwrap();
+    workers.retain(|worker| worker["id"] != slow.id.as_str());
+    std::fs::write(a.state().join("coordinator/workers.json"), told.to_string()).unwrap();
     let theirs = vendetta_protocol::worker_prompt(&quick.id, &id(8));
     let listed = a.owner("secret_requests", json!({}));
     assert_eq!(listed["requests"][0]["id"], theirs, "{listed}");

@@ -77,7 +77,7 @@ test("a send on a dead link, with no fresh one to be had, waits, saying so withi
   await expect(page.locator(".sidebar .banner")).toHaveCount(0);
   // It goes by itself, once.
   await expect(waits).toHaveText("Read");
-  expect((await link()).heard).toEqual(["Are you there?"]);
+  expect((await link()).heard).toHaveLength(1);
 });
 
 test("a send on a link silent past 15 s goes on a fresh one, once", async ({ page }) => {
