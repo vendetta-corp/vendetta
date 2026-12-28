@@ -244,7 +244,8 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
             !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
         }
         (None, Some(entry)) => !entry.session_id.is_empty() && inbox::saves(&entry.provider),
-        (None, None) => false,
+        // It may be saved from before, under an ID its agent no longer has.
+        (None, None) => args.request.is_some(),
     };
     let whom = |control: &mut Control, kept: &Kept| match &past {
         // Only its owner starts an agent by writing to it.
@@ -343,8 +344,9 @@ fn save(
     {
         return cancelled(request);
     }
-    // It may be saved from before, under an ID its agent no longer has.
-    if args.require_idle || control.past_inbox || !saves && args.request.is_none() {
+    // To a sandbox's it may be saved from before, whatever that sandbox takes now.
+    let looks = saves || in_sandbox && args.request.is_some();
+    if args.require_idle || control.past_inbox || !looks {
         return Ok(None);
     }
     let request = &match &args.request {
@@ -353,7 +355,7 @@ fn save(
     };
     match inbox::find(request) {
         Ok(Some(message)) => return Ok(Some(named(stands(control, &args.id, &message), &message))),
-        Ok(None) if !saves && in_sandbox => return Ok(None),
+        Ok(None) if !saves => return Ok(None),
         Ok(None) => {}
         Err(Error::Damaged | Error::Newer(_)) => return Ok(None),
         Err(_) if inbox::never_opens() => return Ok(None),
@@ -1825,6 +1827,21 @@ mod tests {
         control.archives.insert(id.clone(), Arc::new(entry));
         control.saved_owners = Some(true);
         id
+    }
+
+    /// Nothing gives what is saved for an agent whose harness has no Mod.
+    #[test]
+    fn a_message_to_a_harness_that_saves_none_goes_directly_also_under_a_request() {
+        let desk = Desk::new("saves-none");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let id = past(&mut owner, "before");
+        let entry = Arc::make_mut(owner.archives.get_mut(&id).unwrap());
+        entry.provider = vendetta_layers_testing::STRICT.into();
+        let args = json!({"id": id, "text": "words", "request": "one"});
+        let args = serde_json::from_value(args).unwrap();
+        assert!(take(&mut owner, "send_message", &args).unwrap().is_none());
+        assert!(inbox::find("one").unwrap().is_none());
     }
 
     /// The agent runs in a sandbox: its owner's message is saved here, by the sandbox's key, and
