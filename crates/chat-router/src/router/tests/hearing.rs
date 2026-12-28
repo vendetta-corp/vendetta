@@ -119,11 +119,9 @@ fn a_voice_note_waits_for_speech() {
     router.hearing.try_now();
     // An answer that is lost loses no words.
     harness.lock().fail_hearing = true;
-    for _ in 0..20 {
-        router.tick().unwrap();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(&mut router, &harness, words);
     assert_eq!(harness.lock().recordings.len(), 1);
+    harness.lock().heard.clear();
     harness.lock().fail_hearing = false;
     router.hearing.try_now();
     until(&mut router, &harness, words);

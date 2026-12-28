@@ -860,8 +860,8 @@ pub fn open_with(
                 Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
             }
             "hear_prompt" => {
-                ensure!(!harness.fail_hearing, "Lost hearing receipt");
                 harness.heard.push(args["came"].clone());
+                ensure!(!harness.fail_hearing, "Lost hearing receipt");
                 let waits = matches!(args["came"].as_str(), Some("goes" | "away"));
                 if !waits {
                     for prompt in &mut harness.prompts {

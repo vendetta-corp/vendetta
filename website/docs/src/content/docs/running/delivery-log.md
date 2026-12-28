@@ -128,10 +128,10 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_disk_full` | The disk of the agent's computer has no room to save the message. |
 | `worker_ended` | The agent isn't running; what waits for it goes once it runs again. |
 | `worker_files_gone` | A file the message names is no longer there. |
-| `worker_transcribing` | The message's voice is being transcribed. |
-| `worker_not_transcribed` | Its voice can't be transcribed now: speech, or the server that has the recording, can't be reached. It goes once it can. |
-| `worker_not_heard` | Nothing could be made out in its voice, or the recording is gone. |
 | `worker_not_started` | The agent the message was to start did not start, or ended before it took it. |
+| `worker_transcribing` | The message's recordings are being transcribed. |
+| `worker_not_transcribed` | They can't be transcribed now: speech, or the server that has them, can't be reached. |
+| `worker_not_heard` | Nothing could be made out in one of them, or it is gone. |
 
 ## Causes
 
