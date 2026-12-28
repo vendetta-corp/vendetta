@@ -7,7 +7,9 @@ use super::{
 };
 use anyhow::{Result, bail, ensure};
 use std::{collections::BTreeSet, path::Path};
-use vendetta_protocol::rpc::projects::{CHATS_ID, Checkout, CheckoutState, HOST, ProjectRecord};
+use vendetta_protocol::rpc::projects::{
+    AUTO, CHATS_ID, Checkout, CheckoutState, HOST, ProjectRecord,
+};
 
 /// The records a sandbox of their own took over ([`take_over`]) though no
 /// folder here moved: one with no checkout anywhere whose own container
@@ -424,8 +426,14 @@ pub fn change_in(
     if let Some(name) = change.name {
         record.name = name.trim().into();
     }
-    if let Some(place) = change.default_place {
-        record.default_place = place.into();
+    match change.default_place {
+        // No computer more than another: the default stays for launches that name none.
+        Some(AUTO) => record.pinned = false,
+        Some(place) => {
+            record.default_place = place.into();
+            record.pinned = true;
+        }
+        None => {}
     }
     Ok(record.clone())
 }
@@ -560,6 +568,7 @@ pub(super) fn merge_from(
                     .any(|checkout| checkout.place == place && checkout.worker.is_empty())
             {
                 known.default_place = HOST.into();
+                known.pinned = false;
             }
         }
         changed = saved.projects != before;

@@ -157,9 +157,11 @@ fn listing(control: &mut Control) -> Result<Value> {
             record.color = color_of(&record.name);
             record.default_place =
                 vendetta_projects::projects::placing::default_place(&record, &known);
+            let places = vendetta_projects::projects::placing::places(&record, &known);
             ListedProject {
                 agents: agents.get(&record.id).copied().unwrap_or(0),
-                places: vendetta_projects::projects::placing::places(&record, &known),
+                auto: vendetta_projects::projects::placing::offers_auto(&record, &places),
+                places,
                 record,
             }
         })
@@ -174,7 +176,11 @@ fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Va
     let args: ProjectSet = serde_json::from_value(arguments)?;
     let store = vendetta_projects::projects::registry::store();
     store.writable()?;
-    if let Some(place) = &args.default_place {
+    if let Some(place) = args
+        .default_place
+        .as_ref()
+        .filter(|place| *place != vendetta_protocol::rpc::projects::AUTO)
+    {
         store.check_place(place)?;
     }
     let before = vendetta_projects::projects::registry::records()?

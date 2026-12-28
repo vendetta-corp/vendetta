@@ -52,6 +52,10 @@ impl RunKind {
     }
 }
 
+/// The place that is no computer's name: a launch on it runs on the next of
+/// the owner's computers, as the coordinator picks them in turn.
+pub const AUTO: &str = "auto";
+
 /// A project a new agent can start in: a record, one repository wherever
 /// its checkouts are. `create` takes its `id` as `project_id`, one of its
 /// `places` as `place`, and `project_set` its `name`, `color`, and
@@ -66,6 +70,14 @@ pub struct ProjectChoice {
     pub color: u32,
     /// Where a launch with no `place` runs: `host` unless the owner set it.
     pub default_place: String,
+    /// The owner set `default_place`: a picker starts on it, not on `auto`.
+    /// `project_set` with the place `auto` ends that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// The place `auto`, where a launch may name it: pickers list it first,
+    /// and start on it unless `pinned`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<ProjectPlace>,
     /// The built-in Chats project: agents outside any repository.
     pub chats: bool,
     /// Its live agents.
@@ -106,6 +118,23 @@ pub struct ProjectPlace {
     /// Why it cannot start there, for people.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+impl ProjectPlace {
+    /// The place [`AUTO`], as pickers list it.
+    pub fn auto() -> Self {
+        Self {
+            place: AUTO.into(),
+            kind: Some(PlaceKind::Host),
+            on: None,
+            os: String::new(),
+            tags: Vec::new(),
+            checkout: None,
+            clonable: true,
+            refused: None,
+            reason: None,
+        }
+    }
 }
 
 /// What a place is (docs/protocol.md, "Projects").

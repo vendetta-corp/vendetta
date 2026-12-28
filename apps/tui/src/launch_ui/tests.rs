@@ -676,6 +676,59 @@ fn a_default_the_places_do_not_list_starts_on_the_first() {
     );
 }
 
+/// Several computers: Auto first, and where a launch starts unless the owner
+/// set the project's place, or typed a folder, which is here.
+#[test]
+fn auto_is_the_place_unless_the_owner_set_one_or_typed_a_folder() {
+    let id = "git:https://git.example.dev/u/repo";
+    let mut projects = placed_projects();
+    for listed in &mut projects {
+        listed.auto = true;
+    }
+    let dialog =
+        Dialog::new("repo".into(), "/tmp/src".into(), vec![]).with_projects(projects.clone());
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project_id": id, "place": "auto", "subdir": "src"})
+    );
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(
+        text.contains("Auto · Your computers in turn · default")
+            && text.contains("src, on the next of your computers"),
+        "{text}"
+    );
+    assert!(
+        dialog
+            .review("Claude", "Enter")
+            .starts_with("Starts Claude in the next of your computers"),
+        "{}",
+        dialog.review("Claude", "Enter")
+    );
+    let mut typed =
+        Dialog::new("repo".into(), "/tm".into(), vec![]).with_projects(projects.clone());
+    typed.field = at(&typed, Input::Folder);
+    typed.paste("p");
+    assert_ne!(typed.arguments().unwrap()["place"], "auto");
+
+    // A chat has a place too, this computer among them.
+    let mut chat =
+        Dialog::new(String::new(), String::new(), vec![]).with_projects(projects.clone());
+    assert_eq!(
+        chat.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project_id": "chats", "place": "auto"})
+    );
+    chat.field = at(&chat, Input::Place);
+    press(&mut chat, KeyCode::Right);
+    assert_eq!(
+        chat.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project_id": "chats", "place": "host"})
+    );
+
+    projects[1].record.pinned = true;
+    let pinned = Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(projects);
+    assert_eq!(pinned.arguments().unwrap()["place"], "lab");
+}
+
 #[test]
 fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     let mut dialog =

@@ -1,5 +1,5 @@
 // A chat's own marks, team tags, the sandbox's, and a project's.
-import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, FileCog, Flame, Laptop, Monitor, Server, Terminal, Users } from "lucide-react";
+import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, FileCog, Flame, Laptop, Monitor, RefreshCw, Server, Terminal, Users } from "lucide-react";
 import { useState } from "react";
 import type { AgentSandbox, Avatar as ChatAvatar, SandboxState, Topic } from "../../kit/models";
 import type { Declared } from "../../kit/wire";
@@ -148,7 +148,7 @@ const SANDBOX_TITLE: Record<SandboxState, string> = {
   updating: "its sandbox is being updated to Vendetta's new version: it takes input again once it runs",
 };
 
-const WORKER_GLYPHS: Record<string, typeof Server> = { linux: Terminal, apple: Apple, desktop: Monitor, laptop: Laptop, server: Server, "raspberry-pi": Cpu, cloud: Cloud };
+const WORKER_GLYPHS: Record<string, typeof Server> = { auto: RefreshCw, linux: Terminal, apple: Apple, desktop: Monitor, laptop: Laptop, server: Server, "raspberry-pi": Cpu, cloud: Cloud };
 
 /** A worker's icon as the kit names it (`workerIcon`): a built-in one's glyph, or the owner's emoji; a run's, its kind's mark. */
 export function WorkerGlyph({ icon, run, size = 12 }: { icon: string; run?: Wire.RunKind; size?: number }) {

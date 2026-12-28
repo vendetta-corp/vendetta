@@ -374,6 +374,19 @@ pub fn default_place(record: &ProjectRecord, known: &Known) -> String {
     if refuses { HOST } else { place }.to_owned()
 }
 
+/// Whether a launch of `record` may name the place `auto`: this worker has a
+/// coordinator that picks for it, and `places` more than one computer to pick
+/// from, those with a checkout alone where none can be cloned.
+pub fn offers_auto(record: &ProjectRecord, places: &[PlaceChoice]) -> bool {
+    use super::registry::{contained, coordinated};
+    let clones = record.chats || record.id.starts_with("git:");
+    let computers = places
+        .iter()
+        .filter(|place| place.kind == vendetta_protocol::rpc::projects::PlaceKind::Host)
+        .filter(|place| clones || place.checkout.is_some());
+    coordinated() && !contained() && computers.count() > 1
+}
+
 /// Every place `record` could start on, as `list_projects` offers them.
 pub fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
     let sandboxes = &known.sandboxes;

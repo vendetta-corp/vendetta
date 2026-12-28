@@ -25,7 +25,7 @@ use vendetta_protocol::rpc::{
         ProjectsBindings, ProjectsSet, ProjectsSync, ProjectsSyncReply, ProjectsTrust,
         ProjectsWorkflows, Worker, WorkerPlace,
     },
-    projects::{CHATS_ID, Checkout, HOST, ProjectRecord, refusals},
+    projects::{AUTO, CHATS_ID, Checkout, HOST, ProjectRecord, refusals},
 };
 use vendetta_protocol_rt::write_private;
 
@@ -134,6 +134,8 @@ impl View<'_> {
                 .iter()
                 .filter_map(|checkout| self.checkout(checkout))
                 .collect(),
+            // Set to a worker that is gone, it is none's.
+            pinned: record.pinned && self.shown(&record.default_place).is_some(),
             default_place: self
                 .shown(&record.default_place)
                 .unwrap_or_else(|| HOST.into()),
@@ -225,6 +227,7 @@ impl Projects {
             "projects_set" => {
                 let set: ProjectsSet = serde_json::from_value(params)?;
                 let place = match &set.default_place {
+                    Some(place) if place == AUTO => Some(place.clone()),
                     Some(place) => Some(view.stored(place).with_context(|| {
                         format!("{}: no place is named {place}", refusals::PLACE_UNKNOWN)
                     })?),
@@ -437,6 +440,7 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
             .any(|checkout| checkout.worker == caller && checkout.place == sandbox);
         if !own && !holds {
             known.default_place = caller.to_owned();
+            known.pinned = false;
         }
     }
     let places: Vec<WorkerPlace> = sync
@@ -872,6 +876,22 @@ mod tests {
         let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
         let web = reply.records.iter().find(|r| r.name == "web").unwrap();
         assert_eq!(web.default_place, "beta");
+        assert!(web.pinned);
+        // Auto again: beta stays the place of a launch that names none.
+        let auto = json!({"id": "git:git.example.dev/o/api", "default_place": "auto"});
+        let (answer, told) = projects
+            .serve(
+                &workers,
+                &BTreeSet::new(),
+                "aaaa",
+                &[],
+                "projects_set",
+                auto,
+            )
+            .unwrap();
+        assert!(told);
+        assert_eq!(answer["default_place"], "beta");
+        assert!(answer["pinned"].is_null(), "{answer}");
         assert!(
             projects
                 .serve(

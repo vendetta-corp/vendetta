@@ -18,7 +18,7 @@ The owner's rules: change only when asked; add new ones here. The Master and Cha
 
 `apps/tui/src/launch_ui/`. The kit's form (`crates/kit/src/new_agent.rs`), which web and iOS ask too, decides what the dialog offers, preselects, refuses, and sends; only its layout, keys, and Folder are the chooser's.
 
-- Place shows for the record named as Project, else the one whose checkout here holds the folder, never Chats: `default_place` first. A refused place never reaches confirmation.
+- Place shows for the record named as Project, else the one whose checkout here holds the folder, and for Chats where Auto is offered: Auto first, `default_place` when `pinned`, or for a folder typed or a new manager's members, which are here. A refused place never reaches confirmation.
 - A place launches by `project_id`, `place`, and `subdir`. `host` with a folder outside every checkout here launches by folder, unless the record has no checkout here and the untyped folder is not here (another worker's): then by `project_id`, cloning first. A launch that clones or makes a run first follows the job (`create_after_job`); Esc closes the dialog and the launch continues, opening nothing.
 - A launch by folder sends `place: host`: here, though a sandbox has the project's name. On `host`, an untyped folder outside the checkout here (a sandbox pane's) gives way to that checkout.
 - A focused field keeps the focus as rows come and go.

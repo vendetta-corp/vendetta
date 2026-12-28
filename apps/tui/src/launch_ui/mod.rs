@@ -9,7 +9,7 @@ use crate::{
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::{Arc, Mutex, Weak, mpsc};
-use vendetta_app_wire::{LaunchModel, PlaceKind, ProjectPlace, RunKind, Start, StartPhase};
+use vendetta_app_wire::{AUTO, LaunchModel, PlaceKind, ProjectPlace, RunKind, Start, StartPhase};
 use vendetta_kit::agent_toasts::refused;
 use vendetta_kit::launch::{self, KitLaunchPick, LaunchProject, PlaceView, RunWords};
 use vendetta_kit::new_agent::{KitNewAgent, NewAgentAsk, cannot_start, cannot_use};
@@ -325,7 +325,7 @@ fn place_words(place: &PlaceView, said: bool) -> String {
 
 /// A listed project as the kit reads one, its new runs of the kinds `runs`.
 pub(crate) fn launch_project(listed: &ListedProject, runs: Vec<RunWords>) -> LaunchProject {
-    LaunchProject {
+    let project = LaunchProject {
         name: listed.record.name.clone(),
         record: Some(listed.record.id.clone()),
         default_place: listed.record.default_place.clone(),
@@ -333,6 +333,10 @@ pub(crate) fn launch_project(listed: &ListedProject, runs: Vec<RunWords>) -> Lau
         chats: listed.record.chats,
         runs,
         ..LaunchProject::default()
+    };
+    match listed.auto {
+        true => project.with_auto(listed.record.pinned),
+        false => project,
     }
 }
 

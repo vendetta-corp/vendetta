@@ -165,6 +165,7 @@ impl Dialog {
                     format!("its checkout in the sandbox {name} on {on}")
                 }
                 (true, false) => format!("a new sandbox on {on}, made first"),
+                _ if place == AUTO => "the next of your computers".into(),
                 (false, true) => format!("its checkout on {place}"),
                 (false, false) if place == HOST => "a new clone here, made first".into(),
                 (false, false) => format!("a new clone on {place}, made first"),
@@ -364,6 +365,11 @@ impl Dialog {
                             .any(|checkout| checkout.own_host() && inside(folder, &checkout.path))
                 })
             })
+            // A chat has a place where there are several computers to start it on.
+            .or_else(|| {
+                let mut projects = self.projects.iter().filter(|_| self.chat());
+                projects.find(|listed| listed.record.chats && listed.auto)
+            })
     }
 
     /// The place picked, while its project is the one shown: another starts
@@ -375,7 +381,7 @@ impl Dialog {
     }
 
     /// The project it starts in, as the kit reads one.
-    fn launch_project(&self) -> LaunchProject {
+    pub(super) fn launch_project(&self) -> LaunchProject {
         if let Some(shared) = &self.shared {
             return LaunchProject {
                 name: shared.project.clone(),
@@ -393,9 +399,14 @@ impl Dialog {
                 .picked_place()
                 .filter(|picked| !record.places.iter().any(|p| p.place == picked.seen.place));
             let runs = lost.map_or(&self.runs, |picked| &picked.runs);
+            let mut project = launch_project(record, runs.clone());
+            // A folder typed, and one a new manager's first member runs in, is here.
+            if self.folder_edited && !self.cwd.trim().is_empty() || !self.members.is_empty() {
+                project.default_place = record.record.default_place.clone();
+            }
             return LaunchProject {
                 gone: self.gone.is_some(),
-                ..launch_project(record, runs.clone())
+                ..project
             };
         }
         // A sandbox no record lists: its own place, by which rules read it.
@@ -514,6 +525,8 @@ impl Dialog {
             return false;
         }
         match self.place() {
+            // A chat has no folder before it starts.
+            Some(_) if self.chat() => false,
             Some((_, choice)) if choice.place == HOST && self.other_checkout() => true,
             Some(_) => {
                 self.elsewhere().is_none()

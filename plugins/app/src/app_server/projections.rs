@@ -500,6 +500,8 @@ pub(super) fn projects(listed: &Value) -> wire::ProjectChoices {
                 name: record.name,
                 color: record.color.min(11),
                 default_place: record.default_place,
+                pinned: record.pinned,
+                auto: project.auto.then(wire::ProjectPlace::auto),
                 chats: record.chats,
                 agents: project.agents,
                 places,

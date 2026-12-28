@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use vendetta_app_wire::{PlaceKind, ProjectPlace, ProjectRefusal};
+use vendetta_app_wire::{AUTO, PlaceKind, ProjectPlace, ProjectRefusal};
 
 use crate::agent_toasts::AgentToast;
 
@@ -23,6 +23,9 @@ pub const THIS_COMPUTER: &str = "This computer";
 pub fn place_title(place: &str) -> String {
     if place == HOST {
         return THIS_COMPUTER.into();
+    }
+    if place == AUTO {
+        return "Auto".into();
     }
     match place.split_once('/') {
         Some((worker, sandbox)) => format!("{sandbox} on {worker}"),
@@ -136,6 +139,11 @@ pub fn short_path(path: &str) -> String {
     path.into()
 }
 
+/// The computer whose turn it is, once an agent starts.
+fn is_auto(place: &ProjectPlace) -> bool {
+    place.place == AUTO
+}
+
 /// Whether an agent can start there: in Chats, any place that does not refuse.
 pub fn starts(place: &ProjectPlace, chats: bool) -> bool {
     place.refused.is_none()
@@ -144,6 +152,9 @@ pub fn starts(place: &ProjectPlace, chats: bool) -> bool {
 
 /// What a start there does, or why it cannot.
 pub fn status(place: &ProjectPlace, chats: bool) -> String {
+    if is_auto(place) {
+        return "Your computers in turn".into();
+    }
     if place.refused.is_none() {
         if is_new_run(place) && place.clonable {
             return "Starts one for this agent".into();
@@ -213,7 +224,7 @@ pub struct PlaceView {
     pub run: Option<String>,
     /// It can be its project's default: a new run is asked for each time.
     pub can_be_default: bool,
-    /// Its icon: `sandbox`, `laptop` (a Mac), or `desktop`.
+    /// Its icon: `auto`, `sandbox`, `laptop` (a Mac), or `desktop`.
     pub glyph: String,
 }
 
@@ -238,7 +249,10 @@ pub fn place_view(place: &ProjectPlace, of: &LaunchProject) -> PlaceView {
             .unwrap_or(&place.place)
             .into()
     };
-    let host = host_name(place).map(str::to_owned);
+    let host = match is_auto(place) {
+        true => Some(name.clone()),
+        false => host_name(place).map(str::to_owned),
+    };
     let sandbox_name = sandbox.then(|| {
         if new_sandbox {
             "new sandbox".to_owned()
@@ -290,7 +304,7 @@ pub fn place_view(place: &ProjectPlace, of: &LaunchProject) -> PlaceView {
         }
     } else if !starts {
         format!("Can't start here: {status}")
-    } else if chats || place.checkout.is_some() {
+    } else if chats || place.checkout.is_some() || is_auto(place) {
         String::new()
     } else if new_sandbox {
         format!("Makes a sandbox for {project} first")
@@ -299,7 +313,9 @@ pub fn place_view(place: &ProjectPlace, of: &LaunchProject) -> PlaceView {
     } else {
         format!("Clones {project} there first")
     };
-    let glyph = if sandbox {
+    let glyph = if is_auto(place) {
+        "auto"
+    } else if sandbox {
         "sandbox"
     } else if place.os == "macos" {
         "laptop"
@@ -371,6 +387,15 @@ pub struct LaunchProject {
 }
 
 impl LaunchProject {
+    /// It with the place `auto` first, and its default unless `pinned`.
+    pub fn with_auto(mut self, pinned: bool) -> Self {
+        self.places.insert(0, ProjectPlace::auto());
+        if !pinned {
+            self.default_place = AUTO.into();
+        }
+        self
+    }
+
     /// Where an agent starts unless a place is picked: the default when
     /// listed, else the first; none for a shared project, and one that lists
     /// no place.
@@ -397,6 +422,10 @@ impl LaunchProject {
         };
         if let Some(place) = self.places.iter().find(|p| p.place == chosen) {
             return Some(Cow::Borrowed(place));
+        }
+        // No computer that went: where an agent starts without it.
+        if chosen == AUTO {
+            return self.default_shown().map(Cow::Borrowed);
         }
         let mut place = seen
             .filter(|seen| seen.place == chosen)
@@ -471,7 +500,11 @@ impl LaunchProject {
         if let Some(group) = &self.group {
             return json!({"project": self.name, "cwd": self.cwd, "group": group});
         }
-        let shown = chosen.or_else(|| self.default_shown().map(|p| p.place.as_str()));
+        // Auto picked, and no longer offered, is where an agent starts without it.
+        let listed = |place: &&str| *place != AUTO || self.places.iter().any(is_auto);
+        let shown = chosen
+            .filter(listed)
+            .or_else(|| self.default_shown().map(|p| p.place.as_str()));
         if self.chats {
             return match shown {
                 Some(place) => {
