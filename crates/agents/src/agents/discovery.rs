@@ -186,6 +186,8 @@ pub struct Monitor {
     /// By pid, the dialog each agent's Mod says its command may open
     /// ([`vendetta_harness::status::HookRecord::unseen`]).
     unseen: HashMap<u32, vendetta_harness::native::Dialog>,
+    /// The key of the call that asks each agent's pending question, by pid.
+    asking: HashMap<u32, String>,
     /// The background servers the last discovery found, which harnesses'
     /// agents share.
     servers: HashSet<u32>,
@@ -560,6 +562,7 @@ impl Monitor {
         };
         self.hooked = hooks.keys().copied().collect();
         self.unseen.clear();
+        self.asking.clear();
         let uid = Some(vendetta_protocol_rt::process::uid());
         let state = vendetta_protocol_rt::state_directory();
         let mut watched: BTreeMap<String, Vec<Watched>> = BTreeMap::new();
@@ -778,6 +781,13 @@ impl Monitor {
                     }
                 });
                 source = &harness.declaration.status_source;
+                if let Some(call) = hook
+                    .question_call
+                    .as_ref()
+                    .filter(|_| signal.question_pending)
+                {
+                    self.asking.insert(pid, call.clone());
+                }
                 if let Some(unseen) = &hook.unseen {
                     self.unseen.insert(pid, unseen.clone());
                 }
@@ -941,6 +951,12 @@ impl Monitor {
     /// The dialogs the last discovery's records say a command may open, by pid.
     pub fn unseen(&self) -> &HashMap<u32, vendetta_harness::native::Dialog> {
         &self.unseen
+    }
+
+    /// The key of the call that asks the question agent `pid` waits on, as the last discovery's
+    /// records say.
+    pub fn asking(&self, pid: u32) -> Option<&str> {
+        self.asking.get(&pid).map(String::as_str)
     }
 
     /// The process table the last discovery read.

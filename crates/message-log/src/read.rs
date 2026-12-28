@@ -154,6 +154,15 @@ impl Log {
         Ok(found)
     }
 
+    /// Whether `chat` has a notice of the kind `what` (in its data) from after `at_ms`.
+    pub fn noticed_after(&self, chat: &str, what: &str, at_ms: i64) -> Result<bool> {
+        let mut noticed = self.db.prepare_cached(
+            "SELECT 1 FROM row WHERE chat = ?1 AND kind = 'notice' AND at_ms > ?2
+                 AND json_extract(data, '$.what') = ?3",
+        )?;
+        Ok(noticed.exists((chat_no(&self.db, chat)?, at_ms, what))?)
+    }
+
     /// How many rows of `chat` should have words and have none: messages and answers with neither
     /// text nor files, and notices of the kinds `notices` (`what` in their data).
     pub fn wordless(&self, chat: &str, notices: &[&str]) -> Result<i64> {

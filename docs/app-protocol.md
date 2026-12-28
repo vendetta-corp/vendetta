@@ -1568,9 +1568,11 @@ than the topic's now is not drawn, but an open card.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
   log, as Claude Code's and omp's do: the row stands with `state` `waiting` until it is read. A row's `request`
   is the `client_id` of what an app sent: the live message with it is that row's, whatever its `sources`
-  say or lack, so the two never both show. The row of any other comes from the transcript, and an `edit`
-  names it then: the `log` event of that row waits up to 250 ms for it. Later than that, while the
-  message waits, or when other news came just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
+  say or lack, so the two never both show. Codex's own record of a message sent to its background server
+  has the message's name: its row is there once the server has it. The row of any other, as of one typed
+  into a terminal, comes from the transcript, and an `edit` names it then: the `log` event of that row
+  waits up to 250 ms for it. Later than that, while the message waits, or when other news came just
+  before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
   `message` has the files of all. While a row has no `n`, the live message, if
   held, is drawn in its place, with Cancel and Send now: last until its `receipt` is `read`, and from then on
   above every piece without a row that came after that. A slash command that
@@ -1608,7 +1610,8 @@ than the topic's now is not drawn, but an open card.
   are older rows to load, and else goes as a piece whose row never comes.
 - **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
   `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
-  on its own row. Claude Code's and omp's have them; a call a rule allowed with no dialog has none.
+  on its own row. Claude Code's and omp's have them; a call a rule allowed with no dialog has none. Of
+  Codex's only a refused one has: it does not record who allowed a call.
 - **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
   last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
   some rows off, no more.

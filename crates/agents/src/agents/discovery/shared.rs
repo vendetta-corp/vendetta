@@ -517,12 +517,19 @@ pub(super) fn title(id: &str, pane: &Pane) -> Title {
 }
 
 /// Gives `text` to conversation `session_id` of harness `id`, which its
-/// shared `server` runs, whatever its terminals show by now.
-pub fn prompt(id: &str, server: &Process, session_id: &str, text: &str) -> Result<Took> {
+/// shared `server` runs, whatever its terminals show by now: under `name`, where it has one.
+pub fn prompt(
+    id: &str,
+    server: &Process,
+    session_id: &str,
+    text: &str,
+    name: Option<&str>,
+) -> Result<Took> {
     harness_link::link(id)?.get().prompt(&SharedPrompt {
         server: server.clone(),
         session_id: session_id.into(),
         text: text.into(),
+        name: name.map(str::to_owned),
     })
 }
 

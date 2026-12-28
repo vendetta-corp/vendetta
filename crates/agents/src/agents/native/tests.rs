@@ -56,6 +56,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
             compacting_ms: None,
             turn: None,
             unseen: None,
+            question_call: None,
             model_moved: None,
             approval_ms: None,
         },

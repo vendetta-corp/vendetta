@@ -108,6 +108,7 @@ impl Reader {
             state: status.state,
             activity: None,
             question_pending: Some(status.question_pending),
+            question_call: status.question_call.clone(),
             detail: status.detail.clone(),
             updated_ms: status.updated_ms,
             cwd,
@@ -247,6 +248,7 @@ mod tests {
             Some(Observed {
                 state: self.0?,
                 question_pending: false,
+                question_call: None,
                 detail: String::new(),
                 updated_ms: 0,
                 limit_resets_ms: None,
