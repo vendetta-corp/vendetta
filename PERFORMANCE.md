@@ -151,6 +151,14 @@ change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
 - A tool start rebuilt the whole listing: `Listing.holds` skips it when only tools changed,
   0.65 → 0.001 ms at 1,168 chats.
 - The web keeps a `ui` list that arrives equal to the one it has, so nothing rerenders.
+- The web's rows came from the kit as new objects each time, so one change in a chat drew all its
+  rows again, and each row with pictures grouped the whole chat's media for a menu nobody had
+  opened. `chat.rows` keeps what reads as before (`kit/kept.ts`), and a row asks for the media as
+  its menu opens. Its list worked out its trees and sections for every message anywhere: `tree`
+  and `sectionsNow` keep theirs while the chats they are made of are the same. A chat of 600 rows
+  drawn, 12 agents streaming, CPU slowed four times, medians of three: a letter typed
+  5,560 → 248 ms, Enter to the message shown 387 → 224 ms, scrolling 1 → 6 fps; an event
+  elsewhere, 35 → 24 ms of script (`redraws.test.tsx` pins both).
 - iOS chats were a SwiftUI lazy stack whose every row reported its place (`onGeometryChange`),
   and the hidden home list redrew for every message elsewhere (rows and menus read `model.state`).
   Now a chat is a `UICollectionView` that draws a row again only when its look changes, and the
