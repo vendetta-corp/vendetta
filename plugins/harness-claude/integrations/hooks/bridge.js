@@ -1226,13 +1226,14 @@ export class NativeBridge {
     return data;
   }
   // One event on the helper's pipe: a JSON object on a line, its answer the line whose `re` is
-  // its `n`. An event without `n` gets none.
+  // its `n`. An event without `n` gets none. Claude writes lines whole, in the order sent, and
+  // refuses one while too much waits: sends need no waiting on each other.
   ask(api, child, path, body) {
     const n = ++child.asked;
     const line = JSON.stringify({ ...body, n, event: path });
     if (line.length > LINE_LIMIT) return Promise.reject(new Error('Bridge unavailable'));
     return new Promise((resolve, reject) => {
-      child.waiting.set(n, { resolve, reject, ms: path === 'poll' ? POLL_MS : ANSWER_MS });
+      child.waiting.set(n, { resolve, reject, ms: path === 'poll' ? POLL_MS : ANSWER_MS, looked: false });
       api.process.send({ token: child.token, text: `${line}\n` }).catch(error => { child.waiting.delete(n); reject(error); });
     });
   }
@@ -1246,8 +1247,10 @@ export class NativeBridge {
     else asked.resolve(reply);
   }
   // Gives up on what a helper that hangs has not answered in its time, `ms` later than last looked.
+  // What was asked since then waits from now: a quiet session looks as seldom as an answer may take.
   overdue(ms) {
     for (const [n, asked] of this.child?.waiting ?? []) {
+      if (!asked.looked) { asked.looked = true; continue; }
       asked.ms -= ms;
       if (asked.ms > 0) continue;
       this.child.waiting.delete(n);

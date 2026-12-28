@@ -5348,9 +5348,14 @@ test('answers on the pipe are taken by number, in pieces and out of turn; a fail
   assert.deepEqual(await delivery, { v: 1, ok: true });
   assert.deepEqual(await row, { v: 1, ok: true, which: 'row' });
   await assert.rejects(settleAsk);
-  // One never answered is given up, a poll later than the rest.
+  // One never answered is given up, a poll later than the rest; not at the first look, just after it was asked.
+  bridge.overdue(30000);
+  assert.equal(bridge.child.waiting.size, 2);
   bridge.overdue(30000);
   await assert.rejects(commands);
+  assert.equal(bridge.child.waiting.size, 1);
+  // The helper holds an idle session's poll for 60 s.
+  bridge.overdue(30000);
   assert.equal(bridge.child.waiting.size, 1);
   over.resolve();
   await assert.rejects(poll);

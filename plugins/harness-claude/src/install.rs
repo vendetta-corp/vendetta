@@ -388,6 +388,16 @@ mod tests {
         assert!(pinned.as_slice() >= MINIMUM.as_slice(), "{pinned:?}");
     }
 
+    /// What a person reads of the oldest release is the one the installer takes.
+    #[test]
+    fn the_mod_names_the_oldest_claude_it_works_in() {
+        let oldest = MINIMUM.map(|part| part.to_string()).join(".");
+        let manifest = include_str!("../integrations/.claude-plugin/plugin.json");
+        for said in [manifest, include_str!("../../../docs/install.md")] {
+            assert!(said.contains(&format!("Claude Code {oldest}")), "{oldest}");
+        }
+    }
+
     #[test]
     fn cutover_preserves_unrelated_handlers_and_policy() {
         let foreign = json!({"type":"command","command":"my-observer --provider claude"});

@@ -61,7 +61,10 @@ impl Pipe {
         let mut lines = Vec::new();
         let mut bytes = [0; 16 * 1024];
         while self.open && ready(self.input.as_raw_fd(), libc::POLLIN, 0)? {
-            let read = self.input.read(&mut bytes)?;
+            let read = match self.input.read(&mut bytes) {
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                read => read?,
+            };
             self.open = read > 0;
             let mut rest = &bytes[..read];
             while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {

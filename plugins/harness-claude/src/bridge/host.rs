@@ -162,6 +162,10 @@ impl Host {
         let event: Event = serde_json::from_slice(line)?;
         ensure!(event.v == 1, "Bridge version mismatch");
         let path = format!("/{}", event.event);
+        ensure!(
+            event.n.is_some() || path != "/poll",
+            "A poll without a number would lose its command"
+        );
         let result = if line.len() > BODY_LIMIT {
             Err(anyhow::anyhow!("Event exceeds limit"))
         } else {

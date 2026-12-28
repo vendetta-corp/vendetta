@@ -2999,6 +2999,10 @@ fn a_poll_on_the_pipe_is_left_open_and_asks_for_the_mod_to_take_the_command() {
         [json!({"v":1,"command":null,"again":true,"re":7})]
     );
     assert!(!host.pending.as_ref().unwrap().dispatched);
+    // Nor does it go to a poll that takes no answer.
+    let numberless = br#"{"v":1,"event":"poll","session_id":"session","wait":true}"#;
+    assert!(host.heard(numberless).is_err() && host.out.is_empty());
+    assert!(!host.pending.as_ref().unwrap().dispatched);
     host.heard(poll(8).as_bytes()).unwrap();
     let out = std::mem::take(&mut host.out);
     assert_eq!(
