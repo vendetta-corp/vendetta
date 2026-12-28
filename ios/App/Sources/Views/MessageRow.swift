@@ -166,6 +166,9 @@ struct MessageRow: View, Equatable {
             if message.receipt == .dropped, model.canResend(message) {
                 Button { model.resendDropped(message) } label: { Label("Resend", systemImage: "arrow.clockwise") }
             }
+            if message.isHeld {
+                Button(role: .destructive) { model.cancelWaiting(message) } label: { Label("Cancel", systemImage: "xmark") }
+            }
             if message.offersSendAgain {
                 Button {
                     if model.mayRunTwice(message) { asking = model.sendAgainNote(message) } else { model.resend(message) }
@@ -250,7 +253,7 @@ struct DeliveryMark: View {
 
     var body: some View {
         // Once Vendetta took it, what the agent did with it says more.
-        if let receipt = message.receipt, [.queued, .delivered, .accepted].contains(message.delivery) {
+        if let receipt = message.receipt, message.isHeld || [.queued, .delivered, .accepted].contains(message.delivery) {
             ReceiptMark(message: message, receipt: receipt)
         } else {
             local
@@ -391,8 +394,8 @@ struct ReceiptMark: View {
     var body: some View {
         switch receipt {
         case .waiting:
-            // Send now and Cancel are on the queued card above the composer.
-            mark(message.reason ?? "Queued", "clock").accessibilityIdentifier("receipt-waiting")
+            // Send now and Cancel are on the queued card above the composer, as is why one waits on this iPhone.
+            mark(message.isHeld ? "Not sent yet" : message.reason ?? "Queued", "clock").accessibilityIdentifier("receipt-waiting")
             .task(id: message.id) {
                 // Send now needs the chat's harness, which history names.
                 if let topic = message.topic, model.isOnline, !model.history.contains(where: { $0.topic == topic }) {

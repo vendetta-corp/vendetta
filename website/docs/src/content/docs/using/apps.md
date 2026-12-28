@@ -37,9 +37,9 @@ The app stays there, across relaunches too, and never moves by itself. When that
 banner says so and offers the others; the app keeps showing what it had and keeps trying.
 
 Chats, drafts and unsent files are kept for each computer, and show again when you go back to it.
-Messages it has not confirmed, uploads and shares wait for it too: when you go back they go on, never
-twice. One held for a day, left when the app closed, or sent before you paired the iPhone again shows
-as not confirmed, with **Send again**.
+Messages not sent or not confirmed, uploads and shares wait for it too: when you go back they go on, never
+twice. One that was sent and not answered shows as not confirmed, with **Send again**, after a day, when
+the app closed meanwhile, or once you paired the iPhone again.
 Notifications and Live Activities come from the coordinator wherever the app is connected: the app
 connects to it for a moment whenever iOS gives it a new token for them. While the coordinator can't be
 reached they may stop; opening the app tries again, and **Settings** says whether the iPhone is
@@ -205,11 +205,13 @@ to it never reads Not delivered. A mark the worker forgets in a restart goes awa
 reorder, edit, or remove them. A prompt the agent got elsewhere, from the Master, its
 terminal, or a schedule, shows in its chat too.
 
-A message sent on a link quiet for 15 seconds checks the link first. Within about 11
-seconds it is sent or reads "Offline. Not sent." with **Retry**. A message, Stop, or
+A message written while the server can't be reached waits on the device, says so, and goes by itself, once,
+when the server answers, however long that takes: photos, files, and voice notes too, each chat's in the
+order written. It survives a restart of the app; **Cancel** takes it back. **Retry** is for one Vendetta
+refused. The app has to be open for it to go. A message, Stop, or
 Interrupt whose connection dropped before Vendetta answered goes once more on reconnect,
 under the same ID, so it runs at most once; unanswered again, it reads "Not confirmed"
-and Retry asks first. When its chat is no longer listed, the iPhone app says so over the list, where
+and Retry asks first. When a message's chat is no longer listed, the iPhone app says so over the list, where
 you put the message in another chat or discard it.
 A message Vendetta took but lost in a restart before the agent had it goes again by
 itself, with its attachments.
@@ -379,8 +381,8 @@ web app at `web_address`, or says how to run one.
   coordinator's computers take its pairing. **Pair another** adds one of its own.
 - Each browser is its own paired device. It keeps the most recently used 256 MiB of downloaded files, and
   played videos and audio up to 1 GiB, and asks the browser not to evict them.
-- Each server keeps its own chats, drafts, voice notes, and unsent files there. A message still on its way, an
-  upload, or a failed message with its **Send again** waits there, and goes on when you choose that
+- Each server keeps its own chats, drafts, voice notes, and unsent files there. A message that waits or is still on its
+  way, an upload, or a failed message with its **Send again** stays there, and goes on when you choose that
   server again. A day after it first went, or once you paired with that server anew, a message on its
   way waits for **Send again** too.
 - It never moves by itself: when a server can't be reached it says so and offers the others.

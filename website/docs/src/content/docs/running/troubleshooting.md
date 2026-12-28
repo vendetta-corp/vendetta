@@ -81,9 +81,9 @@ A prompt sent to an agent that is still starting is held in the worker's memory 
 
 Its last turn ended on its provider refusing the login. When another session has renewed the login since the agent started, the worker restarts it once and sends the refused prompt again, with a note in its chat; one you started by hand in a terminal is yours to restart. Otherwise sign in again (`/login` in Claude), then restart the agent from the apps, the chooser, or `vendetta agent restart KEY`.
 
-### A message reads "Offline. Not sent." or "Not confirmed"
+### A message waits, or reads "Not confirmed"
 
-The device lost its connection. **Retry** sends it again. A "Not confirmed" one runs at most once on the server it first went to. When another server has taken over, such as a worker while the coordinator is down, Retry warns you: check the chat first, as it may run twice.
+The device lost its connection. A message that waits was never sent: it goes by itself when the server answers and the app is open, or **Cancel** takes it back. A "Not confirmed" one was sent and not answered; **Retry** sends it again. It runs at most once on the server it first went to. When another server has taken over, such as a worker while the coordinator is down, Retry warns you: check the chat first, as it may run twice.
 
 ## The worker
 

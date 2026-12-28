@@ -9,6 +9,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- A message written while the server can't be reached waits and goes by itself, once, when it answers: in the iPhone and web apps and the chooser, with its photos, files, and voice notes, in the order written. It shows what it waits for, stays over a restart of the app, and can be cancelled.
 - The apps stay on the server they are connected to. When it can't be reached, they say so, keep showing what they had, and offer your other computers; they move only when you choose one. A message on its way goes to its own server, once.
 - [Chats in the chooser](/using/chooser/#chats) opens on the coordinator when it runs an app, so a computer that is away doesn't take its chats with it. What you pick with Ctrl+t is remembered.
 - OpenCode's replies, tool calls, and questions come into its chat as they are said, like Claude's, in place of snapshots of its terminal. A chat keeps them, with the history from before you opened it here. Run `vendetta install opencode`: open terminals load it. The chat of a terminal without the plugin, or with an older one, says so.

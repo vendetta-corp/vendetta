@@ -785,6 +785,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// Whether a send that failed or was refused offers Send again: never one
     /// the worker refused for a sandbox, which says why instead.
     public var offersSendAgain = false
+    /// Whether it waits on this device for its server: written, never sent.
+    public var isHeld: Bool { id.hasPrefix("local-") && receipt == .waiting }
     /// What sending a dropped prompt again sends, as a new message: its text,
     /// or a voice note's transcript; nil when there is none.
     public var resendText: String?

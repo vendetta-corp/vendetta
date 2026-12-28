@@ -6,10 +6,12 @@
 //! people) pass through for the app to read itself.
 
 mod events;
+mod held;
 mod log;
 mod messages;
 mod state;
 
+pub use held::Held;
 pub use messages::{Asking, last_active, named};
 pub(crate) use state::strip_nulls;
 pub use state::{
@@ -160,6 +162,8 @@ impl Chat {
                     .get("reason")
                     .and_then(|r| wire::Refusal::deserialize(r).ok());
                 self.update_local(&client_id, |m| {
+                    m.stop_waiting();
+                    m.unsent = None;
                     m.delivery = Some(Delivery::Failed);
                     m.error = Some(message.clone());
                     m.refusal = refusal;

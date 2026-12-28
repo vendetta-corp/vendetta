@@ -347,10 +347,22 @@ impl ChatView {
     /// What waits here for it to be chosen again, to say as it is left.
     pub(crate) fn waiting_words(&self) -> Option<String> {
         use vendetta_kit::models::{Delivery, Sender};
-        let waits = (self.model.chat.state.messages.values().flatten())
+        let (held, others): (Vec<_>, Vec<_>) = (self.model.chat.state.messages.values().flatten())
             .filter(|m| m.from == Sender::Owner)
             .filter(|m| matches!(m.delivery, Some(Delivery::Sending | Delivery::Failed)))
-            .count();
+            .partition(|m| m.is_held());
+        let waits = others.len();
+        if waits == 0 && !held.is_empty() {
+            let (messages, wait, they) = match held.len() {
+                1 => ("message", "waits", "it goes"),
+                _ => ("messages", "wait", "they go"),
+            };
+            return Some(format!(
+                "{} {messages} {wait} for {}; {they} once Chats is back there.",
+                held.len(),
+                self.place()
+            ));
+        }
         let (messages, wait, them) = match waits {
             0 => return None,
             1 => ("message", "waits", "it"),

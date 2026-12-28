@@ -31,7 +31,7 @@ pub(crate) const MAX_CHUNK: u64 = 4 * MIB;
 const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// What an attachment goes as.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Kind {
     Photo,
     Video,
@@ -58,7 +58,7 @@ impl Kind {
 }
 
 /// One file attached to the message being written.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Attachment {
     pub path: PathBuf,
     pub name: String,

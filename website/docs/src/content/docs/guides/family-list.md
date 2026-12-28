@@ -139,8 +139,7 @@ In her own Vendetta she can make her own projects, up to the number you allow in
 them; you never see her chats.
 
 When your host is asleep or off, her app says **Offline · tap to retry** and a
-message she sends reads **Offline. Not sent.** Nothing is sent later by itself, so
-keep the host on.
+message she sends waits. It goes by itself when the host is back and her app is open.
 
 ## Stop sharing, or remove her
 

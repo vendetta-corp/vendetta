@@ -173,16 +173,21 @@ extension AppModel {
             return true
         }
         Haptics.send()
-        holdAwake(clientId)
         let files = attachments.filter(\.uploads)
+        // A page hears at once when it was not sent, and asks again itself.
+        if page == nil {
+            change { $0.keepSend(clientId: clientId, frame: .object(frame)) }
+            if waits(clientId, files: !files.isEmpty) { return true }
+        }
+        holdAwake(clientId)
         if !files.isEmpty {
             // Its videos and large files first, in pieces; the send once Vendetta holds them all.
             sendAfterUploading(.object(frame), clientId: clientId, files: files, topic: topic)
             scheduleSave()
             return true
         }
-        // Offline, nothing went out; a write that failed on a live link may
-        // have reached Vendetta, so it is unconfirmed rather than unsent.
+        // Offline, nothing went out, and it waits; a write that failed on a live link may
+        // have reached Vendetta, so it is unconfirmed.
         sendOwned(.object(frame), clientId: clientId)
         scheduleSave()
         return true
@@ -232,6 +237,9 @@ extension AppModel {
         }
         if !photos.isEmpty || !spokenFiles.isEmpty { frame["attachments"] = .array(photos + spokenFiles) }
         Haptics.send()
+        // What it sends is kept with the marks: here, only that it never went.
+        change { $0.keepSend(clientId: clientId, frame: [:]) }
+        if waits(clientId, files: false) { return true }
         holdAwake(clientId)
         sendOwned(.object(frame), clientId: clientId)
         scheduleSave()
@@ -396,18 +404,7 @@ extension AppModel {
     private func sendAgain(_ message: Message, client: String) -> String? {
         let (topic, replyTo) = (message.topic, replied(message))
         if message.pageMarks != nil { return "Send the marks again from their page." }
-        if message.marks != nil {
-            guard var send = markSends[client],
-                let pictures = savedMarkPictures(client, marks: send.shownMarks, topic: send.topic, audio: send.marked.filter(\.isAudioFile).map(\.id)),
-                send.voices.allSatisfy({ blobs.url($0.clip.id) != nil })
-            else { return "Its marked pictures or recordings are no longer on this iPhone." }
-            // Its chat now, which another server may have named by another id.
-            send.topic = topic
-            guard !refusedUnreachable(send.topic) else { return toast?.text }
-            forget(client)
-            postMarks(send, pictures: pictures, clientId: client)
-            return nil
-        }
+        if message.marks != nil { return marksAgain(message, client: client) }
         if message.blobs.isEmpty {
             guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Nothing to send." }
             guard !refusedUnreachable(topic) else { return toast?.text }
@@ -426,6 +423,21 @@ extension AppModel {
         post(
             text: message.text, topic: topic, replyTo: replyTo, progressItem: Self.progressReply(message),
             attachments: attachments, mentions: Self.photoMentions(message.text, attachments), clientId: client)
+        return nil
+    }
+
+    /// A marked send again whole, under its own client ID: one that waited (`inPlace`) keeps its place in the chat.
+    /// Nil once it is on its way, else why not.
+    func marksAgain(_ message: Message, client: String, inPlace: Bool = false) -> String? {
+        guard var send = markSends[client],
+            let pictures = savedMarkPictures(client, marks: send.shownMarks, topic: send.topic, audio: send.marked.filter(\.isAudioFile).map(\.id)),
+            send.voices.allSatisfy({ blobs.url($0.clip.id) != nil })
+        else { return "Its marked pictures or recordings are no longer on this iPhone." }
+        // Its chat now, which another server may have named by another id.
+        send.topic = message.topic
+        guard !refusedUnreachable(send.topic) else { return toast?.text }
+        if !inPlace { forget(client) }
+        postMarks(send, pictures: pictures, clientId: client)
         return nil
     }
 
@@ -552,13 +564,14 @@ extension AppModel {
 
     static let sendNow = "n:now"
 
-    /// Whether a waiting prompt offers Cancel: Vendetta can still keep it from the agent.
+    /// Whether a waiting prompt offers Cancel: it waits here, or Vendetta can still keep it from the agent.
     func canCancel(_ message: Message) -> Bool {
-        message.isOwn && message.receipt == .waiting && message.cancellable == true && isOnline
+        message.isHeld || message.isOwn && message.receipt == .waiting && message.cancellable == true && isOnline
     }
 
-    /// Takes a waiting prompt back before the agent has it; a toast says how it went.
+    /// Takes a waiting prompt back before the agent has it; a toast says how it went. One that waits here is gone.
     func cancelWaiting(_ message: Message) {
+        if message.isHeld { return discard(message) }
         press(Choice(text: "Cancel", data: Self.cancelWaiting), on: message)
     }
 
@@ -615,6 +628,7 @@ extension AppModel {
         forgetAttempt(client)
         change { $0.place(clientId: client, in: topic, as: next) }
         scheduleSave()
+        sendWaiting()
         push(.topic(topic))
     }
 

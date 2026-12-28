@@ -116,6 +116,8 @@ struct WebMessage<'a> {
     #[serde(skip_serializing_if = "skip")]
     cancellable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    unsent: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'a str>,
@@ -244,6 +246,7 @@ fn message(m: &Message) -> WebMessage<'_> {
         delivery: m.delivery,
         receipt: m.receipt,
         cancellable: m.cancellable,
+        unsent: m.unsent.as_deref(),
         error: m.error.as_deref(),
         reason: m.reason.as_deref(),
         refusal: m.refusal,
@@ -624,6 +627,50 @@ impl WebChatEngine {
         report(&mut self.chat, vec![], false, Map::new())
     }
 
+    /// Keeps the `send`, in JSON, of a message just put in its chat (`Chat::keep_send`).
+    #[wasm_bindgen(js_name = keepSend)]
+    pub fn keep_send(&mut self, client_id: &str, frame: &str) -> String {
+        let frame: Value = serde_json::from_str(frame).unwrap_or_default();
+        self.chat.keep_send(client_id, &frame);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// Has a message wait for its server, if it was never written (`Chat::hold`).
+    #[wasm_bindgen(js_name = hold)]
+    pub fn hold(&mut self, client_id: &str) -> String {
+        self.chat.hold(client_id);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// Has a message wait behind earlier ones that wait (`Chat::hold_behind`).
+    #[wasm_bindgen(js_name = holdBehind)]
+    pub fn hold_behind(&mut self, client_id: &str) -> String {
+        self.chat.hold_behind(client_id);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// Has a waiting message say it waits for an earlier one (`Chat::hold_next`).
+    #[wasm_bindgen(js_name = holdNext)]
+    pub fn hold_next(&mut self, client_id: &str) -> String {
+        self.chat.hold_next(client_id);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// A message that waited goes now (`Chat::go`).
+    #[wasm_bindgen(js_name = go)]
+    pub fn go(&mut self, client_id: &str) -> String {
+        self.chat.go(client_id);
+        report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// The messages that wait here for their server, in the order written, as JSON `[{clientId, topic?, frame}]`.
+    pub fn held(&self) -> String {
+        let held = self.chat.held().into_iter();
+        let held =
+            held.map(|h| json!({"clientId": h.client_id, "topic": h.topic, "frame": h.frame}));
+        json!(held.collect::<Vec<_>>()).to_string()
+    }
+
     /// Fails a send that did not leave this browser (`Chat::fail_local`).
     #[wasm_bindgen(js_name = failLocal)]
     pub fn fail_local(&mut self, client_id: &str, why: &str) -> String {
@@ -643,6 +690,12 @@ impl WebChatEngine {
     pub fn aside_sending(&self, client_id: &str) -> Option<bool> {
         let message = self.chat.find_aside(client_id)?;
         Some(message.delivery == Some(Delivery::Sending))
+    }
+
+    /// Whether a send in a chat set aside waits in this browser (`Message::is_held`).
+    #[wasm_bindgen(js_name = asideHeld)]
+    pub fn aside_held(&self, client_id: &str) -> bool {
+        self.chat.find_aside(client_id).is_some_and(|m| m.is_held())
     }
 
     /// Sends still unconfirmed fail; the report's `failed` lists their client IDs.

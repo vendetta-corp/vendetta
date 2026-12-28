@@ -14,7 +14,7 @@ struct UnplacedBanner: View {
                 Button { shown = true } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.circle")
-                        Text(count == 1 ? "1 message was not confirmed, and its chat isn't listed" : "\(count) messages were not confirmed, and their chats aren't listed")
+                        Text(count == 1 ? "1 message waits, and its chat isn't listed" : "\(count) messages wait, and their chats aren't listed")
                     }
                     .font(Quiet.Fonts.meta)
                     .foregroundStyle(Quiet.alarmInk)
@@ -51,13 +51,13 @@ struct UnplacedSheet: View {
                     Section {
                         ForEach(model.unplaced) { row($0) }
                     } footer: {
-                        Text("Vendetta didn't confirm them: an agent may have one all the same. Put each in a chat, or discard it. If Vendetta knows its chat again, a message goes back there and waits for you.")
+                        Text("Put each in a chat, or discard it. One not sent goes by itself once its chat is listed. One not confirmed may have reached an agent all the same, and waits for you there.")
                     }
                 }
                 .quietFormRows()
             }
             .quietForm()
-            .navigationTitle("Not confirmed")
+            .navigationTitle("Messages without a chat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -70,6 +70,7 @@ struct UnplacedSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             if !waiting.chat.isEmpty { Text(waiting.chat).font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink2) }
             Text(Self.words(waiting.message)).lineLimit(6)
+            Text(waiting.message.isHeld ? "Not sent" : "Not confirmed").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
             HStack(spacing: 20) {
                 Button("Put in a chat…") {
                     model.closeCovers { model.forwardAsk = ForwardAsk(draft: "", message: waiting.message) }

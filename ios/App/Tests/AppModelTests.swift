@@ -1527,16 +1527,17 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.feed("t-pantry").loadingOlder)
     }
 
-    func testOfflineSendsFailAndAreNeverRetriedAutomatically() async throws {
+    func testASendMadeOfflineWaitsAndGoesOnceConnected() async throws {
         let model = model()
         model.send(text: "while offline", topic: "t-running")
-        let failed = await wait { model.state.messages["t-running"]?.last?.delivery == .failed }
-        XCTAssertTrue(failed)
+        let waits = await wait { model.state.messages["t-running"]?.last?.isHeld == true }
+        XCTAssertTrue(waits)
+        let client = model.state.messages["t-running"]?.last?.clientId
         model.start()
-        _ = await wait { model.isOnline && model.synced }
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.text == "while offline" }.count, 1)
-        XCTAssertEqual(model.state.messages["t-running"]?.first { $0.text == "while offline" }?.delivery, .failed)
+        let went = await wait { self.owned(model, client).first?.delivery == .accepted }
+        XCTAssertTrue(went)
+        XCTAssertEqual(owned(model, client).count, 1)
+        XCTAssertEqual(sends(client).count, 1)
     }
 
     /// The owner's sends with this client ID that reached the mock, in order.
@@ -1926,29 +1927,27 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(second.toast)
     }
 
-    func testAFailedVoiceNoteSurvivesARelaunchAndAClearedCacheAndSendsAgain() async throws {
+    func testAVoiceNoteThatWaitsSurvivesARelaunchAndAClearedCacheAndGoes() async throws {
         let first = model()
         first.send(text: "", topic: "t-running", attachments: [voiceNote()])
-        let failed = await wait { first.state.messages["t-running"]?.last?.delivery == .failed }
-        XCTAssertTrue(failed)
+        let waits = await wait { first.state.messages["t-running"]?.last?.isHeld == true }
+        XCTAssertTrue(waits)
         first.flush()
         // The system clears the caches while the app is gone.
         try FileManager.default.removeItem(at: directory.appendingPathComponent("blobs"))
         let second = model()
         let note = try XCTUnwrap(second.state.messages["t-running"]?.last)
         XCTAssertEqual(note.kind, .voice)
-        XCTAssertEqual(note.delivery, .failed)
+        XCTAssertTrue(note.isHeld)
         let local = try XCTUnwrap(note.blobs.first?.id)
         XCTAssertNotNil(second.blobs.url(local), "its audio is kept until sent or discarded")
         second.start()
-        _ = await wait { second.isOnline && second.synced }
-        second.resend(note)
         let sent = await wait {
             second.state.messages["t-running"]?.contains { $0.kind == .voice && $0.from == .owner && $0.delivery == .accepted } == true
         }
         XCTAssertTrue(sent)
         let voices = second.state.messages["t-running"]?.filter { $0.from == .owner && $0.kind == .voice && $0.history != true } ?? []
-        XCTAssertEqual(voices.count, 1, "sent once, the failed copy replaced")
+        XCTAssertEqual(voices.count, 1, "sent once, in its place")
         let blob = try XCTUnwrap(voices.first?.blobs.first?.id)
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(second.blobs.url(blob))), voiceNote().data, "shown from this device's copy")
         XCTAssertNil(second.blobs.url(local), "the kept copy goes once Vendetta has it")
@@ -1956,10 +1955,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(kept, [])
     }
 
-    func testDiscardingAFailedVoiceNoteLetsGoOfItsAudio() async throws {
+    func testCancellingAVoiceNoteThatWaitsLetsGoOfItsAudio() async throws {
         let model = model()
         model.send(text: "", topic: "t-running", attachments: [voiceNote()])
-        _ = await wait { model.state.messages["t-running"]?.last?.delivery == .failed }
+        _ = await wait { model.state.messages["t-running"]?.last?.isHeld == true }
         let note = try XCTUnwrap(model.state.messages["t-running"]?.last)
         let local = try XCTUnwrap(note.blobs.first?.id)
         XCTAssertNotNil(model.blobs.url(local))

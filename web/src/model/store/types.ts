@@ -244,6 +244,12 @@ export function currentPath(): NetworkPath {
 /** A send whose connection dropped before Vendetta confirmed it: shown failed, to send again by hand. */
 export const UNCONFIRMED = "Not confirmed";
 /** Why a send whose chat the server just started without did not go. */
+/** Why a message whose attachment changed or went since does not go. */
+export const UNREADABLE = "Its attachment can't be read.";
+
+/** The press that takes a waiting prompt back before the agent has it. */
+export const CANCEL_WAITING = "n:cancel";
+
 export const CHAT_AWAY = "Its chat was away. Not sent.";
 /** A send Vendetta lost in a restart, as `lost` names it. */
 export type LostSend = { client_id: string; id: string; topic?: string | null };
