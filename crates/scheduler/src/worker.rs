@@ -129,7 +129,9 @@ pub(crate) fn run(
             last_minute = Some(minute);
             last_second = Some(now);
         }
-        thread::sleep(Duration::from_millis(200));
+        // To the next second, which is all a pass looks at.
+        let into = Utc::now().timestamp_subsec_millis().min(999);
+        thread::sleep(Duration::from_millis(u64::from(1000 - into)));
     }
     Ok(())
 }
