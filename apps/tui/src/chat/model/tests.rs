@@ -394,25 +394,64 @@ fn a_message_a_second_restart_loses_as_its_file_goes_up_again_still_goes() {
     assert_eq!(sends(&mut model), 1, "after the second");
 }
 
+fn texts(model: &mut Model) -> Vec<String> {
+    let frames = sent(model).into_iter().filter(|f| f["type"] == "send");
+    frames
+        .map(|f| f["text"].as_str().unwrap_or("").to_owned())
+        .collect()
+}
+
+/// Over the chooser's end too, each once and in the order written; one cancelled never goes.
 #[test]
-fn a_send_made_offline_says_it_was_not_sent() {
+fn messages_written_offline_wait_and_go_once_in_order() {
+    let folder = tempfile::tempdir().unwrap();
+    let waiting = || crate::chat::waiting::Waiting::at(folder.path().join("waiting"));
+    let shot = folder.path().join("shot.png");
+    std::fs::write(&shot, b"\x89PNG\r\n\x1a\nbytes").unwrap();
+    let mut file = crate::chat::attach::Attachment::from_path(&shot).unwrap();
+    file.temporary = true;
+    let clip = self::file(folder.path(), "clip.mp4", b"a clip");
+
     let mut model = online(&fixture("sync.json")[..1]);
+    model.waiting = waiting();
     model.apply(Incoming::Link(Link::Waiting(0.5)));
-    let client = model.send("t1", "hi", None, &[], &[]).unwrap();
-    let message = model.chat.find_local(&client).unwrap();
-    assert_eq!(message.error.as_deref(), Some("Offline. Not sent."));
-    assert!(!model.may_run_twice(message));
-    // Back online it says so still, and goes only when it is sent again.
-    model.apply(Incoming::Link(Link::Online));
-    let sends = |model: &mut Model| {
-        let frames = sent(model).into_iter();
-        frames.filter(|frame| frame["type"] == "send").count()
-    };
-    assert_eq!(sends(&mut model), 0);
-    let message = model.chat.find_local(&client).unwrap().clone();
-    assert_eq!(message.error.as_deref(), Some("Offline. Not sent."));
-    model.send_again(&message);
-    assert_eq!(sends(&mut model), 1);
+    model.outbox.clear();
+    let photo = model.send("t1", "one", None, &[file], &[]).unwrap();
+    model.send("t1", "two", None, &[clip], &[]);
+    model.send("t1", "three", None, &[], &[]);
+    let regretted = model.send("t1", "never", None, &[], &[]).unwrap();
+    let message = model.chat.find_local(&photo).unwrap();
+    assert!(message.is_held() && message.error.is_none());
+    assert!(!shot.exists(), "the clipboard's copy is kept with it");
+    let regretted = model.chat.find_local(&regretted).unwrap().clone();
+    model.cancel_waiting(&regretted);
+    assert!(texts(&mut model).is_empty());
+    drop(model);
+
+    let mut again = Model::new(None);
+    again.waiting = waiting();
+    again.apply(Incoming::Link(Link::Online));
+    again.apply(Incoming::Frame(fixture("sync.json")[0].clone()));
+    let frames = sent(&mut again);
+    let sends: Vec<_> = frames.iter().filter(|f| f["type"] == "send").collect();
+    assert_eq!(sends.len(), 1, "the clip goes up first");
+    assert_eq!(
+        (&sends[0]["text"], &sends[0]["client_id"]),
+        (&json!("one"), &json!(photo))
+    );
+    assert!(sends[0]["attachments"][0]["data"].is_string());
+    let upload = frames.iter().find(|f| f["type"] == "upload_start").unwrap();
+    let id = upload["upload"].as_str().unwrap().to_owned();
+    // The link drops as it goes up: it waits, and goes on.
+    again.apply(Incoming::Link(Link::Waiting(0.5)));
+    again.apply(Incoming::Link(Link::Online));
+    let size = upload["size"].as_u64().unwrap();
+    assert_eq!(texts(&mut again), ["one"], "unanswered, once more");
+    again.apply(status(&id, size, size, true));
+    assert_eq!(texts(&mut again), ["two", "three"]);
+    drop(again);
+    let (left, _) = waiting().take(|_| true);
+    assert!(left.is_empty(), "each went");
 }
 
 /// A live message's ID is its own server's; a reply, and Send again on it, name its entry too.

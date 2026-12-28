@@ -132,10 +132,10 @@ pub(crate) fn own_entries(
     let failed = message.delivery == Some(Delivery::Failed);
     let rejected = message.delivery == Some(Delivery::Rejected);
     if message.receipt == Some(Receipt::Waiting) && !failed && !rejected {
-        if working {
+        if working && !message.is_held() {
             out.push(entry("Send now · stops the agent's turn", Act::SendNow));
         }
-        if message.cancellable {
+        if message.cancellable || message.is_held() {
             out.push(entry("Cancel · it is never sent", Act::Cancel));
         }
     }

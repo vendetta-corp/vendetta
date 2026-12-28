@@ -496,8 +496,8 @@ export class SendingSlice {
 
   saveKept(this: AppStore) {
     if (!this.keptReady) return;
-    // One that waits for its server is nowhere else: it stays until it goes or is cancelled.
-    const waits = (id: string) => chat.asideHeld(this.state, id) || chat.held(this.state).some((held) => held.clientId === id);
+    // One never written to its server is nowhere else: it stays until it goes, fails, or is cancelled.
+    const waits = (id: string) => !!chat.findLocal(this.state, id)?.unsent || chat.asideHeld(this.state, id);
     const { dropped } = boundKept(this.kept.filter((note) => !waits(note.clientId)), Date.now());
     const gone = new Set(dropped);
     this.kept = this.kept.filter((note) => !gone.has(note));

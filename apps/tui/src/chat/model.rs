@@ -224,6 +224,9 @@ pub(crate) struct Model {
     opening_media: HashSet<String>,
     /// In-flight `tool_detail` requests by `request` ID.
     tool_detail_requests: HashMap<String, ToolAsk>,
+    /// Messages that wait for their server, and whether those of chats not listed were told.
+    pub waiting: super::waiting::Waiting,
+    others_told: bool,
     /// Images whose preview was asked for.
     previews_asked: HashSet<String>,
     /// What arrived for the view to open or preview, taken by it.
@@ -285,6 +288,8 @@ impl Model {
             fetching: HashMap::new(),
             opening_media: HashSet::new(),
             tool_detail_requests: HashMap::new(),
+            waiting: super::waiting::Waiting::default(),
+            others_told: false,
             previews_asked: HashSet::new(),
             arrived: Vec::new(),
             open_folder: crate::chat::attach::folder("open"),
@@ -421,6 +426,7 @@ impl Model {
             // Sends the old connection carried hear nothing more: each goes
             // again once on the next; one that already did waits as failed.
             self.unanswered.retain(|_, held| !held.again);
+            self.hold_uploading();
             let keep = self.held();
             if !self.chat.fail_unconfirmed_except(&keep).is_empty() {
                 changed.open = true;
@@ -456,6 +462,7 @@ impl Model {
             self.link = link;
             changed.open |= self.send_unanswered();
             self.resume_uploads();
+            self.send_waiting();
             // Agents may have changed while away: each chat asks again.
             self.commands.clear();
             self.people.clear();
@@ -617,6 +624,10 @@ impl Model {
                 changed.merge(self.upload_status(event));
             }
         }
+        if frame["type"] == "snapshot" {
+            self.take_waiting();
+        }
+        self.send_waiting();
         if let Some((names, since)) = self.wanted.clone() {
             if let Some(topic) = self.topic_of(&names) {
                 self.wanted = None;

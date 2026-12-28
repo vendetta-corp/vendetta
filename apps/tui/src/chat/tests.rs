@@ -1897,6 +1897,14 @@ fn an_open_message_menu_follows_its_message_and_closes_once_it_is_gone() {
     press(&mut view, KeyCode::Enter);
     typed(&mut view, "plant the beans");
     press(&mut view, KeyCode::Enter);
+    let waits = view.model.chat.list("t1").last().unwrap().clone();
+    let labels = |message| -> Vec<String> {
+        let entries = actions::own_entries(message, true, false, false);
+        entries.into_iter().map(|e| e.label).collect()
+    };
+    assert_eq!(labels(&waits), ["Cancel · it is never sent"]);
+    let client = waits.client_id.clone().unwrap();
+    view.model.chat.fail_local(&client, "Refused");
     let failed = view.model.chat.list("t1").last().unwrap().clone();
     assert_eq!(failed.delivery, Some(Delivery::Failed));
     view.menu = Some(actions::Menu {

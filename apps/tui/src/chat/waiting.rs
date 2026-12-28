@@ -1,0 +1,222 @@
+//! The owner's messages that wait for their server, kept over the chooser's end: a file each, mode
+//! 0600, in `tui-waiting/` in the state directory, another computer's in a folder of their own, with
+//! their clipboard images. A file goes as its message is written, cancelled, or fails. The chooser
+//! that shows a message holds its file's lock, so of several open ones a single one sends it.
+use super::attach::{self, Attachment};
+use super::hosts::COORDINATOR;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+/// One message, as the owner wrote it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Waited {
+    pub topic: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attachment>,
+    pub ts: i64,
+}
+
+#[derive(Default)]
+pub(crate) struct Waiting {
+    /// Where they are kept; none in tests that keep nothing.
+    dir: Option<PathBuf>,
+    /// Those this chooser shows, by client ID, each with its locked file where one could be kept.
+    held: HashMap<String, Option<File>>,
+}
+
+impl Waiting {
+    pub(crate) fn at(dir: PathBuf) -> Self {
+        Self {
+            dir: Some(dir),
+            held: HashMap::new(),
+        }
+    }
+
+    /// Those for the server on `host`, by its id; this computer's without.
+    pub(crate) fn of_state(host: Option<&str>) -> Self {
+        let folder = match host {
+            None => "tui-waiting".to_owned(),
+            Some(id)
+                if id == COORDINATOR
+                    || vendetta_protocol::rpc::coordinator::valid_worker_id(id) =>
+            {
+                format!("tui-waiting-{id}")
+            }
+            Some(_) => return Self::default(),
+        };
+        Self::at(vendetta_protocol_rt::state_directory().join(folder))
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// Whether the message is kept over the chooser's end.
+    pub(super) fn keeps(&self, client_id: &str) -> bool {
+        matches!(self.held.get(client_id), Some(Some(_)))
+    }
+
+    /// Moves a clipboard image, which goes with the chooser, beside the message's file.
+    pub(super) fn keep_file(&self, client_id: &str, index: usize, file: &mut Attachment) {
+        let Some(dir) = self.dir.as_ref().filter(|_| file.temporary) else {
+            return;
+        };
+        let kept = dir.join(format!("{client_id}-{index}.png"));
+        let copied = kept != file.path
+            && vendetta_protocol_rt::private_state_directory(dir).is_ok()
+            && std::fs::read(&file.path)
+                .is_ok_and(|bytes| vendetta_safe_fs::write_private_new(&kept, &bytes).is_ok());
+        if copied {
+            file.discard();
+            file.path = kept;
+        }
+    }
+
+    /// Keeps a message until [`Self::forget`]; false when it is only held while the chooser runs.
+    pub(super) fn keep(&mut self, client_id: &str, message: &Waited) -> bool {
+        if !self.held.contains_key(client_id) {
+            let file = self.dir.as_ref().and_then(|dir| {
+                vendetta_protocol_rt::private_state_directory(dir).ok()?;
+                write(dir, client_id, message).ok()
+            });
+            self.held.insert(client_id.to_owned(), file);
+        }
+        self.dir.is_none() || self.keeps(client_id)
+    }
+
+    pub(super) fn forget(&mut self, client_id: &str) {
+        if let Some(Some(_)) = self.held.remove(client_id)
+            && let Some(dir) = &self.dir
+        {
+            let _ = std::fs::remove_file(path(dir, client_id));
+        }
+    }
+
+    /// The messages no open chooser shows, in the order written: those whose chat is `listed`,
+    /// which this one shows from now on, and how many wait for another.
+    pub(super) fn take(&mut self, listed: impl Fn(&str) -> bool) -> (Vec<(String, Waited)>, usize) {
+        let (mut taken, mut others) = (Vec::new(), 0);
+        let entries = (self.dir.as_ref()).and_then(|dir| std::fs::read_dir(dir).ok());
+        for entry in entries.into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|name| name.to_str());
+            let Some(id) = name.and_then(|name| name.strip_suffix(".json")) else {
+                continue;
+            };
+            if self.held.contains_key(id) {
+                continue;
+            }
+            let Some((file, message)) = claim(&path) else {
+                continue;
+            };
+            if listed(&message.topic) {
+                self.held.insert(id.to_owned(), Some(file));
+                taken.push((id.to_owned(), message));
+            } else {
+                others += 1;
+            }
+        }
+        taken.sort_by(|(a, one), (b, other)| (one.ts, a).cmp(&(other.ts, b)));
+        (taken, others)
+    }
+}
+
+fn path(dir: &Path, client_id: &str) -> PathBuf {
+    dir.join(format!("{client_id}.json"))
+}
+
+/// Locked before it has its name, so no other chooser takes it.
+fn write(dir: &Path, client_id: &str, message: &Waited) -> anyhow::Result<File> {
+    let new = dir.join(format!("{client_id}.new"));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new)?;
+    let kept = (|| {
+        file.lock()?;
+        file.write_all(&serde_json::to_vec(message)?)?;
+        file.sync_all()?;
+        std::fs::rename(&new, path(dir, client_id))?;
+        Ok(file)
+    })();
+    if kept.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    kept
+}
+
+/// The message at `path`, locked; none while another chooser shows it, or once it went.
+fn claim(path: &Path) -> Option<(File, Waited)> {
+    let file = File::open(path).ok()?;
+    file.try_lock().ok()?;
+    // Sent and removed as this one waited to read it.
+    if file.metadata().ok()?.nlink() == 0 {
+        return None;
+    }
+    let message = serde_json::from_reader(&file).ok()?;
+    Some((file, message))
+}
+
+/// Why a message whose file is gone does not go.
+pub(super) fn missing(file: &Attachment, error: &std::io::Error) -> String {
+    format!("Could not read {}: {error}", file.name)
+}
+
+/// The clipboard images a message keeps with it.
+pub(super) fn temporary(files: &[Attachment]) -> Vec<attach::Attachment> {
+    files.iter().filter(|a| a.temporary).cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(topic: &str, ts: i64) -> Waited {
+        Waited {
+            topic: topic.into(),
+            text: format!("words {ts}"),
+            reply_to: Some("m7".into()),
+            mentions: vec![("task".into(), "9".into())],
+            files: Vec::new(),
+            ts,
+        }
+    }
+
+    #[test]
+    fn a_message_is_kept_0600_and_one_chooser_takes_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().join("state").join("tui-waiting");
+        let mut first = Waiting::at(dir.clone());
+        assert!(first.keep("c2", &message("t1", 2)));
+        assert!(first.keep("c1", &message("t1", 1)));
+        assert!(first.keep("c3", &message("gone", 3)));
+        let mode = std::fs::metadata(path(&dir, "c1"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // Open still, it alone sends them.
+        let mut second = Waiting::at(dir.clone());
+        assert_eq!(second.take(|_| true), (Vec::new(), 0));
+        first.forget("c2");
+        drop(first);
+        let (taken, others) = second.take(|topic| topic == "t1");
+        assert_eq!(taken, [("c1".to_owned(), message("t1", 1))]);
+        assert_eq!(others, 1, "its chat isn't listed");
+        second.forget("c1");
+        drop(second);
+        let (taken, _) = Waiting::at(dir).take(|_| true);
+        assert_eq!(taken, [("c3".to_owned(), message("gone", 3))]);
+    }
+}

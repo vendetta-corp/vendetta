@@ -115,8 +115,8 @@ with **Allow once** and **Deny**.
 ::still{slug=still-approval-focus}
 
 If the device can't reach the host, a bar says **Reconnecting…** and then
-**Offline · tap to retry**. A message you send then reads **Offline. Not sent.** with
-**Retry**; nothing is sent again by itself.
+**Offline · tap to retry**. A message you send then
+waits, and goes by itself once the host answers.
 
 ### See and revoke devices
 

@@ -876,6 +876,9 @@ device's `welcome` or `snapshot`, and again whenever a restart finds more. The
 device sends each again under the same `client_id`, with its attachments, and it
 runs; one it can no longer send shows as not sent.
 
+A client that can't reach the server keeps the message and sends it, once, when it can, each chat's in the
+order written. It keeps no time limit: the server never had it.
+
 Clients send an unanswered text send, `stop`, or `interrupt` again once when
 they reconnect, under the same ID, and a send with attachments too, under its
 uploads' same IDs: an upload the server still holds whole needs no bytes again.

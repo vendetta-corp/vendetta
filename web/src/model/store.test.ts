@@ -932,9 +932,10 @@ describe("kept voice notes", () => {
 
   it("keeps every one that waits for its server", async () => {
     const { store } = await synced();
-    Object.assign(store, { link: { kind: "waiting" } });
+    Object.assign(store, { link: { kind: "waiting" }, session: { send: () => true, sendChecked: async () => "notSent" } });
     for (let i = 0; i < 22; i++) store.send("", "t1", undefined, [note]);
-    const first = store.state.messages.t1.find((m) => m.receipt === "waiting")!.clientId;
+    await vi.waitFor(() => expect(store.state.messages.t1.filter((m) => m.receipt === "waiting")).toHaveLength(22));
+    const first = store.state.messages.t1[0].clientId;
     store.keepVoice("t1", note, "Not sent");
     expect(keptSaves.at(-1)).toHaveLength(23);
     expect(removedBlobs).not.toContain(`local-${first}-0`);
