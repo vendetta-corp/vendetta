@@ -361,7 +361,7 @@ final class LiveLogTests: XCTestCase {
         log.share(true)
         let model = await opened("c-ana")
         XCTAssertEqual(shown(model), ["This is the garden", "Plant the beans in May."])
-        let blob = try XCTUnwrap(model.feed(topic).log?.drawn?.rows.shown.first?.blobs.first)
+        let blob = try XCTUnwrap(drawn(model).rows.flatMap(\.messages).flatMap(\.blobs).first)
         let url = await model.blobURL(blob.id)
         XCTAssertNotNil(UIImage(data: try Data(contentsOf: XCTUnwrap(url))))
         XCTAssertEqual(log.asks("file").first?["args"]["chat"].string, "c-ana")
@@ -376,7 +376,7 @@ final class LiveLogTests: XCTestCase {
         // They share it no longer: its rows go from the screen.
         log.share(false)
         await wait("no longer shared") {
-            model.feed(self.topic).log?.drawn?.says.instead?.title == "This chat is no longer shared with you"
+            model.feed(self.topic).log?.live?.says.instead?.title == "This chat is no longer shared with you"
         }
         XCTAssertEqual(shown(model), [])
         // The app's next start has no picture of it.
