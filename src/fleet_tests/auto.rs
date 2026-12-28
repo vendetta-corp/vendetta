@@ -469,6 +469,16 @@ fn a_project_without_a_remote_stays_with_the_computers_that_have_it() {
     }
     // Chats goes on in turn.
     assert_eq!(turn(&a), "b");
+
+    // One the coordinator has not heard of yet is no computer's that lacks it:
+    // each is asked, and says so itself.
+    launch["project_id"] = json!("local:elsewhere");
+    let error = format!("{:#}", a.try_owner("create_agent", launch).unwrap_err());
+    assert!(
+        ["On a: ", "On b: "].iter().all(|on| error.contains(on))
+            && !error.contains("it lacks the project"),
+        "{error}"
+    );
 }
 
 /// A sandbox that has the name from before is never taken for any computer.

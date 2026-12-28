@@ -420,7 +420,8 @@ The answer's `place` names the one picked.
 - **Who takes a turn:** every worker that is linked and up to date, on whose host the harness is
   installed, signed in, and allowed by the [placement rules](#placement-rules). Without
   `--provider` that is the role's harness, else the default of the worker you ask. One without the
-  project clones it first; a project with no remote stays with the workers that have it. Hosts
+  project clones it first; a project with no remote stays with the workers that have it,
+  and while none is known to, each is asked. Hosts
   that workers made, their sandboxes, and runs never take one.
 - **Signed in** is known of Claude Code and Codex. Another harness counts as signed in.
 - **Picked once:** when the worker says it can't (the harness is missing or signed out, or its
