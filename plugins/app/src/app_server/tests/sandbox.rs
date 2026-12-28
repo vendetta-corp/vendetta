@@ -330,16 +330,12 @@ fn a_sandbox_agents_chat_follows_its_sandbox() {
     sandbox.lock().unwrap().refuse = true;
     write(
         &mut socket,
-        json!({"type": "send", "client_id": "refused", "topic": chat, "text": "buy milk"}),
+        json!({"type": "send", "client_id": "waits", "topic": chat, "text": "buy milk"}),
     );
-    let refused = socket.until(&mut seen, "the refusal", |f| {
-        f["type"] == "outcome" && f.get("reason").is_some()
+    socket.until(&mut seen, "why it waits", |f| {
+        f.to_string()
+            .contains("Waiting: the sandbox groceries cannot be reached")
     });
-    assert_eq!(refused["outcome"], "rejected");
-    assert_eq!(
-        refused["reason"],
-        "Nothing was submitted. The sandbox groceries cannot be reached."
-    );
     sandbox.lock().unwrap().refuse = false;
     write(
         &mut socket,
@@ -352,6 +348,9 @@ fn a_sandbox_agents_chat_follows_its_sandbox() {
             .any(|call| call["text"] == "buy bread")
             .then_some(())
     });
+    let sent = worker.called("send_message");
+    let sent: Vec<_> = sent.iter().map(|call| &call["text"]).collect();
+    assert_eq!(sent[sent.len() - 2..], ["buy milk", "buy bread"]);
 
     sandbox.lock().unwrap().vanish = true;
     write(

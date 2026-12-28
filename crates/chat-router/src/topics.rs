@@ -1308,13 +1308,22 @@ impl Router {
 
     /// The history entry that records conversation `key`'s agent as exited.
     pub(super) fn exit_entry(&mut self, key: &str) -> Result<Option<Value>> {
+        self.history_entry(key, |entry| entry["exited"] == true)
+    }
+
+    /// The history entry of conversation `key` that `is` one looked for.
+    pub(super) fn history_entry(
+        &mut self,
+        key: &str,
+        is: impl Fn(&Value) -> bool,
+    ) -> Result<Option<Value>> {
         let mut listed = self.call("list_history", json!({"conversation_key": key}))?;
         Ok(listed["entries"]
             .as_array_mut()
             .and_then(|entries| {
                 entries
                     .iter_mut()
-                    .find(|entry| entry["conversation_key"] == key && entry["exited"] == true)
+                    .find(|entry| entry["conversation_key"] == key && is(entry))
             })
             .map(Value::take))
     }

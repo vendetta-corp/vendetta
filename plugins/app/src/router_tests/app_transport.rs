@@ -572,8 +572,8 @@ fn another_workers_question_and_approval_are_answered_on_a_workers_own_app() {
     assert_eq!(allowed[0]["approval_id"], "a".repeat(32));
 }
 
-/// A chat of a run's agent takes a message, and once the run ended and its
-/// worker left the fleet, one sent again reaches no agent and says why.
+/// A chat of a run's agent takes a message. One sent again waits while the run can't be reached,
+/// and once its worker left the fleet it reaches no agent and says why.
 #[test]
 fn a_message_to_a_run_that_ended_goes_nowhere_and_says_so() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
@@ -606,23 +606,27 @@ fn a_message_to_a_run_that_ended_goes_nowhere_and_says_so() {
     app_text(&hub, &topic, "to the run");
     router.tick().unwrap();
     assert_eq!(sent(), 1);
-    // What the chat says of one sent while the run is `state`, or gone.
-    let mut again = |workers: Value| {
+    let mut until = |workers: Value, field: &str, value: &str| {
         harness.lock().agents.clear();
         harness.lock().workers = Some(json!({ "workers": workers }));
-        router.tick().unwrap();
-        app_text(&hub, &topic, "again");
-        router.tick().unwrap();
-        let said = app_messages(&hub).pop().unwrap();
-        assert_eq!(said["outcome"], "rejected", "{said}");
-        said["reason"].as_str().unwrap().to_owned()
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            router.tick().unwrap();
+            let said = app_messages(&hub).pop().unwrap();
+            if said["text"] == "again" && said[field] == value {
+                return said["reason"].as_str().unwrap().to_owned();
+            }
+            assert!(std::time::Instant::now() < end, "{said}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     };
-    let away = again(json!([worker("unreachable")]));
+    app_text(&hub, &topic, "again");
+    let away = until(json!([worker("unreachable")]), "receipt", "waiting");
     assert!(
         away.contains("github-fix, which can't be reached"),
         "{away}"
     );
-    let ended = again(json!([]));
+    let ended = until(json!([]), "outcome", "rejected");
     assert!(ended.contains("conversation is gone"), "{ended}");
     assert_eq!(sent(), 1);
 }

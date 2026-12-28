@@ -296,6 +296,10 @@ dropped, waits and says so. It goes by itself, once and in the order you sent it
 the messaging service restarts. `/stop`, or Stop in the apps, takes it back before it goes.
 A message to a deleted chat is refused.
 
+A message waits the same way for an agent that can't take it yet: its sandbox isn't linked or is being updated,
+its computer is away, or the agent is still starting, as right after Vendetta restarted. In the
+apps the message shows what it waits for, with Cancel.
+
 ## Stopping and deleting
 
 - `/stop`, crashes, and the [idle timeout](agents.md#idle-timeout) keep the conversation

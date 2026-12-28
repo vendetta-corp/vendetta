@@ -58,6 +58,12 @@ test("another check run in between leaves the list as it was, and has its own", 
   expect(other.at(-1)!.lines).toEqual(["test e2e/x.spec.ts --project=chrome --last-failed x"]);
 });
 
+test("a shard's failed tests run again unsharded, by its own arguments", () => {
+  const part = (k: number) => ["e2e/x.spec.ts", `--shard=${k}/4`];
+  const ran = run({ args: part(3), fails: [null, null, ["x"]] }, { args: part(4) }, { args: [...part(3), "--failed"] });
+  expect(ran.at(-1)!.lines).toEqual(["test e2e/x.spec.ts --last-failed x"]);
+});
+
 test("a rerun that fails leaves what it failed", () => {
   const ran = run({ args: [], fails: [["a", "b"]] }, { args: ["--failed"], fails: [["b"]] }, { args: ["--failed"] });
   expect(ran.at(-1)!.lines).toEqual(["test --last-failed b"]);

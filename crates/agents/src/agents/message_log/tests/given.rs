@@ -672,6 +672,7 @@ fn kept(command: bool) -> inbox::Kept {
         given_ms: None,
         starts_by: None,
         starts: None,
+        about: Vec::new(),
         cancelled: false,
         files: Vec::new(),
         recordings: Vec::new(),
@@ -1745,4 +1746,61 @@ fn a_chat_the_log_does_not_take_leaves_the_others_theirs() {
     assert!(!keeper.read_first(&named.codex, &named.key).unwrap());
     assert_eq!(named.messages(&keeper), [(None, State::Read)]);
     assert!(keeper.unread.is_empty());
+}
+
+fn update(says: &str) -> (String, inbox::Kept) {
+    use crate::agents::relay::{About, Part};
+    let opening = vendetta_protocol::prompt_lines::TEAM_UPDATE;
+    let text = format!("{opening}\n\n- {says}");
+    let about = About {
+        from: opening.len() + 1,
+        to: text.len(),
+        members: vec![(says.to_owned(), says.to_owned())],
+        part: Part::News,
+    };
+    let kept = inbox::Kept {
+        origin: vendetta_protocol::prompt_lines::Own::TeamUpdate.origin(),
+        owners: false,
+        about: vec![about],
+        ..kept(false)
+    };
+    (text, kept)
+}
+
+#[test]
+fn an_update_joins_the_one_that_waits_and_never_one_that_is_being_given() {
+    let desk = Desk::new("log-updates-join");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let key = session_key(&agent);
+    let (one, kept) = update("one");
+    let taken = inbox::accept(&key, "update-1", &one, &kept).unwrap();
+    // Read by the thread that is about to give it, as the next one comes.
+    let (two, its) = update("two");
+    let both = inbox::join(&key, &two, &its).unwrap().unwrap();
+    assert_eq!(both.request, "update-1");
+    assert!(both.text.contains("- one") && both.text.contains("- two"));
+    assert_eq!(both.kept.about.len(), 2);
+    // Its words are others now: nothing goes, and it is read anew.
+    let mut early = Sending::kept(taken.clone(), false);
+    assert!(early.give(&agent, &start, &one).is_err());
+    assert_eq!(state("update-1").0, State::Waiting);
+    // Nor is it over, or cut, by what was read before.
+    assert!(!inbox::over(&taken).unwrap());
+    assert!(inbox::rewrite(&taken, "cut", Vec::new()).unwrap().is_none());
+    // On its way it takes no more: the next has a row of its own.
+    let mut send = Sending::kept(both.clone(), false);
+    send.give(&agent, &start, &both.text).unwrap().unwrap();
+    let (three, its) = update("three");
+    assert!(inbox::join(&key, &three, &its).unwrap().is_none());
+    assert!(!inbox::over(&both).unwrap());
+    inbox::accept(&key, "update-3", &three, &its).unwrap();
+    assert_eq!(state("update-3").0, State::Waiting);
+    // Behind another's message it has one too, so that their order stays.
+    let owners = self::kept(false);
+    inbox::accept(&key, "device-1", "words", &owners).unwrap();
+    let (four, its) = update("four");
+    assert!(inbox::join(&key, &four, &its).unwrap().is_none());
+    drop(send);
 }
