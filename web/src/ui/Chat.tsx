@@ -8,11 +8,12 @@ import { terminalApproval } from "../kit/approval";
 import { isResolvedMenu, showsButtons } from "../kit/question";
 import { type RowFacts, outOfReach, rowLook } from "../kit/rowLook";
 import { sandboxDownNote } from "../kit/connect";
+import { kept } from "../kit/kept";
 import { fileKey } from "../kit/projectFiles";
 import { type ChatAction as ShareAction, allows, groupTitle, inputBlocked } from "../kit/sharing";
 import type * as Wire from "../kit/wire";
 import { type Outgoing, store, useApp, voiceModeOn } from "../model/store";
-import { chatMedia } from "../model/viewer";
+import { type ViewerItem, chatMedia } from "../model/viewer";
 import { ConnectionBanner, FindBar, ListenBar } from "./Bars";
 import { ChatPictureDialog } from "./ChatPicture";
 import { Composer, prepareFiles } from "./Composer";
@@ -148,8 +149,15 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   // the composer, not in the list: as the kit works them out, again only as they change.
   // Days follow the reader's calendar: a new zone works them out again.
   const zone = chat.readerZone();
+  // A row that reads as it did stays the same object, so it is not drawn again; the times it shows are of the zone.
+  const last = useRef<{ topic?: string; zone: string; drawn: chat.ChatRows }>(undefined);
   const drawn = useMemo(
-    () => chat.rows(store.state, topic, { rows: shown, showThinking, showToolCalls, showLiveDiffs, running, mode: chatMode }),
+    () => {
+      const held = last.current?.topic === topic && last.current?.zone === zone ? last.current.drawn : undefined;
+      const drawn = chat.rows(store.state, topic, { rows: shown, showThinking, showToolCalls, showLiveDiffs, running, mode: chatMode }, held);
+      last.current = { topic, zone, drawn };
+      return drawn;
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [list, topic, shown, showThinking, showToolCalls, showLiveDiffs, running, zone, chatMode],
   );
@@ -163,7 +171,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const counting = useRef({ showThinking, showToolCalls, showLiveDiffs, mode: chatMode });
   counting.current = { showThinking, showToolCalls, showLiveDiffs, mode: chatMode };
   const lines = useMemo(() => linesUnder(drawn.lines), [drawn]);
-  const gallery = useMemo(() => chatMedia(logged ? chat.drawnMedia(store.state, topic) : (all ?? []), topic), [list, topic]);
+  const pictures = useRef<ViewerItem[]>(undefined);
+  const gallery = useMemo(() => (pictures.current = kept(pictures.current, chatMedia(logged ? chat.drawnMedia(store.state, topic) : (all ?? []), topic))), [list, topic]);
   const { found, foundRuns } = useMemo(() => {
     const runs = new Map<string, string>();
     const q = finding?.trim().toLowerCase();

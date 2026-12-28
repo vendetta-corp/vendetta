@@ -716,7 +716,8 @@ export const MessageRow = memo(function MessageRow({
   const canListen = !!message.mayBeSpoken;
   // Read aloud as the chat shows it: without its tool lines while the chat hides them.
   const listen = () => store.speaker.speak(message, chat.spokenText(store.state, message, store.toolCallsShown), chat.narrationText(store.state, message));
-  const markable = message.blobs.find((b) => markableItems(message.topic, b.id))?.id;
+  // Asks for the whole chat's media: only once its menu opens.
+  const markable = menu.at ? message.blobs.find((b) => markableItems(message.topic, b.id))?.id : undefined;
   const toggle = preview ? undefined : () => store.toggleCollapsed(message.id);
   const onLink: LinkHandler = (href) => {
     // `@Photo N` is the message's own Nth attachment: the viewer opens on it.

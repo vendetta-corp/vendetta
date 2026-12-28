@@ -1,6 +1,7 @@
 // Chat row presentation, previews, queued cards, plan bars, quotes, and calendar days.
 import * as kit from "../rust";
 import { type AgentState, type ChatRow, type Message, type Resolution, type Topic, needsAttention } from "../models";
+import { kept } from "../kept";
 import type * as Wire from "../wire";
 import type { LogLine } from "../log";
 import { type ChatState, engineReading } from "./engine";
@@ -304,12 +305,36 @@ export function dayStarts(messages: readonly Pick<Message, "ts">[]): number[] {
 
 const NO_ROWS: ChatRows = { start: 0, earlier: false, shown: [], rows: [], interrupted: new Set(), looks: new Map(), days: [], routine: new Map() };
 
-/** What a chat draws: the window of its newest `options.rows` rows, each running turn's responses on their own, albums, question threads, the running turn's status, and where "Interrupted" marks go. */
-export function rows(state: ChatState, topic: string | undefined, options: RowsOptions): ChatRows {
+/** What a chat draws: the window of its newest `options.rows` rows, each running turn's responses on their own, albums, question threads, the running turn's status, and where "Interrupted" marks go. What reads as in `last` is the same object as there. */
+export function rows(state: ChatState, topic: string | undefined, options: RowsOptions, last?: ChatRows): ChatRows {
   const engine = engineReading(state);
   if (!engine) return NO_ROWS;
-  return chatRows(JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(drawnSpan(state, topic))))));
+  const drawn = chatRows(JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(drawnSpan(state, topic))))));
+  return last ? keptRows(last, drawn) : drawn;
 }
+
+/** `next` with the messages and looks that read as in `last` the same objects as there, so only a row that changed is drawn again. */
+function keptRows(last: ChatRows, next: ChatRows): ChatRows {
+  const before = new Map(last.shown.map((m) => [m.id, m]));
+  const shown = next.shown.map((m) => kept(before.get(m.id), m));
+  const now = new Map(shown.map((m) => [m.id, m]));
+  return {
+    ...next,
+    shown,
+    rows: next.rows.map((row) => ({ ...row, message: now.get(row.message.id) ?? row.message })),
+    looks: keptLooks(last.looks, next.looks),
+    routine: new Map(
+      [...next.routine].map(([id, run]) => {
+        const old = last.routine.get(id);
+        if (!old) return [id, run];
+        const held = new Map(old.messages.map((m) => [m.id, m]));
+        return [id, { ...run, messages: run.messages.map((m) => kept(held.get(m.id), m)), looks: keptLooks(old.looks, run.looks) }];
+      }),
+    ),
+  };
+}
+
+const keptLooks = (last: Map<string, MessageLook>, next: Map<string, MessageLook>) => new Map([...next].map(([id, look]) => [id, kept(last.get(id), look)]));
 
 /** The kit's rows (`wasm_chat::rows_json`) as the views take them. */
 export function chatRows(drawn: {
