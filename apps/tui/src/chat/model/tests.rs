@@ -2,6 +2,7 @@
 //! requests it sends as the apps send them.
 use super::*;
 use std::path::Path;
+use vendetta_kit::models::Delivery;
 
 fn fixture(name: &str) -> Vec<Value> {
     let path = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
@@ -20,6 +21,33 @@ fn online(frames: &[Value]) -> Model {
     }
     model.outbox.clear();
     model
+}
+
+/// The fixture's snapshot, of a server that says when a message may have arrived.
+fn judging() -> Value {
+    let mut first = fixture("sync.json")[0].clone();
+    first["features"]["send_age"] = json!(true);
+    first
+}
+
+fn relink(model: &mut Model) {
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    model.apply(Incoming::Link(Link::Online));
+}
+
+/// The server's copy of a message, with what became of it.
+fn copy(seq: u64, id: &str, client: &str, text: &str, outcome: Option<&str>) -> Incoming {
+    let mut message = json!({"id": id, "topic": "t1", "from": "owner", "ts": 2, "kind": "text",
+                             "format": "markdown", "text": text, "client_id": client});
+    if let Some(outcome) = outcome {
+        message["outcome"] = json!(outcome);
+    }
+    Incoming::Frame(json!({"type": "message", "seq": seq, "message": message}))
+}
+
+fn lost(seq: u64, id: &str, client: &str) -> Incoming {
+    Incoming::Frame(json!({"type": "lost", "seq": seq, "sends": [
+        {"client_id": client, "id": id, "topic": "t1"}]}))
 }
 
 fn sent(model: &mut Model) -> Vec<Value> {
@@ -89,7 +117,7 @@ fn opening_a_chat_asks_for_its_commands_and_reading_it_marks_it() {
 }
 
 #[test]
-fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
+fn a_send_shows_at_once_and_goes_at_each_connection_until_it_arrived() {
     let frames = fixture("sync.json");
     let mut model = online(&frames[..1]);
     let client = model.send("t1", "  hi there ", None, &[], &[]).unwrap();
@@ -113,15 +141,18 @@ fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
     assert_eq!(resume.lock().unwrap().epoch, "a");
     assert!(!resume.lock().unwrap().known.is_empty());
     model.apply(Incoming::Link(Link::Online));
-    assert_eq!(sent(&mut model), out);
-    // Dropped again unanswered: now it fails, never a third time.
-    model.apply(Incoming::Link(Link::Connecting));
-    assert_eq!(
-        model.chat.find_local(&client).unwrap().delivery,
-        Some(Delivery::Failed)
-    );
-    model.apply(Incoming::Link(Link::Online));
-    assert!(sent(&mut model).iter().all(|f| f["type"] != "send"));
+    // Under its ID each time, saying how long ago it first went.
+    for _ in 0..3 {
+        let again = sent(&mut model);
+        assert_eq!(again.len(), 1, "{again:?}");
+        assert_eq!(again[0]["client_id"], out[0]["client_id"]);
+        assert!(again[0]["ago_ms"].is_i64());
+        relink(&mut model);
+    }
+    sent(&mut model);
+    model.apply(copy(40, "700", &client, "hi there", Some("accepted")));
+    relink(&mut model);
+    assert_eq!(sends(&mut model), 0);
 }
 
 fn sends(model: &mut Model) -> usize {
@@ -129,143 +160,102 @@ fn sends(model: &mut Model) -> usize {
     frames.filter(|frame| frame["type"] == "send").count()
 }
 
-/// A server knows a repeat by its device and ID, for a day from the first time.
+/// Between a message's sending and the sight of its row: the chooser ends, the server restarts, or
+/// its answer is lost. It goes again under its ID and is there once.
 #[test]
-fn a_message_no_server_would_know_again_waits_for_the_owner() {
-    type Meanwhile = fn(&mut Model, &str);
-    let slept: Meanwhile =
-        |model, id| model.attempts.get_mut(id).unwrap().at_ms -= super::IDS_KEPT_MS;
-    let set_right: Meanwhile =
-        |model, id| model.attempts.get_mut(id).unwrap().at_ms += 2 * super::IDS_KEPT_MS;
-    let paired: Meanwhile = |model, _| {
-        model.apply(Incoming::Paired {
-            device: "d2".into(),
-            error: None,
-        });
-    };
-    for meanwhile in [slept, set_right, paired] {
-        let mut model = online(&fixture("sync.json")[..1]);
-        model.device = "d1".into();
+fn a_message_is_there_once_whatever_ends_before_it_is_seen() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Case {
+        Ended,
+        Restarted,
+        AnswerLost,
+    }
+    for case in [Case::Ended, Case::Restarted, Case::AnswerLost] {
+        let folder = tempfile::tempdir().unwrap();
+        let waiting = || crate::chat::waiting::Waiting::at(folder.path().join("waiting"));
+        let mut model = online(&[judging()]);
+        model.waiting = waiting();
         let client = model.send("t1", "hi", None, &[], &[]).unwrap();
         assert_eq!(sends(&mut model), 1);
-        assert_eq!(model.attempts[&client].device, "d1");
-        model.apply(Incoming::Link(Link::Waiting(0.5)));
-        meanwhile(&mut model, &client);
-        let first = model.attempts[&client].clone();
-        model.apply(Incoming::Link(Link::Online));
-        assert_eq!(sends(&mut model), 0);
-        let message = model.chat.find_local(&client).unwrap().clone();
-        assert_eq!(message.error.as_deref(), Some("Not confirmed"));
-        assert!(model.may_run_twice(&message));
-
-        // The owner's Send again goes, and is no new first time.
-        model.send_again(&message);
-        assert_eq!(sends(&mut model), 1);
-        assert_eq!(model.attempts[&client], first);
-        model.apply(Incoming::Link(Link::Waiting(0.5)));
-        model.apply(Incoming::Link(Link::Online));
-        assert_eq!(sends(&mut model), 0, "never by itself");
-        // An answer ends it, and so does a discard.
-        let message = model.chat.find_local(&client).unwrap().clone();
-        let mut discarded = online(&fixture("sync.json")[..1]);
-        std::mem::swap(&mut discarded.attempts, &mut model.attempts);
-        discarded.discard_failed(&message);
-        assert!(discarded.attempts.is_empty());
-        model.send_again(&message);
+        let taken = || copy(40, "700", &client, "hi", None);
+        match case {
+            Case::Ended => {
+                model.apply(taken());
+                drop(model);
+                model = Model::new(None);
+                model.waiting = waiting();
+                model.apply(Incoming::Link(Link::Online));
+                model.apply(Incoming::Frame(judging()));
+            }
+            Case::Restarted => {
+                model.apply(taken());
+                model.apply(lost(41, "700", &client));
+            }
+            Case::AnswerLost => relink(&mut model),
+        }
+        let again = sent(&mut model);
+        let again: Vec<_> = again.iter().filter(|f| f["type"] == "send").collect();
+        assert_eq!(again.len(), 1, "{case:?}: {again:?}");
+        assert_eq!(again[0]["client_id"], json!(client), "{case:?}");
+        assert!(again[0]["ago_ms"].is_i64(), "{case:?}");
         model.apply(Incoming::Frame(
-            json!({"type": "sent", "client_id": client, "id": "120"}),
+            json!({"type": "sent", "client_id": client, "id": "701"}),
         ));
-        assert!(model.attempts.is_empty());
+        model.apply(copy(42, "701", &client, "hi", Some("accepted")));
+        let copies = model.chat.list("t1").iter();
+        let copies = copies.filter(|m| m.client_id.as_deref() == Some(client.as_str()));
+        assert_eq!(copies.count(), 1, "{case:?}");
+        relink(&mut model);
+        assert_eq!(sends(&mut model), 0, "{case:?}");
+        drop(model);
+        assert!(waiting().take(|_| true).0.is_empty(), "{case:?}");
     }
 }
 
-/// Its file goes up first, which can outlast the day.
+/// The server says so of one it may have forgotten: the owner's to send again, as a new one.
 #[test]
-fn a_message_sent_again_whose_file_outlasts_the_day_waits_for_the_owner() {
-    let folder = tempfile::tempdir().unwrap();
-    let clip = [file(folder.path(), "clip.mp4", b"12345678")];
-    let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t1", "see", None, &clip, &[]).unwrap();
-    let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
-    assert!(model.attempts.is_empty(), "nothing of it went");
-    model.apply(status(&upload, 8, 8, true));
-    assert_eq!(sends(&mut model), 1);
-    for _ in 0..2 {
-        model.apply(Incoming::Link(Link::Waiting(0.5)));
-        model.apply(Incoming::Link(Link::Online));
-    }
+fn a_message_that_may_have_arrived_waits_for_the_owner() {
+    let mut model = online(&[judging()]);
+    let client = model.send("t1", "hi", None, &[], &[]).unwrap();
+    relink(&mut model);
+    model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": client,
+        "unsure": true, "message": "It may have arrived."}),
+    ));
+    relink(&mut model);
     sent(&mut model);
-    let message = model.chat.find_local(&client).unwrap().clone();
-    assert!(!model.may_run_twice(&message), "known for the same");
-    model.send_again(&message);
-    model.attempts.get_mut(&client).unwrap().at_ms -= super::IDS_KEPT_MS;
-    model.apply(status(&upload, 8, 8, true));
-    assert_eq!(sends(&mut model), 0);
+    relink(&mut model);
+    assert_eq!(sends(&mut model), 0, "never by itself");
     let message = model.chat.find_local(&client).unwrap().clone();
     assert_eq!(message.error.as_deref(), Some("Not confirmed"));
-    // Asked again, knowing that, it goes.
+    assert!(message.may_run_twice());
     model.send_again(&message);
-    model.apply(status(&upload, 8, 8, true));
-    assert_eq!(sends(&mut model), 1);
+    let again = sent(&mut model);
+    assert_eq!(again[0]["type"], "send");
+    assert!(again[0].get("ago_ms").is_none(), "{again:?}");
 }
 
-/// An earlier version switched servers, and left a message with another one: this server would run
-/// it a second time.
-#[test]
-fn a_message_an_earlier_version_left_with_another_server_waits_for_the_owner() {
-    let folder = tempfile::tempdir().unwrap();
-    let clip = [file(folder.path(), "clip.mp4", b"12345678")];
-    let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t1", "see", None, &clip, &[]).unwrap();
-    let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
-    model.apply(status(&upload, 8, 8, true));
-    assert_eq!(sends(&mut model), 1);
-    for _ in 0..2 {
-        model.apply(Incoming::Link(Link::Waiting(0.5)));
-        model.apply(Incoming::Link(Link::Online));
-    }
-    let mut message = model.chat.find_local(&client).unwrap().clone();
-    assert!(!model.may_run_twice(&message), "known for the same");
-    message.went_to.insert(0, "w1".into());
-    assert!(model.may_run_twice(&message));
-}
-
-/// The first one's answer comes as its file goes up again.
+/// Its file goes up again before it does.
 #[test]
 fn a_message_taken_as_its_file_goes_up_again_goes_no_more_unless_a_restart_lost_it() {
-    for lost in [false, true] {
+    for is_lost in [false, true] {
         let folder = tempfile::tempdir().unwrap();
         let clip = [file(folder.path(), "clip.mp4", b"12345678")];
-        let mut model = online(&fixture("sync.json")[..1]);
+        let mut model = online(&[judging()]);
         let client = model.send("t1", "see", None, &clip, &[]).unwrap();
         let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
         model.apply(status(&upload, 8, 8, true));
         assert_eq!(sends(&mut model), 1);
-        for _ in 0..2 {
-            model.apply(Incoming::Link(Link::Waiting(0.5)));
-            model.apply(Incoming::Link(Link::Online));
+        relink(&mut model);
+        assert_eq!(sent(&mut model)[0]["type"], "upload_start");
+        if is_lost {
+            model.apply(copy(40, "700", &client, "see", None));
+            model.apply(lost(41, "700", &client));
+        } else {
+            model.apply(copy(40, "700", &client, "see", Some("accepted")));
         }
-        let message = model.chat.find_local(&client).unwrap().clone();
-        model.send_again(&message);
-        sent(&mut model);
-        let taken = json!({"type": "message", "seq": 40, "message": {
-            "id": "700", "topic": "t1", "from": "owner", "ts": 2, "kind": "video", "format": "markdown",
-            "text": "see", "client_id": client,
-            "blobs": [{"id": "b700", "mime": "video/mp4", "size": 8, "file_name": "clip.mp4"}]}});
-        model.apply(Incoming::Frame(taken.clone()));
-        if lost {
-            model.apply(Incoming::Frame(
-                json!({"type": "lost", "seq": 41, "sends": [
-                {"client_id": client, "id": "700", "topic": "t1"}]}),
-            ));
-            let mut stale = taken;
-            stale["seq"] = json!(42);
-            model.apply(Incoming::Frame(stale));
-        }
-        model.apply(Incoming::Link(Link::Waiting(0.5)));
-        model.apply(Incoming::Link(Link::Online));
         model.apply(status(&upload, 8, 8, true));
-        assert_eq!(sends(&mut model), usize::from(lost));
+        assert_eq!(sends(&mut model), usize::from(is_lost));
         let message = model.chat.find_local(&client).unwrap();
         assert_ne!(message.delivery, Some(Delivery::Failed));
         assert!(model.sending.is_empty());
@@ -275,24 +265,11 @@ fn a_message_taken_as_its_file_goes_up_again_goes_no_more_unless_a_restart_lost_
 /// A just-started coordinator names the chat by another ID and no key yet, which sets its messages
 /// aside, and refuses the ID it had: the file's last piece is taken then, or once the chat is back.
 #[test]
-fn a_message_whose_chat_is_set_aside_as_its_file_goes_up_goes_to_that_chat_or_not_at_all() {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Case {
-        Back,
-        Away,
-        SentAgain,
-        Taken,
-    }
-    use Case::*;
-    for (case, error) in [
-        (Back, None),
-        (Away, Some("Its chat was away. Not sent.")),
-        (SentAgain, Some("Not confirmed")),
-        (Taken, None),
-    ] {
+fn a_message_whose_chat_is_set_aside_as_its_file_goes_up_goes_once_that_is_back() {
+    for (written, back_first) in [(false, true), (false, false), (true, true), (true, false)] {
         let folder = tempfile::tempdir().unwrap();
         let clip = [file(folder.path(), "clip.mp4", b"12345678")];
-        let mut first = fixture("sync.json")[0].clone();
+        let mut first = judging();
         let topics = first["topics"].as_array().unwrap();
         let at = topics.iter().position(|t| t["id"] == "t1").unwrap();
         let mut renamed = first.clone();
@@ -303,95 +280,33 @@ fn a_message_whose_chat_is_set_aside_as_its_file_goes_up_goes_to_that_chat_or_no
         let mut model = online(&[first]);
         let client = model.send("t1", "see", None, &clip, &[]).unwrap();
         let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
-        if !matches!(case, Back | Away) {
+        if written {
             model.apply(status(&upload, 8, 8, true));
-            for _ in 0..2 {
-                model.apply(Incoming::Link(Link::Waiting(0.5)));
-                model.apply(Incoming::Link(Link::Online));
-            }
-            let message = model.chat.find_local(&client).unwrap().clone();
-            model.send_again(&message);
-            sent(&mut model);
         }
-        if case == Taken {
-            model.apply(Incoming::Frame(
-                json!({"type": "sent", "client_id": client, "id": "700"}),
-            ));
-        }
-        model.apply(Incoming::Link(Link::Waiting(0.5)));
-        model.apply(Incoming::Link(Link::Online));
+        relink(&mut model);
         model.apply(Incoming::Frame(renamed.clone()));
         assert!(model.chat.find_local(&client).is_none(), "set aside");
         sent(&mut model);
         let mut topic = renamed["topics"][at].clone();
         topic["fleet_key"] = json!("conversation-a");
         let back = Incoming::Frame(json!({"type": "topic", "seq": 60, "topic": topic}));
-        let went = |model: &mut Model| -> Vec<Value> {
-            let sends = sent(model).into_iter().filter(|f| f["type"] == "send");
-            sends.map(|frame| frame["topic"].clone()).collect()
-        };
-        if case == Back {
+        if back_first {
             model.apply(back);
             model.apply(status(&upload, 8, 8, true));
-            assert_eq!(went(&mut model), ["t9"]);
         } else {
             model.apply(status(&upload, 8, 8, true));
+            assert_eq!(sends(&mut model), 0);
             model.apply(back);
-            assert_eq!(went(&mut model), [""; 0]);
+            model.apply(status(&upload, 8, 8, true));
         }
+        let went = sent(&mut model);
+        let went: Vec<_> = went.iter().filter(|f| f["type"] == "send").collect();
+        assert_eq!(went.len(), 1, "{written} {back_first}");
+        assert_eq!(went[0]["topic"], "t9");
         assert!(model.sending.is_empty());
         let message = model.chat.find_local(&client).expect("back in its chat");
-        let message = message.clone();
-        assert_eq!(message.error.as_deref(), error);
-        assert_eq!(message.delivery == Some(Delivery::Failed), error.is_some());
-        if error.is_some() {
-            assert!(!model.may_run_twice(&message));
-            model.send_again(&message);
-            model.apply(status(&upload, 8, 8, true));
-            assert_eq!(went(&mut model), ["t9"], "Send again goes to its chat");
-        }
+        assert_eq!(message.delivery, Some(Delivery::Sending));
     }
-}
-
-/// Sent again by itself after the first restart, then by the owner: a second restart loses what the
-/// chat shows as taken while the file goes up.
-#[test]
-fn a_message_a_second_restart_loses_as_its_file_goes_up_again_still_goes() {
-    let folder = tempfile::tempdir().unwrap();
-    let clip = [file(folder.path(), "clip.mp4", b"12345678")];
-    let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t1", "see", None, &clip, &[]).unwrap();
-    let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
-    let taken = |seq: u64, id: &str| {
-        Incoming::Frame(json!({"type": "message", "seq": seq, "message": {
-            "id": id, "topic": "t1", "from": "owner", "ts": 2, "kind": "video", "format": "markdown",
-            "text": "see", "client_id": client,
-            "blobs": [{"id": format!("b{id}"), "mime": "video/mp4", "size": 8, "file_name": "clip.mp4"}]}}))
-    };
-    let lost = |seq: u64, id: &str| {
-        Incoming::Frame(json!({"type": "lost", "seq": seq, "sends": [
-            {"client_id": client, "id": id, "topic": "t1"}]}))
-    };
-    model.apply(status(&upload, 8, 8, true));
-    model.apply(Incoming::Frame(
-        json!({"type": "sent", "client_id": client, "id": "700"}),
-    ));
-    model.apply(taken(40, "700"));
-    model.apply(lost(41, "700"));
-    model.apply(status(&upload, 8, 8, true));
-    assert_eq!(sends(&mut model), 2, "after the first restart");
-    for _ in 0..2 {
-        model.apply(Incoming::Link(Link::Waiting(0.5)));
-        model.apply(Incoming::Link(Link::Online));
-    }
-    let message = model.chat.find_local(&client).unwrap().clone();
-    assert_eq!(message.delivery, Some(Delivery::Failed));
-    model.send_again(&message);
-    sent(&mut model);
-    model.apply(taken(50, "701"));
-    model.apply(lost(51, "701"));
-    model.apply(status(&upload, 8, 8, true));
-    assert_eq!(sends(&mut model), 1, "after the second");
 }
 
 fn texts(model: &mut Model) -> Vec<String> {
@@ -450,8 +365,23 @@ fn messages_written_offline_wait_and_go_once_in_order() {
     again.apply(status(&id, size, size, true));
     assert_eq!(texts(&mut again), ["two", "three"]);
     drop(again);
+    // None was seen to have arrived: each is kept still.
+    let mut last = Model::new(None);
+    last.waiting = waiting();
+    last.apply(Incoming::Link(Link::Online));
+    last.apply(Incoming::Frame(fixture("sync.json")[0].clone()));
+    let kept = last.chat.list("t1").iter();
+    let kept: Vec<_> = kept.filter(|m| m.keeps()).cloned().collect();
+    let words: Vec<_> = kept.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(words, ["one", "two", "three"]);
+    for (seq, message) in (40..).zip(&kept) {
+        let client = message.client_id.as_deref().unwrap();
+        let id = format!("7{seq}");
+        last.apply(copy(seq, &id, client, &message.text, Some("accepted")));
+    }
+    drop(last);
     let (left, _) = waiting().take(|_| true);
-    assert!(left.is_empty(), "each went");
+    assert!(left.is_empty(), "each arrived");
 }
 
 /// One on its way too; the server's refusal then says nothing over their words.
@@ -586,25 +516,6 @@ fn a_send_to_a_starting_agent_goes_to_its_queue() {
 }
 
 #[test]
-fn sends_a_restart_lost_go_again_under_their_ids() {
-    let mut model = online(&fixture("sync.json")[..1]);
-    let lost = json!({"type": "lost", "seq": 30, "sends": [
-        {"client_id": "c-old", "id": "101", "topic": "t1"},
-        {"client_id": "c-gone", "id": "999", "topic": "t1"}
-    ]});
-    // 101 is the owner's "hello", which carried no client id in the snapshot.
-    model.apply(Incoming::Frame(lost.clone()));
-    let out = sent(&mut model);
-    assert_eq!(
-        out,
-        [json!({"type": "send", "client_id": "c-old", "topic": "t1", "text": "hello"})]
-    );
-    // Said again on the next connection: sent once only.
-    model.apply(Incoming::Frame(lost));
-    assert!(sent(&mut model).is_empty());
-}
-
-#[test]
 fn a_lost_send_goes_again_with_the_files_and_mentions_this_run_holds() {
     use crate::chat::attach::Attachment;
     let mut model = online(&fixture("sync.json")[..1]);
@@ -641,34 +552,13 @@ fn a_lost_send_goes_again_with_the_files_and_mentions_this_run_holds() {
     assert_eq!(out[0]["text"], "see attached");
     assert_eq!(out[0]["attachments"][0]["file_name"], "notes.txt");
     assert_eq!(out[0]["mentions"], json!([{"kind": "agent", "id": "t2"}]));
-    // The stale copy went; the send shows once, going again.
-    let copies: Vec<_> = model
-        .chat
-        .list("t1")
-        .iter()
+    // It shows once, going again.
+    let copies = model.chat.list("t1").iter();
+    let copies: Vec<_> = copies
         .filter(|m| m.client_id.as_deref() == Some(client.as_str()))
         .collect();
     assert_eq!(copies.len(), 1, "{copies:?}");
-    assert!(copies[0].id != "700");
-
-    // One whose files this run no longer holds stays unsent and says so.
-    let mut fresh = online(&fixture("sync.json")[..1]);
-    fresh.apply(Incoming::Frame(json!({"type": "message", "seq": 40, "message": {
-        "id": "701", "topic": "t1", "from": "owner", "ts": 2, "kind": "document", "format": "markdown",
-        "text": "old file", "client_id": "c-file",
-        "blobs": [{"id": "b701", "mime": "text/plain", "size": 4, "file_name": "old.txt"}]}})));
-    sent(&mut fresh);
-    fresh.apply(Incoming::Frame(
-        json!({"type": "lost", "seq": 41, "sends": [
-        {"client_id": "c-file", "id": "701", "topic": "t1"}]}),
-    ));
-    assert!(sent(&mut fresh).is_empty());
-    assert!(
-        fresh
-            .toast
-            .as_ref()
-            .is_some_and(|(words, _)| words.contains("attachments are not here"))
-    );
+    assert_eq!(copies[0].delivery, Some(Delivery::Sending));
 }
 
 #[test]
@@ -946,11 +836,13 @@ fn a_photo_goes_inline_and_a_video_uploads_in_pieces_before_the_send() {
             {"kind": "video", "mime": "video/mp4", "file_name": "clip.mp4", "upload": upload}]})
         ]
     );
-    // Taken: its upload goes; the clipboard image's copy stays for Send
+    // Seen to have arrived, its upload goes; the clipboard image's copy stays for Send
     // again while the chooser runs, as the worker may still refuse it.
     model.apply(Incoming::Frame(
         json!({"type": "sent", "client_id": client, "id": "130"}),
     ));
+    assert!(sent(&mut model).is_empty(), "a restart may lose it yet");
+    model.apply(copy(40, "130", &client, "look", Some("accepted")));
     assert_eq!(
         sent(&mut model),
         [json!({"type": "upload_cancel", "upload": upload})]
@@ -1152,7 +1044,6 @@ fn send_again_takes_the_files_it_kept_and_names_what_a_refused_one_named() {
     // Never a copy of that agent's session in another place.
     let copy = model.chat.state.topics.get_mut("t2").unwrap();
     copy.fleet_key = Some(vendetta_protocol::reference::key_hash("elsewhere"));
-    model.resent.clear();
     model.send_again(&refused);
     assert!(sent(&mut model)[0].get("mentions").is_none());
 }

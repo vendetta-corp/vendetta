@@ -526,7 +526,7 @@ impl ChatView {
                     }
                 }
                 self.model.own_worker = own_worker;
-                self.model.device = device;
+                self.model.known_as(device);
                 self.start = Start::Live(session);
                 changed.link = true;
             }

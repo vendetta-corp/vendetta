@@ -1975,7 +1975,7 @@ fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     let model = super::model::Model::new(None);
     let labels = |message: &Message, working| -> Vec<String> {
         let again = model.can_send_again(message);
-        actions::own_entries(message, working, again, model.may_run_twice(message))
+        actions::own_entries(message, working, again, message.may_run_twice())
             .into_iter()
             .map(|e| e.label)
             .collect()
@@ -2393,31 +2393,14 @@ fn leaving_a_computer_holds_its_messages_until_it_is_chosen_again() {
     assert_eq!(delivery(&view, &refused), Some(Delivery::Failed));
     assert_eq!(view.composer.attachments().len(), 1);
 
-    // Left once more without an answer: not a third time, and it says so.
+    // Left once more without an answer: it goes again, under its ID.
     assert!(view.leave().is_some());
     view.come_back(hosts::Chosen::from(&pi));
     let heard = linked(&mut view, |frame| is(frame, "upload_start"));
-    assert!(!heard.iter().any(|frame| is(frame, "send")), "{heard:?}");
-    assert_eq!(delivery(&view, &asked), Some(Delivery::Failed));
-}
-
-#[test]
-fn a_message_held_longer_than_the_server_knows_its_id_is_not_sent_by_itself() {
-    let mut view = on_pi();
-    let pi = view.host.clone().unwrap();
-    let id = view.model.send("t1", "hi", None, &[], &[]).unwrap();
-    view.leave();
-    // Away for a moment only: the day is from when it first went.
-    view.model.attempts.get_mut(&id).unwrap().at_ms -= 24 * 60 * 60 * 1000;
-    view.come_back(hosts::Chosen::from(&pi));
-    view.model.open = Some("t1".into());
-    let heard = linked(&mut view, |frame| frame["type"] == "agents");
-    assert!(
-        heard.iter().all(|frame| frame["type"] != "send"),
-        "{heard:?}"
-    );
-    let message = view.model.chat.find_local(&id).unwrap();
-    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
+    let sends: Vec<_> = heard.iter().filter(|frame| is(frame, "send")).collect();
+    assert_eq!(sends.len(), 1, "{heard:?}");
+    assert_eq!(sends[0]["client_id"], json!(asked));
+    assert_eq!(delivery(&view, &asked), Some(Delivery::Sending));
 }
 
 #[test]
