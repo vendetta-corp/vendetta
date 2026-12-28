@@ -84,8 +84,8 @@ vendetta coordinator join https://coordinator.example.ts.net CODE
 ```
 
 `CODE` may be `-` to read it from stdin, keeping it off the command line. `join` takes `--name` (the host name by default; not `host`, which is each worker's own
-place, no `/` or `~`, and no other worker's name in any case) and `--tag` (the `[worker] tags` by
-default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, saves
+place, nor `auto`, no `/` or `~`, and no other worker's name in any case) and `--tag` (the
+`[worker] tags` by default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, saves
 its id and token in `enrollment.json` there, and adds this to its config:
 
 ```toml
@@ -408,6 +408,28 @@ Trust is the coordinator's too: trusting a project file on one worker trusts it 
 While the coordinator is down, a renamed project or new trust is refused
 (`coordinator_unreachable`), declared agents keep running, and a worker records the new
 projects and checkouts it sees, to send once it is back.
+
+### Auto
+
+`vendetta agent create --place auto` leaves the computer to the coordinator, which picks your
+workers in turn, whichever worker, app, or project asks, and goes on where it was after a restart.
+The answer's `place` names the one picked.
+
+- **Who takes a turn:** every worker that is linked and up to date, on whose host the harness is
+  installed, signed in, and allowed by the [placement rules](#placement-rules). Without
+  `--provider` that is the role's harness, else the default of the worker you ask. One without the
+  project clones it first; a project with no remote stays with the workers that have it. Hosts
+  that workers made, their sandboxes, and runs never take one.
+- **Signed in** is known of Claude Code and Codex. Another harness counts as signed in.
+- **Picked once:** when the worker says it can't (the harness is missing or signed out, or its
+  git login can't read the repository), the next one is asked. When its answer is lost, no other
+  is, since the agent may already run there.
+- With `--cwd` or `--placement terminal`, without a coordinator, or while it can't be reached,
+  Auto is this computer. So it is for an agent on a host another worker made.
+
+Without `--place auto`, an agent's own `create` stays on its worker, and a schedule keeps its
+place. No worker, host or sandbox can be named `auto`. While one has the name from before, `auto`
+is refused as a place: a worker joins again under another name, a sandbox is made again.
 
 ## Schedules
 

@@ -687,6 +687,18 @@ pub struct ModelsRequest {
     pub renewed: bool,
 }
 
+/// Whether a harness has a login.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    /// Absent when the harness can't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<bool>,
+    /// The files it read this from: while none changes, the answer stands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PathBuf>,
+}
+
 impl ModelsRequest {
     /// What `name` is set to.
     pub fn variable(&self, name: &str) -> Option<&str> {

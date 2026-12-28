@@ -29,10 +29,12 @@ use vendetta_people::people::remote::{
 };
 use vendetta_protocol::project_file::FileStatus;
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
-use vendetta_protocol::rpc::coordinator::FleetCall;
+use vendetta_protocol::rpc::coordinator::{FleetCall, PickPlace, PickedPlace};
 use vendetta_protocol::rpc::deletions::{DeletedConversation, DeletionAsked, DeletionTakenBack};
+use vendetta_protocol::rpc::launch::{asks_the_next, none_starts};
 use vendetta_protocol::rpc::people::JobKind;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
+use vendetta_protocol::rpc::projects::{AUTO, refusals::HARNESS_NOT_READY};
 use vendetta_protocol::secrets::{Changed, SilentWorker};
 use vendetta_protocol::{Event, prompt_worker, worker_identity};
 use vendetta_protocol_rt::deadline;
@@ -1455,11 +1457,114 @@ fn sandbox_names(listing: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A launch on `auto`: on the computer whose turn it is, as the coordinator
+/// picks it, and the answer's `place` names it. One that refuses clearly, with
+/// nothing started or saved there, passes it on to the next; an answer that was
+/// lost never does, since the agent may run. `None` is this computer: for a
+/// caller who may start none on another, a launch about this one's own files or
+/// screen, and a coordinator that picks none.
+fn create_auto(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
+    let named = |field: &str| args[field].as_str().is_some_and(|value| !value.is_empty());
+    let here = named("person")
+        || args["placement"] == "terminal"
+        || (!named("project_id") && (named("cwd") || named("project")));
+    let me = vendetta_projects::projects::registry::me();
+    if here || me.is_empty() {
+        return Ok(None);
+    }
+    if control.team_creator()?.is_none() && control.require_owner_or_worker("create_agent").is_err()
+    {
+        return Ok(None);
+    }
+    let mut launch = args.clone();
+    // Found here, for the pick and the launch alike: not each computer's own default.
+    let harness = crate::control::methods::launch::harness_of(control, args)?;
+    if args["session_profile"]["provider"].is_null() {
+        launch["provider"] = json!(harness);
+    }
+    let mut asked = PickPlace {
+        harness,
+        project_id: args["project_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+        refused: Vec::new(),
+    };
+    // Each computer that refused, and why.
+    let mut refusals: Vec<(String, String)> = Vec::new();
+    loop {
+        let picked = ask(
+            link,
+            "fleet_pick_place",
+            serde_json::to_value(&asked)?,
+            CALL_TIME,
+        );
+        let picked: PickedPlace = match picked {
+            Ok(picked) => serde_json::from_value(picked)?,
+            // A made host's worker is told of no other, and an older coordinator picks none.
+            Err(error) if refusals.is_empty() && picks_none(&format!("{error:#}")) => {
+                return Ok(None);
+            }
+            Err(error) if refusals.is_empty() => return Err(error),
+            Err(_) => bail!("{}", none_starts(&asked.harness, &refusals)),
+        };
+        ensure!(
+            !asked.refused.contains(&picked.worker),
+            "{HARNESS_NOT_READY}: the coordinator picked {} again",
+            picked.worker
+        );
+        launch["place"] = json!(picked.place);
+        match picked.checks {
+            true => launch["picked"] = json!(true),
+            false => {
+                launch.as_object_mut().map(|fields| fields.remove("picked"));
+            }
+        }
+        let refused = match create(control, link, &launch) {
+            Ok(Some(mut answer)) => match answer["refused"].as_str() {
+                Some(refused) if asks_the_next(refused) => refused.to_owned(),
+                _ => {
+                    let there = match answer["place"].as_str() {
+                        // This worker's own answer names its place as it does itself.
+                        Some(place) if picked.worker == me && !picked.place.contains('/') => {
+                            vendetta_projects::places::join(&me, place)
+                        }
+                        _ => picked.place,
+                    };
+                    answer["place"] = json!(there);
+                    return Ok(Some(answer));
+                }
+            },
+            Ok(None) => bail!("{} is no computer of the coordinator's", picked.place),
+            Err(error) => {
+                let said = format!("{error:#}");
+                if settled::cut_off(&error) || settled::still_runs(&error) || !asks_the_next(&said)
+                {
+                    return Err(error);
+                }
+                said
+            }
+        };
+        refusals.push((picked.worker.clone(), refused));
+        asked.refused.push(picked.worker);
+    }
+}
+
+/// Whether the coordinator said that it picks no computer for this worker.
+fn picks_none(error: &str) -> bool {
+    error.contains("Unknown method")
+        || error.starts_with(vendetta_protocol::rpc::hosts::PROVISIONED_HOST)
+}
+
 /// A launch at another worker's place, `WORKER` or `WORKER/PLACE`: named,
 /// or the default place of the project it names. That worker places it in
 /// its checkout there, or clones one first.
 fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
     let place = match args["place"].as_str() {
+        Some(AUTO) => {
+            vendetta_projects::projects::placing::auto_is_free()?;
+            return create_auto(control, link, args);
+        }
         Some(place) => place.to_owned(),
         None => {
             let Some(id) = args["project_id"].as_str().filter(|id| !id.is_empty()) else {
@@ -1506,6 +1611,10 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         (maker, run) if up(link, maker, run) => run.to_owned(),
         _ => place,
     };
+    // There it would be any computer, not the sandbox of that name.
+    if vendetta_projects::places::split(&place).1 == AUTO {
+        vendetta_projects::projects::placing::taken("sandbox")?;
+    }
     // Another worker's place goes there; this worker's own, and its
     // sandboxes', stay here (`coordinator/places.rs`).
     let workers = vendetta_projects::places::worker_names(

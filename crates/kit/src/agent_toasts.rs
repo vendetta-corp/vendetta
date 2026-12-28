@@ -60,8 +60,9 @@ fn toast(text: impl Into<String>, tone: &str) -> Option<AgentToast> {
 
 /// The codes a refusal begins with: a start's, given before anything starts,
 /// and a busy agent's.
-const REFUSAL_CODES: [&str; 18] = [
+const REFUSAL_CODES: [&str; 19] = [
     "harness_denied",
+    "harness_not_ready",
     "login_denied",
     "login_unavailable",
     "login_sandbox",

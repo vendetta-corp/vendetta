@@ -7,7 +7,7 @@ use super::*;
 use crate::app::{FirstMessage, LaunchRecord, Prepared, Run, StartRecord};
 use vendetta_app_wire::StartPhase;
 use vendetta_protocol::rpc::conversation::GivenRow;
-use vendetta_protocol::rpc::projects::CHATS_ID;
+use vendetta_protocol::rpc::projects::{AUTO, CHATS_ID, HOST};
 
 /// How long an agent a launch was asked for before a restart has to be listed.
 #[cfg(not(test))]
@@ -147,6 +147,10 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
             return Err(older(shared, error));
         }
     };
+    // The computer Auto picked has the first message, and no other is asked for it.
+    if arguments["place"] == AUTO {
+        arguments["place"] = json!(checked["place"].as_str().unwrap_or(HOST));
+    }
     let (place, run) = shared.hub.lock().start_place(&checked);
     let mut choices = arguments.clone();
     if let Some(fields) = choices.as_object_mut() {
@@ -208,30 +212,58 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
 /// another computer once the agent runs there.
 fn saves(arguments: &Value, manager: bool, first: &Prepared) -> bool {
     let place = arguments["place"].as_str().unwrap_or_default();
-    let here = ["", vendetta_protocol::rpc::projects::HOST].contains(&place);
+    let here = ["", HOST].contains(&place);
     arguments["person"].is_null()
         && (manager || first.prompt.is_some() || !first.images.is_empty())
         && (first.written.is_empty() || here)
 }
 
 /// Takes the first message of `chat` back, which its computer at `place` may have saved for a chat
-/// that is not made, or is deleted: asked until that answers.
+/// that is not made, or is deleted: asked until that answers. Of a launch on `auto` whose answer was
+/// lost nobody knows the computer: each is asked, and one that does not have it says so.
 fn take_back(shared: &Arc<Shared>, place: &str, chat: String) {
     let at = place.split('/').next().unwrap_or_default().to_owned();
-    cancel_saved(shared, move |shared| {
-        let mut name = chat.clone();
-        if !["", vendetta_protocol::rpc::projects::HOST].contains(&at.as_str()) {
-            let listed = worker_call(shared, "list_workers", json!({}), CALL_TIMEOUT)?;
-            let mut workers = listed["workers"].as_array().into_iter().flatten();
-            if let Some(id) = workers
-                .find(|worker| worker["name"] == *at)
-                .and_then(|worker| worker["id"].as_str())
-            {
-                name = vendetta_protocol::worker_prompt(id, &chat);
+    if ["", HOST].contains(&at.as_str()) {
+        cancel_saved(shared, move |_| Ok(chat.clone()));
+        return;
+    }
+    let shared = shared.clone();
+    let asked = std::thread::Builder::new()
+        .name("app-take-back".into())
+        .spawn(move || {
+            let since = Instant::now();
+            let workers = loop {
+                match worker_call(&shared, "list_workers", json!({}), CALL_TIMEOUT) {
+                    Ok(listed) => break listed["workers"].as_array().cloned().unwrap_or_default(),
+                    Err(_)
+                        if since.elapsed() < waiting_limit()
+                            && !shared.stop.load(Ordering::Relaxed) =>
+                    {
+                        std::thread::sleep(look_again());
+                    }
+                    Err(error) => {
+                        eprintln!("app: no computer was asked for a message to cancel: {error:#}");
+                        return;
+                    }
+                }
+            };
+            let asked = workers
+                .iter()
+                .filter(|worker| at == AUTO || worker["name"] == *at)
+                .filter_map(|worker| worker["id"].as_str())
+                .map(|id| vendetta_protocol::worker_prompt(id, &chat));
+            let mut names: Vec<String> = asked.collect();
+            // Without a coordinator, or before it lists any, it is this computer's.
+            if names.is_empty() {
+                names.push(chat);
             }
-        }
-        Ok(name)
-    });
+            for name in names {
+                cancel_saved(&shared, move |_| Ok(name.clone()));
+            }
+        });
+    if let Err(error) = asked {
+        eprintln!("app: the message of a chat that is no more was not cancelled: {error:#}");
+    }
 }
 
 /// [`until_cancelled`], aside.
