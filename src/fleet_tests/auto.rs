@@ -167,7 +167,14 @@ fn auto_is_offered_with_several_computers_until_the_owner_sets_a_place() {
     shows(&a, false, false);
     b.join(&coordinator, "b");
     shows(&a, true, false);
-    a.owner("project_set", json!({"id": "chats", "default_place": "b"}));
+    // B's name comes with the records, after its lists.
+    wait(
+        || "A knows B as a place".into(),
+        || {
+            let set = json!({"id": "chats", "default_place": "b"});
+            a.try_owner("project_set", set).ok()
+        },
+    );
     assert_eq!(shows(&a, true, true)["default_place"], "b");
     assert_eq!(shows(&b, true, true)["default_place"], "host");
     b.owner("project_set", json!({"id": "chats", "default_place": AUTO}));
