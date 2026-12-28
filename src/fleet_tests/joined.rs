@@ -1,6 +1,6 @@
 //! The coordinator's own joined lists, as `vendetta coordinator compare`
-//! tells of them: the same as one worker answers for the fleet, a worker that
-//! is off or silent held apart, and nothing read of one that is loaded.
+//! tells of them: the same as one worker answers for the fleet, and a worker
+//! that is off or tells nothing held apart.
 
 use super::*;
 use vendetta_protocol::rpc::coordinator::{CALLS_PROTOCOL, Comparison, ListComparison};
@@ -46,27 +46,16 @@ fn lists(name: &str, method: &str) -> Result<Value> {
         "agent_notes" => json!({"notes": []}),
         "list_projects" => json!({"projects": [], "runs": []}),
         "project_files" => json!({"files": []}),
+        "notifications" => json!({"notifications": []}),
         "hello" => json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": "",
             "build": {"version": "0"}}),
         _ => bail!("{name} serves no {method}"),
     })
 }
 
-/// Counts what `name` is asked, and answers as [`lists`] once `first` let it.
-fn counting(
-    name: &'static str,
-    first: impl Fn(&str) + Send + Sync + 'static,
-) -> (Answer, Arc<AtomicUsize>) {
-    let asked = Arc::new(AtomicUsize::new(0));
-    let count = asked.clone();
-    let answer: Answer = Arc::new(move |method, _| {
-        if method == "list_history" {
-            count.fetch_add(1, Ordering::SeqCst);
-        }
-        first(method);
-        lists(name, method)
-    });
-    (answer, asked)
+/// Answers as [`lists`], for `name`.
+fn listing(name: &'static str) -> Answer {
+    Arc::new(move |method, _| lists(name, method))
 }
 
 const QUICK: &[(&str, &str)] = &[
@@ -74,14 +63,13 @@ const QUICK: &[(&str, &str)] = &[
     ("COMPARE_APART", "1500"),
     ("AGENT_SCAN", "250"),
 ];
-const CALM: &[(&str, &str)] = &[("VENDETTA_TEST_JOINED_LOAD", "none")];
 
 #[test]
 fn the_joined_lists_are_what_one_worker_answers_for_the_fleet() {
     timers(QUICK);
     let forge = Forge::new();
     let url = forge.repo("team/shop", &[("README.md", "x\n")]);
-    let coordinator = Coordinator::start_with("", CALM);
+    let coordinator = Coordinator::start("");
     let (a, b) = thread::scope(|scope| {
         let start = |name: &'static str| {
             let forge = &forge;
@@ -103,14 +91,15 @@ fn the_joined_lists_are_what_one_worker_answers_for_the_fleet() {
         worker.owner("alert", json!({"text": TITLE, "at_ms": at_ms}));
     }
     let lab = StandIn::join(&coordinator, "lab");
-    let link = lab.link(&coordinator, counting("lab", |_| {}).0);
+    let link = lab.link_listing(&coordinator, listing("lab"));
 
     let compared = wait(
         || format!("{:#?}", compare(&coordinator)),
         || {
             let compared = compare(&coordinator).unwrap();
             let agents = list(&compared, "list_agents").today == 3;
-            (agents && compared.lists.iter().all(same)).then_some(compared)
+            let ended = list(&compared, "list_history").joined >= 4;
+            (agents && ended && compared.lists.iter().all(same)).then_some(compared)
         },
     );
     assert_eq!(compared.relay, a_id);
@@ -122,13 +111,14 @@ fn the_joined_lists_are_what_one_worker_answers_for_the_fleet() {
             "{list:?}"
         );
     }
-    assert!(list(&compared, "list_history").joined >= 4);
     assert!(list(&compared, "list_projects").joined >= 1);
     assert!(compared.lists.iter().all(|list| list.behind.is_empty()));
-    let read: Vec<_> = compared.reads.keys().cloned().collect();
+    // The numbers phones hold stay.
+    assert!(compared.lists.iter().all(|list| list.renumbered.is_empty()));
+    let told: Vec<_> = compared.told.keys().cloned().collect();
     let mut all = vec![a_id, b_id, lab.id.clone()];
     all.sort();
-    assert_eq!(read, all);
+    assert_eq!(told, all);
 
     // Off, its rows stay as they were, with the time, and are held apart.
     let before = vendetta_protocol::now_ms_i64();
@@ -155,29 +145,14 @@ fn the_joined_lists_are_what_one_worker_answers_for_the_fleet() {
 }
 
 #[test]
-fn a_silent_worker_holds_up_no_others_rows_and_is_asked_no_more() {
-    timers(&[
-        ("JOINED_ANSWER", "600"),
-        ("JOINED_SLOW", "500"),
-        ("JOINED_EVERY", "200"),
-        ("COMPARE_APART", "300"),
-    ]);
-    let coordinator = Coordinator::start_with("", CALM);
+fn a_worker_that_tells_nothing_holds_up_no_others_rows() {
+    timers(&[("COMPARE_FIRST", "500"), ("COMPARE_APART", "300")]);
+    let coordinator = Coordinator::start("");
     // It answers for itself alone: the rest is the joined lists' own.
     let one = StandIn::join(&coordinator, "one");
-    let (answer, _) = counting("one", |_| {});
-    let _one = one.link(&coordinator, answer);
+    let _one = one.link_listing(&coordinator, listing("one"));
     let silent = StandIn::join(&coordinator, "silent");
-    // It answers once this ends.
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    let held = Mutex::new(held);
-    let (answer, asked) = counting("silent", move |method| {
-        if method != "list_agents" {
-            let _ = held.lock().unwrap().recv();
-        }
-    });
-    let _silent = silent.link(&coordinator, answer);
-    let _release = release;
+    let _silent = silent.link(&coordinator, listing("silent"));
 
     let compared = compare(&coordinator).unwrap();
     let history = list(&compared, "list_history");
@@ -187,29 +162,69 @@ fn a_silent_worker_holds_up_no_others_rows_and_is_asked_no_more() {
         panic!("{history:?}");
     };
     assert_eq!((&behind.id, behind.as_of_ms), (&silent.id, None));
-    // Its first silence was its last question, however often the rest is read.
-    let questions = compared.reads[&silent.id].asked;
-    assert_eq!(questions, 1, "{compared:#?}");
-    assert!(compared.reads[&one.id].asked >= 7);
-    // sleep-ok: its lists are due every 200 ms, and none may be asked for.
-    thread::sleep(Duration::from_secs(1));
-    assert!(asked.load(Ordering::SeqCst) <= 1);
+    assert_eq!(compared.told[&silent.id].lines, 0);
+    // Each list once, whole.
+    assert!(compared.told[&one.id].whole >= 8, "{compared:#?}");
+}
+
+/// A person may share an agent with two of the owner's computers: it is one
+/// agent, and no other worker lists it.
+#[test]
+fn a_persons_agent_is_listed_once_and_told_to_no_worker() {
+    timers(&[("COMPARE_APART", "300")]);
+    let coordinator = Coordinator::start("");
+    let shared = |name: &'static str, peer: &'static str| -> Answer {
+        let key = vendetta_protocol::peer_key(peer, &key("theirs")).unwrap();
+        Arc::new(move |method, _| {
+            let mut answer = lists(name, method)?;
+            let theirs = json!({"id": "", "process_key": key, "conversation_key": key,
+                "provider": "claude", "updated_ms": 4});
+            for list in ["agents", "entries", "running"] {
+                if let Some(rows) = answer[list].as_array_mut() {
+                    rows.push(theirs.clone());
+                }
+            }
+            Ok(answer)
+        })
+    };
+    let one = StandIn::join(&coordinator, "one");
+    let first = one.link_listing(&coordinator, shared("one", "ana"));
+    let two = StandIn::join(&coordinator, "two");
+    let second = two.link_listing(&coordinator, shared("two", "anna"));
+    first.tells();
+    second.tells();
+
+    let compared = compare(&coordinator).unwrap();
+    // The one that answers is the Master's: its own row of it is shown.
+    assert_eq!(compared.relay, one.id);
+    for (name, today, joined) in [("list_agents", 2, 3), ("list_history", 3, 5)] {
+        let list = list(&compared, name);
+        assert_eq!((list.today, list.joined), (today, joined), "{list:?}");
+        assert!(
+            list.missing.is_empty() && list.fields.is_empty(),
+            "{list:?}"
+        );
+    }
+    let asked = json!({"method": "list_agents", "params": {}});
+    let fleet = second.call("fleet_list", asked).unwrap().to_string();
+    assert!(fleet.contains("one-live"), "{fleet}");
+    assert!(!fleet.contains("theirs"), "{fleet}");
 }
 
 /// The overview shows each worker's project files too, so it is as old as they
 /// are.
 #[test]
 fn an_overview_is_old_when_a_workers_project_files_are() {
-    timers(&[("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start_with("", CALM);
+    timers(&[("COMPARE_FIRST", "500"), ("COMPARE_APART", "300")]);
+    let coordinator = Coordinator::start("");
     let one = StandIn::join(&coordinator, "one");
-    let _one = one.link(&coordinator, counting("one", |_| {}).0);
+    let _one = one.link_listing(&coordinator, listing("one"));
     let refusing = StandIn::join(&coordinator, "refusing");
     let answer: Answer = Arc::new(|method, _| match method {
         "project_files" => bail!("refused"),
         _ => lists("refusing", method),
     });
-    let _refusing = refusing.link(&coordinator, answer);
+    let _refusing = refusing.link_listing(&coordinator, answer);
     let compared = compare(&coordinator).unwrap();
     let behind = |name| &list(&compared, name).behind[..];
     let [files] = behind("project_files") else {
@@ -221,57 +236,23 @@ fn an_overview_is_old_when_a_workers_project_files_are() {
     assert!(behind("list_history").is_empty());
 }
 
-/// Nobody compares again: the readers go on by themselves.
-#[test]
-fn a_slow_worker_is_read_again_later_and_one_that_joins_is_read_too() {
-    timers(&[
-        ("COORDINATOR_POLL", "200"),
-        ("JOINED_SLOW", "60"),
-        ("JOINED_RELIEF", "100"),
-        ("JOINED_EVERY", "200"),
-        ("COMPARE_APART", "300"),
-    ]);
-    let coordinator = Coordinator::start_with("", CALM);
-    let one = StandIn::join(&coordinator, "one");
-    let first = AtomicBool::new(true);
-    let (answer, asked) = counting("one", move |method| {
-        if method != "list_agents" && first.swap(false, Ordering::SeqCst) {
-            // sleep-ok: a worker that takes longer than JOINED_SLOW.
-            thread::sleep(Duration::from_millis(80));
-        }
-    });
-    let _one = one.link(&coordinator, answer);
-    compare(&coordinator).unwrap();
-    let before = asked.load(Ordering::SeqCst);
-    wait(
-        || "the slow one is not read again".into(),
-        || (asked.load(Ordering::SeqCst) > before + 1).then_some(()),
-    );
-    let late = StandIn::join(&coordinator, "late");
-    let (answer, asked) = counting("late", |_| {});
-    let _late = late.link(&coordinator, answer);
-    wait(
-        || "the one that joined is not read".into(),
-        || (asked.load(Ordering::SeqCst) > 0).then_some(()),
-    );
-}
-
 /// An answer that comes after `compare` gave up on it is not taken for the
 /// next list's.
 #[test]
 fn a_late_answer_is_not_the_next_lists() {
     timers(&[("COMPARE_ANSWER", "1000"), ("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start_with("", CALM);
+    let coordinator = Coordinator::start("");
     let one = StandIn::join(&coordinator, "one");
-    // The reader's question is the first, `compare`'s the second.
+    // What it tells is the first, `compare`'s the second.
     let nth = AtomicUsize::new(0);
-    let (answer, _) = counting("one", move |method| {
+    let answer: Answer = Arc::new(move |method, _| {
         if method == "list_history" && nth.fetch_add(1, Ordering::SeqCst) == 1 {
             // sleep-ok: an answer later than COMPARE_ANSWER.
             thread::sleep(Duration::from_millis(1_500));
         }
+        lists("one", method)
     });
-    let _one = one.link(&coordinator, answer);
+    let _one = one.link_listing(&coordinator, answer);
     let compared = compare(&coordinator).unwrap();
     assert!(list(&compared, "list_history").refused.is_some());
     for (name, rows) in [("overview", 3), ("alerts", 1), ("live", 1)] {
@@ -281,17 +262,15 @@ fn a_late_answer_is_not_the_next_lists() {
     }
 }
 
-/// One that slept through an update is asked nothing, and named for that: not
-/// as one that is off, nor as one with no rows.
+/// One that slept through an update is named for that: not as one that is off, nor as one with no rows.
 #[test]
-fn a_worker_that_needs_the_update_is_held_apart_and_not_asked() {
+fn a_worker_that_needs_the_update_is_held_apart() {
     timers(&[("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start_with("", CALM);
+    let coordinator = Coordinator::start("");
     let one = StandIn::join(&coordinator, "one");
-    let _one = one.link(&coordinator, counting("one", |_| {}).0);
+    let _one = one.link_listing(&coordinator, listing("one"));
     let old = StandIn::join(&coordinator, "old");
-    let (answer, asked) = counting("old", |_| {});
-    let slept = old.link_speaking(&coordinator, CALLS_PROTOCOL - 1, answer);
+    let slept = old.link_speaking(&coordinator, CALLS_PROTOCOL - 1, listing("old"));
     let compared = compare(&coordinator).unwrap();
     for name in ["list_agents", "list_history"] {
         let list = list(&compared, name);
@@ -303,11 +282,21 @@ fn a_worker_that_needs_the_update_is_held_apart_and_not_asked() {
         let why = behind.why.as_deref().unwrap_or_default();
         assert!(why.starts_with("It needs the update"), "{why}");
     }
-    assert_eq!(asked.load(Ordering::SeqCst), 0);
 
-    // Updated, it is read as the others are.
+    // So is one that takes calls but tells no lists.
     drop(slept);
-    let _linked = old.link(&coordinator, counting("old", |_| {}).0);
+    let told_none = vendetta_base::link::lists::PROTOCOL - 1;
+    let slept = old.link_speaking(&coordinator, told_none, listing("old"));
+    let compared = compare(&coordinator).unwrap();
+    let [behind] = &list(&compared, "list_history").behind[..] else {
+        panic!("{compared:#?}");
+    };
+    let why = behind.why.as_deref().unwrap_or_default();
+    assert!(why.starts_with("It needs the update"), "{why}");
+
+    // Updated, its rows are there as the others' are.
+    drop(slept);
+    let _linked = old.link_listing(&coordinator, listing("old"));
     wait(
         || format!("{:#?}", compare(&coordinator)),
         || {
@@ -319,9 +308,9 @@ fn a_worker_that_needs_the_update_is_held_apart_and_not_asked() {
 }
 
 #[test]
-fn a_change_is_read_again_and_a_title_that_differs_is_not_said() {
+fn a_change_is_told_alone_and_a_title_that_differs_is_not_said() {
     timers(&[("COMPARE_APART", "300")]);
-    let coordinator = Coordinator::start_with("", CALM);
+    let coordinator = Coordinator::start("");
     let one = StandIn::join(&coordinator, "one");
     let turn = Arc::new(AtomicUsize::new(0));
     let count = turn.clone();
@@ -333,7 +322,7 @@ fn a_change_is_read_again_and_a_title_that_differs_is_not_said() {
         }
         Ok(answer)
     });
-    let link = one.link(&coordinator, answer);
+    let link = one.link_listing(&coordinator, answer);
     let compared = compare(&coordinator).unwrap();
     let history = list(&compared, "list_history");
     let wrapped = vendetta_protocol::worker_key(&one.id, &key("one-live")).unwrap();
@@ -345,58 +334,19 @@ fn a_change_is_read_again_and_a_title_that_differs_is_not_said() {
     let said = serde_json::to_string(&compared).unwrap();
     assert!(!said.contains(TITLE), "{said}");
 
-    // Its event has the list read again soon, and nothing else does.
-    let asked = turn.load(Ordering::SeqCst);
-    let began = Instant::now();
-    link.instance
-        .run(|| link.link.event(&vendetta_protocol::Event::History));
-    wait(
-        || "its history is not read again".into(),
-        || (turn.load(Ordering::SeqCst) > asked).then_some(()),
-    );
-    assert!(began.elapsed() < Duration::from_secs(10));
-}
-
-#[test]
-fn a_loaded_coordinator_reads_nothing() {
-    timers(&[("JOINED_EVERY", "100")]);
-    let full = [("VENDETTA_TEST_JOINED_LOAD", "full")];
-    let coordinator = Coordinator::start_with("", &full);
-    let one = StandIn::join(&coordinator, "one");
-    let (answer, asked) = counting("one", |_| {});
-    let _one = one.link(&coordinator, answer);
-    let refused = compare(&coordinator).unwrap_err().to_string();
-    assert!(
-        refused.contains("busy: The coordinator is loaded"),
-        "{refused}"
-    );
-    // sleep-ok: its lists are due every 100 ms, and none may be asked for.
-    thread::sleep(Duration::from_millis(500));
-    assert_eq!(asked.load(Ordering::SeqCst), 0);
-}
-
-#[test]
-fn reading_ends_once_nobody_compares() {
-    timers(&[
-        ("JOINED_FOR", "1500"),
-        ("JOINED_EVERY", "50"),
-        ("COMPARE_APART", "100"),
-    ]);
-    let coordinator = Coordinator::start_with("", CALM);
-    let one = StandIn::join(&coordinator, "one");
-    let (answer, asked) = counting("one", |_| {});
-    let _one = one.link(&coordinator, answer);
-    assert!(same(list(&compare(&coordinator).unwrap(), "list_history")));
-    wait(
-        || "it is still read".into(),
+    // Its event has that row told, and nothing else.
+    let before = &compared.told[&one.id];
+    link.happened(vendetta_protocol::Event::History);
+    let told = wait(
+        || "its history is not told again".into(),
         || {
-            let before = asked.load(Ordering::SeqCst);
-            // sleep-ok: read every 50 ms until it ends, so this long without is the end.
-            thread::sleep(Duration::from_millis(500));
-            (asked.load(Ordering::SeqCst) == before).then_some(())
+            let told = compare(&coordinator).unwrap().told[&one.id].clone();
+            (told.lines > before.lines).then_some(told)
         },
     );
-    // The next comparison reads anew.
-    let history = compare(&coordinator).unwrap();
-    assert_eq!(list(&history, "list_history").joined, 2);
+    assert_eq!(
+        (told.lines, told.rows, told.whole),
+        // The overview is looked at too, and is the same.
+        (before.lines + 1, before.rows + 1, before.whole)
+    );
 }

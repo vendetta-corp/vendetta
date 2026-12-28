@@ -2,9 +2,9 @@
 
 use super::{
     DashboardPage, Destination, HistoryCursor, MAX_PROJECTS, MAX_QUESTION_MENUS, MAX_STATE_BYTES,
-    MAX_TOPICS, NOFOLLOW, NONBLOCK, NoticeIntent, Pending, ProjectGroup, Router, SpokenReceipt,
-    StatusReceipt, Topic, Transport, UpdateClaim, album, chats, cursors, idle_timeout, owed,
-    recovery, sandboxes, secrets, session_wizard, writes,
+    MAX_TOPICS, NOFOLLOW, NONBLOCK, Pending, ProjectGroup, Router, SpokenReceipt, StatusReceipt,
+    Topic, Transport, UpdateClaim, album, chats, cursors, idle_timeout, owed, recovery, sandboxes,
+    secrets, session_wizard, writes,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -44,10 +44,12 @@ pub struct State {
     #[serde(default)]
     pub(super) history: Vec<HistoryCursor>,
     pub(super) update: Option<UpdateClaim>,
-    #[cfg(feature = "testing")]
-    pub notices: Vec<NoticeIntent>,
-    #[cfg(not(feature = "testing"))]
-    pub(crate) notices: Vec<NoticeIntent>,
+    /// Always written empty: a version before this one, as after a deploy taken
+    /// back, loads no state without it.
+    pub(super) notices: Vec<Value>,
+    /// What asks the owner and may not have arrived.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) unseen: Vec<super::notices::Unseen>,
     #[cfg(feature = "testing")]
     pub topics: Vec<Topic>,
     #[cfg(not(feature = "testing"))]
@@ -341,6 +343,7 @@ impl State {
     /// still fails, the one topic whose removal lets the rest load goes. Each
     /// is logged. A deleted topic forgets its delivery ([`Topic::forget_delivery`]).
     pub(crate) fn repaired(mut self, transport: &dyn Transport) -> Result<Self> {
+        self.notices.clear();
         let platform = self.platform.clone();
         for topic in &mut self.topics {
             if topic.deleted && topic.pending.is_none() {
@@ -419,8 +422,8 @@ impl State {
     }
 
     /// What names a chat no topic holds, as one whose share ended or whose
-    /// conversation has a new chat, goes: its read position, and where chats
-    /// are grouped a notice or an update left uncertain there.
+    /// conversation has a new chat, goes: its read position, what it asked, and
+    /// where chats are grouped an update left uncertain there.
     fn drop_unbound(&mut self, transport: &dyn Transport) {
         let topics = &self.topics;
         let bound = |destination: &Destination| {
@@ -429,13 +432,13 @@ impl State {
                     .iter()
                     .any(|topic| topic.destination.as_ref() == Some(destination))
         };
-        let named = self.history.len() + self.notices.len();
+        let named = self.history.len() + self.unseen.len();
         self.history.retain(|cursor| bound(&cursor.destination));
+        self.unseen.retain(|one| bound(&one.destination));
         if transport.capabilities().groups_projects {
-            self.notices.retain(|notice| bound(&notice.destination));
             self.update.take_if(|update| !bound(&update.destination));
         }
-        let gone = named - self.history.len() - self.notices.len();
+        let gone = named - self.history.len() - self.unseen.len();
         if gone > 0 {
             let platform = &self.platform;
             eprintln!("{platform} messaging: dropped {gone} records of chats that are gone");
@@ -651,20 +654,6 @@ impl State {
             );
         }
         ensure!(self.valid_owed(), "Invalid messages on their way");
-        ensure!(
-            self.notices.len() <= MAX_TOPICS + 1,
-            "Too many unresolved notices"
-        );
-        let mut notice_destinations = HashSet::new();
-        for notice in &self.notices {
-            ensure!(
-                valid_destination(&notice.destination)
-                    && notice.chunk <= 65536
-                    && notice_destinations
-                        .insert((&notice.destination.channel, &notice.destination.thread)),
-                "Invalid pending messaging notice"
-            );
-        }
         for (index, topic) in self.topics.iter().enumerate() {
             failing.set(Some(index));
             ensure!(
@@ -846,11 +835,7 @@ impl State {
             ensure!(
                 self.update
                     .as_ref()
-                    .is_none_or(|update| { bound_destination(&update.destination) })
-                    && self
-                        .notices
-                        .iter()
-                        .all(|notice| bound_destination(&notice.destination)),
+                    .is_none_or(|update| bound_destination(&update.destination)),
                 "Unbound or mismatched project conversation destination"
             );
         }

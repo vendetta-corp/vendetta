@@ -330,6 +330,13 @@ impl Control {
         self
     }
 
+    /// Lists the people who share with this worker though the call comes over the
+    /// coordinator's link: for what this worker tells the owner's app there.
+    pub(super) fn with_people(mut self, people: bool) -> Self {
+        self.without_peers &= !people;
+        self
+    }
+
     pub(crate) fn is_linked_owner(&self) -> bool {
         self.linked_owner
     }
