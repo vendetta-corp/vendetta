@@ -219,7 +219,10 @@ fn plain(why: &str) -> String {
 }
 
 /// Reads where to connect off the UI thread; `wake` when it is known.
-fn planning(wake: Option<mpsc::SyncSender<()>>, wanted: Option<String>) -> mpsc::Receiver<Plan> {
+fn planning(
+    wake: Option<mpsc::SyncSender<()>>,
+    chosen: Option<hosts::Chosen>,
+) -> mpsc::Receiver<Plan> {
     // Tests never ask the worker of whoever runs them.
     if cfg!(test) {
         let (sender, receiver) = mpsc::channel();
@@ -227,7 +230,7 @@ fn planning(wake: Option<mpsc::SyncSender<()>>, wanted: Option<String>) -> mpsc:
         return receiver;
     }
     crate::background(move || {
-        let plan = session::plan(wanted.as_deref());
+        let plan = session::plan(chosen.as_ref());
         if let Some(wake) = wake {
             let _ = wake.try_send(());
         }
@@ -250,7 +253,7 @@ struct Drawn {
 pub(crate) struct ChatView {
     start: Start,
     /// What the owner named to connect to; none, this computer.
-    chosen: Option<String>,
+    chosen: Option<hosts::Chosen>,
     /// What `chosen` is, once found: the coordinator or another computer.
     host: Option<hosts::Host>,
     /// It has answered since it was chosen.
@@ -392,7 +395,7 @@ impl ChatView {
             config,
             wake,
         );
-        // Another computer's are read once it is known which it is.
+        // Another's are read once it is known which it is.
         if view.chosen.is_none() {
             view.drafts = drafts::Drafts::of_state(None);
         }
@@ -501,7 +504,7 @@ impl ChatView {
                 settings.live_diffs = self.show_live_diffs;
                 self.host = settings.host.clone();
                 let left = std::mem::take(&mut self.left);
-                if self.chosen.is_some() && settings.keep && !left {
+                if settings.keep && !left {
                     let id = self.host.as_ref().map(|host| host.id.as_str());
                     self.drafts = drafts::Drafts::of_state(id);
                 }

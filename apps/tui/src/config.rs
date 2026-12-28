@@ -49,9 +49,10 @@ pub struct Config {
     /// The profile applied over `[tui]`, by name.
     #[serde(skip)]
     pub profile: Option<String>,
-    /// What Chats connects to, as `--host` or its picker names it; none, this computer.
+    /// What Chats connects to, by `--host` or its picker; none, the
+    /// coordinator, or this computer without one.
     #[serde(skip)]
-    pub host: Option<String>,
+    pub host: Option<crate::chat::hosts::Chosen>,
 }
 
 impl Default for Config {
