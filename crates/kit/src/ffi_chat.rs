@@ -361,7 +361,7 @@ pub struct KitTopic {
     pub start: Option<String>,
     /// Its conversation's hash, while it has one.
     pub conversation: Option<String>,
-    /// Its conversation as every endpoint of the fleet names it, for `kit_carry`.
+    /// Its conversation as every server of the fleet names it, by which its messages find it again.
     pub fleet_key: Option<String>,
     pub provider: Option<String>,
     /// While snoozed: when it comes back.
@@ -1190,10 +1190,10 @@ impl ChatEngine {
         self.with(|chat| chat.find_send(&client_id).is_some_and(|m| m.is_held()))
     }
 
-    /// Puts a message no chat shows in the chat the owner picked (`Chat::place`).
-    pub fn place(&self, client_id: String, topic: String) -> KitReport {
+    /// Puts a message no chat shows in the chat the owner picked, as `new_id` (`Chat::place`).
+    pub fn place(&self, client_id: String, topic: String, new_id: String) -> KitReport {
         self.with(|chat| {
-            chat.place(&client_id, &topic);
+            chat.place(&client_id, &topic, &new_id);
             report(chat, vec![], false)
         })
     }

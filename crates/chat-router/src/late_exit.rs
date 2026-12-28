@@ -239,7 +239,7 @@ impl Router {
             .destination
             .clone()
             .context("Agent topic is unbound")?;
-        let told = topic.deleted || runs || self.notice_pending(&destination);
+        let told = topic.deleted || runs;
         if handed_over {
             self.active()?;
             if done.is_err() && !told {

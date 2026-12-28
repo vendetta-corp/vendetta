@@ -1,6 +1,6 @@
 //! Topics: adopting live agents, renaming and archiving their topics, and showing a conversation's history and prompts.
 
-use super::{running::Drained, *};
+use super::{notices::Ask, running::Drained, *};
 
 /// How soon a conversation a process left is asked about again, a chat that
 /// would not delete is tried again.
@@ -37,14 +37,7 @@ impl Router {
                 break;
             }
             let topic = &self.state.topics[index];
-            if fresh.contains(&index)
-                || topic.closed
-                || topic.pending.is_some()
-                || topic
-                    .destination
-                    .as_ref()
-                    .is_some_and(|destination| self.notice_pending(destination))
-            {
+            if fresh.contains(&index) || topic.closed || topic.pending.is_some() {
                 continue;
             }
             let key = topic.conversation_key.clone();
@@ -559,6 +552,7 @@ impl Router {
             Some(destination) => Some(destination),
             None => match self.effect()?.opened_for(agent) {
                 crate::Opened::None => None,
+                crate::Opened::Unsure => return Ok(()),
                 crate::Opened::Bind(destination) => Some(destination),
                 crate::Opened::BindAfter {
                     destination,
@@ -824,8 +818,7 @@ impl Router {
                 .get(key)
                 .is_some_and(|since| since.elapsed() < SAVED_RECHECK)
             || topic.destination.as_ref().is_some_and(|destination| {
-                self.notice_pending(destination)
-                    || self.recovered.contains(destination)
+                self.recovered.contains(destination)
                     || self
                         .state
                         .spoken
@@ -1141,6 +1134,7 @@ impl Router {
         let due = self.read_due(&agent.process_key)
             || self.state.topics[index].pending.is_some()
             || self.unannounced.contains(&agent.conversation_key)
+            || self.any_due_again(&destination)
             || self.young_dialogs.contains_key(&agent.conversation_key)
             || self.terminal_due(&agent.conversation_key);
         if due {
@@ -1195,7 +1189,7 @@ impl Router {
             );
             self.state.topics[index].state = Some(agent.state);
             self.state.topics[index].observed_ms = Some(agent.updated_ms);
-            // The transition and send intent are committed together by notice().
+            // notice() commits the transition before it sends.
             self.notice(&destination, &format!("{} — {}\nTerminal snapshot (untrusted; not a parsed assistant reply; may include prompts and tool output):\n{}",
                 agent.provider, status(agent.state), if snapshot.is_empty() { "(empty)" } else { &snapshot }))?;
         } else if state_changed
@@ -1220,11 +1214,19 @@ impl Router {
                 )
             {
                 if shown == AgentState::Approval {
-                    self.approval_send(agent, |router| router.notice(&destination, status(shown)))?;
+                    self.tell_approval(agent, &destination)?;
                 } else {
                     self.notice(&destination, status(shown))?;
                 }
             }
+        }
+        if shown != AgentState::Approval {
+            self.seen(Ask::Approval, &destination, "")?;
+        } else if !approval_shown
+            && !question_pending
+            && self.due_again(Ask::Approval, &destination, "")
+        {
+            self.tell_approval(agent, &destination)?;
         }
         // An agent no longer running is shown as listed once its chat has
         // read everything it wrote.

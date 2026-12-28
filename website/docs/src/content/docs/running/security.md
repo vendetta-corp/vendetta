@@ -91,7 +91,7 @@ What an agent is started with is `[harnesses.PROVIDER]` in the config, its :term
 | Claude Code | `args = ["--dangerously-skip-permissions"]`. It still asks before removals it finds dangerous, unless `env` has `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1"`; then even `rm -rf ~` runs, and Claude in Chrome acts on any site in any Chrome connected to your account without asking |
 | Codex | `args = ["--dangerously-bypass-approvals-and-sandbox"]`, which also turns off Codex's sandbox |
 | omp | `args = ["--approval-mode=yolo"]` |
-| OpenCode | `env = { OPENCODE_PERMISSION = '"allow"' }` |
+| OpenCode | `args = ["--auto"]` |
 | agy | `args = ["--dangerously-skip-permissions"]` |
 
 A running agent takes a change when it next restarts or resumes. See [Managed agents](/using/agents/#launch-arguments).
@@ -133,7 +133,7 @@ Agents and plugins reach your password manager only through the worker, and only
 | Kept | Holds | Never holds |
 | --- | --- | --- |
 | History journals, seven days | States and metadata | Prompts, messages, tool arguments |
-| The message log, `log/` | Claude conversations, also in your sandboxes: messages, replies, thinking, tool calls with what they were given, and pictures, readable by your user alone, until you or auto-delete delete the conversation. With a coordinator, a copy there too, with Claude's session files whole | What tools gave back; the session files on the coordinator hold that |
+| The message log, `log/` | Claude and omp conversations, also in your sandboxes: messages, replies, thinking, tool calls with what they were given, and pictures, readable by your user alone, until you or auto-delete delete the conversation. With a coordinator, a copy there too, with their session files whole | What tools gave back; the session files on the coordinator hold that |
 | Status records | Each live agent's state | Prompts, answers, tool arguments |
 | Messaging checkpoints | IDs, cursors, receipts | Credentials, prompts, replies |
 | The worker's log | Each message's handling by ID and category | Content |

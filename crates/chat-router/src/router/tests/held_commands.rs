@@ -550,3 +550,27 @@ fn a_terminal_that_stays_unread_says_what_waits_and_lets_it_be_dropped() {
     assert!(router.held_prompts.is_empty() && router.state.held_inputs.is_empty());
     assert_eq!(texts(&harness), ["/compact"]);
 }
+
+/// `/stop` never ends an agent known to ask, so the notice promises no end.
+#[test]
+fn an_unread_terminal_of_an_asking_agent_promises_no_end() {
+    for (provider, state, asks, ends) in [
+        ("claude", "idle", false, 1),
+        ("codex", "idle", true, 0),
+        ("codex", "approval", false, 0),
+    ] {
+        let case = format!("{provider} {state} {asks}");
+        let (_directory, harness, mut router, _destination) = held_command(provider, true, false);
+        {
+            let mut h = harness.lock();
+            h.unread_terminals = vec!["live-a".into()];
+            h.agents[0]["state"] = json!(state);
+            h.agents[0]["question_pending"] = json!(asks);
+        }
+        router.unread_wait = std::time::Duration::ZERO;
+        ticks(&mut router, 3);
+        assert_eq!(said(&harness, UNREAD), 1, "{case}");
+        assert_eq!(said(&harness, "/stop drops what waits"), 1, "{case}");
+        assert_eq!(said(&harness, "ends the agent"), ends, "{case}");
+    }
+}

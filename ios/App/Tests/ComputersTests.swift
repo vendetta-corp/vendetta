@@ -694,6 +694,21 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(sends("left early"), 2)
     }
 
+    /// One that was online and drops once may only have blinked: nothing is said through its first new try.
+    func testABlinkOfTheLinkSaysNothing() async throws {
+        let computers = await started()
+        let model = computers.model
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "blinks", topic: "t-running")
+        await until("its link dropped") { !model.isOnline }
+        var said = false
+        await until("back") {
+            said = said || computers.unreached != nil
+            return model.isOnline
+        }
+        XCTAssertFalse(said)
+    }
+
     /// Chosen or not, the computer is never left by itself: the app says it can't be reached and offers the others,
     /// and what waits goes to it once, under its own ID.
     func testAComputerOutOfReachIsWaitedForAndTheOthersOffered() async throws {

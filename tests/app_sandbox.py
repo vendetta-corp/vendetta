@@ -32,7 +32,7 @@ HARNESSES = [
     harness('claude', 'Claude', ['launch', 'transcripts', 'native_interaction', 'mod_bridge',
                                  'native_reports', 'names_at_launch', 'resumes_from_file',
                                  'changes_model_live', 'session_profiles', 'usage_limits',
-                                 'sandboxes']),
+                                 'sandboxes', 'names_messages']),
     harness('opencode', 'OpenCode', ['launch', 'native_images', 'native_interaction']),
     harness('agy', 'Antigravity', [], False),
 ]

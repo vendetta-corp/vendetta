@@ -526,6 +526,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 .flat_map(|(arguments, _)| arguments.iter().map(String::as_str)),
         )
         .collect();
+    // One that is saved needs no sender: it goes from the inbox.
+    let first = (sends_first && saved.is_none())
+        .then(|| control.sending_first())
+        .transpose()?;
     let destination = LaunchDestination::New {
         name: &args.project,
     };
@@ -703,10 +707,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // one is the caller's to deliver.
     if sends_first {
         let prompt = args.prompt.as_deref().unwrap_or_default();
-        prompted = Some(match (&started, &saved) {
-            (Ok(key), Some(chat)) => control.saved_first(&receipt, key, provider, chat),
-            (Ok(key), None) => control.first_prompt(&receipt, key, prompt, provider, images),
-            (Err(error), _) => (
+        prompted = Some(match (&started, first, &saved) {
+            (Ok(key), Some(first), _) => {
+                first.first_prompt(&receipt, key, prompt, provider, images)
+            }
+            (Ok(key), None, Some(chat)) => control.saved_first(&receipt, key, provider, chat),
+            (Ok(_), None, None) => unreachable!("an unsaved first message has its sender"),
+            (Err(error), ..) => (
                 String::new(),
                 super::Handoff::NotSent(format!(
                     "The agent's process is unknown, so the first message was not sent: {error:#}"

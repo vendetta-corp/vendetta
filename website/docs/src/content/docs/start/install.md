@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -159,7 +159,7 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
 | Codex | `vendetta install codex` | Trust the hooks under `/hooks` in Codex. |
 | omp | `vendetta install omp` | Restart omp and resume; `/reload` does not reload extensions. After an update the worker restarts idle omp sessions itself. |
 | Claude Code 2.1.333+ | `vendetta install claude` | Restart Claude and resume; an idle session also reloads it by itself. |
-| OpenCode | `vendetta install opencode` | Restart OpenCode. |
+| OpenCode 2 | `vendetta install opencode` | Open terminals load it; restart one that still shows no state. |
 | Antigravity CLI | `vendetta install agy` | Restart agy. |
 
 When Vendetta changes a file of yours (`settings.json`, `config.toml`, `config.yml`, `mcp.json`, …), it
@@ -173,8 +173,8 @@ Vendetta writes, such as the Claude Mod and the extensions, get no backup.
 - **omp** questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Its async jobs keep a finished turn running until they end,
   servers included.
-- **OpenCode** questions need its v2 SDK APIs. With `opencode attach` the plugin runs in
-  the server, so that pane is process-only.
+- **OpenCode** needs version 2.6 or newer. A terminal of OpenCode 1 takes no
+  messages: it says "Needs OpenCode 2", or shows no state under `opencode attach`.
 - **Antigravity CLI** gets a Vendetta plugin in `~/.gemini/config/plugins/vendetta/`: its
   `hooks.json`, and two links, `skills` and `mcp_config.json`, to the `skills/` and `.mcp.json`
   of the folder of skills and tools you share with this worker's own agents. Its transcripts are
@@ -194,8 +194,8 @@ Rerun the install command, or from source `install.sh` after a `git pull`. It re
 scheduler, and on macOS the worker. Then:
 
 - on Linux, restart the worker;
-- restart OpenCode agents to load their new integrations; Claude Code reloads its Mod by
-  itself, an idle session at once and a working one when its turn ends; the worker
+- Claude Code reloads its Mod by itself, an idle session at once and a working one when
+  its turn ends; OpenCode terminals load the new plugin; the worker
   restarts each omp agent idle for a minute with nothing typed, resuming its
   conversation, and never one mid-turn or with a question or approval open;
 - approve Codex's rewritten hooks under `/hooks`.

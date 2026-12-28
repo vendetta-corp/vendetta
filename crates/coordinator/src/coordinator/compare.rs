@@ -2,10 +2,15 @@
 //! (`joined.rs`) beside today's answers, which one worker gives for the whole
 //! fleet as the app reads them. It tells counts, keys, and the names of the
 //! fields that differ, never a title or a message, so it may run on a live
-//! coordinator: it stops at once when that is loaded.
+//! coordinator.
 
-use super::{joined, joins, plugins, serve::Coordinator};
-use anyhow::{Context, Result, bail, ensure};
+use super::{
+    joined, joins,
+    link::lists::{self, List},
+    plugins,
+    serve::Coordinator,
+};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,9 +19,21 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_people::people::remote::{SECTIONS, text};
-use vendetta_protocol::rpc::coordinator::{Comparison, ListComparison, ListReads, ReadCost};
+use vendetta_protocol::rpc::coordinator::{Comparison, ListComparison, ListReads};
 
-/// How long the first reads are waited for.
+/// The lists compared.
+const LISTS: [&str; 8] = [
+    "list_agents",
+    "overview",
+    "list_history",
+    "list_projects",
+    "project_files",
+    "alerts",
+    "agent_notes",
+    "live",
+];
+
+/// How long the lists of a worker that just linked are waited for.
 const FIRST: Duration = Duration::from_secs(30);
 /// How long the worker has for one of today's answers.
 const ANSWER: Duration = Duration::from_secs(25);
@@ -38,27 +55,19 @@ pub(super) fn run(coordinator: &Arc<Coordinator>) -> Result<Comparison> {
     let _alone = (coordinator.joined.comparing.try_lock())
         .ok()
         .context("busy: another comparison runs")?;
-    let (began, cpu) = (Instant::now(), joined::used());
-    let cost = coordinator.joined.cost();
-    coordinator.joined.want(coordinator);
-    coordinator.joined.fresh(FIRST);
+    let (began, cpu) = (Instant::now(), used());
+    (coordinator.joined).settled(vendetta_protocol::timer("COMPARE_FIRST", FIRST));
     let (relay, link) =
         plugins::pick(coordinator).context("coordinator_unreachable: no worker is linked")?;
-    let mut channel = plugins::Channel::open(coordinator, &link, &relay, "app")?;
-    let mut lists: Vec<Compared> = joined::LISTS
-        .iter()
-        .map(|list| Compared::of(list))
-        .collect();
+    let mut channel = plugins::Channel::open(&link, &relay, "app")?;
+    let mut lists = LISTS.map(Compared::of);
     for round in 0..ROUNDS {
         if round > 0 {
             std::thread::sleep(vendetta_protocol::timer("COMPARE_APART", APART));
         }
         for list in lists.iter_mut().filter(|list| list.open) {
-            if let Some(why) = coordinator.joined.loaded() {
-                bail!("busy: {why}");
-            }
             if channel.broken() {
-                channel = plugins::Channel::open(coordinator, &link, &relay, "app")?;
+                channel = plugins::Channel::open(&link, &relay, "app")?;
             }
             list.look(coordinator, &relay, &mut channel);
         }
@@ -66,21 +75,32 @@ pub(super) fn run(coordinator: &Arc<Coordinator>) -> Result<Comparison> {
             break;
         }
     }
-    let reads = coordinator.joined.cost().into_iter().map(|(id, now)| {
-        let before = cost.get(&id).copied().unwrap_or_default();
-        let read = ReadCost {
-            asked: now.0.saturating_sub(before.0),
-            took_ms: now.1.saturating_sub(before.1).as_millis() as u64,
-        };
-        (id, read)
-    });
     Ok(Comparison {
         relay,
-        reads: reads.collect(),
-        cpu_ms: joined::used().saturating_sub(cpu).as_millis() as u64,
+        told: coordinator.joined.lines(),
+        cpu_ms: used().saturating_sub(cpu).as_millis() as u64,
         took_ms: began.elapsed().as_millis() as u64,
         lists: lists.into_iter().map(|list| list.found).collect(),
     })
+}
+
+fn arguments(list: &str) -> Value {
+    lists::list(list).map_or_else(|| json!({}), List::arguments)
+}
+
+/// The CPU time this process has used.
+fn used() -> Duration {
+    // SAFETY: getrusage writes one rusage.
+    let usage = unsafe {
+        let mut usage = std::mem::zeroed::<libc::rusage>();
+        libc::getrusage(libc::RUSAGE_SELF, &mut usage);
+        usage
+    };
+    let time = |time: libc::timeval| {
+        Duration::from_secs(time.tv_sec.unsigned_abs())
+            + Duration::from_micros(u64::try_from(time.tv_usec).unwrap_or(0))
+    };
+    time(usage.ru_utime) + time(usage.ru_stime)
 }
 
 struct Compared {
@@ -108,7 +128,7 @@ impl Compared {
         let list = self.found.list.clone();
         let before = coordinator.joined.answer(coordinator, &list);
         let asked = Instant::now();
-        let today = channel.call(&list, joined::arguments(&list), answer_time());
+        let today = channel.call(&list, arguments(&list), answer_time());
         let slow = asked.elapsed() >= SLOW;
         let after = coordinator.joined.answer(coordinator, &list);
         let today = match today {
@@ -140,7 +160,7 @@ impl Compared {
         found.compared = both.count();
         found.renumbered = today.renumbered.iter().cloned().collect();
         let of_behind = |rows: &Rows| rows.rows.values().filter(|row| row.is_of(&behind)).count();
-        found.apart = of_behind(&today).max(of_behind(&after)) + today.people;
+        found.apart = of_behind(&today).max(of_behind(&after)) + today.people.max(after.people);
         if list == "agent_notes" {
             // Those from before the reading began are not told apart from one missed.
             found.apart += std::mem::take(&mut differs.missing).len();
@@ -220,8 +240,8 @@ impl Row {
 /// answered.
 struct Rows {
     rows: BTreeMap<String, Row>,
-    /// Agents of people who share with the worker that answered: no worker
-    /// tells the coordinator of them.
+    /// Agents of people that are listed as another worker's than the one that
+    /// answers today: it knows only of those who share with it.
     people: usize,
     /// Those whose number the app has today is another in the joined list.
     renumbered: BTreeSet<String>,
@@ -255,7 +275,7 @@ impl Rows {
             }
             "project_files" => rows.files(&answer, "files", names),
             "alerts" => {
-                let own = |own: &Value| joins::numbered(&names.relay, "alerts", own);
+                let own = |own: &Value| joins::numbered(&names.relay, "alerts", own, names.master);
                 for (alert, renumbered) in own_or(&answer, "alerts", own) {
                     let worker = text(&alert, "worker").to_owned();
                     let key = alert["id"].to_string();
@@ -264,7 +284,7 @@ impl Rows {
                 }
             }
             "live" => {
-                let own = |own: &Value| joins::activities(&names.relay, own);
+                let own = |own: &Value| joins::activities(&names.relay, own, names.master);
                 for (activity, renumbered) in own_or(&answer, "activities", own) {
                     let worker = text(&activity, "worker").to_owned();
                     let key = text(&activity, "id").to_owned();
@@ -315,7 +335,8 @@ impl Rows {
                 managers.sort_by_key(Value::to_string);
             }
             let of_person = |(_, own)| vendetta_protocol::peer_identity(own).is_some();
-            if vendetta_protocol::worker_identity(&key).is_some_and(of_person) {
+            let shared = vendetta_protocol::worker_identity(&key).is_some_and(of_person);
+            if shared && !(names.master && worker == names.relay) {
                 self.people += 1;
                 continue;
             }
@@ -561,11 +582,14 @@ fn told(compared: &Comparison) -> String {
         }
     }
     let _ = writeln!(said, "Today's answers came from worker {}.", compared.relay);
-    for (id, read) in &compared.reads {
+    for (id, told) in &compared.told {
         let _ = writeln!(
             said,
-            "Worker {id} was asked {} times, {} ms together.",
-            read.asked, read.took_ms
+            "Worker {id}, linked for {} s, told {} lines with {} rows, {} of them whole lists.",
+            told.linked_ms / 1000,
+            told.lines,
+            told.rows,
+            told.whole
         );
     }
     let _ = writeln!(
@@ -616,10 +640,10 @@ mod tests {
         let found = differs("list_agents", joined, today);
         assert_eq!(found, Differences::default());
 
-        let alert = json!({"alerts": [{"id": joins::alert_id(A, 5), "worker": A, "seconds": 3}]});
+        let alert = json!({"alerts": [{"id": 5, "worker": A, "seconds": 3}]});
         let own = json!({"alerts": [{"id": 5, "seconds": 3}]});
         assert_eq!(differs("alerts", alert, own), Differences::default());
-        let activity = json!({"activities": [{"id": format!("timer:{A}"), "worker": A}]});
+        let activity = json!({"activities": [{"id": "timer", "worker": A}]});
         let own = json!({"activities": [{"id": "timer"}]});
         assert_eq!(differs("live", activity, own), Differences::default());
     }
@@ -627,11 +651,16 @@ mod tests {
     #[test]
     fn a_number_that_changes_is_told() {
         let own = json!({"alerts": [{"id": 5}, {"id": joins::alert_id(B, 6), "worker": B}]});
-        let rows = Rows::of("alerts", own, &names());
+        // Not the Master's worker, whose numbers stay.
+        let names = Names {
+            master: false,
+            ..names()
+        };
+        let rows = Rows::of("alerts", own, &names);
         assert_eq!(rows.renumbered, [joins::alert_id(A, 5).to_string()].into());
         let own = json!({"activities": [{"id": "timer"},
             {"id": "agent:c", "conversation_key": "c"}]});
-        let rows = Rows::of("live", own, &names());
+        let rows = Rows::of("live", own, &names);
         assert_eq!(rows.renumbered, [format!("timer:{A}")].into());
     }
 
@@ -671,13 +700,16 @@ mod tests {
     }
 
     #[test]
-    fn a_persons_agents_are_left_out() {
+    fn a_persons_agents_through_another_worker_are_left_out() {
         let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "s");
         let theirs = vendetta_protocol::peer_key("ana", &own).unwrap();
-        let key = vendetta_protocol::relayed_key(A, &theirs).unwrap();
-        let today = json!({"entries": [{"conversation_key": key}]});
-        let rows = Rows::of("list_history", today, &names());
-        assert_eq!((rows.rows.len(), rows.people), (0, 1));
+        let listed = |id: &str| {
+            let key = vendetta_protocol::relayed_key(id, &theirs).unwrap();
+            let entry = json!({"conversation_key": key, "worker": {"id": id, "name": "x"}});
+            let rows = Rows::of("list_history", json!({"entries": [entry]}), &names());
+            (rows.rows.len(), rows.people)
+        };
+        assert_eq!((listed(A), listed(B)), ((1, 0), (0, 1)));
     }
 
     #[test]

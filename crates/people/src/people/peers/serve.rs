@@ -55,6 +55,8 @@ pub(crate) const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// together: a sandbox's link has 16 channels, and the owner keeps the rest.
 const PERSON_CALLS: usize = 4;
 const PEOPLE_CALLS: usize = 8;
+/// What reading the message log counts as among them: no sandbox's name.
+const LOG: &str = "message log";
 /// The longest `wait_for_agent` across a share, as on this host.
 const WAIT_SECONDS: u64 = 30;
 
@@ -490,6 +492,7 @@ pub(crate) fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Opti
         declared.remove("worker");
     }
     map.insert("share".into(), share_json(share));
+    super::log::keep_notices(&mut entry);
     Some(entry)
 }
 
@@ -561,7 +564,12 @@ impl Session {
             subscribe.topics.iter().all(|topic| TOPICS.contains(topic)),
             "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, and providers only"
         );
-        let (events, overflowed) = (self.peers.context.subscribe)(subscribe.topics);
+        let mut topics = subscribe.topics;
+        // What the log has of a chat comes with its transcript.
+        if topics.contains(&Topic::Transcripts) {
+            topics.push(Topic::ChatLog);
+        }
+        let (events, overflowed) = (self.peers.context.subscribe)(topics);
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (writer, stop, keys) = (writer.clone(), stop.clone(), self.process_keys.clone());
@@ -684,6 +692,12 @@ impl Session {
             | "sandbox_recreate"
             | "sandbox_fetch"
             | "sandbox_update" => self.admin_call(method, params),
+            method if super::log::METHODS.contains(&method) => {
+                let _slot = SLOTS.take(LOG, &self.person.name).context(
+                    "log_busy: you read as much of this log as one person may at once; try again",
+                )?;
+                super::log::serve(&self.person.name, method, params)
+            }
             _ if allowed(method) => self.by_id(method, params),
             _ => bail!("peer_unsupported: {method} is not offered across a share"),
         }
@@ -924,9 +938,17 @@ impl Session {
             };
             self.control.speak_for(Some(origin));
         }
-        let result = self.control.call(method, params);
+        let mut call = |params| self.control.call(method, params);
+        let result = match method {
+            "read_agent_history" => super::log::history(params, &mut call),
+            _ => call(params),
+        };
         self.control.speak_for(None);
-        let result = result?;
+        let mut result = result?;
+        // A tool call is shown as it was.
+        if method != "read_agent_tool" {
+            super::log::keep_notices(&mut result);
+        }
         if method == "read_agent_messages" {
             self.remember_references(&result);
         }
@@ -1149,6 +1171,7 @@ fn write_events(
     person: &str,
 ) {
     let mut seq = 0;
+    let mut log_stood = None;
     while let Ok(mut event) = events.recv() {
         if stop.load(Ordering::Acquire) {
             break;
@@ -1169,6 +1192,14 @@ fn write_events(
                 .is_none()
         {
             continue;
+        }
+        if let Event::ChatLog { worker } = &mut event {
+            // Another person's is theirs to tell of.
+            let of_another = vendetta_protocol::rpc::chat_log::log_person(worker).is_some();
+            worker.clear();
+            if of_another || !super::log::is_news(person, &mut log_stood) {
+                continue;
+            }
         }
         seq += 1;
         let frame = Frame::Event { seq, event };
@@ -1425,6 +1456,75 @@ mod tests {
         assert_eq!(
             shared_teams(&shares, "bob", &teams),
             json!({"teams": [], "managers": {}})
+        );
+    }
+
+    /// A reader takes a short page for the transcript's beginning, and asks for no older ones.
+    #[test]
+    fn a_page_without_its_notice_is_as_long_as_with_it() {
+        let notice = format!("{} WORDS", vendetta_protocol::prompt_lines::SECRETS);
+        let read = |entries: usize, notices: &[usize], params: Value| {
+            let transcript: Vec<Value> = (0..entries)
+                .map(|at| match notices.contains(&at) {
+                    true => json!({"owner": true, "text": notice, "ts_ms": at, "key": at}),
+                    false => json!({"owner": false, "text": "Done", "ts_ms": at, "key": at}),
+                })
+                .collect();
+            let mut asked = 0;
+            let mut ask = |params: Value| {
+                asked += 1;
+                let until = params["before_ms"].as_u64().unwrap_or(u64::MAX);
+                let of = |entry: &&Value| entry["ts_ms"].as_u64() <= Some(until);
+                let page: Vec<_> = transcript.iter().filter(of).collect();
+                let limit = params["limit"].as_u64().unwrap_or(60) as usize;
+                let page = &page[page.len().saturating_sub(limit)..];
+                Ok(json!({"supported": true, "messages": page}))
+            };
+            let answer = super::super::log::history(params, &mut ask).unwrap();
+            assert_eq!(answer["supported"], true);
+            let read = answer["messages"].as_array().unwrap().iter();
+            let read = read.map(|entry| entry["key"].as_u64().unwrap() as usize);
+            (read.collect::<Vec<_>>(), asked)
+        };
+        let without = |from: usize, to: usize, notices: &[usize]| -> Vec<usize> {
+            (from..to).filter(|at| !notices.contains(at)).collect()
+        };
+        // Sixty of the agent's and one notice: the page is the sixty.
+        assert_eq!(read(61, &[30], json!({})), (without(0, 61, &[30]), 2));
+        let two = [150, 199];
+        assert_eq!(read(200, &two, json!({})), (without(138, 200, &two), 2));
+        let before = json!({"before_ms": 160});
+        assert_eq!(read(200, &[150], before), (without(100, 161, &[150]), 2));
+        // Nothing but notices for more than a page.
+        let many: Vec<usize> = (20..180).collect();
+        assert_eq!(read(200, &many, json!({})).0, without(0, 200, &many));
+        // No more is read where none is lacking, nor before the beginning.
+        assert_eq!(read(200, &[3], json!({})), (without(140, 200, &[]), 1));
+        assert_eq!(read(10, &[3], json!({})), (without(0, 10, &[3]), 1));
+        assert_eq!(read(60, &[3], json!({})), (without(0, 60, &[3]), 2));
+        let five = json!({"limit": 5});
+        assert_eq!(read(20, &[18], five), (vec![14, 15, 16, 17, 19], 2));
+    }
+
+    #[test]
+    fn notices_stay_with_their_owner() {
+        let notice = format!("{} WORDS", vendetta_protocol::prompt_lines::SECRETS);
+        let mut read = json!({"supported": true, "messages": [
+            {"owner": true, "text": notice, "key": 1},
+            {"owner": true, "text": vendetta_protocol::prompt_lines::TEAM_UPDATE, "key": 4},
+            {"owner": true, "text": "Vendetta team change: WORDS", "key": 5},
+            {"owner": true, "text": "Go", "key": 2},
+            {"owner": false, "text": "Done", "key": 3}]});
+        super::super::log::keep_notices(&mut read);
+        let texts: Vec<_> = (read["messages"].as_array().unwrap().iter())
+            .map(|message| message["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, ["Go", "Done"]);
+        let mut listed = json!({"title": notice, "detail": notice, "project": "groceries"});
+        super::super::log::keep_notices(&mut listed);
+        assert_eq!(
+            listed,
+            json!({"title": "", "detail": "", "project": "groceries"})
         );
     }
 

@@ -47,6 +47,7 @@ pub(super) fn harnesses() -> Value {
                 "transcripts",
                 "native_interaction",
                 "mod_bridge",
+                "names_messages",
                 "native_reports",
                 "names_at_launch",
                 "resumes_from_file",

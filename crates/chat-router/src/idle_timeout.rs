@@ -288,12 +288,10 @@ impl Router {
                 .iter()
                 .any(|send| send.key == agent.conversation_key)
             || topic.destination.as_ref().is_some_and(|destination| {
-                self.notice_pending(destination)
-                    || self
-                        .state
-                        .albums
-                        .iter()
-                        .any(|album| album.collecting && album.destination == *destination)
+                self.state
+                    .albums
+                    .iter()
+                    .any(|album| album.collecting && album.destination == *destination)
             })
         {
             return Some("excluded: pending input, delivery, question, or mutation");
@@ -843,10 +841,7 @@ impl Router {
     pub(super) fn recover_held_inputs(&mut self) -> Result<()> {
         for index in 0..self.state.held_inputs.len() {
             let receipt = &self.state.held_inputs[index];
-            if receipt.recovery_notified
-                || self.held_in_memory(&receipt.conversation_key)
-                || self.notice_pending(&receipt.destination)
-            {
+            if receipt.recovery_notified || self.held_in_memory(&receipt.conversation_key) {
                 continue;
             }
             let destination = receipt.destination.clone();
@@ -1012,11 +1007,11 @@ impl Router {
                     delivery_event(DeliveryEvent::HandlerFailed, &update, Some(error));
                 }
             }
-            // Sent but unconfirmed: marked on its message, never resent, and
-            // the held prompts after it still go.
+            // Sent but unconfirmed: marked on its message, never resent. Refused
+            // before that: said to be unsent. The held prompts after it still go.
             if let Err(error) = &result {
                 self.active()?;
-                if self.release_unconfirmed(&update, error)? {
+                if self.release_known(&update, error)? {
                     result = Ok(());
                 }
             }

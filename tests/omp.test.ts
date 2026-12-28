@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
-import { boundedApproval, createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
+import { boundedApproval, createInteractiveBridge, kernel, rejection, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
 import extension, { accountReport, describeApproval, loginExpired, modelFlag, modelMoved, limitResets, planLimits, integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, codexBase, codexModelsPath, codexOrigin, codexPlaceholder, codexUsageAccount, codexUsagePath, sharedClaudeLogin, sharedCodexLogin, workflowReader, googleKey, googleLoadPath, googleOrigin, googlePlaceholder, googleUsageAccount, loginOf, mergeModels, modelsByLogin, providersReached, sharedGoogleLogin, sourceOf, writeModels } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
@@ -909,6 +909,43 @@ test("private bridge refuses unsafe directories and preserves existing socket-pa
     expect(existsSync(path)).toBe(false);
   } finally {
     first.close();
+    if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a bridge with no conversation takes the message that starts one, refuses it over a draft, and ends what it is told to", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-bridge-test-"));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = dir;
+  const shows = (session_id: string): Identity => ({ provider: "opencode", pid: process.pid, process_start: "1", session_id });
+  let session = "", draft = true;
+  const ended: string[] = [];
+  const bridge = createInteractiveBridge({
+    identity: () => shows(session), inspect: () => ({ question: null, images_supported: true }), answer: async () => {},
+    text: async request => {
+      if (draft) throw rejection("terminal_draft");
+      if (request.text === "lost") { session = "ses_other"; return; }
+      session = "ses_new";
+      return "moved";
+    },
+    end: async request => { ended.push(request.identity.session_id); },
+  });
+  const path = join(dir, "vendetta", "interactive", `opencode-${process.pid}-1.sock`);
+  try {
+    for (let retry = 0; retry < 100 && !existsSync(path); retry++) await delay(2);
+    const send = (text: string) => rpc(path, { v: 1, identity: shows(""), op: "text", text });
+    expect(await send("first")).toMatchObject({ ok: false, rejected: true, error: "terminal_draft" });
+    draft = false;
+    expect(await send("first")).toMatchObject({ ok: true, submitted: true, identity: shows("") });
+    expect(await send("late")).toMatchObject({ ok: false, rejected: true, error: "stale_identity" });
+    expect(await rpc(path, { v: 1, identity: shows("ses_new"), op: "end" })).toMatchObject({ ok: true });
+    expect(ended).toEqual(["ses_new"]);
+    session = "";
+    // Another conversation came up that the message did not start: whether it went there is not known.
+    expect(await send("lost")).toMatchObject({ ok: false });
+  } finally {
+    bridge.close();
     if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1836,6 +1873,108 @@ test("omp approvals say every argument of a call, or that some of it is missing"
   expect(long.whole).toBe(false);
   expect(long.full.path).toBe("/a");
   expect(long.full.content).toMatch(/^é+…$/);
+});
+
+test("omp says which record each message became, by omp's own stamp and never by its words", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  const entries: unknown[] = [];
+  (f.ctx.sessionManager as unknown as { getEntries: () => unknown[] }).getEntries = () => entries;
+  // As omp does: stamped as it is given, written once the turn takes it.
+  const waiting: Array<{ role: string; timestamp: number; content: unknown }> = [];
+  const store = () => {
+    for (const message of waiting.splice(0)) {
+      entries.push({ type: "message", id: `e${entries.length}`, timestamp: new Date().toISOString(), message });
+    }
+  };
+  let late = false;
+  f.api.sendUserMessage = content => {
+    const message = { role: "user", timestamp: Date.now(), content };
+    if (late) message.timestamp += 50;
+    waiting.push(message);
+  };
+  const id = (digit: string) => digit.repeat(32);
+  const rows = async () => (await f.request({ op: "inspect" }) as unknown as { rows: unknown }).rows;
+  try {
+    entries.push({ type: "message", id: "before", timestamp: new Date().toISOString(),
+      message: { role: "user", timestamp: Date.now(), content: "same" } });
+    expect(await f.request({ op: "inspect" })).toMatchObject({ takes_ids: true, rows: [] });
+    // The same words three times at once, one of them typed in the terminal.
+    for (const one of ["a", "b"]) expect((await f.request({ op: "text", text: "same", request: id(one) })).ok).toBe(true);
+    // Typed once the clock is past the last one's millisecond.
+    const last = Date.now();
+    while (Date.now() <= last) await new Promise(setImmediate);
+    waiting.push({ role: "user", timestamp: Date.now(), content: "same" });
+    const image = { mime_type: "image/png", data: "iVBORw0KGgo=" };
+    expect((await f.request({ op: "image", images: [image], text: "same", request: id("c") })).ok).toBe(true);
+    // Not stored yet: nothing is said of them.
+    expect(await rows()).toEqual([]);
+    store();
+    const named = [["a", "e1"], ["b", "e2"], ["c", "e4"]].map(([one, row]) => ({ id: id(one!), row, part: 0 }));
+    expect(await rows()).toEqual(named);
+    // Shortened or gone since, it is still what it was.
+    entries.splice(0);
+    expect(await rows()).toEqual(named);
+    // One sent with no id is not told of, and one omp stamped only later is not guessed.
+    expect((await f.request({ op: "text", text: "same" })).ok).toBe(true);
+    late = true;
+    expect((await f.request({ op: "text", text: "same", request: id("d") })).ok).toBe(true);
+    store();
+    expect(await rows()).toEqual(named);
+    for (const request of ["short", "G".repeat(32), 7]) {
+      expect(await f.request({ op: "text", text: "same", request } as unknown as Omit<Request, "v" | "identity">))
+        .toMatchObject({ ok: false, error: "invalid_request" });
+    }
+    // Another conversation's messages are its own.
+    await f.switchSession("next");
+    expect(await rows()).toEqual([]);
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp says how its dialogs and plan reviews ended, where somebody answered", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  const ctx = f.ctx as typeof f.ctx & { resolvePlanReview?: Function };
+  ctx.resolvePlanReview = () => true;
+  const inspect = async () => await f.request({ op: "inspect" }) as unknown as
+    { question_call?: string; dialog_ends?: Array<{ call: string; tool: string; allowed: boolean; owner: boolean; at_ms: number }> };
+  const ends = async () => ((await inspect()).dialog_ends ?? []).map(({ call, tool, allowed, owner }) => ({ call, tool, allowed, owner }));
+  const options = [{ id: "execute", label: "Approve", disabled: false }, { id: "refine", label: "Refine", disabled: false }];
+  const review = async (call: string, choice: string | undefined, toolName: string, input: unknown) => {
+    await f.emit("tool_call", { toolCallId: call, toolName, input });
+    await f.emit("tool_execution_end", { toolCallId: call, toolName });
+    await f.emit("plan_review_requested", { reviewId: call, sessionId: "root", title: "", planFilePath: "/p.md", planContent: "Plan", options });
+    const asking = (await inspect()).question_call;
+    await f.emit("plan_review_resolved", { reviewId: call, sessionId: "root", choice, by: "local" });
+    return asking;
+  };
+  try {
+    expect((await inspect()).dialog_ends).toBeUndefined();
+    for (const [call, approved, reason] of [["yes", true, undefined], ["no", false, "denied by user"], ["stopped", false, "Aborted"]] as const) {
+      await f.emit("tool_approval_requested", { toolCallId: call, toolName: "bash" });
+      await f.emit("tool_approval_resolved", { toolCallId: call, toolName: "bash", approved, reason });
+    }
+    const answered = [{ call: "yes", tool: "bash", allowed: true, owner: true }, { call: "no", tool: "bash", allowed: false, owner: true }];
+    expect(await ends()).toEqual(answered);
+
+    // A plan's card is of the call that proposed it.
+    const device = { path: "xd://propose", content: "plan" };
+    expect(await review("plan1", "execute", "write", device)).toMatch(/^k[0-9a-f]{12}$/);
+    await review("plan2", "refine", "propose", { title: "plan" });
+    for (const none of [undefined, "save"]) await review("plan3", none, "write", device);
+    // Another call proposes nothing, and is not taken for it.
+    expect(await review("other", "execute", "write", { path: "/p.md", content: "x" })).toBeUndefined();
+    expect(await ends()).toEqual([...answered,
+      { call: "plan1", tool: "Plan", allowed: true, owner: true }, { call: "plan2", tool: "Plan", allowed: false, owner: true }]);
+    await f.switchSession("next");
+    expect(await ends()).toEqual([]);
+  } finally { await f.close(); global[ownerKey] = owner; }
 });
 
 test("omp plan review: the owner picks its next step, or refines it, from the apps", async () => {

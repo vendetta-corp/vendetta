@@ -273,6 +273,9 @@ final class AppModel {
     var link: LinkState = .idle
     /// Why the server can't be reached, empty for no answer, until it can: it stands while each try connects.
     var missed: String?
+    /// Tries that failed since the server last answered; whether it did since it was chosen.
+    @ObservationIgnored var misses = 0
+    @ObservationIgnored var wasOnline = false
     /// The chats run on more than one worker (one naming none counts as one), as the web
     /// counts them: only then do chats name their worker.
     var onWorkers = false { didSet { if onWorkers != oldValue { refreshWords(feeds.keys) } } }

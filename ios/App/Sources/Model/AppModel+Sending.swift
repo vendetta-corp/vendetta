@@ -591,12 +591,38 @@ extension AppModel {
     }
 
     /// Puts a message no chat shows (`unplaced`) in the chat the owner picked, and opens it: it waits there
-    /// for Send again or Discard.
+    /// for Send again or Discard. It is a new message there, with its files: under its old ID Vendetta would answer
+    /// with what it did in the other chat.
     func place(_ message: Message, in topic: String) {
         guard let client = message.clientId else { return }
-        change { $0.place(clientId: client, in: topic) }
+        let next = UUID().uuidString
+        for index in message.blobs.indices { rename("local-\(client)-\(index)", "local-\(next)-\(index)") }
+        if var send = markSends.removeValue(forKey: client) {
+            for index in 0..<MarkDraft.maxPictures + 2 { rename("local-\(client)-m\(index)", "local-\(next)-m\(index)") }
+            send.topic = topic
+            markSends[next] = send
+            saveMarkSends()
+        }
+        // What went up goes up again, named by the new one.
+        stopUploading(client)
+        if let send = uploadSends.removeValue(forKey: client) {
+            cancelUploads(send.uploads)
+            saveUploadSends()
+        }
+        unanswered[client] = nil
+        localUploads[client] = nil
+        lostUploading.remove(client)
+        forgetAttempt(client)
+        change { $0.place(clientId: client, in: topic, as: next) }
         scheduleSave()
         push(.topic(topic))
+    }
+
+    /// Keeps a file this device holds under another name.
+    private func rename(_ id: String, _ name: String) {
+        guard let file = blobs.url(id) else { return }
+        blobs.store(id: name, file: file, mime: "", ext: file.pathExtension, keep: true)
+        blobs.release(id)
     }
 
     func discard(_ message: Message) {

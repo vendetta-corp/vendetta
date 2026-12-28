@@ -509,15 +509,22 @@ pub fn cancel_alert(control: &mut Control, args: &Value) -> Result<Option<Value>
 /// This worker's alerts with every other linked worker's: theirs keyed to
 /// their agents' wrapped conversations, each id made this listing's own so
 /// none meets another worker's. Without the coordinator, this worker's alone.
-pub fn alerts(local: Value) -> Value {
-    numbered(local, "alerts", "alerts")
-}
-
-/// This worker's notifications with every other linked worker's, numbered
-/// as [`alerts`]: for the coordinator's relayed ntfy, which delivers them
-/// all. A worker's own plugins and HUD read only its own.
-pub fn notifications(local: Value) -> Value {
-    numbered(local, "notifications", "notifications")
+pub fn alerts(mut local: Value) -> Value {
+    let Some(link) = link() else {
+        return local;
+    };
+    let mut added = Vec::new();
+    for (id, _, result) in fleet(&link, "alerts", &json!({})) {
+        for mut entry in joins::numbered(&id, "alerts", &result, false) {
+            // Set there for an agent of this worker's.
+            if let Some(own) = entry["conversation_key"].as_str().and_then(own_key) {
+                entry["conversation_key"] = json!(own);
+            }
+            added.push(entry);
+        }
+    }
+    extend(&mut local, "alerts", added);
+    local
 }
 
 /// Files the other linked workers' new notes for their agents' chats among
@@ -582,24 +589,6 @@ pub fn take_notes() {
     }
 }
 
-fn numbered(mut local: Value, method: &str, list: &str) -> Value {
-    let Some(link) = link() else {
-        return local;
-    };
-    let mut added = Vec::new();
-    for (id, _, result) in fleet(&link, method, &json!({})) {
-        for mut entry in joins::numbered(&id, list, &result) {
-            // Set there for an agent of this worker's.
-            if let Some(own) = entry["conversation_key"].as_str().and_then(own_key) {
-                entry["conversation_key"] = json!(own);
-            }
-            added.push(entry);
-        }
-    }
-    extend(&mut local, list, added);
-    local
-}
-
 /// This worker's Live Activities with every other linked worker's: an
 /// agent's named by its wrapped conversation, any other's by its worker too.
 pub fn live(mut local: Value) -> Value {
@@ -608,7 +597,7 @@ pub fn live(mut local: Value) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, "live", &json!({})) {
-        added.extend(joins::activities(&id, &result));
+        added.extend(joins::activities(&id, &result, false));
     }
     extend(&mut local, "activities", added);
     local

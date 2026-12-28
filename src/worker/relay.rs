@@ -1,6 +1,6 @@
-//! The coordinator's plugins on this worker (docs/dev/coordinator-apps.md,
-//! "Relay"): the coordinator's `app`, `ntfy`, and `webhooks` reach a worker through a
-//! channel of the link whose hello names `relay:NAME`. The worker serves the
+//! The coordinator's plugins on this worker (docs/dev/coordinator-apps.md): the
+//! coordinator's `app`, relayed, and what it asks for its `ntfy` and `webhooks` come
+//! on a channel of the link whose hello names `relay:NAME`. The worker serves the
 //! plugin's connection on that channel in its own process, as the supervised
 //! plugin `coordinator-NAME` with the shipped plugin's manifest: its calls
 //! carry the plugin's rights, never the owner's, and it sees the fleet as the

@@ -150,8 +150,8 @@ A worker that lacks the plugin [installs it](#installing-plugins-on-every-worker
 confirm, and so does each one that joins later. A worker never loses a
 device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
 
-An app connects to the host it was paired with; the [chooser](/using/chooser/#chats) to this
-computer, or to the one you name. Paired with the coordinator, it shows
+An app connects to the host it was paired with; the [chooser](/using/chooser/#chats) to
+the coordinator, or to the one you pick. Paired with the coordinator, it shows
 every worker's chats live. It stays there until you choose another computer, in the
 [iPhone app](/using/apps/#which-computer-the-iphone-app-is-on) or the [web app](/using/apps/#web-app).
 Paired with one worker, it stays there, and works in every worker's chats all the same
@@ -159,7 +159,7 @@ while that worker is linked. A chat whose worker can't be reached stays listed, 
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
 it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
-worker's alerts the same way.
+worker's alerts the same way, and what came due while the coordinator restarted once it is back.
 
 ## Worker icons
 
@@ -475,7 +475,7 @@ apps list it as the Master; a worker's command feed goes to it.
 A worker whose [placement rules](#placement-rules) deny its Master's harness on its host,
 with the logins that harness takes there, is skipped: the Master goes to the first enrolled
 worker that allows it. A worker a [host](/running/hosts/) runs is never chosen as the Master or
-used to relay the coordinator's plugins (if `master_worker` names one, it is skipped in favor
+asked for the coordinator's plugins (if `master_worker` names one, it is skipped in favor
 of the first allowed owner worker, or none when no other worker is enrolled).
 
 To move it, set `master_worker` to another worker's name; the coordinator rereads its
@@ -736,16 +736,16 @@ coordinator's `local://`.
 <!-- /generated -->
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
-with Claude, with their pictures, readable by the coordinator's user alone. Claude's session files are
-copied too, whole: the transcript, its subagents, large tool outputs, the task list, uploaded files, and the
-versions `/rewind` goes back to. They hold everything tools gave back. They stay when Claude has cleaned up
-its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
+with Claude and omp, with their pictures, readable by the coordinator's user alone. Their session files are
+copied too, whole: Claude's transcript, its subagents, large tool outputs, the task list, uploaded files, and the
+versions `/rewind` goes back to; omp's transcript, its subagents, large tool outputs, and pictures. They hold
+everything tools gave back. They stay when Claude or omp has cleaned up its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
 delete the chat. A chat you delete while its computer is off stays until the computer is back and
 confirms it; then the computer's own history and the copies all go. Until then the chat says which
 computer it waits for, and **Take back** keeps it. If the computer keeps it, as its
 agent is at work, the chat was used or started again since you deleted it, or you keep the chat there, nothing is
 deleted, and an alert tells you why. Anything said to it is use (by you, a schedule, another agent, or
-Vendetta going on after a usage limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
+Vendetta going on after a usage limit); approving a tool without words is not. Claude's and omp's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.

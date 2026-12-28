@@ -81,6 +81,7 @@ impl Plugin for Fixture {
                 RewritesTranscripts,
                 ConversationTitles,
                 Sandboxes,
+                NamesMessages,
             ],
             detect: Detect {
                 names: owned(&[ID]),

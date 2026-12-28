@@ -2,8 +2,8 @@
 //! app sends no push while the worker is linked, since the coordinator's app
 //! pushes for every worker; once unlinked, it pushes again. The
 //! coordinator's own app (started with `VENDETTA_COORDINATOR_PLUGIN`) always
-//! pushes, and gives devices the workers' app endpoints to fall back to; a
-//! worker's names the fleet's workers as the coordinator last told it.
+//! pushes, and gives devices the workers' app endpoints for the owner to
+//! choose among; a worker's names the fleet's workers as the coordinator last told it.
 use super::*;
 use vendetta_protocol::rpc::coordinator::{CoordinatorStatus, LinkState, ListWorkers, WorkerState};
 
@@ -19,7 +19,7 @@ struct Fleet {
 
 /// The fleet, from one registry read: on the coordinator's own app
 /// its registry's, on a worker's what the coordinator last told it, with no
-/// endpoint to fall back to (docs/app-protocol.md, "Workers"). None when it
+/// endpoint to choose (docs/app-protocol.md, "Workers"). None when it
 /// cannot be read, as just after a restart.
 fn fleet(connected: &vendetta_protocol_rt::Client, coordinator: bool) -> Option<Fleet> {
     let listed = connected

@@ -132,8 +132,8 @@ body = true
 ```
 
 A coordinator's hook reads its secret from an environment variable of the coordinator, a
-command on its host, or a password manager reference (`{ secret = … }`), which the worker
-the coordinator's plugins are relayed to reads once you confirm it there
+command on its host, or a password manager reference (`{ secret = … }`), which the
+Master's worker reads once you confirm it there
 ([Coordinator](coordinator.md#the-coordinators-config)).
 A worker's own hooks keep working, and a schedule another worker runs goes there too.
 

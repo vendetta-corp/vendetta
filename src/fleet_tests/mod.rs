@@ -45,13 +45,14 @@ mod reopen_elsewhere;
 mod runs;
 mod same_rule;
 mod schedules;
+mod served;
 mod starting_lists;
 mod tool_detail;
 mod waiting_deletions;
 mod waiting_updates;
 mod workers;
 
-use crate::worker::fleet_agents::{Wake, tell};
+use crate::worker::fleet_agents::{Looks, Wake, tell, tell_lists};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -563,6 +564,15 @@ const FOLDERS: [&str; 5] = [
 /// What a stand-in worker answers on a channel the coordinator opens.
 pub(crate) type Answer = Arc<dyn Fn(&str, Value) -> Result<Value> + Send + Sync>;
 
+/// Which of its own lists a stand-in tells.
+#[derive(Clone, Copy, PartialEq)]
+enum Tells {
+    Nothing,
+    Agents,
+    /// Those the coordinator joins (`link::lists`) too.
+    Lists,
+}
+
 /// A worker the test plays: joined with its own code, linked by hand,
 /// its channels answered by a script.
 pub(crate) struct StandIn {
@@ -655,7 +665,12 @@ impl StandIn {
     /// Links it, answering the coordinator's channels with `answer`, and
     /// telling the agents its `list_agents` gives, as a worker does.
     pub(crate) fn link(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
-        self.link_as(coordinator, LINK_PROTOCOL, answer, true)
+        self.link_as(coordinator, LINK_PROTOCOL, answer, Tells::Agents)
+    }
+
+    /// [`Self::link`], telling its other lists too.
+    pub(crate) fn link_listing(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
+        self.link_as(coordinator, LINK_PROTOCOL, answer, Tells::Lists)
     }
 
     /// [`Self::link`], its agents told only when `telling`.
@@ -665,7 +680,12 @@ impl StandIn {
         answer: Answer,
         telling: bool,
     ) -> Linked {
-        self.link_as(coordinator, LINK_PROTOCOL, answer, telling)
+        let tells = if telling {
+            Tells::Agents
+        } else {
+            Tells::Nothing
+        };
+        self.link_as(coordinator, LINK_PROTOCOL, answer, tells)
     }
 
     /// [`Self::link`], by link protocol `protocol`.
@@ -675,8 +695,11 @@ impl StandIn {
         protocol: u32,
         answer: Answer,
     ) -> Linked {
-        let telling = protocol >= vendetta_base::link::agents::PROTOCOL;
-        self.link_as(coordinator, protocol, answer, telling)
+        let tells = match protocol >= vendetta_base::link::agents::PROTOCOL {
+            true => Tells::Agents,
+            false => Tells::Nothing,
+        };
+        self.link_as(coordinator, protocol, answer, tells)
     }
 
     fn link_as(
@@ -684,7 +707,7 @@ impl StandIn {
         coordinator: &Coordinator,
         protocol: u32,
         answer: Answer,
-        telling: bool,
+        tells: Tells,
     ) -> Linked {
         // Another worker's whole call is taken as a worker takes it.
         let answer: Answer = Arc::new(move |method, params| {
@@ -749,7 +772,15 @@ impl StandIn {
         let stop = Arc::new(AtomicBool::new(false));
         let (wake, woken) = Wake::new();
         let looked = Arc::new(AtomicUsize::new(0));
-        if telling {
+        let looks = Arc::<Looks>::default();
+        if tells == Tells::Lists {
+            let (link, looks, lists) = (link.clone(), looks.clone(), lists.clone());
+            vendetta_instance::Builder::new()
+                .name("stand-in lists".into())
+                .spawn(move || tell_lists(&link, &looks, &mut |method, asked| lists(method, asked)))
+                .unwrap();
+        }
+        if tells != Tells::Nothing {
             let (link, looked) = (link.clone(), looked.clone());
             vendetta_instance::Builder::new()
                 .name("stand-in agents".into())
@@ -763,7 +794,7 @@ impl StandIn {
         }
         {
             let (link, heard, stop) = (link.clone(), heard.clone(), stop.clone());
-            let wake = wake.clone();
+            let (wake, looks) = (wake.clone(), looks.clone());
             vendetta_instance::Builder::new()
                 .name("stand-in link".into())
                 .spawn(move || {
@@ -778,12 +809,16 @@ impl StandIn {
                             if matches!(own, Own::AgentsAgain {}) {
                                 wake.whole();
                             }
+                            if let Own::ListAgain { list } = &own {
+                                looks.again(list);
+                            }
                             heard.0.lock().unwrap().push(own);
                             heard.1.notify_all();
                             Ok(())
                         },
                         || Ok(!stop.load(Ordering::Acquire)),
                     );
+                    looks.end();
                     let _ = socket.close(None);
                     let _ = socket.flush();
                 })
@@ -797,6 +832,7 @@ impl StandIn {
             calls,
             wake,
             looked,
+            looks,
             instance: self.instance.clone(),
         };
         // Welcomed before the coordinator routes to it: answered, it does.
@@ -817,9 +853,15 @@ pub(crate) struct Linked {
     wake: Wake,
     /// How often its agents were looked at to tell them.
     looked: Arc<AtomicUsize>,
+    looks: Arc<Looks>,
 }
 
 impl Linked {
+    /// `event` of its own: the lists it may have changed are looked at.
+    pub(crate) fn happened(&self, event: vendetta_protocol::Event) {
+        self.looks.happened(&event);
+    }
+
     /// Its agents changed: it tells them, and the coordinator has heard it.
     pub(crate) fn tells(&self) {
         // The first look's line is sent once the second begins.

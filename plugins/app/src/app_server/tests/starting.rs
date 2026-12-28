@@ -1224,10 +1224,15 @@ fn a_create_with_no_project_starts_a_chat_in_chats() {
 fn a_create_in_a_shared_project_opens_in_its_shared_group() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
+    let gate = Gate::default();
+    let launching = gate.clone();
     let calls = fake_control(socket_path.clone(), move |method, params| match method {
         "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
-        "create_agent" => Some(Ok(json!({"process_key":"proc-1","provider":"claude",
-                "server_key":"server","pane":"%9","target":"qa:@1.%9"}))),
+        "create_agent" => {
+            launching.pass();
+            Some(Ok(json!({"process_key":"proc-1","provider":"claude",
+                "server_key":"server","pane":"%9","target":"qa:@1.%9"})))
+        }
         _ => None,
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
@@ -1269,6 +1274,21 @@ fn a_create_in_a_shared_project_opens_in_its_shared_group() {
         (Some("test"), Some("qa-hello")),
         "{create}"
     );
+    // Listed before the launch answered, it carries no id of its chat: it waits, and nothing of
+    // another project does.
+    let mut listed = agent("proc-1", "conv-1", None);
+    let opened = |agent: &crate::router::Agent| fixture.hub.lock().opened_for(agent);
+    assert_eq!(opened(&listed), crate::Opened::None);
+    listed.project = shared;
+    assert_eq!(opened(&listed), crate::Opened::Unsure);
+    gate.open();
+    wait_until("the receipt", || opened(&listed) != crate::Opened::Unsure);
+    assert!(matches!(opened(&listed), crate::Opened::Bind(place)
+        if place.thread.as_deref() == Some(created.topic.as_str())));
+    // The sharer's own, begun meanwhile, gets a chat of its own.
+    let mut theirs = agent("proc-2", "conv-2", None);
+    theirs.project = listed.project.clone();
+    assert_eq!(opened(&theirs), crate::Opened::None);
 }
 
 #[test]

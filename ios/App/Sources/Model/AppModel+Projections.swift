@@ -398,6 +398,7 @@ extension AppModel {
         all.topics = Set(chat.topics.keys)
         all.chats = Set(chat.messages.keys).union(feeds.keys)
         all.queues = true
+        all.unplaced = true
         project(all, listing: true)
     }
 

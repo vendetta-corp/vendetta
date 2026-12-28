@@ -339,10 +339,10 @@ public struct ChatState: Codable, Equatable, Sendable {
         take(own().wentTo(clientId: clientId))
     }
 
-    /// Puts one of `unplaced` in the chat the owner picked, where it waits as it did.
+    /// Puts one of `unplaced` in the chat the owner picked, where it waits as it did, as the new message `newId`.
     @discardableResult
-    public mutating func place(clientId: String, in topic: String) -> Changes {
-        take(own().place(clientId: clientId, topic: topic))
+    public mutating func place(clientId: String, in topic: String, as newId: String) -> Changes {
+        take(own().place(clientId: clientId, topic: topic, newId: newId))
     }
 
     /// Fails a send that did not leave this device; one that went before,

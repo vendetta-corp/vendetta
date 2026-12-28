@@ -16,9 +16,11 @@ fn it_conforms() {
             not_agents: &[
                 ("node", b"node\0opencode\0"),
                 ("bash", b"bash\0-c\0opencode\0"),
+                // The background server its terminals share.
+                ("opencode", b"opencode\0serve\0--service\0"),
             ],
             pane_titles: &[(
-                "  OpenCode session  ",
+                "  OC | OpenCode session  ",
                 Some("Named"),
                 "app",
                 "/w/app",
@@ -48,7 +50,7 @@ fn resumes_by_session() {
 }
 
 #[test]
-fn install_writes_the_plugin_beside_the_helper_it_loads() {
+fn install_writes_both_parts_beside_what_they_load() {
     let dir = tempfile::tempdir().unwrap();
     let plugins = dir.path().join("plugins");
     let install = || {
@@ -61,24 +63,34 @@ fn install_writes_the_plugin_beside_the_helper_it_loads() {
         .unwrap()
     };
     install();
-    assert_eq!(
-        fs::read_to_string(plugins.join("vendetta.ts")).unwrap(),
-        include_str!("../integrations/opencode.ts")
-    );
-    assert_eq!(
-        fs::read_to_string(plugins.join(".vendetta/interactive.ts")).unwrap(),
-        include_str!("../../../crates/harness/integrations/interactive.ts")
-    );
+    for (name, contents) in [
+        ("vendetta.ts", include_str!("../integrations/opencode.ts")),
+        (
+            "vendetta/tui.ts",
+            include_str!("../integrations/vendetta/tui.ts"),
+        ),
+        (
+            ".vendetta/reporter.ts",
+            include_str!("../integrations/.vendetta/reporter.ts"),
+        ),
+        (
+            ".vendetta/interactive.ts",
+            include_str!("../../../crates/harness/integrations/interactive.ts"),
+        ),
+    ] {
+        assert_eq!(
+            fs::read_to_string(plugins.join(name)).unwrap(),
+            contents,
+            "{name}"
+        );
+    }
     install();
-    assert_eq!(fs::read_dir(&plugins).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(&plugins).unwrap().count(), 3);
 }
 
 #[test]
-fn a_sandbox_launch_allows_everything_and_a_model_is_its_flag() {
-    use vendetta_harness::{
-        Harness,
-        wire::{Choice, LaunchRequest},
-    };
+fn a_sandbox_launch_allows_everything() {
+    use vendetta_harness::{Harness, wire::LaunchRequest};
     let served = vendetta_harness::served::Served::new(&OpenCode);
     let unattended = served
         .launch(&LaunchRequest {
@@ -86,19 +98,8 @@ fn a_sandbox_launch_allows_everything_and_a_model_is_its_flag() {
             ..LaunchRequest::default()
         })
         .unwrap();
-    assert!(unattended.arguments.is_empty());
-    assert_eq!(unattended.environment, ["OPENCODE_PERMISSION=\"allow\""]);
-    let chosen = served
-        .launch(&LaunchRequest {
-            choice: Choice {
-                model: Some("anthropic/claude".into()),
-                effort: None,
-            },
-            ..LaunchRequest::default()
-        })
-        .unwrap();
-    assert_eq!(chosen.arguments, ["--model=anthropic/claude"]);
-    assert!(chosen.environment.is_empty());
+    assert_eq!(unattended.arguments, ["--auto"]);
+    assert!(unattended.environment.is_empty());
 }
 
 #[test]
@@ -113,52 +114,6 @@ mod tools {
         conformance::{ToolsExpect, tools},
         wire::{ImportRequest, ImportState, Imported, RegisterRequest, Registered},
     };
-
-    #[test]
-    fn every_running_opencode_session_is_told_to_restart_and_no_other() {
-        let listed = serde_json::json!({"agents": [
-            {"provider": "opencode", "conversation_key": "a"},
-            {"provider": "claude", "conversation_key": "b"},
-            {"provider": "opencode", "conversation_key": "c", "shared": {"by": "ana"}}]});
-        let said = crate::tools::restarting(&listed);
-        assert!(said.needed);
-        assert_eq!(said.sessions.len(), 1);
-        assert_eq!(said.sessions[0].conversation_key, "a");
-        assert_eq!(said.sessions[0].state, "restart");
-        assert!(!crate::tools::restarting(&serde_json::json!({"agents": []})).needed);
-    }
-
-    #[test]
-    fn a_revision_that_changed_neither_skills_nor_gateway_names_nobody() {
-        use vendetta_harness::wire::ReloadRequest;
-        let folder = tempfile::tempdir().unwrap();
-        let kept = folder.path().join("harness-opencode/applied.json");
-        let request = |skills: &str, gateway| ReloadRequest {
-            target: "host".into(),
-            dir: "/x".into(),
-            revision: 1,
-            skills: skills.into(),
-            gateway,
-        };
-        let first = crate::tools::changed(&kept, &request("sha256:1", true)).unwrap();
-        crate::tools::remember(&kept, &first).unwrap();
-        assert!(crate::tools::changed(&kept, &request("sha256:1", true)).is_none());
-        assert!(crate::tools::changed(&kept, &request("sha256:2", true)).is_some());
-        assert!(crate::tools::changed(&kept, &request("sha256:1", false)).is_some());
-    }
-
-    #[test]
-    fn sessions_of_a_sandbox_or_another_worker_are_left_alone() {
-        use vendetta_protocol::{process_key, sandbox_key, worker_key};
-        let own = process_key("boot", "opencode", 7, "1");
-        let listed = serde_json::json!({"agents": [
-            {"provider": "opencode", "conversation_key": "a", "process_key": own},
-            {"provider": "opencode", "conversation_key": "b", "process_key": sandbox_key("box", &own).unwrap()},
-            {"provider": "opencode", "conversation_key": "c", "process_key": worker_key("0123456789abcdef", &own).unwrap()}]});
-        let said = crate::tools::restarting(&listed);
-        assert_eq!(said.sessions.len(), 1);
-        assert_eq!(said.sessions[0].conversation_key, "a");
-    }
 
     /// OpenCode, its tools calls answered in a temporary config folder.
     struct InTemp(PathBuf);

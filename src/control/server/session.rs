@@ -75,6 +75,7 @@ impl Session {
         peer: Peer,
         coordinator: bool,
         linked_owner: bool,
+        people: bool,
         forget: Option<String>,
         context: &Shared,
     ) -> Result<Self> {
@@ -119,6 +120,7 @@ impl Session {
         .peer(peer.pid)
         .sandbox_link(reporter)
         .coordinator_link(coordinator)
+        .with_people(people)
         .linked_owner(linked_owner)
         .prompts(prompts)
         .sharing_scans(scans);
@@ -203,7 +205,7 @@ impl Session {
             (method, params, None)
         };
         let allowed = super::auth::refuse_linked(control, &method)
-            .and_then(|()| super::auth::refuse_log(peer, &method));
+            .and_then(|()| super::auth::refuse_log(peer, &method, &params));
         if let Err(error) = allowed {
             respond(writer, &mut *reply_buf, id, Err(error))?;
             return Ok(());
@@ -315,24 +317,17 @@ impl Session {
                 ControlFlow::Continue(params) => match method {
                     "notifications" => (|| -> Result<Value> {
                         let _: rpc_plugins::ListNotifications = arguments(params)?;
-                        let local = serde_json::to_value(rpc_plugins::Notifications {
-                            notifications: hub
-                                .lock()
-                                .unwrap()
-                                .notifications
-                                .iter()
-                                .cloned()
-                                .collect(),
-                        })?;
-                        // The coordinator's ntfy delivers the fleet's; this worker's plugins its own.
-                        let relayed = peer
-                            .plugin()
-                            .is_some_and(|plugin| plugin.starts_with("coordinator-"));
-                        Ok(if relayed {
-                            crate::worker::fleet::notifications(local)
-                        } else {
-                            local
-                        })
+                        let hub = hub.lock().unwrap();
+                        let mut notifications: Vec<_> = hub.notifications.iter().cloned().collect();
+                        // The coordinator's ntfy sends none that was.
+                        for notice in &mut notifications {
+                            if coordinator && hub.sent.contains(&notice.id) {
+                                notice.push = None;
+                            }
+                        }
+                        Ok(serde_json::to_value(rpc_plugins::Notifications {
+                            notifications,
+                        })?)
                     })(),
                     "alert" => alert(hub, &mut *control, peer, params),
                     "agent_key" => agent_key(&mut *control, params),

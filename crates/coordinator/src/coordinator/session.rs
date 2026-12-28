@@ -137,7 +137,6 @@ impl Session {
                     if matches!(event, Event::ProxyTargets | Event::Sandboxes) {
                         coordinator.proxy_targets.changed();
                     }
-                    coordinator.joined.changed(&id, Some(&event));
                     coordinator.router.event(&id, event);
                 }
             })
@@ -163,12 +162,14 @@ impl Session {
             folders: super::proxies::Told::default(),
             folders_at: Instant::now() - FOLDERS,
         };
+        coordinator.joined.linked(id, &link, peer_protocol);
         coordinator
             .router
             .add(id, name, link.clone(), peer_protocol);
         super::proxies::linked(coordinator, id);
+        // Its ntfy reads again, and delivers this one's alerts too.
+        coordinator.subscribers.publish(&Event::Notifications);
         coordinator.deletions.linked(id);
-        coordinator.joined.changed(id, None);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
         for event in [
@@ -333,6 +334,7 @@ impl Connection for Session {
         }
         coordinator.pipe_ready.notify_all();
         coordinator.router.remove(&id, &link);
+        coordinator.joined.left(&id, &link);
         coordinator.proxy_targets.changed();
         // And again: its agents and project files left the fleet.
         for event in [
@@ -380,7 +382,12 @@ impl At {
             }
             Own::Agents(told) => {
                 coordinator.router.told(id, name, link, told);
-                coordinator.joined.changed(id, Some(&Event::Agents));
+            }
+            Own::List { list, told } => {
+                let news = (coordinator.joined).told((id, name), !contained, link, &list, told);
+                if news && list == "notifications" {
+                    coordinator.subscribers.publish(&Event::Notifications);
+                }
             }
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
             Own::Reads { reads } => {

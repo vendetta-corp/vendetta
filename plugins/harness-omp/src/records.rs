@@ -182,6 +182,23 @@ pub(crate) fn parse_content(
     }))
 }
 
+/// The pictures of a prompt, but those that can't be read.
+pub(crate) fn prompt_images(value: &Value, blob_root: Option<&Path>) -> Result<Vec<MessageImage>> {
+    let blocks = reminder_content(value).and_then(Value::as_array);
+    let blocks = blocks.into_iter().flatten();
+    let mut images = Vec::new();
+    for block in blocks.filter(|block| block["type"] == "image") {
+        match read_image(block, blob_root) {
+            Ok(image) => images.push(image),
+            Err(error) if missing(&error) && recent(value) => {
+                return Err(error.context(vendetta_harness::NotYet));
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(images)
+}
+
 /// How long a reply waits for an image blob its record names but the store lacks.
 const BLOB_WAIT_MS: i64 = 2 * 60 * 1000;
 

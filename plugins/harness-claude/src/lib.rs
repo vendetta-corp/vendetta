@@ -171,6 +171,9 @@ impl Plugin for Claude {
                 RepeatsFinals,
                 IdleBookkeeping,
                 SystemInstructions,
+                NamesMessages,
+                SavesMessages,
+                RestartsUnknown,
             ],
             detect: Detect {
                 names: owned(&["claude"]),
@@ -198,6 +201,7 @@ impl Plugin for Claude {
                     "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent."
                         .into(),
                 ),
+                ..Refusals::default()
             },
             status_source: "hook".into(),
             logins: vec![vendetta_protocol::LoginProvider::Claude],
@@ -621,10 +625,10 @@ impl Plugin for Claude {
         quiet::quiet(value)
     }
 
-    fn prompt_images(&self, value: &Value) -> Vec<MessageImage> {
-        reminder_content(value)
+    fn prompt_images(&self, value: &Value, _: &ParseContext<'_>) -> Result<Vec<MessageImage>> {
+        Ok(reminder_content(value)
             .map(content_images)
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     fn asks(&self, name: &str) -> Option<Asks> {

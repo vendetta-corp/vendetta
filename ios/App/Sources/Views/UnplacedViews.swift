@@ -51,7 +51,7 @@ struct UnplacedSheet: View {
                     Section {
                         ForEach(model.unplaced) { row($0) }
                     } footer: {
-                        Text("Vendetta didn't confirm them: an agent may have one all the same. Once its chat is listed again, a message goes back there and waits for you.")
+                        Text("Vendetta didn't confirm them: an agent may have one all the same. Put each in a chat, or discard it. If Vendetta knows its chat again, a message goes back there and waits for you.")
                     }
                 }
                 .quietFormRows()

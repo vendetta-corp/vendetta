@@ -55,7 +55,7 @@ fn selection() -> Answer {
     }
 }
 
-struct Fixture {
+pub(in crate::agents) struct Fixture {
     _directory: tempfile::TempDir,
     client: Client,
     listener: UnixListener,
@@ -67,15 +67,19 @@ impl Fixture {
         let directory = vendetta_layers_testing::tempdir().unwrap();
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let root = directory.path().join("interactive");
-        fs::create_dir(&root).unwrap();
+        Self::at(directory, root, &agent())
+    }
+
+    /// The bridge of `agent`, in `root` of `directory`.
+    pub(in crate::agents) fn at(
+        directory: tempfile::TempDir,
+        root: PathBuf,
+        agent: &Agent,
+    ) -> Self {
+        fs::create_dir_all(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-        let agent = agent();
-        let client = Client::new(
-            &agent,
-            &crate::agents::discovery::process_start(agent.pid),
-            root,
-        )
-        .unwrap();
+        let start = crate::agents::discovery::process_start(agent.pid);
+        let client = Client::new(agent, &start, root).unwrap();
         let listener = UnixListener::bind(client.socket_path()).unwrap();
         fs::set_permissions(client.socket_path(), fs::Permissions::from_mode(0o600)).unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -86,14 +90,18 @@ impl Fixture {
         }
     }
 
-    fn response(&self, question: Option<Question>, submitted: Option<bool>) -> Value {
+    pub(in crate::agents) fn response(
+        &self,
+        question: Option<Question>,
+        submitted: Option<bool>,
+    ) -> Value {
         json!({
             "v": 1, "identity": self.client.identity, "ok": true,
             "question": question, "images_supported": true, "submitted": submitted,
         })
     }
 
-    fn serve(&self, responses: Vec<Value>) -> JoinHandle<Vec<Value>> {
+    pub(in crate::agents) fn serve(&self, responses: Vec<Value>) -> JoinHandle<Vec<Value>> {
         self.serve_bytes(
             responses
                 .into_iter()
@@ -437,6 +445,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         "malformed",
         "missing",
         "terminal",
+        "unsent",
         "stopped",
     ] {
         let fixture = Fixture::new();
@@ -469,6 +478,9 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         if receipt == "foreign" {
             response["identity"]["session_id"] = json!("another-session");
         }
+        if receipt == "unsent" {
+            response["error"] = json!("terminal_draft");
+        }
         if receipt == "terminal" {
             response["error"] = json!("terminal_prompt");
             response["rejected"] = json!(false);
@@ -500,6 +512,10 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             .err()
             .unwrap();
         assert_eq!(rejected(&error), receipt == "rejected");
+        assert_eq!(
+            error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalDraft),
+            receipt == "unsent"
+        );
         // Dispatched, and waiting on a dialog in the terminal: told as such.
         assert_eq!(
             error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalPrompt),
@@ -669,7 +685,9 @@ fn delivers_image_batches_and_caption_with_one_native_acknowledgement() {
             .collect();
         fixture
             .client
-            .send_image(&images, "Caption with \"quotes\"\nand Unicode é")
+            .send_image(&images, "Caption with \"quotes\"\nand Unicode é", |_| {
+                Ok(None)
+            })
             .unwrap();
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 2);
@@ -769,13 +787,16 @@ fn rejects_invalid_image_batches_and_captions_before_dispatch() {
         ],
     ] {
         assert!(rejected(
-            &fixture.client.send_image(&images, "").unwrap_err()
+            &fixture
+                .client
+                .send_image(&images, "", |_| Ok(None))
+                .unwrap_err()
         ));
     }
     assert!(rejected(
         &fixture
             .client
-            .send_image(&[image()], &"x".repeat(64 * 1024 + 1))
+            .send_image(&[image()], &"x".repeat(64 * 1024 + 1), |_| Ok(None))
             .unwrap_err()
     ));
     fixture.no_dispatch();
@@ -789,7 +810,12 @@ fn refuses_images_while_question_pending_or_capability_unavailable() {
         let mut response = fixture.response(if pending { Some(question()) } else { None }, None);
         response["images_supported"] = json!(pending);
         let server = fixture.serve(vec![response]);
-        assert!(fixture.client.send_image(&[image()], "").is_err());
+        assert!(
+            fixture
+                .client
+                .send_image(&[image()], "", |_| Ok(None))
+                .is_err()
+        );
         server.join().unwrap();
         fixture.no_dispatch();
     }
@@ -798,7 +824,12 @@ fn refuses_images_while_question_pending_or_capability_unavailable() {
         fixture.response(None, None),
         fixture.response(None, None),
     ]);
-    assert!(fixture.client.send_image(&[image(), image()], "").is_err());
+    assert!(
+        fixture
+            .client
+            .send_image(&[image(), image()], "", |_| Ok(None))
+            .is_err()
+    );
     server.join().unwrap();
 }
 
@@ -1052,4 +1083,50 @@ fn a_prompt_was_withdrawn_when_its_mod_says_so_whatever_the_answer() {
         assert_eq!(ops[0]["op"], "withdraw");
         assert_eq!(ops[1]["op"], "inspect");
     }
+}
+
+/// An agent whose own integration says it shows no conversation takes the
+/// message that starts one; one only its process names has said nothing.
+#[test]
+fn an_agent_that_shows_no_conversation_is_asked_only_when_it_says_so() {
+    vendetta_layers_testing::serve();
+    let start = crate::agents::discovery::process_start(std::process::id());
+    let client = |source: &str| {
+        let mut agent = agent();
+        agent.session_id.clear();
+        agent.source = source.into();
+        Client::new(&agent, &start, "/run/interactive".into())
+    };
+    assert_eq!(client("plugin").unwrap().identity.session_id, "");
+    assert!(client("process").is_err());
+}
+
+/// What an agent runs has ended only once its bridge says so, or that it has
+/// none: one that shows another conversation by now, cannot be asked, or fails
+/// has ended nothing.
+#[test]
+fn work_has_ended_only_once_the_bridge_says_so() {
+    vendetta_layers_testing::serve();
+    let answered = |submitted: Option<bool>, error: Option<&str>| {
+        let fixture = Fixture::new();
+        let mut response = fixture.response(None, submitted);
+        if let Some(error) = error {
+            response["ok"] = json!(false);
+            response["error"] = json!(error);
+            response["rejected"] = json!(error != "internal");
+        }
+        let server = fixture.serve(vec![response]);
+        let ended = fixture.client.end().is_ok();
+        assert_eq!(server.join().unwrap()[0]["op"], "end");
+        ended
+    };
+    assert!(answered(Some(true), None));
+    assert!(answered(None, Some("unsupported")));
+    assert!(!answered(None, None));
+    for error in ["stale_identity", "unavailable", "busy", "internal"] {
+        assert!(!answered(None, Some(error)), "{error}");
+    }
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.client.socket_path()).unwrap();
+    assert!(fixture.client.end().is_err(), "no bridge");
 }

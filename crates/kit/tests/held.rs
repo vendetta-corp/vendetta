@@ -180,8 +180,12 @@ fn a_message_whose_chat_is_not_listed_waits_in_sight_until_it_is() {
     assert_eq!(one.frame["topic"], "t9");
     // Or the owner puts it in another.
     let mut placed = chat;
-    placed.place("a", "t2");
-    assert_eq!(placed.held()[0].frame["topic"], "t2");
+    placed.place("a", "t2", "b");
+    let one = &placed.held()[0];
+    assert_eq!(
+        (&one.frame["topic"], &one.frame["client_id"]),
+        (&json!("t2"), &json!("b"))
+    );
     assert!(placed.unplaced().is_empty());
 }
 
