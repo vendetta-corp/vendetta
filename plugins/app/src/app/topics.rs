@@ -177,6 +177,7 @@ impl State {
                 continue;
             };
             if !manager.deleted
+                && !self.hidden(id)
                 && !place.managers.contains(id)
                 && !self.teams.get(id).is_some_and(|place| place.manager)
                 && (!self.teams_read || self.away(manager))
@@ -250,7 +251,8 @@ impl State {
     /// agent's chat not bound yet, the manager whose team it joins. A new
     /// member shows under its manager from its first `topic` event.
     fn listed_place(&self, topic: &TopicMeta) -> Vec<String> {
-        let shown = |manager: &String| self.persisted.topics.contains_key(manager);
+        let shown =
+            |manager: &String| self.persisted.topics.contains_key(manager) && !self.hidden(manager);
         if let Some(place) = self.teams.get(&topic.id)
             && !place.managers.is_empty()
         {
@@ -1306,13 +1308,25 @@ impl State {
     /// listed again by the coordinator's app or once its agent runs here.
     pub(crate) fn hidden(&self, topic: &str) -> bool {
         if self.own_alone {
-            return (self.persisted.topics.get(topic)).is_some_and(|meta| meta.elsewhere);
+            return self.elsewhere.contains(topic);
         }
         !self.worker_ids.is_empty()
             && self
                 .key_workers
                 .get(topic)
                 .is_some_and(|id| !self.worker_ids.contains(id))
+    }
+
+    /// Makes this a worker's own app. `bound` are the chats the router's saved
+    /// state names, with their conversations: those of other workers' agents
+    /// are hidden from the first snapshot, before the router reports any.
+    pub(crate) fn show_own_alone(&mut self, bound: impl IntoIterator<Item = (String, String)>) {
+        self.own_alone = true;
+        self.elsewhere = bound
+            .into_iter()
+            .filter(|(_, key)| vendetta_protocol::worker_identity(key).is_some())
+            .map(|(topic, _)| topic)
+            .collect();
     }
 
     /// Marks the chats of other workers' agents, and has every device take
@@ -1323,19 +1337,13 @@ impl State {
         }
         let mut marked = false;
         for topic in self.conversation_keys.keys() {
-            let elsewhere = self.key_workers.contains_key(topic);
-            if let Some(meta) = self.persisted.topics.get_mut(topic)
-                && meta.elsewhere != elsewhere
-            {
-                meta.elsewhere = elsewhere;
-                marked = true;
-            }
+            marked |= match self.key_workers.contains_key(topic) {
+                true => self.elsewhere.insert(topic.clone()),
+                false => self.elsewhere.remove(topic),
+            };
         }
         if !marked {
             return;
-        }
-        if let Err(error) = self.save() {
-            eprintln!("app: a chat of another computer's agent was not saved: {error:#}");
         }
         match super::new_epoch() {
             Ok(epoch) => self.epoch = epoch,

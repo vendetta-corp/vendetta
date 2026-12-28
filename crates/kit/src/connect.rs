@@ -40,6 +40,8 @@ struct Saved {
     listed: Vec<Worker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     paired_worker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coordinator_web: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +50,8 @@ pub struct Endpoints {
     workers: Vec<Worker>,
     /// The server's `self_worker`, when it is a worker.
     paired_worker: Option<String>,
+    /// The web app's address at that worker's coordinator.
+    coordinator_web: Option<String>,
     /// A connection was answered or failed since the app started or was back.
     settled: bool,
 }
@@ -59,6 +63,7 @@ impl Endpoints {
             server: server.to_owned(),
             workers: Vec::new(),
             paired_worker: None,
+            coordinator_web: None,
             settled: false,
         }
     }
@@ -76,13 +81,15 @@ impl Endpoints {
         }
     }
 
-    /// The `self_worker` a `welcome` or `snapshot` named, absent for none. A
-    /// worker that names none any more left its coordinator: its workers go.
-    pub fn serving(&mut self, self_worker: Option<&str>) {
+    /// The `self_worker` and `coordinator_web` a `welcome` or `snapshot` named,
+    /// absent for none. A worker that names none any more left its
+    /// coordinator: its workers go.
+    pub fn serving(&mut self, self_worker: Option<&str>, coordinator_web: Option<&str>) {
         if self_worker.is_none() && self.paired_worker.is_some() {
             self.workers.clear();
         }
         self.paired_worker = self_worker.map(str::to_owned);
+        self.coordinator_web = coordinator_web.map(str::to_owned);
     }
 
     /// A connection was answered or failed: what the list says holds.
@@ -126,6 +133,21 @@ impl Endpoints {
         worker_unreachable_note(name, cut_off.map(|worker| worker.name.clone()))
     }
 
+    /// What to say of a chat not listed while the server is a worker, which
+    /// lists its own agents' chats alone: where the others are. True of a chat
+    /// that was deleted too, as an app can't tell the two apart.
+    pub fn elsewhere_note(&self) -> Option<String> {
+        let paired = self.paired_worker()?;
+        let name = (self.worker(paired)).map_or("this computer", |worker| &worker.name);
+        let at = match &self.coordinator_web {
+            Some(web) => format!(": {web}"),
+            None => ".".to_owned(),
+        };
+        Some(format!(
+            "This app is connected to {name} alone. Chats with agents on other computers are on the coordinator{at}"
+        ))
+    }
+
     /// Whether the server is a coordinator with workers.
     pub fn has_workers(&self) -> bool {
         !self.workers.is_empty() && self.paired_worker.is_none()
@@ -142,6 +164,7 @@ impl Endpoints {
             coordinator: self.server.clone(),
             listed: self.workers.clone(),
             paired_worker: self.paired_worker.clone(),
+            coordinator_web: self.coordinator_web.clone(),
         })
         .unwrap_or_default()
     }
@@ -157,6 +180,7 @@ impl Endpoints {
         }
         self.workers = saved.listed;
         self.paired_worker = saved.paired_worker;
+        self.coordinator_web = saved.coordinator_web;
         self.settled = false;
         true
     }
@@ -229,6 +253,34 @@ mod tests {
     }
 
     #[test]
+    fn a_workers_pairing_says_where_the_other_computers_chats_are() {
+        let mut endpoints = Endpoints::new("wss://desk.example/v1");
+        assert_eq!(endpoints.elsewhere_note(), None);
+        endpoints.workers(vec![Worker {
+            id: "w1".into(),
+            name: "desk".into(),
+            url: None,
+            state: WorkerState::Linked,
+            needs_update: false,
+        }]);
+        assert_eq!(endpoints.elsewhere_note(), None, "a coordinator shows all");
+        endpoints.serving(Some("w1"), None);
+        assert_eq!(
+            endpoints.elsewhere_note().unwrap(),
+            "This app is connected to desk alone. Chats with agents on other computers are on the coordinator."
+        );
+        endpoints.serving(Some("w1"), Some("https://web.example"));
+        let said = "This app is connected to desk alone. Chats with agents on other computers are on the coordinator: https://web.example";
+        assert_eq!(endpoints.elsewhere_note().unwrap(), said);
+        // Known from the start of the next run, before the server answers.
+        let mut next = Endpoints::new("wss://desk.example/v1");
+        assert!(next.load(&endpoints.save()));
+        assert_eq!(next.elsewhere_note().unwrap(), said);
+        next.serving(None, None);
+        assert_eq!(next.elsewhere_note(), None);
+    }
+
+    #[test]
     fn backoff_doubles_to_half_a_minute_and_starts_over() {
         let mut backoff = Backoff::default();
         let waits: Vec<f64> = (0..9).map(|_| backoff.next(1.0)).collect();
@@ -282,9 +334,16 @@ mod web {
             self.0.worker_unreachable(worker.as_deref())
         }
 
-        /// `self_worker` as `welcome` and `snapshot` carry it.
-        pub fn serving(&mut self, self_worker: Option<String>) {
-            self.0.serving(self_worker.as_deref());
+        /// `self_worker` and `coordinator_web` as `welcome` and `snapshot` carry them.
+        pub fn serving(&mut self, self_worker: Option<String>, coordinator_web: Option<String>) {
+            self.0
+                .serving(self_worker.as_deref(), coordinator_web.as_deref());
+        }
+
+        /// What to say of a chat not listed on a worker's pairing.
+        #[wasm_bindgen(js_name = elsewhereNote)]
+        pub fn elsewhere_note(&self) -> Option<String> {
+            self.0.elsewhere_note()
         }
 
         /// The note in an out-of-reach chat's composer's place.
@@ -382,9 +441,16 @@ mod ffi {
             self.with(|endpoints| endpoints.worker_unreachable(worker.as_deref()))
         }
 
-        /// `self_worker` as `welcome` and `snapshot` carry it.
-        pub fn serving(&self, self_worker: Option<String>) {
-            self.with(|endpoints| endpoints.serving(self_worker.as_deref()));
+        /// `self_worker` and `coordinator_web` as `welcome` and `snapshot` carry them.
+        pub fn serving(&self, self_worker: Option<String>, coordinator_web: Option<String>) {
+            self.with(|endpoints| {
+                endpoints.serving(self_worker.as_deref(), coordinator_web.as_deref());
+            });
+        }
+
+        /// What to say of a chat not listed on a worker's pairing.
+        pub fn elsewhere_note(&self) -> Option<String> {
+            self.with(|endpoints| endpoints.elsewhere_note())
         }
 
         /// The note in an out-of-reach chat's composer's place.

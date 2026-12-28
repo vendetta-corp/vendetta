@@ -374,7 +374,6 @@ impl State {
             pr_settled: None,
             woke_at_ms: None,
             last_active_ms: None,
-            elsewhere: false,
         };
         self.persisted.topics.insert(id.clone(), topic.clone());
         self.save()?;

@@ -3024,7 +3024,8 @@ worker and `WORKER/SANDBOX` for its sandboxes, as last synced.
 
 A worker's own app (its `app` plugin) is answered with that worker's own alone, its sandboxes
 and people included. Of another worker's agent it is told `worker_unreachable`, never that it
-is gone, and what it starts or schedules runs on that worker.
+is gone, and what it starts or schedules runs on that worker. An agent's managers on other
+workers stay through its `set_managers` and `release_agents`, as it is shown none of them.
 
 ### The Master
 

@@ -23,6 +23,23 @@ fn shown(hub: &Hub) -> Vec<String> {
         .collect()
 }
 
+/// A new chat of project vendetta.
+fn chat(hub: &Arc<Hub>, name: &str) -> String {
+    let mut app = App::with_hub(hub.clone(), Arc::new(AtomicBool::new(false)));
+    let made = app.create(&format!("▶ vendetta / {name}"), None).unwrap();
+    made.thread.unwrap()
+}
+
+/// The names of what the app's file keeps of each chat.
+fn saved_fields(directory: &tempfile::TempDir) -> Vec<String> {
+    let saved = std::fs::read(directory.path().join(TOPICS_FILE)).unwrap();
+    let saved: Value = serde_json::from_slice(&saved).unwrap();
+    let topics = saved["topics"].as_object().unwrap().values();
+    topics
+        .flat_map(|topic| topic.as_object().unwrap().keys().cloned())
+        .collect()
+}
+
 /// The router of a start anew on what `hub` holds, showing its own worker's
 /// agents alone or not.
 fn started(
@@ -31,7 +48,10 @@ fn started(
     own_alone: bool,
 ) -> (Arc<Hub>, crate::router::Router) {
     let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
-    hub.lock().own_alone = own_alone;
+    if own_alone {
+        let saved = crate::app_server::saved_chats(directory.path());
+        hub.lock().show_own_alone(saved);
+    }
     let router = app_router(directory.path(), harness, &hub);
     (hub, router)
 }
@@ -51,6 +71,7 @@ fn another_workers_chat_is_hidden_and_never_ended_or_deleted() {
         assert_eq!(state.unread(), 1);
     }
     drop((router, hub));
+    let fields = saved_fields(&directory);
 
     // This worker's own app from now on: its worker lists that agent no more, and
     // the history says its conversation is deleted, which is not its to say.
@@ -61,7 +82,8 @@ fn another_workers_chat_is_hidden_and_never_ended_or_deleted() {
         h.deleted.insert(theirs);
     }
     let (hub, mut router) = started(&directory, &harness, true);
-    let before = hub.lock().epoch.clone();
+    // From the first snapshot, before the router reports any chat.
+    assert!(shown(&hub).is_empty(), "{:?}", shown(&hub));
     for _ in 0..4 {
         router.tick().unwrap();
     }
@@ -70,8 +92,7 @@ fn another_workers_chat_is_hidden_and_never_ended_or_deleted() {
     assert!(!bound.closed && !bound.deleted, "its agent counts as ended");
     {
         let mut state = hub.lock();
-        // Devices take the chats anew, without it, and hear no more of it.
-        assert_ne!(state.epoch, before);
+        // Devices hear no more of it.
         assert_eq!(state.unread(), 0);
         let (sender, pushed) = std::sync::mpsc::sync_channel(8);
         state.push = vec![sender];
@@ -101,17 +122,80 @@ fn another_workers_chat_is_hidden_and_never_ended_or_deleted() {
                 .is_empty()
         );
     }
+    // Nothing of it is saved: the version before refuses a field it doesn't know.
+    hub.lock().save().unwrap();
     drop((router, hub));
-
-    // Hidden from the first snapshot after a restart, before anything is listed.
-    let (hub, router) = started(&directory, &harness, true);
-    assert!(shown(&hub).is_empty());
-    drop((router, hub));
+    assert_eq!(saved_fields(&directory), fields);
 
     // Where every agent shows, it is back as it was.
     let (hub, _router) = started(&directory, &harness, false);
     assert_eq!(shown(&hub), [topic]);
     assert_eq!(hub.lock().unread(), 1);
+}
+
+/// A connected device takes the chats anew as one is hidden or shown again.
+#[test]
+fn a_chat_that_changes_its_computer_gives_the_chats_another_epoch() {
+    let directory = tempfile::tempdir().unwrap();
+    let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let topic = chat(&hub, "Fix it");
+    let mut state = hub.lock();
+    state.show_own_alone([]);
+    let mut report = |key: String| {
+        let before = state.epoch.clone();
+        state.set_chats(vec![BoundChat {
+            topic: topic.clone(),
+            conversation_key: key,
+            ..Default::default()
+        }]);
+        (state.epoch != before, state.hidden(&topic))
+    };
+    let own = key("session-a");
+    let theirs = worker_key(VM, &own).unwrap();
+    assert_eq!(report(own.clone()), (false, false));
+    assert_eq!(report(theirs.clone()), (true, true));
+    assert_eq!(report(theirs), (false, true));
+    assert_eq!(report(own), (true, false));
+}
+
+/// Devices send back the managers they were given as all there are, so they
+/// are given none that is hidden (`set_managers` keeps those).
+#[test]
+fn a_manager_on_another_computer_is_not_given_to_devices() {
+    let directory = tempfile::tempdir().unwrap();
+    let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let [member, here, there] = ["member", "here", "there"].map(|name| chat(&hub, name));
+    let theirs = worker_key(VM, &key("there")).unwrap();
+    let mut state = hub.lock();
+    state.show_own_alone([(there.clone(), theirs.clone())]);
+    let bound = |topic: &String, key: String| BoundChat {
+        topic: topic.clone(),
+        conversation_key: key,
+        ..Default::default()
+    };
+    // As its agent's listing names them, then as the teams do.
+    state.set_chats(vec![
+        BoundChat {
+            managers: vec![theirs.clone(), key("here")],
+            ..bound(&member, key("member"))
+        },
+        bound(&here, key("here")),
+        bound(&there, theirs),
+    ]);
+    let managers = |state: &State| {
+        let snapshot = state.snapshot_json();
+        let mut topics = snapshot["topics"].as_array().unwrap().iter();
+        topics.find(|topic| topic["id"] == member.as_str()).unwrap()["managers"].clone()
+    };
+    assert_eq!(managers(&state), json!([here]));
+    state.set_teams(HashMap::from([(
+        member.clone(),
+        Placement {
+            managers: vec![there, here.clone()],
+            ..Placement::default()
+        },
+    )]));
+    assert_eq!(managers(&state), json!([here]));
 }
 
 /// Its sandboxes and the people on it are the worker's own: a chat of theirs that

@@ -447,7 +447,7 @@ impl Hub {
     }
 
     /// The worker's connection went: so did the services' calls to us.
-    pub(crate) fn hidden(&self) {
+    pub(crate) fn worker_gone(&self) {
         self.end(wire::VoiceCallEnd::Connection, None);
     }
 

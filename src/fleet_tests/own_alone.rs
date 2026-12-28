@@ -171,6 +171,68 @@ fn a_workers_own_app_is_answered_with_its_own_alone() {
     assert_eq!(agents(&a.call("list_agents", json!({}))).len(), 3);
 }
 
+/// Its app shows no manager on another computer, so what it sends as an
+/// agent's managers, or takes it out of every team, says nothing of one.
+#[test]
+fn a_manager_on_another_computer_stays_when_a_workers_own_app_changes_the_others() {
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (toml, socket) = bridge(scratch.path(), "app", None);
+    let a = Worker::start("a", &toml);
+    let [member, here] = ["member", "here"].map(|name| a.0.start_agent(&a.0.dir, name));
+    let (member, here) = (member.key(), here.key());
+    wait(
+        || "both are listed".into(),
+        || {
+            let listed = a.call("list_agents", json!({}));
+            (ids(&listed, "agents", "/conversation_key").len() == 2).then_some(())
+        },
+    );
+    let theirs = conversation_key("boot", "fixture", 7, "11", "session");
+    let there = worker_key("90f3161ee73892d5", &theirs).unwrap();
+    let teams = || vendetta_agents::agents::teams::current();
+    let managers = || {
+        a.0.run(|| {
+            let teams = teams();
+            let mut managers = teams.managers_of(&member);
+            managers.sort_unstable();
+            managers.into_iter().map(str::to_owned).collect::<Vec<_>>()
+        })
+    };
+    a.0.run(|| {
+        vendetta_agents::agents::teams::update(|teams| {
+            teams.assign(&there, std::slice::from_ref(&member))
+        })
+    })
+    .unwrap();
+    let mut both = vec![here.clone(), there.clone()];
+    both.sort_unstable();
+
+    let app = connect(&socket);
+    let set = |managers: &[&String]| {
+        let args = json!({"agent": member, "managers": managers});
+        app.call("set_managers", args).unwrap()
+    };
+    let added = set(&[&here]);
+    assert_eq!(added["added"], json!([here]), "{added}");
+    assert_eq!(added["removed"], json!([]), "{added}");
+    assert_eq!(managers(), both);
+    let removed = set(&[]);
+    assert_eq!(removed["removed"], json!([here]), "{removed}");
+    assert_eq!(managers(), [there.clone()]);
+
+    // Out of every team it shows; then, as it shows none, nothing more.
+    set(&[&here]);
+    let release = || app.call("release_agents", json!({"agents": [member]}));
+    assert_eq!(release().unwrap()["released"], json!([member]));
+    assert_eq!(managers(), [there.clone()]);
+    assert_eq!(release().unwrap()["released"], json!([]));
+    assert_eq!(managers(), [there]);
+
+    // Another caller, who sees both, sets exactly those it names.
+    a.owner("set_managers", json!({"agent": member, "managers": []}));
+    assert!(managers().is_empty());
+}
+
 /// Where an agent can start is known from what each worker synced.
 #[test]
 fn the_places_a_launch_names_ask_no_worker() {

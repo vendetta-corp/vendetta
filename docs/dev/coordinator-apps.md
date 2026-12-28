@@ -18,7 +18,7 @@ The owner's rules: change only when asked.
 - The coordinator runs no tailscale plugin; the worker on the same host serves its ports while
   `[plugins.tailscale] coordinator` is set.
 - A worker's own app shows that worker's own (`Control::own_alone`). Others' chats kept there
-  (`TopicMeta::elsewhere`) are hidden, never ended, deleted or counted.
+  (known by the router's `worker:` keys, never saved) are hidden, never ended, deleted or counted.
 - A chat names a worker only by the name `list_workers` gave, never its id.
 
 ## The web page's policy

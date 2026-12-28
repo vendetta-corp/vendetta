@@ -405,6 +405,7 @@ impl State {
             waiting: self.snapshot_waiting(),
             workers: self.workers.clone(),
             self_worker: self.worker_id.clone(),
+            coordinator_web: self.coordinator_web.clone(),
             list: self.list.clone(),
             pinned: self.topic_pins(),
         }
@@ -446,6 +447,8 @@ impl State {
             workers: &'a [wire::WorkerAddress],
             #[serde(skip_serializing_if = "Option::is_none")]
             self_worker: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            coordinator_web: Option<&'a str>,
             #[serde(skip_serializing_if = "wire::ChatList::is_empty")]
             list: wire::ChatList,
             #[serde(skip_serializing_if = "wire::Pinned::is_empty")]
@@ -476,6 +479,7 @@ impl State {
             waiting: self.snapshot_waiting(),
             workers: &self.workers,
             self_worker: self.worker_id.as_deref(),
+            coordinator_web: self.coordinator_web.as_deref(),
             list: self.list.clone(),
             pinned: self.topic_pins(),
         };

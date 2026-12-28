@@ -58,7 +58,7 @@ pub(crate) fn start(control: PathBuf, hub: Arc<Hub>, stop: Arc<AtomicBool>) -> R
                         }
                     }
                 }
-                hub.hidden();
+                hub.worker_gone();
                 thread::sleep(Duration::from_secs(1));
             }
         })?;

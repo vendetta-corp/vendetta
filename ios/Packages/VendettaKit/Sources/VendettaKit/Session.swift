@@ -363,7 +363,7 @@ public actor Session {
                 return true
             }
             if let endpoints, type == "snapshot" || type == "welcome" {
-                endpoints.serving(selfWorker: frame["self_worker"].string)
+                endpoints.serving(selfWorker: frame["self_worker"].string, coordinatorWeb: frame["coordinator_web"].string)
                 endpoints.workers(workers: Self.workers(frame["workers"]))
                 endpoints.tried()
                 await onWorkers()

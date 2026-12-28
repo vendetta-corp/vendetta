@@ -6,6 +6,9 @@ mod app_chats;
 mod app_progress;
 mod app_transport;
 
+/// The app router's state, by a name the app finds it by.
+const ROUTER_STATE: &str = "messaging-app-test.json";
+
 pub(crate) fn app_fixture(
     state: &str,
 ) -> (TempDir, Arc<Mutex<Harness>>, Arc<crate::app::Hub>, Router) {
@@ -29,7 +32,7 @@ pub(crate) fn app_router(
     let stop = Arc::new(AtomicBool::new(false));
     let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
     open_with(
-        directory.join("state.json"),
+        directory.join(ROUTER_STATE),
         harness.clone(),
         false,
         stop,

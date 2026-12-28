@@ -150,10 +150,6 @@ pub(crate) struct TopicMeta {
     /// so a restart, which forgets its messages, still knows how long it sat idle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_active_ms: Option<i64>,
-    /// Its agent runs on another worker, which this worker's own app does
-    /// not show; kept so it is hidden from the first snapshot after a restart.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub elsewhere: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -476,6 +472,11 @@ pub(crate) struct State {
     pub worker_ids: Vec<String>,
     /// This is a worker's own app, which shows that worker's agents alone.
     pub own_alone: bool,
+    /// The chats of other workers' agents, which such an app hides: from the
+    /// router's saved bindings at the start ([`State::show_own_alone`]), then as it reports them.
+    elsewhere: HashSet<String>,
+    /// The web app's address at the coordinator, as this worker last heard it.
+    pub(crate) coordinator_web: Option<String>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -717,6 +718,8 @@ impl Hub {
                 worker_names: Vec::new(),
                 worker_ids: Vec::new(),
                 own_alone: false,
+                elsewhere: HashSet::new(),
+                coordinator_web: None,
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),

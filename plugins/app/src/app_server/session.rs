@@ -50,6 +50,7 @@ pub(super) fn session(
                     harnesses: state.harnesses.clone(),
                     workers: state.workers.clone(),
                     self_worker: state.worker_id.clone(),
+                    coordinator_web: state.coordinator_web.clone(),
                     list: state.chat_list().clone(),
                 };
                 let copies = state.copies(&events, true);

@@ -85,8 +85,8 @@ the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages` (the root chat's from its oldest open [secret card](#secret-requests) on, when that is older), `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
-absent when none has one), `workers` and `self_worker` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
-`seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, and `list`. Every later change is an event with a strictly increasing `seq`;
+absent when none has one), `workers`, `self_worker` and `coordinator_web` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
+`seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, `coordinator_web`, and `list`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
 voice comes from the admin once their link is up, or goes when the admin stops giving it.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
@@ -593,7 +593,11 @@ Needs you rows first.
 `self_worker`, on `snapshot` and `welcome`, is the id of the worker this endpoint is: a
 worker's own app while it has a coordinator, linked or not. Absent on the coordinator's app
 and on a worker with no coordinator. A server naming `self_worker` is a worker: a client
-reads its `workers` for showing and for which are in reach.
+reads its `workers` for showing and for which are in reach. `coordinator_web` beside it is the
+web app's address at the coordinator, absent where that names none. Asked for a chat such a
+server doesn't list, a client can't tell a deleted one from another worker's: it says which
+worker it is connected to and that the others' chats are on the coordinator. A topic's
+`managers` leave out those on other workers.
 
 A topic carries `worker: {id, name}`, the worker its agent runs on. On a worker with a
 coordinator every chat names `self_worker`, by the name the coordinator last gave it, even

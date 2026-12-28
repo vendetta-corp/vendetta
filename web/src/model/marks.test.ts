@@ -24,7 +24,7 @@ import { type MarkHost, MarkStore } from "./marks";
 function host() {
   const frames: Record<string, unknown>[] = [];
   const toasts: string[] = [];
-  const h: MarkHost & { state: chat.ChatState; frames: typeof frames; toasts: typeof toasts; online: boolean } = {
+  const h: MarkHost & { state: chat.ChatState; frames: typeof frames; toasts: typeof toasts; online: boolean; pairedWorker?: string } = {
     state: chat.emptyState(),
     frames,
     toasts,
@@ -159,6 +159,25 @@ describe("marked sends", () => {
     expect(marks.sends).toEqual({});
     expect(marks.drafts.g1).toBeDefined();
     expect([...db.get("vendetta-mark-files.new")!.keys()].every((k) => k.startsWith("local-voice-"))).toBe(true);
+  });
+
+  it("lose a draft with its chat, but on one computer's own app only once the chat is deleted", async () => {
+    const h = host();
+    const marks = await ready(h);
+    await sendOne(marks);
+    h.state = { ...h.state, epoch: "e", topics: {} };
+    // desk lists its own chats alone: this one may be another computer's.
+    h.pairedWorker = "00112233aabbccdd";
+    marks.prune();
+    expect(marks.drafts.g1).toBeDefined();
+    marks.prune(new Set(["other"]));
+    expect(marks.drafts.g1).toBeDefined();
+    marks.prune(new Set(["t"]));
+    expect(marks.drafts.g1).toBeUndefined();
+    marks.setDraft("g1", { ...newDraft("g1", "t", [photo.id]), text: "Fix" });
+    h.pairedWorker = undefined;
+    marks.prune();
+    expect(marks.drafts.g1).toBeUndefined();
   });
 
   it("say so when a recording is gone", async () => {
