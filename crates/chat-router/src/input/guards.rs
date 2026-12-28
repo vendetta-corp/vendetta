@@ -21,14 +21,6 @@ impl Router {
         let key = target.key.clone();
         let index = target.index;
         let ordinary_prompt = target.ordinary_prompt;
-        if command == Some("/stop")
-            && self.held_prompts.get(&key).is_some_and(|held| held.not_yet)
-            && !self.runs(&key)
-            && let Some(dropped) = self.drop_waiting(&key)?
-        {
-            self.accept_input(update)?;
-            return done(self.notice(&update.destination, &dropped));
-        }
         let restore_prompt = ordinary_prompt && self.state.topics[index].session_known;
         if restore_prompt && initial.is_none() {
             let ended = self.ended_target(index, update).map_err(waiting::unsent);

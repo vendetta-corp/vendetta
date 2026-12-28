@@ -278,6 +278,9 @@ impl Router {
                 &format!("{}\n{summary}", self.idle_scope_status()),
             ));
         }
+        if command == Some("/stop") && self.stop_not_yet(index, update)? {
+            return Ok(None);
+        }
         let sending_pending = self.sending_pending(&update.destination);
         self.release_earlier_input(index, update.sequence)?;
         // The owner's new /stop supersedes an uncertain interrupt, or interrupts
@@ -298,7 +301,8 @@ impl Router {
                         self.state.topics[index].pending,
                         Some(Pending::Input { .. })
                     ))
-                    || self.resume_held(index))))
+                    || self.resume_held(index)
+                    || self.held_prompts.get(&key).is_some_and(|held| held.not_yet))))
             || (self.state.topics[index].superseded && command != Some("/delete"))
         {
             return done(self.rejected_input(update, Refusal::Blocked, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery."));

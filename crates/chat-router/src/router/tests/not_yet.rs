@@ -97,10 +97,9 @@ fn a_waiting_message_that_is_cancelled_or_stopped_never_goes() {
     }
 }
 
-/// The restart met the launch of the agent for a message: its device sends it again, and it goes
-/// to the agent of that launch. Nothing is launched beside it, and the chat says nothing of it.
-#[test]
-fn a_restart_during_a_launch_loses_no_message_and_launches_once() {
+/// The restart met the launch of the agent for a message, which its device sent again: it waits.
+/// With the agent of that launch, not listed yet.
+fn relaunching() -> (TempDir, Arc<Mutex<Harness>>, Router, Vec<Value>) {
     let (directory, harness, mut router) = platform_fixture("idle", true);
     router.tick().unwrap();
     prepare_dead_resume(&harness);
@@ -139,6 +138,14 @@ fn a_restart_during_a_launch_loses_no_message_and_launches_once() {
         router.tick().unwrap();
     }
     assert!(sent(&harness).is_empty());
+    (directory, harness, router, launched)
+}
+
+/// The restart met the launch of the agent for a message: its device sends it again, and it goes
+/// to the agent of that launch. Nothing is launched beside it, and the chat says nothing of it.
+#[test]
+fn a_restart_during_a_launch_loses_no_message_and_launches_once() {
+    let (_directory, harness, mut router, launched) = relaunching();
     harness.lock().agents = launched;
     for _ in 0..3 {
         router.tick().unwrap();
@@ -203,4 +210,119 @@ fn a_collected_message_whose_launch_is_under_way_launches_no_second_agent() {
     router.tick().unwrap();
     assert_eq!(sent(&harness), ["sentinel"]);
     assert!(resume_calls(&harness).is_empty());
+}
+
+/// A `/stop` meanwhile drops it, though whether that launch came is not known.
+#[test]
+fn a_stop_after_a_restart_during_a_launch_drops_what_waits() {
+    let (_directory, harness, mut router, launched) = relaunching();
+    say(&harness, &router, 3, "/stop");
+    router.tick().unwrap();
+    assert!(router.held_prompts.is_empty());
+    let told = sent_texts(&harness).join(" ");
+    assert!(
+        told.contains("dropped. Its agent may still be starting"),
+        "{told}"
+    );
+    assert!(!told.contains("exit confirmed"), "{told}");
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Resume { .. })
+    ));
+    harness.lock().agents = launched;
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(sent(&harness).is_empty() && resume_calls(&harness).is_empty());
+}
+
+/// Launched for a message, and not listed in time: after a `/stop`, the next message waits for that
+/// launch, and never makes another.
+#[test]
+fn a_stop_forgets_no_launch_that_may_be_on_its_way() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    router.retry_after = Duration::ZERO;
+    prepare_dead_resume(&harness);
+    let launched = harness.lock().resumed_agents.take().unwrap();
+    say(&harness, &router, 1, "first");
+    let update = harness.lock().rich_updates.pop().unwrap();
+    let late = router
+        .prompt_target(0, 1, Duration::ZERO, None)
+        .unwrap_err();
+    router.state.offset = Some(2);
+    assert!(router.hold_not_yet(&update, &late).unwrap());
+    say(&harness, &router, 2, "/stop");
+    router.tick().unwrap();
+    assert!(router.held_prompts.is_empty());
+    let told = sent_texts(&harness).join(" ");
+    assert!(!told.contains("exit confirmed"), "{told}");
+    say(&harness, &router, 3, "next");
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(resume_calls(&harness).len(), 1);
+    harness.lock().agents = launched;
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(sent(&harness), ["next"]);
+    assert_eq!(resume_calls(&harness).len(), 1);
+}
+
+/// The agent runs, and no list has it. Stopped from elsewhere, it is not started again for what
+/// waited, whether its worker says who ended it or only its history does.
+#[test]
+fn a_stop_from_elsewhere_drops_what_waits_for_an_agent_not_listed() {
+    for told_by_worker in [true, false] {
+        let (_directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        router.retry_after = Duration::ZERO;
+        prepare_dead_resume(&harness);
+        harness.lock().history[0]["exited"] = json!(false);
+        say(&harness, &router, 1, "one");
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert_eq!(router.held_prompts.len(), 1);
+        {
+            let mut h = harness.lock();
+            h.history[0]["exited"] = json!(true);
+            if told_by_worker {
+                h.gone = (true, false);
+                h.ended.insert("process-a".into(), "stopped");
+            } else {
+                h.history[0]["closed"] = json!(true);
+            }
+        }
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert!(router.held_prompts.is_empty(), "{told_by_worker}");
+        assert!(resume_calls(&harness).is_empty() && sent(&harness).is_empty());
+        let told = sent_texts(&harness).join(" ");
+        assert!(told.contains("The agent was stopped."), "{told}");
+    }
+}
+
+/// Closed before the message was sent: that is no reason to drop it.
+#[test]
+fn a_message_to_a_chat_stopped_before_it_goes_once_it_can() {
+    let (_directory, harness, mut router) = unlinked(UNLINKED);
+    {
+        let mut h = harness.lock();
+        h.history[0]["closed"] = json!(true);
+        h.gone = (true, false);
+        h.ended.insert("process-a".into(), "stopped");
+    }
+    say(&harness, &router, 1, "one");
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(router.held_prompts.len(), 1);
+    harness.lock().sandbox_refusal = None;
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(sent(&harness), ["one"]);
 }

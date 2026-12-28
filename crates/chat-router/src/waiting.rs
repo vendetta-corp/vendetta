@@ -152,6 +152,9 @@ pub(super) struct Wait {
     /// Whether it ever waited so: then `/stop` drops it, as the chat is told,
     /// also where that ends no agent.
     pub(super) stop_drops: bool,
+    /// Whether its agent was known to have ended, or to be ending, as the first was sent: only then
+    /// is a stop no reason to drop it.
+    pub(super) ended: Option<bool>,
     /// Before this the first is not tried again.
     pub(super) next_try: Option<Instant>,
 }
@@ -448,11 +451,13 @@ impl Router {
             dropped.extend(send.held.drain(..));
             send.dropped = true;
         }
+        let mut launches = false;
         if let Some(held) = self.held_prompts.remove(key) {
+            launches = held.not_yet;
             dropped.extend(held.updates);
         }
         let saved = self.cancel_saved(key);
-        self.dropped(key, &dropped)?;
+        self.dropped(key, &dropped, launches)?;
         Ok(dropped_line(dropped.len() + saved))
     }
 
@@ -618,10 +623,9 @@ impl Router {
             return Ok(true);
         }
         delivery_event(DeliveryEvent::Waits, update, Some(error));
-        let runs = self.runs(&key);
+        let ended = self.known_ended(index);
         let held = self.held_prompts.get_mut(&key).unwrap();
-        // A stop of an agent that runs drops what waits for it.
-        held.after_exit = !runs;
+        held.after_exit = *held.wait.ended.get_or_insert(ended);
         held.not_yet = true;
         held.wait.stop_drops = true;
         held.wait.since.get_or_insert_with(Instant::now);
@@ -631,6 +635,42 @@ impl Router {
         self.show_held(update)?;
         self.waits_for(&key, format!("Waiting: {why}"), true, false)?;
         self.show_why(&key, update);
+        Ok(true)
+    }
+
+    /// Whether the agent of topic `index` is known to have ended, or to be ending.
+    fn known_ended(&self, index: usize) -> bool {
+        let topic = &self.state.topics[index];
+        let gone = self.control.process_gone(&topic.process_key);
+        topic.closed
+            || matches!(topic.pending, Some(Pending::Terminate { .. }))
+            || gone.gone
+            || gone.ended.is_some()
+    }
+
+    /// A `/stop` for what waits here for an agent that isn't listed: it does not go. An agent that
+    /// may run, or be starting, is not said to have ended. False where there is no such thing.
+    pub(super) fn stop_not_yet(&mut self, index: usize, update: &Incoming) -> Result<bool> {
+        let key = self.state.topics[index].conversation_key.clone();
+        let held = self.held_prompts.get(&key).filter(|held| held.not_yet);
+        let Some(ended) = held.map(|held| held.after_exit) else {
+            return Ok(false);
+        };
+        if self.runs(&key) {
+            return Ok(false);
+        }
+        let starts = matches!(
+            self.state.topics[index].pending,
+            Some(Pending::Resume { .. })
+        );
+        let dropped = self.drop_waiting(&key)?.unwrap_or_default();
+        self.accept_input(update)?;
+        let agent = match (starts, ended) {
+            (true, _) => " Its agent may still be starting: send /stop again once it runs.",
+            (false, true) => "",
+            (false, false) => " The agent was not stopped, as Vendetta can't reach it now.",
+        };
+        self.notice(&update.destination, &format!("{dropped}{agent}"))?;
         Ok(true)
     }
 
@@ -672,6 +712,13 @@ impl Router {
             let held = self.held_prompts.get_mut(key).unwrap();
             held.lost.get_or_insert_with(Instant::now);
             let later = (held.wait.next_try).is_some_and(|next| Instant::now() < next);
+            // Stopped where only its history tells.
+            if !later && !after_exit && listed.is_none() {
+                let entry = self.exit_entry(key).ok().flatten();
+                if entry.is_some_and(|entry| entry["closed"] == true) {
+                    return Lost::Drop("The agent was stopped.");
+                }
+            }
             return match listed.filter(|_| alone) {
                 Some(agent) => Lost::Moved(agent.process_key.clone()),
                 None if later => Lost::Wait,
@@ -775,7 +822,7 @@ impl Router {
                 held.process_key = process;
                 held.after_exit = false;
                 if held.not_yet {
-                    held.wait.next_try = None;
+                    (held.wait.next_try, held.wait.ended) = (None, Some(false));
                 }
                 held.lost = None;
                 Ok(true)
@@ -845,8 +892,14 @@ impl Router {
             })
     }
 
-    /// The dropped inputs' records go, and each message shows it was cancelled.
-    pub(super) fn dropped(&mut self, key: &str, dropped: &[Incoming]) -> Result<()> {
+    /// The dropped inputs' records go, and each message shows it was cancelled. `launches`: whether
+    /// a launch for them came is not known, so another beside it stays forbidden.
+    pub(super) fn dropped(
+        &mut self,
+        key: &str,
+        dropped: &[Incoming],
+        launches: bool,
+    ) -> Result<()> {
         if dropped.is_empty() {
             return Ok(());
         }
@@ -857,6 +910,7 @@ impl Router {
         for topic in &mut self.state.topics {
             // A resume's first prompt that never went leaves nothing uncertain.
             if topic.conversation_key == key
+                && !launches
                 && matches!(topic.pending, Some(Pending::Resume { sequence, .. })
                     if dropped.iter().any(|update| update.sequence == sequence))
             {

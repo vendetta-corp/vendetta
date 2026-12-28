@@ -799,10 +799,11 @@ impl Router {
             .updates
             .partition_point(|update| update.sequence < sequence);
         let dropped: Vec<_> = held.updates.drain(..first).collect();
+        let launches = held.not_yet;
         if held.updates.is_empty() {
             self.held_prompts.remove(key);
         }
-        self.dropped(key, &dropped)?;
+        self.dropped(key, &dropped, launches)?;
         Ok(waiting::dropped_line(dropped.len()))
     }
 
@@ -928,9 +929,13 @@ impl Router {
                 continue;
             }
             let held = self.held_prompts.get_mut(&key).unwrap();
-            if held.lost.take().is_some() && held.not_yet {
-                held.wait.next_try = None;
+            if held.not_yet {
+                (held.after_exit, held.wait.ended) = (false, Some(false));
+                if held.lost.is_some() {
+                    held.wait.next_try = None;
+                }
             }
+            held.lost = None;
             let update = held.updates.front().context("Empty held prompt queue")?;
             let resuming = match self.state.topics[index].pending {
                 None => false,
