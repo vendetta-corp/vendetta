@@ -130,6 +130,9 @@ impl Plugin for Bridged {
                 "session_at_launch",
                 "idle_bookkeeping",
                 "titles_pane",
+                "names_messages",
+                "saves_messages",
+                "restarts_unknown",
             ],
             "detect": {"names": ["bridged-agent"]},
         }))

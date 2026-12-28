@@ -224,6 +224,16 @@ pub enum Capability {
     IdleUntilRecorded,
     /// It reads off its terminal's cells what has the keys there.
     TerminalHolds,
+    /// A message goes to it under the id the message log has it by, and its bridge or its own
+    /// record says which record that became.
+    NamesMessages,
+    /// Its bridge answers a send with the id it holds the message by, says by that what became of
+    /// it, gives it back, and runs one given again under one id once: messages are saved before
+    /// they are given. Needs `names_messages`.
+    SavesMessages,
+    /// One whose state stays unknown, though its bridge had reported, is restarted once nothing
+    /// is open: its records name its background work, and its prompt is read off the screen.
+    RestartsUnknown,
     /// One this build does not know.
     #[serde(other)]
     Other,
