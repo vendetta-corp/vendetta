@@ -415,15 +415,26 @@ impl Router {
         Self::request_of(update, agent).is_some() && self.savable(update, &agent.conversation_key)
     }
 
+    /// Whether `update`, the first that waits here for `agent`, goes to its worker instead.
+    pub(in super::super) fn saved_from_here(&self, update: &Incoming, agent: &Agent) -> bool {
+        Self::request_of(update, agent).is_some()
+            && self.keepable(update)
+            && !super::super::asking::is_command(update)
+    }
+
     /// Whether `update` may be saved for the conversation `key`, if its worker does that.
     pub(in super::super) fn savable(&self, update: &Incoming, key: &str) -> bool {
+        self.keepable(update)
+            && !self.held_prompts.contains_key(key)
+            && !self.held_stops.contains_key(key)
+    }
+
+    fn keepable(&self, update: &Incoming) -> bool {
         update.request.is_some()
             && update.callback.is_none()
             && update.reply_to.is_none()
             // A chat service's recordings are not kept: their words come first.
             && !(self.transport.capabilities().gives_again && hearing::has_unheard(update))
-            && !self.held_prompts.contains_key(key)
-            && !self.held_stops.contains_key(key)
     }
 
     /// `own` when its worker saves it under its id.
