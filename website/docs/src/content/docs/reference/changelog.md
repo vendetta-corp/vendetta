@@ -9,6 +9,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- The web app opens chats with less work. With Match project colors on, the color changes at once instead of fading.
 - The iPhone app keeps a message on the phone, with its files, the moment you tap Send. If the app ends right after, the message goes by itself at the next start, once. What agents write is saved at least once a minute, also while they work without a pause.
 - Web: a tap that began before a page was shown no longer presses what is under it once it is.
 - The iPhone app shows its chats sooner after a start, and stays responsive while it catches up, most with many unread messages. Swiping back from a chat is smoother.
