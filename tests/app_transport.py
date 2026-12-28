@@ -156,7 +156,8 @@ class Client:
         """The messages of the newest rows of `topic`, a chat as its last frame has it, as an app
         opening the chat reads them; none while the message log has no such chat. `note` gets every
         frame that comes meanwhile."""
-        log = topic.get('log')
+        # One that someone shares names it apart, for apps that know of it.
+        log = topic.get('log') or topic.get('shared_log')
         if not log:
             return []
         self.asked = getattr(self, 'asked', 0) + 1

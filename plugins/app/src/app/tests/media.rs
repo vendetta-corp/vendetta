@@ -944,7 +944,7 @@ fn a_reply_from_another_computer_has_its_pictures_after_a_restart() {
     let hub = Hub::open(directory.path().to_path_buf()).unwrap();
     let kept = hub
         .media()
-        .reply_files(destination.thread.as_deref(), &anchor);
+        .reply_files(destination.thread.as_deref(), &anchor, Vec::new);
     let widths: Vec<_> = kept.iter().map(|picture| picture.width).collect();
     assert_eq!(widths, [Some(2), Some(3)]);
 }

@@ -137,7 +137,7 @@ class Device:
                 continue
             if found:
                 return found
-            assert time.monotonic() < deadline, f'{what}: {self.topics[topic].get("log")}'
+            assert time.monotonic() < deadline, f'{what}: {self.topics[topic].get("shared_log")}'
             # The next frame, as the log says something is new, or a look by the clock.
             with contextlib.suppress(AssertionError):
                 self.client.until(lambda f: self.note(f) or f['type'] == 'log', what, timeout=2)

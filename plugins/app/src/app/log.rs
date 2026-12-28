@@ -147,7 +147,11 @@ impl Hub {
         // With no chat here none is known: no topic would be the root chat.
         self.want_linked(state, topic.as_deref(), &entry);
         let files = (entry.anchor.as_ref().zip(topic.as_deref()))
-            .map(|(anchor, topic)| self.media().reply_files(Some(topic), anchor))
+            .map(|(anchor, topic)| {
+                let names =
+                    || vendetta_chat_router::replies::reply_files(&entry.text, Path::new("/"));
+                self.media().reply_files(Some(topic), anchor, names)
+            })
             .unwrap_or_default();
         let carried = (sent_as(row).filter(|_| owner)).and_then(|name| self.media().carried(name));
         let said = !entry.text.trim().is_empty();
