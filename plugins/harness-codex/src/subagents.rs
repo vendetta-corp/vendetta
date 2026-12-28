@@ -190,6 +190,11 @@ impl Thread {
 static PARENTS: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> = LazyLock::new(Default::default);
 /// The most of them remembered.
 const PARENTS_KEPT: usize = 20_000;
+/// The sub-agents' rollouts of a day's folder by their parent, as of the folder's time.
+type Day = (SystemTime, HashMap<String, Vec<PathBuf>>);
+static DAYS: LazyLock<Mutex<HashMap<PathBuf, Day>>> = LazyLock::new(Default::default);
+/// A folder that changed this recently may change again within the same tick of its time.
+const SETTLED: Duration = Duration::from_secs(2);
 /// The longest first line read: it has the model's instructions.
 const HEADER: u64 = 4 * 1024 * 1024;
 
@@ -240,14 +245,53 @@ pub(crate) fn files(transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
                 .collect();
             matches!(&parts[..], [day, month, year] if *format!("{year}-{month}-{day}") >= *began)
         });
+    let days: Vec<PathBuf> = days.collect();
+    let mut known = DAYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for day in &days {
+        let changed = fs::metadata(day).and_then(|day| day.modified());
+        let changed = changed.unwrap_or(SystemTime::UNIX_EPOCH);
+        if known.get(day).is_some_and(|(then, _)| *then == changed) {
+            continue;
+        }
+        let (whole, children) = children(day);
+        let is_settled = changed.elapsed().is_ok_and(|since| since > SETTLED);
+        let then = match whole && is_settled {
+            true => changed,
+            // Listed again next time.
+            false => SystemTime::UNIX_EPOCH,
+        };
+        known.insert(day.clone(), (then, children));
+    }
+    let mut files = Vec::new();
+    let mut parents = vec![id.to_owned()];
+    while let Some(id) = parents.pop() {
+        for path in days
+            .iter()
+            .filter_map(|day| known[day].1.get(&id))
+            .flatten()
+        {
+            if !files.contains(path) {
+                parents.extend(thread_of(path));
+                files.push(path.clone());
+            }
+        }
+    }
+    files.sort();
+    (home.to_owned(), files)
+}
+
+/// The rollouts of `day` that are sub-agents', by their parent; and whether every one said its own.
+fn children(day: &Path) -> (bool, HashMap<String, Vec<PathBuf>>) {
     let mut known = PARENTS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if known.len() > PARENTS_KEPT {
         known.clear();
     }
+    let mut whole = true;
     let mut children: HashMap<String, Vec<PathBuf>> = HashMap::new();
-    for path in days.flat_map(inside) {
+    for entry in fs::read_dir(day).into_iter().flatten().flatten() {
+        let path = entry.path();
         if path
             .extension()
             .is_none_or(|extension| extension != "jsonl")
@@ -257,7 +301,10 @@ pub(crate) fn files(transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
         let of = match known.get(&path) {
             Some(of) => of.clone(),
             None => {
-                let Ok(of) = parent(&path) else { continue };
+                let Ok(of) = parent(&path) else {
+                    whole = false;
+                    continue;
+                };
                 known.insert(path.clone(), of.clone());
                 of
             }
@@ -266,16 +313,7 @@ pub(crate) fn files(transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
             children.entry(of).or_default().push(path);
         }
     }
-    let mut files = Vec::new();
-    let mut parents = vec![id.to_owned()];
-    while let Some(id) = parents.pop() {
-        for path in children.remove(&id).into_iter().flatten() {
-            parents.extend(thread_of(&path));
-            files.push(path);
-        }
-    }
-    files.sort();
-    (home.to_owned(), files)
+    (whole, children)
 }
 
 /// The thread a rollout is of, by its name.

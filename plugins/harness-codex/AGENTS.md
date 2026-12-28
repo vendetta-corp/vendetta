@@ -18,7 +18,7 @@ The owner's rules: change only when asked; add new ones here.
   (`composer.rs`); all else is refused, and a card (`view.rs`).
   Enter picks only the option its cursor is seen on, and submits only their words.
 - The message log ties a sent message to its record by `client_id` alone, never by its words: one
-  typed in a terminal has none. A picture is taken from the record before its prompt, never
+  typed in a terminal has none, or the terminal's own. A picture is taken from the record before its prompt, never
   from the path its event names: the rollout may be a sandbox's.
 - A compressed rollout (`.jsonl.zst`, off by default in Codex) is no transcript here: its chat keeps
   the rows it has and gets no new ones.

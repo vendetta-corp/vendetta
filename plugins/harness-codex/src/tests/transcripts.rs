@@ -852,6 +852,9 @@ both! {
             prompt(Some("second"), text("same")),
             user(json!([input("same")])),
             prompt(None, text("same")),
+            // Of a chat that goes on in the older form, as one resumed or forked does.
+            user(json!([input("older")])),
+            event(json!({"type":"user_message","client_id":"older-name","message":"older"})),
             // The owner's words, though they begin as context does.
             user(json!([input("<div>hi</div> does not render, fix it")])),
             prompt(Some("tag"), text("<div>hi</div> does not render, fix it")),
@@ -924,6 +927,7 @@ both! {
             "reply msg-1 Done",
             "prompt same 0 second",
             "prompt same 0",
+            "prompt older 0 older-name",
             "prompt <div>hi</div> does not render, fix it 0 tag",
             "prompt <div>hi</div> does not render, fix it 0",
             "prompt <3 thanks 0 heart",
@@ -991,6 +995,8 @@ both! {
         write("2026/11/01", &ids[2], Some(&ids[1]));
         write("2026/11/01", &ids[3], None);
         write("2026/11/01", &ids[4], Some(&ids[3]));
+        // Found also by one that comes later, in a day that was looked through before.
+        let late = write("2026/11/01", "01a2b9be-d18d-71a1-bf96-000000000009", None);
         // Begun before it: no sub-agent of its.
         write("2026/09/30", &ids[5], Some(&ids[0]));
         let session = SessionRef { session_id: ids[0].clone(), hint: Some(own) };
@@ -999,11 +1005,19 @@ both! {
         let name = |day: &str, id: &str| {
             format!("sessions/{day}/rollout-{}T03-40-01-{id}.jsonl", day.replace('/', "-"))
         };
-        assert_eq!(names, [
+        let before = [
             name("2026/10/13", &ids[0]),
             name("2026/10/13", &ids[1]),
             name("2026/11/01", &ids[2]),
-        ]);
+        ];
+        assert_eq!(names, before);
+        // Its folders are remembered only once they are older than their clock's tick.
+        let day = late.parent().unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        fs::File::open(day).unwrap().set_modified(old).unwrap();
+        assert_eq!(harness().session_files(&session).unwrap().unwrap().files.len(), 3);
+        write("2026/11/01", "01a2b9be-d18d-71a1-bf96-000000000008", Some(&ids[2]));
+        assert_eq!(harness().session_files(&session).unwrap().unwrap().files.len(), 4);
     }
 
     fn only_what_is_known_to_be_nobodys_words_leaves_a_chat_deleted() {

@@ -565,10 +565,14 @@ impl Plugin for Codex {
         pictures::of_prompt(value, before)
     }
 
-    /// The `clientUserMessageId` a turn was started with. None of what was typed in a terminal.
+    /// The `clientUserMessageId` a turn was started with: ours, or that of a terminal, which names
+    /// what is typed there since 0.180. A chat begun before items were recorded, or forked from
+    /// one, goes on with the older event.
     fn given_name(&self, value: &Value) -> Option<String> {
         prompt(value)?;
-        let name = value["payload"]["item"]["client_id"].as_str()?;
+        let event = &value["payload"];
+        let name = event["item"]["client_id"].as_str();
+        let name = name.or_else(|| event["client_id"].as_str())?;
         (!name.is_empty() && name.len() <= MAX_MESSAGE_ID_BYTES).then(|| name.to_owned())
     }
 
