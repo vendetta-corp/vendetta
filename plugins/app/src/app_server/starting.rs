@@ -21,6 +21,14 @@ const DELIVER_WAIT_MS: u64 = 10_000;
 const WAITING_LIMIT: Duration = Duration::from_secs(90);
 #[cfg(test)]
 const WAITING_LIMIT: Duration = Duration::from_secs(3);
+/// [`WAITING_LIMIT`], `VENDETTA_TEST_AGENT_WAITS_MS` in a test.
+fn waiting_limit() -> Duration {
+    vendetta_protocol::deadline("AGENT_WAITS", WAITING_LIMIT)
+}
+/// The pause between two looks at what a start waits for, `VENDETTA_TEST_START_LOOK_MS` in a test.
+fn look_again() -> Duration {
+    vendetta_protocol::timer("START_LOOK", Duration::from_secs(1))
+}
 /// Of a start whose first message only the process before had.
 const RESTARTED: &str =
     "Vendetta restarted while the agent was starting. Retry starts it without the first message.";
@@ -242,11 +250,11 @@ fn cancel_saved(shared: &Arc<Shared>, named: impl Fn(&Shared) -> Result<String> 
 fn until_cancelled(shared: &Shared, named: impl Fn(&Shared) -> Result<String>) {
     let since = Instant::now();
     while let Err(error) = named(shared).and_then(|name| cancel(shared, &name)) {
-        if since.elapsed() >= WAITING_LIMIT || shared.stop.load(Ordering::Relaxed) {
+        if since.elapsed() >= waiting_limit() || shared.stop.load(Ordering::Relaxed) {
             eprintln!("app: the message of a chat that is no more was not cancelled: {error:#}");
             return;
         }
-        std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
+        std::thread::sleep(look_again());
     }
 }
 
@@ -318,12 +326,12 @@ fn stands(shared: &Shared, topic: &str) -> std::result::Result<Stands, Failure> 
                 _ => Stands::Not,
             });
         }
-        if cancelled(shared, topic) || since.elapsed() >= WAITING_LIMIT {
+        if cancelled(shared, topic) || since.elapsed() >= waiting_limit() {
             return Err(failed(
                 "The agent's computer did not say whether it has the first message.",
             ));
         }
-        std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
+        std::thread::sleep(look_again());
     }
 }
 
@@ -687,7 +695,7 @@ fn began(
         if since.elapsed() >= LAUNCHED || !wanted() {
             return false;
         }
-        std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
+        std::thread::sleep(look_again());
     }
     true
 }
@@ -1039,7 +1047,7 @@ fn deliver(
                 return Ok(());
             }
             Err(error) => {
-                if since.elapsed() >= WAITING_LIMIT {
+                if since.elapsed() >= waiting_limit() {
                     over(failed(format!("{error:#}")))?;
                 }
                 std::thread::sleep(Duration::from_secs(1));
@@ -1136,7 +1144,7 @@ fn deliver(
                         "Nothing was answered in its terminal for 30 minutes.",
                     ))?;
                 }
-                std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
+                std::thread::sleep(look_again());
             }
             FirstOutcome::Waiting => {
                 if current != StartPhase::Waiting {
@@ -1144,11 +1152,11 @@ fn deliver(
                     since = Instant::now();
                     phase(shared, topic, StartPhase::Waiting, None);
                 }
-                if since.elapsed() >= WAITING_LIMIT {
+                if since.elapsed() >= waiting_limit() {
                     over(failed(
                         format!(
                             "It did not take input in {} seconds. {}",
-                            WAITING_LIMIT.as_secs(),
+                            waiting_limit().as_secs(),
                             delivered.reason.unwrap_or_default()
                         )
                         .trim_end()
