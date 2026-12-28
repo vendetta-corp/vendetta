@@ -1190,6 +1190,27 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_sent_ends_the_wait_for_one_and_is_then_followed_each_tick() {
+        vendetta_layers_testing::serve();
+        let prompts = std::sync::Mutex::new(Prompts::default());
+        let (pid, start) = own();
+        let tick = std::time::Duration::from_millis(1);
+        std::thread::scope(|scope| {
+            let begun = std::time::Instant::now();
+            let waiting = scope.spawn(|| until_stirred(&prompts, tick));
+            let target = target(pid, &start, "fixture");
+            let state = Some(Delivery::Waiting);
+            prompts
+                .lock()
+                .unwrap()
+                .track(target, state, None, Origin::owner(), "look again", 1);
+            waiting.join().unwrap();
+            until_stirred(&prompts, tick);
+            assert!(begun.elapsed() < vendetta_protocol_rt::QUIET / 3);
+        });
+    }
+
+    #[test]
     fn a_prompt_reads_once_its_transcript_shows_it_as_user_input() {
         vendetta_layers_testing::serve();
         let directory = tempfile::tempdir().unwrap();

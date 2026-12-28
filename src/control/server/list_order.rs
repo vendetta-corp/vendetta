@@ -332,15 +332,18 @@ mod tests {
         state.heard(&Event::History, false);
         // Mid-burst: not yet.
         assert_eq!(state.take(Instant::now()), None);
+        assert_eq!(state.due(), state.latest.map(|at| at + QUIET));
         // Once the events pause.
         let quiet = Instant::now() + QUIET;
         let changed = state.take(quiet).unwrap();
         assert!(changed.own_history && !changed.fleet_history && !changed.own_agents);
         assert_eq!(state.take(quiet + MOST), None, "nothing more changed");
+        assert_eq!(state.due(), None);
         // A burst that never pauses is read once it is MOST old.
         state.heard(&Event::Agents, true);
         let first = state.first.unwrap();
         state.latest = Some(first + MOST);
+        assert_eq!(state.due(), Some(first + MOST));
         assert_eq!(state.take(first + MOST - Duration::from_millis(1)), None);
         assert!(state.take(first + MOST).unwrap().fleet_agents);
     }

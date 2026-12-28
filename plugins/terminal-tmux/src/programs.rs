@@ -676,6 +676,27 @@ mod tests {
     }
 
     #[test]
+    fn a_pipe_that_comes_while_the_reader_waits_is_read_at_once() {
+        let taps = Arc::new(Taps::new().unwrap());
+        let reading = taps.clone();
+        // Left waiting: it ends with the process, as in the plugin.
+        std::thread::spawn(move || reading.read());
+        let (tap, plugin) = UnixStream::pair().unwrap();
+        let (mut pane, input) = UnixStream::pair().unwrap();
+        let tap = std::thread::spawn(move || hand_over(&tap, "%7", input.as_raw_fd()).unwrap());
+        // No pipe yet: it waits for one, QUIET long.
+        taps.accept(&plugin).unwrap();
+        drop(plugin);
+        tap.join().unwrap();
+        // It asked for its pane, which is not listed.
+        assert!(taps.woken(Duration::ZERO));
+        // A pipe is dropped as the reader finds it closed.
+        pane.write_all(b"hello").unwrap();
+        drop(pane);
+        assert!(taps.woken(QUIET / 3), "the reader never saw the pipe close");
+    }
+
+    #[test]
     fn the_taps_socket_is_not_one_terminal_discovery_probes() {
         let path = socket().unwrap();
         assert_eq!(path.extension().unwrap(), "taps");

@@ -127,13 +127,15 @@ pub(crate) fn idle() -> Duration {
 /// Plugin `name` is wanted now: an on-demand plugin starts if it is not
 /// running, and runs at least [`IDLE`] more. Any other ignores it.
 pub fn demand(name: &str) {
-    let before = wanted(name);
-    ASKED
-        .lock()
-        .unwrap()
-        .insert(name.to_owned(), Instant::now());
-    // One already wanted runs, or its thread was rung.
-    if !before {
+    let expired = {
+        let mut asked = ASKED.lock().unwrap();
+        let now = Instant::now();
+        asked
+            .insert(name.to_owned(), now)
+            .is_none_or(|last| now.duration_since(last) >= idle())
+    };
+    // Asked for within that time, it runs or its thread was rung.
+    if expired {
         ring(&BTreeSet::from([name.to_owned()]));
     }
 }
