@@ -189,6 +189,10 @@ pub trait Harness: Send + Sync {
     ) -> Result<Vec<crate::wire::OfferedModel>> {
         unsupported("models")
     }
+    /// Whether an agent started as `_request` says has a login.
+    fn sign_in(&self, _request: &crate::wire::ModelsRequest) -> Result<crate::wire::SignIn> {
+        unsupported("sign_in")
+    }
     fn check_profile(&self, _profile: &Profile) -> Result<()> {
         unsupported("check_profile")
     }

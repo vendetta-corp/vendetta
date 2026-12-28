@@ -412,6 +412,13 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
+    /// Whether an agent started as `_request` says has a login, by the
+    /// harness's own files: signed out only when they leave no doubt, since
+    /// Auto then passes this computer over.
+    fn sign_in(&self, _request: &crate::wire::ModelsRequest) -> crate::wire::SignIn {
+        crate::wire::SignIn::default()
+    }
+
     /// What it refuses in `profile`, beyond its declared `profile_tools`.
     fn check_profile(&self, _profile: &vendetta_protocol::Profile) -> Result<()> {
         Ok(())

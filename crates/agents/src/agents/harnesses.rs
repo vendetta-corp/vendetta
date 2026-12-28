@@ -3,7 +3,7 @@
 //! a profile, or a name, a sandbox's unattended start, live model commands,
 //! and the models its picker offers.
 use anyhow::{Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -140,18 +140,66 @@ impl Lists {
 /// models its picker lists: its login's environment, then its configured one,
 /// which wins as in a launch.
 fn models_request(harness: &Harness, provider: &str) -> ModelsRequest {
+    request_with(
+        harness,
+        provider,
+        &crate::agents::logins::defaults(provider),
+    )
+}
+
+/// [`models_request`], of an agent that starts on `logins`.
+fn request_with(
+    harness: &Harness,
+    provider: &str,
+    logins: &vendetta_base::logins::Logins,
+) -> ModelsRequest {
     let above = crate::agents::above::above();
-    let logins = crate::agents::logins::defaults(provider);
-    let mut environment = above.models_environment(provider, &logins);
+    let mut environment = above.models_environment(provider, logins);
     environment.extend(harness.environment.iter().cloned());
     ModelsRequest {
         environment,
-        arguments: above.launch_arguments(provider, &logins),
+        arguments: above.launch_arguments(provider, logins),
         program: settings()
             .program(provider, Path::new("/"))
             .unwrap_or_default(),
         renewed: false,
     }
+}
+
+/// Whether an agent of `provider` on `logins` has a login of this host's own;
+/// none when its harness can't tell or does not answer. The harness is asked
+/// again only once a file it read this from changed.
+pub fn signed_in(provider: &str, logins: &vendetta_base::logins::Logins) -> Option<bool> {
+    type Stamps = Vec<Option<(std::time::SystemTime, u64)>>;
+    vendetta_instance::instance_local! {
+        static KNOWN: Mutex<HashMap<String, (ModelsRequest, vendetta_harness::wire::SignIn, Stamps)>> =
+            Mutex::default();
+    }
+    let stamps = |files: &[PathBuf]| -> Stamps {
+        let stamp = |file: &PathBuf| {
+            let read = std::fs::metadata(file).ok()?;
+            Some((read.modified().ok()?, read.len()))
+        };
+        files.iter().map(stamp).collect()
+    };
+    let harness = settings().harness(provider).ok()?.into_owned();
+    let request = request_with(&harness, provider, logins);
+    let known = KNOWN.lock().unwrap().get(provider).cloned();
+    if let Some((of, answer, then)) = known
+        && of == request
+        && then == stamps(&answer.files)
+    {
+        return answer.signed_in;
+    }
+    let ask = || harness_link::held(provider)?.get().sign_in(&request);
+    let files = ask().ok()?.files;
+    // Read again behind the stamps, so that a change meanwhile shows in them.
+    let read = stamps(&files);
+    let answer = ask().ok()?;
+    let signed_in = answer.signed_in;
+    let known = (request, answer, read);
+    KNOWN.lock().unwrap().insert(provider.to_owned(), known);
+    signed_in
 }
 
 /// The configuration's literal argv and environment assignments for a

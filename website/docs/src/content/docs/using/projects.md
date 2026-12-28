@@ -1,7 +1,7 @@
 ---
 title: "Projects"
 description: "A project is a repository."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -71,7 +71,8 @@ A new agent starts on the project's default place. To pick another, use **Place*
 chooser's new-agent dialog (**←** and **→**), or the host after the project in the apps'
 New agent. Each place says whether it has a checkout, would clone one, or cannot take the
 project, and why. From the command line, `vendetta agent create --place NAME`;
-`vendetta agent options` lists the places.
+`vendetta agent options` lists the places. With a coordinator, `--place auto` takes your
+computers [in turn](/running/coordinator/#auto).
 
 - **A checkout there:** the agent starts in the same folder of it: the main checkout, or with
   none there, the worktree used last. The chooser's Folder starts there too; type a

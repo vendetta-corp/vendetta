@@ -208,6 +208,16 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
     Ok(serde_json::to_value(Confirmed { confirmed: true })?)
 }
 
+/// Why the computer Auto picked can't start this launch's harness, now.
+pub(super) fn picked_refuses(args: &Value) -> Result<Option<String>> {
+    let provider = match args["provider"].as_str() {
+        Some(provider) => provider.to_owned(),
+        None => vendetta_agents::agents::harnesses::default_provider()?.to_string(),
+    };
+    let login = serde_json::from_value(args["login"].clone())?;
+    Ok(vendetta_projects::startable::refused(&provider, login))
+}
+
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let mut args: CreateAgent = serde_json::from_value(arguments)?;
     super::projects::refuse_unplaced(&args)?;
@@ -744,6 +754,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         ephemeral,
         next: NEXT.into(),
         login,
+        place: None,
         process_error: started.as_ref().err().map(|error| format!("{error:#}")),
         process_key: started.ok(),
         conversation_key: None,

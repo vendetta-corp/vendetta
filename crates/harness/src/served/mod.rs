@@ -416,6 +416,10 @@ impl Harness for Served {
         Ok(self.kit.models(request))
     }
 
+    fn sign_in(&self, request: &crate::wire::ModelsRequest) -> Result<crate::wire::SignIn> {
+        Ok(self.kit.sign_in(request))
+    }
+
     fn check_profile(&self, profile: &vendetta_protocol::Profile) -> Result<()> {
         calls::check_profile(&self.kit, profile)
     }

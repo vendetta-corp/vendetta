@@ -68,6 +68,9 @@ The owner's rules: change only when asked.
   agent makes in the owner's place (`agents_may`) goes with `for_agent`: nobody is the owner there.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).
 - Coordinator owner methods take rule 1 of the owner check only (no viewports here), and of plugins only one that `approves_secrets`.
+- Auto (`auto.rs`) picks by what workers told (`harnesses`), never by asking them. Only a refusal in
+  `launch::asks_the_next` passes a launch on: one that may have run ends it. A client that checks
+  first or waits for a clone goes on with the `place` answered, never with `auto` again.
 - Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.
 
 ## The link's loop
