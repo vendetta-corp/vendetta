@@ -10,6 +10,7 @@
 pub mod attached;
 mod check;
 mod constant;
+pub use constant::app_chats;
 mod copier;
 mod files;
 mod findings;
@@ -732,11 +733,56 @@ impl Keeper {
         self.read.remove(key);
     }
 
+    /// Has a sandbox's chat say below its last row that the rest is not saved, once all that was is
+    /// read; and no more, should it have gone on.
+    fn note_limit(&self, kept: &sandboxes::Kept) -> Result<(), Error> {
+        let (Some(limit), Some(chat)) = (kept.limit, self.chats.get(&kept.key)) else {
+            return Ok(());
+        };
+        let (path, _) = kept.files.last().expect("it has one");
+        let source = Source {
+            id: "vendetta:limit".into(),
+            part: 0,
+        };
+        let mut log = self.log();
+        let known = log.find(&chat.id, &source)?;
+        let what = match limit {
+            sandboxes::Limit::Reached
+                if self.read.get(&kept.key) == Some(&stamp(path).unwrap_or_default()) =>
+            {
+                "saved_up_to"
+            }
+            sandboxes::Limit::Past if known.is_some() => "saved_on",
+            _ => return Ok(()),
+        };
+        let at_ms = match known {
+            Some(known) => known.at_ms,
+            None => (log.last_until(&chat.id, i64::MAX)?).map_or(kept.updated_ms, |row| row.at_ms),
+        };
+        let content = Content {
+            sender: None,
+            at_ms,
+            about: None,
+            text: String::new(),
+            data: Some(serde_json::json!({"what": what}).to_string()),
+            files: Vec::new(),
+        };
+        let entry = Entry {
+            source,
+            kind: Kind::Notice,
+            request: None,
+            content,
+        };
+        log.append(&chat.id, &[entry], None)?;
+        Ok(())
+    }
+
     /// Has a sandbox's chat read from its first copy that was not read to its end.
     fn aim(&mut self, kept: sandboxes::Kept) -> Result<(), Error> {
         if self.without.contains(&kept.key.0) {
             return Ok(());
         }
+        self.note_limit(&kept)?;
         let mut path = None;
         let last = kept.files.len() - 1;
         for (at, (file, len)) in kept.files.into_iter().enumerate() {
@@ -781,6 +827,7 @@ impl Keeper {
         if earlier.contains(&(path.to_owned(), len)) {
             self.past.insert(path.to_owned());
         }
+        self.note_limit(&kept)?;
         if !earlier.is_empty() {
             self.aim(kept)?;
             if self

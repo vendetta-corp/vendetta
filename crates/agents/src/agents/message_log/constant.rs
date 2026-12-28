@@ -129,8 +129,8 @@ fn say() {
     found(|found| found.save());
 }
 
-/// Compares the conversations of this computer with its app's chats, both ways.
-fn app(now: Instant) -> Result<()> {
+/// The chats this computer's app lists that have a conversation, whatever their age.
+pub fn app_chats() -> Result<Vec<AppChat>> {
     let answer = vendetta_plugins::services::call_as_worker(
         "app",
         APP_CHATS,
@@ -139,7 +139,12 @@ fn app(now: Instant) -> Result<()> {
         Some(ASK),
         &AtomicBool::new(false),
     )?;
-    let chats: Vec<AppChat> = serde_json::from_value(answer["chats"].clone())?;
+    Ok(serde_json::from_value(answer["chats"].clone())?)
+}
+
+/// Compares the conversations of this computer with its app's chats, both ways.
+fn app(now: Instant) -> Result<()> {
+    let chats = app_chats()?;
     let client = vendetta_protocol_rt::Client::connect(
         &vendetta_protocol_rt::socket_path()?,
         "message-log",

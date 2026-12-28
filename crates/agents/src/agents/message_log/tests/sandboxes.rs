@@ -459,6 +459,53 @@ fn what_a_sandbox_answers_names_no_path_and_is_bounded() {
 }
 
 #[test]
+fn a_chat_over_a_bound_says_up_to_where_it_is_saved_until_it_goes_on() {
+    let desk = Desk::new("log-sandbox-limit");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let mut inside = Inside::new(lines(&desk.turn("0")));
+    inside.copied(1 << 18);
+    for turn in 1..=100 {
+        inside.bytes = lines(&desk.turn(&turn.to_string()));
+        let found = inside.found();
+        copies::changed(&found);
+        while let Some(asked) = copies::ask(&found).unwrap() {
+            let part = inside.part(asked.part.from, 1 << 18);
+            if copies::take(&found, &asked, &part).unwrap() == Took::All {
+                break;
+            }
+        }
+    }
+    read(&desk, &mut keeper);
+    // Nothing new brings it here: the next look at the copies does.
+    read(&desk, &mut keeper);
+    let what = |row: &Row| {
+        let data = row.data.as_deref().unwrap_or("{}");
+        let data: Value = serde_json::from_str(data).unwrap();
+        data["what"].as_str().map(str::to_owned)
+    };
+    let rows = said_in(&keeper, &boxed());
+    let (last, said) = rows.split_last().unwrap();
+    assert_eq!(what(last).as_deref(), Some("saved_up_to"));
+    assert_eq!(last.at_ms, said.last().unwrap().at_ms);
+    assert!(said.iter().all(|row| what(row).is_none()));
+    read(&desk, &mut keeper);
+    assert_eq!(said_in(&keeper, &boxed()), rows, "once");
+
+    // There is room again.
+    let files = copies::session_files(&boxed()).unwrap().files;
+    let newest = files.last().unwrap().path.parent().unwrap().to_owned();
+    fs::remove_dir_all(newest).unwrap();
+    *copies::STORE.lock().unwrap() = None;
+    inside.copied(1 << 18);
+    read(&desk, &mut keeper);
+    read(&desk, &mut keeper);
+    let rows = said_in(&keeper, &boxed());
+    let notices: Vec<_> = rows.iter().filter_map(what).collect();
+    assert_eq!(notices, ["saved_on"]);
+}
+
+#[test]
 fn in_the_sandbox_a_part_is_read_at_any_place_and_none_of_what_is_not_there() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("transcript");

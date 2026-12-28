@@ -428,6 +428,21 @@ impl App {
             .bytes)
     }
 
+    /// Copies what the replies read from the log link, as far as one tick may.
+    pub(super) fn copy_linked(&mut self) {
+        let next = |app: &Self| app.hub.linked.lock().unwrap().pop_front();
+        while let Some((topic, entry)) = next(self) {
+            match self.history_media(Some(&topic), std::slice::from_ref(&entry)) {
+                Ok(_) => {}
+                Err(error) if error.is::<crate::HistoryDeferred>() => {
+                    self.hub.linked.lock().unwrap().push_front((topic, entry));
+                    return;
+                }
+                Err(error) => eprintln!("What a reply links was not copied: {error:#}"),
+            }
+        }
+    }
+
     /// The photos and videos each final reply in `entries` linked, by entry:
     /// the copies its live delivery kept, or, for a reply never delivered
     /// live, its files as they are now, kept from here on. Copies since

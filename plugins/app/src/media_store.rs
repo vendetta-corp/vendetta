@@ -23,7 +23,8 @@ use vendetta_media::video::{self, Refusal};
 
 pub(crate) use crate::app_wire::PINNED_PREFIX as PREFIX;
 const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
-const MAX_FILES: usize = 512;
+/// The index is written whole with each new file: at this many a write takes a few milliseconds.
+const MAX_FILES: usize = 2048;
 const MAX_EXPORTS: usize = 4096;
 /// The chats one copy remembers being shown in.
 const MAX_TOPICS: usize = 64;

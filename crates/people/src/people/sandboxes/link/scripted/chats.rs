@@ -94,6 +94,56 @@ fn a_sandbox_is_asked_only_for_what_changed() {
     assert_eq!(asked().len(), 3);
 }
 
+/// What the sandbox lists no more is asked for by key, once a link, if the app has it.
+#[test]
+fn an_older_chat_the_app_lists_is_copied_by_its_key() {
+    let (_folder, instance) = instance("sandbox-chats-older");
+    let _entered = instance.enter();
+    let linked = linked(&[("list_history", listing(&["a"])), (ASK, Ok(whole("one\n")))]);
+    running(&linked);
+    let links = all_of(&[("m", &linked)]);
+    let mut copier = Copier::new(|| {}).with_app(std::rc::Rc::new(|| {
+        let older = conversation("old");
+        let own = |name| vendetta_protocol::sandbox_key(name, &older);
+        Some([own("m")?, own("another")?, older.clone()].into())
+    }));
+    linked.sandbox.answer("list_history", listing(&["old"]));
+    let listed = linked.sandbox.asked("list_history").len();
+    copier.pass(&links);
+    let named = |at: usize| linked.sandbox.asked("list_history")[at..].to_vec();
+    let by_key = json!({"conversation_keys": [conversation("old")]});
+    assert_eq!(named(listed), [by_key]);
+    let asked = linked.sandbox.asked(ASK);
+    let keys: Vec<_> = asked
+        .iter()
+        .map(|asked| &asked["conversation_key"])
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert!(keys.contains(&&json!(conversation("old"))));
+    copier.pass(&links);
+    assert_eq!(linked.sandbox.asked("list_history").len(), listed + 1);
+    assert_eq!(linked.sandbox.asked(ASK).len(), 2, "nothing changed");
+}
+
+/// One that does not answer is not asked again each second, and holds up no copying meanwhile.
+#[test]
+fn older_chats_a_sandbox_does_not_answer_for_wait_alone() {
+    let (_folder, instance) = instance("sandbox-chats-older-held");
+    let _entered = instance.enter();
+    let linked = linked(&[("list_history", listing(&["a"])), (ASK, Ok(whole("one\n")))]);
+    running(&linked);
+    let links = all_of(&[("m", &linked)]);
+    let mut copier = Copier::new(|| {}).with_app(std::rc::Rc::new(|| {
+        Some([vendetta_protocol::sandbox_key("m", &conversation("old"))?].into())
+    }));
+    linked.sandbox.answer("list_history", Err("no".into()));
+    let listed = linked.sandbox.asked("list_history").len();
+    copier.pass(&links);
+    copier.pass(&links);
+    assert_eq!(linked.sandbox.asked("list_history").len(), listed + 1);
+    assert_eq!(linked.sandbox.asked(ASK).len(), 1, "its other chat is here");
+}
+
 #[test]
 fn a_new_sandbox_of_a_removed_ones_name_is_not_asked_for_its_chats() {
     let (_folder, instance) = instance("sandbox-chats-again");
