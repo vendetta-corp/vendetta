@@ -240,6 +240,9 @@ final class MockServer: SocketFactory, @unchecked Sendable {
     static let token = "mock-token"
     static let code = "ABCDEFGHJKLMNPQRSTUV"
 
+    /// Higher than that of every server made before it.
+    let number = MockSocket.numbered()
+
     /// Media requests through this server's sockets, by blob. A test counts its own model's:
     /// models of earlier tests live on, and a player of theirs may still ask (#268).
     private let asksLock = NSLock()
@@ -247,8 +250,8 @@ final class MockServer: SocketFactory, @unchecked Sendable {
     func asked(_ blob: String) -> Int? { asksLock.withLock { asks[blob] } }
     func ask(_ blob: String) { asksLock.withLock { asks[blob, default: 0] += 1 } }
 
-    /// This server's newest connection while it serves, so its own model's. `MockSocket.live` is the
-    /// newest of any model: an earlier test's opens one whenever its link comes back.
+    /// This server's newest connection while it serves, so its own model's. `MockSocket.live` is that
+    /// of the newest server which has had one.
     private let liveLock = NSLock()
     private weak var newest: MockSocket?
     var live: MockSocket? {
@@ -260,7 +263,7 @@ final class MockServer: SocketFactory, @unchecked Sendable {
         let socket = MockSocket()
         socket.server = self
         guard MockFleet.admit(url, socket) else { throw SessionError(message: "Unavailable") }
-        MockSocket.live = socket
+        MockSocket.opened(socket, by: self)
         liveLock.withLock { newest = socket }
         Task { @MainActor in
             MockArrivals.start()

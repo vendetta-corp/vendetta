@@ -33,12 +33,21 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// The newest connection, for tests that have the mock's agents act. Set as a connection
     /// opens, on its session's thread, and read on the main one: a weak reference loaded while
     /// it is stored frees its side table twice, so it is held behind a lock.
-    static var live: MockSocket? {
-        get { connectionsLock.withLock { newest } }
-        set { connectionsLock.withLock { newest = newValue } }
+    /// Each test makes a server of its own, and an earlier one's app may still come back: a
+    /// connection to a server made before the newest one's is not it.
+    static var live: MockSocket? { connectionsLock.withLock { newest } }
+    static func opened(_ socket: MockSocket, by server: MockServer) {
+        connectionsLock.withLock {
+            guard server.number >= newestServer else { return }
+            (newest, newestServer) = (socket, server.number)
+        }
     }
     private static let connectionsLock = NSLock()
     nonisolated(unsafe) private static weak var newest: MockSocket?
+    nonisolated(unsafe) private static var newestServer = 0
+    nonisolated(unsafe) private static var servers = 0
+    /// The next server's number, in the order they are made.
+    static func numbered() -> Int { connectionsLock.withLock { servers += 1; return servers } }
     /// As the worker does, a hello resuming this server's epoch gets a
     /// `welcome` instead of a snapshot (`MUX_RESUME=1` for isim).
     nonisolated(unsafe) static var resumes = ProcessInfo.processInfo.environment["MUX_RESUME"] == "1"

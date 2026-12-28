@@ -108,6 +108,17 @@ final class LiveLogTests: XCTestCase {
         return model
     }
 
+    /// Events a test sends go to its own app, though an earlier test's connects again after it.
+    func testAnEarlierTestsConnectionIsNotTheLiveOne() async throws {
+        let (url, earlier, server) = (URL(string: "wss://mock.invalid/v1")!, MockServer(), MockServer())
+        let own = try await server.connect(url)
+        let late = try await earlier.connect(url)
+        XCTAssertTrue(MockSocket.live === own as AnyObject)
+        let again = try await server.connect(url)
+        XCTAssertTrue(MockSocket.live === again as AnyObject)
+        withExtendedLifetime(late) {}
+    }
+
     func testDrawsItsRowsAndWhatCameLiveUntilItsRowTakesItsPlace() async throws {
         let model = await opened()
         // None of what its messages held before: those have rows.

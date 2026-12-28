@@ -633,18 +633,30 @@ final class ComputersTests: XCTestCase {
         XCTAssertTrue(again.model.state.held.isEmpty)
     }
 
-    /// Written as the link dies, before the app knows: the second doesn't pass the first on the next link.
+    /// Written as the link dies, before the app knows: the second doesn't pass the first on the next link. The first may
+    /// be written before the link is gone: unanswered, it goes again under its ID, and is taken once.
     func testWhatWasWrittenAsTheLinkDiedGoesInOrder() async throws {
         let computers = await started()
         let home = computers.model
         MockFleet.setDown(true)
         let texts = ["dying one", "dying two", "dying three"]
         for text in texts { home.send(text: text, topic: "t-running", attachments: []) }
-        await until("the first waits") { self.message(home, texts[0])?.isHeld == true }
+        await until("the first waits, or went") {
+            !home.isOnline && (self.message(home, texts[0])?.isHeld == true || self.sends(texts[0]) == 1)
+        }
         MockFleet.setDown(false)
-        await until("all went") { self.message(home, texts[2])?.delivery == .accepted }
-        XCTAssertEqual(MockSocket.sends.suffix(3).compactMap { $0["text"].string }, texts)
-        XCTAssertEqual(texts.map(sends), [1, 1, 1])
+        // What a dead link was to say of it further is lost: that it was taken is known.
+        await until("all were taken") {
+            texts.allSatisfy { text in
+                guard let message = self.message(home, text), let client = message.clientId else { return false }
+                return MockSocket.taken[client] == message.id
+            }
+        }
+        var went: [(id: String?, text: String?)] = []
+        for send in MockSocket.sends where !went.contains(where: { $0.id == send["client_id"].string }) {
+            went.append((send["client_id"].string, send["text"].string))
+        }
+        XCTAssertEqual(went.map(\.text), texts)
     }
 
     /// The coordinator answers, but the chat's computer is away: its messages wait on, voice notes' audio kept however many.
