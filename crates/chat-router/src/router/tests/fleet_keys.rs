@@ -135,7 +135,7 @@ fn an_exited_chat_is_called_gone_by_its_own_worker_alone() {
 }
 
 /// A chat of another worker's conversation goes once that worker says it was
-/// deleted there, in the coordinator's app and in a worker's own: never on
+/// deleted there, in the coordinator's app and beside a worker, as Telegram's: never on
 /// silence, nor while a message waits in it or the owner has something unread or unsent. An
 /// answer that did not come says nothing of the conversation either.
 #[test]
@@ -190,6 +190,45 @@ fn a_chat_goes_once_its_own_worker_says_its_conversation_was_deleted() {
         assert!(router.state.topics[0].deleted);
         again(&mut router);
         assert_eq!(harness.lock().deleted_topics.len(), 1);
+    }
+}
+
+/// A worker's own app does not list another worker's agents, which says nothing of
+/// them: their chats there neither end nor go, whatever the history says of them.
+#[test]
+fn a_chat_of_an_agent_a_workers_own_app_does_not_show_stays_as_it_is() {
+    for own_alone in [true, false] {
+        let (_directory, harness, mut router) = chat_of_b("idle");
+        {
+            let mut h = harness.lock();
+            h.away_from_worker = false;
+            h.own_alone = own_alone;
+            h.calls.clear();
+            h.agents.clear();
+            h.deleted.insert(on_b());
+        }
+        let name = router.state.topics[0].name.clone();
+        router.undeletable.insert(on_b(), Instant::now());
+        let mut closed = false;
+        for _ in 0..6 {
+            for (_, again) in router.chats.ended.values_mut() {
+                *again = Instant::now();
+            }
+            let _ = router.tick();
+            closed |= router.state.topics[0].closed;
+        }
+        let topic = &router.state.topics[0];
+        assert_eq!(closed, !own_alone);
+        assert_eq!(topic.name == name, own_alone, "{}", topic.name);
+        assert_eq!(told_ended(&harness).is_none(), own_alone);
+        router.undeletable.clear();
+        let _ = router.tick();
+        assert_eq!(router.state.topics[0].deleted, !own_alone);
+        let asked = harness.lock().calls.clone();
+        let asked = asked
+            .iter()
+            .any(|(name, args)| name == "list_history" && args.to_string().contains(B));
+        assert_eq!(asked, !own_alone, "its worker is asked of it");
     }
 }
 
