@@ -622,8 +622,72 @@ impl App {
             Err(error) => {
                 self.notice.clear();
                 self.error = format!("{error:#}");
+                if self
+                    .error
+                    .contains(vendetta_protocol::rpc::deletions::CHATS_CHANGED)
+                {
+                    self.ask_again(deletion);
+                }
             }
         }
+    }
+
+    /// Asks about `refused` again with the chats bound to it now, as that of an agent that just
+    /// started may be bound while the owner is asked. Its refusal stays shown where the owner
+    /// went on to something else, or its terminals changed too.
+    fn ask_again(&mut self, refused: Deletion) {
+        let sandboxed =
+            (refused.entries.iter()).any(|(entry, _)| crate::sandboxes_ui::is_handle(entry.pid));
+        if !matches!(self.mode, Mode::Normal) || sandboxed {
+            return;
+        }
+        let targets = self.scoped_targets(&refused.scopes);
+        if targets != refused.targets {
+            return;
+        }
+        let entries = refused.entries.into_iter().map(|(entry, _)| entry);
+        self.error.clear();
+        self.confirm_deletion(targets, entries.collect(), refused.scopes, Vec::new());
+        if matches!(self.mode, Mode::Kill { .. }) {
+            self.notice = "Its chats changed: confirm what is deleted now.".into();
+        }
+    }
+
+    /// The panes `scopes` hold, each to close.
+    fn scoped_targets(&self, scopes: &[SelectionScope]) -> Vec<(Kind, TerminalRef)> {
+        self.panes
+            .iter()
+            .filter(|pane| scopes.iter().any(|scope| scope.contains(pane)))
+            .map(|pane| (Kind::Pane, pane.location()))
+            .collect()
+    }
+
+    /// Asks the owner to confirm the worker's plan of this deletion, then about `elsewhere`.
+    fn confirm_deletion(
+        &mut self,
+        targets: Vec<(Kind, TerminalRef)>,
+        entries: Vec<vendetta_protocol::history::Entry>,
+        scopes: Vec<SelectionScope>,
+        elsewhere: Vec<TeamAgent>,
+    ) {
+        let deletion = match planned(&self.server, targets, &self.panes, entries, scopes) {
+            Ok(deletion) => deletion,
+            Err(error) => {
+                self.error = error.to_string();
+                return;
+            }
+        };
+        if let Err(error) = vendetta_protocol_rt::deletion::validate_members(&deletion, &self.panes)
+        {
+            self.error = error.to_string();
+            return;
+        }
+        self.help_scroll = 0;
+        self.mode = Mode::Kill {
+            deletion,
+            sandbox_plan: None,
+            elsewhere,
+        };
     }
 
     /// Confirms deleting other workers' agents: each one's worker stops it, if
@@ -697,12 +761,7 @@ impl App {
             .flat_map(|row| self.deletion_scopes(row))
             .collect();
         // Confirmation retains logical scopes, while mutations remain exact.
-        let targets = self
-            .panes
-            .iter()
-            .filter(|pane| scopes.iter().any(|scope| scope.contains(pane)))
-            .map(|pane| (Kind::Pane, pane.location()))
-            .collect::<Vec<_>>();
+        let targets = self.scoped_targets(&scopes);
         // The worker's live entries, as it will check them before deleting.
         let mut entries =
             self.history
@@ -758,23 +817,7 @@ impl App {
             return;
         }
         if !targets.is_empty() || !entries.is_empty() {
-            match planned(&self.server, targets, &self.panes, entries, scopes) {
-                Ok(deletion) => {
-                    if let Err(error) =
-                        vendetta_protocol_rt::deletion::validate_members(&deletion, &self.panes)
-                    {
-                        self.error = error.to_string();
-                        return;
-                    }
-                    self.help_scroll = 0;
-                    self.mode = Mode::Kill {
-                        deletion,
-                        sandbox_plan: None,
-                        elsewhere,
-                    };
-                }
-                Err(error) => self.error = error.to_string(),
-            }
+            self.confirm_deletion(targets, entries, scopes, elsewhere);
         } else if chosen.iter().any(|row| row.key.starts_with(ENDED_ROW)) {
             self.error = format!(
                 "{} opens this chat; delete it from its menu there.",
