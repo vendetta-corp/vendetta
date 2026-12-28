@@ -361,7 +361,7 @@ pub struct KitTopic {
     pub start: Option<String>,
     /// Its conversation's hash, while it has one.
     pub conversation: Option<String>,
-    /// Its conversation as every endpoint of the fleet names it, for `kit_carry`.
+    /// Its conversation as every server of the fleet names it, by which its messages find it again.
     pub fleet_key: Option<String>,
     pub provider: Option<String>,
     /// While snoozed: when it comes back.
@@ -717,7 +717,18 @@ pub struct KitReport {
     /// The owner's pins, when they changed.
     pub pinned: Option<KitPinned>,
     pub dropped: Option<Vec<KitQueue>>,
+    /// The owner's messages whose chat the server doesn't list, when they changed (`Chat::unplaced`).
+    pub unplaced: Option<Vec<KitUnplaced>>,
     pub chats: Vec<KitChatChange>,
+}
+
+/// A message of the owner's whose chat the server doesn't list (`chat::Unplaced`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct KitUnplaced {
+    /// Its chat's title.
+    pub chat: String,
+    /// It alone, packed as `KitChatChange::changed` is.
+    pub message: Vec<u8>,
 }
 
 /// The chat list in the server's order (docs/app-protocol.md, Chat list).
@@ -931,6 +942,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
         changes.list = true;
         changes.pinned = true;
         changes.dropped = true;
+        changes.unplaced = true;
         changes.messages = state
             .messages
             .keys()
@@ -1017,6 +1029,15 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
                 })
                 .collect()
         }),
+        unplaced: changes.unplaced.then(|| {
+            let unplaced = chat.unplaced().into_iter();
+            unplaced
+                .map(|u| KitUnplaced {
+                    chat: u.chat,
+                    message: pack([&u.message]),
+                })
+                .collect()
+        }),
         chats: changes
             .messages
             .into_iter()
@@ -1094,10 +1115,18 @@ impl ChatEngine {
         })
     }
 
-    /// Notes the server a send is written to (`Chat::went_to`).
-    pub fn went_to(&self, client_id: String, server: Option<String>) -> KitReport {
+    /// Notes that a send is written to the server (`Chat::went_to`).
+    pub fn went_to(&self, client_id: String) -> KitReport {
         self.with(|chat| {
-            chat.went_to(&client_id, server.as_deref());
+            chat.went_to(&client_id);
+            report(chat, vec![], false)
+        })
+    }
+
+    /// Puts a message no chat shows in the chat the owner picked, as `new_id` (`Chat::place`).
+    pub fn place(&self, client_id: String, topic: String, new_id: String) -> KitReport {
+        self.with(|chat| {
+            chat.place(&client_id, &topic, &new_id);
             report(chat, vec![], false)
         })
     }
@@ -1111,18 +1140,18 @@ impl ChatEngine {
     }
 
     /// Whether Send again may run a send twice (`Message::may_run_twice`).
-    pub fn may_run_twice(&self, client_id: String, server: Option<String>) -> bool {
+    pub fn may_run_twice(&self, client_id: String) -> bool {
         self.with(|chat| {
             chat.find_local(&client_id)
-                .is_some_and(|m| m.may_run_twice(server.as_deref()))
+                .is_some_and(|m| m.may_run_twice())
         })
     }
 
-    /// Whether a send went to another server than `server` (`Message::went_elsewhere`).
-    pub fn went_elsewhere(&self, client_id: String, server: Option<String>) -> bool {
+    /// Whether a send went to another server (`Message::went_elsewhere`).
+    pub fn went_elsewhere(&self, client_id: String) -> bool {
         self.with(|chat| {
             chat.find_local(&client_id)
-                .is_some_and(|m| m.went_elsewhere(server.as_deref()))
+                .is_some_and(|m| m.went_elsewhere())
         })
     }
 

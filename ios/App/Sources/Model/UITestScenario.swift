@@ -87,7 +87,7 @@ struct UITestScenario {
 /// at two endpoints, the paired server (the coordinator) and `wss://desk.mock.invalid/v1`.
 ///   MUX_FLEET=1             the coordinator names worker desk in welcome and snapshot
 ///   MUX_FLEET_UNLISTED=1    its welcome and snapshot list no workers, though its chats run on two
-///   MUX_FLEET_ID_NAMES=1    desk, served directly, names vm's chats' worker by its id alone
+///   MUX_FLEET_ID_NAMES=1    desk names vm's chats' worker by its id alone
 ///   MUX_FLEET_LATE_KEYS=1   back up, the coordinator names no chat's `fleet_key` until
 ///                           vendetta://mock-fleet/keys, when each chat is told again with it
 ///   vendetta://mock-fleet/down   it stops answering: its sockets close, new ones fail
@@ -118,12 +118,6 @@ enum MockFleet {
 
     private struct Weak { weak var socket: MockSocket? }
 
-    /// The app's own times again, after a test that moves to a worker sooner: tests share one process.
-    static func resetTimers() {
-        unsetenv("VENDETTA_TEST_FALLBACK_MS")
-        unsetenv("VENDETTA_TEST_RETRY_MS")
-    }
-
     static func isWorker(_ url: URL) -> Bool { url.host?.hasPrefix("desk.") == true }
 
     /// A socket to `url`, or nil while the coordinator is down.
@@ -140,7 +134,7 @@ enum MockFleet {
         }
     }
 
-    /// The coordinator's other worker, which serves only once desk fails.
+    /// The coordinator's other worker.
     static let other: JSON = ["id": "8899aabbccddeeff", "name": "vm", "os": "macos", "url": "wss://vm.mock.invalid/v1", "state": "linked"]
     /// Whether the coordinator hears vm (`MUX_VM_DOWN=1` starts without it).
     nonisolated(unsafe) static var vmLinked = ProcessInfo.processInfo.environment["MUX_VM_DOWN"] == nil
@@ -180,7 +174,7 @@ enum MockFleet {
     }
 
     /// `frame` as `socket` gets it: the coordinator's welcome and snapshot name its workers,
-    /// and its chats the worker each runs on; desk's, served directly, names them unlinked, and
+    /// and its chats the worker each runs on; desk's own names them unlinked, and
     /// only its own chats theirs, as a worker's own app, which knows no other worker's name, lists them.
     static func fields(_ frame: JSON, _ socket: MockSocket) -> JSON {
         guard on, case .object(var fields) = frame else { return frame }
@@ -200,18 +194,18 @@ enum MockFleet {
     private static func named(_ topic: JSON, direct: Bool) -> JSON {
         guard case .object(var object) = topic else { return topic }
         var on = worker(of: topic)
-        if direct, ProcessInfo.processInfo.environment["MUX_FLEET_ID_NAMES"] == "1", case .object(var named) = on {
+        if direct || pairedWorker, ProcessInfo.processInfo.environment["MUX_FLEET_ID_NAMES"] == "1", case .object(var named) = on {
             named["name"] = named["id"]
             on = .object(named)
         }
-        // Served directly, desk names its own chats by its own name, and no other worker's chat (it
+        // Desk names its own chats by its own name, and no other worker's chat (it
         // knows no other worker's name), unless by its id.
         if !direct || on["id"] == worker["id"]
             || ProcessInfo.processInfo.environment["MUX_FLEET_ID_NAMES"] == "1"
         {
             object["worker"] = on
         }
-        // The same chat on every endpoint: an endpoint switch keeps it open.
+        // The same chat on every endpoint: a push finds it by this.
         if let id = topic["id"].string, direct || !keysHeld { object["fleet_key"] = .string("fleet-\(id)") }
         return .object(object)
     }
@@ -253,8 +247,7 @@ final class MockServer: SocketFactory, @unchecked Sendable {
     func ask(_ blob: String) { asksLock.withLock { asks[blob, default: 0] += 1 } }
 
     /// This server's newest connection while it serves, so its own model's. `MockSocket.live` is the
-    /// newest of any model: an earlier test's opens one whenever its link comes back. The one that
-    /// tries the coordinator serves too until it closes, which is before `direct` is nil.
+    /// newest of any model: an earlier test's opens one whenever its link comes back.
     private let liveLock = NSLock()
     private weak var newest: MockSocket?
     var live: MockSocket? {

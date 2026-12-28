@@ -532,7 +532,7 @@ extension AppModel {
     /// The owner opened no other screen, sheet or dialog since a push was tapped.
     func stayed(_ from: PushFrom) -> Bool { place == from.place && from.uncovered }
 
-    /// Moves what is open for the app's own reasons, as another layout or another endpoint's names for the same chats:
+    /// Moves what is open for the app's own reasons, as another layout:
     /// the owner went nowhere, and what waits to open a screen still does.
     func movingScreens(_ move: () -> Void) {
         let stayed = tapped.allObjects.filter { $0.place == place }

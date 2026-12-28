@@ -733,13 +733,13 @@ struct StartButtonStyle: ButtonStyle {
 extension AppModel {
     /// The worker the app talks to, which its server calls `host`, by name; nil when nothing names it.
     var ownWorkerName: String? {
-        guard let id = direct?.id ?? pairedWorker else { return nil }
+        guard let id = pairedWorker else { return nil }
         return knownWorkerNames[id]
     }
 
     /// The computer a new agent starts on, drawn as an agent's Host row draws it.
     func hostIcon(_ form: NewAgentForm) -> String {
-        let own = direct?.id ?? pairedWorker
+        let own = pairedWorker
         let view = form.shown.place
         if view?.run != nil { return "server" }
         let worker = workers.first { view?.host == nil ? $0.id == own : $0.name == view?.host }
@@ -761,7 +761,7 @@ extension AppModel {
         guard topic.group != nil, topic.shared == nil else { return nil }
         let name = listing.projectName(topic)
         guard let project = projects.first(where: { $0.group == nil && $0.name == name }) else { return nil }
-        let own = topic.worker == nil || topic.worker?.id == (direct?.id ?? pairedWorker)
+        let own = topic.worker == nil || topic.worker?.id == pairedWorker
         return project.place(ofChat: topic.worker, own: own, sandbox: topic.sandbox?.name).map { (project, project.view($0)) }
     }
 

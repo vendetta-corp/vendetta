@@ -23,42 +23,26 @@ has `connections`, `new_project`, and `people`. Beyond it:
 
 ## Pages
 
-`{version: 1, title, root, nodes: {KEY: node}}`. Layouts have `children` (keys). Any node may set `label` (accessible name), `show: wide|narrow`,
-`facets`, `search`, `only {FACET: [values]}`, `required`.
+`{version: 1, title, root, nodes: {KEY: node}}`. The public reference has the fields any node may
+set, the layouts, and the elements. Beyond it:
 
-### Layouts
-
-| Kind | Fields | Draws |
-|---|---|---|
-| `stack` | `axis` (`column`, `row`), `style` (`strip` footer bar; `media`: first child a `page_preview` beside the rest, above it when narrow) | children in order |
-| `lanes` | `open`, `animate: "move"` | lanes side by side; narrow, one at a time under tabs |
-| `lane` | `id`, `title`, `tab_title?`, `tab_count?` (`false`: none while empty), `state` (`question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys, not counted) | titled column |
-| `list` | `title?`, `empty?`, `style?` (`notices`) | rows; nothing when empty without `empty` |
-| `grid` | `min_width` (chars) | cells; `row` cells are tiles (one column: a ruled list); nothing when no cell passes |
-| `sections` / `section` | `title`, `style?` (`card`), `provider?` (harness icon), `collapsed?`, `subtitle?`, `tone?`, `trailing?` (compact `meter` keys) | nothing when no child draws, unless it has a `subtitle`; `collapsed` opens per device |
-| `tabs` / `tab` | `title` | one shown |
+- `grid`: `row` cells are tiles (one column: a ruled list); nothing when no cell passes.
+- `section`: nothing when no child draws, unless it has a `subtitle`.
+- `lane`: `footer` keys are not counted.
 
 ### Elements
 
-| Kind | Fields |
-|---|---|
-| `header` | `title`, `subtitle` (narrow: not over `lanes`), `search: true`, `search_label?`, `trailing` (keys); narrow, a Filter button opens a `filter_bar` of menus alone in a sheet |
-| `button` | `label`, `icon`, `style` (`primary`, `secondary`, or `ghost`: its `icon` alone), `on`, `confirm?`, `ask?` |
-| `row` | `kicker?`, `icon?`, `title?`, `spans?`, `text?` (≤ 2 lines), `project?`, `tone?`, `on?`, `actions?: [{label, icon?, on, aria?}]`, `media?` (a `page_preview` key, drawn on the tile; not a child), `put_away?` ([flow](plugin-ui-flow.md)) |
-| `agent` | `agent`, `answers?`, `actions?` (`aria` may use `{title}`), `team?: [keys]` |
-| `provider`, `toggle_row` | [providers](plugin-ui-providers.md) |
-| `text`, `badge`, `empty`, `notice`, `meter`, `sparkline`, `table`, `usage`, `page_preview`, `filter_bar` | as the public reference has them; an app without `toggle` facets draws chips |
-
-- `spans`: `{text, tone?, mono?, faint?}` or `{time: MS, style: run|due|age, all_day?, zone?}`,
-  worded and kept current by the app.
+- `header`: narrow, `subtitle` is left out over `lanes` alone.
+- `row`: `put_away?` ([flow](plugin-ui-flow.md)).
+- `agent`: an action's `aria` may use `{title}`.
+- `filter_bar`: an app without `toggle` facets draws chips.
+- `spans`: a time also takes `all_day?` and `zone?`.
 - `ask`: [providers](plugin-ui-providers.md#ask).
 - **`page_preview`** draws the page at 390 px (`ui::PREVIEW_WIDTH`), scaled to the box and
   inert: no send, save, input, or scroll. Off-screen ones are not loaded; far ones are released.
 - **Row `actions`** act without opening the row. One the app can't follow is left out; the others
   keep their index (`item`).
-- **`agent`** is the app's own card: messaging turns the plugin's overview entry into an
-  `OverviewAgent`; the app adds its state, answers (with `answers`) and controls. The
-  plugin's `actions` are extras; it can't answer, stop, or resume.
+- **`agent`**: messaging turns the plugin's overview entry into an `OverviewAgent`.
 - **`team`**: `agent` nodes of direct members (each may have its own `team`), drawn as a
   collapsed indented tree with a disclosure counting members and how many work. Team nodes
   are not layout children but pass the filter like any node; the disclosure shows only
@@ -66,12 +50,9 @@ has `connections`, `new_project`, and `people`. Beyond it:
 
 ## Security
 
-- Text is plain, never Markdown or markup; icons are symbols. Agent text is untrusted.
-- Only supervised plugins publish; the worker bounds and checks every page.
-- Any of this person's callers may act, agents included. Only the owning plugin answers,
-  with the arguments it published; messaging checks and bounds the context (`topic` is
-  this person's chat; `secret`, `query`, `cursor`, `fields`). `ui_take` names the
-  `caller`; a plugin changing what only the owner decides refuses one without `owner`.
+- The public reference's "Who may do what" holds.
+- Only the owning plugin answers a call; messaging checks and bounds its context (`topic` is
+  this person's chat; `secret`, `query`, `cursor`, `fields`).
 
 ## Validation
 

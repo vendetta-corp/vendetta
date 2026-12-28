@@ -370,8 +370,6 @@ struct UploadSend: Codable, Equatable {
 /// for the owner.
 struct Unanswered {
     var frame: JSON
-    /// The worker that served directly when it went; nil for the paired server.
-    var server: String?
     /// Its files that go in pieces, uploaded again first: Vendetta answers
     /// at once for one it holds whole.
     var files: [OutgoingAttachment] = []
@@ -470,9 +468,9 @@ extension AppModel {
         return first.device == device && (-60..<23 * 3600).contains(Date().timeIntervalSince(first.at))
     }
 
-    /// `knownAgain`, by the server that serves now: the message went to no other.
+    /// `knownAgain`, by this server: the message went to no other.
     private func knownHere(_ client: String) -> Bool {
-        knownAgain(client) && !state.wentElsewhere(clientId: client, server: directId)
+        knownAgain(client) && !state.wentElsewhere(clientId: client)
     }
 
     /// Paired anew, this iPhone is another device: what went before and was not answered would run again. Its messages
@@ -485,7 +483,7 @@ extension AppModel {
     }
 
     /// The device a request goes as.
-    func unansweredRequest(_ frame: JSON) -> Unanswered { Unanswered(frame: frame, server: directId, order: 0, device: device) }
+    func unansweredRequest(_ frame: JSON) -> Unanswered { Unanswered(frame: frame, order: 0, device: device) }
 
     /// An upload's ID, named by its send and its place in it: the same on every
     /// send of it again, so Vendetta resumes, or answers at once for, one it holds.

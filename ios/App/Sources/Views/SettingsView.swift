@@ -267,11 +267,7 @@ struct SettingsView: View {
         // The link's state in words, tinted only when it is live or needs you.
         switch model.link {
         case .online:
-            if let direct = model.direct {
-                Label("Direct to \(direct.name)", systemImage: "server.rack").foregroundStyle(Quiet.liveInk)
-            } else {
-                Label("Connected", systemImage: "checkmark.circle").foregroundStyle(Quiet.liveInk)
-            }
+            Label("Connected", systemImage: "checkmark.circle").foregroundStyle(Quiet.liveInk)
         case .connecting: Label("Connecting…", systemImage: "ellipsis.circle").foregroundStyle(Quiet.muted)
         case .waiting: Label(AppModel.offline, systemImage: "wifi.slash").foregroundStyle(Quiet.askInk)
         case .refused(_, let message): Label(message, systemImage: "lock.slash").foregroundStyle(Quiet.alarmInk)

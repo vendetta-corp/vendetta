@@ -2661,8 +2661,8 @@ an unknown or revoked token, another protocol, or a bad code. A linked worker an
 coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 s ends,
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
 `refused`. A channel the coordinator does not serve is answered `closed`. A worker's
-`hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which apps
-fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made. Once
+`hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which the owner
+can choose in an app; the coordinator keeps and lists none for a [host](#hosts) a worker made. Once
 a minute it opens the WebSocket there of each linked worker, sending nothing. `list_workers`
 leaves out an address where nothing serves (it refuses the connection, or answers HTTP with
 no WebSocket) until one opens; an address that has opened stays through two such misses,
