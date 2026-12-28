@@ -1511,18 +1511,19 @@ fn options(control: &mut Control, args: &Value) -> Result<Value> {
         .call_inner("list_sandboxes", json!({}))
         .unwrap_or_default();
     places.extend(sandbox_names(&own));
-    let linked: HashSet<String> = super::coordinator::workers()
-        .workers
-        .into_iter()
-        .filter(|worker| worker.state == WorkerState::Linked)
-        .map(|worker| worker.id)
-        .collect();
-    let known = vendetta_projects::projects::registry::fleet_places().into_iter();
-    places.extend(
-        known
-            .filter(|place| linked.contains(&place.worker))
-            .map(|place| place.place),
-    );
+    // A worker that just linked is a place before what it has was synced.
+    let me = vendetta_base::enrollment::enrolled_id();
+    let synced = vendetta_projects::projects::registry::fleet_places();
+    for worker in super::coordinator::workers().workers {
+        if worker.state != WorkerState::Linked || Some(&worker.id) == me.as_ref() {
+            continue;
+        }
+        let theirs = synced.iter().filter(|place| place.worker == worker.id);
+        let theirs = theirs.map(|place| place.place.clone());
+        let sandboxes: Vec<String> = theirs.filter(|place| *place != worker.name).collect();
+        places.push(worker.name);
+        places.extend(sandboxes);
+    }
     crate::control::methods::agents::placement(&mut options, &places);
     places.extend(
         vendetta_people::hosts::runs::kinds()
