@@ -7,6 +7,7 @@ Discovering, launching, and controlling agents (`agents`, `src/control/methods*`
 - A worker method's handler is in `src/control/methods/<area>.rs`, listed in its `METHODS` table; its argument and reply types in `crates/protocol/src/rpc/<area>.rs`.
 - Harnesses are `plugins/harness-*`, each implementing `Plugin` from `crates/harness`; `declaration()` is what it says of itself as data (a default means unsupported). Adding one is its crate and a line in `PLUGINS`.
 - Code asks `harness::capabilities(id)`, never naming a harness. `agents::declared` and `agents::logos` name none either.
+- A test writes a history journal with `write_journal` (`tests/owned_worker.py`, `vendetta_layers_testing`): one written in place is not seen while the folder's listing is reused (60 s).
 - Tests use the registry's `fixture.rs` harness (omp-shaped transcripts, native reports, profiles; `bridged` and `strict` variants).
 - `agents::harness_plugins`: the worker configures it, never the supervisor, so unit tests keep off real state.
 - `agents::harness_link`: scan and notification loops call no harness; use the `harness-calls` thread (`later`/`within`).
