@@ -29,6 +29,8 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 - A GitHub run on `ubuntu-24.04` no longer sometimes fails with "The agent ended, and how is not known" once its agent has ended.
 - [`vendetta coordinator rollout`](/running/coordinator/#update-every-host) leaves out the [hosts you made](/running/hosts/) and names them. With one in the fleet, every rollout failed and went back. Once it is done, update each with `vendetta host update NAME`.
 - Notes to the people you share a chat with work from the app, Telegram, or Discord on any of your computers, whichever one runs the chat. Before, only that one took them.
+- `vendetta agent send` to an agent whose computer is just starting waits for it, instead of saying that Vendetta can't see where it runs.
+- A computer that joined a moment ago and doesn't answer is named beside the open requests.
 
 ## 0.3.0
 

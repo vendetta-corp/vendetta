@@ -247,7 +247,7 @@ impl Agent {
     }
 
     pub(crate) fn alive(&self) -> bool {
-        vendetta_protocol_rt::process::process_start(self.pid) == self.start
+        self.alive_as_started()
             && vendetta_protocol_rt::process::info(self.pid)
                 .is_some_and(|(_, name)| name == vendetta_layers_testing::fixture::ID)
     }
