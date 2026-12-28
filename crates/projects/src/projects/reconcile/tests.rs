@@ -282,10 +282,12 @@ fn backoff_grows_and_caps() {
     assert_eq!(backoff(9), Duration::from_secs(600));
 }
 
+type Answer = Box<dyn FnMut(bool, &str) -> Result<Value>>;
+
 /// A handle whose calls `answer` answers, told whether each is within a read.
 struct SpyHandle {
     in_read: bool,
-    answer: Box<dyn FnMut(bool, &str) -> Result<Value>>,
+    answer: Answer,
 }
 
 impl vendetta_agents::agents::handle::Handle for SpyHandle {
