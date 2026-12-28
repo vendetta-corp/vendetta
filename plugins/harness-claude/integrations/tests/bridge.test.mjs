@@ -1267,7 +1267,7 @@ test('usage: a weekly window Claude kept from before a reset stays undated while
   // Responses move the 5-hour window and leave the weekly one as Claude kept it.
   now = 2000;
   usage = { ...usage, rateLimits: [{ ...usage.rateLimits[0], percentUsed: 5 }, usage.rateLimits[1]] };
-  await bridge.responded(api);
+  assert.equal(await bridge.measured(api, usage, true), true);
   assert.deepEqual(bridge.usage.limits.map(limit => [limit.kind, limit.at_ms]), [['five_hour', 2000], ['seven_day', null]]);
   // Once the weekly one moves, it is as of then.
   now = 3000;
@@ -1283,7 +1283,7 @@ test('usage: windows first seen after a response or a first read are as of then'
   const api = { clock: { now: async () => now }, session: { usage: async () => usage } };
   // A new session: the first response comes before the first read.
   const responded = new NativeBridge();
-  await responded.responded(api);
+  await responded.measured(api, usage, true);
   assert.equal(responded.usage.limits[0].at_ms, 1000);
   // A first read with no windows yet: the ones that appear later are new.
   const fresh = new NativeBridge();
@@ -4989,17 +4989,38 @@ async function coveredTurn(turnId = 'turn') {
 }
 
 // Pumps a turn.step whose request ends only when `answer` settles; its stream
-// says why the model stopped unless it was `cut`.
-function step(harness, answer, e = {}) {
-  const stream = harness.invoke('turn.step', { turnId: 'turn', index: 0, model: 'm', messageCount: 1, ...e },
-    async function* () {
-      yield { kind: 'engine', ref: 1 };
-      const { cut, ...result } = (await answer) ?? {};
-      if (result.stopReason && !cut) yield { kind: 'stop', stopReason: result.stopReason, usage: null, ref: 2 };
-      return result;
-    });
-  return (async () => { for (;;) { const { done, value } = await stream.next(); if (done) return value; } })();
+// says why the model stopped unless it was `cut`. As Claude does, what a hook that
+// returned nothing left unread of the stream beneath is read on, its result the step's.
+// `seen.passed` counts the pieces that went through the hook.
+function step(harness, answer, e = {}, seen = { passed: 0 }) {
+  const beneath = (async function* () {
+    yield { kind: 'engine', ref: 1 };
+    const { cut, ...result } = (await answer) ?? {};
+    if (result.stopReason && !cut) yield { kind: 'stop', stopReason: result.stopReason, usage: null, ref: 2 };
+    return result;
+  })();
+  const stream = harness.invoke('turn.step', { turnId: 'turn', index: 0, model: 'm', messageCount: 1, ...e }, () => beneath);
+  return (async () => {
+    for (;;) { const { done, value } = await stream.next(); if (!done) seen.passed++; else if (value) return value; else break; }
+    for (;;) { const { done, value } = await beneath.next(); if (done) return value; }
+  })();
 }
+
+test('the pieces of a reply pass the Mod by, read only while an approval waits', async () => {
+  const turn = await approvedTurn();
+  try {
+    const pieces = async () => {
+      const seen = { passed: 0 };
+      assert.deepEqual(await step(turn.harness, Promise.resolve({ stopReason: 'tool_use' }), {}, seen), { stopReason: 'tool_use' });
+      return seen.passed;
+    };
+    assert.equal(await pieces(), 0);
+    await turn.asks('first', 'make release');
+    assert.equal(await pieces(), 2);
+    assert.equal(await turn.repeat('again', 'make release'), 'allow');
+    assert.equal(await pieces(), 0);
+  } finally { await turn.harness.close(); }
+});
 
 test('a dialog of its own that Claude waits on mid-request is told as one, once, and closed the moment it goes on', { timeout: 4000 }, async () => {
   const { harness, fills, says, beat } = await coveredTurn();

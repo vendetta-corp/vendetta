@@ -523,6 +523,87 @@ call the owner's secrets methods (`secret_requests`, `secret_decide`, and the ot
 [the owner's to decide](/building/protocol/#who-may-call), such as a permission dialog's answer or
 a deletion. No table grants it.
 
+### Pick the computer yourself
+
+[Auto](/running/coordinator/#auto) takes your computers in turn. A program of your own can pick
+instead, as the plugin `places` in `coordinator.toml` on the coordinator's host. Restart the
+coordinator after you add it. A script that wraps the program must `exec` it, so that the
+coordinator's stop reaches the program.
+
+```toml
+[plugins.places]
+command = ["python3", "/home/you/bin/fewest-agents.py"]
+```
+
+It serves the method `pick_place` of the service `places`, and is asked at each launch that more than one
+computer can take:
+
+```json
+{"harness": "claude", "project": {"id": "git:github.com/you/site", "name": "site"},
+ "candidates": [{"computer": "laptop", "os": "macos", "tags": [], "agents": 3, "has_project": true},
+                {"computer": "desk", "os": "linux", "tags": ["gpu"], "agents": 0, "has_project": false}]}
+```
+
+`project` is absent for a chat. The candidates are the computers that Auto would take, the next
+in turn first; `agents` is how many agents each lists, which lags a moment behind a start or an
+end, and one without `has_project` clones the project first. It answers `{"computer": "desk"}`.
+When it names none, names one it was not given, or takes longer than 2 seconds, the next in turn
+is taken, and the coordinator's log says why. When the computer it named refuses the launch, it is
+asked again without that one. It isn't asked while a computer hasn't told its agents yet, as right
+after the coordinator starts, nor for a minute after it took too long three times in a row.
+
+This one picks the computer with the fewest agents:
+
+```python
+#!/usr/bin/env python3
+"""Starts agents on the computer that has the fewest."""
+import json, os, socket, sys, threading
+
+
+# End of file on stdin means the coordinator is gone.
+def exit_with_coordinator():
+    sys.stdin.read()
+    os._exit(0)
+
+
+threading.Thread(target=exit_with_coordinator, daemon=True).start()
+control = socket.socket(socket.AF_UNIX)
+control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
+stream = control.makefile(encoding="utf-8")
+calls = []  # Announced and not answered yet.
+
+
+def read_frame():
+    line = stream.readline()
+    if not line:
+        sys.exit("The coordinator closed the connection")
+    frame = json.loads(line)
+    if frame["type"] == "event" and frame["event"]["kind"] == "service_call":
+        calls.append(frame["event"]["call"])
+    return frame
+
+
+def ask(method, params):
+    control.sendall(json.dumps({"type": "request", "id": 1, "method": method, "params": params}).encode() + b"\n")
+    while (frame := read_frame())["type"] != "response":
+        pass
+    if frame.get("error"):
+        print(f"{method}: {frame['error']}", file=sys.stderr)
+    return frame.get("result")
+
+
+ask("hello", {"plugin": "places", "protocol": 1})
+ask("subscribe", {"topics": ["service_calls"]})
+ask("set_services", {"services": [{"name": "places", "methods": [{"name": "pick_place"}]}]})
+while True:
+    while not calls:
+        read_frame()
+    call = calls.pop(0)
+    if asked := ask("service_take", {"call": call}):
+        fewest = min(asked["args"]["candidates"], key=lambda candidate: candidate["agents"])
+        ask("service_reply", {"call": call, "result": {"computer": fewest["computer"]}})
+```
+
 ### Leases
 
 On a worker that joined a [coordinator](/running/coordinator/), a plugin that must run once for

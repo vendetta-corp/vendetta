@@ -43,7 +43,7 @@ export interface ProjectSession {
   id?: string;
   /** The record's colour, 0 to 11. */
   color?: number;
-  /** Where an agent of it starts unless another place is picked. */
+  /** Where an agent of it starts unless another place is picked: `auto`, or the computer the owner set. */
   defaultPlace?: string;
   places?: Wire.ProjectPlace[];
   /** Its checkouts and worktrees, by which its chats are grouped. */
@@ -65,7 +65,7 @@ export function parseProjects(value: unknown): ProjectSession[] {
       p.checkouts.find((c) => !c.gone)?.path ??
       "";
     // Chats names no folder: each chat there gets its own.
-    return { name: p.name, cwd: p.chats ? "" : home, id: p.id, color: p.color, defaultPlace: p.default_place, places: p.places, checkouts: p.checkouts, ...(runs?.length ? { runs } : {}), ...(p.chats ? { chats: true as const } : {}) };
+    return { name: p.name, cwd: p.chats ? "" : home, id: p.id, color: p.color, defaultPlace: p.auto && !p.pinned ? p.auto.place : p.default_place, places: p.auto ? [p.auto, ...p.places] : p.places, checkouts: p.checkouts, ...(runs?.length ? { runs } : {}), ...(p.chats ? { chats: true as const } : {}) };
   });
 }
 

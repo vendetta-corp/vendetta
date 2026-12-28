@@ -433,7 +433,7 @@ fn a_send_in_command_mode_takes_the_marker_only_to_the_master() {
 #[test]
 fn the_coordinators_app_names_every_place_by_its_worker() {
     let mut projects = super::projections::projects(&json!({"projects": [
-        {"id": "chats", "name": "Chats", "color": 0, "default_place": "host", "chats": true,
+        {"id": "chats", "name": "Chats", "color": 0, "default_place": "host", "chats": true, "auto": true,
          "agents": 0, "checkouts": [], "places": [
             {"place": "host", "os": "linux", "tags": [], "clonable": false},
             {"place": "vm", "os": "linux", "tags": [], "clonable": false}]},
@@ -455,6 +455,16 @@ fn the_coordinators_app_names_every_place_by_its_worker() {
             .collect()
     };
     assert_eq!(projects.projects[0].default_place, "desk");
+    // An app that knows no Auto goes on with that computer.
+    let auto = projects.projects[0].auto.as_ref().unwrap();
+    assert_eq!(auto.place, "auto");
+    assert!(
+        projects.projects[0]
+            .places
+            .iter()
+            .all(|place| place.place != "auto")
+    );
+    assert!(projects.projects[1].auto.is_none());
     assert_eq!(named(0), ["desk", "vm"]);
     assert_eq!(projects.projects[1].default_place, "desk/box");
     assert_eq!(named(1), ["desk/box", "desk", "vm", "vm/gpu", "desk/svc"]);

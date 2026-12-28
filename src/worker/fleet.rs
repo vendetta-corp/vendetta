@@ -29,7 +29,9 @@ use vendetta_people::people::remote::{
 };
 use vendetta_protocol::project_file::FileStatus;
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
-use vendetta_protocol::rpc::coordinator::{FleetCall, PickPlace, PickedPlace, WorkerState};
+use vendetta_protocol::rpc::coordinator::{
+    FleetCall, HARNESSES_PROTOCOL, PickPlace, PickedPlace, WorkerState,
+};
 use vendetta_protocol::rpc::deletions::{DeletedConversation, DeletionAsked, DeletionTakenBack};
 use vendetta_protocol::rpc::launch::{asks_the_next, none_starts};
 use vendetta_protocol::rpc::people::JobKind;
@@ -194,6 +196,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 &unlinked(),
                 &vendetta_projects::projects::registry::fleet_places(),
             );
+            offer_auto(&mut listing, &runs());
             return Ok(Some(listing));
         }
         if name == "schedule_history" && vendetta_projects::projects::registry::coordinated() {
@@ -1486,10 +1489,7 @@ fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> R
 /// another worker has is listed with its places alone.
 fn projects(control: &mut Control, args: &Value, asked: Asked) -> Result<Value> {
     let mut listing = control.call_inner("list_projects", args.clone())?;
-    let workers = crate::worker::coordinator::workers().workers.into_iter();
-    let runs: Vec<String> = workers
-        .filter_map(|worker| worker.run.map(|_| worker.id))
-        .collect();
+    let runs = runs();
     let known = vendetta_projects::projects::registry::fleet_places();
     joins::projects(
         &mut listing,
@@ -1498,7 +1498,33 @@ fn projects(control: &mut Control, args: &Value, asked: Asked) -> Result<Value> 
         &known,
         &runs,
     );
+    offer_auto(&mut listing, &runs);
     Ok(listing)
+}
+
+/// The workers that are runs, by id.
+fn runs() -> Vec<String> {
+    let workers = crate::worker::coordinator::workers().workers.into_iter();
+    workers
+        .filter_map(|worker| worker.run.map(|_| worker.id))
+        .collect()
+}
+
+/// Offers Auto in the whole `listing`; on a host another worker made, Auto is that host.
+fn offer_auto(listing: &mut Value, runs: &[String]) {
+    use vendetta_projects::projects::registry;
+    if !registry::contained() {
+        let apart: Vec<String> = runs.iter().cloned().chain(registry::made()).collect();
+        joins::offer_auto(listing, &apart);
+        // `create_auto` starts it here then.
+        if link().is_none_or(|link| link.protocol() < HARNESSES_PROTOCOL) {
+            for project in listing["projects"].as_array_mut().into_iter().flatten() {
+                if project["auto"] == true {
+                    project["auto_here"] = json!(true);
+                }
+            }
+        }
+    }
 }
 
 /// What a launch takes, with every place it can name: this worker's own
@@ -1511,18 +1537,19 @@ fn options(control: &mut Control, args: &Value) -> Result<Value> {
         .call_inner("list_sandboxes", json!({}))
         .unwrap_or_default();
     places.extend(sandbox_names(&own));
-    let linked: HashSet<String> = super::coordinator::workers()
-        .workers
-        .into_iter()
-        .filter(|worker| worker.state == WorkerState::Linked)
-        .map(|worker| worker.id)
-        .collect();
-    let known = vendetta_projects::projects::registry::fleet_places().into_iter();
-    places.extend(
-        known
-            .filter(|place| linked.contains(&place.worker))
-            .map(|place| place.place),
-    );
+    // A worker that just linked is a place before what it has was synced.
+    let me = vendetta_base::enrollment::enrolled_id();
+    let synced = vendetta_projects::projects::registry::fleet_places();
+    for worker in super::coordinator::workers().workers {
+        if worker.state != WorkerState::Linked || Some(&worker.id) == me.as_ref() {
+            continue;
+        }
+        let theirs = synced.iter().filter(|place| place.worker == worker.id);
+        let theirs = theirs.map(|place| place.place.clone());
+        let sandboxes: Vec<String> = theirs.filter(|place| *place != worker.name).collect();
+        places.push(worker.name);
+        places.extend(sandboxes);
+    }
     crate::control::methods::agents::placement(&mut options, &places);
     places.extend(
         vendetta_people::hosts::runs::kinds()
@@ -1779,6 +1806,17 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         let me = vendetta_base::enrollment::worker_id()
             .context("This worker has no id with the coordinator yet")?;
         forwarded["managed_by"] = json!(vendetta_agents::agents::shared::up(&me, manager));
+    }
+    // A new manager's members, wherever each runs, as the fleet names them.
+    let members = forwarded.get_mut("members").and_then(Value::as_array_mut);
+    if let Some(members) = members.filter(|members| !members.is_empty()) {
+        let me = vendetta_base::enrollment::worker_id()
+            .context("This worker has no id with the coordinator yet")?;
+        for member in members {
+            if let Some(key) = member.as_str() {
+                *member = json!(vendetta_agents::agents::shared::up(&me, key));
+            }
+        }
     }
     let call = signed(control, None, on_worker(worker, "create_agent", forwarded))?;
     let mut result = send(link, call).map_err(|error| {

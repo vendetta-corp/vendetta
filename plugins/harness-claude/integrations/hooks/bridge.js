@@ -699,8 +699,6 @@ export class NativeBridge {
     // The model and effort Claude's header last named; null when unknown.
     this.effort = null;
     this.headerRun = 0;
-    // When the session last had a response: its limits are as of then.
-    this.respondedAt = null;
     // The person pressed Escape in the terminal over a turn or a command: Claude
     // refuses prompts and commands from Mods, Vendetta's too, until they send
     // input there. Told as why it refused one; only the owner's own message
@@ -1062,7 +1060,7 @@ export class NativeBridge {
       const prior = seen.get(limit.kind);
       let at;
       if (prior && prior.used_percent === limit.used_percent && prior.resets_at === limit.resets_at) at = prior.at_ms;
-      else if (prior || before || fresh || this.respondedAt !== null) at = await clock();
+      else if (prior || before || fresh) at = await clock();
       else at = null;
       limits.push({ ...limit, at_ms: at });
     }
@@ -1078,12 +1076,6 @@ export class NativeBridge {
     if (run !== this.headerRun) return;
     this.effort = effort;
     await this.publish(api);
-  }
-  // A response arrived: its limits are the newest, read at once.
-  async responded(api) {
-    try { this.respondedAt = Math.floor(await api.clock.now()); } catch { return; }
-    this.usageTicks = 0;
-    try { if (await this.measured(api, await api.session.usage(), false)) await this.publish(api); } catch {}
   }
   async readUsage(api) {
     if (++this.usageTicks < USAGE_TICKS && this.usage) return;

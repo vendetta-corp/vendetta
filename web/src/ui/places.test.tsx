@@ -47,6 +47,45 @@ test("a new agent starts on its project's default place, or another picked from 
   await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ project_id: recordId("acme-art.shop"), place: "host", prompt: "Check the cart" })]));
 });
 
+test("a new agent starts on Auto, whose chat says which computer it got, until the project is set to one", async () => {
+  const sets = agentsSent("project_set");
+  const { user } = await project("vendetta", () => mock("/auto-places"));
+  const start = async () => {
+    await user.click(within(document.querySelector<HTMLElement>(".screen--project .screen__head")!).getByRole("button", { name: "New agent" }));
+    return newChatScreen();
+  };
+  const chat = await start();
+  await user.click(await chat.findByRole("button", { name: "Host: Auto" }));
+  const places = within(await screen.findByRole("dialog", { name: "Start vendetta on" })).getAllByRole("option");
+  expect(places[0]).toHaveTextContent("Auto");
+  expect(places[0]).toHaveTextContent("Default");
+  expect(places[0]).toHaveTextContent("Your computers in turn");
+  expect(places[0]).toHaveAttribute("aria-selected", "true");
+  expect(places[1]).toHaveTextContent("This computer");
+  expect(places[1]).not.toHaveTextContent("Default");
+  await user.click(places[0]);
+  await user.type(chat.getByRole("textbox", { name: "First message" }), "Check the cart");
+  await user.click(chat.getByRole("button", { name: "Start the agent in vendetta" }));
+  await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ project_id: recordId("vendetta"), place: "auto" })]));
+  expect((await launched())[0]).not.toHaveProperty("login");
+  // Its chat opened, and names the computer picked.
+  await waitFor(() => expect(location.hash).toMatch(/^#\/topic\//));
+  await waitFor(() => expect(screen.getByRole("main")).toHaveTextContent("gpu-rig"));
+
+  go("#/project/vendetta");
+  await user.click(await screen.findByRole("button", { name: "Project actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Settings…" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Project settings" }));
+  await waitFor(() => expect(dialog.getByRole("option", { name: /Auto/ })).toHaveAttribute("aria-selected", "true"));
+  await user.click(dialog.getByRole("option", { name: /This computer/ }));
+  await user.click(dialog.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect([...sets]).toEqual([{ id: recordId("vendetta"), default_place: "host" }]));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Project settings" })).toBeNull());
+  go("#/project/vendetta");
+  await waitFor(() => expect(document.querySelector(".screen--project")).not.toBeNull());
+  await (await start()).findByRole("button", { name: "Host: This computer" });
+});
+
 test("a project whose default place refuses says why and waits for another", async () => {
   const { user } = await project("kernel-notes");
   await user.click(within(document.querySelector<HTMLElement>(".screen--project .screen__head")!).getByRole("button", { name: "New agent" }));

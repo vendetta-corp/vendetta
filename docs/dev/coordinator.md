@@ -95,7 +95,8 @@ and every call in flight turns uncertain. So:
 ## Where things live
 
 - `crates/base` uses no area crate.
-- `coordinator.toml` takes `[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy|tools|local-secrets|webhooks]` only.
+- `coordinator.toml` takes `[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy|tools|local-secrets|webhooks|places]` only;
+  `places` is the owner's own program (`auto.rs`).
 - The coordinator asks no worker for a list it joins (`joined.rs`): each tells its own as they
   change (`base::link::lists`), whole only after a gap. A list more is a line in `LISTS`, with the
   events after which it may be another. The other workers read these copies, and hear

@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_people::secrets::providers;
+use vendetta_protocol::rpc::coordinator::PLACES;
 use vendetta_protocol::secrets::{
     self as wire, ConfigReference, DESCRIBE, DescribeArgs, Described, ErrorCode, PluginReference,
     REVEAL, RevealArgs, Revealed, SecretRef, SecretValue,
@@ -32,6 +33,11 @@ pub const PROVIDERS: &[&str] = &["local-secrets"];
 
 pub fn is_provider(plugin: &str) -> bool {
     PROVIDERS.contains(&plugin)
+}
+
+/// Whether `plugin` serves the coordinator itself ([`service`]).
+pub fn serves(plugin: &str) -> bool {
+    is_provider(plugin) || plugin == PLACES
 }
 
 /// What each coordinator plugin declared it reads, and which references the
@@ -497,8 +503,17 @@ pub fn config(coordinator: &Coordinator, plugin: &str, params: &Value) -> Option
 
 // A provider plugin's connection: the part of the control protocol it uses.
 
-/// What the coordinator answers a provider plugin: its services (`set_services`,
-/// `service_take`, `service_reply`), as a worker serves them.
+/// The one service `plugin` serves the coordinator: a provider its own scheme's,
+/// the plugin that picks for Auto `places`.
+pub fn service(plugin: &str) -> String {
+    if plugin == PLACES {
+        return PLACES.to_owned();
+    }
+    vendetta_protocol::secrets::service_for(plugin.strip_suffix("-secrets").unwrap_or(plugin))
+}
+
+/// What the coordinator answers a plugin that serves it: its services
+/// (`set_services`, `service_take`, `service_reply`), as a worker serves them.
 pub fn provider_answer(
     connection: u64,
     plugin: &str,
@@ -509,12 +524,9 @@ pub fn provider_answer(
     match method {
         "set_services" => {
             let set: rpc::SetServices = serde_json::from_value(params)?;
-            // Only the plugin's own scheme: a provider serves nothing else.
-            let own = vendetta_protocol::secrets::service_for(
-                plugin.strip_suffix("-secrets").unwrap_or(plugin),
-            );
+            let own = service(plugin);
             if !set.services.iter().all(|service| service.name == own) {
-                bail!("a provider plugin serves {own} only");
+                bail!("{plugin} serves {own} only");
             }
             vendetta_plugins::services::set(connection, plugin, &set.services)?;
             Ok(json!({}))

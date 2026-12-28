@@ -1862,10 +1862,11 @@ what it holds. Both apps read `history` and `projects` this way: history is read
 again after every chat's state change, mostly to the same ~30 KB.
 
 `agents` actions map to the agent tools: `projects` (`list_projects`, replied as
-`{projects:[{id, name, color, default_place, chats, agents, places:[{place, kind?, on?, os, tags,
+`{projects:[{id, name, color, default_place, pinned?, auto?, chats, agents, places:[{place, kind?, on?, os, tags,
 checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}], runs?:[{kind, name, glyph, svg, png}]}`: every
 project record, Chats (`chats: true`) among them; `places` every place a new agent of it
-could start on, `default_place` first, each a host (`kind` `host`, also when absent) or a
+could start on, `default_place` first; `auto`, the place of that name, where the coordinator may pick the
+computer: a picker lists it first and starts on it, unless `pinned`, the owner having set `default_place`; each place a host (`kind` `host`, also when absent) or a
 project's `sandbox` (`on`, the worker it is on; none for this one) or a new `run` (below), with its checkout there, else `clonable` when a
 start there clones one first, else `refused` (`project_no_checkout`, `project_unreachable`,
 `place_unknown`, `project_unknown`, `worker_unreachable`: another worker of the
@@ -1877,7 +1878,7 @@ named after the project, or the `place` with `-NAME` added (`a-z 0-9 -`, at most
 that name; not `clonable`, `reason` says why; a run already going is a `host` place by its worker's name,
 its mark from that worker's `run` in `workers`, as the kit's `PlaceView.run` is only a new or ended run's), `project_set {id, name?, color?, default_place?}`
 (`project_set`: sets each field given, `name` without ` · `, `color` 0 to 11, `default_place` one of its
-`places`; replies `{}`, and a `projects` event and the group's `group` event follow),
+`places`, or `auto`, which ends `pinned`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
 `{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label}], default_login?:{provider, source}}], project_teams?, placement?}`:
 what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a

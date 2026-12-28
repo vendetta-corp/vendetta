@@ -104,6 +104,7 @@ impl Projects for Coordinated {
                 Some(known) => {
                     known.name = record.name.clone();
                     known.default_place = record.default_place.clone();
+                    known.pinned = record.pinned;
                 }
                 None => saved.projects.push(record.clone()),
             }
@@ -448,6 +449,7 @@ pub(super) fn adopt_in(dir: &Path, reply: ProjectsSyncReply) -> Result<bool> {
                 Some(known) => {
                     known.name = theirs.name;
                     known.default_place = theirs.default_place;
+                    known.pinned = theirs.pinned;
                     known.created_ms = theirs.created_ms;
                     known
                         .checkouts
