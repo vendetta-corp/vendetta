@@ -758,6 +758,9 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         "unsupported: no message to a {provider} agent is saved"
     );
     let origin = vendetta_protocol::prompt_lines::Own::Moved.origin();
+    // After the run it had here before it left: whoever closed that one did not close this.
+    let runs = vendetta_agents::agents::history::recorded(conversation);
+    let last = runs.iter().max_by_key(|run| run.updated_ms);
     let kept = Kept {
         origin,
         owners: false,
@@ -769,7 +772,7 @@ pub(crate) fn save_moved(conversation: &str, request: &str, text: &str) -> Resul
         cancelled: false,
         starts_by: None,
         starts: Some(Starts {
-            after: String::new(),
+            after: last.map(|run| run.process()).unwrap_or_default(),
             times: 0,
             at_ms: 0,
         }),

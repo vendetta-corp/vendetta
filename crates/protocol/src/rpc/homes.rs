@@ -124,6 +124,33 @@ pub struct HomeStands {
     pub trouble: Option<String>,
 }
 
+/// Whether a chat of the asked worker's own stands still, and what files its harness has of it now:
+/// the coordinator asks before it notes a move.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatStands {
+    /// The agent's conversation_key.
+    pub agent: String,
+}
+
+request!(ChatStands = "chat_stands" => ChatStood);
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ChatStood {
+    /// Whether its agent runs.
+    pub runs: bool,
+    /// Its own files with something in them, without those it shares with its project's others.
+    pub files: Vec<ChatFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChatFile {
+    pub name: String,
+    pub size: u64,
+    /// When it was written last, in nanoseconds.
+    pub modified: i64,
+}
+
 /// Has a chat go on at another of the owner's computers, or says where it does.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

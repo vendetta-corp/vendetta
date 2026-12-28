@@ -1445,6 +1445,24 @@ fn session_key(agent: &Agent) -> Key {
     (agent.provider.as_str().to_owned(), agent.session_id.clone())
 }
 
+/// The files with something in them that its harness has now of a conversation of this computer's
+/// own, without those it shares with its project's others.
+pub fn files_now(conversation: &str) -> Result<Vec<vendetta_harness::wire::SessionFile>> {
+    use anyhow::Context as _;
+    let (provider, id) = vendetta_protocol::conversation_identity(conversation)
+        .context("It names no conversation")?;
+    let transcript = super::history::session_file_of(provider, id);
+    let of = session(
+        &(provider.to_owned(), id.to_owned()),
+        transcript.as_deref().map(Path::new),
+    );
+    let found = super::harness_link::held(provider)?
+        .get()
+        .session_files(&of)?;
+    let found = found.context("Its files can't be told")?;
+    Ok(found.files.into_iter().filter(|f| f.size > 0).collect())
+}
+
 fn session(key: &Key, hint: Option<&Path>) -> SessionRef {
     let inner = sandbox_identity(&key.1).and_then(|(_, inner)| conversation_identity(inner));
     SessionRef {

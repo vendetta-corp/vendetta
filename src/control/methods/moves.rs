@@ -7,7 +7,10 @@ use crate::control::methods::auth::CalledBy;
 use vendetta_agents::agents::teams;
 use vendetta_protocol::{
     conversation_identity,
-    rpc::homes::{AgentMoved, ChatHome, HomeAsked, HomeMove, HomeStands, MoveAgent},
+    rpc::homes::{
+        AgentMoved, ChatFile, ChatHome, ChatStands, ChatStood, HomeAsked, HomeMove, HomeStands,
+        MoveAgent,
+    },
     worker_identity,
 };
 
@@ -65,6 +68,27 @@ pub(super) fn move_agent(control: &mut Control, _name: &str, arguments: Value) -
         computer: how.name,
         state: how.home.map(|home| home.state),
         trouble: how.trouble,
+    })?)
+}
+
+/// How a chat of this computer's stands right now, asked by the coordinator alone: what it was told
+/// last may be some seconds old, and the last words not in its copy yet.
+pub(super) fn chat_stands(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    ensure!(
+        control.is_coordinator_link() && control.is_linked_owner(),
+        "chat_stands is the coordinator's link's"
+    );
+    let ChatStands { agent } = serde_json::from_value(arguments)?;
+    let files = vendetta_agents::agents::message_log::files_now(&agent)?;
+    let files = files.into_iter().map(|file| ChatFile {
+        name: file.name,
+        size: file.size,
+        modified: file.modified,
+    });
+    Ok(serde_json::to_value(ChatStood {
+        // Asked last: one that started meanwhile runs.
+        files: files.collect(),
+        runs: control.live_agent(&agent)?.is_some(),
     })?)
 }
 

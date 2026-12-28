@@ -61,7 +61,9 @@ class Side:
             CLAUDE_CONFIG_DIR=str(self.claude), ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=url,
             DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
             VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1000', VENDETTA_TEST_MESSAGE_LOG_LIST_MS='3000',
-            VENDETTA_TEST_CHAT_MOVES_AGAIN_MS='1000')
+            VENDETTA_TEST_CHAT_MOVES_AGAIN_MS='1000',
+            # A start that a kill cut off is made again after this, not after a minute.
+            VENDETTA_TEST_INBOX_STARTED_MS='10000')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=self.env,
                        capture_output=True)
         subprocess.run(['tmux', '-f', '/dev/null', '-S', self.socket, 'new-session', '-d', '-s', 'fixtures',

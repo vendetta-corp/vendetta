@@ -119,7 +119,13 @@ fn a_computer_that_was_off_gives_nothing_to_a_chat_that_moved() {
     let chat = vendetta_protocol::worker_key(&a_id, &key("moved")).unwrap();
     let knowing = copied(&b, &chat, &b_id, 1);
     let next = a.0.leave(&[]).unwrap();
-    let home = ask(&b, "home_move", knowing).unwrap();
+    // Its link ends with it, or it would be asked how the chat stands.
+    coordinator.cut();
+    coordinator.restore();
+    let home = wait(
+        || "b is linked again".into(),
+        || ask(&b, "home_move", knowing.clone()).ok(),
+    );
     assert_eq!(
         (&home["term"], &home["state"]),
         (&json!(2), &json!("moving"))

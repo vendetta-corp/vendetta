@@ -481,6 +481,7 @@ const TABLE: &[(Reach, &[&str])] = &[
         Here("a sandbox's host or the coordinator asks it over its link"),
         &[
             "agent_known",
+            "chat_stands",
             "claude_push",
             "claude_sync",
             "delete_bound_chats",
@@ -792,6 +793,7 @@ mod tests {
             "alert",
             "bind_session_profile",
             "chat_people",
+            "chat_stands",
             "confirm_master_start",
             "focus_agent",
             "focus_sandbox_agent",

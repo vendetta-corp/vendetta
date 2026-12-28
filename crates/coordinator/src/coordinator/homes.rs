@@ -16,24 +16,29 @@
 use super::serve::Coordinator;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
-use vendetta_message_log::{Standing, Whole};
+use vendetta_message_log::{SessionCopy, Standing, Whole};
 use vendetta_protocol::{
     conversation_identity,
     rpc::{
+        Request,
+        coordinator::{FleetCall, WORKER_UNCERTAIN},
         homes::{
-            CHAT_MOVED, COPY_LACKS, COPY_UNCLEAR, ChatHome, CopyKnown, HomeAbout, HomeAsked,
-            HomeMove, HomeSettle, HomeStands, HomeState, HomeTrouble, PROJECT_UNKNOWN,
+            CHAT_MOVED, COPY_LACKS, COPY_UNCLEAR, ChatFile, ChatHome, ChatStands, ChatStood,
+            CopyKnown, HomeAbout, HomeAsked, HomeMove, HomeSettle, HomeStands, HomeState,
+            HomeTrouble, PROJECT_UNKNOWN,
         },
         projects::CHATS_ID,
     },
     worker_identity, worker_key,
 };
+use vendetta_protocol_rt::deadline;
 
 const LIMIT: usize = 8192;
 
@@ -314,15 +319,13 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
     if let Some(home) = coordinator.homes.settled_at(conversation, from)
         && home != asked.to
     {
-        stands_still(coordinator, &home, conversation)?;
+        let now = stands_still(coordinator, &home, conversation)?;
         ensure!(
             !asked.for_manager || !kept(coordinator, &home, conversation),
             "owner_only: The owner keeps this chat, so only they move it"
         );
-        whole_enough(
-            coordinator.message_logs.whole_of(&home, conversation)?,
-            asked.knowing,
-        )?;
+        let copy = coordinator.message_logs.whole_of(&home, conversation)?;
+        whole_enough(copy.map(|copy| as_of(copy, now)), asked.knowing)?;
         project = project_of(coordinator, &home, conversation, asked.project.as_deref())?;
         (coordinator.projects).can_start_at(&project, &asked.to)?;
     }
@@ -330,15 +333,63 @@ fn begin(coordinator: &Coordinator, params: Value) -> Result<Value> {
     Ok(serde_json::to_value(home)?)
 }
 
+/// How long a computer may take to say how a chat of its stands.
+const STANDS: Duration = Duration::from_secs(10);
+
 /// Refuses a chat whose agent runs at a computer that is linked: it would go on writing there until
-/// it heard of the move, and what it says meanwhile is not in the copy.
-fn stands_still(coordinator: &Coordinator, home: &str, conversation: &str) -> Result<()> {
-    let runs = !coordinator.router.processes(home, conversation).is_empty();
-    if runs && coordinator.router.linked(home).is_some() {
-        let name = coordinator.registry.name(home).unwrap_or_default();
+/// it heard of the move, and what it says meanwhile is not in the copy. Answers the files that
+/// computer has of it now; nothing of one that is not linked, which goes by its copy.
+fn stands_still(
+    coordinator: &Coordinator,
+    home: &str,
+    conversation: &str,
+) -> Result<Option<Vec<ChatFile>>> {
+    if coordinator.router.linked(home).is_none() {
+        return Ok(None);
+    }
+    let call = FleetCall {
+        method: ChatStands::METHOD.to_owned(),
+        params: json!({"agent": conversation}),
+        ..Default::default()
+    };
+    let name = coordinator.registry.name(home).unwrap_or_default();
+    // Within what the asker waits for its own answer.
+    let stood = deadline::by(Instant::now() + STANDS, || {
+        coordinator.router.call("coordinator", true, home, call)
+    })
+    .map_err(
+        |error| match error.to_string().starts_with(WORKER_UNCERTAIN) {
+            // Nothing ran there that counts.
+            true => anyhow::anyhow!("worker_unreachable: {name} does not say how the chat stands"),
+            false => error,
+        },
+    )?;
+    let stood: ChatStood = serde_json::from_value(stood)?;
+    if stood.runs {
         bail!("chat_runs: Its agent runs on {name}: close it there first");
     }
-    Ok(())
+    Ok(Some(stood.files))
+}
+
+/// `copy`, in which each file that is not as its computer has it `now` is one still to come: a last
+/// word may have been written since that looked.
+fn as_of(mut copy: Whole, now: Option<Vec<ChatFile>>) -> Whole {
+    // With none at all there is nothing to go on with, whatever the owner heard.
+    if copy.files.is_empty() {
+        return copy;
+    }
+    for file in now.into_iter().flatten() {
+        match copy.files.iter_mut().find(|one| one.name == file.name) {
+            Some(one) if one.size == file.size && one.modified == Some(file.modified) => {}
+            Some(one) => one.modified = None,
+            None => copy.files.push(SessionCopy {
+                name: file.name,
+                size: 0,
+                modified: None,
+            }),
+        }
+    }
+    copy
 }
 
 /// Whether the owner kept the chat, as its computer listed it last.
@@ -658,6 +709,47 @@ mod tests {
         for none in [None, Some(Whole::default())] {
             assert!(whole_enough(none, unclear).is_err());
         }
+    }
+
+    /// The copy was whole at its computer's last look, and that has more by now.
+    #[test]
+    fn a_word_written_since_the_last_look_is_missing() {
+        let file = |name: &str, size, modified| ChatFile {
+            name: name.into(),
+            size,
+            modified,
+        };
+        let copied = |file: &ChatFile| SessionCopy {
+            name: file.name.clone(),
+            size: file.size,
+            modified: Some(file.modified),
+        };
+        let (talk, large) = (file("one.jsonl", 10, 5), file("one/large.txt", 3, 4));
+        let copy = Whole {
+            files: vec![copied(&talk), copied(&large)],
+            missing: Some(Vec::new()),
+            left_out: Some(0),
+            ..Whole::default()
+        };
+        let lacks = |now: Option<Vec<ChatFile>>| {
+            let known = whole_enough(Some(as_of(copy.clone(), now)), None);
+            known.err().map(|error| error.to_string())
+        };
+        // One its harness removed stays in the copy; a computer that is off can't be asked.
+        for now in [None, Some(vec![talk.clone(), large]), Some(vec![talk])] {
+            assert_eq!(lacks(now), None);
+        }
+        for more in [
+            file("one.jsonl", 12, 5),
+            file("one.jsonl", 10, 6),
+            file("one/new.txt", 1, 1),
+        ] {
+            let says = "copy_lacks: The copy of this chat lacks 1 file";
+            assert_eq!(lacks(Some(vec![more])).as_deref(), Some(says));
+        }
+        // Nor does it count as a copy when only that computer has any.
+        let none = as_of(Whole::default(), Some(vec![file("one.jsonl", 1, 1)]));
+        assert!(whole_enough(Some(none), Some(CopyKnown::CopyLacks)).is_err());
     }
 
     #[test]
