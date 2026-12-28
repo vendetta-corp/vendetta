@@ -46,8 +46,7 @@ function Notices() {
   const schedules = useApp((s) => s.schedules?.schedules);
   const paused = schedules?.filter((x) => x.recoveryNeeded) ?? [];
   const waiting = useMemo(() => {
-    const projects = homeTree(view).sections.map((section) => section.title);
-    return projects.flatMap((project) => {
+    return homeTree(view).sections.map((section) => section.title).flatMap((project) => {
       const need = files ? fileNeed(files, project) : undefined;
       return need ? [{ project, need }] : [];
     });

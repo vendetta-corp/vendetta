@@ -32,7 +32,7 @@ const parked = (topic: Topic | undefined, now: number) => !!topic && (!!topic.se
  * of snoozed and settled chats left out; those follow as the kit's folded sections. Teams, pins and Chats stay as the tree has them.
  * An ended chat nobody settled keeps its place, so a failed start and its Retry stay in view.
  */
-export function arrangeProjects(state: chat.ChatState, tree: chat.Tree, sections: Sections, now = Date.now()): { tree: chat.Tree; away: Section[] } {
+export function arrangeProjects(state: Pick<chat.ChatState, "topics">, tree: chat.Tree, sections: Sections, now = Date.now()): { tree: chat.Tree; away: Section[] } {
   const away = sections.sections
     .filter((s) => s.kind === "snoozed" || s.kind === "settled")
     .map((s) => {
@@ -59,6 +59,6 @@ export function arrangeProjects(state: chat.ChatState, tree: chat.Tree, sections
 }
 
 /** A section's chats as the flat list draws them; the Master is not among them. */
-export function flatTopics(state: chat.ChatState, section: Section): Topic[] {
+export function flatTopics(state: Pick<chat.ChatState, "topics">, section: Section): Topic[] {
   return section.rows.flatMap((r) => (state.topics[r.topic] && !state.topics[r.topic].master ? [state.topics[r.topic]] : []));
 }

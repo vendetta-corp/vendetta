@@ -135,9 +135,35 @@ export function keepRows(rows: TreeRow[], keep: (topic: Topic) => boolean): Tree
  * chats the server still lists as exited read as starting.
  */
 export function tree(state: ChatState, filter = "", exited = true, options: { starting?: Iterable<string>; project?: string; once?: boolean; dropEmpty?: boolean } = {}): Tree {
-  const startingSet = new Set(options.starting ?? []);
+  const starting = [...(options.starting ?? [])];
   // Every chat's unread count in one crossing.
   const counts = unreadCounts(state);
+  const held = heldTrees(state, counts);
+  const key = JSON.stringify([filter, exited, starting, options.project, !!options.once, !!options.dropEmpty]);
+  let made = held.get(key);
+  if (!made) {
+    // A search leaves a tree a letter: only so many are held.
+    if (held.size >= HELD_TREES) held.clear();
+    held.set(key, (made = newTree(state, counts, filter, exited, new Set(starting), options)));
+  }
+  return made;
+}
+
+const HELD_TREES = 16;
+const trees = new WeakMap<ChatState["topics"], { groups: ChatState["groups"]; list: ChatState["list"]; unread: string; made: Map<string, Tree> }>();
+
+/** The trees made of these chats as they are: a message or progress changes none of what a tree is made of, so what lists them holds still. */
+function heldTrees(state: ChatState, counts: Record<string, number>): Map<string, Tree> {
+  // Unread messages list only a chat that ended.
+  const unread = JSON.stringify(Object.entries(counts).filter(([id]) => state.topics[id]?.state === "exited"));
+  const held = trees.get(state.topics);
+  if (held && held.groups === state.groups && held.list === state.list && held.unread === unread) return held.made;
+  const made = new Map<string, Tree>();
+  trees.set(state.topics, { groups: state.groups, list: state.list, unread, made });
+  return made;
+}
+
+function newTree(state: ChatState, counts: Record<string, number>, filter: string, exited: boolean, startingSet: ReadonlySet<string>, options: { project?: string; once?: boolean; dropEmpty?: boolean }): Tree {
   const chats = Object.values(state.topics).map((t) => ({
     topic: t.id,
     title: t.title,
