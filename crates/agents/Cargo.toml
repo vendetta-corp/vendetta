@@ -37,6 +37,7 @@ vendetta-tmux = { path = "../tmux" }
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
+rusqlite.workspace = true
 tempfile.workspace = true
 vendetta-protocol-rt = { path = "../protocol-rt", features = ["test-hooks"] }
 vendetta-layers-testing = { path = "../layers-testing" }

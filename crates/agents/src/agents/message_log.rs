@@ -524,7 +524,7 @@ impl Keeper {
         {
             let harness = harness_link::link(&key.0);
             let more = match &harness {
-                Ok(harness) => self.read_on(harness.get(), &key)?,
+                Ok(harness) => self.read_first(harness.get(), &key)?,
                 // Its plugin is not running: the next look asks again.
                 Err(_) => {
                     self.failed = true;
@@ -821,6 +821,20 @@ impl Keeper {
         });
     }
 
+    /// As [`read_on`](Self::read_on), but a chat whose part the log does not take is left alone for
+    /// a while: the others go on.
+    fn read_first(&mut self, harness: &dyn Harness, key: &Key) -> Result<bool, Error> {
+        match self.read_on(harness, key) {
+            Err(error) if error.is_of_a_chat() => {
+                self.failed = true;
+                self.again.remove(key);
+                self.not_read(key, &format!("could not be written ({error})"));
+                Ok(false)
+            }
+            read => read,
+        }
+    }
+
     /// Reads the next part of a transcript into the log; whether there is more.
     fn read_on(&mut self, harness: &dyn Harness, key: &Key) -> Result<bool, Error> {
         let Some(target) = self.targets.get(key).cloned() else {
@@ -906,13 +920,12 @@ impl Keeper {
                             self.read_copy(key, path, len)?;
                         }
                     } else {
-                        self.not_read(key);
+                        self.not_read(key, "could not be read");
                     }
                 }
                 return Ok(false);
             }
         };
-        self.unread.remove(key);
         let Some(tied) = self.tied(key, &part)? else {
             // The next look reads it again.
             if let Some(again) = again {
@@ -975,6 +988,7 @@ impl Keeper {
             let read_to = (&*path.to_string_lossy(), read_to);
             self.keep(&chat, records, &told, Some(read_to))?;
         }
+        self.unread.remove(key);
         self.given_read(key, &tied);
         if there.is_none()
             && let Some(target) = self.targets.get_mut(key)
@@ -1012,8 +1026,9 @@ impl Keeper {
         Ok(more)
     }
 
-    /// A transcript could not be read: it is tried again, ever later, and compared meanwhile.
-    fn not_read(&mut self, key: &Key) {
+    /// A transcript could not be read, or not written to the log: it is tried again, ever later, and
+    /// compared meanwhile.
+    fn not_read(&mut self, key: &Key, what: &str) {
         let last = self.unread.get(key).map(|(_, last)| *last);
         let pause = last.map_or(READ_AGAIN, |last| (last * 2).min(READ_LONGEST));
         let now = Instant::now();
@@ -1023,7 +1038,7 @@ impl Keeper {
         if last.is_none() {
             let chat = self.chats.get(key).map(|chat| chat.id.clone());
             let chat = chat.unwrap_or_else(|| constant::hash(key));
-            eprintln!("Message log: chat {chat} could not be read; it is tried again");
+            eprintln!("Message log: chat {chat} {what}; it is tried again");
         }
     }
 

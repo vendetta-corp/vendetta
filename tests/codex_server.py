@@ -55,6 +55,9 @@ HOOK = build.BIN / 'vendetta-harness-codex'
 SERVER = f'vendetta-codex-server-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color', 'VENDETTA_TEST_AGENT_SCAN_MS': '200',
        'VENDETTA_TEST_RETITLED_MS': '300',
+       # The log reads transcripts from the start, and looks for what is new in them often.
+       'VENDETTA_TEST_MESSAGE_LOG_FIRST_MS': '1', 'VENDETTA_TEST_MESSAGE_LOG_LOOK_MS': '200',
+       'VENDETTA_TEST_LOG_ROOM': '1',
        # A slow run's Enter may take longer after its paste, as a question does then.
        'VENDETTA_TEST_ENTERED_MS': '2000', 'TEST_HOLDS': '2.2'}
 for key in ('TMUX', 'TMUX_PANE', 'NO_COLOR', 'CODEX_HOME', 'CODEX_THREAD_ID'):
@@ -229,7 +232,8 @@ class Thread:
     def item(self, item):
         self.log("event_msg", type="item_completed", thread_id=self.id, turn_id=self.turn, item=item)
 
-    def prompt(self, text):
+    def prompt(self, text, name=None):
+        """`name`: what the client that started the turn calls it, which its record keeps."""
         self.turn, self.runs = str(uuid.uuid4()), True
         if not self.file:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -243,7 +247,7 @@ class Thread:
             self.name = text
         self.hook("UserPromptSubmit", turn_id=self.turn, prompt=text)
         self.log("event_msg", type="task_started", turn_id=self.turn)
-        self.item({"type": "UserMessage", "id": str(uuid.uuid4()),
+        self.item({"type": "UserMessage", "id": str(uuid.uuid4()), **({"client_id": name} if name else {}),
                    "content": [{"type": "text", "text": text, "text_elements": []}]})
 
     def run(self, command):
@@ -324,7 +328,7 @@ def result(method, params):
         thread.runs = thread.compacts = True
         return {}
     if method == "turn/start":
-        thread.prompt("".join(item["text"] for item in params["input"]))
+        thread.prompt("".join(item["text"] for item in params["input"]), params.get("clientUserMessageId"))
         return {"turn": {"id": thread.turn, "status": "inProgress", "items": []}}
     if method in ("turn/interrupt", "thread/backgroundTerminals/clean"):
         if method == "turn/interrupt":
@@ -602,6 +606,25 @@ with tempfile.TemporaryDirectory(prefix='vt-cs-', dir='/tmp') as temporary:
             ask('BETA', finish=True)
             wait_for(lambda: got('BETA', 'MEANWHILE'), 'a message sent as the conversation compacts was lost')
             print('PASS a message sent while the conversation compacts arrives after that')
+
+            tag = '<div>hi</div> does not render, fix it'
+            ask('BETA', finish=True)
+            reads('first', 'input', 'BETA')
+            def logged():
+                chat = agent('first').get('log_chat')
+                kept = control.call('chat_log_page', {'chat': chat})['rows'] if chat else []
+                return [(row['text'], row['source']) for row in kept
+                        if row['kind'] == 'message' and row['text'] in (tag, 'MEANWHILE')]
+
+            first = send(agent('first'), tag)['row']['source']
+            say('first', tag)
+            wait_for(lambda: len(logged()) == 3, lambda: f'what was typed is not in the log: {logged()}')
+            last = send(agent('first'), tag)['row']['source']
+            wait_for(lambda: len(logged()) == 4, lambda: f'what was sent is not in the log: {logged()}')
+            kept = logged()
+            assert [text for text, _ in kept] == ['MEANWHILE', tag, tag, tag] and 'row' not in sent, (kept, sent)
+            assert kept[1][1] == first and kept[3][1] == last and len({name for _, name in kept}) == 4, (kept, first, last)
+            print('PASS the log has each message once, one sent by its name and one typed without')
 
             say('first', '/permissions')
             wait_for(lambda: 'Update Model Permissions' in tmux('capture-pane', '-p', '-t', 'first'), 'no menu opened')

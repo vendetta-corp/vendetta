@@ -8,7 +8,7 @@ All team calls go through `project_reconcile::place_in_team`, the worker's own `
 
 ## State
 
-- `project-trust.json` and `project-agents.json`: 0600, locked, atomic, bounded (256 projects, 1024 agents). Trust is by [project id](projects.md#what-makes-one-project); with a coordinator it is the coordinator's copy.
+- `project-trust.json` and `project-agents.json`: 0600, locked, atomic, bounded. Trust is by [project id](projects.md#what-makes-one-project); with a coordinator it is the coordinator's copy.
 - A valid file that drops an id drops its approval.
 - A superseded binding (provider or cwd changed, or id left the file) stays until its conversation is deleted, so an id back with the same provider and folder takes back that conversation.
 - `spec` keeps the last checked file's, so an invalid file or a restart resumes as before. No prompt or brief text is stored.
@@ -27,12 +27,12 @@ A watched worker thread, active while any trusted file declares something.
 
 - Files: inotify on trusted folders plus a reread every 30 s. A file must be a regular file owned by the user.
 - Exits: it uses the worker's agent listings, never its own scan. An agent has exited only when no listed agent has its key and its recorded process is confirmed gone (boot or start time differs), so a host restart never reads as an exit.
-- Pacing: restarts wait 5 s, 30 s, 2 min, then 10 min after each quick exit (under 5 min, or a certain launch failure); a 5-minute run resets it. The fifth quick exit in a row marks `failed` (`crash_loop`) and alerts the owner. At most one start in flight and four a minute across all files. Counters are in memory.
+- Pacing: restarts back off after each quick exit or certain launch failure, until `crash_loop` marks the agent `failed` and alerts the owner. At most one start in flight across all files. Counters are in memory.
 
 ### Stopping while idle
 
 - With `spec.idle_stop`, once the same activity key held for the timeout while idle with no question (a manager also needs every live member `idle`), `Control::close_idle_declared` sets `idle_stopped` before the signal, cleared if the signal is refused. `close_idle_agent` itself still refuses every declared agent.
-- A pass never starts an idle-stopped binding. It wakes through: `resume_agent` (the worker's own may only claim the fence for an idle-stopped binding not paused or failed, `claim_wake`); a file schedule's run; a team update for a stopped manager, held in memory (16 at most, 5 min) until the start takes input, then sent once. Anyone else's `resume_agent` and `start_declared` clear it too.
+- A pass never starts an idle-stopped binding. It wakes through: `resume_agent` (the worker's own may only claim the fence for an idle-stopped binding not paused or failed, `claim_wake`); a file schedule's run; a team update for a stopped manager, held in memory until the start takes input, then sent once. Anyone else's `resume_agent` and `start_declared` clear it too.
 
 ### Pause and refusals
 

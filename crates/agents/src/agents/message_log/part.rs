@@ -369,6 +369,7 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
             command,
             unshown,
             given: _,
+            name: _,
         } => {
             if command {
                 data.insert("command".into(), true.into());

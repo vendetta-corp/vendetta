@@ -73,8 +73,7 @@ The owner's rules: change only when asked; add new ones here.
 - The model picker: `ctx.models.list()` once per process, after omp's refresh behind its start,
   and from `omp models refresh` (`src/models.rs`, hourly; only that sets `as_of_ms`).
   Kept per login and source in `omp-models.json`; `anthropic` is Claude, `openai-codex`
-  ChatGPT, `google-*` Google, the rest `native`. `window` is what a model holds, which omp's
-  sessions don't name: the context's share is read against it. A routed provider's list is the
+  ChatGPT, `google-*` Google, the rest `native`. A routed provider's list is the
   coordinator's. A session replaces only its own logins' lists, an empty one too. Each names
   omp's default, run by a start with no model.
 
@@ -87,11 +86,7 @@ The worker gives omp sockets, never a token; without a shared login nothing chan
   URL resolves nowhere. `sharedClaudeLogin` routes it to the socket with Bun's `unix` fetch
   (omp's https transport bypasses `fetch`; plain http uses it) and registers an OAuth-shaped
   placeholder key, which beats omp's stored login.
-  - Usage: a `usage` provider for `anthropic` lets only `GET /api/oauth/usage` out on the
-    socket; its `supports` adds the placeholder so omp never refreshes a stored login first.
-  - Models: `fetchDynamicModels` for `anthropic` replaces omp's discovery (its fetch is taken
-    before extensions load) and lets only `GET /v1/models` out; bundled models stay; a failed
-    read throws so omp keeps what it has.
+  Its usage reader and model list go the same way (`usage`, `fetchDynamicModels`).
 - Coordinator's Google login: `VENDETTA_GOOGLE_UNIX_SOCKET` (`agy.sock`). `sharedGoogleLogin`
   registers `google-antigravity` at `http://google.vendetta.invalid` with a placeholder token
   and the project `loadCodeAssist` names (3 s, else empty); omp waits for it before its session
