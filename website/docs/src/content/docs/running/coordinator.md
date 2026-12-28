@@ -741,16 +741,16 @@ coordinator's `local://`.
 <!-- /generated -->
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
-with Claude, with their pictures, readable by the coordinator's user alone. Claude's session files are
-copied too, whole: the transcript, its subagents, large tool outputs, the task list, uploaded files, and the
-versions `/rewind` goes back to. They hold everything tools gave back. They stay when Claude has cleaned up
-its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
+with Claude and omp, with their pictures, readable by the coordinator's user alone. Their session files are
+copied too, whole: Claude's transcript, its subagents, large tool outputs, the task list, uploaded files, and the
+versions `/rewind` goes back to; omp's transcript, its subagents, large tool outputs, and pictures. They hold
+everything tools gave back. They stay when Claude or omp has cleaned up its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
 delete the chat. A chat you delete while its computer is off stays until the computer is back and
 confirms it; then the computer's own history and the copies all go. Until then the chat says which
 computer it waits for, and **Take back** keeps it. If the computer keeps it, as its
 agent is at work, the chat was used or started again since you deleted it, or you keep the chat there, nothing is
 deleted, and an alert tells you why. Anything said to it is use (by you, a schedule, another agent, or
-Vendetta going on after a usage limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
+Vendetta going on after a usage limit); approving a tool without words is not. Claude's and omp's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.
