@@ -73,6 +73,25 @@ impl Wake {
         Written::default()
     }
 
+    /// The folders nothing was written in since last asked: watched all that time, not of
+    /// records, and no event lost. None where changes are not told.
+    pub fn quiet(&mut self) -> HashSet<PathBuf> {
+        #[cfg(target_os = "linux")]
+        if let Some(inner) = self.inner.as_mut() {
+            let touched = std::mem::take(&mut inner.touched);
+            if std::mem::take(&mut inner.overflowed) {
+                return HashSet::new();
+            }
+            return (inner.watches.keys())
+                .filter(|directory| {
+                    !inner.records.contains(*directory) && !touched.contains(*directory)
+                })
+                .cloned()
+                .collect();
+        }
+        HashSet::new()
+    }
+
     /// Whether a change in `directory` wakes the loop: when it is not, only
     /// reading it tells what changed there.
     pub fn watching(&self, directory: &Path) -> bool {
@@ -166,7 +185,7 @@ impl Written {
 
 /// The longest a watched directory goes unread: a change inotify does not
 /// report (a file's time set alone) is seen within it.
-const BACKSTOP: Duration = Duration::from_secs(10);
+pub const BACKSTOP: Duration = Duration::from_secs(10);
 
 /// Whether one directory may have changed, so a caller reads it again only
 /// then rather than on every pass.
@@ -239,6 +258,10 @@ mod linux {
         /// The folders of records, whose `.json` files alone count.
         pub(super) records: HashSet<PathBuf>,
         pub(super) written: super::Written,
+        /// The other folders with an event, or newly watched, since [`super::Wake::quiet`].
+        pub(super) touched: HashSet<PathBuf>,
+        /// Events were lost since then.
+        pub(super) overflowed: bool,
         /// The eventfd a [`super::Nudge`] writes, once one was asked for.
         nudged: Option<Arc<OwnedFd>>,
     }
@@ -252,6 +275,8 @@ mod linux {
                 only: None,
                 records: HashSet::new(),
                 written: super::Written::default(),
+                touched: HashSet::new(),
+                overflowed: false,
                 nudged: None,
             })
         }
@@ -302,8 +327,11 @@ mod linux {
                     continue;
                 };
                 let watch = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), MASK) };
-                if watch >= 0 {
-                    self.watches.insert(directory.clone(), watch);
+                if watch >= 0
+                    && self.watches.insert(directory.clone(), watch) != Some(watch)
+                    && !self.records.contains(directory)
+                {
+                    self.touched.insert(directory.clone());
                 }
             }
         }
@@ -388,6 +416,12 @@ mod linux {
                     let name = &buffer[start..end];
                     let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(name.len())];
                     let lost = event.mask & libc::IN_Q_OVERFLOW != 0;
+                    self.overflowed |= lost;
+                    // Two paths of one folder share its watch.
+                    if !records.contains_key(&event.wd) {
+                        let written = self.watches.iter().filter(|(_, watch)| **watch == event.wd);
+                        self.touched.extend(written.map(|(path, _)| path.clone()));
+                    }
                     if lost && !records.is_empty() {
                         self.written.lost = true;
                         counted = true;
@@ -440,6 +474,26 @@ mod tests {
         let quiet = Instant::now();
         wake.sleep(quiet, quiet + Duration::from_millis(100));
         assert!(quiet.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_folder_is_quiet_only_while_watched_and_unwritten() {
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let other = vendetta_layers_testing::tempdir().unwrap();
+        let both = HashSet::from([dir.path().to_path_buf(), other.path().to_path_buf()]);
+        let mut wake = Wake::new();
+        assert!(wake.quiet().is_empty());
+        wake.watch(&both);
+        // Watched only now: written before, for all it knows.
+        assert!(wake.quiet().is_empty());
+        assert_eq!(wake.quiet(), both);
+        std::fs::write(dir.path().join("transcript.jsonl"), "{}\n").unwrap();
+        let now = Instant::now();
+        assert!(wake.sleep(now, now + Duration::from_secs(5)));
+        assert_eq!(wake.quiet(), HashSet::from([other.path().to_path_buf()]));
+        // A folder of records names its files instead.
+        wake.records(other.path());
+        assert!(!wake.quiet().contains(other.path()));
     }
 
     #[test]

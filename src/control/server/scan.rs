@@ -87,6 +87,20 @@ pub(super) struct Transcript {
     /// the transcript a lookup missed.
     pub(super) state: String,
     pub(super) stamp: Option<(u64, u64, i64, i64)>,
+    /// The file last looked at, and when; none for a link, whose file is written elsewhere.
+    pub(super) looked: Option<(PathBuf, Instant)>,
+}
+
+impl Transcript {
+    /// Whether its file is as last looked at: nothing was written in its folder, one of `quiet`.
+    /// Past [`BACKSTOP`](vendetta_base::file_wake::BACKSTOP) it is looked at all the same.
+    fn unwritten(&self, quiet: &HashSet<PathBuf>) -> bool {
+        (self.looked.as_ref()).is_some_and(|(path, at)| {
+            self.path.as_ref() == Some(path)
+                && at.elapsed() < vendetta_base::file_wake::BACKSTOP
+                && path.parent().is_some_and(|folder| quiet.contains(folder))
+        })
+    }
 }
 
 #[derive(Default)]
@@ -99,6 +113,8 @@ pub(super) struct Observed {
     /// coordinator: none until read, or after their change.
     pub(super) fleet_agents: Option<Vec<Value>>,
     pub(super) transcripts: HashMap<String, Transcript>,
+    /// The transcripts' folders nothing was written in since the last pass.
+    pub(super) quiet: HashSet<PathBuf>,
     pub(super) history: Option<u64>,
     pub(super) history_changes: vendetta_base::file_wake::Changes,
     pub(super) deletions: Option<u64>,
@@ -197,6 +213,7 @@ pub(super) fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBo
                     observed.fleet_agents = None;
                 }
                 let written = wake.written();
+                observed.quiet = wake.quiet();
                 // What the folders' wake names is all that changed there once
                 // they were listed while watched, unless it lost events.
                 let watching = records.iter().all(|directory| wake.watching(directory));
@@ -368,12 +385,23 @@ pub(super) fn statuses_read(
     fingerprint(&entries)
 }
 
-/// A `transcript` event for each live agent whose transcript changed.
+/// A `transcript` event for each live agent whose transcript changed. One in a folder nothing was
+/// written in is not looked at.
 pub(super) fn transcript_events(observed: &mut Observed) -> Vec<Event> {
     let mut events = Vec::new();
     for (key, transcript) in &mut observed.transcripts {
+        if transcript.unwritten(&observed.quiet) {
+            continue;
+        }
         let Some(stamp) = transcript.path.as_ref().and_then(|path| {
-            let metadata = fs::metadata(path).ok()?;
+            let at = Instant::now();
+            let mut metadata = fs::symlink_metadata(path).ok()?;
+            transcript.looked = None;
+            if metadata.is_symlink() {
+                metadata = fs::metadata(path).ok()?;
+            } else {
+                transcript.looked = Some((path.clone(), at));
+            }
             Some((
                 metadata.ino(),
                 metadata.len(),
@@ -704,6 +732,7 @@ pub(super) fn scan_agents(
                 resolved: Instant::now(),
                 state: String::new(),
                 stamp: None,
+                looked: None,
             });
         let state = agent["state"].as_str().unwrap_or_default();
         if transcript.session_id != session_id
