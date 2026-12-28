@@ -58,13 +58,17 @@ enum Word {
     Refused { key: Key, id: String, waits: bool },
     /// Its sender does not try the message of this name again after all.
     GivenUp(String),
-    /// What sandboxes said became of the messages given under these ids.
-    Told(Vec<(String, Delivery)>),
 }
 
 vendetta_instance::instance_local! {
     /// None while no log is kept here.
     static WORDS: Mutex<Option<Vec<Word>>> = const { Mutex::new(None) };
+}
+
+vendetta_instance::instance_local! {
+    /// What each sandbox last said became of the messages given it, by their ids: also before the
+    /// log is open, and before it knows of the message.
+    static TOLD: Mutex<HashMap<String, Vec<(String, Delivery)>>> = Mutex::new(HashMap::new());
 }
 
 fn words() -> std::sync::MutexGuard<'static, Option<Vec<Word>>> {
@@ -95,11 +99,12 @@ fn said_to_wait(given: &str) -> bool {
         .any(|word| matches!(word, Word::Refused { id, waits: true, .. } if id == given))
 }
 
-/// What a sandbox says of the messages its host gave under these ids, each time it is asked.
-pub fn told(fates: Vec<(String, Delivery)>) {
-    if !fates.is_empty() {
-        say(Word::Told(fates));
-    }
+/// What `sandbox` says of all the messages its host gave it, each time it is asked.
+pub fn told(sandbox: &str, fates: Vec<(String, Delivery)>) {
+    let mut told = TOLD.lock().unwrap_or_else(|poison| poison.into_inner());
+    told.insert(sandbox.to_owned(), fates);
+    drop(told);
+    super::wake();
 }
 
 /// The message its sender names `request` is not tried again: what waits of it is refused.
@@ -540,22 +545,27 @@ impl Keeper {
                         })?;
                     }
                 }
-                Word::Told(fates) => self.told(fates)?,
             }
         }
-        Ok(())
+        self.hear_sandboxes()
     }
 
-    fn told(&mut self, fates: Vec<(String, Delivery)>) -> Result<(), Error> {
-        for (id, fate) in fates {
-            let has = |messages: &Messages| messages.open.iter().any(|open| open.id == id);
-            let of = self
-                .given
-                .iter()
-                .find(|(key, messages)| is_sandboxes(key) && has(messages));
-            let Some(key) = of.map(|(key, _)| key.clone()) else {
-                continue;
-            };
+    /// Takes what the sandboxes last said of the messages still open.
+    fn hear_sandboxes(&mut self) -> Result<(), Error> {
+        let mut heard = Vec::new();
+        {
+            let told = TOLD.lock().unwrap_or_else(|poison| poison.into_inner());
+            for (key, messages) in &self.given {
+                let of = vendetta_protocol::sandbox_identity(&key.1);
+                let Some(fates) = of.and_then(|(sandbox, _)| told.get(sandbox)) else {
+                    continue;
+                };
+                let is_open = |id: &String| messages.open.iter().any(|open| &open.id == id);
+                let fates = fates.iter().filter(|(id, _)| is_open(id));
+                heard.extend(fates.map(|(id, fate)| (key.clone(), id.clone(), *fate)));
+            }
+        }
+        for (key, id, fate) in heard {
             if fate == Delivery::Read
                 && let Some(prompts) = crate::agents::prompts::installed()
                 && let Some(messages) = self.given.get(&key)
@@ -944,14 +954,17 @@ impl Keeper {
                 left = &left[at + count..];
             }
         }
-        // A bridge names no command: its record is the first given in those words.
+        // A bridge names no command: its record is the first given in those words. Nor does anyone
+        // name a sandbox's `/word` that Claude doesn't know and takes as text.
         let mut commands: Vec<&Open> = messages.open.iter().filter(|open| open.command).collect();
         for record in &part.records {
             if let LogSaid::Prompt {
                 text,
-                command: true,
+                command,
+                given,
                 ..
             } = &record.said
+                && (*command || *given && is_sandboxes(key))
                 && let Some(at) = commands.iter().position(|open| {
                     open.at_ms <= record.ts_ms + clocks && open.text.trim() == text.trim()
                 })

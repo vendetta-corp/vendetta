@@ -286,7 +286,7 @@ pub(in crate::people::sandboxes) fn told(link: &Link, prompts: &[Value]) {
         Some((text(prompt, "prompt").to_owned(), delivery))
     };
     let ours = prompts.iter().filter(|prompt| is_ours(prompt));
-    message_log::told(ours.filter_map(fate).collect());
+    message_log::told(&link.sandbox.name, ours.filter_map(fate).collect());
 }
 
 /// The conversation a create's first message is saved for before anything starts there, when it is:

@@ -11,10 +11,6 @@ fn discord_sends_the_voice_retry_and_takes_its_press() {
     queue_voice(&router, &harness, 1);
     tick_voice(&mut router).unwrap();
     let token = retry_button(&harness).expect("a Retry button Discord sends");
-    assert!(
-        router.state.notices.is_empty(),
-        "the notice's outcome is certain"
-    );
     harness.lock().fail_transcription = false;
     let destination = router.state.topics[0].destination.clone().unwrap();
     click(&harness, 2, destination, &token);

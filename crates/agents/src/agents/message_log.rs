@@ -19,6 +19,7 @@ mod listed;
 mod part;
 pub mod reading;
 pub mod sandboxes;
+pub mod shared;
 #[cfg(test)]
 mod tests;
 mod used;

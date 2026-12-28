@@ -1131,11 +1131,57 @@ fn a_message_to_a_sandboxs_agent_ends_as_the_sandbox_says_or_with_its_agent() {
         ("dropped", Delivery::Dropped, State::Refused),
     ] {
         let id = give(&mut keeper, request);
-        given::told(vec![("another".into(), Delivery::Cancelled), (id, says)]);
+        given::told(
+            "demo",
+            vec![("another".into(), Delivery::Cancelled), (id, says)],
+        );
         keeper.take_given().unwrap();
         keeper.follow_given().unwrap();
         assert_eq!(state(request).0, stands, "{request}");
     }
+    // Claude takes a `/word` it doesn't know as text, and nobody names its record: its words tell.
+    let message = inbox::accept(&session_key(&agent), "slash", "/tmp is full", &kept(true));
+    let message = message.unwrap();
+    let id = Sending::kept(message, false)
+        .give(&agent, "11", "/tmp is full")
+        .unwrap();
+    keeper.take_given().unwrap();
+    let record = |given| vendetta_harness::wire::LogRecord {
+        source: "row".into(),
+        part: 0,
+        ts_ms: chrono::Utc::now().timestamp_millis(),
+        said: vendetta_harness::wire::LogSaid::Prompt {
+            text: "/tmp is full".into(),
+            images: Vec::new(),
+            command: false,
+            unshown: false,
+            given,
+        },
+    };
+    for given in [false, true] {
+        let part = vendetta_harness::wire::LogPart {
+            path: "t".into(),
+            from: 0,
+            to: 1,
+            mark: 0,
+            more: false,
+            records: vec![record(given)],
+        };
+        let tied = keeper.tied(&session_key(&agent), &part).unwrap().unwrap();
+        let tied: Vec<_> = tied.into_iter().map(|row| row.id).collect();
+        assert_eq!(tied, if given { vec!["slash"] } else { vec![] });
+    }
+    given::told("demo", vec![(id.unwrap(), Delivery::Dropped)]);
+    keeper.take_given().unwrap();
+    // Said while this log was not open: heard once it is. Another sandbox has no say.
+    let ran = give(&mut keeper, "/usage");
+    drop(keeper);
+    given::open(false);
+    given::told("other", vec![(ran.clone(), Delivery::Cancelled)]);
+    given::told("demo", vec![(ran, Delivery::Cancelled)]);
+    let mut keeper = desk.giving();
+    keeper.take_given().unwrap();
+    assert_eq!(state("/usage").0, State::Waiting);
     ENDED.store(true, std::sync::atomic::Ordering::Relaxed);
     keeper.follow_given().unwrap();
     keeper.follow_given().unwrap();

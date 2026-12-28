@@ -463,6 +463,9 @@ pub fn check(provider: &str, choice: &Choice) -> Result<()> {
         .filter(|harness| harness.capabilities.launchable)
         .ok_or_else(|| anyhow::anyhow!("Unsupported launch provider: {provider}"))?;
     if let Some(model) = &choice.model {
+        if let Some(refusal) = &harness.declaration.refusals.model {
+            anyhow::bail!("{refusal}");
+        }
         anyhow::ensure!(
             valid_model(model),
             "model must be one word of at most 256 bytes, not starting with -"

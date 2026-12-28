@@ -43,7 +43,6 @@ sandbox = "python3 tests/fixtures/sandbox_build.py"  # the image's binaries, bui
 hud = "cargo build --profile itest --locked -p vendetta-hud"
 release = "cargo build --release --locked"
 debug = "cargo build --locked"
-bun = "bun install --frozen-lockfile --ignore-scripts"
 web = "cd web && bun install --frozen-lockfile"
 website-site = "cd website/site && bun install --frozen-lockfile"
 website-docs = "cd website/docs && bun install --frozen-lockfile"
@@ -233,8 +232,7 @@ paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
 [[test]]
 run = "bun test tests/omp.test.ts tests/opencode.test.ts tests/claude_mod.test.ts"
-paths = ["plugins/harness-claude/integrations/hooks/**", "plugins/harness-omp/integrations/**", "plugins/harness-opencode/integrations/**", ".omp/extensions/**", "scripts/dev-hooks/**", "crates/harness/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "bunfig.toml", "package.json", "bun.lock"]
-before = ["bun"]
+paths = ["plugins/harness-claude/integrations/hooks/**", "plugins/harness-omp/integrations/**", "plugins/harness-opencode/integrations/**", ".omp/extensions/**", "scripts/dev-hooks/**", "crates/harness/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "bunfig.toml"]
 
 [[test]]
 run = "node --test plugins/harness-claude/integrations/tests/*.test.mjs"
@@ -1208,12 +1206,12 @@ needs = "claude"
 note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: /mcp, /memory, /hooks, and /doctor come back as send_message's output; /config and a bare /model are refused terminal_only; no panel opens and the next prompt goes."
 
 [[test]]
-run = "python3 tests/opencode_unblock.py"
+run = "python3 tests/opencode_terminals.py"
 tier = "nightly"
-paths = ["plugins/harness-opencode/src/blocker.rs", "plugins/harness-opencode/src/lib.rs", "plugins/harness-opencode/integrations/opencode.ts", "crates/agents/src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "tests/opencode_unblock.py", "tests/fixtures/opencode_plugin.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["plugins/harness-opencode/src/**", "plugins/harness-opencode/integrations/**", "crates/harness/integrations/interactive.ts", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/discovery/shared.rs", "crates/agents/src/agents/hooks.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/mod.rs", "src/control/methods/conversation/prompts.rs", "tests/opencode_terminals.py"]
 before = ["itest"]
-needs = "opencode, and npm (or bun) with the network once per OpenCode version: its plugin package is installed into target/opencode-plugin and copied into the owned config folder"
-note = "Real OpenCode with Vendetta's plugin in owned folders: listed with its session; with its model picker open, a message goes natively and no dialog is told; a slash command is refused, the picker read with screen: true and dismissed with Esc, and the command then goes."
+needs = "OpenCode 2: `opencode` on PATH, or named by VENDETTA_TEST_OPENCODE"
+note = "Real OpenCode 2 in owned folders on its own server port, with a synthetic model and no other network: an install loads into an open terminal; two terminals of one server are two agents with their own session, state, question, and interrupt; a start screen takes a first message and create_agent's prompt, never over a draft; a message goes past an open model picker, which a chat dismisses before a command is typed; what a session runs ends with the last terminal that shows it, and the server stays; a closed agent is resumed with its conversation; a launch on a model is refused in words."
 
 [[test]]
 run = "python3 tests/omp_unblock.py"
@@ -2860,7 +2858,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 # Load flakes, each with its issue: CHECK = "#N". Nightly still runs them.
 "python3 tests/tmux_chats.py" = "#364"
 "python3 tests/tmux_smoke.py" = "#1061"
-"python3 tests/opencode_unblock.py" = "#1061"
 
 [[test]]
 run = "python3 tests/coordinator_shared_settings.py"

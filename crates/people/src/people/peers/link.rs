@@ -45,11 +45,21 @@ fn changed_by(event: &Event) -> u8 {
         Event::History => HISTORY | SHARES,
         // A page of theirs changed: their providers' state may have.
         Event::Ui { .. } => PROVIDERS,
+        // Read by who follows it.
+        Event::ChatLog { .. } => 0,
         // Shares and people change what every listing may show; a resync,
         // or anything else, may have changed anything.
         _ => ALL,
     }
 }
+
+/// Tells the apps to read on in the person's log, where `event` may mean something new in it.
+fn tell_log(peers: &Peers, person: &str, event: &Event) {
+    if matches!(event, Event::ChatLog { .. } | Event::Shares | Event::Resync) {
+        (peers.context.publish)(&super::log::event(person));
+    }
+}
+
 /// A value's fingerprint, to tell a reading that changed from one that did not.
 fn fingerprint(value: &Value) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -127,6 +137,8 @@ pub struct Link {
     sent: Mutex<Option<Value>>,
     /// Their running build, as their hello said.
     pub build: Mutex<Option<String>>,
+    /// When it was last linked, once it no longer is.
+    left_ms: Mutex<Option<i64>>,
 }
 
 #[derive(Default)]
@@ -175,6 +187,7 @@ impl Link {
             retry: (Mutex::new(false), Condvar::new()),
             sent: Mutex::new(None),
             build: Mutex::new(None),
+            left_ms: Mutex::new(None),
         }
     }
 
@@ -188,6 +201,15 @@ impl Link {
 
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot.lock().unwrap().clone()
+    }
+
+    /// Whether they share anything with this person, as last listed.
+    pub fn gives(&self) -> bool {
+        !self.snapshot.lock().unwrap().shares.is_empty()
+    }
+
+    pub fn left_ms(&self) -> Option<i64> {
+        *self.left_ms.lock().unwrap()
     }
 
     fn wake(&self, parts: u8) {
@@ -385,7 +407,10 @@ fn set_state(peers: &Peers, link: &Link, state: State) {
         changed
     };
     if changed {
-        for event in [Event::People, Event::Agents, Event::History] {
+        let now = || chrono::Utc::now().timestamp_millis();
+        *link.left_ms.lock().unwrap() = (state != State::Linked).then(now);
+        let log = super::log::event(&link.name());
+        for event in [Event::People, Event::Agents, Event::History, log] {
             (peers.context.publish)(&event);
         }
     }
@@ -468,7 +493,10 @@ fn linked(
                     });
                 }
             }
-            Some(event) => link.wake(changed_by(&event)),
+            Some(event) => {
+                tell_log(peers, &person, &event);
+                link.wake(changed_by(&event));
+            }
             None => {}
         }
         for event in client.drain_events()? {
@@ -487,7 +515,10 @@ fn linked(
                         });
                     }
                 }
-                event => link.wake(changed_by(&event)),
+                event => {
+                    tell_log(peers, &person, &event);
+                    link.wake(changed_by(&event));
+                }
             }
         }
     }
@@ -621,6 +652,7 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) 
     }
     if shares_changed {
         (peers.context.publish)(&Event::Shares);
+        (peers.context.publish)(&super::log::event(&link.name()));
     }
     if providers_changed {
         (peers.context.publish)(&Event::People);

@@ -59,6 +59,8 @@ SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10000)
 MARK = re.compile(r'SAVEDMSG (\d{4})')
 # Run at once by an idle Claude: kept as a line of the system, as input, with a panel, or not at all.
 COMMANDS = ('/rename one', '/context', '/usage', '/model haiku', '/compact', '/mcp', '/tmp is no command')
+# Of a message that a restart of the app met on its way, when nothing sends it again by itself.
+CUT_SHORT = 'A previous owner update was interrupted. It will not be replayed.'
 chance = random.Random(SEED)
 
 
@@ -140,10 +142,10 @@ class Device:
 
     def __init__(self, port, token, chat, accepted):
         self.port, self.token, self.chat, self.accepted = port, token, chat, accepted
-        self.ids, self.refused = {}, collections.Counter()
+        self.ids, self.refused, self.failed = {}, collections.Counter(), collections.Counter()
         self.unsent, self.sent, self.resent = {}, {}, 0
         self.client = None
-        self.over = self.held = False
+        self.over = self.held = self.resent_anew = False
         self.lock = threading.Lock()
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -199,6 +201,11 @@ class Device:
                     self.unsent[request] = self.sent.pop(refused)
                     time.sleep(.5)  # sleep-ok: the owner reads why before they send it again
                     self.post(request, self.unsent[request])
+            elif frame['type'] == 'send_failed' and frame['client_id'] in self.unsent:
+                # As the app's own: what is not taken stays with the device, and goes again.
+                self.failed[frame['message']] += 1
+                time.sleep(.5)  # sleep-ok: the pause between two tries
+                self.post(frame['client_id'], self.unsent[frame['client_id']])
             elif frame['type'] == 'error' and frame.get('client_id') in self.unsent:
                 raise AssertionError(frame)
             elif frame['type'] == 'lost':
@@ -334,7 +341,7 @@ def main():
         media.mkdir(mode=0o700)
 
         def send_all():
-            control = owned_worker.Control(env, 'claude-saved-test')
+            control = None
             for number in range(COUNT):
                 request = str(uuid.uuid4())
                 text = words(number)
@@ -354,6 +361,7 @@ def main():
                 while True:
                     assert time.monotonic() < deadline, f'{text} was never accepted'
                     try:
+                        control = control or owned_worker.Control(env, 'claude-saved-test')
                         listed = next((agent for agent in control.call('list_agents')['agents']
                                        if agent['provider'] == 'claude' and agent.get('saves_messages')), None)
                         if listed:
@@ -365,14 +373,11 @@ def main():
                                 accepted[request] = number
                                 break
                             assert answer.get('rejected'), answer
-                    except AssertionError as error:
-                        if 'never accepted' in str(error):
-                            raise
-                        with contextlib.suppress(Exception):
-                            control.socket.close()
-                        control = owned_worker.Control(env, 'claude-saved-test')
-                    except (OSError, ValueError, KeyError):
-                        control = owned_worker.Control(env, 'claude-saved-test')
+                    except (AssertionError, OSError, ValueError, KeyError):
+                        # The worker may die again as this connects: the next try does.
+                        if control:
+                            control.close()
+                        control = None
                     time.sleep(.1)
                 time.sleep(random.choice((0, 0, .1, .5)))
 
@@ -598,8 +603,15 @@ def main():
                     taken_back[key] = sent.pop(request)
 
             chosen = sorted(wait(lambda: len(claudes() or ()) >= CLOSED and claudes(), lambda: f'{claudes()}'))[:CLOSED]
-            _, snapshot = wait(connected, lambda: 'The app did not come back')
-            topics = {topic['conversation']: topic['id'] for topic in snapshot['topics'] if topic.get('conversation')}
+            hashed = {key: hashlib.sha256(key.encode()).hexdigest()[:32] for key in chosen}
+
+            def topics_of_all():
+                client, snapshot = connected() or (None, {'topics': []})
+                if client:
+                    client.close()
+                found = {topic['conversation']: topic['id'] for topic in snapshot['topics'] if topic.get('conversation')}
+                return found if found.keys() >= set(hashed.values()) else None
+            topics = wait(topics_of_all, lambda: 'The app does not show every chat')
             sent, devices, shut, taken_back = {}, [], [], {}
             try:
                 for number, key in enumerate(chosen, 9500):
@@ -621,12 +633,20 @@ def main():
                         if number % 3:
                             threading.Thread(target=say, args=(key, request, text), daemon=True).start()
                         else:
-                            topic = topics[hashlib.sha256(key.encode()).hexdigest()[:32]]
+                            topic = topics[hashed[key]]
                             devices.append(Device(port, token, topic, sent))
                             devices[-1].send(request, text)
                     time.sleep(chance.uniform(0, 3))  # sleep-ok: anywhere from the row to the message taken
                     kill_one(number % 3 == 0 and chance.random() < .5)
                 before = {9500 + chosen.index(key) for key in shut}
+
+                def cut_short(device):
+                    """The app said in the chat that a restart cut its message short, and that it does not go."""
+                    client, snapshot = connected() or (None, {'messages': []})
+                    if client:
+                        client.close()
+                    return any(CUT_SHORT in json.dumps(message) for message in snapshot['messages']
+                               if message.get('topic') == device.chat)
 
                 def over():
                     rows = firsts()
@@ -635,8 +655,22 @@ def main():
                         if number >= 9500:
                             ends[number].add(state)
                     asked = set(sent.values()) - before
+                    for device in devices:
+                        with device.lock:
+                            missing = [request for request in device.sent if sent.get(request) not in ends]
+                        # As its owner, who reads that it was cut short: sent anew, once.
+                        if rows is not None and missing and not device.resent_anew and cut_short(device):
+                            device.resent_anew = True
+                            number = sent.pop(missing[0])
+                            request = str(uuid.uuid4())
+                            sent[request] = number
+                            device.send(request, f'SAVEDMSG {number}')
+                            print(f'{number} was cut short, as its chat says, and sent anew', flush=True)
+                    # What a closed chat's Claude was given gets its end too, a little after Claude's own.
+                    if any('given' in states for states in ends.values()):
+                        return None
                     return ends if not any(device.unsent for device in devices) and asked <= ends.keys() and \
-                        not any(ends[number] & {'waiting', 'given'} for number in asked) else None
+                        not any('waiting' in ends[number] for number in asked) else None
                 ends = wait(over, lambda: f'{firsts()}\n{(root / "worker.log").read_text()[-3000:]}', timeout=240, step=1)
             finally:
                 for device in devices:
@@ -718,15 +752,18 @@ def main():
         expected = {f'{number}.txt' for number in range(COUNT)
                     if number % 5 == 1 and number % 3 and words(number).startswith('SAVEDMSG')}
         assert set(dates) == expected and all(now - DAY < at <= now for at in dates.values()), (dates, expected)
-        # Only Claude's own end leaves it unsaid, and it was given to one at a time.
-        assert states['may_have_arrived'] <= killed['claude'], (states, killed)
+        # Only Claude's own end leaves it unsaid, of two at most: one it had read and not written yet,
+        # and the next, given to it since.
+        assert states['may_have_arrived'] <= 2 * killed['claude'], (states, killed)
         print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile', flush=True)
         device.over = True
         new_chats()
         stopped_chats()
     except BaseException:
         keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
-        shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
+        # Claude and the worker still write there: what vanishes meanwhile is left out.
+        with contextlib.suppress(OSError):
+            shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
         print(f'kept in {keep}', flush=True)
         raise
     finally:

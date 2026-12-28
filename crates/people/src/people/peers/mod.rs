@@ -2,11 +2,12 @@
 //! shares"). Each worker serves one Unix socket per person it knows, which
 //! names the caller, answers other people's workers a fixed set of calls about what it shares
 //! with them (`serve`), links to theirs (`link`), and lists what they share
-//! beside its own (`route`). `shares` is what this person shares; `identity`
+//! beside its own (`route`); `log` reads shared chats from the sharer's message log. `shares` is what this person shares; `identity`
 //! is who is who.
 
 pub mod identity;
 pub mod link;
+pub mod log;
 pub mod notes;
 pub mod route;
 pub mod serve;

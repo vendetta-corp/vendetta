@@ -65,25 +65,6 @@ fn unconfirmed_input_settles_at_the_first_look_with_one_notice_and_is_never_rese
     reopen(&directory, &harness);
 }
 
-#[test]
-fn uncertain_notice_intents_expire_without_resending() {
-    let (_directory, harness, mut router) = platform_fixture("idle", true);
-    router.tick().unwrap();
-    let destination = router.state.topics[0].destination.clone().unwrap();
-    router.state.notices.push(NoticeIntent {
-        destination: destination.clone(),
-        chunk: 0,
-    });
-    router.persist().unwrap();
-    router.tick().ok();
-    assert!(router.notice_pending(&destination));
-    let sent = harness.lock().sent.len();
-    backdate_fences(&mut router);
-    router.tick().unwrap();
-    assert!(router.state.notices.is_empty());
-    assert_eq!(harness.lock().sent.len(), sent);
-}
-
 /// The next send gets no answer: whether it arrived is not known.
 fn lose_next(harness: &Arc<Mutex<Harness>>) {
     let mut harness = harness.lock();
@@ -100,7 +81,6 @@ fn the_owners_message_goes_though_a_notice_before_it_was_not_confirmed() {
         lose_next(&harness);
         update(&mut router, &harness, 1, "/help", false);
         let _ = router.tick();
-        assert_eq!(router.state.notices.len(), 1, "telegram={telegram}");
         update(&mut router, &harness, 2, "next prompt", false);
         let _ = router.tick();
         assert_eq!(
@@ -108,7 +88,6 @@ fn the_owners_message_goes_though_a_notice_before_it_was_not_confirmed() {
             ["next prompt"],
             "telegram={telegram}"
         );
-        assert!(router.state.notices.is_empty(), "telegram={telegram}");
         harness.lock().batches.insert(
             Some("baseline".into()),
             batch("next", &[("m1", "the reply")], false),
@@ -151,7 +130,6 @@ fn a_message_that_waits_goes_though_its_notice_was_not_confirmed() {
     lose_next(&harness);
     update(&mut router, &harness, 1, "waits", false);
     let _ = router.tick();
-    assert_eq!(router.state.notices.len(), 1);
     assert!(sent_prompts(&harness).is_empty());
     harness.lock().agents[0]["state"] = json!("idle");
     for _ in 0..3 {

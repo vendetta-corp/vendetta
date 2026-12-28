@@ -19,9 +19,11 @@ use std::collections::BTreeMap;
 /// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`). 8: a
 /// call about another worker's agent is one [`FleetCall`]. 9: a worker's
 /// live agents, only those that changed (`agents`). 10: a deletion that waited
-/// for a worker, which it refuses of a chat started again since.
+/// for a worker, which it refuses of a chat started again since. 11: a
+/// worker's other lists, only the rows that changed (`list`), and the agents of
+/// people who share with it.
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 10;
+pub const LINK_PROTOCOL: u32 = 11;
 /// The oldest link protocol calls between workers go over: a worker that
 /// speaks an older one hears of the coordinator alone, its update first.
 pub const CALLS_PROTOCOL: u32 = 8;
@@ -767,8 +769,8 @@ pub struct Comparison {
     /// The worker that gave today's answers.
     pub relay: String,
     pub lists: Vec<ListComparison>,
-    /// What each worker was asked for its lists, by its id.
-    pub reads: BTreeMap<String, ReadCost>,
+    /// What each linked worker told of its lists, by its id.
+    pub told: BTreeMap<String, ListsTold>,
     /// The CPU time the coordinator used meanwhile, for everything it does.
     pub cpu_ms: u64,
     pub took_ms: u64,
@@ -785,8 +787,8 @@ pub struct ListComparison {
     /// Rows both have, looked at field by field.
     pub compared: usize,
     /// Rows left out of the comparison: of a worker whose rows are not its
-    /// present ones, of people who share with the worker that answered, and
-    /// today's notes from before the reading began.
+    /// present ones, of people who share with another worker than the one that
+    /// answered, and today's notes from before the coordinator heard any.
     pub apart: usize,
     /// Keys only today's answer has.
     pub missing: Vec<String>,
@@ -817,12 +819,17 @@ pub struct ListReads {
     pub why: Option<String>,
 }
 
-/// What a worker was asked.
+/// What a worker told of its lists on its link.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ReadCost {
-    pub asked: u64,
-    /// How long it took to answer, together.
-    pub took_ms: u64,
+pub struct ListsTold {
+    /// How long the link is up.
+    pub linked_ms: u64,
+    pub lines: u64,
+    /// Lines that told a whole list: one for each list, unless one was asked
+    /// for again.
+    pub whole: u64,
+    /// Rows that changed or went, those of the whole lists too.
+    pub rows: u64,
 }
 
 /// The current or last rollout. Any client, on the coordinator.

@@ -3119,7 +3119,8 @@ fn previous_agent_moves_a_client_so_it_scans_afresh() {
 
 /// After Escape only the owner's own words go on from there: never an agent's,
 /// a schedule's, another person's, a script's, a plugin's, or what the worker
-/// sends itself; and the same here as on the worker or sandbox it is relayed to.
+/// sends itself; and the same here as on the worker or sandbox it is relayed to,
+/// and for a new agent's first message, which goes with the owner's rights.
 #[test]
 fn only_the_owners_own_message_is_entered_after_escape() {
     use super::conversation::prompts::owners_own;
@@ -3198,6 +3199,12 @@ fn only_the_owners_own_message_is_entered_after_escape() {
     ] {
         let got = owners_own(&mut control, "send_message", origin.as_ref());
         assert_eq!(got.unwrap_or(false), is, "{what}");
+        // A new agent's first message says no origin of its own.
+        if origin.is_none() {
+            let first = control.sending_first();
+            let owners = first.is_ok_and(|first| first.is_owner().unwrap());
+            assert_eq!(owners, is, "{what}, a first message");
+        }
         let claim = origin.map(|origin| json!(origin));
         let Ok(sent) = control.origin_for_sandbox(claim) else {
             assert!(!is, "{what}");

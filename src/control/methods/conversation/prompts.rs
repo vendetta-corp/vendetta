@@ -347,16 +347,19 @@ fn send_once(
                     ..Sent::refused(&args.id)
                 })?)
             }
-            // A slash command whose dialog waits in the terminal, or Escape
+            // A slash command whose dialog waits in the terminal, text there
+            // that the message would take off the screen, or Escape
             // pressed there.
             Err(error) => match error.downcast_ref::<InputBlockReason>() {
-                Some(reason @ (InputBlockReason::TerminalPrompt | InputBlockReason::Stopped)) => {
-                    Ok(serde_json::to_value(Sent {
-                        reason: Some(SendRefusal::Blocked(*reason)),
-                        message: Some(reason.message().into()),
-                        ..Sent::refused(&args.id)
-                    })?)
-                }
+                Some(
+                    reason @ (InputBlockReason::TerminalPrompt
+                    | InputBlockReason::TerminalDraft
+                    | InputBlockReason::Stopped),
+                ) => Ok(serde_json::to_value(Sent {
+                    reason: Some(SendRefusal::Blocked(*reason)),
+                    message: Some(reason.message().into()),
+                    ..Sent::refused(&args.id)
+                })?),
                 _ if vendetta_agents::agents::interactive::never_went(&error) => Err(error),
                 // Written, and no answer says that it was not taken.
                 _ => Err(error.context(vendetta_protocol_rt::Uncertain(

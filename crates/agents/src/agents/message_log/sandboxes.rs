@@ -391,6 +391,16 @@ pub(super) fn is_whole(conversation: &str) -> bool {
     whole.unwrap_or(false)
 }
 
+/// Which sandbox of its name the copy of `conversation` is of, or was until its chat was deleted, as
+/// [`Found::new`] was told; none without a copy.
+pub fn made(conversation: &str) -> io::Result<Option<String>> {
+    with(|store| {
+        let copy = store.copies.get(conversation);
+        let copy = copy.filter(|copy| !copy.files.is_empty() || copy.note.deleted_ms.is_some());
+        Ok(copy.map(|copy| copy.note.made.clone()))
+    })
+}
+
 /// Whether anything of `found` may be new.
 pub fn is_due(found: &Found) -> bool {
     let due = with(|store| {
@@ -658,10 +668,12 @@ pub(super) fn delete(conversation: &str) -> io::Result<()> {
     with(|store| {
         let folder = store.folder(conversation);
         make_folder(&folder)?;
+        let known = store.copies.get(conversation);
         let mut copy = Copy {
             folder,
             note: Note {
                 conversation: conversation.to_owned(),
+                made: known.map_or_else(String::new, |copy| copy.note.made.clone()),
                 deleted_ms: Some(chrono::Utc::now().timestamp_millis()),
                 ..Note::default()
             },

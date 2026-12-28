@@ -218,6 +218,17 @@ listen = "{relay_socket}"
         key = wait(chat, told, timeout=60)['conversation_key']
         print('PASS a chat made from the app starts there with its first message, saved on the host', flush=True)
 
+        # Its first message was read, so the chat takes the next: it is no longer starting.
+        def started():
+            client = Client(port)
+            with contextlib.closing(client):
+                client.send({'type': 'hello', 'token': token})
+                snapshot = client.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
+            shown.append(next((listed for listed in snapshot['topics'] if listed['id'] == topic), None))
+            return shown[-1] and not shown[-1].get('start')
+        shown = []
+        wait(started, lambda: f'the chat still starts: {shown[-1:]}\n{told()}', timeout=60)
+
         accepted, failures, killed = {}, [], collections.Counter()
         device = Device(port, token, topic, accepted)
         wait(lambda: device.client, lambda: 'The device did not connect')
@@ -265,11 +276,12 @@ listen = "{relay_socket}"
                     if request in asked}
             return rows if len(rows) == len(asked) and \
                 not any(stands in ('waiting', 'given') for stands, _ in rows.values()) else None
-        rows = wait(settled, lambda: f'{device.unsent}\n{told()}', timeout=300, step=1)
+        rows = wait(settled, lambda: f'{device.unsent} {dict(device.failed)}\n{told()}', timeout=300, step=1)
         seen = heard(transcript())
         states = collections.Counter(stands for stands, _ in rows.values())
         print(f'accepted {len(accepted)}; killed {dict(killed)}; in the log {dict(states)}; '
-              f'the device sent {device.resent} again, and as new after {dict(device.refused)}', flush=True)
+              f'the device sent {device.resent} again, and as new after {dict(device.refused)}; '
+              f'not taken at first {dict(device.failed)}', flush=True)
         twice = {number: records for number, records in seen.items() if len(records) > 1}
         lost = sorted(accepted[request] for request, (stands, _) in rows.items()
                       if stands == 'read' and not seen[accepted[request]])
@@ -307,6 +319,23 @@ listen = "{relay_socket}"
         taken = heard(transcript())
         assert len(taken[FIRST + 3]) == (0 if back else 1) and len(taken[FIRST + 4]) == 1, (back, taken)
         print(f'PASS a message taken back reaches none (cancelled: {back}), and the next one goes', flush=True)
+
+        # An agent there creates another, and the command ends while that one starts.
+        cut = (f"vendetta agent create --provider claude --cwd \"$PWD\" --prompt 'SAVEDMSG {FIRST + 5}' >/tmp/cut.log 2>&1 & "
+               'made=$!; sleep 1.5; kill -9 $made && echo cut >>/tmp/cut.log')
+        say(key, str(uuid.uuid4()), f'run: {cut}')
+
+        def by_another():
+            read = run([*inside, 'sh', '-c', 'for file in "$CLAUDE_CONFIG_DIR"/projects/*/*.jsonl; do case "$file" in '
+                        f'*{key[-36:]}*) ;; *) cat "$file";; esac; done'], check=False)
+            return len(heard(read.stdout.splitlines())[FIRST + 5])
+
+        def cut_log():
+            return run([*inside, 'cat', '/tmp/cut.log'], check=False).stdout
+        wait(lambda: 'cut' in cut_log().splitlines(), lambda: f'{cut_log()}\n{told()}', timeout=120)
+        wait(by_another, lambda: f'the new agent got no message: {cut_log()}\n{told()}', timeout=120, step=1)
+        assert by_another() == 1, by_another()
+        print('PASS an agent created there gets its first message when the command that made it ends first', flush=True)
     except BaseException:
         print(told(), flush=True)
         raise
