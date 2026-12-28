@@ -6,7 +6,7 @@ use super::{digest, now_ms};
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Mutex,
@@ -152,6 +152,9 @@ const MISS_SPACING: Duration = Duration::from_secs(60);
 /// Former workers kept at most.
 const MAX_FORMER: usize = 256;
 
+/// The links of a coordinator that stops end this close together at most.
+const STOPPED_WITHIN_MS: i64 = 5_000;
+
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 
 pub struct Registry {
@@ -171,6 +174,9 @@ pub struct Registry {
     /// coordinator started.
     addresses: Mutex<HashMap<String, Address>>,
     opened_ms: i64,
+    /// The workers linked as the last coordinator stopped that did not link since, and
+    /// until when they are awaited.
+    awaited: Mutex<(HashSet<String>, Instant)>,
     build: BuildInfo,
     publish: Publish,
     /// Counts changes: each link tells its worker once it moved.
@@ -189,6 +195,15 @@ impl Registry {
         for made in file.workers.iter_mut().filter(|record| record.made()) {
             made.app_url = None;
         }
+        let stopped = file.workers.iter().map(|record| record.last_seen_ms).max();
+        let linked = |record: &&Record| {
+            record.last_seen_ms > 0
+                && stopped.is_some_and(|at| at - record.last_seen_ms <= STOPPED_WITHIN_MS)
+        };
+        let awaited = file.workers.iter().filter(linked);
+        let awaited = awaited.map(|record| record.id.clone()).collect();
+        let until = Instant::now()
+            + vendetta_protocol::deadline("WORKERS_BACK", vendetta_link::BACKOFF_MOST);
         Ok(Self {
             path,
             records: Mutex::new(file.workers),
@@ -200,6 +215,7 @@ impl Registry {
             linked_at: Mutex::default(),
             addresses: Mutex::default(),
             opened_ms: now_ms(),
+            awaited: Mutex::new((awaited, until)),
             build,
             publish,
             version: AtomicU64::new(0),
@@ -212,6 +228,21 @@ impl Registry {
             former: self.former.lock().unwrap().clone(),
         };
         write_private(&self.path, &serde_json::to_vec_pretty(&file)?)
+    }
+
+    /// The coordinator stops: the workers linked now are seen now, so the next
+    /// one awaits them.
+    pub(super) fn stopping(&self) {
+        let live = self.live.lock().unwrap().clone();
+        let mut records = self.records.lock().unwrap();
+        for record in &mut *records {
+            if live.contains_key(&record.id) {
+                record.last_seen_ms = now_ms();
+            }
+        }
+        if let Err(error) = self.save(&records) {
+            eprintln!("Coordinator: saving the registry: {error:#}");
+        }
     }
 
     /// Tells `list_workers` subscribers: something they show changed.
@@ -311,6 +342,15 @@ impl Registry {
     pub fn list(&self) -> Vec<Worker> {
         let live = self.live.lock().unwrap().clone();
         let spoken = self.spoken.lock().unwrap().clone();
+        let awaited = {
+            let awaited = self.awaited.lock().unwrap();
+            let still = Instant::now() < awaited.1;
+            if still {
+                awaited.0.clone()
+            } else {
+                HashSet::new()
+            }
+        };
         let silent: HashMap<String, String> = (self.addresses.lock().unwrap().iter())
             .filter(|(_, address)| !address.answers)
             .map(|(id, address)| (id.clone(), address.url.clone()))
@@ -331,6 +371,7 @@ impl Registry {
                     Some(protocol) if *protocol < WORKERS_PROTOCOL => WorkerState::NeedsUpdate,
                     _ => WorkerState::Linked,
                 },
+                awaited: awaited.contains(&record.id),
                 last_seen_ms: record.last_seen_ms,
                 build: BuildInfo {
                     version: record.version.clone(),
@@ -574,6 +615,7 @@ impl Registry {
             .lock()
             .unwrap()
             .insert(hello.worker_id.clone(), hello.protocol);
+        self.awaited.lock().unwrap().0.remove(&hello.worker_id);
         // A newer link of the same worker replaces the older, which then ends.
         self.live
             .lock()
@@ -826,6 +868,44 @@ pub(super) mod tests {
             master_logins: None,
             plugins_state: None,
         }
+    }
+
+    #[test]
+    fn the_workers_linked_as_the_last_coordinator_stopped_are_awaited_until_they_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let ids = ["0000000000000001", "0000000000000002", "0000000000000003"];
+        let [a, b, gone] = ids;
+        let (before, _) = registry(dir.path());
+        for id in ids {
+            before.enroll(record(id, id), id).unwrap();
+        }
+        for record in &mut *before.records.lock().unwrap() {
+            record.last_seen_ms = i64::from(record.id == gone);
+        }
+        for id in [a, b] {
+            before.link(&hello(id, id, "b1")).unwrap();
+        }
+        // Linked for long.
+        for record in &mut *before.records.lock().unwrap() {
+            record.last_seen_ms = 1;
+        }
+        before.stopping();
+
+        let (after, _) = registry(dir.path());
+        let awaited = || {
+            let listed = after.list().into_iter();
+            let awaited = listed.filter(|worker| worker.awaited);
+            awaited.map(|worker| worker.id).collect::<Vec<_>>()
+        };
+        assert_eq!(awaited(), [a, b]);
+        let session = after.link(&hello(a, a, "b1")).unwrap();
+        assert_eq!(awaited(), [b]);
+        // Away again, it is just that.
+        after.unlink(a, session);
+        assert_eq!(awaited(), [b]);
+        // Not forever.
+        after.awaited.lock().unwrap().1 = Instant::now();
+        assert!(awaited().is_empty());
     }
 
     #[test]

@@ -33,6 +33,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 - Notes to the people you share a chat with work from the app, Telegram, or Discord on any of your computers, whichever one runs the chat. Before, only that one took them.
 - `vendetta agent send` to an agent whose computer is just starting waits for it, instead of saying that Vendetta can't see where it runs.
 - A computer that joined a moment ago and doesn't answer is named beside the open requests.
+- When the coordinator restarts, the apps no longer show your computers as offline: you can go on writing in every chat, and a computer reads as unreachable only once it doesn't come back.
 
 ## 0.3.0
 

@@ -1,7 +1,12 @@
 //! The coordinator's app, answered from what every worker told (`joined.rs`)
 //! and by the worker a call names (`app.rs`): with none, one or all linked.
 
-use super::{app_delete::connect, contained::made, served::bridged, *};
+use super::{
+    app_delete::connect,
+    contained::made,
+    served::{bridged, bridged_until},
+    *,
+};
 use vendetta_protocol::{Event, Topic, rpc::coordinator::WORKERS_PROTOCOL, worker_key};
 use vendetta_protocol_rt::Client;
 
@@ -87,6 +92,85 @@ fn has(app: &Client, method: &str, list: &str, said: &[(&str, usize)]) -> Vec<Va
 
 fn refused(app: &Client, method: &str, params: Value) -> String {
     format!("{:#}", app.call(method, params).unwrap_err())
+}
+
+/// What an app hears last of a coordinator that stops in order: nothing of the
+/// computers whose links end with it, and the answer to a call on its way.
+#[test]
+fn a_coordinator_that_stops_tells_its_app_of_no_computer_that_goes() {
+    timers(QUICK);
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    // An app takes a while to end: this one until the test lets it.
+    let ends = scratch.path().join("ends");
+    let (coordinator, socket) = bridged_until(scratch.path(), "app", Some(&ends));
+    let lab = StandIn::join(&coordinator, "lab");
+    let (asked, answers) = (
+        Arc::new(AtomicBool::new(false)),
+        ends.with_extension("answers"),
+    );
+    let (heard, held) = (asked.clone(), answers.clone());
+    let _link = lab.link_listing(
+        &coordinator,
+        Arc::new(move |method, _| {
+            if method == "agent_info" {
+                heard.store(true, Ordering::Release);
+                while !held.exists() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+            lists("lab", method)
+        }),
+    );
+    let app = connect(&socket);
+    let agents = has(&app, "list_agents", "agents", &[("lab", 1)]);
+    let calls = connect(&socket);
+    let id = agents[0]["process_key"].clone();
+    let state = || app.call("list_workers", json!({})).unwrap()["workers"][0]["state"].clone();
+    assert_eq!(state(), "linked");
+    app.subscribe(&[
+        Topic::Agents,
+        Topic::History,
+        Topic::Projects,
+        Topic::ProjectFiles,
+        Topic::Alerts,
+        Topic::Live,
+        Topic::Notifications,
+        Topic::Notes,
+        Topic::Sandboxes,
+        Topic::Prompts,
+        Topic::Workers,
+        Topic::Resync,
+    ])
+    .unwrap();
+    app.drain_events().unwrap();
+    thread::scope(|scope| {
+        let call = scope.spawn(|| calls.call("agent_info", json!({"conversation_key": id})));
+        wait(
+            || "the call is on its way".into(),
+            || asked.load(Ordering::Acquire).then_some(()),
+        );
+        coordinator
+            .world
+            .run(vendetta_coordinator::coordinator::serve::stop);
+        // Longer than a link's tick, which ends it.
+        assert_eq!(app.next_event(Duration::from_millis(1500)).unwrap(), None);
+        assert_eq!(state(), "linked");
+        assert_eq!(has(&app, "list_agents", "agents", &[("lab", 1)]).len(), 1);
+        std::fs::write(&answers, "").unwrap();
+        let answer = call.join().unwrap().unwrap();
+        assert_eq!(answer["by"], "lab", "{answer}");
+    });
+    std::fs::write(&ends, "").unwrap();
+    // Its connection ends, with nothing said before.
+    wait(
+        || "the app's connection ends".into(),
+        || match app.next_event(Duration::from_millis(50)) {
+            Ok(None) if app.closed() => Some(()),
+            Ok(None) => None,
+            Ok(Some(event)) => panic!("told {event:?}"),
+            Err(_) => Some(()),
+        },
+    );
 }
 
 #[test]

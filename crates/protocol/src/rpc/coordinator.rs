@@ -128,6 +128,10 @@ pub struct Worker {
     pub tags: Vec<String>,
     #[serde(default)]
     pub state: WorkerState,
+    /// Linked as the coordinator last stopped, and not back since: `unreachable`
+    /// may only mean that the coordinator just started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaited: bool,
     #[serde(default)]
     pub last_seen_ms: i64,
     /// What it ran when it last linked.
@@ -891,6 +895,7 @@ mod tests {
                 arch: "x86_64".into(),
                 tags: vec!["gpu".into()],
                 state: WorkerState::Linked,
+                awaited: false,
                 last_seen_ms: 5,
                 build: build(),
                 outdated: false,
