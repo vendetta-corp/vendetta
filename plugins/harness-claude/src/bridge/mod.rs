@@ -35,6 +35,9 @@ const BEAT: Duration = Duration::from_secs(2);
 /// Below Claude's own limit of a request, 30 s. A Claude that hangs, not stopped by
 /// a signal, reads live for this and [`FRESH`] more.
 const HOLD: Duration = Duration::from_secs(20);
+/// The same while the session is idle: each request wakes Claude's threads a hundred
+/// times. Below the limit the Mod sets its poll (`POLL_MS`).
+const QUIET_HOLD: Duration = Duration::from_secs(60);
 /// How long Claude's transcript may take to tell of a switch its header names or of a
 /// compaction that ended, and how often it is looked at meanwhile. Claude writes it about
 /// 0.15 s after.
@@ -423,7 +426,7 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
         deadline = deadline.min(compacted.look);
     }
     if let Some(held) = &host.held {
-        deadline = deadline.min(held.deadline);
+        deadline = deadline.min(held.since + host.hold_for(held));
     } else if let Some(healthy) = host.healthy {
         deadline = deadline.min(healthy + FRESH);
     }
@@ -635,7 +638,7 @@ pub(crate) fn run() -> Result<()> {
                     Ok((reply, holds))
                 })();
                 match result {
-                    Ok((_, true)) => host.hold(stream),
+                    Ok((_, Some(poll))) => host.hold(stream, poll.long),
                     result => respond_http(&mut stream, result.map(|(reply, _)| reply)),
                 }
             }

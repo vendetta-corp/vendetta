@@ -21,16 +21,21 @@ const PRINTED_MS = 2000;
 const SHOWN_HELD = 500;
 // Permission asks awaiting their dialog or their call's end.
 const MAX_ASKS = 64;
-// The heartbeat, and that of a session with nothing going on since QUIET_BEATS
-// of it: each timer that fires wakes Claude's threads too.
+// The heartbeat, and that of a session with nothing going on since QUIET_AFTER
+// of it: a beat's native calls wake each of Claude's threads. What starts or
+// changes something in a quiet session is an event, which stirs it; a quiet
+// beat, QUIET_BEATS long, only looks after what none told of.
 const BEAT_MS = 500;
-const QUIET_BEATS = 4;
+const QUIET_AFTER = 4;
+const QUIET_BEATS = 60;
 const QUIET_MS = BEAT_MS * QUIET_BEATS;
 // How often the heartbeat is looked after, longer than it takes, and the ticks
 // after which the heartbeat arms that timer again.
 const WATCH_MS = 2000;
-const QUIET_WATCH_MS = 5000;
+const QUIET_WATCH_MS = 75000;
 const UNWATCHED_TICKS = 8;
+// The longest a poll may take, above what the helper holds an idle session's (QUIET_HOLD).
+const POLL_MS = 75000;
 // Heartbeats spent waiting on one still busy before it is left behind.
 const STUCK_BEATS = 20;
 // Subagents' calls in flight, of which the snapshot shows the newest few.
@@ -1201,6 +1206,7 @@ export class NativeBridge {
     try {
       response = await api.http.fetch(`http://localhost/${path}`, {
         socketPath: socket, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        ...(path === 'poll' ? { timeoutMs: POLL_MS } : {}),
       });
     } catch (error) {
       if (POLICY_REFUSED.test(String(error?.message ?? error))) void this.notePolicy(api);
@@ -1382,6 +1388,7 @@ export class NativeBridge {
   }
   // The heartbeat of a quiet session, or of one where something goes on.
   pace(api, slow) {
+    if (!slow) this.quietBeats = 0;
     if (this.slow === slow || !this.enabled) return;
     this.slow = slow;
     this.quietBeats = 0;
@@ -1391,6 +1398,9 @@ export class NativeBridge {
   }
   // Something started: the heartbeat looks for the rest of it from now on.
   stir(api) { if (this.slow && !this.quiet()) this.pace(api, false); }
+  // Something ran that may leave behind what no event tells, as a command that
+  // starts a subagent: the heartbeat looks until it is quiet again.
+  rouse(api) { this.pace(api, false); }
   // Nothing goes on that a heartbeat looks for: the session is idle, its state
   // is told, and the helper holds a poll. What starts something is an event.
   quiet() {
@@ -1405,8 +1415,9 @@ export class NativeBridge {
   }
   async heartbeat(api) {
     if (!this.enabled) return;
-    // A heartbeat whose native call never settles is left behind.
-    if (this.heartbeatBusy && ++this.busyBeats <= STUCK_BEATS) return;
+    // A heartbeat whose native call never settles is left behind, soon also in
+    // a quiet session: with one overdue, the next come at the usual pace.
+    if (this.heartbeatBusy && ++this.busyBeats <= STUCK_BEATS) { this.rouse(api); return; }
     const run = ++this.beatRun;
     if (this.heartbeatBusy) this.refreshing = null;
     this.heartbeatBusy = true;
@@ -1419,10 +1430,11 @@ export class NativeBridge {
         this.usageTicks += QUIET_BEATS - 1;
         this.commandTicks += QUIET_BEATS - 1;
       } else {
-        if (++this.quietBeats >= QUIET_BEATS) this.pace(api, true);
         this.usageTicks++;
         this.commandTicks++;
-        return;
+        // The last before it slows looks as well, after what came just before.
+        if (++this.quietBeats < QUIET_AFTER) return;
+        this.pace(api, true);
       }
       if (this.unbound) {
         await this.refresh(api);
@@ -1446,7 +1458,7 @@ export class NativeBridge {
       await this.publish(api, !this.polling);
       await this.rememberLoop(api);
       await this.syncCommands(api);
-    } catch { this.state = 'unknown'; }
+    } catch { this.state = 'unknown'; this.stir(api); }
     finally { if (run === this.beatRun) this.heartbeatBusy = false; }
   }
   // Claude reloads a changed Mod only between turns, and a reloaded one starts
@@ -1503,7 +1515,7 @@ export class NativeBridge {
       const { version } = await api.stop.get();
       const value = stopped ? { session: this.session, root: this.root } : { session: '', root: '' };
       if (!(await api.stop.set(value, version)).isSet) throw new Error('Raced');
-    } catch { this.stopSaved = null; }
+    } catch { this.stopSaved = null; this.stir(api); }
   }
   // Once, unless something was sent or typed since this instance started.
   async restoreStop(api) {
@@ -1596,8 +1608,8 @@ export class NativeBridge {
       }
     })();
   }
-  // Asks for a command. The helper leaves the request open until one comes, 20 s
-  // at most, and has the Mod ask again for it. One answered with nothing,
+  // Asks for a command. The helper leaves the request open until one comes, 60 s
+  // at most, 20 s while something goes on, and has the Mod ask again for it. One answered with nothing,
   // or not at all, is asked again at the next heartbeat, the state sent first:
   // the helper may have none.
   async poll(api) {
@@ -1611,7 +1623,7 @@ export class NativeBridge {
       await this.publish(api);
       let response;
       this.polling = true;
-      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true }); }
+      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true, long: true }); }
       finally { this.polling = false; }
       if (!this.enabled) return;
       await this.refresh(api);
@@ -1861,6 +1873,7 @@ export class NativeBridge {
     this.draft = typing.draft.text && drawn(typing.draft.text) !== typing.drawn ? { ...typing.draft, over: typing.entered ?? typing.drawn } : null;
     if (state) void this.delivered(api, [typing.id], state);
     await this.restoreDraft(api);
+    this.stir(api);
   }
   // Takes the message out of the box again, the draft back in its place, with
   // what the owner typed there meanwhile where they were in it. True only once
@@ -2190,11 +2203,11 @@ export class NativeBridge {
   // panel someone opened reads busy, and only what holds the turn reads
   // waiting; in an idle session any panel does.
   sessionState(api, e) {
+    this.rouse(api);
     this.busy = e.status === 'busy';
     const waitingOn = e.status === 'waiting' ? clip(e.waitingFor, 128) || 'input needed' : null;
     if (waitingOn === this.waitingOn) return;
     this.waitingOn = waitingOn;
-    this.stir(api);
     this.waits++;
     this.waitingBeats = 0;
     if (this.dialog?.key.startsWith('waiting:')) this.closeDialog(api);
