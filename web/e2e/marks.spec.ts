@@ -224,9 +224,9 @@ test("a refused marked send keeps its draft and goes again whole", async ({ page
   await expect(chat.locator(".message--owner").last().getByLabel("Accepted")).toBeVisible();
 });
 
-test("a marked send survives a reload before it is accepted", async ({ page }) => {
+test("a marked send that could not go survives a reload, and goes by itself", async ({ page }) => {
   const { chat } = await photoReply(page, 1);
-  // Offline: the send fails at once and waits, with its pictures, for the owner.
+  // Offline: the send waits, with its pictures, for a connection.
   const editor = await openEditor(page, chat);
   await drag(page, [0.3, 0.3], [0.6, 0.6]);
   await note(page, "Brighter");
@@ -239,8 +239,8 @@ test("a marked send survives a reload before it is accepted", async ({ page }) =
   await editor.getByTestId("marks-send").click();
   await editor.getByTestId("marks-send-confirm").click();
   await closeViewer(page);
-  await expect(chat.locator(".message--owner").last().locator(".failed-mark")).toBeVisible();
-  // Saved: the chat with its failed send, and the send with its pictures.
+  await expect(chat.locator(".message--owner").last().getByTestId("marked-note-1")).toContainText("Brighter");
+  // Saved: the chat with its waiting send, and the send with its pictures.
   const saved = () =>
     page.evaluate(async () => {
       const read = (name: string, store: string, key: string) =>
@@ -276,19 +276,19 @@ test("a marked send survives a reload before it is accepted", async ({ page }) =
         request.onerror = () => resolve([]);
       });
       const sends = await read("vendetta-marks.mock", "kv", "sends");
-      return !!sends && chats.some((list) => list.some((m) => m.marks?.length && m.delivery === "failed"));
+      return !!sends && chats.some((list) => list.some((m) => m.marks?.length && m.delivery && m.delivery !== "failed"));
     });
   await expect.poll(saved).toBe(true);
   await page.reload();
   await online(page);
-  const failed = page.getByRole("main", { name: "Checkout copy" }).locator(".message--owner").last();
-  await expect(failed.getByTestId("marked-note-1")).toContainText("Brighter");
-  // A write that failed may have arrived: it asks before going again.
-  await failed.locator(".failed-mark").click();
-  await page.getByRole("button", { name: "Send again" }).click();
+  const kept = page.getByRole("main", { name: "Checkout copy" }).locator(".message--owner").filter({ has: page.getByTestId("marked-note-1") });
+  await expect(kept.last()).toContainText("Brighter");
   await expect.poll(async () => ((await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[]).length).toBe(1);
   const [sent] = (await (await fetch(`${MOCK}/marked-sends`)).json()) as Sent[];
   expect(sent.attachments.map((a) => [a.kind, a.marks])).toEqual([["photo", [1]]]);
+  await expect(kept).toHaveCount(1);
+  await expect(kept.getByLabel("Accepted")).toBeVisible();
+  await expect(kept.locator(".failed-mark")).toHaveCount(0);
 });
 
 test("zooms with the wheel and pinches, and a selected box moves and resizes", async ({ page }) => {

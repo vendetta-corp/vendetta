@@ -117,6 +117,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var tokens: [(worker: Bool, frame: JSON)] = []
     /// An older server: it refuses the `agents` actions named here.
     nonisolated(unsafe) static var unsupported: Set<String> = []
+    /// Vendetta forgot what it took before now, as after a day or a new pairing: a send that went before may have arrived.
+    nonisolated(unsafe) static var forgets = false
+
     /// Sends a restart lost, `{client_id, id, topic}`, told to the device after
     /// each snapshot or welcome until each arrives again.
     nonisolated(unsafe) static var lost: [JSON] = []

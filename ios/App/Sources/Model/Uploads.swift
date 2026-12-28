@@ -365,17 +365,11 @@ struct UploadSend: Codable, Equatable {
     var cancelled: Bool?
 }
 
-/// A command handed to the connection and not yet answered: sent once more,
-/// under the same ID, when the app reconnects; unanswered again, it waits
-/// for the owner.
-struct Unanswered {
+/// A stop or an interrupt handed to the connection and not yet answered: sent once more,
+/// under the same ID, when the app reconnects; unanswered again, it is over.
+struct UnansweredRequest {
     var frame: JSON
-    /// Its files that go in pieces, uploaded again first: Vendetta answers
-    /// at once for one it holds whole.
-    var files: [OutgoingAttachment] = []
-    /// When it was made, to go again in the same order.
-    var order: Int
-    /// The device a stop or an interrupt went as; a message's is its `Attempt`.
+    /// The device it went as.
     var device: String?
     /// Sent once more already.
     var resent = false
@@ -383,16 +377,8 @@ struct Unanswered {
     var due = false
 }
 
-/// A message's first write to a connection, by client ID, kept across launches until Vendetta answers it or
-/// the owner discards it. Vendetta knows a repeat by its device and ID, for a day: any other would run twice.
-struct Attempt: Codable, Equatable {
-    var device: String?
-    var topic: String?
-    var at: Date
-}
-
 /// A send Vendetta took whose attachments this device keeps (`local-CLIENT-N`)
-/// until Vendetta passes it on, by client ID, kept across launches.
+/// until it is seen to have arrived, by client ID, kept across launches.
 struct HeldSend: Codable, Equatable {
     var topic: String?
     var count: Int
@@ -402,88 +388,16 @@ struct HeldSend: Codable, Equatable {
 extension AppModel {
     static let uploadSendsKey = "uploadSends"
     static let heldSendsKey = "heldSends"
-    static let attemptsKey = "sendAttempts"
 
     /// The device Vendetta knows this iPhone as; another after a new pairing.
     private var device: String? { keychain.load()?.device }
 
-    static func loadAttempts(_ defaults: UserDefaults) -> [String: Attempt] {
-        defaults.data(forKey: attemptsKey).flatMap { try? JSONDecoder().decode([String: Attempt].self, from: $0) } ?? [:]
-    }
-
-    private func saveAttempts() {
-        if attempts.isEmpty { return defaults.removeObject(forKey: Self.attemptsKey) }
-        defaults.set(try? JSONEncoder().encode(attempts), forKey: Self.attemptsKey)
-    }
-
-    /// Kept before the message is written: its first time is the one Vendetta may hold, whatever comes after.
-    func attempted(_ client: String) {
-        guard attempts[client] == nil else { return }
-        attempts[client] = Attempt(device: device, topic: unanswered[client]?.frame["topic"].string, at: Date())
-        saveAttempts()
-    }
-
-    func forgetAttempt(_ client: String) {
-        if attempts.removeValue(forKey: client) != nil { saveAttempts() }
-    }
-
-    /// The message once its chat shows Vendetta has it.
-    private func shownTaken(_ client: String, in topic: String?) -> Message? {
-        state.sent(clientId: client, in: topic).flatMap { [.sending, .failed].contains($0.delivery) ? nil : $0 }
-    }
-
-    /// Whether the chat shows Vendetta took the message as its files went up again: it is answered, and neither goes nor
-    /// fails. Not one a restart lost meanwhile. Asked once, as the upload ends.
-    private func takenMeanwhile(_ client: String, in topic: String?) -> Bool {
-        guard lostUploading.remove(client) == nil, let taken = shownTaken(client, in: topic) else { return false }
-        unanswered[client] = nil
-        forgetAttempt(client)
-        letSleep(client)
-        settleSend(client, .accepted(taken.id))
-        return true
-    }
-
-    /// The copy a restart lost no longer stands for a message Vendetta has: it shows as on its way, as it goes again.
-    private func showSendingAgain(_ client: String, in topic: String?) {
-        guard let lost = shownTaken(client, in: topic) else { return }
-        forget(client)
-        change {
-            $0.addOutgoing(
-                clientId: client, topic: topic, text: lost.text, kind: lost.kind, blobs: lost.blobs, replyTo: lost.replyTo,
-                progressItem: lost.progressItem, page: lost.page)
-        }
-    }
-
-    /// Forgets those the chat itself shows Vendetta has, once none is on its way.
-    func settleAttempts() {
-        for (client, first) in attempts where unanswered[client] == nil && uploadTasks[client] == nil {
-            if shownTaken(client, in: first.topic) != nil { forgetAttempt(client) }
-        }
-    }
-
-    /// Whether Vendetta would know the message for the one it may have: the same device, within the day it keeps its ID.
-    func knownAgain(_ client: String) -> Bool {
-        guard let first = attempts[client] else { return true }
-        // Further ahead, it was timed by a clock since set right: how long ago it was is not known.
-        return first.device == device && (-60..<23 * 3600).contains(Date().timeIntervalSince(first.at))
-    }
-
-    /// `knownAgain`, by this server: the message went to no other.
-    private func knownHere(_ client: String) -> Bool {
-        knownAgain(client) && !state.wentElsewhere(clientId: client)
-    }
-
-    /// Paired anew, this iPhone is another device: what went before and was not answered would run again. Its messages
-    /// wait for the owner, its stops and interrupts are over.
+    /// Paired anew, this iPhone is another device, whose stops and interrupts would run again: those are over.
     func pairedAnew() {
-        for (client, _) in unanswered.sorted(by: { $0.value.order < $1.value.order }) where !knownAgain(client) {
-            failLocal(clientId: client, message: ChatState.unconfirmed)
-        }
         for (id, entry) in unansweredRequests where entry.device != device { settle(id, .uncertain(Self.droppedReply)) }
     }
 
-    /// The device a request goes as.
-    func unansweredRequest(_ frame: JSON) -> Unanswered { Unanswered(frame: frame, order: 0, device: device) }
+    func unansweredRequest(_ frame: JSON) -> UnansweredRequest { UnansweredRequest(frame: frame, device: device) }
 
     /// An upload's ID, named by its send and its place in it: the same on every
     /// send of it again, so Vendetta resumes, or answers at once for, one it holds.
@@ -504,7 +418,7 @@ extension AppModel {
         }
     }
 
-    /// Keeps a send's attachments under its client ID until Vendetta passes it on.
+    /// Keeps a send's attachments under its client ID until it is seen to have arrived.
     func hold(_ client: String, topic: String?, count: Int) {
         guard count > 0, heldSends[client] == nil else { return }
         heldSends[client] = HeldSend(topic: topic, count: count, at: Date())
@@ -512,13 +426,12 @@ extension AppModel {
         settleHeldSends()
     }
 
-    /// Lets go of the attachments of sends Vendetta passed on (delivered,
-    /// accepted, or refused by the agent), and of those kept past the day it
-    /// keeps a send's ID.
+    /// Lets go of the attachments of sends seen to have arrived, and of those no chat has shown for a day.
     func settleHeldSends(now: Date = Date()) {
         let done = heldSends.filter { client, held in
-            let delivery = state.sent(clientId: client, in: held.topic)?.delivery
-            return [.delivered, .accepted, .rejected].contains(delivery) || now.timeIntervalSince(held.at) > 86_400
+            if state.keeps(clientId: client) { return false }
+            guard let message = state.sent(clientId: client, in: held.topic) else { return now.timeIntervalSince(held.at) > 86_400 }
+            return message.delivery != .failed
         }
         for client in done.keys { releaseHeld(client) }
     }
@@ -550,14 +463,12 @@ extension AppModel {
     }
 
     /// Uploads a send's files, showing how far in its bubble, then sends it.
-    /// A failed upload fails the message, which Send again resumes. One Vendetta would have known for the one it may
-    /// have when this began, and no longer would, waits for the owner instead. One the chat shows it took goes no more.
+    /// A failed upload fails the message, which Send again resumes. One seen to have arrived meanwhile goes no more.
     func sendAfterUploading(_ frame: JSON, clientId: String, files: [OutgoingAttachment], topic: String?) {
         let ids = files.compactMap(\.upload)
         uploadSends[clientId] = UploadSend(topic: topic, uploads: ids, at: Date())
         saveUploadSends()
         uploadProgress[clientId] = 0
-        let known = knownHere(clientId)
         uploadTasks[clientId]?.cancel()
         uploadTasks[clientId] = Task { [weak self] in
             guard let self else { return }
@@ -569,17 +480,13 @@ extension AppModel {
             guard !Task.isCancelled else { return }
             self.uploadTasks[clientId] = nil
             self.uploadProgress[clientId] = nil
-            let lost = self.lostUploading.contains(clientId)
-            if self.takenMeanwhile(clientId, in: topic) { return }
+            guard self.state.keeps(clientId: clientId) else { return self.letSleep(clientId) }
             if failure == Self.uploadLimits.dropped, !self.isOnline, self.waitForServer(clientId) { return self.sendWaiting() }
             if let failure {
                 self.toast = Toast(text: failure, isError: true)
                 self.failLocal(clientId: clientId, message: failure)
-            } else if known, !self.knownHere(clientId) {
-                self.failLocal(clientId: clientId, message: ChatState.unconfirmed)
             } else {
-                if lost { self.showSendingAgain(clientId, in: topic) }
-                self.sendOwned(frame, clientId: clientId, files: files)
+                self.sendOwned(frame, clientId: clientId)
             }
         }
     }
@@ -693,10 +600,13 @@ extension AppModel {
     /// The owner stopped a message's upload: it waits as failed, to send
     /// again (going on from where it stopped) or discard.
     func cancelUpload(_ message: Message) {
-        guard let client = message.clientId, stopUploading(client), !takenMeanwhile(client, in: message.topic) else { return }
+        guard let client = message.clientId, stopUploading(client) else { return }
+        guard state.keeps(clientId: client) else { return letSleep(client) }
+        failLocal(clientId: client, message: Self.uploadCancelled)
+        // Vendetta has it: only going again stopped.
+        guard !state.keeps(clientId: client) else { return }
         uploadSends[client]?.cancelled = true
         saveUploadSends()
-        failLocal(clientId: client, message: Self.uploadCancelled)
     }
 
     /// Stops a message's upload under way; false when none was.

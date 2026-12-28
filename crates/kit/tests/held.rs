@@ -4,6 +4,8 @@ use vendetta_app_wire as wire;
 use vendetta_kit::chat::{Chat, MAX_MESSAGES};
 use vendetta_kit::models::{Delivery, Message};
 
+const NOW: i64 = 1_800_000_000_000;
+
 fn snapshot(topics: &[(&str, &str)], messages: Value) -> Value {
     let topics: Vec<Value> = (topics.iter())
         .map(|(id, key)| {
@@ -72,14 +74,14 @@ fn a_message_waits_with_its_reason_and_goes_once_in_the_order_written() {
     // The server is back: it goes, the next one of its chat waits for it, and says so.
     chat.apply(&snapshot(&[("t1", "one"), ("t2", "two")], json!([])));
     assert_eq!(held(&chat).len(), 3, "a snapshot settles none of them");
-    chat.go("a");
+    chat.go("a", NOW);
     assert_eq!(of(&chat, "a").receipt, None);
     assert!(!of(&chat, "a").cancellable);
     assert_eq!(
         of(&chat, "b").reason.as_deref(),
         Some("It goes after the ones before it.")
     );
-    chat.went_to("a");
+    chat.went_to("a", NOW);
     chat.apply(&json!({"type": "sent", "client_id": "a", "id": "20000"}));
     assert_eq!(of(&chat, "a").id, "20000");
     assert!(!held(&chat).contains(&"a".to_owned()));
@@ -90,7 +92,7 @@ fn a_message_kept_through_a_restart_goes_as_it_was_written() {
     let mut chat = online();
     write(&mut chat, "a", "t1", 10);
     // Its photo was going up as the app ended.
-    chat.go("a");
+    chat.go("a", NOW);
     let later = restarted(&chat);
     let [one] = &later.held()[..] else {
         panic!("one waits")
@@ -101,11 +103,13 @@ fn a_message_kept_through_a_restart_goes_as_it_was_written() {
         one.frame.get("attachments").is_none(),
         "its bytes are the app's"
     );
-    // Written, and nothing heard since: only that is not confirmed.
-    chat.went_to("a");
+    // Written, and nothing heard since: it goes again.
+    chat.went_to("a", NOW);
     let later = restarted(&chat);
-    assert!(later.held().is_empty());
-    assert_eq!(of(&later, "a").delivery, Some(Delivery::Failed));
+    assert_eq!(held(&later), ["a"]);
+    assert_eq!(later.ago("a", NOW + 5), Some(5));
+    let a = of(&later, "a");
+    assert!(a.delivery == Some(Delivery::Sending) && !a.is_held());
 }
 
 #[test]
@@ -121,7 +125,7 @@ fn a_message_written_behind_waiting_ones_waits_its_turn() {
         assert_eq!(chat.hold_behind(id), waits);
     }
     // One that goes again keeps its place before those written after it.
-    chat.go("a");
+    chat.go("a", NOW);
     chat.add_outgoing("a", &json!({"topic": "t1", "ts": 99, "text": "a"}));
     assert!(!chat.hold_behind("a"));
     assert!(chat.hold("a"));
@@ -135,8 +139,8 @@ fn a_waiting_message_is_taken_back_and_a_refused_one_fails() {
     write(&mut chat, "b", "t1", 11);
     chat.discard("a");
     assert!(chat.find_send("a").is_none());
-    chat.go("b");
-    chat.went_to("b");
+    chat.go("b", NOW);
+    chat.went_to("b", NOW);
     chat.apply(&json!({"type": "send_failed", "client_id": "b", "message": "Unknown topic"}));
     let b = of(&chat, "b");
     assert_eq!(b.delivery, Some(Delivery::Failed));
@@ -147,20 +151,257 @@ fn a_waiting_message_is_taken_back_and_a_refused_one_fails() {
     );
 }
 
-#[test]
-fn one_written_before_and_never_answered_does_not_wait() {
+/// A server that judges a message by its `ago_ms`, or one from before that.
+fn at(judges: bool) -> Chat {
     let mut chat = online();
+    let features = json!({"send_age": judges, "personal_hub": false, "narration": false,
+        "narration_rewrite": false, "voice_max_seconds": 300});
+    chat.apply(&json!({"type": "features", "seq": 2, "features": features}));
+    assert_eq!(chat.state.features.send_age, judges);
+    chat
+}
+
+/// Writes `a` to the server, and hears that it has it as message 20000.
+fn answered(chat: &mut Chat) {
+    write(chat, "a", "t1", 10);
+    assert!(chat.go("a", NOW));
+    chat.went_to("a", NOW);
+    chat.apply(&json!({"type": "sent", "client_id": "a", "id": "20000"}));
+}
+
+#[test]
+fn a_message_goes_at_each_connection_until_its_outcome() {
+    for ends in [
+        json!({"type": "outcome", "topic": "t1", "id": "20000", "outcome": "accepted", "seq": 9}),
+        json!({"type": "receipt", "topic": "t1", "id": "20000", "receipt": "cancelled", "seq": 9}),
+        json!({"type": "sent", "client_id": "a", "id": "20000", "outcome": "accepted"}),
+    ] {
+        let mut chat = at(true);
+        answered(&mut chat);
+        assert!(held(&chat).is_empty(), "once a connection");
+        for _ in 0..2 {
+            chat.fail_unconfirmed_except(&[]);
+            assert_eq!(held(&chat), ["a"]);
+            assert!(
+                !of(&chat, "a").is_held(),
+                "the server has it: no Cancel here"
+            );
+            assert!(chat.go("a", NOW + 1));
+            chat.went_to("a", NOW + 1);
+            chat.apply(&json!({"type": "sent", "client_id": "a", "id": "20000"}));
+        }
+        assert_eq!(chat.ago("a", NOW + 9), Some(9), "since it first went");
+        chat.apply(&ends);
+        assert!(!chat.keeps("a"), "{ends}");
+        chat.fail_unconfirmed_except(&[]);
+        assert!(held(&chat).is_empty());
+        assert_eq!(chat.list("t1").len(), 1);
+    }
+}
+
+#[test]
+fn the_servers_copy_of_a_message_is_kept_like_it() {
+    let mut chat = at(true);
     write(&mut chat, "a", "t1", 10);
-    chat.went_to("a");
-    chat.fail_unconfirmed_except(&[]);
-    // Send again, offline: the first may have run.
-    chat.discard("a");
-    chat.add_outgoing("a", &json!({"topic": "t1", "ts": 12, "text": "a"}));
-    chat.keep_send(
-        "a",
-        &json!({"type": "send", "client_id": "a", "topic": "t1"}),
+    chat.go("a", NOW);
+    chat.went_to("a", NOW);
+    let copy = |id: &str, outcome: Value| {
+        json!({"type": "message", "seq": id.parse::<u64>().unwrap(), "message": {"id": id, "topic": "t1", "from": "owner", "ts": 10,
+            "kind": "text", "text": "a", "format": "plain", "client_id": "a", "outcome": outcome}})
+    };
+    chat.apply(&copy("20000", Value::Null));
+    let mut later = restarted(&chat);
+    assert_eq!(held(&later), ["a"]);
+    // Lost there, it ran as another message: still one here.
+    later.go("a", NOW);
+    later.went_to("a", NOW);
+    later.apply(&copy("20001", json!("accepted")));
+    assert!(!later.keeps("a"));
+    assert_eq!(later.list("t1").len(), 1);
+    assert_eq!(of(&later, "a").id, "20001");
+}
+
+#[test]
+fn a_message_the_server_says_it_lost_goes_on_the_same_connection() {
+    for judges in [true, false] {
+        let mut chat = at(judges);
+        answered(&mut chat);
+        let lost =
+            json!({"type": "lost", "sends": [{"client_id": "a", "id": "20000", "topic": "t1"}]});
+        chat.apply(&lost);
+        assert_eq!(held(&chat), ["a"]);
+        assert_eq!(of(&chat, "a").delivery, Some(Delivery::Sending));
+        // One whose files are gone says so.
+        chat.fail_local("a", "Its file is gone");
+        assert_eq!(of(&chat, "a").delivery, Some(Delivery::Failed));
+    }
+}
+
+/// As after the owner stopped it, or from an earlier version: nothing here says it still goes.
+#[test]
+fn a_lost_message_this_device_does_not_keep_shows_as_not_sent() {
+    let mut chat = online();
+    let copy = json!({"id": "20000", "topic": "t1", "from": "owner", "ts": 9, "kind": "text",
+                      "format": "plain", "text": "old", "client_id": "a"});
+    chat.apply(&json!({"type": "message", "seq": 90, "message": copy}));
+    assert!(!chat.keeps("a"));
+    chat.apply(
+        &json!({"type": "lost", "sends": [{"client_id": "a", "id": "20000", "topic": "t1"}]}),
     );
-    assert!(!chat.hold("a"));
+    assert!(held(&chat).is_empty());
+    let message = of(&chat, "a");
+    assert_eq!(message.delivery, Some(Delivery::Failed));
+    assert_eq!(message.error.as_deref(), Some("Not sent"));
+    assert!(!message.may_run_twice() && message.offers_send_again());
+}
+
+#[test]
+fn one_that_may_have_arrived_waits_for_the_owner_and_then_goes_as_new() {
+    let mut chat = at(true);
+    write(&mut chat, "a", "t1", 10);
+    chat.go("a", NOW);
+    chat.went_to("a", NOW);
+    chat.fail_unconfirmed_except(&[]);
+    chat.go("a", NOW);
+    chat.apply(&json!({"type": "send_failed", "client_id": "a", "unsure": true, "message": "It may have arrived."}));
+    let a = of(&chat, "a");
+    assert_eq!(a.error.as_deref(), Some("Not confirmed"));
+    assert!(a.may_run_twice() && a.offers_send_again());
+    let mut chat = restarted(&chat);
+    assert!(held(&chat).is_empty());
+    assert!(chat.again("a", NOW));
+    assert_eq!(held(&chat), ["a"]);
+    assert_eq!(chat.held()[0].frame["mentions"][0]["id"], "x");
+    assert_eq!(
+        chat.ago("a", NOW),
+        None,
+        "the owner's word, not the clock's"
+    );
+}
+
+#[test]
+fn a_server_that_cant_judge_a_message_gets_it_within_a_day_as_the_same_device() {
+    let hour = 60 * 60 * 1000;
+    for (later, device, goes) in [
+        (22 * hour, "d1", true),
+        (24 * hour, "d1", false),
+        (-hour, "d1", false),
+        (hour, "d2", false),
+    ] {
+        for judges in [true, false] {
+            let mut chat = at(judges);
+            write(&mut chat, "a", "t1", 10);
+            chat.go("a", NOW);
+            chat.went_to("a", NOW);
+            chat.fail_unconfirmed_except(&[]);
+            chat.state.device = Some(device.into());
+            assert_eq!(
+                chat.go("a", NOW + later),
+                goes || judges,
+                "{later} {device}"
+            );
+            let failed = of(&chat, "a").delivery == Some(Delivery::Failed);
+            assert_eq!(failed, !(goes || judges));
+            if failed {
+                // As the owner sends it again it goes, and may run twice.
+                assert!(of(&chat, "a").may_run_twice());
+                assert!(chat.again("a", NOW + later) && chat.go("a", NOW + later));
+            }
+        }
+    }
+    // What it took is not asked again: it says itself what it lost.
+    let mut chat = at(false);
+    answered(&mut chat);
+    chat.fail_unconfirmed_except(&[]);
+    assert!(held(&chat).is_empty());
+}
+
+/// Writes `a` at this connection, which ends with no answer.
+fn broke(chat: &mut Chat) {
+    assert_eq!(held(chat), ["a"]);
+    assert!(chat.go("a", NOW));
+    chat.went_to("a", NOW);
+    chat.fail_unconfirmed_except(&[]);
+}
+
+#[test]
+fn a_message_that_ends_each_connection_goes_three_times_and_then_waits_for_the_owner() {
+    let mut chat = at(true);
+    write(&mut chat, "a", "t1", 10);
+    broke(&mut chat);
+    broke(&mut chat);
+    // Any answer begins the count anew.
+    chat.go("a", NOW);
+    chat.went_to("a", NOW);
+    chat.apply(&json!({"type": "sent", "client_id": "a", "id": "20000"}));
+    chat.apply(&json!({"type": "lost", "sends": [{"client_id": "a"}]}));
+    broke(&mut chat);
+    broke(&mut chat);
+    write(&mut chat, "b", "t1", 11);
+    // Also over the app's end.
+    let mut chat = restarted(&chat);
+    assert!(chat.go("a", NOW));
+    chat.went_to("a", NOW);
+    assert_eq!(chat.fail_unconfirmed_except(&[]), ["a"]);
+    let a = of(&chat, "a");
+    assert_eq!(
+        (a.delivery, a.error.as_deref()),
+        (Some(Delivery::Failed), Some("Not confirmed"))
+    );
+    assert!(!a.may_run_twice(), "its server knows when it first went");
+    assert_eq!(held(&chat), ["b"], "those behind it go");
+    // The owner's word gives it as many again.
+    assert!(chat.again("a", NOW + 5));
+    assert_eq!(chat.ago("a", NOW + 5), Some(5));
+    chat.discard("b");
+    broke(&mut chat);
+    assert_eq!(held(&chat), ["a"]);
+}
+
+#[test]
+fn one_the_server_took_is_not_said_to_be_unconfirmed_when_it_forgot_it() {
+    for outcome in ["queued", "delivered"] {
+        let mut chat = at(true);
+        answered(&mut chat);
+        if outcome == "delivered" {
+            chat.apply(&json!({"type": "delivered", "topic": "t1", "id": "20000", "seq": 9}));
+        }
+        let was = of(&chat, "a").delivery;
+        chat.fail_unconfirmed_except(&[]);
+        assert!(chat.go("a", NOW));
+        chat.went_to("a", NOW);
+        chat.apply(&json!({"type": "send_failed", "client_id": "a", "unsure": true, "message": "It may have arrived."}));
+        let a = of(&chat, "a");
+        assert_eq!((a.delivery, a.error.as_deref()), (was, None), "{outcome}");
+        assert!(held(&chat).is_empty() && chat.keeps("a"));
+    }
+}
+
+#[test]
+fn a_written_message_whose_chat_is_gone_shows_and_goes_elsewhere_only_as_the_owner_says() {
+    for taken in [false, true] {
+        let mut chat = at(true);
+        if taken {
+            answered(&mut chat);
+        } else {
+            write(&mut chat, "a", "t1", 10);
+            chat.go("a", NOW);
+            chat.went_to("a", NOW);
+        }
+        chat.fail_unconfirmed_except(&[]);
+        chat.apply(&snapshot(&[("t2", "two")], json!([])));
+        assert_eq!(chat.unplaced().len(), 1, "taken: {taken}");
+        let mut discarded = chat.copied();
+        discarded.discard("a");
+        assert!(discarded.unplaced().is_empty() && discarded.find_send("a").is_none());
+        chat.place("a", "t2", "b");
+        assert!(chat.unplaced().is_empty() && held(&chat).is_empty());
+        let b = of(&chat, "b");
+        assert_eq!(b.error.as_deref(), Some("Not confirmed"));
+        assert!(b.may_run_twice() && b.receipt.is_none());
+        assert!(chat.again("b", NOW));
+        assert_eq!(chat.held()[0].frame["topic"], "t2");
+    }
 }
 
 #[test]
@@ -208,7 +449,7 @@ fn a_chat_deleted_by_an_event_leaves_what_the_server_never_confirmed() {
     let mut chat = online();
     write(&mut chat, "waits", "t1", 10);
     chat.add_outgoing("went", &json!({"topic": "t1", "ts": 11, "text": "went"}));
-    chat.went_to("went");
+    chat.went_to("went", NOW);
     let deleted =
         json!({"type": "events", "events": [{"type": "topic_deleted", "seq": 2, "topic": "t1"}]});
     chat.apply(&deleted);
@@ -240,19 +481,19 @@ fn a_message_saved_as_it_changed_is_there_once_whatever_its_chat_was_saved_with(
     let mut later = restarted(&chat);
     later.load_send("a", unsent.as_deref());
     assert_eq!(held(&later), ["a"]);
-    // It went since, as the chat knows: it doesn't go again by itself.
-    chat.went_to("a");
+    // It went since, as the chat knows.
+    chat.went_to("a", NOW);
     let went = chat.save_send("a");
     let mut later = restarted(&chat);
     later.load_send("a", unsent.as_deref());
-    assert!(held(&later).is_empty());
+    assert_eq!(later.ago("a", NOW), Some(0));
     // Or as only the later copy knows.
     let mut later = restarted(&before);
     later.load_send("a", unsent.as_deref());
     later.load_send("a", went.as_deref());
     later.fail_unconfirmed_except(&[]);
-    assert!(held(&later).is_empty());
-    assert_eq!(of(&later, "a").delivery, Some(Delivery::Failed));
+    assert_eq!(held(&later), ["a"]);
+    assert_eq!(later.ago("a", NOW), Some(0));
 }
 
 #[test]
@@ -277,7 +518,7 @@ fn a_message_saved_before_its_chat_got_a_new_id_waits_in_the_chat_it_is_in() {
 fn a_refusal_is_kept_though_its_chat_was_saved_as_the_message_went() {
     let mut chat = online();
     write(&mut chat, "a", "t1", 10);
-    chat.went_to("a");
+    chat.went_to("a", NOW);
     let mut later = restarted(&chat);
     chat.apply(&json!({"type": "send_failed", "client_id": "a", "message": "Refused"}));
     later.load_send("a", chat.save_send("a").as_deref());

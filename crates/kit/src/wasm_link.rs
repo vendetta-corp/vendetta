@@ -181,7 +181,7 @@ pub fn request_busy_pause(tries: u32) -> Option<f64> {
 pub fn request_words() -> String {
     use crate::requests::*;
     serde_json::json!({"offline": OFFLINE, "timedOut": TIMED_OUT, "dropped": DROPPED,
-                       "againOnce": AGAIN_ONCE, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
+                       "againOnce": AGAIN_ONCE, "againTwice": AGAIN_TWICE, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
     .to_string()
 }
 

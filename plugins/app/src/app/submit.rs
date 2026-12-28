@@ -401,6 +401,13 @@ impl Hub {
         row: Option<wire::Message>,
     ) -> Result<String> {
         let mut state = self.lock();
+        // Two connections may bring one send at once: the first runs it.
+        if let Some(
+            ledger::Outcome::Sent { message, .. } | ledger::Outcome::Queued { message, .. },
+        ) = (input.device.as_deref()).and_then(|device| state.command(device, &input.client_id))
+        {
+            return Ok(message);
+        }
         let destination = state
             .destination(input.topic.as_deref())
             .context("Unknown or deleted app topic")?;

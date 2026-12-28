@@ -9,6 +9,8 @@ const LIMITS = JSON.parse(kit.uploadLimits()) as { maxUpload: number; maxInline:
 export const MAX_UPLOAD = LIMITS.maxUpload;
 /** A file's most bytes sent inline, in the message itself; larger ones upload. */
 export const MAX_INLINE = LIMITS.maxInline;
+/** Most bytes a message carries inline in all: as base64, with its words, it still fits a frame. */
+const MAX_INLINE_TOTAL = 32 * 1024 * 1024;
 /** Most bytes a message's uploads carry together. */
 export const MAX_MESSAGE_UPLOADS = LIMITS.maxMessageUploads;
 
@@ -20,6 +22,11 @@ export function videoMime(file: { name: string; type: string }): string | undefi
 /** Whether an attachment uploads before its message: a video, or a file too large to go inline. */
 export function uploads(a: { kind: string; data: { size: number } }): boolean {
   return kit.uploadUploads(a.kind, a.data.size);
+}
+
+/** Whether these attachments carry more inline than one message can. */
+export function overInline(attachments: { kind: string; data: { size: number } }[]): boolean {
+  return attachments.reduce((sum, a) => sum + (uploads(a) ? 0 : a.data.size), 0) > MAX_INLINE_TOTAL;
 }
 
 /** One piece of a file as base64, read on its own. */

@@ -239,6 +239,7 @@ impl Shared {
                 && self.worker_outdated.load(Ordering::Relaxed),
             // Each connection's session says so for its own.
             deflate_stream: false,
+            send_age: true,
         }
     }
 }

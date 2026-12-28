@@ -1,5 +1,5 @@
 // A send Vendetta lost in a restart goes again with its photo; a send pending as the page
-// closed reads Not confirmed after a reload. Dropped sends: src/ui/unconfirmed.test.tsx.
+// closed goes by itself after a reload. Dropped sends: src/ui/unconfirmed.test.tsx.
 import { expect } from "@playwright/test";
 import { MOCK, open, test } from "./helpers";
 
@@ -29,7 +29,7 @@ test("a send Vendetta lost in a restart goes again with its photo, under its own
   await fetch(`${MOCK}/lost`);
   // The agent got it this time, and answers.
   await expect(page.locator(".message").filter({ hasText: "Here is my answer to Keep this" })).toBeVisible({ timeout: 15_000 });
-  await expect(kept.getByRole("img", { name: "Delivered" })).toBeVisible();
+  await expect(kept.getByRole("img", { name: "Accepted" })).toBeVisible();
   await expect(kept).toHaveCount(1);
   await expect(kept.locator("img")).toHaveCount(1);
   expect(await photos()).toHaveLength(2);
@@ -37,7 +37,7 @@ test("a send Vendetta lost in a restart goes again with its photo, under its own
   expect(ids).toEqual([ids[0], ids[0]]);
 });
 
-test("a send still waiting when the page closed reads Not confirmed after a reload", async ({ page }) => {
+test("a send still waiting when the page closed goes by itself after a reload, and shows once", async ({ page }) => {
   await open(page, "#/topic/t4");
   // Vendetta answers in 6 s: the page reloads before then.
   await fetch(`${MOCK}/delay?request=send&ms=6000`);
@@ -54,5 +54,9 @@ test("a send still waiting when the page closed reads Not confirmed after a relo
   await expect.poll(saved).toContain("Sent as the tab closed");
   await fetch(`${MOCK}/delay?request=send&ms=0`);
   await page.reload();
-  await expect(mine(page, "Sent as the tab closed").locator(".failed-mark")).toContainText("Not confirmed", { timeout: 3_000 });
+  const sent = mine(page, "Sent as the tab closed");
+  await expect(page.locator(".message").filter({ hasText: "Here is my answer to Sent as the tab closed" })).toBeVisible({ timeout: 15_000 });
+  await expect(sent).toHaveCount(1);
+  await expect(sent.locator(".failed-mark")).toHaveCount(0);
+  expect(new Set(await heard()).size).toBe(1);
 });

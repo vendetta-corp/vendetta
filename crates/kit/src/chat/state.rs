@@ -35,6 +35,8 @@ pub struct Features {
     pub voice_max_seconds: Option<u32>,
     pub web_push_key: Option<String>,
     pub admin: bool,
+    /// It judges a send that comes again by its `ago_ms`.
+    pub send_age: bool,
 }
 
 impl Features {
@@ -48,6 +50,7 @@ impl Features {
         }
         self.web_push_key = features.web_push_key;
         self.admin = features.admin;
+        self.send_age = features.send_age;
     }
 }
 
@@ -261,7 +264,10 @@ fn unconfirmed_alone<S: serde::Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     let kept = unclaimed.iter().filter_map(|(key, held)| {
-        let waiting: Vec<&Message> = held.iter().filter(|m| m.is_unconfirmed()).collect();
+        let waiting: Vec<&Message> = held
+            .iter()
+            .filter(|m| m.is_unconfirmed() || m.keeps())
+            .collect();
         (!waiting.is_empty()).then_some((key, waiting))
     });
     serializer.collect_map(kept)

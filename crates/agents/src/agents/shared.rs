@@ -36,6 +36,8 @@ pub const PINS: &str = "pins";
 /// The deletions that wait for a worker that is off, which only the coordinator changes
 /// (`waiting_deletions.rs`).
 pub const DELETIONS: &str = "deletions";
+/// Where the chats live that were moved from or to this worker (`homes.rs`).
+pub const HOMES: &str = "homes";
 
 /// How often a change made from a stale copy is made again.
 const TRIES: usize = 5;
@@ -562,6 +564,7 @@ pub fn received(name: &str, version: u64, value: &Value) {
             .map(|pins| received_as(crate::agents::pins::store(), PINS, &id, version, &pins)),
         DELETIONS => serde_json::from_value(value.clone())
             .map(|told| crate::agents::waiting_deletions::received(&id, told)),
+        HOMES => serde_json::from_value(value.clone()).map(crate::agents::homes::received),
         _ => return,
     };
     if let Err(error) = parsed {

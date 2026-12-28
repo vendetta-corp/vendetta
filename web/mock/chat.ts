@@ -285,7 +285,7 @@ export function handleSend(ws: any, frame: J) {
     const after = kind === "voice" ? 1000 : 400;
     later(() => receipt(owner, "waiting"), after);
     later(() => owner.receipt === "waiting" && receipt(owner, "read"), after + 900);
-  }
+  } else later(() => emit({ type: "outcome", topic, id: owner.id, outcome: "accepted" }), 400);
   // A prompt to a conversation that is not running resumes it first, as messaging does: starting, then the turn.
   if (topic && topics[topic].state === "exited") {
     if (resumesSandbox) {

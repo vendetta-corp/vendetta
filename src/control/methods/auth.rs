@@ -229,6 +229,13 @@ impl Control {
         self
     }
 
+    /// As the owner at their terminal: what this test process writes is not its worker's own.
+    #[cfg(test)]
+    pub(crate) fn by_owner(mut self) -> Self {
+        self.saved_owners = Some(true);
+        self.owner(Owner::Always)
+    }
+
     /// A control that acts as the owner, for what the owner approved an
     /// agent's asking to run (`owner_run.rs`).
     pub(crate) fn as_owner(&self) -> Self {

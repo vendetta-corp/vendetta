@@ -5,6 +5,8 @@ use std::path::Path;
 use vendetta_kit::chat::{Chat, ChatReport, Effect};
 use vendetta_kit::models::{Delivery, Sender};
 
+const NOW: i64 = 1_800_000_000_000;
+
 fn projection(chat: &Chat) -> Value {
     let state = &chat.state;
     let topics: Vec<Value> = state
@@ -331,7 +333,7 @@ fn set_aside() -> Chat {
     let mut chat = Chat::new();
     chat.apply(&desk);
     chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
-    chat.went_to("c1");
+    chat.went_to("c1", NOW);
     let mut coordinator = snapshot("coordinator", 0..0, false);
     coordinator["topics"][0]["id"] = json!("t2");
     chat.apply(&coordinator);
@@ -383,7 +385,7 @@ fn a_send_may_run_twice_only_where_another_server_had_it_and_nothing_confirmed_i
     chat.apply(&snapshot("a", 100..101, false));
     chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
     let twice = |chat: &Chat| chat.find_local("c1").unwrap().may_run_twice();
-    chat.went_to("c1");
+    chat.went_to("c1", NOW);
     chat.fail_unconfirmed_except(&[]);
     assert!(!twice(&chat), "its server knows its ID");
     chat.discard("c1");
@@ -407,7 +409,7 @@ fn a_send_may_run_twice_only_where_another_server_had_it_and_nothing_confirmed_i
     assert!(twice(&chat));
     // Sent again here, which refuses it: desk's may still have run.
     let refused = json!({"type": "send_failed", "client_id": "c1", "message": "Unknown topic"});
-    chat.went_to("c1");
+    chat.went_to("c1", NOW);
     chat.apply(&refused);
     assert!(twice(&chat));
     assert_eq!(again(&mut chat), "Not confirmed");
@@ -415,7 +417,7 @@ fn a_send_may_run_twice_only_where_another_server_had_it_and_nothing_confirmed_i
     let mut here = Chat::new();
     here.apply(&snapshot("a", 100..101, false));
     here.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
-    here.went_to("c1");
+    here.went_to("c1", NOW);
     here.apply(&refused);
     assert_eq!(again(&mut here), "Offline. Not sent.");
     assert!(!twice(&here));
@@ -429,7 +431,7 @@ fn a_send_written_after_it_reads_not_confirmed_keeps_that_it_went() {
     chat.apply(&snapshot("a", 100..101, false));
     chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
     chat.fail_unconfirmed_except(&[]);
-    chat.went_to("c1");
+    chat.went_to("c1", NOW);
     chat.fail_local("c1", "Offline. Not sent.");
     let sent = chat.find_local("c1").unwrap();
     assert_eq!(sent.error.as_deref(), Some("Not confirmed"));

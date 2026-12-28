@@ -242,7 +242,7 @@ extension AppModel {
         }
         if !photos.isEmpty || !spokenFiles.isEmpty { frame["attachments"] = .array(photos + spokenFiles) }
         Haptics.send()
-        // What it sends is kept with the marks: here, only that it never went.
+        // What it sends is kept with the marks: here, only that it is not seen to have arrived.
         change { $0.keepSend(clientId: clientId, frame: [:]) }
         keep(clientId)
         if waits(clientId, files: false) { return true }
@@ -323,7 +323,6 @@ extension AppModel {
     }
 
     func failLocal(clientId: String, message: String) {
-        unanswered[clientId] = nil
         change { $0.failLocal(clientId: clientId, why: message) }
         keep(clientId)
         Haptics.error()
@@ -335,10 +334,9 @@ extension AppModel {
 
     static let sendDropped = "The connection dropped before Vendetta confirmed it. Check the chat before sending again."
 
-    /// Whether Send again may run a message twice: another server had it and never
-    /// confirmed it, or this one would not know it again.
+    /// Whether Send again may run a message twice: Vendetta could not say whether it arrived.
     func mayRunTwice(_ message: Message) -> Bool {
-        message.clientId.map { !knownAgain($0) || state.mayRunTwice(clientId: $0) } ?? false
+        message.clientId.map { state.mayRunTwice(clientId: $0) } ?? false
     }
 
     /// What Send again says first of a send nothing confirmed.
@@ -349,6 +347,7 @@ extension AppModel {
     /// Keeps the app running in the background until a send is answered, as
     /// long as the system allows.
     func holdAwake(_ clientId: String) {
+        guard sendsOut[clientId] == nil else { return }
         // The task ends itself when its time is up, even with the model gone.
         let held = HeldTask()
         held.id = UIApplication.shared.beginBackgroundTask(withName: "Send") { [weak self] in
@@ -372,22 +371,16 @@ extension AppModel {
     }
 
     /// Sends a failed or refused message again. A failed one goes under its
-    /// own client ID, as it first went, so Vendetta runs it at most once,
-    /// replacing it only once its copy is on its way: one whose attachments
-    /// are gone stays as it was, never dropped. A refused one stays as it
-    /// was and goes as a new message.
+    /// own client ID, as it first went, so Vendetta runs it at most once: one
+    /// whose attachments are gone stays as it was, never dropped. A refused
+    /// one stays as it was and goes as a new message.
     func resend(_ message: Message) {
         // One refused for its sandbox says why instead.
         guard message.offersSendAgain else { return }
         switch message.delivery {
         case .failed:
-            guard let client = message.clientId else { return }
-            if let why = sendAgain(message, client: client) {
-                toast = Toast(text: why, isError: true)
-            } else if uploadSends[client]?.cancelled == true {
-                uploadSends[client]?.cancelled = nil
-                saveUploadSends()
-            }
+            guard let client = message.clientId, !refusedUnreachable(message.topic) else { return }
+            if let why = sendAgain(message, client: client) { toast = Toast(text: why, isError: true) }
         case .rejected where message.marks != nil:
             // The rejected message stays as the server keeps it; the send goes again whole.
             _ = resendMarks(message)
@@ -404,47 +397,46 @@ extension AppModel {
         }
     }
 
-    /// Sends one of the owner's messages again under its own client ID, as it
-    /// first went: its words, reply, marks, and attachments as this device
-    /// kept them, with its uploads under the same IDs. Its old copy goes once
-    /// the new one is ready. Nil once it is on its way, else why not.
+    /// Sends a failed message again under its own client ID, as it first went, with what this device kept of it.
+    /// Nil once it goes, else why not.
     private func sendAgain(_ message: Message, client: String) -> String? {
-        let (topic, replyTo) = (message.topic, replied(message))
-        if message.pageMarks != nil { return "Send the marks again from their page." }
-        if message.marks != nil { return marksAgain(message, client: client) }
-        if message.blobs.isEmpty {
-            guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Nothing to send." }
-            guard !refusedUnreachable(topic) else { return toast?.text }
-            forget(client)
-            post(
-                text: message.text, topic: topic, replyTo: replyTo, progressItem: Self.progressReply(message),
-                mentions: Self.photoMentions(message.text, []), clientId: client)
-            return nil
-        }
-        // Kept on this device until Vendetta passes it on or it is discarded, across launches.
-        guard let attachments = localUploads[client] ?? savedAttachments(message) else {
+        if message.marks != nil {
+            guard keptMarks(message, client: client) != nil else { return Self.marksGone }
+        } else if !message.blobs.isEmpty, localUploads[client] == nil, savedAttachments(message) == nil {
             return "Its attachments are no longer on this iPhone."
         }
-        guard !refusedUnreachable(topic) else { return toast?.text }
-        forget(client)
-        post(
-            text: message.text, topic: topic, replyTo: replyTo, progressItem: Self.progressReply(message),
-            attachments: attachments, mentions: Self.photoMentions(message.text, attachments), clientId: client)
+        change { $0.again(clientId: client) }
+        guard state.keeps(clientId: client) else { return "Send the marks again from their page." }
+        if uploadSends[client]?.cancelled == true {
+            uploadSends[client]?.cancelled = nil
+            saveUploadSends()
+        }
+        Haptics.send()
+        if !isOnline { _ = waitForServer(client) }
+        keep(client)
+        scheduleSave()
+        sendWaiting()
         return nil
     }
 
-    /// A marked send again whole, under its own client ID: one that waited (`inPlace`) keeps its place in the chat.
-    /// Nil once it is on its way, else why not.
-    func marksAgain(_ message: Message, client: String, inPlace: Bool = false) -> String? {
+    static let marksGone = "Its marked pictures or recordings are no longer on this iPhone."
+
+    /// A marked send as this device kept it whole.
+    private func keptMarks(_ message: Message, client: String) -> (send: MarkSend, pictures: [(attachment: OutgoingAttachment, numbers: [Int])])? {
         guard var send = markSends[client],
             let pictures = savedMarkPictures(client, marks: send.shownMarks, topic: send.topic, audio: send.marked.filter(\.isAudioFile).map(\.id)),
             send.voices.allSatisfy({ blobs.url($0.clip.id) != nil })
-        else { return "Its marked pictures or recordings are no longer on this iPhone." }
+        else { return nil }
         // Its chat now, which another server may have named by another id.
         send.topic = message.topic
-        guard !refusedUnreachable(send.topic) else { return toast?.text }
-        if !inPlace { forget(client) }
-        postMarks(send, pictures: pictures, clientId: client)
+        return (send, pictures)
+    }
+
+    /// A marked send again whole, under its own client ID, in its place in the chat. Nil once it is on its way, else why not.
+    func marksAgain(_ message: Message, client: String) -> String? {
+        guard let kept = keptMarks(message, client: client) else { return Self.marksGone }
+        guard !refusedUnreachable(kept.send.topic) else { return toast?.text }
+        postMarks(kept.send, pictures: kept.pictures, clientId: client)
         return nil
     }
 
@@ -453,61 +445,16 @@ extension AppModel {
         state.find(message.topic, id: message.id)?.replyTo ?? message.replyTo
     }
 
-    /// The Progress item a message replied to, to reply to again.
-    static func progressReply(_ message: Message) -> ProgressReply? {
-        message.progressItem.map { ProgressReply(plan: $0.plan, item: $0.item, text: $0.text) }
-    }
-
-    /// Takes a message out of its chat before it goes again under its client
-    /// ID: a failed one is discarded, a sent one first failed here.
-    func forget(_ client: String) {
-        change { state in
-            var changes = Changes()
-            if let message = state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first,
-                message.delivery != .failed
-            {
-                changes = state.applying(.object(["type": "send_failed", "client_id": .string(client), "message": "Not sent"])).changes
+    /// Those a restart lost whose upload the owner cancelled stay so, or gone: the chat may show the lost copy again.
+    func keepCancelled(_ events: [JSON]) {
+        for lost in events.filter({ $0["type"] == "lost" }).flatMap({ $0["sends"].array ?? [] }) {
+            guard let client = lost["client_id"].string, let send = uploadSends[client], send.cancelled == true else { continue }
+            change { state in
+                var changes = state.failLocal(clientId: client, why: Self.uploadCancelled)
+                if send.uploads.isEmpty { changes.formUnion(state.discard(clientId: client)) }
+                return changes
             }
-            changes.formUnion(state.discard(clientId: client))
-            return changes
-        }
-    }
-
-    /// The sends a restart lost (`lost`), each sent again once under its own
-    /// client ID with its attachments; one this device can no longer send
-    /// shows as not sent, with why. One already on its way here is left to go,
-    /// its files first (`lostUploading`); one whose upload the owner cancelled stays so.
-    func takeLost(_ events: [JSON]) {
-        var seen: Set<String> = []
-        for event in events where event["type"] == "lost" {
-            for lost in event["sends"].array ?? [] {
-                guard let client = lost["client_id"].string, seen.insert(client).inserted else { continue }
-                if uploadTasks[client] != nil {
-                    lostUploading.insert(client)
-                    continue
-                }
-                if let send = uploadSends[client], send.cancelled == true {
-                    // The chat may show the lost copy again: it stays cancelled, or gone.
-                    change { state in
-                        var changes = state.failLocal(clientId: client, why: Self.uploadCancelled)
-                        if send.uploads.isEmpty { changes.formUnion(state.discard(clientId: client)) }
-                        return changes
-                    }
-                    scheduleSave()
-                    continue
-                }
-                guard unanswered[client] == nil, !lostUnsendable.contains(client),
-                    let message = state.sent(clientId: client, in: lost["topic"].string)
-                        ?? state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first
-                else { continue }
-                guard let why = sendAgain(message, client: client) else { continue }
-                lostUnsendable.insert(client)
-                change {
-                    $0.applying(.object(["type": "send_failed", "client_id": .string(client), "message": "Not sent"])).changes
-                }
-                toast = Toast(text: "Vendetta restarted before your message reached its agent. \(why)", isError: true)
-                scheduleSave()
-            }
+            scheduleSave()
         }
     }
 
@@ -630,10 +577,7 @@ extension AppModel {
             cancelUploads(send.uploads)
             saveUploadSends()
         }
-        unanswered[client] = nil
         localUploads[client] = nil
-        lostUploading.remove(client)
-        forgetAttempt(client)
         change { $0.place(clientId: client, in: topic, as: next) }
         keep(next)
         keep(client)
@@ -659,9 +603,6 @@ extension AppModel {
         }
         change { $0.discard(clientId: client) }
         keep(client)
-        unanswered[client] = nil
-        lostUploading.remove(client)
-        forgetAttempt(client)
         localUploads[client] = nil
         release(message)
         releaseHeld(client)

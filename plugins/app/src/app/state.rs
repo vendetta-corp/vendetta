@@ -269,7 +269,10 @@ impl State {
 
     /// Writes the chats' file, synced soon after (`saves.rs`).
     pub(super) fn save(&self) -> Result<()> {
-        self.saves.save(&serde_json::to_vec(&self.persisted)?)
+        self.saves.save(&serde_json::to_vec(&super::Written {
+            persisted: &self.persisted,
+            saved_ms: crate::app_devices::now_ms(),
+        })?)
     }
 
     /// What waits for the chats' file to be synced, without this lock.

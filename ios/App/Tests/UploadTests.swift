@@ -439,8 +439,7 @@ final class UploadTests: XCTestCase {
         await model.session?.reconnect()
         let failed = await wait { self.message(model, "gone files")?.delivery == .failed }
         XCTAssertTrue(failed)
-        XCTAssertEqual(message(model, "gone files")?.error, "Not sent")
-        XCTAssertEqual(model.toast?.text, "Vendetta restarted before your message reached its agent. Its attachments are no longer on this iPhone.")
+        XCTAssertEqual(message(model, "gone files")?.error, "Its attachments are no longer on this iPhone.")
         XCTAssertEqual(sends(client).count, 1)
     }
 

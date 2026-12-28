@@ -2627,7 +2627,7 @@ and its own methods below, and refuses the rest.
 
 | Method | Callers | Result |
 |---|---|---|
-| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?, web_address?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none, with the web app's address its links open at. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
+| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?, web_address?, awaits_homes_ms?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none, with the web app's address its links open at. `awaits_homes_ms` is how long, just started or linked, it still waits to hear [which of its chats moved](#chats-that-moved). Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
 | `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, state: "linked"\|"needs_update"\|"unreachable", awaited?, last_seen_ms, version, revision?, build, outdated, app_url?, icon?, run?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `awaited: true`: linked as the coordinator last stopped and not back yet, for 30 s after its start at most. `needs_update`: linked by a link protocol older than 12. The coordinator still tells it its update and its [proxies](#the-coordinators-proxies)', but no other worker reaches it, nor it them: a call to it or of its own is refused `worker_unreachable: NAME needs the update`, and no listing has it. A worker whose coordinator is the older one sends it no call: `coordinator_unreachable: the coordinator needs the update`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. `run`: set for a [run](#hosts)'s worker, its kind as `list_projects` gives it: what its agents' chats show. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
 | `worker_set_icon {id, icon?}` | the owner | `{}`: sets worker `id`'s icon, none for its default; refused `invalid icon:` outside the set and not one emoji. The coordinator keeps it in its registry; a worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. Event `workers`. |
 | `plugin_installs {}` | the owner, at their terminal (no agent or plugin), on a worker | `{version, entries: [{id, plugin, source, commit, asks, confirmed, retry?, workers: [{id, name, state}]}]}`: the coordinator's [fleet installs](coordinator.md#installing-plugins-on-every-worker), one entry per plugin, source (without user info), commit, and asks some worker's config turns on and lacks. `state` is `{state: "needs_confirm"\|"installing"\|"installed"}`, `{state: "failed", reason}`, or `{state: "keeps", source}`; `commit` is empty where no worker could read one. A worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. `vendetta plugin fleet list` prints those unconfirmed or failed somewhere. |
@@ -2666,7 +2666,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-A link speaks link protocol 6 to 13 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+A link speaks link protocol 6 to 14 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
 that range is refused. The coordinator works with workers over 12 alone (`WORKERS_PROTOCOL`): one that
 speaks an older one is linked for its update.
 
@@ -2879,17 +2879,42 @@ in it; the file ends there, so what was after `from` goes. `modified` comes with
 with `log_session_looked {chat, files, left_out}`, answered `{taken}`: how many it has, shared ones too, and how
 many of them the copy has not whole, as one that could not be read.
 
-Another of the owner's own workers gets a chat's copy, for the chat to go on there. `log_copy_of
-{worker, chat}` answers `{copy}`, null where `worker`'s copy has no such chat, else `{files, folder,
-shared, missing, left_out}`: its own files, the project's folder it names and the files there, each as in
+The worker a chat [moves](#chats-that-moved) to gets its copy, that of the worker it leaves, while the move goes on;
+any other is refused `chat_moved`. `log_copy_of {conversation}` answers `{copy}`, null where there is none, else
+`{files, folder, shared, missing, left_out}`: its own files, the project's folder it names and the files there, each as in
 `log_session_at`, and the numbers of the messages and replies the log has after the last one in the
 transcript, null where that cannot be told. A message that waits, or was given and not read yet, has no number
 and is never in `missing`. `left_out` is how many files were not there whole at its worker's last look, null
 where that worker does not say. The copy is whole when each file has its `modified`, `missing` is empty, and
-`left_out` is 0. `log_copy_pieces {worker, chat, folder?, name}` answers as
-`log_session_pieces` does. `log_copy_part {worker, chat, folder?, name, from}` answers `{pieces, data}`: the
+`left_out` is 0. `log_copy_pieces {conversation, folder?, name}` answers as
+`log_session_pieces` does. `log_copy_part {conversation, folder?, name, from}` answers `{pieces, data}`: the
 pieces from `from` on, up to 512 KiB of them, `data` each one's gzip after the other in base64; none at the
 file's end, and `pieces` null where no piece starts at `from`.
+
+#### Chats that moved
+
+The coordinator keeps where each conversation lives that moved to another of the owner's own workers; one with no record
+lives where its key says. A record is `{conversation, home, term, state, past}`: its key without a worker's, the worker it
+lives at or moves to, one more with every change of that, `moving` or `settled`, and the workers it lived at before.
+
+`home_move {chat, to, term, knowing?}` has `chat`, a worker's conversation key, move to worker `to`, and answers the record.
+`term` is the one the caller knows, 1 with no record: with an older one it is refused `chat_moved`, but for the same move
+asked again. Both workers must be the owner's own and have linked with link protocol 14 last, else `worker_unreachable`. The
+copy is looked at before anybody hears of the move: one that surely lacks files or messages is refused `copy_lacks`, saying
+how many, and one of which it can't be told `copy_unclear`. With that code as `knowing`, the owner having been told, it moves
+all the same. While it moves, nobody writes to it. Back to the worker it leaves gives the move up, and it lives there again at
+once; a third is refused. `home_settle {conversation, term}` is the new home's word that it has all of it. A chat deleted at
+the worker it leaves moves no more.
+
+A worker is told the records of the chats it has or had, before anything else on a link and at each change, as `shared` with
+`store: "homes"`. What waits there for a chat that lives elsewhere is given to nobody; to write to it, or to resume it, is
+refused `chat_moved`, and its managers hear nothing of it from there. A worker just started or linked may not have heard yet:
+messages it took before then, and scheduled runs that go on with a conversation, wait for the coordinator's word, a minute at
+most (`coordinator_status`'s `awaits_homes_ms`). A worker told of no record, or of a lower term, for a chat it knows to live
+elsewhere keeps what it knows: the coordinator lost its file or has an older one. Moving the chat again, and back, brings it
+home, once the term is past the one that worker knows. A worker that can't read its copy at a start gives and starts nothing
+until it is told. What a worker fetched is removed once the chat lives there, or moves there no
+more.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;

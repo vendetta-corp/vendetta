@@ -67,16 +67,41 @@ pub(super) fn handle_send(
     let send: wire::SendRequest = read_frame(value, "Invalid send")?;
     let client_id = short_field(send.client_id.as_deref(), "Missing client message ID")?.to_owned();
     // The same send again, after a dropped link: its first result, run once.
-    if let Some(
-        crate::app::ledger::Outcome::Sent { message }
-        | crate::app::ledger::Outcome::Queued { message, .. },
-    ) = shared.hub.lock().command(device, &client_id)
-    {
+    use crate::app::ledger::{Outcome, UNSURE};
+    let known = shared.hub.lock().command(device, &client_id);
+    let known = match known {
+        Some(Outcome::Sent { message, outcome }) => Some((message, outcome)),
+        Some(Outcome::Queued { message, .. }) => Some((message, None)),
+        // One it lost runs again.
+        Some(_) => None,
+        None => {
+            let paired_ms = shared.store.paired_ms(device);
+            let hub = shared.hub.lock();
+            let forgotten =
+                (send.ago_ms).is_some_and(|ago_ms| hub.may_have_arrived(paired_ms, ago_ms));
+            // Its chat may still know what the ledger does not.
+            let sent = forgotten.then(|| hub.sent_as(&client_id)).flatten();
+            if forgotten && sent.is_none() {
+                return Ok(Some(wire::tagged(
+                    "send_failed",
+                    &wire::SendFailed {
+                        client_id,
+                        reason: None,
+                        unsure: true,
+                        message: UNSURE.to_owned(),
+                    },
+                )));
+            }
+            sent
+        }
+    };
+    if let Some((id, outcome)) = known {
         return Ok(Some(wire::tagged(
             "sent",
             &wire::Sent {
                 client_id,
-                id: message,
+                id,
+                outcome,
             },
         )));
     }
@@ -157,7 +182,14 @@ pub(super) fn handle_send(
         shared.hub.submit_reply(input, row)
     })();
     Ok(Some(match outcome {
-        Ok(id) => wire::tagged("sent", &wire::Sent { client_id, id }),
+        Ok(id) => wire::tagged(
+            "sent",
+            &wire::Sent {
+                client_id,
+                id,
+                outcome: None,
+            },
+        ),
         Err(error) => {
             let (reason, message) = explain(&error);
             wire::tagged(
@@ -165,6 +197,7 @@ pub(super) fn handle_send(
                 &wire::SendFailed {
                     client_id,
                     reason,
+                    unsure: false,
                     message,
                 },
             )

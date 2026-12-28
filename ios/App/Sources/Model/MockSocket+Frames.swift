@@ -79,6 +79,10 @@ extension MockSocket {
                 push(["type": "sent", "client_id": client, "id": .string(first)])
                 return
             }
+            if Self.forgets, frame["ago_ms"].number != nil {
+                push(["type": "send_failed", "client_id": client, "unsure": true, "message": "It may have arrived. Check the chat before you send it again."])
+                return
+            }
             Self.lost.removeAll { $0["client_id"] == client }
             let id = next()
             let topic = frame["topic"]

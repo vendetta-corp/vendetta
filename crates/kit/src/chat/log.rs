@@ -4,7 +4,7 @@
 use super::Chat;
 use crate::live_log::Composed;
 use crate::log::LogBook;
-use crate::models::{AgentState, Format, Message, Sender, Topic};
+use crate::models::{AgentState, Delivery, Format, Message, Sender, Topic};
 use vendetta_app_wire as wire;
 
 /// A chat of the log as it is drawn.
@@ -62,6 +62,7 @@ impl Chat {
             self.logged.remove(topic);
             return None;
         };
+        self.see_rows(topic, &log.worker, book);
         let read = book.stand(&log.worker, &log.chat).read;
         if self.state.unswitched.contains(topic) && !read {
             return None;
@@ -85,6 +86,28 @@ impl Chat {
         };
         self.logged.insert(topic.to_owned(), logged);
         again_ms
+    }
+
+    /// Lets go of the messages kept here, or not confirmed, whose row the log has: they have arrived,
+    /// be it in another of its computer's chats, as the one begun by a `/clear` they came after.
+    fn see_rows(&mut self, topic: &str, worker: &str, book: &LogBook) {
+        let unconfirmed = |m: &Message| {
+            m.from == Sender::Owner
+                && m.delivery == Some(Delivery::Failed)
+                && m.error.as_deref() == Some(super::UNCONFIRMED)
+        };
+        let kept = (self.list(topic).iter()).filter(|m| m.keeps() || unconfirmed(m));
+        let mut arrived: Vec<String> = kept.filter_map(|m| m.client_id.clone()).collect();
+        arrived.retain(|id| book.has_sent(worker, id));
+        for id in arrived {
+            self.update_local(&id, |m| {
+                m.stop_waiting();
+                m.delivery = Some(Delivery::Accepted);
+                m.error = None;
+                m.went_to.clear();
+                m.let_go();
+            });
+        }
     }
 
     /// Marks what a chat holds and another chat of the log has the row of, as what was written while

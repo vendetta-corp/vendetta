@@ -38,7 +38,7 @@ impl Chat {
     /// without a key none can, but the owner's own are not lost.
     fn set_aside(&mut self, k: &str, topic: Option<&Topic>, held: Vec<Message>) {
         let key = topic.and_then(|t| t.fleet_key.clone()).or_else(|| {
-            let own = held.iter().any(Message::is_unconfirmed);
+            let own = held.iter().any(|m| m.is_unconfirmed() || m.keeps());
             own.then(|| format!("#{k}"))
         });
         let Some(key) = key.filter(|_| !held.is_empty()) else {
@@ -857,6 +857,7 @@ impl Chat {
                         if waited || waits(m) {
                             waits_for(m, told.reason);
                         }
+                        m.let_go();
                     });
                 }
             }
@@ -893,10 +894,9 @@ impl Chat {
                 }
             }
             "outcome" => {
-                let outcome = match frame.get("outcome").and_then(Value::as_str) {
-                    Some("accepted") => Delivery::Accepted,
-                    Some("rejected") => Delivery::Rejected,
-                    _ => return vec![],
+                let outcome = text(frame, "outcome");
+                let Some(outcome) = outcome.as_deref().and_then(outcome_of) else {
+                    return vec![];
                 };
                 if let Some(id) = id(frame, "id") {
                     // A refusal comes twice: first alone, then with why. Each outcome replaces the reason.
@@ -906,6 +906,7 @@ impl Chat {
                     self.update(text(frame, "topic").as_deref(), &id, |m| {
                         m.delivery = Some(outcome);
                         m.reason = reason;
+                        m.let_go();
                     });
                 }
             }
@@ -1022,6 +1023,15 @@ impl Chat {
 /// Whether the server has yet to read chat `k`'s history.
 fn unread(topics: &BTreeMap<String, Topic>, k: &str) -> bool {
     topics.get(k).is_some_and(|topic| topic.lacks.is_some())
+}
+
+/// What an `outcome` on the wire says.
+pub(super) fn outcome_of(outcome: &str) -> Option<Delivery> {
+    match outcome {
+        "accepted" => Some(Delivery::Accepted),
+        "rejected" => Some(Delivery::Rejected),
+        _ => None,
+    }
 }
 
 /// The owner's message waits for its agent.

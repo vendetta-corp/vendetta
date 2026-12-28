@@ -915,6 +915,7 @@ export const INITIAL_PROJECT_FILES: J[] = [
 export const projectFiles: J[] = structuredClone(INITIAL_PROJECT_FILES);
 
 export const INITIAL_FEATURES = {
+  send_age: true,
   personal_hub: true,
   narration: true,
   narration_rewrite: true,

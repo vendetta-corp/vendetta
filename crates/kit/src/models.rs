@@ -446,9 +446,20 @@ pub struct Message {
     /// moved to by itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub went_to: Vec<String>,
-    /// The `send` of one never written to a server, as JSON without its attachments (`chat/held.rs`).
+    /// Its `send`, as JSON without its attachments, while this device keeps it (`chat/held.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsent: Option<String>,
+    /// When it was first written to a server, by this device's clock, and the device it went as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// It goes again at the next connection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub due: bool,
+    /// How often it was written since its server last answered it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unheard: u32,
     /// Why the worker refused it, while `rejected`.
     pub reason: Option<String>,
     pub refusal: Option<wire::Refusal>,
@@ -621,6 +632,10 @@ fn look(from: Sender, plain: bool, text: &str) -> bool {
     }
 }
 
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
 impl Message {
     pub fn from_wire(message: wire::Message) -> Message {
         let delivery = match message.outcome {
@@ -668,6 +683,10 @@ impl Message {
             error: None,
             went_to: Vec::new(),
             unsent: None,
+            first_ms: None,
+            device: None,
+            due: false,
+            unheard: 0,
             reason,
             refusal: None,
             history: message.history,
@@ -1090,10 +1109,11 @@ impl Message {
             && matches!(self.delivery, Some(Delivery::Sending | Delivery::Failed))
     }
 
-    /// Whether Send again may run it twice: another server has it and never
-    /// confirmed it. Only a server it went to runs its ID once.
+    /// Whether Send again may run it twice: another server has it and never confirmed it, or its own
+    /// said that it may have arrived. Only a server it went to runs its ID once.
     pub fn may_run_twice(&self) -> bool {
-        self.delivery == Some(Delivery::Failed) && self.went_elsewhere()
+        let unsure = !self.went_to.is_empty() && self.first_ms.is_none();
+        self.delivery == Some(Delivery::Failed) && (unsure || self.went_elsewhere())
     }
 
     /// Whether another server than this chat's was sent it, and may have it: an

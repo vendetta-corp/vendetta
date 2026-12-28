@@ -66,7 +66,7 @@ cannot inflate breaks the stream: it reconnects. Both apps ask for it.
 transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seconds`:
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
-[Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
+[Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `send_age`: a send may carry `ago_ms`; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages` (the root chat's from its oldest open [secret card](#secret-requests) on, when that is older), `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers`, `self_worker` and `coordinator_web` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, `coordinator_web`, and `list`. Every later change is an event with a strictly increasing `seq`;
@@ -793,7 +793,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, ago_ms?, text?, reply_to?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id,outcome?}` or `send_failed {client_id,message,unsure?}` |
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
@@ -837,7 +837,8 @@ run again: `agents` `projects`, `options`, `history`, `conversation`, `project_c
 `project_files`, `info`, `commands`, `team_choices`, and `team_updates`, and `schedule` `list`,
 `history`, and `preview`. One refused before it ran (`send_failed`, `error`) is
 not kept, so it may go again under the same ID. One still running when the
-server restarted answers `uncertain`. IDs are kept for a day.
+server restarted answers `uncertain`. IDs are kept for a day,
+that of a send lost in a restart until it is sent again.
 A text send whose `client_id` is a UUID (32 to 64 letters, digits, `-`, `_`) is also saved under
 it on the computer of an agent that saves its messages: sent again, it is that message for as long
 as its chat is kept.
@@ -851,15 +852,21 @@ device's `welcome` or `snapshot`, and again whenever a restart finds more. The
 device sends each again under the same `client_id`, with its attachments, and it
 runs; one it can no longer send shows as not sent.
 
-A client that can't reach the server keeps the message and sends it, once, when it can, each chat's in the
-order written. It keeps no time limit: the server never had it.
+A client keeps a message until it sees that it arrived: its `outcome`, a `receipt` of `read`, `cancelled`
+or `dropped`, or its row in [the message log](#the-message-log), whose `request` is its `client_id`. Until then it
+goes at each connection, over the client's end too, each chat's in the order written, and again when `lost` names
+it, always under the same `client_id`, so it runs once. There is no time limit, but after three connections in a row
+that ended without an answer to it, it waits as not confirmed for the owner: it may be what ends them. A `sent` for one sent again says its
+`outcome` once there is one. Attachments go again too, under their uploads' same IDs: an upload the server still
+holds whole needs no bytes again.
 
-Clients send an unanswered text send, `stop`, or `interrupt` again once when
-they reconnect, under the same ID, and a send with attachments too, under its
-uploads' same IDs: an upload the server still holds whole needs no bytes again.
-Only the server they went to knows them, so one that connects to another
-([Workers](#workers)) sends none again, shows them as not confirmed, and warns
-that one the owner sends again may run twice.
+With `features.send_age` a send that was written before says how long ago it first was, `ago_ms`. When that is
+longer than the server knows (before this device was paired, or before the oldest send it has forgotten) and neither
+its record nor the chat has the ID, it answers `send_failed` with `unsure: true`: the message may have arrived. The client shows it,
+unless it had a `sent` for it, as not confirmed and never sends it by itself; when the owner does, it goes without `ago_ms` and runs. To a server
+without `send_age`, a client sends one again for 23 hours, as the same device, and then shows it as not confirmed.
+
+Clients send an unanswered `stop` or `interrupt` again once when they reconnect, under the same ID.
 
 The server sends a WebSocket ping every 20 seconds and closes a connection that sends
 nothing for 70 seconds; a pong to its ping counts, so a client with nothing to say stays

@@ -36,10 +36,6 @@ function host() {
       if (h.online) frames.push(frame);
       else h.state = chat.apply(h.state, { type: "send_failed", client_id: clientId, message: "Offline. Not sent." })[0];
     },
-    forget(clientId) {
-      const copy = chat.findLocal(h.state, clientId);
-      if (copy) h.state = chat.removeWhere(h.state, copy.topic, (m) => m.id === copy.id);
-    },
     showToast: (text) => void toasts.push(text),
     changed() {},
   };
@@ -64,18 +60,11 @@ async function sendOne(marks: MarkStore, withVoice = false) {
   return { ok, draft };
 }
 
-it("a send beside another tab's keeps both, and its old copy goes only as the new one comes", async () => {
-  const [one, two] = [host(), host()];
-  const [here, there] = [await ready(one), await ready(two)];
+it("a send beside another tab's keeps both", async () => {
+  const [here, there] = [await ready(host()), await ready(host())];
   await sendOne(here);
-  const copies: (string | undefined)[] = [];
-  const { stageMarked, forget } = two;
-  Object.assign(two, { stageMarked: (...sent: Parameters<typeof stageMarked>) => (copies.push("staged"), stageMarked(...sent)), forget: (id: string) => (copies.push("forgot"), forget(id)) });
   const draft = addMark(newDraft("g2", "t", [photo.id]), { blob: photo.id, note: "Too light" })[0];
-  const sending = there.post({ topic: "t", replyTo: "403", text: "", marks: draft.marks, marked: [{ ...photo }] }, [{ data: new Blob(["jpg"]), numbers: [1] }], "c2", () => two.forget("c2"));
-  expect(copies).toEqual([]);
-  await sending;
-  expect(copies).toEqual(["forgot", "staged"]);
+  await there.post({ topic: "t", replyTo: "403", text: "", marks: draft.marks, marked: [{ ...photo }] }, [{ data: new Blob(["jpg"]), numbers: [1] }], "c2");
   expect(Object.keys((await ready(host())).sends).sort()).toEqual(["c1", "c2"]);
 });
 
@@ -126,7 +115,8 @@ describe("marked sends", () => {
     expect(chat.findLocal(h.state, "c1")?.delivery).toBe("failed");
     h.online = true;
     const failed = chat.findLocal(h.state, "c1")!;
-    expect(await marks.resend(failed)).toBe(true);
+    h.state = chat.again(h.state, "c1");
+    expect(await marks.again(failed, true)).toBeUndefined();
     expect(chat.findLocal(h.state, "c1")?.delivery).toBe("sending");
     expect(h.state.messages.t.filter((m) => m.clientId === "c1")).toHaveLength(1);
     const again = h.frames[0] as { client_id: string; attachments: { kind: string; marks?: number[] }[] };

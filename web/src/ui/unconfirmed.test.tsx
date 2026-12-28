@@ -1,9 +1,8 @@
-// Sends a dropped connection never confirmed: each goes again once on the next connection
-// under its own ID, which Vendetta runs once; unanswered again, it fails, as on iOS, and
-// Vendetta's copy, when it had one after all, takes the failure away. A lost send's photo
-// and a send pending across a reload: e2e/unconfirmed.spec.ts.
+// Sends a connection never confirmed: each goes again under its own ID, which Vendetta runs once,
+// at every connection, after a reload and a restart too, until it is seen to have arrived. A lost
+// send's photo and a send pending across a reload in a real browser: e2e/unconfirmed.spec.ts.
 import { expect, test } from "vitest";
-import { MOCK, agentsSent, all, mock, online, openApp, screen, waitFor, within } from "../test/app";
+import { MOCK, agentsSent, all, mock, online, openApp, reloadApp, screen, waitFor, within } from "../test/app";
 
 const mine = (text: string) => all(".message--owner").filter((el) => el.textContent?.includes(text));
 const heard = async (): Promise<string[]> => JSON.parse(await mock("/link")).heard;
@@ -13,18 +12,53 @@ async function send(user: Awaited<ReturnType<typeof openApp>>["user"], text: str
   await user.keyboard("{Enter}");
 }
 
-test("a send its connection dropped unread goes again once, and dropped again fails, Not confirmed", async () => {
+test("a send its connections dropped unread goes again until one takes it, and shows once", async () => {
   const { user } = await openApp("#/topic/t4");
   await mock("/drop?request=send&times=2");
   await send(user, "Lost on the way");
-  await waitFor(() => expect(mine("Lost on the way")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
+  await waitFor(() => expect(mine("Lost on the way")[0]?.querySelector(".receipt")).toHaveTextContent(/^Read$/), { timeout: 20_000 });
   const ids = await heard();
-  expect(ids).toEqual([ids[0], ids[0]]);
-  // The next connection has no copy: it stays failed, to send again or discard.
-  await waitFor(async () => expect(JSON.parse(await mock("/link")).open).toBe(1));
-  await online();
-  expect(mine("Lost on the way")[0].querySelector(".failed-mark")).toHaveTextContent("Not confirmed");
+  expect(ids).toEqual([ids[0], ids[0], ids[0]]);
   expect(mine("Lost on the way")).toHaveLength(1);
+}, 30_000);
+
+test("a send that ends each connection stops after three, holds up no other, and goes again as the owner says", async () => {
+  const { user } = await openApp("#/topic/t4");
+  await mock("/drop?request=send&times=3");
+  await send(user, "Too much");
+  const mark = () => mine("Too much")[0]?.querySelector<HTMLElement>(".failed-mark");
+  await waitFor(() => expect(mark()).toHaveTextContent("Not confirmed"), { timeout: 20_000 });
+  await online();
+  expect(await heard()).toHaveLength(3);
+  await send(user, "And then");
+  await waitFor(() => expect(mine("And then")[0]?.querySelector(".receipt")).toHaveTextContent(/^Read$/), { timeout: 15_000 });
+  await user.click(mark()!);
+  const dialog = await screen.findByRole("dialog", { name: "Send this again?" });
+  await user.click(within(dialog).getByRole("button", { name: "Send again" }));
+  await waitFor(() => expect(mine("Too much")[0]?.querySelector(".receipt")).toHaveTextContent(/^Read$/), { timeout: 15_000 });
+}, 60_000);
+
+test("a send whose answer the ended page never heard goes again as it opens, and runs once", async () => {
+  const { user } = await openApp("#/topic/t4");
+  await mock("/drop?request=send&taken&times=2");
+  await send(user, "The page ended");
+  await waitFor(async () => expect(await heard()).not.toHaveLength(0));
+  await reloadApp();
+  await online();
+  await waitFor(() => expect(mine("The page ended")[0]?.querySelector(".receipt")).toHaveTextContent(/^Read$/), { timeout: 15_000 });
+  expect(mine("The page ended")).toHaveLength(1);
+  expect(new Set(await heard()).size).toBe(1);
+}, 30_000);
+
+test("a send lost as the server restarted goes again, and shows once", async () => {
+  const { user } = await openApp("#/topic/t4");
+  await mock("/lost?hold");
+  await send(user, "Before the restart");
+  await waitFor(async () => expect(await heard()).toHaveLength(1));
+  await mock("/lost");
+  await waitFor(() => expect(mine("Before the restart")[0]?.querySelector(".receipt")).toHaveTextContent(/^Read$/), { timeout: 15_000 });
+  expect(mine("Before the restart")).toHaveLength(1);
+  expect(new Set(await heard()).size).toBe(1);
 }, 30_000);
 
 test("a voice note still being read as the page reconnects goes once it is read", async () => {
@@ -58,21 +92,22 @@ test("a send Vendetta took before the connection dropped clears its failure once
   expect(ids).toEqual([ids[0], ids[0]]);
 }, 30_000);
 
-test("a mark's Send again says that it is safe before the send goes again", async () => {
-  const { user } = await openApp("#/topic/t4");
-  await mock("/drop?request=send&times=2");
+test("a send that may have arrived asks before it goes again", async () => {
+  const { user, store } = await openApp("#/topic/t4");
+  await mock("/drop?request=send&taken");
+  await mock("/lost?forget");
+  await mock("/link?deaf");
   await send(user, "Deploy it");
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
+  await mock("/link?clear");
+  store.session!.reconnect();
   const mark = () => mine("Deploy it")[0].querySelector<HTMLElement>(".failed-mark")!;
   await waitFor(() => expect(mark()).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
-  await waitFor(async () => expect(JSON.parse(await mock("/link")).open).toBe(1));
-  await online();
-  const before = (await heard()).length;
   await user.click(mark());
   const dialog = await screen.findByRole("dialog", { name: "Send this again?" });
-  expect(dialog).toHaveTextContent(/Sending it again is safe/);
-  expect((await heard()).length).toBe(before);
+  expect(dialog).toHaveTextContent(/may run twice/);
   await user.click(within(dialog).getByRole("button", { name: "Send again" }));
-  await waitFor(async () => expect((await heard()).length).toBe(before + 1));
+  await waitFor(() => expect(mine("Deploy it")[0].querySelector(".failed-mark")).toBeNull(), { timeout: 10_000 });
 }, 30_000);
 
 test("what was on its way when the owner unpaired never goes to the next server paired", async () => {

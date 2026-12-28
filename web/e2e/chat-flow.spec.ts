@@ -162,7 +162,7 @@ test("an untracked prompt, or one the server stopped knowing, shows only how it 
   await page.getByLabel("Message", { exact: true }).fill("Crop them square");
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Crop them square" });
-  await expect(mine.getByLabel("Delivered")).toBeVisible();
+  await expect(mine.getByLabel("Accepted")).toBeVisible();
   await expect(mine.locator(".receipt")).toHaveCount(0);
   // An edit without a receipt clears one: unknown is never shown as read.
   await page.goto("/#/topic/t4");

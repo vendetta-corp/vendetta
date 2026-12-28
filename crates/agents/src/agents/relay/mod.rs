@@ -193,6 +193,10 @@ impl<T: Send + 'static> Relay<T> {
     /// Hands an event to its manager's next notice; gives back the owner's
     /// alert when the relay cannot take it.
     pub fn relay(&self, event: Event<T>) -> Option<T> {
+        // Its managers hear of it from the computer it lives at.
+        if super::homes::elsewhere(&event.member).is_some() {
+            return event.fallback;
+        }
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         let process = event.process.clone();
         match self.events.try_send(event) {
