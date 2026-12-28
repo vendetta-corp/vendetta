@@ -4597,7 +4597,7 @@ test('a timer Claude stopped is armed again by the other, whatever becomes of th
 });
 
 // A session idle beside its helper: each native call, post and timer is counted by name from here on, and time passes
-// in 500 ms, the helper ending each poll after its 20 s.
+// in 500 ms, the helper ending each poll after its 60 s.
 async function idleHarness() {
   const harness = await nativeHookHarness();
   const { $ } = harness;
@@ -4619,7 +4619,7 @@ async function idleHarness() {
         fire();
       }
       await settle();
-      if (ends && i % 40 === 0) { harness.pollEnds({ again: true }); await settle(); }
+      if (ends && i % 120 === 0) { harness.pollEnds({ again: true }); await settle(); }
     }
   };
   await beat(12);
@@ -4636,18 +4636,18 @@ async function idleHarness() {
   return { harness, beat, counts };
 }
 
-test('an idle session costs next to nothing: three posts and few native calls a minute', { timeout: 4000 }, async () => {
+test('an idle session costs next to nothing: one post and few native calls a minute', { timeout: 4000 }, async () => {
   const { harness, beat, counts } = await idleHarness();
   try {
     await beat(120, true);
     const posts = Object.entries(counts).filter(([name]) => name.startsWith('post '));
     // Each makes Claude read the file of every session in its folder: only the polls the helper holds.
-    assert.deepEqual(posts, [['post poll', 3]]);
+    assert.deepEqual(posts, [['post poll', 1]]);
     // Each fired wakes Claude: a heartbeat each 30 s, looked after each 75 s.
     const { timers, ...native } = counts;
     assert.ok(timers <= 3, `${timers} timers in an idle minute`);
     const calls = Object.values(native).reduce((sum, count) => sum + count, 0);
-    assert.ok(calls <= 30, `${calls} native calls in an idle minute: ${JSON.stringify(counts)}`);
+    assert.ok(calls <= 20, `${calls} native calls in an idle minute: ${JSON.stringify(counts)}`);
     assert.ok(counts['agent.list'] <= 2 && counts['command.list'] <= 2, JSON.stringify(counts));
   } finally { await harness.close(); }
 });

@@ -34,6 +34,8 @@ const QUIET_MS = BEAT_MS * QUIET_BEATS;
 const WATCH_MS = 2000;
 const QUIET_WATCH_MS = 75000;
 const UNWATCHED_TICKS = 8;
+// The longest a poll may take, above what the helper holds an idle session's (QUIET_HOLD).
+const POLL_MS = 75000;
 // Heartbeats spent waiting on one still busy before it is left behind.
 const STUCK_BEATS = 20;
 // Subagents' calls in flight, of which the snapshot shows the newest few.
@@ -1199,11 +1201,12 @@ export class NativeBridge {
     } catch { /* Unknown stays absent. */ }
     return this.permissionMode !== before;
   }
-  async post(api, socket, path, body) {
+  async post(api, socket, path, body, timeoutMs = undefined) {
     let response;
     try {
       response = await api.http.fetch(`http://localhost/${path}`, {
         socketPath: socket, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        ...(timeoutMs ? { timeoutMs } : {}),
       });
     } catch (error) {
       if (POLICY_REFUSED.test(String(error?.message ?? error))) void this.notePolicy(api);
@@ -1604,8 +1607,8 @@ export class NativeBridge {
       }
     })();
   }
-  // Asks for a command. The helper leaves the request open until one comes, 20 s
-  // at most, and has the Mod ask again for it. One answered with nothing,
+  // Asks for a command. The helper leaves the request open until one comes, 60 s
+  // at most, 20 s while something goes on, and has the Mod ask again for it. One answered with nothing,
   // or not at all, is asked again at the next heartbeat, the state sent first:
   // the helper may have none.
   async poll(api) {
@@ -1619,7 +1622,7 @@ export class NativeBridge {
       await this.publish(api);
       let response;
       this.polling = true;
-      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true }); }
+      try { response = await this.post(api, socket, 'poll', { v: 1, session_id: this.session, wait: true, long: true }, POLL_MS); }
       finally { this.polling = false; }
       if (!this.enabled) return;
       await this.refresh(api);
