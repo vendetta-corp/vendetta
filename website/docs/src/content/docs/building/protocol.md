@@ -2337,7 +2337,7 @@ caller is `owner_only`. The client is `vendetta_secrets::client`.
 
 On a coordinator, a `local://` reference (any scheme one of its providers serves) is read by the
 coordinator itself, with no worker linked, once the owner confirmed it on the Master's worker; any other scheme is read by that worker
-(`secret_config`), through the references the coordinator lists in each relayed connection's hello, which
+(`secret_config`), through the references the coordinator lists in the hello of each such channel of its app's, which
 include the plugins' declarations as `coordinator-PLUGIN`'s. A coordinator's provider plugin
 connects to its socket and declares `secrets-SCHEME` with `set_services`, `service_take` and
 `service_reply`, as on a worker. The coordinator asks the Master's worker `secret_confirmed {reference}`
@@ -2453,6 +2453,7 @@ change that turns its holder on or off sends `agents` and `history`, so clients 
 | `picture_targets {style, since?}` | the plugin that draws pictures | `{targets: [{conversation_key, project, index}], generation, unchanged?}`: each conversation listings showed, live or in the history, with no picture at `style` (1 to 64 of `a-z`, `0-9`, `-`, `.`); never the Master's or another person's. Another worker's are drawn here too, the same bytes, since their own pictures are theirs: listings drop another worker's `picture` and carry this worker's. `project` is its project's id, else its name, empty for none; `index` its place among the project's conversations, those drawn at `style` first, then these targets in key order, so colours can spread within a project. `generation` moves when a listing shows a conversation not seen before; with `since` the last answer's, while it has not moved, the answer is `{targets: [], generation, unchanged: true}`, and nothing is listed. |
 | `picture_report {style, pictures: [{conversation_key, png}]}` | the plugin that draws pictures | Keeps each `png` (base64, a square PNG of at most 64 KiB), at most 64 a call, as its conversation's picture at `style`, replacing any other, and publishes `agents` and `history` once when any changed. `{pictures: [{conversation_key, id?, error?}]}` in order: `id` is `gen-` and the SHA-256 of its bytes in hex; `error` says why one was refused, as for a conversation the last `picture_targets` did not list. |
 | `picture_read {id}` | supervised plugins | `{png}`, base64, or refused `not_found`. |
+| `pictures {}` | anyone | `{pictures: [{conversation_key, picture}]}`, `picture` its id: which conversations have one, none unless a plugin draws here. The coordinator marks its app's lists with them. |
 
 A picture goes when its conversation is deleted here, or once a day when no agent runs it
 and the worker or sandbox that has it, asked by its key (`list_history`
@@ -2605,7 +2606,7 @@ and its own methods below, and refuses the rest.
 | Method | Callers | Result |
 |---|---|---|
 | `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?, web_address?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none, with the web app's address its links open at. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
-| `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, state: "linked"\|"needs_update"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, icon?, run?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `needs_update`: linked by a link protocol older than 8. The coordinator still tells it its update and its [proxies](#the-coordinators-proxies)', but no other worker reaches it, nor it them: a call to it or of its own is refused `worker_unreachable: NAME needs the update`, and no listing has it. A worker whose coordinator is the older one sends it no call: `coordinator_unreachable: the coordinator needs the update`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. `run`: set for a [run](#hosts)'s worker, its kind as `list_projects` gives it: what its agents' chats show. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
+| `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, state: "linked"\|"needs_update"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, icon?, run?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `needs_update`: linked by a link protocol older than 12. The coordinator still tells it its update and its [proxies](#the-coordinators-proxies)', but no other worker reaches it, nor it them: a call to it or of its own is refused `worker_unreachable: NAME needs the update`, and no listing has it. A worker whose coordinator is the older one sends it no call: `coordinator_unreachable: the coordinator needs the update`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. `run`: set for a [run](#hosts)'s worker, its kind as `list_projects` gives it: what its agents' chats show. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
 | `worker_set_icon {id, icon?}` | the owner | `{}`: sets worker `id`'s icon, none for its default; refused `invalid icon:` outside the set and not one emoji. The coordinator keeps it in its registry; a worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. Event `workers`. |
 | `plugin_installs {}` | the owner, at their terminal (no agent or plugin), on a worker | `{version, entries: [{id, plugin, source, commit, asks, confirmed, retry?, workers: [{id, name, state}]}]}`: the coordinator's [fleet installs](/running/coordinator/#installing-plugins-on-every-worker), one entry per plugin, source (without user info), commit, and asks some worker's config turns on and lacks. `state` is `{state: "needs_confirm"\|"installing"\|"installed"}`, `{state: "failed", reason}`, or `{state: "keeps", source}`; `commit` is empty where no worker could read one. A worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. `vendetta plugin fleet list` prints those unconfirmed or failed somewhere. |
 | `plugin_install_confirm {id}` | as `plugin_installs` | The entry, `confirmed`: every worker that turns its plugin on installs it, now and later; the coordinator pins its `source` and `commit` in the untargeted `[[shared]]` (none for Vendetta's own) before it records the confirmation. Refused `install_unknown:` for no such entry and `install_refused:` for one with no commit. `vendetta plugin fleet confirm ID`. |
@@ -2620,7 +2621,6 @@ and its own methods below, and refuses the rest.
 | `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
 | `rollout_start {revision}` | the owner, on the coordinator | Starts a [rollout](#rollouts): the rollout. |
 | `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |
-| `coordinator_compare {}` | the owner, on the coordinator | `vendetta coordinator compare`: how the lists the coordinator joins itself differ from the answers one worker gives for the fleet, as counts, keys, and field names, with no title or message. `told` says how many lines and rows each linked worker told its lists in. Refused `busy:` while another runs. |
 
 A worker `id` is 16 lowercase hex digits. Every key a coordinator reports of a worker is
 wrapped as that worker's, as a host wraps a sandbox's:
@@ -2644,8 +2644,8 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-A link speaks link protocol 6 to 11 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
-that range is refused. Calls between workers go over 8 and newer alone (`CALLS_PROTOCOL`): a worker that
+A link speaks link protocol 6 to 12 (`LINK_PROTOCOL_MIN`, `LINK_PROTOCOL`); anything outside
+that range is refused. The coordinator works with workers over 12 alone (`WORKERS_PROTOCOL`): one that
 speaks an older one is linked for its update.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
@@ -2732,7 +2732,7 @@ From link protocol 11 the worker's `list_agents` for these lines, and only here,
 of people who share with it too; `fleet_list` leaves them out. It then tells the lists the
 coordinator joins itself the same way, as `{"list": {list, told}}`, with `list` the method that
 answers it (`list_history`, `overview`, `list_projects`, `project_files`, `alerts`, `agent_notes`,
-`live`, `notifications`) and `told` a line as above. A row is an entry with the field it is in as
+`live`, `notifications`, `pictures`) and `told` a line as above. A row is an entry with the field it is in as
 `@in`, or the rest of the answer as `{"@rest": answer}`. The coordinator asks for a whole one with
 `{"list_again": {list}}`.
 
@@ -2884,14 +2884,26 @@ again. `trigger_schedule` goes to the first worker that answers, the Master's fi
 webhooks' rights: `coordinator_unreachable` when none was given it, `worker_uncertain` when one was
 and its answer did not come.
 
-All of the app's control
-connections are relayed to one linked owner worker (never one on a host another worker
-made), `master_worker` first, else the first enrolled: the coordinator opens a channel, says `hello {plugin: "relay:NAME"}`, and
-passes the plugin's frames through, with the worker's id on each key and prompt that worker names as its own, and off it again on the way in. The worker serves the channel in its own process
-as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its calls carry that plugin's rights and see the fleet; the channels the
-coordinator opens for routing stay owner calls that see only that worker's own. The
-coordinator answers `list_workers` and `worker_set_icon` itself, the latter for the app alone (`admin_only:` for any other plugin). When the relayed worker's link ends, so do
-the plugin's connections, and it connects again through the next linked worker, which it keeps while a connection is open.
+The coordinator answers its app's control connections itself. `list_agents`, `list_history`,
+`overview`, `alerts`, `live`, `notifications`, `list_projects`, `project_files` and `agent_notes` come
+from what each worker told: every row names its `worker`, a worker that is off has none but its projects'
+places, and while a linked worker's rows are missing `list_agents` is `partial` and
+`list_history` `incomplete`. A call about an agent, a conversation, a prompt, an alert (by its number in
+`alerts` or its worker's own) or a picture, and one with `at`, is one `fleet_call` to that worker on a channel whose
+hello is `{plugin: "relay:NAME", whole: true}`: the worker runs it with the rights of its shipped
+plugin NAME, for its own agents alone. `list_workers` and `worker_set_icon` are the coordinator's, the latter for
+the app alone (`admin_only:` for any other plugin).
+
+Every other call goes to one linked owner worker (never one on a host another worker made),
+`master_worker` first, else the first enrolled: the coordinator opens a channel, says
+`hello {plugin: "relay:NAME"}`, and passes the app's frames through, with the worker's id on each key and
+prompt that worker names as its own, and off it again on the way in. The worker serves the channel in
+its own process as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its
+calls carry that plugin's rights and see the fleet; the channels the coordinator opens for routing stay
+owner calls that see only that worker's own. When that worker's link ends, so do the app's connections
+that used it, and it connects again, to the next linked worker, which it keeps while a connection is
+open. With none linked these calls fail `coordinator_unreachable`, but `subscribe`, `set_services`,
+`report_health` and `hold_alerts` are taken, and the connection ends once a worker links.
 
 A relay hello may carry `references`, as the app's does and one told the Master's worker as it links: every `{ secret = REF }` in
 `coordinator.toml`'s plugin tables, as `ConfigReference`s whose `plugin` is

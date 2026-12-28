@@ -5,7 +5,7 @@
 //!
 //! - Nothing is deleted, here either, before the worker says so: only it knows
 //!   whether the agent is at work. It is asked whenever it is linked by a version
-//!   that keeps a chat started again (`DELETIONS_PROTOCOL`), by one
+//!   that keeps a chat started again, by one
 //!   whole call under one request ID, which its ledger answers after a restart
 //!   too. The ID changes only when the first ask's end is unknown there, another
 //!   Delete had the conversation's turn, or it changed meanwhile: asked anew, it is deleted, or
@@ -40,7 +40,7 @@ use vendetta_message_log::Gone;
 use vendetta_protocol::{
     logged_identity,
     rpc::{
-        coordinator::{DELETIONS_PROTOCOL, FleetCall, WORKER_REMOVED},
+        coordinator::{FleetCall, WORKER_REMOVED},
         deletions::{
             DELETE_GOES_ON, DeletedConversation, DeletionAsked, DeletionTakenBack,
             STOPPED_NOT_DELETED, TakeBackDeletion, WaitingDeletion, WaitingState,
@@ -526,10 +526,10 @@ fn copied(coordinator: &Coordinator, one: &Deletion) -> Result<()> {
     Ok(())
 }
 
-/// Whether `worker` can be asked now: an older one would delete a chat that was started again.
+/// Whether `worker` can be asked now: one that needs the update cannot, and would delete a chat
+/// that was started again.
 fn takes(coordinator: &Coordinator, worker: &str) -> bool {
-    coordinator.registry.speaks(worker, DELETIONS_PROTOCOL)
-        && coordinator.router.link(worker).is_ok()
+    coordinator.router.link(worker).is_ok()
 }
 
 /// Asks each worker for what waits for it once it is linked, for as long as the

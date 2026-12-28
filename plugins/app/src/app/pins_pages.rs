@@ -53,7 +53,11 @@ impl State {
         match self.page_home(name) {
             PageHome::On { .. } => true,
             PageHome::Here(page) => self.sandboxes.iter().any(|(topic, sandbox)| {
-                self.locals.contains(topic)
+                // The coordinator's app reads a page it can't place on this worker.
+                let own = self.own_worker.as_ref().map(|worker| worker.id.as_str());
+                let own = self.own_id().or(own);
+                let on = self.topic_workers.get(topic);
+                (self.locals.contains(topic) || on.is_some_and(|at| own == Some(at.id.as_str())))
                     && page
                         .strip_prefix(sandbox.name.as_str())
                         .is_some_and(|rest| rest.starts_with("--"))

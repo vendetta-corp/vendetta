@@ -182,6 +182,10 @@ pub struct WorkerAddress {
     pub url: Option<String>,
     /// Whether the coordinator hears it now.
     pub state: WorkerState,
+    /// `unreachable` because its Vendetta is older than the coordinator's:
+    /// linked, and to be updated first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_update: bool,
 }
 
 /// Whether the coordinator hears a worker, as its registry says.

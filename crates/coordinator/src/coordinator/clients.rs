@@ -2,7 +2,7 @@
 //! plugins': each parked between its requests ([`vendetta_base::park`]),
 //! answered on the call pool one request at a time, in order; its events
 //! go out on the one events writer ([`vendetta_base::conduit`]), which no
-//! slow reader holds up. Relayed plugins' connections are `plugins.rs`'s.
+//! slow reader holds up. The app's connections are `app.rs`'s.
 
 use super::serve::Coordinator;
 use anyhow::{Context, Result, bail, ensure};
@@ -26,9 +26,8 @@ use vendetta_plugins::Supervision;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{
-        CoordinatorCompare, CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply,
-        ListWorkers, ListWorkersReply, RolloutStart, RolloutStatus, RolloutStatusReply,
-        WorkerSetIcon,
+        CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply, ListWorkers,
+        ListWorkersReply, RolloutStart, RolloutStatus, RolloutStatusReply, WorkerSetIcon,
     },
 };
 
@@ -42,9 +41,14 @@ pub(super) struct Subscribers(Mutex<Vec<(Weak<Conduit>, Vec<Topic>)>>);
 impl Subscribers {
     fn add(&self, conduit: &Arc<Conduit>, params: Value) -> Result<Value> {
         let subscribe: Subscribe = serde_json::from_value(params)?;
-        let subscriber = (Arc::downgrade(conduit), subscribe.topics);
-        self.0.lock().unwrap().push(subscriber);
+        self.follow(conduit, subscribe.topics);
         Ok(json!({}))
+    }
+
+    /// Has `conduit` told of the events of `topics`.
+    pub(super) fn follow(&self, conduit: &Arc<Conduit>, topics: Vec<Topic>) {
+        let subscriber = (Arc::downgrade(conduit), topics);
+        self.0.lock().unwrap().push(subscriber);
     }
 
     pub(super) fn publish(&self, event: &Event) {
@@ -338,11 +342,6 @@ fn control(
                     .start(&coordinator.registry, &start.revision)?,
             )?)
         }
-        "coordinator_compare" => {
-            owner(&coordinator.supervision, gate, pid, method)?;
-            let _: CoordinatorCompare = serde_json::from_value(params)?;
-            Ok(serde_json::to_value(super::compare::run(coordinator)?)?)
-        }
         "rollout_status" => {
             let _: RolloutStatus = serde_json::from_value(params)?;
             Ok(serde_json::to_value(RolloutStatusReply {
@@ -364,7 +363,7 @@ fn control(
             )?)
         }
         _ => bail!(
-            "Unknown method {method}: this is a coordinator, which serves list_workers, worker_set_icon, coordinator_invite, coordinator_remove, coordinator_compare, list_releases, rollout_start, and rollout_status"
+            "Unknown method {method}: this is a coordinator, which serves list_workers, worker_set_icon, coordinator_invite, coordinator_remove, list_releases, rollout_start, and rollout_status"
         ),
     }
 }

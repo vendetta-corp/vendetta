@@ -719,7 +719,7 @@ impl StandIn {
             let method = call.method.clone();
             answer(
                 &method,
-                taken(call, |method, params| answer(method, params))?,
+                taken(call, false, |method, params| answer(method, params))?,
             )
         });
         let _entered = self.instance.enter();

@@ -1,5 +1,5 @@
 //! Conversations deleted anywhere in the fleet whose chats may still be in the
-//! coordinator's app (docs/dev/coordinator-apps.md, "Relay"): kept in
+//! coordinator's app (docs/dev/coordinator-apps.md, "Calls"): kept in
 //! `deleted-chats.json` until the worker the app is relayed to deleted their
 //! chats, so an app, worker, or coordinator that was away meanwhile catches up.
 //! Keys only, a conversation's wrapped as its worker's.

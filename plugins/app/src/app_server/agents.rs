@@ -852,7 +852,7 @@ fn worker_in_reach(
     let away = serde_json::from_value::<ListWorkersReply>(listed)?
         .workers
         .into_iter()
-        .find(|worker| worker.id == id && worker.state == WorkerState::Unreachable);
+        .find(|worker| worker.id == id && worker.state != WorkerState::Linked);
     if let Some(worker) = away {
         bail!(
             "worker_unreachable: {} can't be reached. {undone}",

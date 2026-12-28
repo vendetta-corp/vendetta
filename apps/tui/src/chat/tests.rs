@@ -3290,6 +3290,7 @@ fn a_chat_of_a_worker_out_of_reach_is_read_only() {
     let mut endpoints = vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1");
     endpoints.serving(Some("w1"));
     let listed = |id: &str, name: &str, state| vendetta_kit::connect::Worker {
+        needs_update: false,
         id: id.into(),
         name: name.into(),
         url: None,
