@@ -153,7 +153,8 @@ pub fn starts(place: &ProjectPlace, chats: bool) -> bool {
 /// What a start there does, or why it cannot.
 pub fn status(place: &ProjectPlace, chats: bool) -> String {
     if is_auto(place) {
-        return "Your computers in turn".into();
+        let here = place.reason.clone();
+        return here.unwrap_or_else(|| "Your computers in turn".into());
     }
     if place.refused.is_none() {
         if is_new_run(place) && place.clonable {
@@ -388,8 +389,8 @@ pub struct LaunchProject {
 
 impl LaunchProject {
     /// It with the place `auto` first, and its default unless `pinned`.
-    pub fn with_auto(mut self, pinned: bool) -> Self {
-        self.places.insert(0, ProjectPlace::auto());
+    pub fn with_auto(mut self, auto: ProjectPlace, pinned: bool) -> Self {
+        self.places.insert(0, auto);
         if !pinned {
             self.default_place = AUTO.into();
         }

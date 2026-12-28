@@ -24,8 +24,8 @@ impl Dialog {
             } else if launch::is_new_run(&choice) {
                 "in the run".to_owned()
             } else if choice.place == AUTO {
-                return match self.subdir() {
-                    Some(subdir) => format!("{subdir}, on the next of your computers"),
+                return match choice.reason {
+                    Some(_) => "on this computer".to_owned(),
                     None => "on the next of your computers".to_owned(),
                 };
             } else if choice.place == HOST {

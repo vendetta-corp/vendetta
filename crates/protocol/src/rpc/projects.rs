@@ -234,9 +234,17 @@ pub struct ListedProject {
     /// A launch may name the place `auto`: there is more than one computer to pick from.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
+    /// `auto` is this computer now: the coordinator is away, or too old to pick.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_here: bool,
 }
 
 impl ListedProject {
+    /// The place `auto`, where a launch may name it.
+    pub fn auto_place(&self) -> Option<ProjectPlace> {
+        self.auto.then(|| ProjectPlace::auto(self.auto_here))
+    }
+
     /// Its checkout on this worker that a start here takes, as the worker
     /// picks it: the main checkout over a linked worktree.
     pub fn checkout_here(&self) -> Option<&str> {

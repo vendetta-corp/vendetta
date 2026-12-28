@@ -121,8 +121,9 @@ pub struct ProjectPlace {
 }
 
 impl ProjectPlace {
-    /// The place [`AUTO`], as pickers list it.
-    pub fn auto() -> Self {
+    /// The place [`AUTO`], as pickers list it; `here` while it is this
+    /// computer alone, which its `reason` then says.
+    pub fn auto(here: bool) -> Self {
         Self {
             place: AUTO.into(),
             kind: Some(PlaceKind::Host),
@@ -132,7 +133,7 @@ impl ProjectPlace {
             checkout: None,
             clonable: true,
             refused: None,
-            reason: None,
+            reason: here.then(|| "This computer, while the coordinator picks no other".into()),
         }
     }
 }

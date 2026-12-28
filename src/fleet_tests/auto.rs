@@ -186,6 +186,81 @@ fn auto_is_offered_with_several_computers_until_the_owner_sets_a_place() {
     assert_eq!(shows(&a, true, false)["default_place"], "b");
 }
 
+/// From a folder that only A's checkout has, as the chooser starts it: each
+/// computer in turn takes the project, B once it cloned it, and a manager of
+/// A's agent too.
+#[test]
+fn a_start_from_a_folder_of_one_computer_alone_runs_on_each() {
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("AGENT_SCAN", "250"),
+        ("PROJECT_READ", "500"),
+    ]);
+    let forge = Forge::new();
+    let url = forge.repo("team/shop", &[("README", "shop\n")]);
+    let coordinator = Coordinator::start("");
+    let [a, b] = ["a", "b"].map(|name| {
+        Worker::with_tmux(name, Some(&forge), |dir| {
+            format!("[sandboxes]\ncheckouts = {:?}\n", dir.join("projects"))
+        })
+    });
+    for (worker, name) in [(&a, "a"), (&b, "b")] {
+        worker.join(&coordinator, name);
+        judged(worker);
+    }
+    let folder = a.0.dir.join("shop/drafts");
+    forge.clone(&url, &a.0.dir.join("shop"));
+    std::fs::create_dir_all(&folder).unwrap();
+    a.owner(
+        "create_agent",
+        json!({"provider": "fixture", "cwd": folder}),
+    );
+    // As the chooser lists the agent the owner tags.
+    let tagged = wait(
+        || "A lists its agent".into(),
+        || {
+            let listed = a.call("list_agents", json!({}));
+            let key = listed["agents"][0]["conversation_key"].as_str()?;
+            (!key.is_empty()).then(|| key.to_owned())
+        },
+    );
+    wait(
+        || "B gets the record".into(),
+        || {
+            std::fs::read_to_string(b.state().join("projects.json"))
+                .is_ok_and(|text| text.contains(ID))
+                .then_some(())
+        },
+    );
+    let start = |more: Value| {
+        let mut asked = json!({"provider": "fixture", "project_id": ID, "place": AUTO});
+        let fields = asked.as_object_mut().unwrap();
+        fields.extend(more.as_object().unwrap().clone());
+        vendetta_protocol::rpc::projects::create_after_job(
+            |method, arguments| a.try_owner(method, arguments),
+            asked,
+            Duration::from_millis(100),
+            |_| {},
+        )
+        .unwrap()
+    };
+    let places = [(), ()].map(|()| start(json!({}))["place"].clone());
+    assert_eq!(places, [json!("a"), json!("b")]);
+    assert!(b.0.dir.join("projects/shop/.git").is_dir());
+    let team = json!({"manager": true, "members": [tagged]});
+    let managers = [(), ()].map(|()| start(team.clone()));
+    let places = managers.each_ref().map(|started| &started["place"]);
+    assert_eq!(places, [&json!("a"), &json!("b")]);
+    // Both lead it, wherever they run.
+    wait(
+        || format!("both managers lead it: {}", a.call("teams", json!({}))),
+        || {
+            let teams = a.call("teams", json!({})).to_string();
+            (teams.matches(&tagged).count() >= 2).then_some(())
+        },
+    );
+}
+
 /// The coordinator still takes B for signed in, and B says that it is not, before it
 /// saves anything: the next is asked.
 #[test]

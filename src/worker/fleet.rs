@@ -29,7 +29,9 @@ use vendetta_people::people::remote::{
 };
 use vendetta_protocol::project_file::FileStatus;
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
-use vendetta_protocol::rpc::coordinator::{FleetCall, PickPlace, PickedPlace, WorkerState};
+use vendetta_protocol::rpc::coordinator::{
+    FleetCall, HARNESSES_PROTOCOL, PickPlace, PickedPlace, WorkerState,
+};
 use vendetta_protocol::rpc::deletions::{DeletedConversation, DeletionAsked, DeletionTakenBack};
 use vendetta_protocol::rpc::launch::{asks_the_next, none_starts};
 use vendetta_protocol::rpc::people::JobKind;
@@ -1514,6 +1516,14 @@ fn offer_auto(listing: &mut Value, runs: &[String]) {
     if !registry::contained() {
         let apart: Vec<String> = runs.iter().cloned().chain(registry::made()).collect();
         joins::offer_auto(listing, &apart);
+        // `create_auto` starts it here then.
+        if link().is_none_or(|link| link.protocol() < HARNESSES_PROTOCOL) {
+            for project in listing["projects"].as_array_mut().into_iter().flatten() {
+                if project["auto"] == true {
+                    project["auto_here"] = json!(true);
+                }
+            }
+        }
     }
 }
 
@@ -1795,6 +1805,17 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         let me = vendetta_base::enrollment::worker_id()
             .context("This worker has no id with the coordinator yet")?;
         forwarded["managed_by"] = json!(vendetta_agents::agents::shared::up(&me, manager));
+    }
+    // A new manager's members, wherever each runs, as the fleet names them.
+    let members = forwarded.get_mut("members").and_then(Value::as_array_mut);
+    if let Some(members) = members.filter(|members| !members.is_empty()) {
+        let me = vendetta_base::enrollment::worker_id()
+            .context("This worker has no id with the coordinator yet")?;
+        for member in members {
+            if let Some(key) = member.as_str() {
+                *member = json!(vendetta_agents::agents::shared::up(&me, key));
+            }
+        }
     }
     let call = signed(control, None, on_worker(worker, "create_agent", forwarded))?;
     let mut result = send(link, call).map_err(|error| {

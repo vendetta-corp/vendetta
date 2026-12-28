@@ -496,6 +496,7 @@ pub(super) fn projects(listed: &Value) -> wire::ProjectChoices {
         .projects
         .into_iter()
         .map(|project| {
+            let auto = project.auto_place();
             let record = project.record;
             let mut places: Vec<wire::ProjectPlace> = project
                 .places
@@ -505,12 +506,12 @@ pub(super) fn projects(listed: &Value) -> wire::ProjectChoices {
             // A stable sort: the default first, the rest in the worker's order.
             places.sort_by_key(|place| place.place != record.default_place);
             wire::ProjectChoice {
+                auto,
                 id: record.id,
                 name: record.name,
                 color: record.color.min(11),
                 default_place: record.default_place,
                 pinned: record.pinned,
-                auto: project.auto.then(wire::ProjectPlace::auto),
                 chats: record.chats,
                 agents: project.agents,
                 places,

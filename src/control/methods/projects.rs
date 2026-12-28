@@ -161,6 +161,7 @@ fn listing(control: &mut Control) -> Result<Value> {
                 agents: agents.get(&record.id).copied().unwrap_or(0),
                 // Once every computer's places are in (`fleet.rs`).
                 auto: false,
+                auto_here: false,
                 places: vendetta_projects::projects::placing::places(&record, &known),
                 record,
             }

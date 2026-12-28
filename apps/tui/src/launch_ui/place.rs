@@ -32,6 +32,7 @@ impl Dialog {
             open: Arc::default(),
             error: String::new(),
             warning: String::new(),
+            started_on: None,
             shared: None,
             projects: Vec::new(),
             runs: Vec::new(),
@@ -165,6 +166,7 @@ impl Dialog {
                     format!("its checkout in the sandbox {name} on {on}")
                 }
                 (true, false) => format!("a new sandbox on {on}, made first"),
+                _ if place == AUTO && choice.reason.is_some() => "this computer".into(),
                 _ if place == AUTO => "the next of your computers".into(),
                 (false, true) => format!("its checkout on {place}"),
                 (false, false) if place == HOST => "a new clone here, made first".into(),
@@ -400,8 +402,8 @@ impl Dialog {
                 .filter(|picked| !record.places.iter().any(|p| p.place == picked.seen.place));
             let runs = lost.map_or(&self.runs, |picked| &picked.runs);
             let mut project = launch_project(record, runs.clone());
-            // A folder typed, and one a new manager's first member runs in, is here.
-            if self.folder_edited && !self.cwd.trim().is_empty() || !self.members.is_empty() {
+            // A folder typed is here.
+            if self.folder_edited && !self.cwd.trim().is_empty() {
                 project.default_place = record.record.default_place.clone();
             }
             return LaunchProject {
@@ -717,6 +719,11 @@ impl Dialog {
     /// Whether this launch starts a manager.
     pub fn manager(&self) -> bool {
         self.manager
+    }
+
+    /// The computer a launch started on, when it is another, whose panes are not here.
+    pub fn started_on(&self) -> Option<&str> {
+        self.started_on.as_deref()
     }
 
     /// Whether the launch happened with a warning the dialog still shows.

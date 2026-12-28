@@ -55,11 +55,11 @@ impl Dialog {
         if !self.by_folder() {
             // By the project's id, in its checkout there or a clone.
             if let Some((record, choice)) = self.place() {
-                let mut at = vec![
-                    ("project_id", record.record.id.clone()),
-                    ("place", place.unwrap_or(choice.place)),
-                ];
-                at.extend(self.subdir().map(|subdir| ("subdir", subdir)));
+                let place = place.unwrap_or(choice.place);
+                // The folder is this computer's: the one picked may lack it.
+                let subdir = self.subdir().filter(|_| place != AUTO);
+                let mut at = vec![("project_id", record.record.id.clone()), ("place", place)];
+                at.extend(subdir.map(|subdir| ("subdir", subdir)));
                 return Ok(at);
             }
             // Neither a project nor a folder: a chat in Chats.
@@ -185,6 +185,7 @@ impl Dialog {
                 if let Some(warning) = launched.warning {
                     self.warning = warning;
                 }
+                self.started_on = launched.on;
                 Ok(launched.receipt)
             }
             // A refusal started nothing: its message, without its code.

@@ -536,6 +536,25 @@ fn a_sandbox_agent_opens_through_its_attach_pane_never_its_own_receipt() {
     )
     .unwrap();
     assert_eq!(host.receipt.unwrap().target, "$1:@1.%1");
+    assert_eq!(host.on, None);
+}
+
+/// Another computer's pane is not here, whatever has its number: the notice
+/// names the computer.
+#[test]
+fn an_agent_on_another_computer_says_where_it_started() {
+    let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
+    let key = vendetta_protocol::worker_key("00112233aabbccdd", &own).unwrap();
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+    let (sender, receiver) = mpsc::channel();
+    dialog.set_pending_for_test(receiver);
+    let receipt = serde_json::json!({"place": "desk", "process_key": key,
+        "server_key": "host,1", "target": "$1:@1.%1"});
+    let started = launched(&receipt, |_| panic!("no sandbox's"));
+    sender.send(Ok(started.unwrap())).unwrap();
+    assert!(matches!(dialog.outcome(), Some(Ok(None))));
+    assert_eq!(dialog.started_on(), Some("desk"));
+    assert!(!dialog.warned());
 }
 
 #[test]
@@ -555,6 +574,7 @@ fn a_manager_without_its_brief_says_so_and_never_launches_again() {
                 "The manager started, but it did not take its brief: The manager is not running."
                     .into(),
             ),
+            on: None,
         }))
         .unwrap();
     assert!(matches!(dialog.outcome(), Some(Ok(Some(_)))));
@@ -689,14 +709,49 @@ fn auto_is_the_place_unless_the_owner_set_one_or_typed_a_folder() {
         Dialog::new("repo".into(), "/tmp/src".into(), vec![]).with_projects(projects.clone());
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project_id": id, "place": "auto", "subdir": "src"})
+        serde_json::json!({"provider": "claude", "project_id": id, "place": "auto"})
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
         text.contains("Auto · Your computers in turn · default")
-            && text.contains("src, on the next of your computers"),
+            && text.contains("on the next of your computers")
+            && !text.contains("src, on"),
         "{text}"
     );
+    // The computer named may have the folder here in its checkout too.
+    let mut named =
+        Dialog::new("repo".into(), "/tmp/src".into(), vec![]).with_projects(projects.clone());
+    named.field = at(&named, Input::Place);
+    press(&mut named, KeyCode::Right);
+    assert_eq!(named.arguments().unwrap()["subdir"], "src");
+
+    // The coordinator is away: Auto is this computer, and says so.
+    let mut away = projects.clone();
+    away[1].auto_here = true;
+    let away = Dialog::new("repo".into(), "/tmp/src".into(), vec![]).with_projects(away);
+    assert_eq!(away.arguments().unwrap()["place"], "auto");
+    let text = rendered(|frame| away.draw(frame, &Keys::default()));
+    assert!(
+        text.contains("Auto · This computer, while") && !text.contains("your computers"),
+        "{text}"
+    );
+    let review = away.review("Claude", "Enter");
+    assert!(
+        review.starts_with("Starts Claude in this computer"),
+        "{review}"
+    );
+
+    // A tagged agent's new manager takes its turn too.
+    let manager = Dialog::new("repo".into(), "/tmp/src".into(), vec![])
+        .with_projects(projects.clone())
+        .managing(vec![Member {
+            key: "k".into(),
+            name: "Fix".into(),
+        }]);
+    let arguments = manager.arguments().unwrap();
+    assert_eq!(arguments["place"], "auto");
+    assert_eq!(arguments["members"], serde_json::json!(["k"]));
+    assert!(arguments.get("subdir").is_none(), "{arguments}");
     assert!(
         dialog
             .review("Claude", "Enter")
