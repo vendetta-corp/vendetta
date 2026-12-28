@@ -18,7 +18,7 @@ use vendetta_agents::agents::{
 };
 use vendetta_people::people::sandboxes::route::saved as sandboxes;
 use vendetta_protocol::rpc::conversation::{
-    Cancelled, EditPrompt, Edited, GivenRow, OriginKind, SendMessage, SendRefusal, Sent,
+    Cancelled, EditPrompt, Edited, GivenRow, Origin, OriginKind, SendMessage, SendRefusal, Sent,
 };
 
 /// How soon one that waits is tried again, and how seldom at last: the longer it has waited, the
@@ -240,17 +240,24 @@ fn named(sent: Sent, message: &Message) -> Sent {
 /// Its id is another message's: that one's state says nothing of it.
 const ID_TAKEN: &str = "id_taken: Another message already has this one's id, so this one was not \
      saved or sent. Send it again.";
+/// The same of its own sender, whose agent went on to a new conversation since.
+const ID_SAVED_BEFORE: &str = "id_taken: A message with this id was already saved to the earlier \
+     conversation. Nothing more was sent.";
 
-fn id_taken(id: &str) -> Sent {
+fn id_taken(id: &str, message: &Message, origin: &Origin) -> Sent {
+    let why = match is_from(message, origin) {
+        true => ID_SAVED_BEFORE,
+        false => ID_TAKEN,
+    };
     Sent {
-        reason: Some(SendRefusal::Other(ID_TAKEN.into())),
+        reason: Some(SendRefusal::Other(why.into())),
         ..Sent::refused(id)
     }
 }
 
 /// Whether `message` is one of the sender `origin` names. What it is called may change, but of a
 /// person nothing else is known.
-fn is_from(message: &Message, origin: &vendetta_protocol::rpc::conversation::Origin) -> bool {
+fn is_from(message: &Message, origin: &Origin) -> bool {
     let from = &message.kept.origin;
     from.kind == origin.kind
         && from.conversation_key == origin.conversation_key
@@ -411,11 +418,11 @@ fn save(
     match inbox::find(request) {
         Ok(Some(message)) => {
             let there = (message.harness.clone(), message.session.clone());
-            let same = named_as.is_none_or(|named| named == there)
-                && is_from(&message, &origin_of(control, args, in_sandbox)?);
+            let origin = origin_of(control, args, in_sandbox)?;
+            let same = named_as.is_none_or(|named| named == there) && is_from(&message, &origin);
             return Ok(Some(match same {
                 true => named(stands(control, &args.id, &message), &message),
-                false => id_taken(&args.id),
+                false => id_taken(&args.id, &message, &origin),
             }));
         }
         Ok(None) if !saves => return Ok(None),
@@ -474,7 +481,7 @@ fn save(
     // Another came under its id since that was looked for.
     if (&message.harness, &message.session) != (&key.0, &key.1) || !is_from(&message, &kept.origin)
     {
-        return Ok(Some(id_taken(&args.id)));
+        return Ok(Some(id_taken(&args.id, &message, &kept.origin)));
     }
     show(control, &message);
     // From here on it is saved: whatever happens, that is what its sender hears.
@@ -524,11 +531,7 @@ fn save(
 }
 
 /// Who sends the message.
-fn origin_of(
-    control: &mut Control,
-    args: &SendMessage,
-    in_sandbox: bool,
-) -> Result<vendetta_protocol::rpc::conversation::Origin> {
+fn origin_of(control: &mut Control, args: &SendMessage, in_sandbox: bool) -> Result<Origin> {
     if let Some(origin) = &args.origin
         && !control.relays_decided_origins()
     {
@@ -2396,15 +2399,16 @@ pub(super) mod tests {
         for saves in [true, false] {
             assert_eq!(send(chat("a", saves), None).prompt.as_deref(), Some("one"));
         }
-        for (chat, from) in [
-            (chat("b", true), None),
-            (chat("a", true), person("Ana")),
-            (chat("a", false), person("Ana")),
-            (None, person("Ana")),
+        for (chat, from, why) in [
+            // Its own sender's, whose agent has a new conversation: sent again, it would run twice.
+            (chat("b", true), None, ID_SAVED_BEFORE),
+            (chat("a", true), person("Ana"), ID_TAKEN),
+            (chat("a", false), person("Ana"), ID_TAKEN),
+            (None, person("Ana"), ID_TAKEN),
         ] {
             let sent = send(chat, from);
             assert!(sent.rejected && !sent.submitted && sent.prompt.is_none());
-            assert_eq!(sent.reason, Some(SendRefusal::Other(ID_TAKEN.into())));
+            assert_eq!(sent.reason, Some(SendRefusal::Other(why.into())));
             assert!(sent.delivery.is_none() && sent.row.is_none());
         }
         assert_eq!(inbox::unsettled().unwrap().len(), 1);
