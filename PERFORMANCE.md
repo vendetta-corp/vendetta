@@ -134,6 +134,7 @@ changes is kept for a bounded time, never forever.
   (`history::was_observed`), not looked for by every listing for every row.
 - A live transcript is looked at once inotify tells of a write in its folder
   (`file_wake::Wake::quiet`), else every 10 s; the publisher looked at each every 250 ms.
+  With the two above, idle looks at history files: 31,929 → 10,011 a minute in the nightly's bench.
 - `list_projects` read the config ~274 times per call; it now reads it once.
 - A conversation's title is asked for when a file its harness named changed, at most every 5 s,
   off the scan. One not recorded yet, which its harness looks through its folders for, is asked
