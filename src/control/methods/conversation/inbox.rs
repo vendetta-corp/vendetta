@@ -271,12 +271,13 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
             starts: true,
         })),
         None => {
+            let starts = may_start(control, kept);
             let held = control.agents.get(&args.id);
             let held = held.map(|held| (held.provider.to_string(), held.session_id.clone()));
             let key = match (control.resolve(&args.id), held) {
                 (Ok((_, agent)), _) => (agent.provider.to_string(), agent.session_id),
-                // It ended since it was listed: to its owner that is a past one.
-                (Err(_), Some(held)) if kept.owners && control.agent_ended(&args.id) => held,
+                // It ended since it was listed: to who may start it that is a past one.
+                (Err(_), Some(held)) if starts && control.agent_ended(&args.id) => held,
                 (Err(error), _) => return Err(InputBlockReason::from_error(error).into()),
             };
             let (conversation, process) = control.identity_keys(&args.id)?;
@@ -285,7 +286,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
                 conversation,
                 process,
                 ended: control.agent_ended(&args.id),
-                starts: kept.owners,
+                starts,
             }))
         }
     };
@@ -303,7 +304,7 @@ pub(in crate::control::methods) fn take_for_sandbox(
         let Some(chat) = chat else {
             return Ok(None);
         };
-        let starts = kept.owners || chat.past && may_start(control, kept);
+        let starts = may_start(control, kept);
         let ended =
             chat.ended || matches!(sandboxes::runs(&chat.conversation), sandboxes::Runs::Ended);
         if ended && !starts {
@@ -315,14 +316,14 @@ pub(in crate::control::methods) fn take_for_sandbox(
             conversation: chat.conversation,
             process: chat.process,
             // Nothing is started before it is known to have ended.
-            ended: ended || chat.unsure && kept.owners,
+            ended: ended || chat.unsure && starts,
             starts,
         }))
     };
     save(control, "send_message", args, (saves, true), whom)
 }
 
-/// Whether a message to a past conversation starts its agent: its owner's, and that of anyone else
+/// Whether a message to an agent that ended, or is being stopped, starts it: its owner's, and that of anyone else
 /// who may resume it with `resume_agent`. Not one of a person it is shared with, whose resume is
 /// checked where it is asked for, nor one of this worker's own, as a team update.
 fn may_start(control: &Control, kept: &Kept) -> bool {
@@ -437,7 +438,7 @@ fn save(
         let sent = give(control, &args.id, &message, false);
         // Its sandbox was first to know that it ends.
         if in_sandbox
-            && kept.owners
+            && starts
             && matches!(
                 sent.reason,
                 Some(SendRefusal::Blocked(InputBlockReason::Ended))
@@ -1921,7 +1922,6 @@ mod tests {
             conversation: conversation.clone(),
             process: process.clone(),
             ended,
-            past: ended,
             unsure: false,
         };
         let args = |request: &str, files: &[&str]| -> SendMessage {
@@ -1961,23 +1961,43 @@ mod tests {
         ] {
             assert!(take_for_sandbox(&mut owner, chat, &args).unwrap().is_none());
         }
-        // The worker's own start none, nor does an agent's to one that ended since it was listed.
+        // The worker's own start none.
         owner.saved_owners = Some(false);
         let sent = take_for_sandbox(&mut owner, Some(chat(true)), &args("another", &[]));
         assert!(sent.unwrap().is_none());
         owner.peer = Some(std::process::id());
-        let since = sandboxes::Chat {
-            past: false,
-            ..chat(true)
-        };
-        let sent = take_for_sandbox(&mut owner, Some(since), &args("another", &[]));
-        assert!(sent.is_ok_and(|sent| sent.is_none_or(|sent| sent.rejected)));
-        assert_eq!(inbox::unsettled().unwrap().len(), 3);
-        // One an agent sends to the past conversation does.
-        take_for_sandbox(&mut owner, Some(chat(true)), &args("agents", &[])).unwrap();
-        let saved = inbox::find("agents").unwrap().unwrap();
-        assert_eq!(saved.kept.starts.unwrap().after, process);
-        assert!(!saved.kept.owners);
+        // An agent's does, also where the sandbox does not say, and while a Stop is under way.
+        for (request, ended, unsure) in [
+            ("agents", true, false),
+            ("asks", false, true),
+            ("stops", false, false),
+        ] {
+            let chat = sandboxes::Chat {
+                unsure,
+                ..chat(ended)
+            };
+            if request == "stops" {
+                stop_begins(&chat);
+            }
+            let sent = take_for_sandbox(&mut owner, Some(chat), &args(request, &[]));
+            let sent = sent.unwrap().unwrap();
+            assert!(sent.submitted, "{request}");
+            assert_eq!(sent.delivery, Some(Delivery::Waiting), "{request}");
+            let saved = inbox::find(request).unwrap().unwrap();
+            assert_eq!(saved.kept.starts.unwrap().after, process, "{request}");
+            assert!(!saved.kept.owners);
+        }
+        // The worker's own waits behind that Stop, and starts nothing.
+        owner.peer = None;
+        take_for_sandbox(&mut owner, Some(chat(false)), &args("update", &[])).unwrap();
+        assert!(
+            inbox::find("update")
+                .unwrap()
+                .unwrap()
+                .kept
+                .starts
+                .is_none()
+        );
     }
 
     /// A Stop in a sandbox may be refused: only one that ends the agent takes back what waited, and
@@ -1995,7 +2015,6 @@ mod tests {
             conversation: vendetta_protocol::sandbox_key("demo", &inner).unwrap(),
             process: vendetta_protocol::sandbox_key("demo", &process).unwrap(),
             ended: false,
-            past: false,
             unsure: false,
         };
         let say = |owner: &mut Control, request: &str| {
@@ -2122,7 +2141,12 @@ mod tests {
                 .is_some()
         );
         owner.saved_owners = Some(false);
-        assert_eq!(send(&mut owner, "anothers")["rejected"], true);
+        assert_eq!(send(&mut owner, "workers")["rejected"], true);
+        // An agent may start it a moment later anyway.
+        owner.peer = Some(std::process::id());
+        assert_eq!(send(&mut owner, "agents")["delivery"], "waiting");
+        let kept = inbox::find("agents").unwrap().unwrap().kept;
+        assert!(kept.starts.is_some() && !kept.owners);
         // Not found, and not known to have ended.
         let boot = vendetta_ui_common::process::boot_id();
         owner.agents.insert("agent-1".into(), gone(boot));

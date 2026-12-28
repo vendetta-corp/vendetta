@@ -7,7 +7,7 @@ Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with t
 synthetic loopback model, which has one chat run the command in its own shell:
 
 - to a chat that was closed, the command answers at once that the message waits, and exits 0; the chat
-  starts again and reads it once, as the agent's; `vendetta agent wait` waits for it meanwhile;
+  starts again and reads it once, as the agent's; `vendetta agent wait` by its old process waits for it meanwhile;
 - to a chat whose turn runs, a message and then an image wait, and go once, in that order.
 """
 import base64
@@ -125,7 +125,7 @@ def main():
             printed = by_agent(EXITED)
             for part in ('submitted', 'waiting', 'ended', "don't send it again"):
                 assert part in printed, (part, printed)
-            waited = run('wait', key, '--state', 'idle', '--timeout', '30')
+            waited = run('wait', chat['process_key'], '--state', 'idle', '--timeout', '30')
             assert waited['agent']['process_key'] != chat['process_key'], waited
             wait(lambda: times(EXITED), 'The message never arrived', timeout=60)
             chat = idle(project)

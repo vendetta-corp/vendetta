@@ -218,10 +218,18 @@ fn listed_soon(client: &Client, reference: &str) -> Result<Value> {
 /// most.
 pub(super) fn live_within(client: &Client, reference: &str, within: Duration) -> Result<Value> {
     let until = Instant::now() + within;
+    let mut reference = reference.to_owned();
     loop {
-        match live_or_exited(client, reference)? {
+        match live_or_exited(client, &reference)? {
             Target::Live(agent) => return Ok(agent["id"].clone()),
-            Target::Exited(_) if Instant::now() < until => {
+            Target::Exited(entry) if Instant::now() < until => {
+                // It starts as another process of the same conversation.
+                if let Some(key) = entry["conversation_key"]
+                    .as_str()
+                    .filter(|key| !key.is_empty())
+                {
+                    reference = key.to_owned();
+                }
                 std::thread::sleep(Duration::from_millis(250));
             }
             Target::Exited(_) => bail!("That agent has exited, and did not start in time"),
@@ -231,6 +239,13 @@ pub(super) fn live_within(client: &Client, reference: &str, within: Duration) ->
 
 /// How long a send whose answer was lost is asked for again: a worker that restarts is back by then.
 const ASKED_AGAIN: Duration = Duration::from_secs(60);
+
+/// Whether a send that failed with `error` may have been taken: this connection was lost, or the
+/// computer it went through, or the agent's own, says that it can't tell.
+fn lost(error: &anyhow::Error) -> bool {
+    // A worker answers in words alone: `worker_uncertain`, or its request ledger's.
+    vendetta_protocol_rt::uncertain(error) || format!("{error:#}").contains("uncertain")
+}
 
 /// Sends `text` to `target`, whose computer saves the message before it answers, and resumes an
 /// exited conversation for it. When the answer is lost it is asked for again over a connection
@@ -249,7 +264,7 @@ pub(super) fn send_saved(
         )
     };
     let lost = match send(client, target) {
-        Err(error) if vendetta_protocol_rt::uncertain(&error) => error,
+        Err(error) if lost(&error) => error,
         answer => return answer,
     };
     let key = target["conversation_key"].as_str().unwrap_or_default();

@@ -301,7 +301,8 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
         } => {
             // One just started counts what its start took.
             let asked = std::time::Instant::now();
-            let within = Duration::from_secs(timeout.unwrap_or(10));
+            // No longer than the worker itself waits.
+            let within = Duration::from_secs(timeout.unwrap_or(10).min(30));
             let id = live_within(client, &agent, within)?;
             let left = timeout.map(|seconds| seconds.saturating_sub(asked.elapsed().as_secs()));
             (
