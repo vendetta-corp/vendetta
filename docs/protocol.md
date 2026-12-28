@@ -679,7 +679,7 @@ worker takes a logo only as a square, static SVG of at most 32 KiB: no script,
 
 A target's folder of skills and gateway entry (`tools/TARGET/vendetta-tools/shared/`: `.claude-plugin/plugin.json`,
 `skills/NAME`, `.mcp.json`) reaches every harness through two calls on the harness socket
-(`crates/harness`, contract 19), so the tools plugin and the harness plugins never meet.
+(`crates/harness`, contract 20), so the tools plugin and the harness plugins never meet.
 Both are idempotent, and both keep every other entry of the harness's config and its formatting; removal
 touches only what Vendetta added, never an owner's entry of the same name. The tools plugin never touches a
 harness's files, and no harness plugin reads another plugin's.
@@ -2857,7 +2857,11 @@ missing. A chat deleted there is left out.
 
 A chat's session files, its harness's own, follow the log. `log_session_at {chat}` answers `{files}`, each
 `{name, size, modified}` as the copy has it, `modified` null while the rest is to come, and `files` null
-for a chat it does not have. `log_session_pieces {chat, name}` answers `{pieces}`, each `{size, hash}`: the
+for a chat it does not have. With a `folder`, here and in the next two, it is about what the chat's project
+keeps there for all its chats, as its memory: a copy has it once, and drops it with the last chat that named it.
+The answer then says the `folder` too; one that does not is an older coordinator's, which gets no such files.
+`log_session_keep {chat, folder, names}` drops the files of a folder that are not named and answers
+`{taken}`. `log_session_pieces {chat, name}` answers `{pieces}`, each `{size, hash}`: the
 worker sends again from the first that differs. `log_session_put {chat, name, from, hash?, data?, modified?}`
 puts the next piece, 256 KiB at most, `data` packed with gzip and in base64, `hash` the SHA-256 of what is
 in it; the file ends there, so what was after `from` goes. `modified` comes with the last. It answers

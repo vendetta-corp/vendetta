@@ -1998,6 +1998,8 @@ both! {
         let (path, _) = claude_file(dir.path());
         let transcript = project.join(format!("{CLAUDE_SESSION}.jsonl"));
         fs::rename(&path, &transcript).unwrap();
+        let mut said = fs::File::options().append(true).open(&transcript).unwrap();
+        writeln!(said, "{}", json!({"type": "system", "slug": "its-plan"})).unwrap();
         let own = |name: &str| name.replace("ID", CLAUDE_SESSION);
         let mut names = vec![own("projects/-project/ID.jsonl")];
         for name in [
@@ -2007,6 +2009,7 @@ both! {
             "file-history/ID/0a@v1",
             "tasks/ID/1.json",
             "uploads/ID/photo.png",
+            "plans/its-plan.md",
         ] {
             names.push(own(name));
         }
@@ -2014,6 +2017,7 @@ both! {
             own("projects/-project/memory/MEMORY.md"),
             own("session-env/ID/hook.sh"),
             own("file-history/other/0a@v1"),
+            own("plans/another.md"),
         ]) {
             let path = config.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -2045,6 +2049,22 @@ both! {
         fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
         names.retain(|name| left_out == 0 || !name.starts_with("file-history"));
         assert_eq!(found, (names, left_out));
+
+        // The memory is the project's, whichever of its folders the conversation ran in.
+        use vendetta_harness::wire::ProjectRef;
+        let shared = |project: &str| {
+            let transcript = config.join(own("projects/-elsewhere/ID.jsonl"));
+            let project = ProjectRef { transcript, project: project.into() };
+            harness().project_files(&project).unwrap()
+        };
+        let memory = shared("/project").unwrap();
+        assert_eq!(memory.folder, config.join("projects/-project/memory"));
+        assert_eq!(memory.files.files[0].name, "MEMORY.md");
+        assert_eq!((memory.files.files.len(), memory.files.left_out), (1, 0));
+        assert_eq!(shared("/another"), None);
+        fs::create_dir(config.join("projects/-led")).unwrap();
+        std::os::unix::fs::symlink(&memory.folder, config.join("projects/-led/memory")).unwrap();
+        assert_eq!(shared("/led"), None);
     }
 
     fn the_log_reads_a_transcript_in_whole_lines_and_from_the_start_once_it_was_replaced() {
