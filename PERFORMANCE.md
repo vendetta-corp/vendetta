@@ -165,6 +165,12 @@ change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
   2,000 messages (`MockPerf`): following a chat while 20 agents stream at the server's pace,
   27 → 58 fps, hitches 539 → 37 ms/s, main thread 24.7 → 4.9 ms a frame; opening a chat while
   5 agents stream, 1.4–3.4 s blank and a rebuilt list → none.
+- An iOS view that keeps its global frame is told of every step as a swipe moves its screen with
+  the finger: keep only the sides it uses. A chat kept its whole frame for its message box
+  (`ChatPlace`), so a swipe back laid the box and its bars out again each frame. Simulator, release
+  build, 100 chats, medians of 7 to 16 swipes (`ChatPerfUITests.testPerfSwipe`): with 12 agents at
+  work, frames late by 246 → 152 ms a swipe and the main thread 621 → 514 ms; with none, 133 → 106
+  and 552 → 388 ms.
 - The project's screen, search, the sheets that pick an agent and the forms went through every
   chat each time they were drawn, a letter typed or a count that changed included. A
   `WorkedOut` keeps what a screen lists until the listing (told apart by identity, not chat by

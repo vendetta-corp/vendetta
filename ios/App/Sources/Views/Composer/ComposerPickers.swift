@@ -25,7 +25,7 @@ final class PickerSpace {
     /// One row, the least that shows of the messages or a list before anything gives way to them.
     static let row: CGFloat = 44
 
-    /// The chat's place on the screen: from the line under its title down to the keyboard.
+    /// The chat's place on the screen, from the line under its title down to the keyboard (`ChatPlace`).
     var place = CGRect.zero
     /// The top of the message box's text, where a list stands.
     var box: CGFloat?
@@ -145,6 +145,19 @@ struct PickerRoom: ViewModifier {
         }
         .onAppear { space?.opened(list) }
         .onDisappear { space?.closed(list) }
+    }
+}
+
+/// Tells `PickerSpace` the chat's place, its top and its height alone: a swipe back moves the chat sideways with the
+/// finger, and to say so would lay the message box and its bars out again at each step.
+struct ChatPlace: ViewModifier {
+    var space: PickerSpace
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGRect.self) {
+            let frame = $0.frame(in: .global)
+            return CGRect(x: 0, y: frame.minY + Quiet.Metrics.hairline, width: 0, height: frame.height - Quiet.Metrics.hairline)
+        } action: { space.place = $0 }
     }
 }
 

@@ -234,4 +234,119 @@ import UIKit
             hitches.last = link.timestamp
         }
     }
+
+    /// Every move of one screen over another by the navigation stack, for measuring (`MUX_SWIPE_PROBE=1`):
+    /// how late its frames came and what the main thread did meanwhile, a line each in `swipe-probe.log`
+    /// in the app's temporary folder. A swipe counts from the finger's first move to the screens' rest.
+    @MainActor
+    final class SwipeProbe: NSObject {
+        static let shared = SwipeProbe()
+        static let on = ProcessInfo.processInfo.environment["MUX_SWIPE_PROBE"] == "1"
+        private var link: CADisplayLink?
+        private var last: CFTimeInterval = 0
+        private var woke: CFTimeInterval?
+        private var wokeCPU: UInt64 = 0
+        /// The main thread's stretches of work since the last frame that saw no swipe: their ends, and the
+        /// processor's time they took, which a busy computer leaves as it is.
+        private var stretches: [(end: CFTimeInterval, length: Double)] = []
+        private var swipe: Swipe?
+
+        private struct Swipe {
+            var began: CFTimeInterval
+            /// The finger let go.
+            var released: CFTimeInterval?
+            var cancelled = false
+            var interactive: Bool
+            /// Each frame's lateness past one period, in ms, with whether the finger was still down.
+            var late: [(ms: Double, held: Bool)] = []
+            var frames = 0
+        }
+
+        func start() {
+            guard Self.on, link == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+            let activities = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue
+            let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_200_000) { [weak self] _, activity in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let now = CACurrentMediaTime()
+                    if activity == .afterWaiting {
+                        self.woke = now
+                        self.wokeCPU = Self.cpu()
+                    } else if self.woke != nil {
+                        self.stretches.append((now, Double(Self.cpu() - self.wokeCPU) / 1e6))
+                        self.woke = nil
+                    }
+                }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        }
+
+        /// This thread's processor time, in ns.
+        private static func cpu() -> UInt64 { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) }
+
+        private func coordinator() -> UIViewControllerTransitionCoordinator? {
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                for window in scene.windows {
+                    guard let root = window.rootViewController else { continue }
+                    if let found = Self.moving(root) { return found }
+                }
+            }
+            return nil
+        }
+
+        private static func moving(_ controller: UIViewController) -> UIViewControllerTransitionCoordinator? {
+            if let stack = controller as? UINavigationController, let moving = stack.transitionCoordinator { return moving }
+            for child in controller.children { if let found = moving(child) { return found } }
+            return nil
+        }
+
+        @objc private func tick(_ link: CADisplayLink) {
+            let now = link.timestamp, period = link.targetTimestamp - link.timestamp
+            defer { last = now }
+            let moving = coordinator()
+            if let moving {
+                if swipe == nil {
+                    // The work that began it ran since the last frame.
+                    swipe = Swipe(began: last > 0 ? last : now, interactive: moving.initiallyInteractive)
+                    stretches.removeAll { $0.end < last }
+                }
+                if !moving.isInteractive, swipe?.released == nil {
+                    swipe?.released = now
+                    swipe?.cancelled = moving.isCancelled
+                }
+            }
+            if swipe != nil, last > 0 {
+                swipe?.frames += 1
+                let held = swipe?.released == nil
+                swipe?.late.append((max(0, (now - last - period) * 1000), held))
+            }
+            if moving == nil {
+                if let swipe { write(swipe, now, period) }
+                swipe = nil
+                stretches = []
+            }
+        }
+
+        private func write(_ swipe: Swipe, _ now: CFTimeInterval, _ period: CFTimeInterval) {
+            let half = period * 500
+            func hitches(_ held: Bool) -> String {
+                let late = swipe.late.filter { $0.held == held && $0.ms > half }.map(\.ms)
+                return String(format: "%d hitches %.0f ms most %.0f", late.count, late.reduce(0, +), late.max() ?? 0)
+            }
+            let work = stretches.map(\.length)
+            let line = String(
+                format: "SWIPE at %.3f %@%@ %.0f ms frames %d | finger down: %@ | settling: %@ | main thread's processor time %.0f ms, longest %.1f, over 8.3 ms %d, over 16.7 ms %d\n",
+                Date().timeIntervalSince1970 - (CACurrentMediaTime() - swipe.began), swipe.interactive ? "finger" : "tap", swipe.cancelled ? " cancelled" : "", (now - swipe.began) * 1000, swipe.frames,
+                hitches(true), hitches(false), work.reduce(0, +), work.max() ?? 0, work.count { $0 > 8.3 }, work.count { $0 > 16.7 })
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("swipe-probe.log")
+            if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+            guard let file = try? FileHandle(forWritingTo: url) else { return }
+            file.seekToEndOfFile()
+            file.write(Data(line.utf8))
+        }
+    }
 #endif
