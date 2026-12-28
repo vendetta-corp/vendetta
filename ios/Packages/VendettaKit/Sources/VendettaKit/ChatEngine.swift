@@ -50,15 +50,26 @@ public struct Changes: Equatable, Sendable {
     }
 }
 
-private let decoder = JSONDecoder()
 private let encoder = JSONEncoder()
 
 private func decoded<T: Decodable>(_ text: String?, as type: T.Type = T.self) -> T? {
-    text.flatMap { try? decoder.decode(T.self, from: Data($0.utf8)) }
+    text.flatMap { try? JSON.parse($0).decode(T.self) }
 }
 
 func encoded(_ value: some Encodable) -> String? {
     (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) }
+}
+
+/// `body` of each item, on every core at once, in the items' order.
+private func together<Item: Sendable, Result: Sendable>(_ items: [Item], _ body: @Sendable (Item) -> Result) -> [Result] {
+    guard items.count > 1 else { return items.map(body) }
+    var results = [Result?](repeating: nil, count: items.count)
+    results.withUnsafeMutableBufferPointer { slots in
+        nonisolated(unsafe) let slots = slots
+        // Each turn writes its own slot.
+        DispatchQueue.concurrentPerform(iterations: items.count) { slots[$0] = body(items[$0]) }
+    }
+    return results.map { $0! }
 }
 
 private func pairs(_ flat: [UInt32]) -> [[Int]] {
@@ -130,15 +141,21 @@ extension ChatState {
             if self.unplaced != next { self.unplaced = next }
             changes.unplaced = true
         }
-        for chat in report.chats {
+        // A state just loaded has every chat at once.
+        let read = together(report.chats) { Pack.messages($0.changed, room: $0.order?.count ?? 0) }
+        for (chat, changed) in zip(report.chats, read) {
             changes.chats.insert(chat.key)
             active[chat.key] = chat.active
             if chat.gone {
                 messages[chat.key] = nil
                 continue
             }
-            let changed = Pack.messages(chat.changed)
             if let order = chat.order {
+                // All of it anew, as in a state just loaded: the list is what was read.
+                if changed.count == order.count, zip(changed, order).allSatisfy({ $0.id == $1 }) {
+                    messages[chat.key] = changed
+                    continue
+                }
                 let fresh = Dictionary(changed.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
                 let held = Dictionary((messages[chat.key] ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
                 messages[chat.key] = order.compactMap { fresh[$0] ?? held[$0] }
@@ -243,7 +260,8 @@ extension ChatState {
     public init?(meta: String, chats: [String: String]) {
         self.init()
         guard engine.engine.loadMeta(json: meta) else { return nil }
-        for (key, json) in chats { _ = engine.engine.loadChat(key: key, json: json) }
+        let loading = engine.engine
+        _ = together(Array(chats)) { loading.loadChat(key: $0.key, json: $0.value) }
         take(engine.engine.everything())
     }
 }
@@ -386,13 +404,16 @@ extension ChatState {
 /// order, little-endian, strings as a length and UTF-8, optionals after a
 /// 0 or 1 byte, lists after their count.
 struct Pack {
-    static func messages(_ data: Data) -> [Message] {
-        data.withUnsafeBytes { messages($0) }
+    /// `room`: how many there are at most, where known, so a long list is not moved as it grows.
+    static func messages(_ data: Data, room: Int = 0) -> [Message] {
+        data.withUnsafeBytes { messages($0, room: room) }
     }
 
-    static func messages(_ bytes: UnsafeRawBufferPointer) -> [Message] {
+    static func messages(_ bytes: UnsafeRawBufferPointer, room: Int = 0) -> [Message] {
         var pack = Pack(bytes: bytes)
         var messages: [Message] = []
+        // Each takes 100 bytes or more: a few changed ones don't get the room of the whole chat.
+        messages.reserveCapacity(min(room, bytes.count / 100))
         while pack.offset < bytes.count { messages.append(pack.message()) }
         return messages
     }

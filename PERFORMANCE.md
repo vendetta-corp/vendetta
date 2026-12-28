@@ -357,6 +357,10 @@ sampled 6.3 → 5.1 ns (8 threads: 0.64 ns, 1.14 → 0.92 ns).
   Markdown is a run per change of style, seven fields each. On a Mac, release build: a one-line
   message 8.1 → 1.2 µs, a 5.5 KB reply 402 → 63 µs, of which the parser is 0.8 and 39
   (`crates/kit/src/ffi_markdown.rs`).
+- The iPhone read its kept chats one after another before its first screen. It reads them on every
+  core, takes a loaded list as it is rather than sorting it into a second one, gives it its room at
+  once, and reads the cards' JSON with `JSON.parse`. 45,000 messages in 116 chats, on a Mac:
+  500 → 225 ms and 642 → 585 MB; in the simulator the list appears after 2.07 → 1.73 s.
 
 ## Read through the coordinator only what another worker changed
 

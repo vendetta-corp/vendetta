@@ -52,6 +52,26 @@ final class StatePersistenceTests: XCTestCase {
         XCTAssertEqual(StatePersistence(url: url).load(), state)
     }
 
+    /// Chats are read side by side: each keeps its own messages, in their order, also beside one that cannot be read.
+    func testManyChatsLoadEachWithItsOwnMessages() throws {
+        let url = directory.appendingPathComponent("state.json")
+        var state = ChatState()
+        state.epoch = "e1"
+        for n in 1...600 {
+            state.upsert(Message(id: "\(n)", topic: "t\(n % 60)", from: .agent, ts: Int64(n), text: "message \(n)"))
+        }
+        let persistence = StatePersistence(url: url)
+        persistence.saveNow(state)
+        XCTAssertEqual(StatePersistence(url: url).load(), state)
+
+        let hex = "t7".utf8.map { String(format: "%02x", $0) }.joined()
+        try Data("[{".utf8).write(to: persistence.directory.appendingPathComponent("chat-\(hex).json"))
+        let restored = try XCTUnwrap(StatePersistence(url: url).load())
+        XCTAssertTrue(restored.hasOlder("t7"))
+        XCTAssertEqual(restored.messages["t7"] ?? [], [])
+        for n in 0..<60 where n != 7 { XCTAssertEqual(restored.messages["t\(n)"], state.messages["t\(n)"]) }
+    }
+
     /// The state is current without it, so Vendetta sends none of it on its own: it is asked for, and its file goes.
     func testAChatWhoseFileCannotBeReadIsAskedForAgain() throws {
         let url = directory.appendingPathComponent("state.json")
