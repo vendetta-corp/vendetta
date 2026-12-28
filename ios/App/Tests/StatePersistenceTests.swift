@@ -269,7 +269,11 @@ extension AppModelTests {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        defer { MockSocket.starts["t-running"] = nil }
+        let queues = MockSocket.queues
+        defer {
+            MockSocket.starts["t-running"] = nil
+            MockSocket.queues = queues
+        }
         MockSocket.starts["t-running"] = ["phase": "launching"]
         for starting in [true, false] {
             let topic = starting ? "t-running" : "t-pantry"
@@ -283,6 +287,9 @@ extension AppModelTests {
             XCTAssertEqual(sends(client).count, 1)
             XCTAssertEqual(owned(ended(model), client, in: topic).map(\.error), starting ? [] : [MockSocket.sandboxStopped])
         }
+        // It reaches the mock's queue before that is put back.
+        let queued = await wait { MockSocket.queues["t-running"]?.contains { $0["text"] == "refused as it starts" } == true }
+        XCTAssertTrue(queued)
         await model.session?.stop()
     }
 
