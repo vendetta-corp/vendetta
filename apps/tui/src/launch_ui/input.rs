@@ -350,7 +350,6 @@ impl Dialog {
 
     /// Sends `arguments` on a thread of its own, which follows a place made first.
     fn dispatch(&mut self, arguments: serde_json::Value, terminals: &Terminals) {
-        let (sender, receiver) = mpsc::channel();
         let terminals = terminals.clone();
         // A first message waits for the agent to take input too.
         let waits = self.manager || arguments.get("prompt").is_some();
@@ -360,8 +359,7 @@ impl Dialog {
         let making = self.making.clone();
         let manager = self.manager;
         self.dispatched = true;
-        self.receiver = Some(receiver);
-        std::thread::spawn(move || {
+        self.receiver = Some(crate::background(move || {
             // A manager's launch waits for it to take its brief, on a
             // connection of its own so the chooser's calls never wait.
             let create = |server: &crate::server::Server| {
@@ -396,7 +394,7 @@ impl Dialog {
             } else {
                 crate::server::shared(terminals.socket()).and_then(|server| create(&server))
             };
-            let result = value
+            value
                 .and_then(|value| {
                     launched(&value, |key| {
                         // Closed while its place was made: nothing opens under the owner.
@@ -404,9 +402,8 @@ impl Dialog {
                         crate::sandboxes_ui::focus(terminals.socket(), &server, key)
                     })
                 })
-                .map_err(|error| error.to_string());
-            let _ = sender.send(result);
-        });
+                .map_err(|error| error.to_string())
+        }));
     }
 
     /// Removes the last character of `input`'s text, or `all` of it.

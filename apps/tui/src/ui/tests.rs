@@ -5983,6 +5983,17 @@ fn an_agent_outside_every_pane_shows_its_chat_with_why() {
     assert!(app.chat_panel_shown());
 }
 
+/// The worker is named only as its listing changes, which may be before Chats
+/// first shows.
+#[test]
+fn chats_shown_late_know_their_worker() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    app.chats = None;
+    app.teams.own_worker_id = Some("w1".into());
+    app.show_chats();
+    assert_eq!(app.chats.as_ref().unwrap().own_worker(), Some("w1"));
+}
+
 /// Leaving Chats, or opening another screen over it, keeps its chat open: what
 /// arrives there meanwhile is unread until the chat shows again.
 #[test]

@@ -49,6 +49,7 @@ pub fn run(
         config.large_icons,
         wake_sender.clone(),
     );
+    crate::wake_after_background(wake_sender.clone());
     let mut app = App::new(config);
     app.reread = bg.reread.clone();
     app.viewport = viewport.clone();
@@ -138,7 +139,9 @@ pub fn run(
             if let Some(chats) = app.chats.as_mut() {
                 chats.set_here(here);
                 chats.set_in_front(app.presence.in_front());
-                chats.poll();
+                if chats.poll() {
+                    frames.new_to_show();
+                }
                 // A plugin's chat menu item asked to show its page.
                 if let Some((plugin, page)) = chats.take_follow() {
                     app.open_plugin_page(&plugin, &page, &terminals);
@@ -285,7 +288,7 @@ pub fn run(
                     }
                 }
                 while let Ok(result) = bg.panes.try_recv() {
-                    app.reading = false;
+                    let first = std::mem::take(&mut app.reading);
                     match result {
                         // Asked before a change this chooser made: the next is newer.
                         Ok((.., asked)) if app.stale_read(asked) => {}
@@ -373,7 +376,13 @@ pub fn run(
                             }
                             app.reveal_launched();
                         }
-                        Err(error) => app.error = error,
+                        Err(error) => {
+                            app.error = error;
+                            // The schedules that came first waited for the panes.
+                            if first {
+                                app.rebuild();
+                            }
+                        }
                     }
                 }
             }
