@@ -21,12 +21,15 @@ const PRINTED_MS = 2000;
 const SHOWN_HELD = 500;
 // Permission asks awaiting their dialog or their call's end.
 const MAX_ASKS = 64;
-// Of the heartbeats (500 ms) of a session with nothing going on, the one that
-// asks Claude anything: each 2 s.
+// The heartbeat, and that of a session with nothing going on since QUIET_BEATS
+// of it: each timer that fires wakes Claude's threads too.
+const BEAT_MS = 500;
 const QUIET_BEATS = 4;
-// How often the heartbeat is looked after, and the ticks (500 ms) after which
-// the heartbeat arms that timer again.
+const QUIET_MS = BEAT_MS * QUIET_BEATS;
+// How often the heartbeat is looked after, longer than it takes, and the ticks
+// after which the heartbeat arms that timer again.
 const WATCH_MS = 2000;
+const QUIET_WATCH_MS = 5000;
 const UNWATCHED_TICKS = 8;
 // Heartbeats spent waiting on one still busy before it is left behind.
 const STUCK_BEATS = 20;
@@ -652,6 +655,7 @@ export class NativeBridge {
     this.unwatched = 0;
     this.busyBeats = 0;
     this.quietBeats = 0;
+    this.slow = false;
     this.beatRun = 0;
     // Whether a poll is under way, and whether its request is with the helper,
     // which holds it until there is a command; and the state last sent there.
@@ -1235,9 +1239,10 @@ export class NativeBridge {
     const snapshot = this.snapshot();
     const key = `${socket}\n${JSON.stringify({ ...snapshot, seq: 0 })}`;
     if (!again && this.sent?.key === key) return this.sent.done;
+    this.stir(api);
     const sent = { key };
     this.sent = sent;
-    sent.done = this.post(api, socket, 'state', snapshot).then(() => {}, () => { if (this.sent === sent) this.sent = null; });
+    sent.done = this.post(api, socket, 'state', snapshot).then(() => {}, () => { if (this.sent === sent) { this.sent = null; this.stir(api); } });
     return sent.done;
   }
   // The state goes first: whoever is told a command settled sends its next one at
@@ -1358,7 +1363,7 @@ export class NativeBridge {
   // stops both, and the new copy's session.start binds anew.
   armHeartbeat(api) {
     this.timer?.cancel();
-    this.timer = api.clock.every(500, () => {
+    this.timer = api.clock.every(this.slow ? QUIET_MS : BEAT_MS, () => {
       this.ticks++;
       if (this.enabled && ++this.unwatched > UNWATCHED_TICKS) this.armWatch(api);
       void this.heartbeat(api);
@@ -1369,12 +1374,23 @@ export class NativeBridge {
     this.watchTimer?.cancel();
     this.unwatched = 0;
     let seen = this.ticks;
-    this.watchTimer = api.clock.every(WATCH_MS, () => {
+    this.watchTimer = api.clock.every(this.slow ? QUIET_WATCH_MS : WATCH_MS, () => {
       this.unwatched = 0;
       if (this.enabled && this.ticks === seen) this.armHeartbeat(api);
       seen = this.ticks;
     });
   }
+  // The heartbeat of a quiet session, or of one where something goes on.
+  pace(api, slow) {
+    if (this.slow === slow || !this.enabled) return;
+    this.slow = slow;
+    this.quietBeats = 0;
+    this.watchTimer?.cancel();
+    this.armHeartbeat(api);
+    this.armWatch(api);
+  }
+  // Something started: the heartbeat looks for the rest of it from now on.
+  stir(api) { if (this.slow && !this.quiet()) this.pace(api, false); }
   // Nothing goes on that a heartbeat looks for: the session is idle, its state
   // is told, and the helper holds a poll. What starts something is an event.
   quiet() {
@@ -1396,12 +1412,18 @@ export class NativeBridge {
     this.heartbeatBusy = true;
     this.busyBeats = 0;
     try {
-      if (this.quiet() && ++this.quietBeats < QUIET_BEATS) {
+      if (!this.quiet()) {
+        this.quietBeats = 0;
+        this.pace(api, false);
+      } else if (this.slow) {
+        this.usageTicks += QUIET_BEATS - 1;
+        this.commandTicks += QUIET_BEATS - 1;
+      } else {
+        if (++this.quietBeats >= QUIET_BEATS) this.pace(api, true);
         this.usageTicks++;
         this.commandTicks++;
         return;
       }
-      this.quietBeats = 0;
       if (this.unbound) {
         await this.refresh(api);
         this.unbound = false;
@@ -1569,7 +1591,7 @@ export class NativeBridge {
         }
       } catch { /* Integration failures never break native input. */ }
       finally {
-        if (this.child === child) { this.child = null; this.socket = null; }
+        if (this.child === child) { this.child = null; this.socket = null; this.stir(api); }
         // A lost command is never replayed into a replacement helper.
       }
     })();
@@ -1599,6 +1621,7 @@ export class NativeBridge {
     } catch { /* Host freshness expires if communication stops. */ }
     finally { this.pollBusy = false; }
     if (next) void this.poll(api);
+    else this.stir(api);
   }
   async dispatch(api, command, socket) {
     if (!/^[a-f0-9]{32}$/.test(command.id ?? '')) return;
@@ -2057,6 +2080,7 @@ export class NativeBridge {
     this.approved.leftOver();
     const command = { id, name, model: name === 'model' ? args.trim().toLowerCase() : null, asks: false, looks: 0, dialog: dialogId() };
     this.command = command;
+    this.stir(api);
     command.told = new Promise(resolve => { command.tell = () => resolve('terminal'); });
     const model = async () => { try { return await api.session.model(); } catch { return null; } };
     const before = command.model === null ? null : model();
@@ -2170,6 +2194,7 @@ export class NativeBridge {
     const waitingOn = e.status === 'waiting' ? clip(e.waitingFor, 128) || 'input needed' : null;
     if (waitingOn === this.waitingOn) return;
     this.waitingOn = waitingOn;
+    this.stir(api);
     this.waits++;
     this.waitingBeats = 0;
     if (this.dialog?.key.startsWith('waiting:')) this.closeDialog(api);

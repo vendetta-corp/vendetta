@@ -34,9 +34,9 @@ const POLL: Duration = Duration::from_millis(100);
 /// exit and a stop or restart wake it at once.
 const IDLE_CHECK: Duration = Duration::from_secs(5);
 
-/// Wakes a supervising thread when its plugin's stop or restart changes:
+/// Wakes a supervising thread when its plugin's stop or restart changes, or it is asked for:
 /// an eventfd on Linux, a sleep of [`POLL`] elsewhere.
-struct Bell(Option<std::os::fd::OwnedFd>);
+pub(crate) struct Bell(Option<std::os::fd::OwnedFd>);
 
 impl Bell {
     fn new() -> Self {
@@ -52,7 +52,7 @@ impl Bell {
         Self(None)
     }
 
-    fn ring(&self) {
+    pub(crate) fn ring(&self) {
         if let Some(fd) = &self.0 {
             use std::os::fd::AsRawFd;
             let one = 1u64;
@@ -270,6 +270,7 @@ impl Supervisor {
             restart: restart.clone(),
             bell: bell.clone(),
         };
+        demand::rings(name, &bell);
         let thread = vendetta_instance::Builder::new()
             .name(format!("plugin-{name}"))
             .spawn(move || {
@@ -483,6 +484,9 @@ fn supervise(run: &Run) {
         let started = Instant::now();
         let launch = run.launch.lock().unwrap().clone();
         let supervision = &run.supervision;
+        // A lease, and where a plugin runs, change with no bell: it looks each POLL.
+        let polled =
+            |launch: &Launch| launch.lease.is_some() || supervision.may_run_elsewhere(&launch.name);
         let leased = || {
             launch
                 .lease
@@ -500,8 +504,10 @@ fn supervise(run: &Run) {
                 slot.standby = true;
                 slot.why = None;
             }
+            // An ask, a stop and a restart ring the bell.
+            let check = if polled(&launch) { POLL } else { IDLE_CHECK };
             while !runs() && !run.stopping() && !run.restart.load(Ordering::Acquire) {
-                thread::sleep(POLL);
+                run.bell.wait(None, check);
             }
             run.slot.lock().unwrap().standby = false;
             delay = FIRST_RESTART;
@@ -527,9 +533,7 @@ fn supervise(run: &Run) {
                     slot.running = true;
                     slot.why = None;
                 }
-                // A lease changes with no bell: a leased plugin looks each POLL.
-                let check = if launch.lease.is_some() || supervision.may_run_elsewhere(&launch.name)
-                {
+                let check = if polled(&launch) {
                     POLL
                 } else if launch.manifest.on_demand {
                     IDLE_CHECK.min(demand::idle() / 2)

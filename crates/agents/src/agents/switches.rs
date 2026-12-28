@@ -38,6 +38,12 @@ fn followed() -> std::sync::MutexGuard<'static, Vec<(Instant, Switch)>> {
 pub fn follow(switch: Switch) {
     forget(switch.agent.pid);
     followed().push((Instant::now(), switch));
+    crate::agents::prompts::stir();
+}
+
+/// Whether any switch is followed.
+pub fn any() -> bool {
+    !followed().is_empty()
 }
 
 /// Drops the agent's followed switch: a later choice is its model.

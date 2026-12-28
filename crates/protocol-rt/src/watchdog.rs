@@ -2,7 +2,7 @@
 
 use std::{
     sync::{
-        Arc, Mutex, OnceLock, Weak,
+        Arc, Condvar, Mutex, OnceLock, Weak,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -24,6 +24,10 @@ struct Watch {
 }
 
 static WATCHES: Mutex<Vec<Weak<Watch>>> = Mutex::new(Vec::new());
+/// Told of a new watch to look at before [`NEXT`].
+static ADDED: Condvar = Condvar::new();
+/// When the monitor looks next, as [`now`] counts.
+static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn now() -> u64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -47,6 +51,10 @@ impl Heartbeat {
                 .expect("start watchdog");
         });
         watches.push(Arc::downgrade(&watch));
+        // Most are gone, or beat, long before their limit: those wake nothing.
+        if now() + limit.as_millis() as u64 <= NEXT.load(Ordering::Acquire) {
+            ADDED.notify_one();
+        }
         Self(watch)
     }
 
@@ -80,6 +88,14 @@ fn hung(watches: &[Arc<Watch>], now: u64) -> Option<(&str, Duration)> {
         let quiet = watch.quiet(now);
         (quiet > watch.limit).then_some((watch.name.as_str(), quiet))
     })
+}
+
+/// How long until the first of `watches` is quiet past its limit, if none beats.
+fn next_limit(watches: &[Weak<Watch>], now: u64) -> Duration {
+    (watches.iter().filter_map(Weak::upgrade))
+        .map(|watch| watch.limit.saturating_sub(watch.quiet(now)) + Duration::from_millis(1))
+        .min()
+        .unwrap_or(Duration::MAX)
 }
 
 /// How often freed heap memory goes back to the system. Each arena keeps
@@ -138,16 +154,12 @@ fn trim_heap() {
 #[cfg(test)]
 static CHECKS: AtomicU64 = AtomicU64::new(0);
 
+/// Wakes to trim the heap, and when a watch that did not beat since could be past its limit.
 fn monitor() {
     let mut trimmed = Instant::now();
     loop {
         #[cfg(test)]
         CHECKS.fetch_add(1, Ordering::AcqRel);
-        thread::sleep(Duration::from_millis(250));
-        if trimmed.elapsed() >= TRIM {
-            trim_heap();
-            trimmed = Instant::now();
-        }
         let live: Vec<_> = {
             let mut watches = WATCHES.lock().unwrap();
             watches.retain(|watch| watch.strong_count() > 0);
@@ -160,6 +172,17 @@ fn monitor() {
             );
             std::process::exit(HUNG);
         }
+        if trimmed.elapsed() >= TRIM {
+            trim_heap();
+            trimmed = Instant::now();
+        }
+        // Counted with the list held, so one added from here on ends the wait.
+        let watches = WATCHES.lock().unwrap();
+        let wait = TRIM
+            .saturating_sub(trimmed.elapsed())
+            .min(next_limit(&watches, now()));
+        NEXT.store(now() + wait.as_millis() as u64, Ordering::Release);
+        let _ = ADDED.wait_timeout(watches, wait);
     }
 }
 
@@ -182,6 +205,21 @@ mod tests {
             hung(&watches, 1_200),
             Some(("fast", Duration::from_millis(300)))
         );
+    }
+
+    #[test]
+    fn the_watchdog_sleeps_until_the_first_limit() {
+        let watch = |limit, last| {
+            Arc::new(Watch {
+                name: String::new(),
+                limit: Duration::from_millis(limit),
+                last: AtomicU64::new(last),
+            })
+        };
+        let watches = [watch(10_000, 0), watch(5_000, 900), watch(60_000, 1_000)];
+        let weak: Vec<_> = watches.iter().map(Arc::downgrade).collect();
+        assert_eq!(next_limit(&weak, 1_000), Duration::from_millis(4_901));
+        assert_eq!(next_limit(&[], 1_000), Duration::MAX);
     }
 
     /// Run in a child by `a_hung_loop_exits_the_process`.
@@ -286,6 +324,8 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         while CHECKS.load(Ordering::Acquire) < after {
             assert!(Instant::now() < deadline, "the watchdog never checked");
+            // One with a limit before its next look has it check.
+            drop(Heartbeat::new("another", Duration::from_secs(1)));
             thread::sleep(Duration::from_millis(10));
         }
     }

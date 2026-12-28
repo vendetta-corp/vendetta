@@ -624,7 +624,9 @@ impl Transport for App {
         _destinations: &[Destination],
         _history: &[HistoryCursor],
     ) -> Result<Vec<crate::Incoming>> {
-        let deadline = Instant::now() + POLL_WAIT;
+        let mut deadline = Instant::now() + POLL_WAIT;
+        // Read first: input or an event from here on ends the wait below.
+        let seen = self.inbox.as_ref().map(|inbox| inbox.generation());
         self.hub.dispatch_queued();
         let mut state = self.hub.lock();
         // After a restart, sends the router took are done and those lost with
@@ -678,12 +680,23 @@ impl Transport for App {
             if now >= deadline {
                 return Ok(Vec::new());
             }
-            state = self
-                .hub
-                .changed
-                .wait_timeout(state, (deadline - now).min(Duration::from_millis(50)))
-                .unwrap_or_else(|poison| poison.into_inner())
-                .0;
+            state = match (&self.inbox, seen) {
+                (Some(inbox), Some(seen)) => {
+                    drop(state);
+                    if inbox.wait(seen, deadline - now) != seen {
+                        // Whatever it was, the router looks at it next.
+                        deadline = now;
+                    }
+                    self.hub.lock()
+                }
+                _ => {
+                    self.hub
+                        .changed
+                        .wait_timeout(state, deadline - now)
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .0
+                }
+            };
         }
     }
 

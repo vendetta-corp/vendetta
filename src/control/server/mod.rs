@@ -49,7 +49,7 @@ use connection::{
     Connections, Label, POOL_GROW_AFTER, POOL_KEEP, POOL_QUICK, POOL_WARM, Shared, accept_loop,
 };
 use hub::{Hub, OWN_ACTIONS, Sink, Subscriber};
-use scan::{FILE_TICK, fates_loop, publish_loop};
+use scan::{fates_loop, publish_loop};
 use session::IDLE_RELEASE;
 
 use anyhow::{Context, Result, ensure};
@@ -440,6 +440,8 @@ impl Server {
                         },
                     },
                 );
+                drop(hub);
+                list_order::stir();
                 (events, overflowed)
             });
         vendetta_people::people::peers::Context {
@@ -561,6 +563,7 @@ impl Server {
         Arc::new(move || {
             let (sender, receiver) = mpsc::sync_channel(8);
             hub.lock().unwrap().watchers.push(sender);
+            list_order::stir();
             receiver
         })
     }
@@ -575,6 +578,7 @@ impl Server {
     pub(crate) fn watch_agents(&self) -> Receiver<Listing> {
         let (sender, receiver) = mpsc::sync_channel(8);
         self.hub.lock().unwrap().watchers.push(sender);
+        list_order::stir();
         receiver
     }
 
@@ -673,6 +677,8 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         begin_stop();
+        vendetta_agents::agents::prompts::stir();
+        list_order::stir();
         // A connection waiting on the host would hold the stop until its call's time.
         vendetta_people::people::sandboxes::host_calls::close();
         // Wake the blocking accept, then every connection's reader.

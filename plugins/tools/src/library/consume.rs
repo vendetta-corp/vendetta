@@ -126,13 +126,13 @@ impl Consumer {
         let (retry_held, retry_stop, retry_store, retry_socket) =
             (held.clone(), stop.clone(), store.clone(), socket.clone());
         std::thread::spawn(move || {
-            while !retry_stop.load(Ordering::Acquire) {
+            while !ends(&retry_stop) {
                 sleep_unless(&retry_stop, RETRY);
                 refetch(&retry_socket, &retry_store, &retry_held);
             }
         });
         std::thread::spawn(move || {
-            while !thread_stop.load(Ordering::Acquire) {
+            while !ends(&thread_stop) {
                 if let Err(error) =
                     follow(&socket, &thread_store, &thread_held, &thread_stop, &kept)
                 {
@@ -162,10 +162,14 @@ impl Consumer {
     }
 }
 
+/// `stop`, or the process being asked to end, after which no wait lasts.
+fn ends(stop: &AtomicBool) -> bool {
+    stop.load(Ordering::Acquire) || vendetta_protocol_rt::terminating()
+}
+
 fn sleep_unless(stop: &AtomicBool, wait: Duration) {
-    let until = std::time::Instant::now() + wait;
-    while !stop.load(Ordering::Acquire) && std::time::Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(100));
+    if !stop.load(Ordering::Acquire) {
+        vendetta_protocol_rt::rest(wait);
     }
 }
 

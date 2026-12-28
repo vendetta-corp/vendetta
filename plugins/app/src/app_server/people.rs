@@ -132,7 +132,11 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                     people_due = true;
                 }
                 let client = events.as_ref().expect("connected");
-                let mut changed: Vec<Event> = match client.next_event(Duration::from_secs(1)) {
+                let wait = match checked {
+                    Some(at) if !people_due => RECHECK.saturating_sub(at.elapsed()),
+                    _ => Duration::from_secs(1),
+                };
+                let mut changed: Vec<Event> = match client.next_event(wait) {
                     Ok(Some(event)) => vec![event],
                     Ok(None) if people_due => vec![Event::People],
                     Ok(None) if checked.is_some_and(|at| at.elapsed() < RECHECK) => continue,

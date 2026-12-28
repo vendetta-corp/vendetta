@@ -434,7 +434,9 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
     pollEnds(reply) { answerPoll({ command: null, ...reply }); },
     helperEnds() { helperEnd.resolve(); },
     get polled() { return held !== null; },
-    heartbeat() { timers.get(500)(); },
+    // A quiet session's comes each 2 s, looked after each 5 s.
+    slow() { return timers.has(5000); },
+    heartbeat() { timers.get(this.slow() ? 2000 : 500)(); },
     stateWhere(matches) {
       if (states.length && matches(states.at(-1))) return Promise.resolve(states.at(-1));
       return new Promise(resolve => waiters.push({ matches, resolve }));
@@ -4594,8 +4596,8 @@ test('a timer Claude stopped is armed again by the other, whatever becomes of th
   }
 });
 
-// A session idle beside its helper: each native call and post is counted by name from here on, and time passes in
-// heartbeats, the helper ending each poll after its 20 s.
+// A session idle beside its helper: each native call, post and timer is counted by name from here on, and time passes
+// in 500 ms, the helper ending each poll after its 20 s.
 async function idleHarness() {
   const harness = await nativeHookHarness();
   const { $ } = harness;
@@ -4606,17 +4608,24 @@ async function idleHarness() {
   harness.store.set('mode', { value: 'default', version: 1 });
   await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
   await harness.invoke('turn.complete', { turnId: 'turn', reason: 'completed', isAborted: false }, async () => ({ text: '' }));
+  const counts = {};
+  let i = 0;
   const beat = async (count, ends = false) => {
-    for (let i = 1; i <= count; i++) {
-      harness.heartbeat();
+    for (const end = i + count; i < end;) {
+      i++;
+      for (const [ms, fire] of [...harness.timers]) {
+        if (i % (ms / 500) !== 0) continue;
+        counts.timers = (counts.timers ?? 0) + 1;
+        fire();
+      }
       await settle();
       if (ends && i % 40 === 0) { harness.pollEnds({ again: true }); await settle(); }
-      if (i % 4 === 0) harness.timers.get(2000)();
     }
   };
-  await beat(8);
+  await beat(12);
   assert.equal(harness.states.at(-1).state, 'idle');
-  const counts = {};
+  assert.ok(harness.slow());
+  delete counts.timers;
   for (const [noun, methods] of Object.entries($)) for (const [method, fn] of Object.entries(methods)) {
     methods[method] = (...args) => {
       const name = noun === 'http' ? `post ${args[0].split('/').at(-1)}` : `${noun}.${method}`;
@@ -4634,9 +4643,45 @@ test('an idle session costs next to nothing: three posts and few native calls a 
     const posts = Object.entries(counts).filter(([name]) => name.startsWith('post '));
     // Each makes Claude read the file of every session in its folder: only the polls the helper holds.
     assert.deepEqual(posts, [['post poll', 3]]);
-    const calls = Object.values(counts).reduce((sum, count) => sum + count, 0);
+    // Each fired wakes Claude: a heartbeat each 2 s, looked after each 5 s.
+    const { timers, ...native } = counts;
+    assert.ok(timers <= 42, `${timers} timers in an idle minute`);
+    const calls = Object.values(native).reduce((sum, count) => sum + count, 0);
     assert.ok(calls <= 160, `${calls} native calls in an idle minute: ${JSON.stringify(counts)}`);
     assert.ok(counts['agent.list'] <= 30 && counts['command.list'] <= 4, JSON.stringify(counts));
+  } finally { await harness.close(); }
+});
+
+test('a quiet session looks every 500 ms again as soon as something starts, and slows once it is over', { timeout: 4000 }, async () => {
+  const { harness, beat } = await idleHarness();
+  try {
+    await harness.invoke('turn.start', { turnId: 'next', text: 'run' }, async () => ({ turnId: 'next' }));
+    assert.ok(!harness.slow());
+    await beat(12);
+    assert.ok(!harness.slow());
+    await harness.invoke('turn.complete', { turnId: 'next', reason: 'completed', isAborted: false }, async () => ({ text: '' }));
+    await beat(12);
+    assert.ok(harness.slow());
+    // Its helper gone, the next one starts as soon as it did.
+    harness.helperEnds();
+    await settle();
+    assert.ok(!harness.slow());
+    await beat(12);
+    assert.ok(harness.slow());
+    // Claude waits on someone, as under a panel.
+    await harness.invoke('session.state', { status: 'waiting', waitingFor: 'input needed' }, async () => null);
+    assert.ok(!harness.slow());
+    await harness.invoke('session.state', { status: 'idle' }, async () => null);
+    await beat(12);
+    assert.ok(harness.slow());
+    // A slash command from an app, which may open a dialog.
+    const runs = deferred();
+    harness.$.command.run = () => runs.promise;
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: '/compact', require_idle: true });
+    await settle();
+    assert.ok(!harness.slow());
+    runs.resolve({ text: '' });
+    await settle();
   } finally { await harness.close(); }
 });
 

@@ -316,16 +316,13 @@ fn run() -> Result<()> {
             .name("live-skills".into())
             .spawn(move || {
                 let mut watch = library::live::Watch::default();
-                while !stop.load(Ordering::Acquire) {
+                while !stop.load(Ordering::Acquire) && !vendetta_protocol_rt::terminating() {
                     for (name, error) in
                         watch.tick(&live, &|name, files| consumer.put_live(name, files))
                     {
                         eprintln!("vendetta-tools: live skill {name}: {error:#}");
                     }
-                    let until = Instant::now() + vendetta_tools::share::REREAD;
-                    while Instant::now() < until && !stop.load(Ordering::Acquire) {
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
+                    vendetta_protocol_rt::rest(vendetta_tools::share::REREAD);
                 }
             })
             .context("Starting the live skills' thread")?;

@@ -12,7 +12,7 @@ use std::{
 };
 use vendetta_plugin_rt::plugin_table;
 use vendetta_protocol::Topic;
-use vendetta_protocol_rt::{Client, Heartbeat};
+use vendetta_protocol_rt::{Client, Heartbeat, QUIET};
 
 mod page;
 mod resources;
@@ -169,7 +169,11 @@ fn run() -> Result<()> {
     let mut dirty = false;
     let every = resources_every();
     while heartbeat.running(&client)? {
-        if let Some(first) = client.next_event(Duration::from_millis(250))? {
+        let due = settles(failed, dirty)
+            .saturating_sub(read.elapsed())
+            .min(every.saturating_sub(summary_read.elapsed()))
+            .min(QUIET);
+        if let Some(first) = client.next_event(due)? {
             for event in std::iter::once(first).chain(client.drain_events()?) {
                 match event {
                     vendetta_protocol::Event::UiCall { call, plugin } if plugin == "dashboard" => {
@@ -179,18 +183,15 @@ fn run() -> Result<()> {
                 }
             }
         }
+        // The wait counts against no call to the worker.
+        heartbeat.beat();
         if summary_read.elapsed() >= every {
             summary_read = Instant::now();
             let fresh = resources_summary(&client);
             dirty |= fresh != summary;
             summary = fresh;
         }
-        let wait = match (failed, dirty) {
-            (true, _) => RETRY,
-            (false, true) => SETTLE,
-            (false, false) => RECHECK,
-        };
-        if read.elapsed() >= wait {
+        if read.elapsed() >= settles(failed, dirty) {
             read = Instant::now();
             dirty = false;
             failed = !refresh(&client, &mut badge, &summary)?;
@@ -200,6 +201,15 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// How long after the last read the next one comes.
+fn settles(failed: bool, dirty: bool) -> Duration {
+    match (failed, dirty) {
+        (true, _) => RETRY,
+        (false, true) => SETTLE,
+        (false, false) => RECHECK,
+    }
 }
 
 #[cfg(test)]

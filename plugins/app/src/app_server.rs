@@ -26,6 +26,7 @@ use tungstenite::{
     protocol::WebSocketConfig,
 };
 use vendetta_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Teams};
+use vendetta_protocol_rt::QUIET;
 
 use self::{
     agents::*, connections::*, handle::*, harnesses::*, projections::*, schedule::*, serve::*,
@@ -71,7 +72,9 @@ const MAX_TOOL_READS_PER_CONNECTION: usize = 2;
 /// Narrations read at once, across all connections.
 const MAX_NARRATIONS: usize = 2;
 /// Bounds a single scheduler or hub call; the hub adapter itself stops at 15 seconds.
-/// The accept loop never blocks: it polls a nonblocking listener.
+/// The longest the accept loop waits for a connection.
+const ACCEPT_WAIT: Duration = Duration::from_secs(5);
+/// The accept loop's pass: past [`ACCEPT_WAIT`].
 const ACCEPT_WATCH: Duration = Duration::from_secs(60);
 /// A connection's pass: past [`frame_time`] and a write's 10 s.
 const CONNECTION_WATCH: Duration = Duration::from_secs(120);

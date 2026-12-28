@@ -88,7 +88,7 @@ fn watch_list(
             if !listens(&shared) {
                 events = None;
                 last = None;
-                thread::sleep(Duration::from_secs(1));
+                thread::sleep(Duration::from_secs(5));
                 continue;
             }
             if resubscribe(&shared, &mut events, &[topic]).is_none() {
@@ -96,7 +96,7 @@ fn watch_list(
             }
             let changed = match events
                 .as_ref()
-                .map(|client| client.next_event(Duration::from_secs(1)))
+                .map(|client| client.next_event(TASK_RECHECK.saturating_sub(checked.elapsed())))
             {
                 Some(Ok(Some(_))) => true,
                 Some(Ok(None)) => checked.elapsed() >= TASK_RECHECK,
@@ -163,10 +163,11 @@ pub(super) fn watch_teams(shared: Arc<Shared>) -> Result<()> {
                     // A change while unsubscribed went unannounced.
                     teams = None;
                 }
-                match events
-                    .as_ref()
-                    .map(|client| client.next_event(Duration::from_millis(500)))
-                {
+                let wait = match checked {
+                    Some(at) if teams.is_some() => TEAM_RECHECK.saturating_sub(at.elapsed()),
+                    _ => Duration::from_millis(500),
+                };
+                match events.as_ref().map(|client| client.next_event(wait)) {
                     Some(Ok(Some(_))) => teams = None,
                     Some(Ok(None))
                         if teams.is_some()
@@ -234,10 +235,7 @@ pub(super) fn watch_states(shared: Arc<Shared>) -> Result<()> {
                 let mut read_order = fresh;
                 let mut read_pins = fresh;
                 if !fresh {
-                    match events
-                        .as_ref()
-                        .map(|client| client.next_event(Duration::from_millis(500)))
-                    {
+                    match events.as_ref().map(|client| client.next_event(QUIET)) {
                         Some(Ok(Some(vendetta_protocol::Event::Order))) => {
                             read_order = true;
                         }
@@ -479,7 +477,8 @@ fn worker_outdated(client: &vendetta_protocol_rt::Client) -> bool {
         })
 }
 
-/// How often the devices in command mode are compared with what the worker holds.
+/// How often the devices in command mode are compared with what the worker holds, while there
+/// are any.
 const COMMAND_CHECK: Duration = Duration::from_millis(250);
 
 /// Keeps the worker's command mode in step with the devices in it here
@@ -491,8 +490,11 @@ pub(super) fn watch_command_mode(shared: Arc<Shared>) -> Result<()> {
         .spawn(move || {
             let mut worker: Option<vendetta_protocol_rt::Client> = None;
             let mut held = std::collections::BTreeSet::<String>::new();
+            let mut wanted = held.clone();
+            let changed = shared.hub.lock().command_changed.clone();
             while !shared.stop.load(Ordering::Acquire) {
-                thread::sleep(COMMAND_CHECK);
+                let none = held.is_empty() && wanted.is_empty();
+                changed.wait(if none { QUIET } else { COMMAND_CHECK });
                 if worker
                     .as_ref()
                     .is_some_and(vendetta_protocol_rt::Client::closed)
@@ -500,7 +502,7 @@ pub(super) fn watch_command_mode(shared: Arc<Shared>) -> Result<()> {
                     worker = None;
                     held.clear();
                 }
-                let wanted = shared.hub.lock().command_devices();
+                wanted = shared.hub.lock().command_devices();
                 if wanted == held {
                     continue;
                 }
@@ -591,7 +593,7 @@ pub(super) fn watch_known_projects(shared: Arc<Shared>) -> Result<()> {
                 };
                 let client = events.as_ref().expect("connected");
                 if !fresh {
-                    match client.next_event(Duration::from_secs(1)) {
+                    match client.next_event(QUIET) {
                         Ok(Some(_)) => {}
                         Ok(None) => continue,
                         Err(_) => {
@@ -682,10 +684,7 @@ pub(super) fn watch_git(shared: Arc<Shared>) -> Result<()> {
             let mut client: Option<vendetta_protocol_rt::Client> = None;
             let mut next = Instant::now();
             while !shared.stop.load(Ordering::Acquire) {
-                thread::sleep(Duration::from_millis(50).min(GIT_EVERY));
-                if Instant::now() < next {
-                    continue;
-                }
+                thread::sleep(next.saturating_duration_since(Instant::now()));
                 next = Instant::now() + GIT_EVERY;
                 if client.as_ref().is_none_or(|client| client.closed()) {
                     client =

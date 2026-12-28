@@ -609,7 +609,7 @@ pub(super) fn start(shared: Arc<Shared>) -> Result<()> {
                         let _ = shared
                             .page_state
                             .wake
-                            .wait_timeout(following, TICK)
+                            .wait_timeout(following, QUIET)
                             .map(drop);
                         continue;
                     }

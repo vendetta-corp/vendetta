@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 use vendetta_plugin_rt::{load_config, own_table, terminating};
-use vendetta_protocol_rt::{Heartbeat, TERMINAL_TMUX};
+use vendetta_protocol_rt::{Heartbeat, QUIET, TERMINAL_TMUX, rest};
 use vendetta_terminal::keys::{Applied, GlobalKeys, tmux_key, tmux_steps};
 use vendetta_tmux::{Refused, Tmux};
 use vendetta_ui_common::icons::{IconSet, Icons};
@@ -172,7 +172,7 @@ fn run() -> Result<()> {
         )
     } else {
         while !terminating() {
-            std::thread::sleep(Duration::from_millis(100));
+            rest(QUIET);
         }
         Ok(())
     };

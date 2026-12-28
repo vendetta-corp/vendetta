@@ -3,6 +3,7 @@
 pub mod app_reads;
 pub mod bounded;
 mod chats;
+mod chime;
 mod client;
 pub mod config;
 pub mod deadline;
@@ -30,8 +31,10 @@ mod watchdog;
 pub use chats::{
     chats_directory, data_directory, in_chats, is_master_directory, master_directory, project,
 };
+pub use chime::Chime;
 pub use client::{
-    Answered, Client, Uncertain, WORKER_STOPPED, nobody_listens, unanswered, uncertain, worker,
+    Answered, Client, Uncertain, WORKER_STOPPED, Waker, nobody_listens, unanswered, uncertain,
+    worker,
 };
 pub use dirs::config_path;
 pub use kept::{COORDINATOR_PLUGIN_ENV, Kept, on_coordinator};
@@ -46,8 +49,8 @@ pub use state::{
     state_directory, state_directory_of, write_atomic, write_private, write_state,
 };
 pub use supervised::{
-    HANDOVER_ACK_ENV, LAST_ERROR_ENV, control_socket, error_line, handover_ack, idle,
-    last_error_file, leave_error, reset_termination, run_main, supervise, take_last_error,
+    HANDOVER_ACK_ENV, LAST_ERROR_ENV, QUIET, control_socket, error_line, handover_ack, idle,
+    last_error_file, leave_error, rest, run_main, stop_at_once, supervise, take_last_error,
     terminating, terminating_flag, terminating_standby, watch_termination,
 };
 pub use terminal_tmux::{TERMINAL_TMUX, TerminalTmux, default_tmux_socket};

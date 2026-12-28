@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::Topic;
-use vendetta_protocol_rt::deadline;
+use vendetta_protocol_rt::{QUIET, Waker, deadline};
 
 /// A chat plugin's router, on a thread of its own.
 pub struct Runtime {
@@ -23,8 +23,26 @@ pub struct Runtime {
     workers: Vec<Worker>,
 }
 
+/// 0 as it starts, 1 while it runs, 2 while unavailable.
+struct Health {
+    state: AtomicU8,
+    /// The plugin's thread that reports it.
+    told: Waker,
+}
+
+impl Health {
+    /// Sets it; what it was.
+    fn set(&self, state: u8) -> u8 {
+        let before = self.state.swap(state, Ordering::AcqRel);
+        if before != state {
+            self.told.wake();
+        }
+        before
+    }
+}
+
 struct Worker {
-    health: Arc<AtomicU8>,
+    health: Arc<Health>,
     thread: JoinHandle<()>,
 }
 
@@ -58,7 +76,10 @@ impl Runtime {
             stop: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
         };
-        let health = Arc::new(AtomicU8::new(0));
+        let health = Arc::new(Health {
+            state: AtomicU8::new(0),
+            told: serving.status.clone(),
+        });
         let shutdown = runtime.stop.clone();
         let status = health.clone();
         let progress = platform.progress;
@@ -124,8 +145,8 @@ impl Runtime {
                         Ok((mut router, backend, client)) => {
                             let inbox = Arc::new(Inbox::default());
                             // Without its pump the router would never see a change.
-                            let Ok(pump) = spawn_pump(client, inbox.clone(), shutdown.clone()) else {
-                                status.store(2, Ordering::Release);
+                            let Ok(pump) = spawn_pump(client.clone(), inbox.clone(), shutdown.clone()) else {
+                                status.set(2);
                                 rest(&shutdown);
                                 continue;
                             };
@@ -161,7 +182,7 @@ impl Runtime {
                                 }
                                 let ticked = router.tick();
                                 let next = if ticked.is_ok() { 1 } else { 2 };
-                                let previous = status.swap(next, Ordering::Release);
+                                let previous = status.set(next);
                                 // Said when it starts and whenever its reason changes, never each tick.
                                 let reason = ticked.as_ref().err().map(diagnostic);
                                 if let Some(reason) = reason.filter(|reason| said.as_ref() != Some(reason)) {
@@ -188,14 +209,16 @@ impl Runtime {
                                 }
                             }
                             drop(router);
+                            // Ends the pump's wait.
+                            client.close();
                             let _ = pump.join();
-                            if status.swap(2, Ordering::Release) != 2 {
+                            if status.set(2) != 2 {
                                 eprintln!("{name} messaging lost its control connection; preserving delivery checkpoints");
                             }
                             rest(&shutdown);
                         }
                         Err(error) => {
-                            if status.swap(2, Ordering::Release) != 2 {
+                            if status.set(2) != 2 {
                                 eprintln!("{name} messaging connection or state unavailable ({}); check credentials and private messaging state", diagnostic(&error));
                                 if unreadable {
                                     tell_owner_unreadable(&control, name, &diagnostic(&error));
@@ -214,13 +237,13 @@ impl Runtime {
         if self
             .workers
             .iter()
-            .any(|worker| worker.health.load(Ordering::Acquire) == 2)
+            .any(|worker| worker.health.state.load(Ordering::Acquire) == 2)
         {
             "unavailable"
         } else if self
             .workers
             .iter()
-            .any(|worker| worker.health.load(Ordering::Acquire) == 0)
+            .any(|worker| worker.health.state.load(Ordering::Acquire) == 0)
         {
             "starting"
         } else {
@@ -323,7 +346,7 @@ fn spawn_pump(
         .name("messaging-events".into())
         .spawn(move || {
             while !shutdown.load(Ordering::Acquire) {
-                match client.next_event(Duration::from_millis(250)) {
+                match client.next_event(QUIET) {
                     Ok(Some(event)) => inbox.push(event),
                     Ok(None) => {}
                     Err(_) => break,

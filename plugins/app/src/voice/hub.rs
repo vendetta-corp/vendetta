@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
+use vendetta_protocol_rt::Waker;
 
 /// The most of one `voice_provider` event, either way, as JSON.
 pub(crate) const MAX_EVENT: usize = 4096;
@@ -102,6 +103,8 @@ pub(crate) struct Hub {
     ports: Arc<dyn Ports>,
     calls: Option<Calls>,
     call: Mutex<Option<Call>>,
+    /// The service's thread, which ticks while there is a call.
+    pub(super) started: Waker,
 }
 
 impl Hub {
@@ -110,12 +113,17 @@ impl Hub {
             ports,
             calls,
             call: Mutex::new(None),
+            started: Waker::default(),
         }
     }
 
     /// `[plugins.app.voice]` names a provider and a brain.
     pub(crate) fn configured(&self) -> bool {
         self.calls.is_some()
+    }
+
+    pub(super) fn in_call(&self) -> bool {
+        self.lock().is_some()
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Call>> {
@@ -188,6 +196,7 @@ impl Hub {
             connect_by: None,
             shown: None,
         });
+        self.started.wake();
         let (opened, transport) = std::thread::scope(|scope| {
             let open = scope.spawn(|| {
                 self.ports.call(

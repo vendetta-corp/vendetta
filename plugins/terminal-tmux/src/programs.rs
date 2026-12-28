@@ -8,6 +8,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeSet, HashMap},
+    io::{Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::net::{UnixListener, UnixStream},
@@ -19,7 +20,7 @@ use std::{
 };
 use vendetta_plugin_rt::terminating;
 use vendetta_protocol::pane::ProgramStatus;
-use vendetta_protocol_rt::Heartbeat;
+use vendetta_protocol_rt::{Heartbeat, QUIET};
 use vendetta_terminal::program::{Programs, Terminal};
 use vendetta_tmux::Tmux;
 
@@ -48,7 +49,6 @@ struct Tap {
 }
 
 /// Every piped pane's records, by pane ID.
-#[derive(Default)]
 pub struct Taps {
     taps: Mutex<HashMap<String, Tap>>,
     /// Panes asked to pipe and when, until their pipe arrives.
@@ -62,6 +62,23 @@ pub struct Taps {
     /// Set when the panes should be listed now: a pipe came for a pane not
     /// listed yet, or one closed.
     wake: (Mutex<bool>, Condvar),
+    /// Ends the reader's wait, for a pipe that came since.
+    added: Added,
+}
+
+/// A socket the reader polls beside the pipes, and the end that wakes it.
+struct Added {
+    heard: UnixStream,
+    tell: UnixStream,
+}
+
+impl Added {
+    fn new() -> Result<Self> {
+        let (heard, tell) = UnixStream::pair()?;
+        heard.set_nonblocking(true)?;
+        tell.set_nonblocking(true)?;
+        Ok(Self { heard, tell })
+    }
 }
 
 impl Programs for Taps {
@@ -90,7 +107,7 @@ pub fn start(tmux: Tmux) -> Result<Arc<Taps>> {
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).context("Could not bind the taps socket")?;
     std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    let taps = Arc::new(Taps::default());
+    let taps = Arc::new(Taps::new()?);
     let accepting = taps.clone();
     std::thread::Builder::new()
         .name("taps-accept".into())
@@ -121,6 +138,18 @@ pub fn start(tmux: Tmux) -> Result<Arc<Taps>> {
 }
 
 impl Taps {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            taps: Mutex::default(),
+            asked: Mutex::default(),
+            pane_pids: Mutex::default(),
+            left: Mutex::default(),
+            written: Mutex::default(),
+            wake: Default::default(),
+            added: Added::new()?,
+        })
+    }
+
     /// A tap's pane ID and pipe.
     fn accept(&self, stream: &UnixStream) -> Result<()> {
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -156,6 +185,8 @@ impl Taps {
                     terminal: Terminal::default(),
                 },
             );
+        // Full, it already wakes the reader.
+        let _ = (&self.added.tell).write(&[1]);
         Ok(())
     }
 
@@ -179,17 +210,26 @@ impl Taps {
                     (pane.clone(), poll)
                 })
                 .collect();
-            if polled.is_empty() {
-                std::thread::sleep(Duration::from_millis(100));
-                continue;
-            }
             let mut fds: Vec<libc::pollfd> = polled.iter().map(|(_, poll)| *poll).collect();
+            fds.push(libc::pollfd {
+                fd: self.added.heard.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
             // SAFETY: `fds` is a valid array of `fds.len()` pollfds; the taps
             // they name stay open until this thread removes them below.
-            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 100) };
+            let ready = unsafe {
+                libc::poll(
+                    fds.as_mut_ptr(),
+                    fds.len() as libc::nfds_t,
+                    QUIET.as_millis() as i32,
+                )
+            };
             if ready <= 0 {
                 continue;
             }
+            // A pipe that came is polled from the next turn on.
+            while matches!((&self.added.heard).read(&mut buffer), Ok(read) if read > 0) {}
             for ((_, poll), fd) in polled.iter_mut().zip(&fds) {
                 poll.revents = fd.revents;
             }
@@ -621,7 +661,7 @@ mod tests {
         leaving
             .recv_timeout(Duration::from_millis(200))
             .expect_err("the tap left before its pipe was taken");
-        let taps = Taps::default();
+        let taps = Taps::new().unwrap();
         taps.accept(&plugin).unwrap();
         drop(plugin);
         leaving
@@ -633,6 +673,27 @@ mod tests {
         let mut got = [0; 16];
         let read = read_some(&taps["%7"].pipe, &mut got).unwrap();
         assert_eq!(&got[..read], b"hello");
+    }
+
+    #[test]
+    fn a_pipe_that_comes_while_the_reader_waits_is_read_at_once() {
+        let taps = Arc::new(Taps::new().unwrap());
+        let reading = taps.clone();
+        // Left waiting: it ends with the process, as in the plugin.
+        std::thread::spawn(move || reading.read());
+        let (tap, plugin) = UnixStream::pair().unwrap();
+        let (mut pane, input) = UnixStream::pair().unwrap();
+        let tap = std::thread::spawn(move || hand_over(&tap, "%7", input.as_raw_fd()).unwrap());
+        // No pipe yet: it waits for one, QUIET long.
+        taps.accept(&plugin).unwrap();
+        drop(plugin);
+        tap.join().unwrap();
+        // It asked for its pane, which is not listed.
+        assert!(taps.woken(Duration::ZERO));
+        // A pipe is dropped as the reader finds it closed.
+        pane.write_all(b"hello").unwrap();
+        drop(pane);
+        assert!(taps.woken(QUIET / 3), "the reader never saw the pipe close");
     }
 
     #[test]

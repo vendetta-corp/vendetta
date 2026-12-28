@@ -21,7 +21,7 @@ pub fn start() -> std::io::Result<()> {
                     let _ = vendetta_secret_exec::sweep_stale();
                     next = Instant::now() + every;
                 }
-                std::thread::sleep(Duration::from_secs(1).min(every));
+                std::thread::sleep(vendetta_protocol_rt::QUIET.min(every));
             }
         })?;
     Ok(())

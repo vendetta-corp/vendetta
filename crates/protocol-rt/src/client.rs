@@ -9,7 +9,7 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError},
     },
@@ -104,11 +104,61 @@ struct Shared {
 /// 16 KiB so, where events in place took 192 KiB of every connection.
 const EVENTS: usize = 1024;
 
+/// What the reader queues: an event, or none to end a wait for one early.
+type Queued = Option<Box<Event>>;
+
+/// Whether this process is asked to end by a signal or its stdin, which wakes its clients.
+static WAKES: AtomicBool = AtomicBool::new(false);
+/// The queues of the clients connected, for [`wake_all`].
+static QUEUES: Mutex<Vec<Weak<SyncSender<Queued>>>> = Mutex::new(Vec::new());
+
+/// Every client connected from now on is woken by [`wake_all`].
+pub(crate) fn wakes() {
+    WAKES.store(true, Ordering::Release);
+}
+
+/// Ends each client's [`Client::next_event`], or else its next one, early.
+pub(crate) fn wake_all() {
+    for queue in QUEUES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter_map(Weak::upgrade)
+    {
+        let _ = queue.try_send(None);
+    }
+}
+
+/// Ends the wait of a thread in [`Client::next_event`] from another, for what no event tells.
+#[derive(Clone, Default)]
+pub struct Waker(Arc<Mutex<Weak<SyncSender<Queued>>>>);
+
+impl Waker {
+    /// Wakes `client`'s wait from now on, no longer another's.
+    pub fn follow(&self, client: &Client) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = client.queue.clone();
+    }
+
+    /// Ends the wait under way, or else the next one, with no event.
+    pub fn wake(&self) {
+        if let Some(queue) = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .upgrade()
+        {
+            let _ = queue.try_send(None);
+        }
+    }
+}
+
 /// A blocking control-socket client. Calls may come from several threads;
 /// events arrive in order on one queue.
 pub struct Client {
     shared: Arc<Shared>,
-    events: Mutex<Receiver<Box<Event>>>,
+    events: Mutex<Receiver<Queued>>,
+    /// The queue's other end, which the reader holds while the connection lasts.
+    queue: Weak<SyncSender<Queued>>,
     reader: Option<JoinHandle<()>>,
     welcome: Welcome,
     /// The socket and label it connected with, to ask again on a fresh
@@ -210,6 +260,13 @@ impl Client {
             overflowed: AtomicBool::new(false),
         });
         let (events_tx, events) = mpsc::sync_channel(EVENTS);
+        let events_tx = Arc::new(events_tx);
+        let queue = Arc::downgrade(&events_tx);
+        if WAKES.load(Ordering::Acquire) {
+            let mut queues = QUEUES.lock().unwrap_or_else(PoisonError::into_inner);
+            queues.retain(|queue| queue.strong_count() > 0);
+            queues.push(queue.clone());
+        }
         let reader = {
             let shared = shared.clone();
             vendetta_instance::Builder::new()
@@ -219,6 +276,7 @@ impl Client {
         let mut client = Self {
             shared,
             events: Mutex::new(events),
+            queue,
             reader: Some(reader),
             welcome: Welcome {
                 protocol: 0,
@@ -436,15 +494,16 @@ impl Client {
         Ok(())
     }
 
-    /// Wait up to `timeout` for the next event. `Ok(None)` means none arrived;
-    /// an error means the connection is gone.
+    /// Wait up to `timeout` for the next event. `Ok(None)` means none arrived, or that
+    /// [`Waker::wake`] or this process being asked to end cut the wait short; an error
+    /// means the connection is gone.
     pub fn next_event(&self, timeout: Duration) -> Result<Option<Event>> {
         let events = self.events.lock().unwrap();
         if self.resynced(&events) {
             return Ok(Some(Event::Resync));
         }
         match events.recv_timeout(timeout) {
-            Ok(event) => Ok(Some(*event)),
+            Ok(event) => Ok(event.map(|event| *event)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => bail!("Control connection is closed"),
         }
@@ -459,7 +518,7 @@ impl Client {
         }
         loop {
             match events.try_recv() {
-                Ok(event) => drained.push(*event),
+                Ok(event) => drained.extend(event.map(|event| *event)),
                 Err(mpsc::TryRecvError::Empty) => return Ok(drained),
                 Err(mpsc::TryRecvError::Disconnected) if drained.is_empty() => {
                     bail!("Control connection is closed")
@@ -472,7 +531,7 @@ impl Client {
 
 impl Client {
     /// After an overflow, the queue's events are dropped for one `Resync`.
-    fn resynced(&self, events: &Receiver<Box<Event>>) -> bool {
+    fn resynced(&self, events: &Receiver<Queued>) -> bool {
         if !self.shared.overflowed.swap(false, Ordering::AcqRel) {
             return false;
         }
@@ -495,12 +554,7 @@ impl Drop for Client {
     }
 }
 
-fn read_loop(
-    stream: UnixStream,
-    shared: &Shared,
-    events: &SyncSender<Box<Event>>,
-    max_frame: usize,
-) {
+fn read_loop(stream: UnixStream, shared: &Shared, events: &SyncSender<Queued>, max_frame: usize) {
     let mut reader = BufReader::new(stream);
     let mut last_seq = 0;
     while let Ok(Some(frame)) = read_frame_within(&mut reader, max_frame) {
@@ -529,7 +583,7 @@ fn read_loop(
                     event
                 };
                 last_seq = seq;
-                match events.try_send(Box::new(event)) {
+                match events.try_send(Some(Box::new(event))) {
                     Ok(()) => {}
                     Err(TrySendError::Full(_)) => {
                         shared.overflowed.store(true, Ordering::Release);

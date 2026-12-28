@@ -36,10 +36,7 @@ use std::{
 use vendetta_handover as handover;
 use vendetta_plugin_rt::plugin_table;
 use vendetta_protocol::{Event, Topic};
-use vendetta_protocol_rt::{
-    Client, Heartbeat, handover_ack, reset_termination, terminating, terminating_flag,
-    terminating_standby,
-};
+use vendetta_protocol_rt::{Client, Heartbeat, handover_ack, stop_at_once, terminating_standby};
 
 const CLAUDE_LIMITS: Limits = Limits {
     per_target: 32,
@@ -459,7 +456,8 @@ fn load_handover() -> (Adopted, BTreeMap<String, u64>) {
 }
 
 fn wait_drain(slots: &Slots, deadline: Instant) {
-    while slots.held().0 > 0 && Instant::now() < deadline && !terminating() {
+    while slots.held().0 > 0 && Instant::now() < deadline && !stop_at_once().load(Ordering::Acquire)
+    {
         std::thread::sleep(Duration::from_millis(25));
     }
 }
@@ -591,11 +589,11 @@ fn drain_and_handover(
         &meta_bytes,
         &raw_fds,
         handover::grace(),
-        Some(terminating_flag()),
+        Some(stop_at_once()),
     )
     .unwrap_or(false);
 
-    while !handed_over && !terminating() {
+    while !handed_over && !stop_at_once().load(Ordering::Acquire) {
         // An intentional stop with no replacement removes the handover socket;
         // otherwise keep serving until a late/restarted successor connects.
         if handover_inode.is_none() || handover::socket_inode(&path) != handover_inode {
@@ -632,7 +630,7 @@ fn drain_and_handover(
             break;
         }
         let accepted = loop {
-            if terminating()
+            if stop_at_once().load(Ordering::Acquire)
                 || !active.values().any(Live::complete)
                 || handover::socket_inode(&path) != handover_inode
             {
@@ -1077,7 +1075,6 @@ fn run() -> Result<()> {
         }
     }
     let standby = terminating_standby();
-    reset_termination();
     drop(heartbeat);
     drop(client);
     let _ = write_last_used(&targets);
