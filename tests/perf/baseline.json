@@ -569,10 +569,10 @@
       "why": "Bound by the speech plugin's fixture, not the CPU: 58.8-63.7 ms over 16 perf runs on 6 CPUs (2026-12-18), so it keeps the tight tolerance and a 2x regression fails on every runner."
     },
     "wake.idle.tree": {
-      "value": 78.7
+      "value": 67.1
     },
     "wake.idle.worker": {
-      "value": 30.0
+      "value": 25.8
     },
     "wire.kit.per_frame": {
       "value": 46663.0

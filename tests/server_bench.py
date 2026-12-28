@@ -474,12 +474,14 @@ def thread_cpu(pids, names):
     return total
 
 
-def churn_claude_records(state, count, beat, stop):
+def churn_claude_records(state, pids, beat, stop):
     """Native Claude records rewritten every `beat` seconds, only their
-    heartbeat changing, as Claude's helpers do between real transitions."""
+    heartbeat changing, as Claude's helpers do between real transitions. Each is of
+    a running process of `pids`: the worker takes a gone one's for an agent that
+    exited, and would journal it and delete its file again after every rewrite."""
     records = []
-    for i in range(count):
-        pid, start, helper, helper_start = 4_100_000 + i, str(5000 + i), 4_200_000 + i, str(6000 + i)
+    for i, pid in enumerate(pids):
+        start, helper, helper_start = start_of(pid), 4_200_000 + i, str(6000 + i)
         path = state / f'claude-native-{pid}-{start}-{helper}-{helper_start}.json'
         records.append((path, dict(provider='claude', pid=pid, process_start=start, session_id=f'claude-{i}',
                                    state='idle', detail='claude-native-idle', updated_ms=int(time.time() * 1000))))
@@ -962,7 +964,8 @@ while True:
                                         process_key=key('process', BOOT, 'omp', str(pid), start),
                                         topics=[], state='deleted')))
         path.chmod(0o600)
-    idlers = [subprocess.Popen(['sleep', '86400'], env=env) for _ in range(args.processes)]
+    idlers = [subprocess.Popen(['sleep', '86400'], env=env) for _ in range(args.processes + args.claude_records)]
+    claudes = idlers[args.processes:]
     idlers += [subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(86400)'], env=env)
                for _ in range(args.runtimes)]
     log_path = root / 'worker.log'
@@ -973,7 +976,7 @@ while True:
         people = People(root / 'people', binary, env, config)
     try:
         with owned_worker.worker(binary, tmux_socket, config, env, log_path) as worker:
-            bench(args, env, root, state, agents, projects, plugin, port, worker, stop, people)
+            bench(args, env, root, state, agents, claudes, projects, plugin, port, worker, stop, people)
     finally:
         stop.set()
         for idler in idlers:
@@ -994,7 +997,7 @@ while True:
                 shutil.rmtree(env['XDG_STATE_HOME'], ignore_errors=True)
 
 
-def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, people=None):
+def bench(args, env, root, state, agents, claudes, projects, plugin, port, worker, stop, people=None):
     control = owned_worker.Control(env, 'bench')
     wait_for(lambda: len(control.call('list_agents')['agents']) == args.agents, 'agents listed', timeout=30)
     for i in range(args.managed):
@@ -1329,7 +1332,8 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         spawn_mixer('mix-usage', 1.0, lambda c: (c.call('agent_info', {'conversation_key': conv_key}), calls.__setitem__('agent_info', calls['agent_info'] + 1)))
     records_dir = owned_worker.native_records(env)
     records_dir.mkdir(parents=True, exist_ok=True)
-    churn = threading.Thread(target=churn_claude_records, args=(records_dir, args.claude_records, args.claude_beat, stop), daemon=True)
+    churn = threading.Thread(target=churn_claude_records, daemon=True,
+                             args=(records_dir, [idler.pid for idler in claudes], args.claude_beat, stop))
     if args.claude_records:
         churn.start()
     idle = Client(port)
