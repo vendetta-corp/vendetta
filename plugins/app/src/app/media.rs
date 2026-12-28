@@ -56,7 +56,9 @@ impl App {
         let kept = (|| -> Result<wire::BlobRef> {
             let mut media = self.hub.media();
             let blob = media.pin_image(image, name.clone(), topic.as_deref(), false)?;
-            if let (Some(anchor), Some(path)) = (&anchor, image.source()) {
+            if let Some(anchor) = &anchor {
+                // One from another computer names no path here: it goes by its copy's own name.
+                let path = image.source().unwrap_or(Path::new(&blob));
                 media.record_export(topic.as_deref(), anchor, path, &blob)?;
             }
             media.blob_ref(&blob).context("The image was not kept")
