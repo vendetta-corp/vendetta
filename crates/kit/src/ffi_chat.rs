@@ -345,8 +345,8 @@ pub struct KitTopic {
     pub stale_build: Option<String>,
     /// What it says of its deletion that waits for its computer.
     pub deletion: Option<KitDeletionNote>,
-    /// "failed" while its history could not be read, "retrying" until it is read, "missing"
-    /// when it is found nowhere, "unconnected" when the chat has no agent.
+    /// "loading" until the server knows whether its messages are saved, "unsaved" where they are not
+    /// yet, "missing" when they are found nowhere, "unconnected" when the chat has no agent.
     pub history: Option<String>,
     /// Why its exited conversation can't continue.
     pub ended: Option<String>,
@@ -433,8 +433,8 @@ fn topic(chat: &Chat, t: &Topic) -> KitTopic {
         stale_build: some_json(&t.stale_build),
         deletion: t.deletion_note().map(Into::into),
         history: t.history.map(|history| match history {
-            wire::TopicHistory::Failed => "failed".to_owned(),
-            wire::TopicHistory::Retrying => "retrying".to_owned(),
+            wire::TopicHistory::Loading => "loading".to_owned(),
+            wire::TopicHistory::Unsaved => "unsaved".to_owned(),
             wire::TopicHistory::Missing => "missing".to_owned(),
             wire::TopicHistory::Unconnected => "unconnected".to_owned(),
         }),
@@ -1270,11 +1270,6 @@ impl ChatEngine {
     /// Whether the chat's older messages are on their way.
     pub fn loading_older(&self, topic: Option<String>) -> bool {
         self.with(|chat| chat.loading_older(topic.as_deref()))
-    }
-
-    /// What is held, for a hello's `known` (`Chat::known_keys`).
-    pub fn known_keys(&self) -> Vec<String> {
-        self.with(|chat| chat.known_keys(chat::KNOWN_KEYS))
     }
 
     pub fn mark_read(&self, topic: Option<String>, upto: u64) -> KitReport {

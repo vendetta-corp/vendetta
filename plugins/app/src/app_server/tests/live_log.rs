@@ -130,8 +130,7 @@ impl Desk {
     /// The snapshot a device joining now gets, once `of` finds in it what it looks for.
     fn joined<T>(&self, what: &str, of: impl Fn(&Value) -> Option<T>) -> T {
         wait_for(what, || {
-            let text =
-                (self.hub().lock()).snapshot_text("d", Default::default(), &Default::default());
+            let text = (self.hub().lock()).snapshot_text("d", Default::default());
             of(&serde_json::from_str(&text).unwrap())
         })
     }

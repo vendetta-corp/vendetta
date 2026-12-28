@@ -1045,9 +1045,14 @@ impl State {
             let before = std::mem::replace(&mut self.conversation_keys, conversation_keys);
             self.put_away_changed();
             for (topic, key) in before {
-                let now = self.conversation_keys.get(&topic);
-                if now.is_some_and(|now| *now != key) {
+                let now = self.conversation_keys.get(&topic).cloned();
+                if now.as_ref().is_some_and(|now| *now != key) {
                     self.left_conversation(&topic, &key);
+                    // One that got its computer's name is the same one.
+                    use vendetta_protocol::on_its_worker;
+                    if now.is_some_and(|now| on_its_worker(&now) != on_its_worker(&key)) {
+                        self.history_says(&topic, None);
+                    }
                 }
             }
         }
@@ -1299,7 +1304,7 @@ impl State {
     }
 
     /// Whether the conversation `key` is such a worker's.
-    fn key_gone(&self, key: &str) -> bool {
+    pub(super) fn key_gone(&self, key: &str) -> bool {
         !self.worker_ids.is_empty()
             && vendetta_protocol::worker_identity(key)
                 .is_some_and(|(id, _)| !self.worker_ids.iter().any(|known| known == id))

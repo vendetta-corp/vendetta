@@ -86,7 +86,7 @@ impl Transport for FakeTransport {
             approval_buttons: state.approval_buttons,
             takes_files: state.takes_files,
             shows_pages: state.shows_pages,
-            wants_history: state.wants_history,
+            opens_missed: state.opens_missed,
             away_from_worker: state.away_from_worker,
             ..Capabilities::default()
         }
@@ -144,9 +144,6 @@ impl Transport for FakeTransport {
     }
     fn set_chats(&mut self, chats: &[crate::Chat]) {
         self.0.lock().chats = Some(chats.to_vec());
-    }
-    fn history_lacking(&mut self, destination: &Destination) {
-        self.0.lock().lacking.push(destination.clone());
     }
     fn set_quiet(&mut self, quiet: bool) {
         self.0.lock().quiet = quiet;
@@ -339,8 +336,8 @@ impl Transport for FakeTransport {
         self.0.lock().placed_first.push(destination.clone());
         Ok(())
     }
-    fn opened_histories(&mut self) -> Vec<Destination> {
-        self.0.lock().opened_histories.clone()
+    fn opened_unnamed(&mut self) -> Vec<Destination> {
+        self.0.lock().opened_unnamed.clone()
     }
     fn opened_for(&mut self, agent: &Agent) -> crate::Opened {
         self.0

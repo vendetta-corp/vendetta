@@ -593,8 +593,6 @@ impl Router {
                 && self.has(agent.provider.as_str(), Capability::ReadsSinceStart) =>
             {
                 let cursor = self.cursor_since_start(agent)?;
-                // Its turns all come as replies: a backfill would show them twice.
-                self.history_shown.insert(agent.conversation_key.clone());
                 Some(cursor)
             }
             cursor => cursor,
@@ -880,8 +878,6 @@ impl Router {
         self.synced_titles.remove(key);
         self.archived_names.remove(key);
         self.live_text.remove(key);
-        self.history_shown.remove(key);
-        self.histories.forget(key);
     }
 
     /// Whether topic `index` may stand for `agent`'s conversation.
@@ -914,8 +910,6 @@ impl Router {
         }
         self.carry_waiting(&old, key);
         self.forget_conversation(&old);
-        self.history_shown.remove(key);
-        self.histories.forget(key);
     }
 
     pub(super) fn rename_topic(&mut self, index: usize, name: String) -> Result<()> {
@@ -1035,57 +1029,6 @@ impl Router {
             }
         }
         self.active()
-    }
-
-    /// The newest prompts, as the Master or the agent's terminal sent them,
-    /// join a chat that shows history once their turn is seen; one the chat
-    /// sent or already shows stays as it is.
-    pub(super) fn show_prompts(&mut self, destination: &Destination, agent: &Agent) {
-        if !self.transport.capabilities().wants_history
-            || !self.has(agent.provider.as_str(), Capability::Transcripts)
-        {
-            return;
-        }
-        // Its history still to be read brings them, each in its place.
-        if self.histories.pending(&agent.conversation_key)
-            || !self.history_shown.contains(&agent.conversation_key)
-        {
-            self.histories
-                .skipped
-                .insert(agent.conversation_key.clone());
-            return;
-        }
-        let result = self
-            .call(
-                "read_agent_history",
-                json!({"id": agent.id, "limit": PROMPT_HISTORY}),
-            )
-            .and_then(|value| {
-                Ok(serde_json::from_value::<Vec<crate::HistoryEntry>>(
-                    value["messages"].clone(),
-                )?)
-            })
-            .and_then(|entries| {
-                let more = entries.len() >= PROMPT_HISTORY;
-                let oldest = entries.iter().position(|entry| entry.owner);
-                let mut prompts = entries;
-                let before: Vec<_> = prompts.drain(..oldest.unwrap_or(0)).collect();
-                prompts.retain(|entry| entry.owner);
-                self.label_prompts(&agent.conversation_key, &mut prompts);
-                let joined = self
-                    .effect()?
-                    .show_prompts(destination, &before, &prompts, more)?;
-                if more && !joined {
-                    // Others came before them: its history read again brings those.
-                    self.read_again(&agent.conversation_key, destination);
-                }
-                Ok(())
-            });
-        if let Err(error) = result {
-            eprintln!("Agent prompts unavailable for an app topic: {error:#}");
-            // Its history read again brings them.
-            self.read_again(&agent.conversation_key, destination);
-        }
     }
 
     pub(super) fn sync_topic(&mut self, index: usize, agent: &Agent, master: bool) -> Result<()> {

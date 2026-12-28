@@ -213,9 +213,9 @@ pub struct Topic {
     /// The owner deleted it while its computer was off ([`Topic::deletion_note`]).
     #[serde(default)]
     pub deletion: Option<wire::TopicDeletion>,
-    /// Its history could not be read (`failed`: "Couldn't load this chat's
-    /// history" with Retry), or is not read yet.
-    #[serde(default)]
+    /// Why its earlier messages are not there. One an earlier version of the app saved may say
+    /// otherwise.
+    #[serde(default, deserialize_with = "known_history")]
     pub history: Option<wire::TopicHistory>,
     /// Its exited conversation can't continue: why, shown with Delete in
     /// place of the composer.
@@ -256,6 +256,13 @@ pub struct Topic {
     /// The message log keeps it: it is drawn from there (`live_log`).
     #[serde(default)]
     pub log: Option<wire::ChatInLog>,
+}
+
+fn known_history<'de, D: serde::Deserializer<'de>>(
+    saved: D,
+) -> Result<Option<wire::TopicHistory>, D::Error> {
+    let saved = serde_json::Value::deserialize(saved)?;
+    Ok(serde_json::from_value(saved).unwrap_or_default())
 }
 
 impl Topic {

@@ -31,10 +31,6 @@ pub struct Snapshot {
     /// request reads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub older: Vec<String>,
-    /// Of those, the chats where what the client holds (`known`) reaches into what the snapshot
-    /// carries or left out as held: nothing between is missing.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub joined: Vec<String>,
     /// Every owner message that waits for its agent, also one past the
     /// snapshot's messages or from before a restart. One a client holds as
     /// waiting that is not here waits no longer. Always sent: without it a
@@ -200,12 +196,6 @@ pub enum WorkerState {
 
 /// The newest messages of each chat a snapshot carries.
 pub const SNAPSHOT_MESSAGES: usize = 20;
-
-/// A `hello`'s `known` entry: a content key (`same`) of a message held in
-/// `conversation`, the chat's `fleet_key`, else its id ("" for the root chat).
-pub fn known_key(conversation: &str, key: &str) -> String {
-    format!("{conversation}/{key}")
-}
 
 /// The project Vendetta makes and keeps itself: the Master's and every chat
 /// started without a project. Every list shows it right below the Master.

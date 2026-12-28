@@ -101,15 +101,9 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
         origin: None,
         files: vec![plot.clone(), video.clone()],
     };
-    app.show_history(&destination, std::slice::from_ref(&entry))
+    let history = app
+        .drawn(&destination, std::slice::from_ref(&entry))
         .unwrap();
-    let history: Vec<wire::Message> = reopened
-        .lock()
-        .messages
-        .values()
-        .flatten()
-        .cloned()
-        .collect();
     let [copy] = history.as_slice() else {
         panic!("{history:?}")
     };
@@ -144,9 +138,7 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
         files: vec![other.clone()],
         ..entry
     };
-    app.show_history(&destination, &[fresh]).unwrap();
-    let state = reopened.lock();
-    let added = state.messages.values().flatten().last().unwrap();
+    let added = app.drawn(&destination, &[fresh]).unwrap().remove(0);
     assert_eq!(added.blobs.len(), 1);
     assert_eq!(
         (
@@ -283,7 +275,7 @@ fn an_image_the_store_cannot_keep_is_said_not_failed() {
 
 #[test]
 fn history_copies_files_within_a_budget_per_tick_and_skips_refused_ones() {
-    let (_directory, hub, mut app) = hub();
+    let (_directory, _hub, mut app) = hub();
     let destination = topic(&mut app);
     let files = tempfile::tempdir().unwrap();
     let fixture = fs::read(
@@ -327,14 +319,10 @@ fn history_copies_files_within_a_budget_per_tick_and_skips_refused_ones() {
         })
         .collect();
     crate::Transport::new_tick(&mut app);
-    let error = app.show_history(&destination, &entries).unwrap_err();
+    let error = app.drawn(&destination, &entries).unwrap_err();
     assert!(
         error.downcast_ref::<crate::HistoryDeferred>().is_some(),
         "{error}"
-    );
-    assert!(
-        hub.lock().messages.values().flatten().next().is_none(),
-        "nothing shows yet"
     );
 
     // The refused file becomes a real video, unchanged in size and time:
@@ -348,9 +336,7 @@ fn history_copies_files_within_a_budget_per_tick_and_skips_refused_ones() {
         .set_modified(modified)
         .unwrap();
     crate::Transport::new_tick(&mut app);
-    app.show_history(&destination, &entries).unwrap();
-    let state = hub.lock();
-    let shown: Vec<&wire::Message> = state.messages.values().flatten().collect();
+    let shown = app.drawn(&destination, &entries).unwrap();
     assert_eq!(shown.len(), 6);
     assert!(shown[0].blobs.is_empty(), "a refused file was copied again");
     assert!(shown[1..].iter().all(|message| message.blobs.len() == 1));
@@ -554,7 +540,7 @@ fn a_conversion_a_restart_cut_off_is_tried_once_more() {
 
 #[test]
 fn spoken_text_comes_back_from_history_exactly() {
-    let (_directory, hub, mut app) = hub();
+    let (_directory, _hub, mut app) = hub();
     let destination = topic(&mut app);
     const VIDEO: &str = "m-3f2a9c0d4b1e8f7a6c5d4e3f2a1b0c9d";
     let mark = wire::Mark {
@@ -617,9 +603,7 @@ fn spoken_text_comes_back_from_history_exactly() {
             files: Vec::new(),
         })
         .collect();
-    app.show_history(&destination, &entries).unwrap();
-    let state = hub.lock();
-    let copies: Vec<&wire::Message> = state.messages.values().flatten().collect();
+    let copies = app.drawn(&destination, &entries).unwrap();
     assert_eq!(copies.len(), said.len());
     for (copy, said) in copies.iter().zip(said) {
         assert_eq!(copy.text, "");
@@ -746,14 +730,14 @@ fn history_tracks_are_decided_within_the_budget_per_tick() {
     }];
     // The video and three tracks fill the first tick; the rest wait.
     crate::Transport::new_tick(&mut app);
-    let error = app.show_history(&destination, &entries).unwrap_err();
+    let error = app.drawn(&destination, &entries).unwrap_err();
     assert!(
         error.downcast_ref::<crate::HistoryDeferred>().is_some(),
         "{error}"
     );
     assert_eq!(app.tracks.len(), 3);
     crate::Transport::new_tick(&mut app);
-    app.show_history(&destination, &entries).unwrap();
+    app.drawn(&destination, &entries).unwrap();
     assert_eq!(app.tracks.len(), 6);
 }
 

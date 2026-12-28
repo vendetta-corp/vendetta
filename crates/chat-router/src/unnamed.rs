@@ -29,6 +29,10 @@ pub(super) struct Unnamed {
     /// The one worker of each conversation asked for.
     found: HashMap<String, String>,
     enrolled: HashSet<String>,
+    /// The opened chats that said their computer is not known, and those not known yet to be over
+    /// or not.
+    told: HashSet<String>,
+    untold: Vec<String>,
 }
 
 impl Router {
@@ -37,6 +41,48 @@ impl Router {
         topics
             .map(|index| self.state.topics[index].conversation_key.clone())
             .collect()
+    }
+
+    /// Says in the chats an app opened that name no computer that theirs is not known.
+    pub(super) fn tell_opened(&mut self) {
+        for key in std::mem::take(&mut self.unnamed.untold) {
+            self.tell_unnamed(key);
+        }
+        for destination in self.transport.unrecorded().opened_unnamed() {
+            let mut topics = self.state.topics.iter();
+            let topic = topics.find(|topic| {
+                !topic.deleted
+                    && !topic.superseded
+                    && topic.destination.as_ref() == Some(&destination)
+            });
+            if let Some(key) = topic.map(|topic| topic.conversation_key.clone()) {
+                self.tell_unnamed(key);
+            }
+        }
+    }
+
+    /// Says once, in the opened chat of conversation `key`, that its computer is not known;
+    /// one that is over says that instead.
+    pub(super) fn tell_unnamed(&mut self, key: String) {
+        if self.unnamed.told.contains(&key) || self.ended_already(&key).is_some() {
+            return;
+        }
+        if self.chats.unread.contains(&key) {
+            self.unnamed.untold.push(key);
+            return;
+        }
+        let mut topics = self.state.topics.iter();
+        let chat = topics
+            .position(|topic| topic.conversation_key == key && !topic.deleted && !topic.superseded);
+        let Some(index) = chat.filter(|index| self.unnamed(*index)) else {
+            return;
+        };
+        let Some(destination) = self.state.topics[index].destination.clone() else {
+            return;
+        };
+        self.unnamed.told.insert(key);
+        let sentence = self.unnamed_sentence();
+        let _ = self.notice(&destination, &sentence);
     }
 
     /// Whether `agent`'s chat may be one that is about to get its name.
@@ -208,8 +254,6 @@ impl Router {
             }
             if let Some(key) = now {
                 self.carry_waiting(&old, &key);
-                self.history_shown.remove(&key);
-                self.histories.forget(&key);
             }
             self.forget_conversation(&old);
         }

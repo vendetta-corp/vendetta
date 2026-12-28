@@ -310,8 +310,8 @@ impl KitLink {
     }
 
     /// A connection opened: its first frame, as JSON.
-    pub fn opened(&self, epoch: &str, seq: u64, known: Vec<String>, stream: bool) -> String {
-        self.0.lock().unwrap().opened(epoch, seq, &known, stream)
+    pub fn opened(&self, epoch: &str, seq: u64, stream: bool) -> String {
+        self.0.lock().unwrap().opened(epoch, seq, stream)
     }
 
     pub fn heard(&self, frame: HeardFrame) -> Heard {

@@ -70,7 +70,7 @@ pub(crate) enum ChatAction {
     Bottom,
     SelectPrevious,
     SelectNext,
-    /// Read the open chat's history again after its read failed.
+    /// Try again what failed.
     RetryHistory,
     /// The open chat's queue.
     Queue,
@@ -214,7 +214,7 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
     (
         "retryHistory",
         RetryHistory,
-        "Try again what failed: a start, a chat's history, or Chats' link",
+        "Try again what failed: a start, or Chats' link",
         &["Ctrl+r"],
     ),
     ("attachFile", AttachFile, "Attach a file", &["Ctrl+f"]),

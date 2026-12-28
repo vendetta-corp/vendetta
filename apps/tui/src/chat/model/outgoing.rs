@@ -628,10 +628,8 @@ impl Model {
 
     /// Writes a send to the server.
     fn write_send(&mut self, client_id: String, mut frame: Value) {
-        if let Some(reply) = frame["reply_to"].as_str()
-            && let Some(entry) = self.chat.reply_entry(frame["topic"].as_str(), reply)
-        {
-            frame["reply_entry"] = json!(entry);
+        if let Some(reply) = frame["reply_to"].as_str() {
+            frame["reply_to"] = json!(self.chat.replied(frame["topic"].as_str(), reply));
         }
         // Kept as it first was, whatever comes after.
         self.attempts

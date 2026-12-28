@@ -46,9 +46,6 @@ pub struct Hello {
     /// The last event the client applied.
     #[serde(default)]
     pub cursor: Option<Cursor>,
-    /// Content keys (`same`) of messages the client holds, newest first, at most 10,000.
-    #[serde(default)]
-    pub known: Option<Vec<String>>,
     /// `"stream"`: after the first frame, every frame continues one deflate
     /// stream (`Features::deflate_stream`).
     #[serde(default)]
@@ -139,9 +136,6 @@ pub struct SendRequest {
     /// row as its message's ID, `CHAT.KEY`.
     #[serde(default)]
     pub reply_to: Option<String>,
-    /// The transcript entry the message `reply_to` names stands for, if the device knows it.
-    #[serde(default)]
-    pub reply_entry: Option<String>,
     #[serde(default)]
     pub progress_item: Option<ProgressItemTarget>,
     /// The chats, tasks, and photos the text names as `@Name`.

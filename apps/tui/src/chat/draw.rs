@@ -902,27 +902,17 @@ impl ChatView {
         }
     }
 
-    /// Above the transcript while the chat's history could not be read or
-    /// found, or is being read again, or the chat has no agent: never an
-    /// empty chat.
+    /// Above the transcript of a chat the message log has nothing of, or
+    /// without an agent: never an empty chat.
     pub(super) fn history_note(&self, topic: &Topic) -> Option<Line<'static>> {
         match topic.history? {
-            TopicHistory::Failed => {
-                let mut spans = vec![Span::styled(
-                    "Couldn't load this chat's history",
-                    Style::default().fg(YELLOW),
-                )];
-                if let Some(key) = self.keys.label(ChatAction::RetryHistory) {
-                    spans.push(Span::styled(
-                        format!("  {key} Retry"),
-                        Style::default().fg(MUTED),
-                    ));
-                }
-                Some(Line::from(spans))
-            }
-            TopicHistory::Retrying => {
+            TopicHistory::Loading => {
                 Some(Line::styled("Loading history…", Style::default().fg(MUTED)))
             }
+            TopicHistory::Unsaved => Some(Line::styled(
+                "This chat's history isn't saved yet",
+                Style::default().fg(YELLOW),
+            )),
             TopicHistory::Missing => Some(Line::styled(
                 "History not found",
                 Style::default().fg(YELLOW),

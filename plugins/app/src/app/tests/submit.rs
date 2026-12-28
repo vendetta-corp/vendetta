@@ -662,7 +662,7 @@ fn what_a_lost_send_became_is_let_go_with_its_message() {
     for id in 3..=MAX_TOPIC_MESSAGES + 1 {
         state.push_message(message(id.to_string()));
     }
-    assert_eq!(state.reply_target(&topic, "1".into(), None), "2");
+    assert_eq!(state.reply_target(&topic, "1".into()), "2");
     state.push_message(message("9000000".into()));
     assert!(state.went_again.is_empty(), "past what the chat keeps");
     state.note_again("1".into(), "9000000");

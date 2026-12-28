@@ -64,7 +64,7 @@ fn seen_path(store: &StateFile) -> PathBuf {
 impl Router {
     /// Looks for them once per change of the history; whether [`Self::open_missed`] has to go on.
     pub(super) fn find_missed(&mut self) -> bool {
-        if !self.transport.capabilities().wants_history || !self.histories.begun() {
+        if !self.transport.capabilities().opens_missed || !self.looked {
             return false;
         }
         if !self.missed.left.is_empty() {
@@ -174,13 +174,12 @@ impl Router {
         let mut topics = self.state.topics.iter_mut();
         let topic = topics.find(|topic| topic.conversation_key == key && topic.pending.is_none());
         if let Some(topic) = topic
-            && let Some(destination) = topic.destination.clone()
+            && topic.destination.is_some()
         {
             // As `archive` leaves one that has no more to say, which asks its computer first.
             topic.closing = true;
             topic.closed = true;
             self.save()?;
-            self.read_again(key, &destination);
         }
         Ok(())
     }

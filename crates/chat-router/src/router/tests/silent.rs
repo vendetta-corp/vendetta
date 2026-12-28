@@ -99,38 +99,6 @@ fn a_worker_that_hangs_holds_up_its_own_chats_alone() {
     assert!(asked(THEIRS[2]) >= 5);
 }
 
-/// The prompts a chat still lacks are read by the tick too, those of a place that rests not.
-#[test]
-fn prompts_still_to_be_shown_are_not_asked_of_a_place_that_hangs() {
-    never_asked_beside();
-    let (_directory, harness, mut router) = with_a_sandbox();
-    harness.lock().wants_history = true;
-    router.tick().unwrap();
-    let lack = |router: &mut Router| {
-        let agents = harness.lock().agents.clone();
-        let keys = agents
-            .iter()
-            .map(|agent| agent["conversation_key"].as_str());
-        router
-            .histories
-            .skipped
-            .extend(keys.map(|key| key.unwrap().to_owned()));
-        let from = harness.lock().calls.len();
-        router.tick().unwrap();
-        let harness = harness.lock();
-        let asked = harness.calls[from..]
-            .iter()
-            .filter(|(name, args)| name == "read_agent_history" && args["limit"].is_u64());
-        asked
-            .map(|(_, args)| args["id"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(lack(&mut router).len(), 1 + THEIRS.len());
-    hang(&harness, &mut router);
-    let own = harness.lock().agents[0]["id"].as_str().unwrap().to_owned();
-    assert_eq!(lack(&mut router), [own]);
-}
-
 /// What an agent that is back wrote is shown at once, whatever tells of it.
 #[test]
 fn a_rest_ends_with_the_first_sign_of_life() {

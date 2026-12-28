@@ -8,7 +8,6 @@ pub(super) struct Handshake {
     pub(super) epoch: String,
     pub(super) cursor: u64,
     /// The messages it holds: transcript history among them is not sent again.
-    pub(super) known: crate::app::Known,
     /// Frames after the first continue one deflate stream.
     pub(super) stream: bool,
 }
@@ -23,7 +22,6 @@ pub(super) fn session(
     let Handshake {
         epoch,
         cursor,
-        known,
         stream,
     } = handshake;
     let features = || wire::Features {
@@ -41,7 +39,6 @@ pub(super) fn session(
         state.flush_list();
         match state.events_after(epoch, cursor) {
             Some(events) => {
-                let events = state.without_known(events, known);
                 let welcome = wire::Welcome {
                     epoch: state.epoch.clone(),
                     seq: state.seq,
@@ -61,7 +58,7 @@ pub(super) fn session(
                 )
             }
             None => {
-                let snapshot = state.snapshot_text(device, features(), known);
+                let snapshot = state.snapshot_text(device, features());
                 (
                     snapshot,
                     Vec::new(),
@@ -178,15 +175,10 @@ pub(super) fn session(
                 .into_iter()
                 .flat_map(|payload| super::handle::when_sent(&mut state, connection, payload))
                 .collect();
-            let direct = direct.into_iter();
-            let direct: Vec<Value> = direct
-                .map(|payload| state.page_without_known(payload, known))
-                .collect();
             out.1 = state.live_diffs(connection);
             match state.events_after(&epoch, cursor) {
                 Some(mut events) => {
                     cursor = state.seq;
-                    events = state.without_known(events, known);
                     let copies = state.copies(&events, false);
                     // In command mode, other chats' alerts play no sound here.
                     if state.in_command(connection) {
@@ -202,7 +194,7 @@ pub(super) fn session(
                 }
                 None => {
                     cursor = state.seq;
-                    let snapshot = state.snapshot_text(device, features(), known);
+                    let snapshot = state.snapshot_text(device, features());
                     (
                         Vec::new(),
                         std::collections::HashMap::new(),

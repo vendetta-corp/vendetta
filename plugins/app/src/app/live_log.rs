@@ -9,8 +9,6 @@ use vendetta_kit::models::{AgentState, Message};
 
 /// How much later than it was said a message lands here.
 const LANDS_MS: i64 = 5_000;
-/// How far apart the clocks of a transcript's record and its row may be.
-const SAME_MS: i64 = 1_000;
 
 /// How long after it was sent a message may still get the name of its row.
 const NAMED_MS: i64 = 10_000;
@@ -181,39 +179,10 @@ impl State {
         self.conversation_keys.get(topic).or_else(launched)
     }
 
-    /// The chat of the log a chat is drawn from now. Once it is, it stays so.
+    /// The chat of the log a chat is drawn from now.
     fn log_now(&self, topic: &str) -> Option<wire::ChatInLog> {
         self.topic(topic)?;
-        let kept = self.kept_of(topic)?;
-        let named = self.logs.named.get(topic) == Some(&kept.log);
-        (named || self.log_reaches(topic, kept)).then(|| kept.log.clone())
-    }
-
-    /// Whether the log says all this chat shows, as a copy on its way does not yet; and whether its
-    /// computer names the rows of what comes live, without which each would show twice.
-    fn log_reaches(&self, topic: &str, kept: &KeptChat) -> bool {
-        let messages = self.messages.get(&Some(topic.to_owned()));
-        let messages = || messages.into_iter().flatten().rev();
-        let named = |message: &wire::Message| message.sources.iter().any(|it| !it.is_empty());
-        let mut unnamed = false;
-        for message in messages() {
-            let said_ms = match (message.history, message.said.iter().max()) {
-                (true, _) if message.from == Sender::Owner || message.anchor.is_some() => {
-                    message.ts
-                }
-                (false, Some(said)) if message.anchor.is_some() && *said > 0 => *said,
-                (false, None) => {
-                    unnamed |= message.anchor.is_some();
-                    continue;
-                }
-                _ => continue,
-            };
-            if said_ms > kept.at_ms + SAME_MS {
-                return false;
-            }
-            break;
-        }
-        !unnamed || messages().any(named)
+        Some(self.kept_of(topic)?.log.clone())
     }
 
     /// The chat of the log that what lands in `topic` now is of.
@@ -273,7 +242,6 @@ impl State {
         let final_reply = message.from == Sender::Agent
             && message.format == TextFormat::Markdown
             && message.responses.is_empty()
-            && !message.history
             && !message.routine;
         let (Some(topic), Some(log_chat), Some(said_ms)) = (
             message.topic.as_ref().filter(|_| final_reply),
@@ -520,11 +488,10 @@ impl State {
             log.worker == worker
                 && new.any(|message| {
                     message.from == Sender::Owner
-                        && !message.history
                         && message.origin.is_none()
                         && message.sources.is_empty()
                         && message.receipt != Some(wire::Receipt::Waiting)
-                        && super::histories::in_a_turn(message)
+                        && super::sent_rows::in_a_turn(message)
                 })
         })
     }

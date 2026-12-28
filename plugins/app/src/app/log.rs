@@ -1,5 +1,4 @@
-//! The message log's rows as chat messages, drawn as history's are; and what a chat shows, to
-//! compare with them.
+//! The message log's rows as chat messages.
 
 use super::{Hub, State, transport::entry_message};
 use crate::{app_wire as wire, media_store::Carried};
@@ -205,14 +204,5 @@ impl State {
     /// The worker whose log this app reads its own chats in.
     pub(crate) fn log_worker(&self) -> String {
         self.own_id().unwrap_or_default().to_owned()
-    }
-
-    /// The final replies a chat shows: when each was given, and its anchor.
-    pub(crate) fn shown_replies(&self, topic: &str) -> Vec<(i64, String)> {
-        let messages = self.messages.get(&Some(topic.to_owned()));
-        let messages = messages.into_iter().flatten();
-        messages
-            .filter_map(|message| Some((message.ts, message.anchor.clone()?)))
-            .collect()
     }
 }

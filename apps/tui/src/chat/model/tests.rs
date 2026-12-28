@@ -102,8 +102,7 @@ fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
         model.chat.find_local(&client).unwrap().delivery,
         Some(Delivery::Sending)
     );
-    // The link drops before Vendetta answers: it waits as sending, and the
-    // hello lists the keys held.
+    // The link drops before Vendetta answers: it waits as sending.
     model.apply(Incoming::Link(Link::Waiting(0.5)));
     assert_eq!(
         model.chat.find_local(&client).unwrap().delivery,
@@ -111,7 +110,6 @@ fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
     );
     let resume = model.resume.clone().unwrap();
     assert_eq!(resume.lock().unwrap().epoch, "a");
-    assert!(!resume.lock().unwrap().known.is_empty());
     model.apply(Incoming::Link(Link::Online));
     assert_eq!(sent(&mut model), out);
     // Dropped again unanswered: now it fails, never a third time.

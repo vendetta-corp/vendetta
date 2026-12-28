@@ -3251,15 +3251,7 @@ Photo 2 plot.png
         files: Vec::new(),
     };
     let target = reopened.lock().destination(Some(&topic)).unwrap();
-    crate::Transport::show_history(&mut app, &target, &[entry]).unwrap();
-    let copy = reopened
-        .lock()
-        .messages
-        .values()
-        .flatten()
-        .next()
-        .cloned()
-        .unwrap();
+    let copy = app.drawn(&target, &[entry]).unwrap().remove(0);
     let copy = serde_json::to_value(copy).unwrap();
     assert_eq!(copy["text"], "Fix these");
     assert_eq!(copy["marked"], live["marked"]);
@@ -3360,91 +3352,6 @@ fn app_history_over_its_budget_shows_on_a_later_tick() {
             .as_array()
             .is_some_and(|blobs| blobs.len() == 1)
     }));
-}
-
-/// A chat whose history read fails, as while its sandbox restarts, reads it
-/// again later rather than staying without it.
-#[test]
-fn app_history_that_failed_to_read_shows_once_read_again() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
-    harness.lock().transcript_history = vec![json!({
-        "owner": false,
-        "text": "An earlier reply",
-        "ts_ms": 1_700_000_000_000_i64,
-        "key": 1,
-        "anchor": "0000000000000001",
-    })];
-    harness.lock().fail_history = Some("sandbox_unreachable: sandbox's link is starting");
-    router.tick().unwrap();
-    let shown = |hub: &crate::app::Hub| {
-        app_messages(hub)
-            .into_iter()
-            .filter(|message| message["history"] == true)
-            .count()
-    };
-    let reads = harness.lock().history_reads;
-    assert!(reads >= 1);
-    assert_eq!(shown(&hub), 0);
-    harness.lock().fail_history = None;
-    router.tick().unwrap();
-    assert_eq!(
-        harness.lock().history_reads,
-        reads,
-        "it waits before reading again"
-    );
-    router.retry_history_now();
-    router.tick().unwrap();
-    assert_eq!(shown(&hub), 1, "read again, the history shows");
-    let reads = harness.lock().history_reads;
-    router.retry_history_now();
-    router.tick().unwrap();
-    assert_eq!(
-        harness.lock().history_reads,
-        reads,
-        "shown once, it is not read again"
-    );
-}
-
-/// A chat whose history read failed says so on its topic; the owner's Retry
-/// reads it again at once, `retrying` meanwhile, and the history shows.
-#[test]
-fn app_history_that_failed_says_so_and_retry_reads_it_at_once() {
-    let (_directory, harness, hub, mut router) = app_fixture("idle");
-    harness.lock().transcript_history = vec![json!({
-        "owner": false,
-        "text": "An earlier reply",
-        "ts_ms": 1_700_000_000_000_i64,
-        "key": 1,
-        "anchor": "0000000000000001",
-    })];
-    harness.lock().fail_history = Some("sandbox_unreachable: sandbox's link is starting");
-    router.tick().unwrap();
-    let topic = |hub: &crate::app::Hub| hub.lock().snapshot_json()["topics"][0].clone();
-    let id = topic(&hub)["id"].as_str().unwrap().to_owned();
-    assert_eq!(topic(&hub)["history"], "failed");
-    // A Retry while it still fails: read at once, failed again.
-    assert!(hub.lock().retry_history(&id));
-    assert_eq!(topic(&hub)["history"], "retrying");
-    let reads = harness.lock().history_reads;
-    router.tick().unwrap();
-    assert!(
-        harness.lock().history_reads > reads,
-        "Retry reads it at once"
-    );
-    assert_eq!(topic(&hub)["history"], "failed");
-    // A Retry once it can be read.
-    harness.lock().fail_history = None;
-    assert!(hub.lock().retry_history(&id));
-    router.tick().unwrap();
-    assert!(topic(&hub)["history"].is_null(), "{}", topic(&hub));
-    assert!(
-        app_messages(&hub)
-            .iter()
-            .any(|message| message["history"] == true),
-        "the history shows"
-    );
-    // Nothing failed: a Retry changes nothing.
-    assert!(!hub.lock().retry_history(&id));
 }
 
 struct Spoken {
@@ -3749,8 +3656,7 @@ Video 1 intro.mp4
     let key = crate::marks::key(&block);
     assert!(message["same"].as_array().unwrap().contains(&json!(key)));
 
-    // Its history copy shares that key, so the live message stands for it;
-    // after a restart the copy reads the transcripts back, without audio.
+    // Its row reads the transcripts back, without audio.
     let entry = crate::HistoryEntry {
         source: None,
         owner: true,
@@ -3764,19 +3670,10 @@ Video 1 intro.mp4
         files: Vec::new(),
     };
     let destination = spoken.hub.lock().destination(Some(&spoken.topic)).unwrap();
-    crate::Transport::show_history(&mut app, &destination, std::slice::from_ref(&entry)).unwrap();
-    assert!(
-        !app_messages(&spoken.hub)
-            .iter()
-            .any(|message| message["history"] == true)
-    );
     let reopened = Arc::new(crate::app::Hub::open(spoken._directory.path().to_path_buf()).unwrap());
     let mut app = crate::app::App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
-    crate::Transport::show_history(&mut app, &destination, &[entry]).unwrap();
-    let copy = app_messages(&reopened)
-        .into_iter()
-        .find(|message| message["history"] == true)
-        .unwrap_or_else(|| panic!("{:#?}", app_messages(&reopened)));
+    let copy = app.drawn(&destination, &[entry]).unwrap().remove(0);
+    let copy = serde_json::to_value(copy).unwrap();
     assert_eq!(copy["text"], "");
     assert!(copy["same"].as_array().unwrap().contains(&json!(key)));
     assert_eq!(
@@ -5318,7 +5215,6 @@ fn a_new_devices_snapshot_holds_a_buried_open_card() {
     assert_eq!(carried(&hub).len(), 20);
 }
 
-/// A device that names the open card among what it holds keeps it open.
 #[test]
 fn a_device_that_holds_an_open_card_keeps_it_when_it_reconnects() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
@@ -5332,25 +5228,20 @@ fn a_device_that_holds_an_open_card_keeps_it_when_it_reconnects() {
     let mut phone = vendetta_kit::chat::Chat::new();
     phone.apply(&hub.lock().snapshot_json());
     let mut reconnect = || {
-        let keys = phone.known_keys(100);
-        let held = keys.len();
-        let known = crate::app::Known::new(keys, crate::app_devices::now_ms());
         let features = crate::app_wire::Features::default();
-        let snapshot = hub.lock().snapshot("d", features, &known);
+        let snapshot = hub.lock().snapshot("d", features);
         phone.apply(&crate::app_wire::frame("snapshot", &snapshot));
         let root = phone.state.messages.get("").map_or(&[][..], Vec::as_slice);
-        (held, vendetta_kit::secret_card::waiting(root).len())
+        vendetta_kit::secret_card::waiting(root).len()
     };
     for _ in 0..2 {
-        let (held, open) = reconnect();
-        assert!(held > 0);
-        assert_eq!(open, 1);
+        assert_eq!(reconnect(), 1);
     }
     // Decided while it was away, it ends there.
     harness.lock().secret_requests.clear();
     inbox.push(secrets_changed());
     router.tick().unwrap();
-    assert_eq!(reconnect().1, 0);
+    assert_eq!(reconnect(), 0);
 }
 
 /// The card `mac` raised itself, which stands for `others` too, each a name and its request.

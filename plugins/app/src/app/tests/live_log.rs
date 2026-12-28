@@ -129,10 +129,7 @@ impl Desk {
     }
 
     fn line(&self, chat: usize) -> wire::ChatLine {
-        let snapshot = self
-            .hub
-            .lock()
-            .snapshot("", Default::default(), &Default::default());
+        let snapshot = self.hub.lock().snapshot("", Default::default());
         let lines = snapshot.lines.into_iter();
         let mut of = lines.filter(|line| line.topic == self.chats[chat]);
         of.next().expect("a line")
@@ -199,12 +196,7 @@ fn a_chat_names_its_log_once_that_has_all_it_shows_and_no_more_once_the_log_is_g
         let told = desk.events(&mut from, &["topic"]);
         assert!(told.last().unwrap()["topic"].get("log").is_none());
         let state = desk.hub.lock();
-        assert!(
-            state
-                .snapshot("", Default::default(), &Default::default())
-                .lines
-                .is_empty()
-        );
+        assert!(state.snapshot("", Default::default()).lines.is_empty());
         drop(state);
         desk.list("one", kept("log", 5, 20_000, "words of b"));
         assert_eq!(desk.log(0).as_deref(), Some("log"));

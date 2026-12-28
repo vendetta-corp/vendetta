@@ -262,10 +262,9 @@ impl KitLink {
         crate::link::Link::live_diffs_frame(on)
     }
 
-    /// A connection opened: its first frame, as JSON; `known` as a JSON array.
-    pub fn opened(&mut self, epoch: &str, seq: f64, known: &str, stream: bool) -> String {
-        let known: Vec<String> = serde_json::from_str(known).unwrap_or_default();
-        self.0.opened(epoch, seq as u64, &known, stream)
+    /// A connection opened: its first frame, as JSON.
+    pub fn opened(&mut self, epoch: &str, seq: f64, stream: bool) -> String {
+        self.0.opened(epoch, seq as u64, stream)
     }
 
     /// What a frame (its JSON text) says of the link, as JSON `link::Heard`.

@@ -411,5 +411,7 @@ mod starting;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod unsaved;
+pub(crate) use unsaved::Unlogged;
 mod voice;
 mod watchers;
