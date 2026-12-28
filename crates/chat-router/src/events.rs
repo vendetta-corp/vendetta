@@ -519,10 +519,16 @@ impl Router {
             .retain(|process_key| live.contains(process_key.as_str()));
     }
 
-    /// Mark an agent's reads current after a complete, successful sync.
-    pub(super) fn reads_complete(&mut self, process_key: &str) {
-        if self.observed.inbox.is_some() && !self.observed.failed.remove(process_key) {
-            self.observed.current.insert(process_key.to_owned());
+    /// Mark an agent's reads current after a complete, successful sync of `agent`. One listed
+    /// otherwise since, as when the reads themselves took the event, is read again: what it
+    /// waits on now was not asked for, and no other event need come.
+    pub(super) fn reads_complete(&mut self, agent: &Agent) {
+        let observed = &mut self.observed;
+        let failed = observed.failed.remove(&agent.process_key);
+        let listed = observed.agents.as_ref().or(observed.previous.as_ref());
+        let as_listed = listed.is_some_and(|agents| agents.contains(agent));
+        if observed.inbox.is_some() && !failed && as_listed {
+            observed.current.insert(agent.process_key.clone());
         }
     }
 
