@@ -765,7 +765,9 @@ def gate(before):
         selected = [(entry, [f'--tier {tier}']) for entry in config['test'] if entry['paths'] and in_tier(entry)
                     and not (tier == 'deploy' and entry['run'] in quarantined)]
         chosen = {entry['run'] for entry, _ in selected}
-        selected = without_missing([(entry, why) for entry, why in selected if entry.get('within') not in chosen])
+        selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
+        if not args.plan:  # its groups run elsewhere, where the programs are
+            selected = without_missing(selected)
     else:
         selected = [(entry, why) for entry, why in select(paths, config)
                     if (entry['paths'] or set(test_files(entry)) & set(paths)) and in_tier(entry)]
