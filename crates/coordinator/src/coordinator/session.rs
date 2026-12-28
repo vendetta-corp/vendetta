@@ -137,7 +137,8 @@ impl Session {
                     if matches!(event, Event::ProxyTargets | Event::Sandboxes) {
                         coordinator.proxy_targets.changed();
                     }
-                    coordinator.router.event(&id, event);
+                    coordinator.router.event(&id, event.clone());
+                    super::app::heard(&coordinator, &id, &event);
                 }
             })
         };
@@ -162,13 +163,9 @@ impl Session {
             folders: super::proxies::Told::default(),
             folders_at: Instant::now() - FOLDERS,
         };
-        coordinator.joined.linked(id, &link, peer_protocol);
-        coordinator
-            .router
-            .add(id, name, link.clone(), peer_protocol);
+        coordinator.joined.linked(id, &link);
+        coordinator.router.add(id, name, link.clone());
         super::proxies::linked(coordinator, id);
-        // Its ntfy reads again, and delivers this one's alerts too.
-        coordinator.subscribers.publish(&Event::Notifications);
         coordinator.deletions.linked(id);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
@@ -185,6 +182,9 @@ impl Session {
         ] {
             coordinator.router.event(id, event);
         }
+        // The app and ntfy read again, this one's too.
+        super::app::links_changed(coordinator);
+        coordinator.app_waits.end();
         let at = At {
             coordinator: coordinator.clone(),
             id: id.to_owned(),
@@ -345,6 +345,7 @@ impl Connection for Session {
         ] {
             coordinator.router.event(&id, event);
         }
+        super::app::links_changed(&coordinator);
         {
             let mut active = coordinator.active_sessions.lock().unwrap();
             active.0 = active.0.saturating_sub(1);
@@ -381,12 +382,14 @@ impl At {
                 }
             }
             Own::Agents(told) => {
-                coordinator.router.told(id, name, link, told);
+                if coordinator.router.told(id, name, link, told) != super::agents::News::Nobody {
+                    coordinator.subscribers.publish(&Event::Agents);
+                }
             }
             Own::List { list, told } => {
                 let news = (coordinator.joined).told((id, name), !contained, link, &list, told);
-                if news && list == "notifications" {
-                    coordinator.subscribers.publish(&Event::Notifications);
+                if news {
+                    super::app::list_told(coordinator, &list);
                 }
             }
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),

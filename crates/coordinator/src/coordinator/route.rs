@@ -10,6 +10,7 @@
 //! worker wrote them, keys wrapped.
 
 use super::{
+    agents::News,
     link::{Lease, Link, Unsent, agents},
     policy,
     registry::Registry,
@@ -137,10 +138,10 @@ impl Router {
         }
     }
 
-    /// Worker `id`'s newest link, which speaks `protocol`. One it replaces ends at once, with every
+    /// Worker `id`'s newest link. One it replaces ends at once, with every
     /// channel on it, so nothing waits on a link its worker left.
-    pub fn add(&self, id: &str, name: &str, link: Arc<Link>, protocol: u32) {
-        self.agents.linked(id, &link, protocol);
+    pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
+        self.agents.linked(id, &link);
         let older = self.sessions.lock().unwrap().insert(
             id.to_owned(),
             Session {
@@ -207,21 +208,35 @@ impl Router {
     }
 
     /// Worker `id` told its list of agents, or what changed in it.
-    pub(super) fn told(&self, id: &str, name: &str, link: &Arc<Link>, told: agents::Told) {
+    pub(super) fn told(&self, id: &str, name: &str, link: &Arc<Link>, told: agents::Told) -> News {
         let owners = self.registry.is_owner_worker(id);
-        if self.agents.told(id, name, link, told, owners) {
+        let news = self.agents.told(id, name, link, told, owners);
+        if news == News::Everyone {
             self.event(id, Event::Agents);
         }
+        news
+    }
+
+    /// The processes worker `id` lists in the conversation `key` names there.
+    pub(super) fn processes(&self, id: &str, key: &str) -> Vec<String> {
+        self.agents.processes(id, key)
+    }
+
+    /// Worker `id` answered that it deleted the conversation of `processes`.
+    pub(super) fn deleted(&self, id: &str, processes: Vec<String>) {
+        self.agents.deleted(id, processes);
     }
 
     /// Tells the others of each list that is no longer taken as right, nothing
     /// having been told of it for long.
-    pub(super) fn quieted(&self) {
-        for id in self.agents.quieted() {
-            let name = self.registry.name(&id).unwrap_or_default();
+    pub(super) fn quieted(&self) -> bool {
+        let quieted = self.agents.quieted();
+        for id in &quieted {
+            let name = self.registry.name(id).unwrap_or_default();
             eprintln!("Coordinator: {name} tells nothing of its agents, though it is linked");
-            self.event(&id, Event::Agents);
+            self.event(id, Event::Agents);
         }
+        !quieted.is_empty()
     }
 
     /// Worker `id`'s agents as it last told them, its link up or not, by its
@@ -578,7 +593,7 @@ fn leased(link: &Arc<Link>, owner_caller: bool) -> Result<Lease> {
 /// `error` as the asking worker is told it when it came before the call was
 /// sent: with the code it has, or `worker_unreachable`. The link's own error
 /// names its other end the coordinator, which here is the worker.
-fn unsent(error: &anyhow::Error) -> anyhow::Error {
+pub(super) fn unsent(error: &anyhow::Error) -> anyhow::Error {
     let said = match error.downcast_ref::<Unsent>() {
         Some(unsent) => unsent.why().to_owned(),
         None => format!("{error:#}"),
@@ -603,7 +618,12 @@ fn refused(error: anyhow::Error) -> anyhow::Error {
 
 /// Another's call, passed on over `lease`: one whose answer did not come may
 /// have run, in words, all of an error that crosses to the asking worker.
-fn passed(lease: &mut Lease, method: &str, args: Value, within: Duration) -> Result<Value> {
+pub(super) fn passed(
+    lease: &mut Lease,
+    method: &str,
+    args: Value,
+    within: Duration,
+) -> Result<Value> {
     lease.call(method, args, within).map_err(|error| {
         if vendetta_protocol_rt::uncertain(&error) {
             anyhow::anyhow!("{WORKER_UNCERTAIN}: {error:#}; it may have run")
@@ -614,14 +634,14 @@ fn passed(lease: &mut Lease, method: &str, args: Value, within: Duration) -> Res
 }
 
 /// Request `id` of worker `caller`'s, as the worker that remembers it knows it.
-fn scoped(caller: &str, id: &str) -> String {
+pub(super) fn scoped(caller: &str, id: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(format!("{caller}\0{id}"));
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The keys `args` names, each worker `id`'s own again; another's is refused.
-fn unwrap_keys(id: &str, args: &mut Value) -> Result<()> {
+pub(super) fn unwrap_keys(id: &str, args: &mut Value) -> Result<()> {
     let unwrap = |key: &mut String| -> Result<()> {
         if let Some((owner, inner)) = worker_identity(key) {
             anyhow::ensure!(
@@ -727,7 +747,7 @@ mod tests {
         let registry = Arc::new(Registry::open(file, build, Box::new(|_| {})).unwrap());
         let id = "00112233aabbccdd";
         registry.enroll(record(id, "old"), "token").unwrap();
-        let spoken = vendetta_protocol::rpc::coordinator::CALLS_PROTOCOL - 1;
+        let spoken = vendetta_protocol::rpc::coordinator::WORKERS_PROTOCOL - 1;
         let hello = vendetta_protocol::rpc::coordinator::LinkHello {
             protocol: spoken,
             ..hello(id, "token", "b1")
@@ -739,7 +759,7 @@ mod tests {
             Box::new(|| bail!("no channel of the worker's")),
             Box::new(|_| {}),
         );
-        router.add(id, "old", link, spoken);
+        router.add(id, "old", link);
         assert!(router.linked(id).is_some());
         assert_eq!(router.all().len(), 1);
         let refused = format!("{:#}", router.link(id).err().unwrap());

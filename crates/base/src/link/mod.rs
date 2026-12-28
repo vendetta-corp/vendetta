@@ -588,6 +588,29 @@ impl Link {
     /// A channel of this end's, said hello on, noting whether the caller is
     /// an owner worker. [`Unsent`] when no hello came back.
     pub fn lease_for_caller(self: &Arc<Self>, owner_caller: bool) -> Result<Lease> {
+        self.lease_saying(match owner_caller {
+            true => json!({
+                "plugin": "coordinator-link",
+                "protocol": vendetta_protocol::PROTOCOL,
+                "owner_caller": true,
+            }),
+            false => {
+                json!({"plugin": "coordinator-link", "protocol": vendetta_protocol::PROTOCOL})
+            }
+        })
+    }
+
+    /// A channel to a worker with the rights its own `plugin` would have there,
+    /// for whole calls of what that worker runs itself.
+    pub fn lease_of_plugin(self: &Arc<Self>, plugin: &str) -> Result<Lease> {
+        self.lease_saying(json!({
+            "plugin": format!("relay:{plugin}"),
+            "protocol": vendetta_protocol::PROTOCOL,
+            "whole": true,
+        }))
+    }
+
+    fn lease_saying(self: &Arc<Self>, hello: Value) -> Result<Lease> {
         ensure!(
             self.closed() || !self.hangs(),
             Unsent("The other side did not answer in time".into())
@@ -601,15 +624,6 @@ impl Link {
             c,
         };
         self.send(&Line::Open { c })?;
-        let hello = if owner_caller {
-            json!({
-                "plugin": "coordinator-link",
-                "protocol": vendetta_protocol::PROTOCOL,
-                "owner_caller": true,
-            })
-        } else {
-            json!({"plugin": "coordinator-link", "protocol": vendetta_protocol::PROTOCOL})
-        };
         let (began, whole) = (Instant::now(), hello_time());
         self.request(c, "hello", hello, whole).map_err(|error| {
             match error.downcast::<Uncertain>() {

@@ -10,7 +10,7 @@ use vendetta_protocol_rt::Client;
 
 /// The coordinator with `plugin` a bridge at the socket returned: what connects
 /// there is that plugin to it.
-fn bridged(dir: &std::path::Path, plugin: &str) -> (Coordinator, PathBuf) {
+pub(super) fn bridged(dir: &std::path::Path, plugin: &str) -> (Coordinator, PathBuf) {
     let (bridge, socket) = (dir.join("bridge.py"), dir.join("plugin.sock"));
     std::fs::write(&bridge, BRIDGE).unwrap();
     let extra = match plugin {

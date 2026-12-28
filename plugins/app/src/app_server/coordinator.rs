@@ -45,6 +45,7 @@ fn fleet(connected: &vendetta_protocol_rt::Client, coordinator: bool) -> Option<
         .workers
         .into_iter()
         .map(|worker| wire::WorkerAddress {
+            needs_update: worker.state == WorkerState::NeedsUpdate,
             state: match worker.state {
                 WorkerState::Linked => wire::WorkerState::Linked,
                 // Its chats take no input until it is updated.

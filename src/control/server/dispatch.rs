@@ -317,7 +317,7 @@ pub(super) fn try_handle(
             // The coordinator's plugin serves the coordinator, never this
             // worker's plugins: only which of its chats are bound to a
             // conversation, under its own name, so a deletion here
-            // deletes its chats too (docs/dev/coordinator-apps.md, "Relay").
+            // deletes its chats too (docs/dev/coordinator-apps.md, "Calls").
             if plugin.starts_with("coordinator-")
                 && !args.services.iter().all(|service| {
                     service.name == plugin
@@ -810,6 +810,18 @@ pub(super) fn try_handle(
             Ok(serde_json::to_value(
                 vendetta_protocol::rpc::ui::PicturesKept { pictures },
             )?)
+        })(),
+        "pictures" => (|| -> Result<Value> {
+            use vendetta_protocol::rpc::ui::{ListPictures, PictureOf, Pictures};
+            let _: ListPictures = serde_json::from_value(params)?;
+            let pictures = vendetta_agents::agents::pictures::all().into_iter();
+            let pictures = pictures.map(|(conversation_key, picture)| PictureOf {
+                conversation_key,
+                picture,
+            });
+            Ok(serde_json::to_value(Pictures {
+                pictures: pictures.collect(),
+            })?)
         })(),
         "picture_read" => (|| -> Result<Value> {
             supervised("picture_read")?;

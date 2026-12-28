@@ -25,6 +25,9 @@ pub struct Worker {
     pub url: Option<String>,
     /// Whether the coordinator hears it.
     pub state: WorkerState,
+    /// Its Vendetta is older than the coordinator's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_update: bool,
 }
 
 /// What an app keeps of its server's workers between runs.
@@ -110,6 +113,12 @@ impl Endpoints {
     /// and the one the app is connected to while that has no link to the
     /// coordinator, by which it reaches every other.
     pub fn unreachable_note(&self, name: &str) -> String {
+        let mut old = self.workers.iter().filter(|worker| worker.needs_update);
+        if old.any(|worker| worker.name == name) {
+            return format!(
+                "{name} needs the update: its Vendetta is older than the coordinator's. What shows is the last it sent; send again once it's updated."
+            );
+        }
         let cut_off = self
             .paired_worker()
             .filter(|serving| self.unlinked(serving))
@@ -314,6 +323,8 @@ mod ffi {
         pub url: Option<String>,
         /// Whether the coordinator hears it.
         pub linked: bool,
+        /// Its Vendetta is older than the coordinator's.
+        pub needs_update: bool,
     }
 
     #[derive(uniffi::Object)]
@@ -345,6 +356,7 @@ mod ffi {
                     } else {
                         WorkerState::Unreachable
                     },
+                    needs_update: worker.needs_update,
                 })
                 .collect();
             self.with(|endpoints| endpoints.workers(workers));
