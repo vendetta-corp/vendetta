@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 182 slow tests to nightly, which runs every test.
+# leaves these 183 slow tests to nightly, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -48,6 +48,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::a_start_from_a_folder_of_one_computer_alone_runs_on_each)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::auto_is_offered_with_several_computers_until_the_owner_sets_a_place)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::computers_take_turns_and_one_that_cannot_start_it_is_passed_over)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::the_owners_program_picks_the_computer)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::auto::without_a_coordinator_auto_is_this_computer)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::cards::cards_answered_from_another_worker_keep_their_limits_and_their_calls)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::chat_log::the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off)) |

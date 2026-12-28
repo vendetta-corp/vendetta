@@ -265,7 +265,12 @@ pub fn serve() -> Result<()> {
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
-        auto: super::auto::Auto::open(state.join("auto.json"))?,
+        auto: super::auto::Auto::open(
+            state.join("auto.json"),
+            super::plugins::plugins(&config)?
+                .get(vendetta_protocol::rpc::coordinator::PLACES)
+                .is_some_and(|places| places.enabled),
+        )?,
         joined: Arc::default(),
         subscribers: subscribers.clone(),
         delivering: Default::default(),
@@ -662,7 +667,7 @@ fn accept_control(listener: UnixListener, coordinator: Arc<Coordinator>, clients
         // Every other is answered here.
         let provider = plugin
             .clone()
-            .filter(|plugin| super::plugin_secrets::is_provider(plugin));
+            .filter(|plugin| super::plugin_secrets::serves(plugin));
         let served = (plugin.clone()).filter(|plugin| super::served::serves(plugin));
         let proxy = plugin.filter(|plugin| super::proxies::is_proxy(plugin));
         if let Err(error) = clients.add(stream, pid, proxy, provider, served, &coordinator) {

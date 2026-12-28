@@ -135,8 +135,9 @@ pub(super) struct Client {
 static NEXT_PROVIDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 enum Kind {
-    /// A password manager the coordinator runs: it serves `secrets-SCHEME`
-    /// through the services registry, as on a worker (`plugin_secrets.rs`).
+    /// A password manager the coordinator runs, or the plugin that picks for
+    /// Auto: it serves `secrets-SCHEME` or `places` through the services
+    /// registry, as on a worker (`plugin_secrets.rs`).
     Provider {
         plugin: String,
         connection: u64,
