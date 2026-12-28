@@ -55,6 +55,11 @@ use vendetta_protocol::{
 /// The transcript each conversation keeps, every step in full.
 pub const TRANSCRIPT: &str = "transcript_full.jsonl";
 
+/// The CLI's executable as it is released: Homebrew's `agy` is a script that
+/// runs `…/Caskroom/antigravity-cli/VERSION/antigravity`.
+const BINARY: &str = "antigravity";
+const CLI_FOLDER: &str = "antigravity-cli";
+
 /// Its subcommands, which are no agent.
 const SERVICES: &[&str] = &[
     "acp",
@@ -65,12 +70,15 @@ const SERVICES: &[&str] = &[
     "conversations",
     "help",
     "install",
+    "login",
+    "logout",
     "mcp",
     "mic-serve",
     "models",
     "plugin",
     "plugins",
     "remote-control",
+    "server",
     "update",
     "usage",
 ];
@@ -83,6 +91,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "--resume",
     "-r",
     "--effort",
+    "--hub-port",
     "--input-format",
     "--json-schema",
     "--log-file",
@@ -100,10 +109,13 @@ const SWITCHES: &[&str] = &[
     "--continue",
     "--dangerously-skip-permissions",
     "--disable-slash-commands",
+    "--hub",
     "--new-project",
+    "--no-server",
     "--remote-agent",
     "--remote-control",
     "--sandbox",
+    "--server",
     "-i",
     "--prompt-interactive",
     "-p",
@@ -160,7 +172,9 @@ impl Plugin for Agy {
                 MatchesMessages,
             ],
             detect: Detect {
-                names: owned(&["agy"]),
+                names: owned(&["agy", BINARY]),
+                // The desktop app is an `antigravity` too, on Linux.
+                folders: [(BINARY.to_owned(), CLI_FOLDER.to_owned())].into(),
                 services: Some(Services {
                     commands: owned(SERVICES),
                     value_options: owned(VALUE_OPTIONS),
@@ -180,7 +194,7 @@ impl Plugin for Agy {
             open_transcript_prefix: Some("presence/".into()),
             // It never titles its pane: its conversation's title stands in.
             pane_title: vendetta_protocol::PaneTitle {
-                generic: Some(owned(&["agy"])),
+                generic: Some(owned(&["agy", BINARY])),
                 ..Default::default()
             },
         }
