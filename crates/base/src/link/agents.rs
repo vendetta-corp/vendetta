@@ -604,7 +604,9 @@ mod tests {
         assert_eq!(copy.take(line.clone()), Took::TooMuch);
         assert!(copy.entries().is_none());
         // Its sums do not have it told whole each time.
-        let mut told = || copy.take(teller.line(&json!(many), true).unwrap());
+        let sums = teller.line(&json!(many), true).unwrap();
+        assert!(!sums.whole && sums.changed.is_empty() && sums.sum.is_some());
+        let mut told = || copy.take(sums.clone());
         for _ in 1..TOO_MUCH_FOR {
             assert_eq!(told(), Took::Waiting);
         }
