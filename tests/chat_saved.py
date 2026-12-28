@@ -251,7 +251,7 @@ def main():
                    **{f'CHAT_SAVED_{name}': token for name, token in TOKENS.items()},
                    VENDETTA_TEST_DIRS='inherit',
                    VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_OWED_AGAIN_MS='500',
-                   VENDETTA_TEST_ROUTER_REST_MS='500')
+                   VENDETTA_TEST_ROUTER_REST_MS='500', VENDETTA_TEST_REPLY_HELD_MS='3000')
         for variable, name in (('XDG_DATA_HOME', 'd'), ('XDG_CACHE_HOME', 'k')):
             (root / name).mkdir(mode=0o700)
             env[variable] = str(root / name)
