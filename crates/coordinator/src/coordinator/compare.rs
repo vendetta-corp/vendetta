@@ -22,7 +22,7 @@ use vendetta_people::people::remote::{SECTIONS, text};
 use vendetta_protocol::rpc::coordinator::{Comparison, ListComparison, ListReads};
 
 /// The lists compared.
-const LISTS: [&str; 9] = [
+const LISTS: [&str; 8] = [
     "list_agents",
     "overview",
     "list_history",
@@ -31,7 +31,6 @@ const LISTS: [&str; 9] = [
     "alerts",
     "agent_notes",
     "live",
-    "notifications",
 ];
 
 /// How long the lists of a worker that just linked are waited for.
@@ -60,7 +59,7 @@ pub(super) fn run(coordinator: &Arc<Coordinator>) -> Result<Comparison> {
     (coordinator.joined).settled(vendetta_protocol::timer("COMPARE_FIRST", FIRST));
     let (relay, link) =
         plugins::pick(coordinator).context("coordinator_unreachable: no worker is linked")?;
-    let mut channel = plugins::Channel::open(coordinator, &link, &relay, "app")?;
+    let mut channel = plugins::Channel::open(&link, &relay, "app")?;
     let mut lists = LISTS.map(Compared::of);
     for round in 0..ROUNDS {
         if round > 0 {
@@ -68,7 +67,7 @@ pub(super) fn run(coordinator: &Arc<Coordinator>) -> Result<Comparison> {
         }
         for list in lists.iter_mut().filter(|list| list.open) {
             if channel.broken() {
-                channel = plugins::Channel::open(coordinator, &link, &relay, "app")?;
+                channel = plugins::Channel::open(&link, &relay, "app")?;
             }
             list.look(coordinator, &relay, &mut channel);
         }
@@ -275,9 +274,9 @@ impl Rows {
                 }
             }
             "project_files" => rows.files(&answer, "files", names),
-            "alerts" | "notifications" => {
-                let own = |own: &Value| joins::numbered(&names.relay, list, own, names.master);
-                for (alert, renumbered) in own_or(&answer, list, own) {
+            "alerts" => {
+                let own = |own: &Value| joins::numbered(&names.relay, "alerts", own, names.master);
+                for (alert, renumbered) in own_or(&answer, "alerts", own) {
                     let worker = text(&alert, "worker").to_owned();
                     let key = alert["id"].to_string();
                     rows.renumbered.extend(renumbered.then(|| key.clone()));
