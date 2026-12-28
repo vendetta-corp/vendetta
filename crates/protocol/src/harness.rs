@@ -539,6 +539,9 @@ pub struct Refusals {
     /// Why a chat's `/new` cannot start a new conversation of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<String>,
+    /// Why a launch cannot name a model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// A harness's look as clients get it: the logo by hash, which

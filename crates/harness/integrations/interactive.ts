@@ -87,7 +87,8 @@ export type TodoInspection = { supported: boolean; todos: TodoSnapshot | null };
 /** A slash command the provider runs when a message types it. */
 export type Command = { name: string; description: string; source: string };
 export type CommandInspection = { supported: boolean; commands: Command[] | null };
-export type InteractiveBridge = { close(): void };
+/** `ready`: once the worker can reach it, or it is certain that it never will. */
+export type InteractiveBridge = { ready: Promise<void>; close(): void };
 /** `moved`: the message started a conversation, which the agent shows now. */
 type Submitted = "moved" | void;
 type Options = {
@@ -364,7 +365,7 @@ export function boundedCommands(value: unknown): Command[] | null {
   return commands;
 }
 
-type Listener = { registrations: Map<object, Options>; close(): void };
+type Listener = { registrations: Map<object, Options>; ready: Promise<void>; close(): void };
 const listenersKey = Symbol.for("vendetta.interactive.listeners");
 const bridgeHost = globalThis as typeof globalThis & { [listenersKey]?: Map<string, Listener> };
 const listeners = bridgeHost[listenersKey] ??= new Map<string, Listener>();
@@ -372,21 +373,24 @@ const listeners = bridgeHost[listenersKey] ??= new Map<string, Listener>();
 /** One request per connection; no sensitive content is written to disk or logs. */
 export function createInteractiveBridge(options: Options): InteractiveBridge {
   let initial: Identity | null;
-  try { initial = options.identity(); } catch { return { close() {} }; }
-  if (!validIdentity(initial) || initial.pid !== process.pid) return { close() {} };
+  const none = { ready: Promise.resolve(), close() {} };
+  try { initial = options.identity(); } catch { return none; }
+  if (!validIdentity(initial) || initial.pid !== process.pid) return none;
   const directory = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta", "interactive");
   const path = join(directory, `${initial.provider}-${initial.pid}-${initial.process_start}.sock`);
   const registration = {};
   const existing = listeners.get(path);
   if (existing) {
     existing.registrations.set(registration, options);
-    return { close() {
+    return { ready: existing.ready, close() {
       existing.registrations.delete(registration);
       if (!existing.registrations.size) existing.close();
     } };
   }
   const registrations = new Map([[registration, options]]);
-  const listener: Listener = { registrations, close };
+  let settle = () => {};
+  const ready = new Promise<void>(resolve => { settle = resolve; });
+  const listener: Listener = { registrations, ready, close };
   listeners.set(path, listener);
   const connections = new Set<Socket>();
   let closed = false;
@@ -411,6 +415,8 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
       const newline = chunk.indexOf(10);
       if (newline < 0) { chunks.push(chunk); return; }
       handled = true;
+      // Nothing more is read, and the answer may take longer: the lifetime bounds it.
+      socket.setTimeout(0);
       if (newline !== chunk.length - 1) { socket.destroy(); return; }
       chunks.push(chunk.subarray(0, newline));
       const body = Buffer.concat(chunks);
@@ -507,6 +513,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
   function close() {
     if (closed) return;
     closed = true;
+    settle();
     if (listeners.get(path) === listener) listeners.delete(path);
     registrations.clear();
     process.off("exit", removeOwnedSocket);
@@ -522,7 +529,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
       if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) throw new Error("unsafe_directory");
     }
     // Never unlink a pre-existing pathname, even a socket owned by this UID.
-    try { lstatSync(path); close(); return { close }; } catch (error) {
+    try { lstatSync(path); close(); return { ready, close }; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     server.listen(path, () => {
@@ -532,12 +539,13 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         inode = { dev: stat.dev, ino: stat.ino };
         if (closed) { removeOwnedSocket(); return; }
         chmodSync(path, 0o600);
+        settle();
       } catch { close(); }
     });
     server.unref();
     process.once("exit", removeOwnedSocket);
   } catch { close(); }
-  return { close() {
+  return { ready, close() {
     registrations.delete(registration);
     if (!registrations.size) close();
   } };
