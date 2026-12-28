@@ -9,6 +9,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- A message to a Claude in a [sandbox](/running/sandboxes/#its-chats) is saved on your computer first, as for any other Claude. It waits there through restarts and while the sandbox is stopped, and is sent once. A message to a chat that ended starts its sandbox and its Claude. Update your sandboxes to have it.
 - A message to a Claude that has stopped is saved first, then starts it. A restart of Vendetta in between loses nothing and sends nothing twice. After three starts that fail, the chat says that it was not sent. A message that was already waiting when you closed the chat doesn't start it again.
 - The first message of a new Claude chat is saved before Claude starts. After a restart of Vendetta in between, the start goes on and the message goes once; if Claude can't start, the chat says that it was not sent.
 - A picture an agent sends with its reply no longer leaves its `![…](/path)` in the text: the reply shows the picture's description, or its file's name.
