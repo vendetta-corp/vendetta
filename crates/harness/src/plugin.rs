@@ -841,6 +841,12 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// What the agent had written of a reply its owner stopped, where that is in the record that
+    /// says so ([`HiddenInput::Interrupt`]).
+    fn stopped_words<'v>(&self, _value: &'v Value) -> Option<&'v str> {
+        None
+    }
+
     /// The record as the log takes it, for a harness whose results name no call and only stand after
     /// it. `before` reads the records before this one, the nearest first.
     fn placed(&self, value: Value, _before: &mut dyn FnMut() -> Option<Value>) -> Value {

@@ -140,6 +140,13 @@ fn denied(value: &Value) -> bool {
     value["status"] == "ERROR" && why.starts_with(DENIED)
 }
 
+/// Whether a record is a reply the owner stopped while it was written.
+pub(crate) fn stopped(value: &Value) -> bool {
+    value["type"] == "PLANNER_RESPONSE"
+        && value["status"] == "ERROR"
+        && value["error"] == "context canceled by user"
+}
+
 fn is_hooks(value: &Value) -> bool {
     let content = value["content"].as_str().unwrap_or_default();
     content.contains("system message was injected by ")

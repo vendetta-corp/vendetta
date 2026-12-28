@@ -488,6 +488,14 @@ fn scan_history(
             match input {
                 HiddenInput::Owner | HiddenInput::Command => Some(entry),
                 HiddenInput::Interrupt | HiddenInput::StepStop => {
+                    let words = content.responses.then(|| stopped_words(provider, &value));
+                    shown.extend(words.flatten().map(|text| HistoryEntry {
+                        text,
+                        ts_ms,
+                        key: key.wrapping_sub(1),
+                        response: true,
+                        ..Default::default()
+                    }));
                     mark = Some(entry);
                     None
                 }
@@ -672,6 +680,12 @@ pub(super) fn history_response(provider: &Kit, value: &Value) -> Option<String> 
         .collect::<Vec<_>>()
         .join("\n\n");
     (!text.is_empty()).then(|| agent_text(&text).into_owned())
+}
+
+/// What was written of a reply before its owner stopped it.
+pub(super) fn stopped_words(provider: &Kit, value: &Value) -> Option<String> {
+    let words = provider.stopped_words(value)?.trim();
+    (!words.is_empty()).then(|| agent_text(words).into_owned())
 }
 
 /// The text of a real user prompt; command wrappers, reminders, and empty input are not prompts.

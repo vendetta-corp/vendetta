@@ -438,6 +438,9 @@ impl Plugin for Agy {
                 HiddenInput::FollowUp(ended)
             });
         }
+        if log::stopped(value) {
+            return Some(HiddenInput::Interrupt);
+        }
         // agy stops a step of its own too, as where it ends a task.
         (value["source"] == "MODEL" && value["status"] == "CANCELED").then(|| {
             if value["type"] == "GENERIC" {
@@ -546,6 +549,9 @@ impl Plugin for Agy {
 
     fn keeps_log(&self) -> bool {
         true
+    }
+    fn stopped_words<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        value["content"].as_str().filter(|_| log::stopped(value))
     }
     fn session_files(&self, transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
         log::session_files(transcript, id)

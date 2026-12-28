@@ -326,6 +326,70 @@ fn a_conversations_files_are_its_transcript_plans_pictures_and_index_entry() {
     assert_eq!(entry["title"], "Title");
 }
 
+/// As agy 1.6.3 records Esc while a reply is written.
+#[test]
+fn a_reply_stopped_as_it_was_written_keeps_its_words_and_says_so() {
+    let chat = Conversation::new("8450c25d-669c-4a04-9749-d85544c1b910");
+    let stopped = |at, content: &str| {
+        let stopped = json!({"status": "ERROR", "error": "context canceled by user", "error_code": 2,
+            "thinking": "Thinking first.", "content": content});
+        step(at, "PLANNER_RESPONSE", stopped)
+    };
+    let records = [
+        typed(0, "one"),
+        stopped(1, "Partial words "),
+        typed(2, "two"),
+        stopped(3, ""),
+        typed(4, "three"),
+        step(5, "PLANNER_RESPONSE", json!({"content": "Done"})),
+    ];
+    let said = chat.said(&records);
+    let said: Vec<String> = (said.iter())
+        .map(|record| match &record.said {
+            LogSaid::Prompt { text, .. } => text.clone(),
+            LogSaid::Reply { text, interim, .. } => format!("{text} {interim}"),
+            LogSaid::Notice { what, .. } => format!("{what:?}"),
+            _ => panic!("nothing else was said"),
+        })
+        .collect();
+    let expected = [
+        "one",
+        "Partial words true",
+        "Interrupted",
+        "two",
+        "Interrupted",
+        "three",
+        "Done false",
+    ];
+    assert_eq!(said, expected);
+    // What the apps get of the history without the log.
+    let shown = vendetta_harness::testing::history_of(
+        vendetta_harness::testing::harness(&Agy),
+        &chat.id,
+        Some(&chat.path),
+        20,
+        vendetta_harness::wire::HistoryContent {
+            responses: true,
+            reasoning: true,
+            hidden: true,
+        },
+    );
+    let shown = shown.unwrap().unwrap();
+    let shown: Vec<(&str, bool)> = (shown.iter())
+        .map(|entry| (&*entry.text, entry.interrupted))
+        .collect();
+    let expected = [
+        ("one", false),
+        ("Partial words", false),
+        ("", true),
+        ("two", false),
+        ("", true),
+        ("three", false),
+        ("Done", false),
+    ];
+    assert_eq!(shown, expected);
+}
+
 #[test]
 fn an_index_entry_that_is_no_plain_file_is_neither_read_nor_written() {
     use std::os::unix::fs::symlink;

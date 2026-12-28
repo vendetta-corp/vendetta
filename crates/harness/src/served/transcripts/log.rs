@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::super::Kit;
-use super::history::{history_prompt, history_response, history_thinking};
+use super::history::{history_prompt, history_response, history_thinking, stopped_words};
 use super::progress::agent_text;
 use super::scan::attach_images;
 use super::{MAX_LINE_BYTES, stamp};
@@ -361,6 +361,12 @@ fn said(
     } else if provider.is_continuation(value) {
         said.push(noted(Noted::Continued));
     } else if let Some(input) = provider.hidden_input(value) {
+        said.extend(stopped_words(provider, value).map(|text| LogSaid::Reply {
+            text,
+            images: Vec::new(),
+            interim: true,
+            error: false,
+        }));
         said.push(match input {
             HiddenInput::Owner | HiddenInput::Command => LogSaid::Prompt {
                 text: provider
