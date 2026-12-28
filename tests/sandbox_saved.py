@@ -145,7 +145,8 @@ listen = "{relay_socket}"
         if running():
             said.append(run([*inside, 'sh', '-c', 'for pane in $(tmux -L vendetta list-panes -a -F "#{pane_id}"); '
                              'do tmux -L vendetta capture-pane -p -t "$pane"; done'], check=False).stdout)
-        said.append(log.read_text(errors='replace')[-3000:])
+        lines = log.read_text(errors='replace').splitlines()
+        said += [line for line in lines if not line.startswith('Load over') and 'not installed' not in line][-60:]
         return '\n'.join(said)
 
     def kill_inside(what):
