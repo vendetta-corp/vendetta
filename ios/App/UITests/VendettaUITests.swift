@@ -647,7 +647,8 @@ final class VendettaUITests: XCTestCase {
         screenshot(app, "link-note-back")
     }
 
-    /// A link opened from outside closes what stands over the chats; the form it closed has its words again.
+    /// A link opened from outside closes what stands over the chats; the form it closed has its words again,
+    /// also after Cancel.
     func testALinkClosesWhatStandsOverTheChatsAndKeepsADraft() {
         let app = launch()
         let coach = URL(string: "vendetta://topic/t-coach")!
@@ -690,7 +691,7 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(words.waitForNonExistence(timeout: 5))
         startNewAgent(app)
         XCTAssertTrue(words.waitForExistence(timeout: 5))
-        XCTAssertNotEqual(words.value as? String, "Book the flights")
+        XCTAssertEqual(words.value as? String, "Book the flights", "kept until its agent starts")
     }
 
     func testTerminalOpensInASheetAndStaysOutOfTheChat() {
