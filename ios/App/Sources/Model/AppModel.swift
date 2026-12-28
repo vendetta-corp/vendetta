@@ -699,24 +699,13 @@ final class AppModel {
     @ObservationIgnored var busyRefused: Set<String> = []
     /// Messages sent from pages, by client ID, waiting to hear whether Vendetta took them.
     @ObservationIgnored var sendWaiters: [String: CheckedContinuation<SendOutcome, Never>] = [:]
-    /// Sends handed to the connection and not yet answered, by client ID:
-    /// one whose connection drops goes once more on the next.
-    @ObservationIgnored var unanswered: [String: Unanswered] = [:]
-    @ObservationIgnored var unansweredCount = 0
-    /// Stops and interrupts not yet answered, by request ID, sent once more the same way.
-    @ObservationIgnored var unansweredRequests: [String: Unanswered] = [:]
-    /// Sends whose attachments this device keeps until Vendetta passes them
-    /// on, by client ID, kept across launches: one a restart lost goes again.
+    /// Stops and interrupts not yet answered, by request ID: one whose connection drops goes once more on the next.
+    @ObservationIgnored var unansweredRequests: [String: UnansweredRequest] = [:]
+    /// Sends whose attachments this device keeps until they are seen to have
+    /// arrived, by client ID, kept across launches.
     @ObservationIgnored var heldSends: [String: HeldSend]
-    /// The first write of each message not answered yet, by client ID.
-    @ObservationIgnored var attempts: [String: Attempt]
     /// When the owner chose another computer; nil once this one is connected again.
     @ObservationIgnored var left: Date?
-    /// Lost sends this device could not send again, said once: the server
-    /// lists them on every connection until they arrive.
-    @ObservationIgnored var lostUnsendable: Set<String> = []
-    /// Lost sends whose files were going up as the server said so: the copy their chat shows is the lost one.
-    @ObservationIgnored var lostUploading: Set<String> = []
     /// Sends whose outcome someone will ask for, and outcomes that came before they did.
     @ObservationIgnored var awaitedSends: Set<String> = []
     @ObservationIgnored var sendOutcomes: [String: SendOutcome] = [:]
@@ -811,7 +800,6 @@ final class AppModel {
         markSends = Self.loadMarkSends(defaults)
         uploadSends = Self.loadUploadSends(defaults)
         heldSends = Self.loadHeldSends(defaults)
-        attempts = Self.loadAttempts(defaults)
         collapsed = defaults.stringArray(forKey: Self.collapsedKey) ?? []
         markDrafts = Self.loadMarkDrafts(defaults)
         self.drafts = defaults.dictionary(forKey: Self.draftsKey) as? [String: String] ?? [:]
@@ -831,8 +819,7 @@ final class AppModel {
         }
         tab = startTab()
         shownTab = ShownTab(place: tab, id: tab)
-        // A send the app ended before Vendetta answered is no longer on its way:
-        // it waits as failed for the owner to send again or discard.
+        // One on its way as the app ended goes again at the first connection.
         chat.failUnconfirmed()
         keepVoiceNotesBounded()
         Staging.tidy()

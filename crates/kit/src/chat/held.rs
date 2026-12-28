@@ -1,5 +1,6 @@
-//! The owner's messages the server never had: each stays with its send until it is written, waits
-//! while the server is away, however long, and goes once, in its chat, in the order written.
+//! The owner's messages until they are seen to have arrived: each stays with its `send`, waits while
+//! the server is away, however long, and goes at each connection under the same ID, which runs once,
+//! in its chat, in the order written.
 use super::{Chat, state::sort_key};
 use crate::models::{Delivery, Message, Sender};
 use serde_json::{Value, json};
@@ -10,6 +11,9 @@ pub const AWAY: &str = "Its chat can't be reached. It goes by itself once it can
 /// What one waits for whose earlier ones go first.
 pub const BEHIND: &str = "It goes after the ones before it.";
 
+/// Why one the server lost, of which this device keeps nothing, is the owner's to send again.
+const NOT_SENT: &str = "Not sent";
+
 /// A send to write now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Held {
@@ -19,17 +23,80 @@ pub struct Held {
     pub frame: Value,
 }
 
+/// How long a server that can't judge a send's `ago_ms` (`Features::send_age`) surely knows its ID.
+const KNOWN_MS: i64 = 23 * 60 * 60 * 1000;
+/// After how many connections that ended with it written and not answered a message waits for its
+/// owner: it may be what ends them.
+const TRIES: u32 = 3;
+/// The `ago_ms` of one first written later than now: a clock was set back since, and nobody knows.
+const LONG_AGO_MS: i64 = 10 * 365 * 24 * 60 * 60 * 1000;
+
 impl Message {
     /// Whether it waits on this device, on no server: Cancel discards it here.
     pub fn is_held(&self) -> bool {
-        self.unsent.is_some() && self.receipt == Some(wire::Receipt::Waiting)
+        self.is_unsent() && self.receipt == Some(wire::Receipt::Waiting)
     }
 
-    /// Whether it is the owner's, to be sent, and was never written since.
+    /// Whether it is the owner's, to be sent, and was never written.
     fn is_unsent(&self) -> bool {
+        self.keeps() && self.delivery == Some(Delivery::Sending) && self.went_to.is_empty()
+    }
+
+    /// Whether this device keeps it, to send again under its ID at each connection, until it is
+    /// seen to have arrived: at its row, its outcome, or what became of it.
+    pub fn keeps(&self) -> bool {
         self.from == Sender::Owner
             && self.unsent.is_some()
-            && self.delivery == Some(Delivery::Sending)
+            && !matches!(
+                self.delivery,
+                Some(Delivery::Failed | Delivery::Accepted | Delivery::Rejected)
+            )
+            && !matches!(
+                self.receipt,
+                Some(wire::Receipt::Read | wire::Receipt::Cancelled | wire::Receipt::Dropped)
+            )
+    }
+
+    /// Whether it goes at this connection.
+    fn goes(&self) -> bool {
+        self.is_held() || self.due && self.keeps()
+    }
+
+    /// What this device keeps of `held` goes on in the server's copy of it.
+    pub(super) fn keep_as(&mut self, held: &Message) {
+        self.unsent.clone_from(&held.unsent);
+        self.device.clone_from(&held.device);
+        (self.first_ms, self.due, self.unheard) = (held.first_ms, held.due, held.unheard);
+        self.let_go();
+    }
+
+    /// Once it has arrived, nothing more is kept of it. A failed one's is, for Send again.
+    pub(super) fn let_go(&mut self) {
+        if !self.keeps() && self.delivery != Some(Delivery::Failed) {
+            self.unsent = None;
+            (self.first_ms, self.due, self.unheard) = (None, false, 0);
+        }
+    }
+
+    /// Whether it goes by itself no more: its server never answered it.
+    pub(super) fn is_given_up(&self) -> bool {
+        self.keeps() && self.unheard >= TRIES
+    }
+
+    /// The connection ended, or the app starts: once written, it goes again at the next one. A
+    /// server from before `send_age` (not `judged`) says itself which of those it took it lost.
+    pub(super) fn is_due(&mut self, judged: bool) -> bool {
+        let sending = self.delivery == Some(Delivery::Sending);
+        let written = self.keeps() && !self.is_unsent();
+        self.due |= written && (judged || sending);
+        written
+    }
+
+    /// It goes no more by itself, for `why`.
+    pub(super) fn fail(&mut self, why: &str) {
+        self.due = false;
+        self.delivery = Some(Delivery::Failed);
+        self.error = Some(why.to_owned());
     }
 
     pub(super) fn wait(&mut self, why: &str) {
@@ -50,25 +117,106 @@ impl Message {
 }
 
 impl Chat {
-    /// Keeps the `send` of a message just put in its chat, until it is written. One that was
-    /// written before, unanswered, is not kept: it may have run, and is the owner's to send again.
+    /// Keeps the `send` of a message put in its chat, until it is seen to have arrived.
     pub fn keep_send(&mut self, client_id: &str, frame: &Value) {
         let mut frame = frame.clone();
         if let Some(fields) = frame.as_object_mut() {
             // Their bytes are the app's to keep.
             fields.remove("attachments");
         }
-        self.update_local(client_id, |m| {
-            if m.went_to.is_empty() {
-                m.unsent = Some(frame.to_string());
+        self.update_local(client_id, |m| m.unsent = Some(frame.to_string()));
+    }
+
+    /// Whether this device still keeps a message ([`Message::keeps`]).
+    pub fn keeps(&self, client_id: &str) -> bool {
+        self.find_send(client_id).is_some_and(Message::keeps)
+    }
+
+    /// Whether a message is here and needs nothing kept: it arrived, or was refused. One found
+    /// nowhere may be in chats not loaded.
+    pub fn is_settled(&self, client_id: &str) -> bool {
+        let settled = |m: &Message| !m.keeps() && m.delivery != Some(Delivery::Failed);
+        self.find_send(client_id).is_some_and(settled)
+    }
+
+    /// How long before `now_ms` a message was first written, for its `send`'s `ago_ms`; none for
+    /// one that goes for the first time.
+    pub fn ago(&self, client_id: &str, now_ms: i64) -> Option<i64> {
+        let ago = now_ms - self.find_send(client_id)?.first_ms?;
+        Some(if ago < 0 { LONG_AGO_MS } else { ago })
+    }
+
+    /// The server lost these, by client ID, before they ran, and says so on a connection that goes
+    /// on: each goes again as if never written. One this device doesn't keep shows as not sent.
+    pub(super) fn lost(&mut self, sends: &[Value]) {
+        for client_id in sends.iter().filter_map(|lost| lost["client_id"].as_str()) {
+            let Some(kept) = self.find_send(client_id).map(Message::keeps) else {
+                continue;
+            };
+            self.update_local(client_id, |m| {
+                let unheard = matches!(m.delivery, Some(Delivery::Queued | Delivery::Delivered));
+                if !kept && !unheard {
+                    return;
+                }
+                (m.receipt, m.reason, m.cancellable) = (None, None, false);
+                (m.first_ms, m.due, m.unheard) = (None, kept, 0);
+                m.went_to.clear();
+                m.delivery = Some(if kept {
+                    Delivery::Sending
+                } else {
+                    Delivery::Failed
+                });
+                m.error = (!kept).then(|| NOT_SENT.to_owned());
+            });
+        }
+    }
+
+    /// The owner sends a failed message again, as it first went: it goes after what the chat has by
+    /// now. False for one of which too little is kept.
+    pub fn again(&mut self, client_id: &str, now_ms: i64) -> bool {
+        let failed = |m: &&Message| m.delivery == Some(Delivery::Failed);
+        let Some(message) = self.find_local(client_id).filter(failed) else {
+            return false;
+        };
+        let k = super::key(message.topic.as_deref());
+        // An earlier version kept no more than what shows.
+        let shown = || {
+            let mut frame = json!({"type": "send", "client_id": client_id});
+            if !message.text.is_empty() {
+                frame["text"] = json!(message.text);
             }
+            if let Some(reply) = &message.reply_to {
+                frame["reply_to"] = json!(reply);
+            }
+            if let Some(item) = &message.progress_item {
+                frame["progress_item"] = json!({"plan": item.plan, "item": item.item});
+            }
+            frame.to_string()
+        };
+        if message.unsent.is_none() && message.page_marks.is_some() {
+            return false;
+        }
+        let frame = message.unsent.clone().unwrap_or_else(shown);
+        self.update_local(client_id, |m| {
+            m.unsent = Some(frame);
+            m.delivery = Some(Delivery::Sending);
+            (m.error, m.refusal) = (None, None);
+            (m.due, m.unheard, m.ts) = (true, 0, now_ms);
         });
+        if let Some(list) = self.state.messages.get_mut(&k) {
+            list.sort_by_key(sort_key);
+            self.changes.chat(&k).reordered = true;
+        }
+        true
     }
 
     /// The server can't be reached: the message waits. False for one not kept by [`Self::keep_send`],
-    /// or already written.
+    /// or already written, which goes again once it can.
     pub fn hold(&mut self, client_id: &str) -> bool {
         if !self.find_send(client_id).is_some_and(Message::is_unsent) {
+            if self.keeps(client_id) {
+                self.update_local(client_id, |m| m.due = true);
+            }
             return false;
         }
         self.update_local(client_id, |m| m.wait(AWAY));
@@ -82,7 +230,7 @@ impl Chat {
         };
         let list = self.list(&super::key(message.topic.as_deref()));
         let before = list.iter().take_while(|m| m.id != message.id);
-        let behind = before.into_iter().any(Message::is_held);
+        let behind = before.into_iter().any(Message::goes);
         if behind {
             self.update_local(client_id, |m| m.wait(BEHIND));
         }
@@ -99,11 +247,11 @@ impl Chat {
         }
     }
 
-    /// The messages that wait here, in the order written, each with its chat's ID now. One whose chat
+    /// The messages to write at this connection, in the order written, each with its chat's ID now. One whose chat
     /// the server doesn't list waits on, and shows in [`Self::unplaced`].
     pub fn held(&self) -> Vec<Held> {
         let mut waiting: Vec<&Message> = (self.state.messages.values().flatten())
-            .filter(|m| m.is_held())
+            .filter(|m| m.goes())
             .collect();
         waiting.sort_by_key(|m| sort_key(m));
         let held = waiting.into_iter().filter_map(|m| {
@@ -125,11 +273,27 @@ impl Chat {
         held.collect()
     }
 
-    /// A message that waited goes now, and is kept until it is written; its chat's others wait for it.
-    pub fn go(&mut self, client_id: &str) {
-        self.update_local(client_id, Message::stop_waiting);
+    /// A message that waited goes now; its chat's others wait for it. False, not confirmed, for one its server may no longer know
+    /// and would run twice.
+    pub fn go(&mut self, client_id: &str, now_ms: i64) -> bool {
+        let ago = self.ago(client_id, now_ms);
+        let Some(message) = self.find_send(client_id) else {
+            return false;
+        };
+        let known = self.state.features.send_age
+            || ago.is_none_or(|ago| ago < KNOWN_MS) && message.device == self.state.device;
+        if ago.is_some() && !known {
+            self.fail_local(client_id, super::UNCONFIRMED);
+            // The owner's to send again, as if for the first time.
+            self.update_local(client_id, |m| m.first_ms = None);
+            return false;
+        }
+        self.update_local(client_id, |m| {
+            m.stop_waiting();
+            m.due = false;
+        });
         let Some(message) = self.find_local(client_id) else {
-            return;
+            return true;
         };
         let list = self.list(&super::key(message.topic.as_deref()));
         let rest: Vec<String> = (list.iter().filter(|m| m.is_held()))
@@ -138,5 +302,6 @@ impl Chat {
         for next in rest {
             self.hold_next(&next);
         }
+        true
     }
 }

@@ -1,8 +1,9 @@
 import Foundation
 import VendettaKit
 
-/// The owner's messages written while the server is away: each waits on this iPhone, however long, and goes once by
-/// itself, in its chat, in the order written. The kit keeps them (`chat/held.rs`), over a restart of the app too.
+/// The owner's messages until they are seen to have arrived: each stays on this iPhone, however long, and goes at each
+/// connection by itself, in its chat, in the order written. The kit keeps them (`chat/held.rs`), over a restart of the
+/// app too.
 extension AppModel {
     /// Whether a message just put in its chat waits rather than goes: earlier ones of its chat wait, or its server is
     /// away and it has files to upload. Others wait once the link was checked (`write`).
@@ -14,11 +15,10 @@ extension AppModel {
         return true
     }
 
-    /// Has a message wait for its server; false for one that can't, as a page's or one written before.
+    /// Has a message wait for its server, or go again once it answers; false for one that can't, as a page's.
     func waitForServer(_ client: String) -> Bool {
         change { $0.hold(clientId: client) }
-        guard state.isHeld(clientId: client) else { return false }
-        unanswered[client] = nil
+        guard state.keeps(clientId: client) else { return false }
         letSleep(client)
         scheduleSave()
         return true
@@ -50,19 +50,18 @@ extension AppModel {
             }
             sendWaited(next)
             while let course = uploadTasks[client] ?? writes[client] { await course.value }
-            // Not even written: this link is ending, or another has just come.
-            if state.isHeld(clientId: client) { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+            // Not even written, or into a link that ended: this one is ending, or another has just come.
+            if state.held.contains(where: { $0.clientId == client }) { try? await Task.sleep(nanoseconds: 1_000_000_000) }
         }
     }
 
     private func sendWaited(_ held: KitHeld) {
         let client = held.clientId
         guard let message = state.messages[held.topic ?? ChatState.rootKey]?.first(where: { $0.clientId == client }) else { return }
-        // One that may have been written after all goes only while its server still knows it.
-        guard knownAgain(client) else { return failLocal(clientId: client, message: ChatState.unconfirmed) }
         change { $0.go(clientId: client) }
+        guard state.keeps(clientId: client) else { return failLocal(clientId: client, message: ChatState.unconfirmed) }
         if message.marks != nil {
-            if let why = marksAgain(message, client: client, inPlace: true) { failLocal(clientId: client, message: why) }
+            if let why = marksAgain(message, client: client) { failLocal(clientId: client, message: why) }
             return
         }
         guard var attachments = message.blobs.isEmpty ? [] : localUploads[client] ?? savedAttachments(message),

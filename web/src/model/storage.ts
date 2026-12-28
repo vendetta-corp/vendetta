@@ -2,7 +2,6 @@
 // and unsent things; and narrated audio, for all of them.
 import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany, update } from "idb-keyval";
 import { type ChatState, STATE_VERSION, sameMeta, saveChat, saveMeta, tryRestoreState } from "../kit/chatState";
-import type { MentionRef } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import type { KeptVoice } from "../kit/voice";
 import { keeping, refuse, unneeded } from "./local";
@@ -242,33 +241,25 @@ export const keptLog = {
   clear: () => del("log", state).catch(() => {}),
 };
 
-/** When a send first went, and as which device: a server knows one again by both, for a day. */
-export interface FirstSent {
+/** A send as this browser may still hold it from before the kit saved it: when, and as which device, it first went. */
+export interface HeldSend {
+  message: Message;
   at?: number;
   device?: string;
-  /** It was written to the server, which may have run it. */
   went?: boolean;
-  /** The agents and tasks it names, which its words alone don't tell the server. */
-  mentions?: MentionRef[];
-}
-
-/** A send Vendetta has not confirmed: the message as it is now, `left` when its server was left with it on its way. */
-export interface HeldSend extends FirstSent {
-  message: Message;
-  left?: boolean;
 }
 
 /**
- * The owner's sends not confirmed, by client ID, each until Vendetta answers or the owner discards it.
+ * The owner's sends kept here or failed, by client ID, as the kit saves them, each until it is seen to have arrived or the owner discards it.
  * They are kept beside the chats: another tab on this server saves its own copy of those, without them.
  */
 export const heldSends = {
-  load: async (): Promise<Record<string, HeldSend>> => (await get<Record<string, HeldSend>>("held", state).catch(() => undefined)) ?? {},
-  keep: (sends: Record<string, HeldSend>) => keeping("held", update<Record<string, HeldSend>>("held", (kept) => ({ ...kept, ...sends }), state)),
+  load: async (): Promise<Record<string, string | HeldSend>> => (await get<Record<string, string | HeldSend>>("held", state).catch(() => undefined)) ?? {},
+  keep: (sends: Record<string, string>) => keeping("held", update<Record<string, string>>("held", (kept) => ({ ...kept, ...sends }), state)),
   drop: (ids: string[]) =>
     keeping(
       "held",
-      update<Record<string, HeldSend>>("held", (kept) => Object.fromEntries(Object.entries(kept ?? {}).filter(([id]) => !ids.includes(id))), state),
+      update<Record<string, string>>("held", (kept) => Object.fromEntries(Object.entries(kept ?? {}).filter(([id]) => !ids.includes(id))), state),
     ),
   clear: () => del("held", state).catch(() => {}),
 };

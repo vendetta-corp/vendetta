@@ -16,8 +16,8 @@ pub enum HomeState {
     Settled,
 }
 
+/// Both ends save it, so a field that a later one added is no error.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ChatHome {
     /// Its key, without any computer's.
     pub conversation: String,

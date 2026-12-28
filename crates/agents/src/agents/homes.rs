@@ -2,6 +2,9 @@
 //! told it (`coordinator::homes`): a copy in `chat-homes.json`, so that it holds while the
 //! coordinator is away too. Such a chat is given nothing and started by nobody here.
 //!
+//! What was told counts from memory: a file that can't be written changes nothing until the next
+//! start. One that can't be read then says nothing of any chat, and all wait for the coordinator.
+//!
 //! A worker that just started, or linked again, may have missed that one moved. What waited there
 //! before waits on for the coordinator's word, for a minute at most.
 //!
@@ -19,7 +22,7 @@ use anyhow::{Result, bail, ensure};
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{Condvar, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use vendetta_base::enrollment::worker_id;
@@ -32,7 +35,22 @@ vendetta_instance::instance_local! {
         "chat-homes.json",
         "chat-homes.lock",
         "chats that were moved",
-    );
+    )
+    .max_bytes(8 * 1024 * 1024);
+}
+vendetta_instance::instance_local! {
+    /// What the coordinator told since this worker started.
+    static TOLD: Mutex<Option<Arc<Vec<ChatHome>>>> = Mutex::new(None);
+}
+
+fn told() -> MutexGuard<'static, Option<Arc<Vec<ChatHome>>>> {
+    TOLD.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// The chats that were moved, or why that can't be told.
+fn known() -> Result<Arc<Vec<ChatHome>>, String> {
+    let told = told().clone();
+    told.map_or_else(|| HOMES.checked(), Ok)
 }
 
 /// Since when the coordinator's word is awaited; none once it came, or none will.
@@ -61,6 +79,11 @@ fn awaited() -> MutexGuard<'static, Option<Awaited>> {
 /// The worker starts: it waits from now on, not from its first message on.
 pub fn started() {
     drop(awaited());
+    if worker_id().is_some()
+        && let Err(error) = known()
+    {
+        eprintln!("Every chat waits for the coordinator to say where it lives: {error}");
+    }
 }
 
 /// It linked, to a coordinator that `tells` where the chats live, or is too old to.
@@ -70,26 +93,29 @@ pub fn linked(tells: bool) {
 }
 
 /// The coordinator's word, of all chats that this worker has or had.
-pub(super) fn received(homes: Vec<ChatHome>) {
-    match HOMES.replace(&homes) {
-        Ok(()) => {
-            *awaited() = None;
-            sweep_soon();
-            told();
-        }
-        // What it said is not known here after a restart, but is asked for then.
-        Err(error) => eprintln!("Coordinator link: saving where the chats live: {error:#}"),
+pub(super) fn received(mut homes: Vec<ChatHome>) {
+    if let (Some(own), Ok(before)) = (worker_id(), known()) {
+        keep(&mut homes, &before, &own);
     }
+    let homes = Arc::new(homes);
+    *told() = Some(homes.clone());
+    // What it said is not known here after a restart, but is asked for then.
+    if let Err(error) = HOMES.replace(&homes) {
+        eprintln!("Coordinator link: saving where the chats live: {error:#}");
+    }
+    *awaited() = None;
+    sweep_soon();
+    word_came();
     inbox::changed();
 }
 
 vendetta_instance::instance_local! {
     /// How often the coordinator told where the chats live, for whoever waits for that.
-    static TOLD: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+    static CAME: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 }
 
-fn told() {
-    let (times, changed) = &*TOLD;
+fn word_came() {
+    let (times, changed) = &*CAME;
     *times.lock().unwrap_or_else(|poison| poison.into_inner()) += 1;
     changed.notify_all();
 }
@@ -97,7 +123,7 @@ fn told() {
 /// Waits until the coordinator says more than it had `seen` times, at most for `rests`; how often it
 /// did by now.
 pub fn rest(seen: u64, rests: Duration) -> u64 {
-    let (times, changed) = &*TOLD;
+    let (times, changed) = &*CAME;
     let times = times.lock().unwrap_or_else(|poison| poison.into_inner());
     let waited = changed.wait_timeout_while(times, rests, |times| *times == seen);
     *waited.unwrap_or_else(|poison| poison.into_inner()).0
@@ -108,23 +134,53 @@ pub fn coming() -> Vec<ChatHome> {
     let Some(own) = worker_id() else {
         return Vec::new();
     };
-    let homes = HOMES.current();
+    let homes = known().unwrap_or_default();
     let coming = homes.iter().filter(|home| moves_here(home, &own));
     coming.cloned().collect()
+}
+
+/// Keeps `before`'s word that a chat is not here where the coordinator says less: it never forgets a
+/// chat that moved, nor goes back a term, unless its own file was lost or is an older one.
+fn keep(homes: &mut Vec<ChatHome>, before: &[ChatHome], own: &str) {
+    let mut kept = 0;
+    for home in before.iter().filter(|home| home.is_not_at(own)) {
+        let at = (homes.iter()).position(|told| told.conversation == home.conversation);
+        match at {
+            Some(at) if homes[at].term >= home.term => continue,
+            Some(at) => homes[at] = home.clone(),
+            None => homes.push(home.clone()),
+        }
+        kept += 1;
+    }
+    if kept > 0 {
+        eprintln!(
+            "Coordinator link: it no longer knows that {kept} chats were moved from here; \
+             they stay with the computer they moved to"
+        );
+    }
 }
 
 /// Where the conversation `key`, one of this worker's own, lives, if not here.
 pub fn elsewhere(key: &str) -> Option<ChatHome> {
     let own = worker_id()?;
-    let homes = HOMES.current();
+    let homes = known().ok()?;
     let mut homes = homes.iter();
     homes
         .find(|home| home.conversation == key && home.is_not_at(&own))
         .cloned()
 }
 
-/// Refuses to go on with a conversation here that lives elsewhere.
+/// Whether this worker can't tell of any chat where it lives, until the coordinator says it.
+fn unknown() -> bool {
+    worker_id().is_some() && known().is_err()
+}
+
+/// Refuses to go on with a conversation here that lives elsewhere, or may.
 pub fn ensure_here(key: &str) -> Result<()> {
+    ensure!(
+        !unknown(),
+        "{CHAT_MOVED}: Whether this chat was moved can't be read; the coordinator has to say it"
+    );
     match elsewhere(key).map(|home| home.state) {
         None => Ok(()),
         Some(HomeState::Moving) => {
@@ -164,7 +220,7 @@ pub fn fetch(ask: fetch::Ask, key: &str) -> Result<(Place, vendetta_message_log:
     let place = {
         let _places = places();
         let own = worker_id();
-        let homes = HOMES.current();
+        let homes = known().unwrap_or_default();
         let moves = homes.iter().any(|home| {
             home.conversation == key && own.as_ref().is_some_and(|own| moves_here(home, own))
         });
@@ -202,7 +258,7 @@ fn sweep_soon() {
 /// fetched, which the coordinator refuses the rest.
 fn sweep() {
     let _places = places();
-    let (Some(own), Ok(homes)) = (worker_id(), HOMES.checked()) else {
+    let (Some(own), Ok(homes)) = (worker_id(), known()) else {
         return;
     };
     let moving = homes.iter().filter(|home| moves_here(home, &own));
@@ -239,7 +295,7 @@ pub fn awaits() -> Option<Duration> {
 /// How long a message for `key` that came at `at_ms` still waits, whatever its agent does.
 pub fn holds(key: &str, at_ms: i64) -> Option<Duration> {
     // It is looked at again as soon as the coordinator says more.
-    if elsewhere(key).is_some() {
+    if unknown() || elsewhere(key).is_some() {
         return Some(WORD);
     }
     let left = awaits()?;
@@ -323,6 +379,79 @@ mod tests {
         linked(false);
         assert!(holds(&key("stays"), before).is_none());
         assert!(holds(&key("left"), before).is_some());
+    }
+
+    fn state(file: &str) -> PathBuf {
+        vendetta_protocol_rt::state_directory().join(file)
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_never_says_that_none_moved() {
+        let (_dir, instance) = desk("homes-damaged");
+        let _entered = instance.enter();
+        std::fs::create_dir_all(state("")).unwrap();
+        std::fs::write(state("chat-homes.json"), "[{").unwrap();
+        started();
+        linked(false);
+        // Nobody will say it, so not one is known to be here.
+        assert!(holds(&key("stays"), i64::MAX).is_some());
+        assert!(ensure_here(&key("stays")).is_err());
+        for term in [2, 3] {
+            let mut left = home("left", OTHER, HomeState::Settled, &[OWN]);
+            left.term = term;
+            received(vec![left.clone()]);
+            assert_eq!(elsewhere(&key("left")), Some(left.clone()));
+            assert!(ensure_here(&key("stays")).is_ok());
+            assert_eq!(*HOMES.checked().unwrap(), [left], "it is whole again");
+        }
+    }
+
+    #[test]
+    fn what_was_told_holds_though_it_cannot_be_saved() {
+        let (_dir, instance) = desk("homes-unsaved");
+        let _entered = instance.enter();
+        // Nothing can be put in a folder's place.
+        std::fs::create_dir_all(state("chat-homes.json").join("full")).unwrap();
+        started();
+        for _ in 0..2 {
+            received(vec![home("left", OTHER, HomeState::Settled, &[OWN])]);
+            assert!(HOMES.checked().is_err());
+            assert!(elsewhere(&key("left")).is_some());
+            assert!(holds(&key("left"), i64::MAX).is_some());
+            assert!(ensure_here(&key("stays")).is_ok() && awaits().is_none());
+        }
+    }
+
+    #[test]
+    fn a_coordinator_that_forgot_a_move_brings_no_chat_back() {
+        let (_dir, instance) = desk("homes-forgot");
+        let _entered = instance.enter();
+        let term = |term, home: ChatHome| ChatHome { term, ..home };
+        let left = term(4, home("left", OTHER, HomeState::Settled, &[OWN]));
+        let came = term(4, home("came", OWN, HomeState::Settled, &[OTHER]));
+        received(vec![left.clone(), came.clone()]);
+        let here = |session: &str| ensure_here(&key(session)).is_ok();
+        for older in [
+            vec![],
+            vec![term(3, home("left", OWN, HomeState::Settled, &[OTHER]))],
+        ] {
+            received(older);
+            assert_eq!(elsewhere(&key("left")), Some(left.clone()));
+            // Only that it is not here stays.
+            assert!(here("came"));
+            // Also after a restart, from the file.
+            *told() = None;
+            assert_eq!(elsewhere(&key("left")), Some(left.clone()));
+        }
+        // The same term, or a later one, is the coordinator's word again.
+        let moving = term(4, home("left", OTHER, HomeState::Moving, &[OWN]));
+        received(vec![moving.clone()]);
+        assert_eq!(elsewhere(&key("left")), Some(moving));
+        received(vec![term(
+            5,
+            home("left", OWN, HomeState::Settled, &[OTHER]),
+        )]);
+        assert!(here("left"));
     }
 
     #[test]

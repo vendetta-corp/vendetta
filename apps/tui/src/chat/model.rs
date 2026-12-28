@@ -12,7 +12,7 @@ use vendetta_kit::agent_toasts::ToastSubject;
 use vendetta_kit::chat::{Chat, Effect, KNOWN_KEYS, RequestResult};
 use vendetta_kit::chat_row::Busy;
 use vendetta_kit::connect::Endpoints;
-use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
+use vendetta_kit::models::{AgentState, Topic};
 use vendetta_kit::start::{KitStartPlace, start_place, start_view};
 use vendetta_ui_common::icons::IconSet;
 
@@ -140,19 +140,6 @@ struct ToolAsk {
     due: Option<std::time::Instant>,
 }
 
-/// A message's first way to a server.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Attempt {
-    pub device: String,
-    pub at_ms: i64,
-}
-
-/// A send the last connection wrote and heard nothing of.
-struct Unanswered {
-    frame: Value,
-    again: bool,
-}
-
 pub(crate) struct Model {
     pub chat: Chat,
     pub link: Link,
@@ -199,15 +186,7 @@ pub(crate) struct Model {
     /// conversations' keys there.
     pub own_worker: Option<String>,
     resume: Option<Arc<Mutex<Resume>>>,
-    unanswered: HashMap<String, Unanswered>,
-    /// This device, as the server knows it.
-    pub device: String,
-    /// When and as which device each message first went, by client ID, until
-    /// Vendetta answers it or the owner discards it: what a server may hold.
-    pub(super) attempts: HashMap<String, Attempt>,
     requests: HashMap<String, Request>,
-    /// Lost sends already sent again, or that could not be.
-    resent: HashSet<String>,
     ids: u64,
     /// Sends waiting on their uploads, by client ID.
     sending: HashMap<String, outgoing::Sending>,
@@ -226,7 +205,9 @@ pub(crate) struct Model {
     tool_detail_requests: HashMap<String, ToolAsk>,
     /// Messages that wait for their server, and whether those of chats not listed were told.
     pub waiting: super::waiting::Waiting,
-    others_told: bool,
+    /// How many messages wait for chats not listed in files no chooser shows, and how many were said.
+    others: usize,
+    others_told: usize,
     /// Images whose preview was asked for.
     previews_asked: HashSet<String>,
     /// What arrived for the view to open or preview, taken by it.
@@ -236,12 +217,6 @@ pub(crate) struct Model {
 }
 
 use vendetta_protocol::now_ms_i64 as now_ms;
-
-/// How long a server surely knows a send's ID: it keeps them for a day.
-const IDS_KEPT_MS: i64 = 23 * 60 * 60 * 1000;
-/// A first attempt further ahead than this was timed by a clock since set right: how long ago it
-/// was is not known.
-const AHEAD_MS: i64 = 60 * 1000;
 
 /// The text a `result` failed with.
 fn failure(frame: &Value) -> String {
@@ -277,9 +252,6 @@ impl Model {
             deleted: Vec::new(),
             own_worker: None,
             resume,
-            unanswered: HashMap::new(),
-            device: String::new(),
-            attempts: HashMap::new(),
             requests: HashMap::new(),
             sending: HashMap::new(),
             leftover: HashMap::new(),
@@ -289,11 +261,11 @@ impl Model {
             opening_media: HashSet::new(),
             tool_detail_requests: HashMap::new(),
             waiting: super::waiting::Waiting::default(),
-            others_told: false,
+            others: 0,
+            others_told: 0,
             previews_asked: HashSet::new(),
             arrived: Vec::new(),
             open_folder: crate::chat::attach::folder("open"),
-            resent: HashSet::new(),
             ids: 0,
         }
     }
@@ -400,7 +372,7 @@ impl Model {
                 }
             }
             Incoming::Paired { device, error } => {
-                self.device = device;
+                self.known_as(device);
                 if let Some(error) = error {
                     self.toast = Some((
                         format!("Paired, but the device could not be kept: {error}"),
@@ -415,6 +387,13 @@ impl Model {
         }
     }
 
+    /// This device, as the server knows it; empty until it is paired.
+    pub(crate) fn known_as(&mut self, device: String) {
+        if !device.is_empty() {
+            self.chat.state.device = Some(device);
+        }
+    }
+
     fn link_changed(&mut self, link: Link) -> Changed {
         let mut changed = Changed {
             link: true,
@@ -425,13 +404,12 @@ impl Model {
             changed.merge(self.live_link());
         }
         if link != Link::Online && self.link == Link::Online {
-            // Sends the old connection carried hear nothing more: each goes
-            // again once on the next; one that already did waits as failed.
-            self.unanswered.retain(|_, held| !held.again);
+            // Sends the old connection carried hear nothing more: each goes again on the next.
             self.hold_uploading();
-            let keep = self.held();
-            if !self.chat.fail_unconfirmed_except(&keep).is_empty() {
-                changed.open = true;
+            let failed = self.chat.fail_unconfirmed_except(&[]);
+            changed.open |= !failed.is_empty();
+            for client_id in failed {
+                self.keep_here(&client_id);
             }
             let dropped: Vec<String> = self
                 .requests
@@ -462,8 +440,7 @@ impl Model {
         }
         if link == Link::Online && self.link != Link::Online {
             self.link = link;
-            changed.open |= self.send_unanswered();
-            self.resume_uploads();
+            self.ask_again();
             self.send_waiting();
             // Agents may have changed while away: each chat asks again.
             self.commands.clear();
@@ -495,48 +472,14 @@ impl Model {
         self.outbox.clear();
     }
 
-    /// The owner is back, over a new link: what the server left unanswered
-    /// goes again under its ID, unless it may not know it ([`Self::known_again`]).
+    /// The owner is back, over a new link.
     pub(crate) fn back_on(&mut self, resume: Arc<Mutex<Resume>>) {
         self.resume = Some(resume);
     }
 
-    /// Whether a server would know the message for the one it may have: the
-    /// same device's, within the day it keeps its ID from when it first went.
-    pub(super) fn known_again(&self, client_id: &str) -> bool {
-        self.attempts.get(client_id).is_none_or(|first| {
-            first.device == self.device
-                && (-AHEAD_MS..IDS_KEPT_MS).contains(&(now_ms() - first.at_ms))
-        })
-    }
-
-    /// Sends, stops, and interrupts the last connection wrote and heard
-    /// nothing of go again once, under the same IDs. A message after a day or a
-    /// new pairing the server may run a second time: it is not confirmed.
-    /// Whether one was a message.
-    fn send_unanswered(&mut self) -> bool {
-        let mut unanswered = std::mem::take(&mut self.unanswered);
-        unanswered.retain(|id, _| self.known_again(id));
-        self.unanswered = unanswered;
-        let keep = self.held();
-        let failed = !self.chat.fail_unconfirmed_except(&keep).is_empty();
-        let ids: Vec<String> = self.unanswered.keys().cloned().collect();
-        for client_id in ids {
-            let sending = self
-                .chat
-                .find_local(&client_id)
-                .is_some_and(|m| m.delivery == Some(Delivery::Sending));
-            let held = self.unanswered.get_mut(&client_id).expect("listed");
-            if held.again || !sending {
-                if !sending {
-                    self.unanswered.remove(&client_id);
-                }
-                continue;
-            }
-            held.again = true;
-            let frame = held.frame.clone();
-            self.outbox.push(frame);
-        }
+    /// Stops and interrupts the last connection wrote and heard nothing of go again once, under the
+    /// same IDs.
+    fn ask_again(&mut self) {
         for request in self.requests.values_mut() {
             if let Some((frame, sent)) = &mut request.again
                 && !*sent
@@ -545,7 +488,6 @@ impl Model {
                 self.outbox.push(frame.clone());
             }
         }
-        failed
     }
 
     /// Where the next `hello` resumes; known keys only when asked, as they cost a pass.
@@ -591,8 +533,7 @@ impl Model {
         for effect in effects {
             changed.merge(self.effect(effect, frame, &events));
         }
-        // Not every event reaches the engine's effects: the lost sends and
-        // upload statuses come as they are.
+        // Not every event reaches the engine's effects: upload statuses come as they are.
         for event in &events {
             if matches!(
                 event["type"].as_str(),
@@ -617,10 +558,6 @@ impl Model {
             {
                 changed.merge(self.plugin_frame(event));
             }
-            if event["type"] == "lost" {
-                self.send_lost(event);
-                changed.open = true;
-            }
             if event["type"] == "log" {
                 self.log.book.told(event["worker"].as_str());
             }
@@ -631,6 +568,8 @@ impl Model {
         if frame["type"] == "snapshot" {
             self.take_waiting();
         }
+        self.let_go_arrived();
+        self.tell_unlisted();
         self.send_waiting();
         if let Some((names, since)) = self.wanted.clone() {
             if let Some(topic) = self.topic_of(&names) {
@@ -673,20 +612,14 @@ impl Model {
             None => frame,
         };
         match effect {
-            Effect::Sent { client_id, .. } => {
-                self.unanswered.remove(&client_id);
-                self.attempts.remove(&client_id);
-                self.settled(&client_id);
-            }
+            // Kept until it is seen to have arrived ([`Self::let_go_arrived`]).
+            Effect::Sent { .. } => {}
             Effect::SendFailed {
                 client_id,
                 message,
                 reason,
             } => {
-                let written = self.unanswered.remove(&client_id).is_some();
-                self.attempts.remove(&client_id);
-                self.settled(&client_id);
-                if !written && self.chat.find_send(&client_id).is_none() {
+                if self.chat.find_send(&client_id).is_none() {
                     // Forgotten with its chat, and said then with its words.
                     return Changed::default();
                 }
@@ -976,42 +909,6 @@ impl Model {
             }
         }
         changed
-    }
-
-    /// Sends Vendetta lost in a restart before passing them on go again once,
-    /// under their own IDs, with the files and mentions this run still holds
-    /// (`resendable`, never saved); one whose files are gone stays unsent.
-    fn send_lost(&mut self, event: &Value) {
-        for lost in event["sends"].as_array().into_iter().flatten() {
-            let (Some(client_id), Some(id)) = (
-                lost["client_id"].as_str(),
-                lost["id"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .or_else(|| lost["id"].as_u64().map(|n| n.to_string())),
-            ) else {
-                continue;
-            };
-            if let Some(sending) = self.sending.get_mut(client_id) {
-                sending.lost = true;
-            }
-            if self.unanswered.contains_key(client_id) || !self.resent.insert(client_id.into()) {
-                continue;
-            }
-            let topic = lost["topic"].as_str();
-            let copy = self
-                .chat
-                .find(topic, &id)
-                .or_else(|| self.chat.find_local(client_id))
-                .filter(|m| m.id == id && m.from == Sender::Owner)
-                .cloned();
-            let Some(copy) = copy else {
-                continue;
-            };
-            if !self.send_lost_again(client_id, &copy) {
-                self.toast = Some(("Vendetta restarted before your message reached its agent; its attachments are not here to send again.".into(), true));
-            }
-        }
     }
 
     // MARK: Requests

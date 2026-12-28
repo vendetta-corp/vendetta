@@ -2,8 +2,9 @@
 import { FileText, Film, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type Outgoing, store } from "../../model/store";
+import { INLINE_FULL } from "../../model/store/types";
 import { during } from "../../model/unfinished";
-import { MAX_MESSAGE_UPLOADS, MAX_UPLOAD, uploads, videoMime } from "../../model/upload";
+import { MAX_MESSAGE_UPLOADS, MAX_UPLOAD, overInline, uploads, videoMime } from "../../model/upload";
 
 const MAX_PHOTO = 8 * 1024 * 1024;
 export const MAX_ATTACHMENTS = 10;
@@ -55,16 +56,18 @@ async function prepare(files: File[], have: number): Promise<Outgoing[]> {
   return out;
 }
 
-/** Attachments added to those already there: ten at most, their videos and files over 20 MB 1 GB together. */
+/** Attachments added to those already there: ten at most, their videos and files over 20 MB 1 GB together, the rest 32 MB. */
 export function attachAll(current: Outgoing[], added: Outgoing[]): Outgoing[] {
   let bytes = current.filter(uploads).reduce((sum, a) => sum + a.data.size, 0);
+  const inline = [...current];
   const kept = added.filter((a) => {
-    if (!uploads(a)) return true;
+    if (!uploads(a)) return !overInline([...inline, a]) && inline.push(a) > 0;
     if (bytes + a.data.size > MAX_MESSAGE_UPLOADS) return false;
     bytes += a.data.size;
     return true;
   });
-  if (kept.length < added.length) store.showToast("A message's videos and files over 20 MB take 1 GB together at most.", true);
+  const over = added.find((a) => !kept.includes(a));
+  if (over) store.showToast(uploads(over) ? "A message's videos and files over 20 MB take 1 GB together at most." : INLINE_FULL, true);
   // Picks made ready together may each have had room alone.
   if (current.length + kept.length > MAX_ATTACHMENTS) store.showToast("Up to ten attachments at once.", true);
   return [...current, ...kept].slice(0, MAX_ATTACHMENTS);

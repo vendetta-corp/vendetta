@@ -129,6 +129,7 @@ impl Homes {
         let why = why.chars().take(WHY).collect();
         troubles.insert(home.conversation.clone(), (home.term, why));
     }
+
     fn save(&self, saved: &mut Saved, next: Saved) -> Result<()> {
         vendetta_protocol_rt::write_private(&self.path, &serde_json::to_vec(&next)?)
             .context("Keep where a chat lives")?;
@@ -226,8 +227,9 @@ impl Homes {
                 }
             };
             let one = &mut list[at];
-            let same = one.state == HomeState::Moving && one.home == to;
-            if same && (term == one.term || term + 1 == one.term) {
+            // Its answer may have been lost, also of one that is settled or was given up by now.
+            let again = term == one.term && one.state == HomeState::Moving;
+            if one.home == to && (again || term + 1 == one.term) {
                 return Ok(one.clone());
             }
             ensure!(
