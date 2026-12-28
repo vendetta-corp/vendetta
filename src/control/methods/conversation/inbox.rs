@@ -400,6 +400,7 @@ fn save(
     // From here on it is saved: whatever happens, that is what its sender hears.
     let first = claim.is_some()
         && !ended
+        && !control.archives.contains_key(&args.id)
         && message.state == inbox::State::Waiting
         && inbox::unsettled().is_ok_and(|messages| {
             let before = |other: &&Message| other.request != message.request;
