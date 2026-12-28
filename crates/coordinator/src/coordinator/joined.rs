@@ -23,7 +23,7 @@ use super::{
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use vendetta_people::people::remote::{SECTIONS, sort_history, sort_overview, text};
@@ -63,6 +63,15 @@ const UNTOLD_ANEW: &str = "It has not told this list since it linked";
 const WRONG: &str = "A change in it was missed, and it is told anew";
 const QUIET: &str = "It tells nothing of this list, though it is linked";
 const TOO_MUCH: &str = "It lists more than the coordinator keeps";
+
+/// Why a list is not there that is on its way: these pass by themselves.
+const COMING: [&str; 3] = [UNTOLD, UNTOLD_ANEW, WRONG];
+
+/// The longest an action waits for a list on its way, as long as a worker once
+/// had to answer one.
+pub(super) fn longest_wait() -> Duration {
+    vendetta_protocol::timer("LIST_WAIT", Duration::from_secs(10))
+}
 
 /// Why worker `id` can't be asked now.
 fn away(coordinator: &Coordinator, id: &str) -> Option<&'static str> {
@@ -140,6 +149,8 @@ struct State {
 #[derive(Default)]
 pub struct Joined {
     state: Mutex<State>,
+    /// A list was told, or a link came or ended: who waits for one looks again.
+    news: Condvar,
 }
 
 /// A worker's rows as they are kept, for one list.
@@ -187,6 +198,7 @@ impl Joined {
             kept.copy.linked_again();
             kept.logged = false;
         }
+        self.news.notify_all();
     }
 
     /// Worker `id`'s `link` ended, unless a newer one replaced it.
@@ -196,6 +208,7 @@ impl Joined {
             worker.ended();
             worker.link = None;
         }
+        self.news.notify_all();
     }
 
     /// Worker `id`, one of the `owners`' or on a host one made, told `method`'s
@@ -246,6 +259,7 @@ impl Joined {
             }
         }
         let right_again = missing && kept.why().is_none();
+        self.news.notify_all();
         let changed = took == Took::Changed;
         if changed {
             kept.answer = None;
@@ -280,6 +294,61 @@ impl Joined {
         let mut state = self.lock();
         state.workers.remove(id);
         state.notes.retain(|note| note["worker"] != id);
+        self.news.notify_all();
+    }
+
+    /// Waits up to `most` for `method`'s list of each linked worker `of` takes,
+    /// while it is on its way: for an action that decides by it, right after a
+    /// link. One whose list is still to come, by its name, with why.
+    pub(super) fn wait(
+        &self,
+        coordinator: &Coordinator,
+        method: &str,
+        most: Duration,
+        of: impl Fn(&str) -> bool,
+    ) -> Option<(String, &'static str)> {
+        let mut records = coordinator.registry.records();
+        records.retain(|record| of(&record.id));
+        let end = Instant::now() + most;
+        let mut state = self.lock();
+        loop {
+            let coming = records.iter().find_map(|record| {
+                let worker = state.workers.get(&record.id)?;
+                worker.link.as_ref()?;
+                let kept = worker.lists.get(method);
+                let why = kept.map_or(Some(UNTOLD), Kept::why)?;
+                let comes = COMING.contains(&why) && away(coordinator, &record.id).is_none();
+                comes.then(|| (record.name.clone(), why))
+            });
+            let left = end.saturating_duration_since(Instant::now());
+            if coming.is_none() || left.is_zero() {
+                return coming;
+            }
+            let waited = self.news.wait_timeout(state, left);
+            state = waited.unwrap_or_else(|poison| poison.into_inner()).0;
+        }
+    }
+
+    /// Worker `id` by its name, with why it can't be asked now.
+    pub(super) fn away(
+        &self,
+        coordinator: &Coordinator,
+        id: &str,
+    ) -> Option<(String, &'static str)> {
+        let why = away(coordinator, id)?;
+        Some((coordinator.registry.name(id).unwrap_or_default(), why))
+    }
+
+    /// The first worker `of` takes whose `method`'s list is not what it has now,
+    /// by its name, with why.
+    pub(super) fn silent(
+        &self,
+        coordinator: &Coordinator,
+        method: &str,
+        of: impl Fn(&str) -> bool,
+    ) -> Option<(String, &'static str)> {
+        let copies = self.copies(coordinator, method).into_iter();
+        { copies }.find_map(|copy| of(&copy.id).then_some((copy.name, copy.why?)))
     }
 
     /// Every enrolled worker's rows of `method`.

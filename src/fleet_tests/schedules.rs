@@ -314,9 +314,12 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
     let b = StandIn::join(&coordinator, "b");
     // Once the schedule made below is there.
     let ran_ms = chrono::Utc::now().timestamp_millis() + 60_000;
-    let b_link = b.link(
+    let b_link = b.link_listing(
         &coordinator,
         Arc::new(move |method, params| {
+            if method == "list_projects" {
+                return Ok(json!({"projects": [], "runs": []}));
+            }
             anyhow::ensure!(method == "schedule_history", "b serves no {method}");
             anyhow::ensure!(params["id"] == "on-b", "b ran no {params}");
             Ok(
