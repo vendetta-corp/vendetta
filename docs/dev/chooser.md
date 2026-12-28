@@ -17,10 +17,9 @@ The owner's rules: change only when asked; add new ones here.
 ### Layout and navigation
 
 - Default is the projects view: projects left with the selected project's agents beneath, history top right, preview below. `[tui.layout]` places and sizes panels; `tree` lists every project's agents in one list. A nonsensical one falls back to the default, saying why.
-- Projects view: Enter (or an immediate hint) and Right enter a project's agents, reselecting the last one; Left from their first level and Esc go back. Enter on a project with nothing beneath opens its session. Search filters the list it began in (projects by name, or one project's agents, other projects whole); Enter keeps filter and selection. Tab, hints, Esc among projects, and `g` act as in the tree.
-- A project row counts its agents per state present, then exited conversations, each count before its icon. The projects view previews only a live agent; otherwise history takes the preview's room. Compact mode shows one list at a time.
-- By default agents show and sessions expand to tabs; panes on demand. Esc in the tree clears search and filters, showing every project in any view.
-- Compact mode: auto below 100 columns or 24 rows (configurable). It hides chrome and preview; resizes keep names, badges, statuses, history, hints, selection, and search, errors, and help reachable.
+- Projects view: Enter (or an immediate hint) and Right enter a project's agents, reselecting the last one; Left from their first level and Esc go back. Search filters the list it began in (projects by name, or one project's agents, other projects whole); Enter keeps filter and selection. Tab, hints, Esc among projects, and `g` act as in the tree.
+- The projects view previews only a live agent; otherwise history takes the preview's room.
+- Compact mode: auto below 100 columns or 24 rows (configurable).
 - Tab/Shift+Tab move between project headers, wrapping among filtered sessions, skipping tabs and panes. Enter opens; an agent per `[tui] enter`, or `picker_enter` under `--picker`.
 - Session rows: one status icon per agent in tab/pane order, no provider labels or counts. Titles carry provider badges and state icons, no redundant text.
 - Navigate with exact tmux IDs and the originating client, linked windows included. Pass popup commands and ordinary tmux arguments as argv, never through a shell.
@@ -34,14 +33,13 @@ The owner's rules: change only when asked; add new ones here.
 ### Hints and keys
 
 - Every shown hint works. No hint starts with a command key (any bound character); its later letters never trigger commands. Hints select, Enter opens; `confirm_jumps = false` opens at once.
-- Relative hints default on: selection 0, following rows 1, 2, 3, wrapping through rows above. Freeze the mapping while a hint is typed.
 - Route keys through `apps/tui/src/keys.rs`; help and footer come from configuration. Text input stays separate from commands.
 - Nerd Font glyphs and Kitty graphics are optional: keep per-icon fallbacks; release graphics on close.
 
 ### History
 
 - Top of the right column by default; in compact mode the lower half of the list's area. `g` moves focus; initial `focus` and `--focus` set it (popup launchers pass the override). History disabled: start on the tree.
-- Show each live agent's latest tracked event, with the HUD's states, titles, and recency, running first; then exited conversations, newest first; muted below a Muted line, and last in the jump dialog. The order holds while open (refresh in place, append new); reopening re-ranks. The HUD stays live-only and reorders.
+- Show each live agent's latest tracked event, with the HUD's states, titles, and recency, running first; then exited conversations, newest first; muted below a Muted line, and last in the jump dialog. The HUD stays live-only and reorders.
 - Dedupe across linked sessions before limits and filters, by server, provider, PID, process start time, and boot. Selection stays on an agent whose event is replaced; reject closed targets.
 - Archives are exited: never preview or navigate their surviving shell. Keep them across server/boot lifetimes on the same socket; never reuse old live tmux IDs. Place gray archives at recorded project/window indices when empty or shell-only; a new non-shell process takes precedence, the archive stays in history.
 - The exited chats the apps list show under their projects too (`rebuild/ended.rs`, the app plugin's `ended_chats`): one no tab or archive stands for is its history archive, else a row whose Enter opens its chat.

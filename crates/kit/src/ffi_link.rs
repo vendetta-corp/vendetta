@@ -185,93 +185,7 @@ pub fn agent_idle_words(ms: i64) -> String {
     agent_toasts::idle_words(ms)
 }
 
-use crate::carry::CarryTopic;
-use crate::carry_switch::CarrySwitch;
-use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-
-/// Where the old endpoint's chats are on the new one (`carry_switch::CarryMoves`).
-#[derive(uniffi::Record)]
-pub struct KitCarryMoves {
-    /// Each old chat's counterpart; none: the list shows instead. A chat not named stays.
-    pub opens: HashMap<String, Option<String>>,
-    pub waiting: Vec<String>,
-    pub drafts: HashMap<String, String>,
-}
-
-/// An endpoint switch, from the old endpoint's chats to the new one's.
-#[derive(uniffi::Object)]
-pub struct KitCarrySwitch(Mutex<CarrySwitch>);
-
-fn carry_topics(topics: Vec<crate::carry::ffi::KitCarryTopic>) -> Vec<CarryTopic> {
-    topics
-        .into_iter()
-        .map(|topic| CarryTopic {
-            id: topic.id,
-            fleet_key: topic.fleet_key,
-        })
-        .collect()
-}
-
-fn carry_moves(moves: crate::carry_switch::CarryMoves) -> KitCarryMoves {
-    KitCarryMoves {
-        opens: moves.opens.into_iter().collect(),
-        waiting: moves.waiting,
-        drafts: moves.drafts.into_iter().collect(),
-    }
-}
-
-#[uniffi::export]
-impl KitCarrySwitch {
-    #[uniffi::constructor]
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self(Mutex::new(CarrySwitch::default())))
-    }
-
-    pub fn is_waiting(&self) -> bool {
-        self.0.lock().unwrap().is_waiting()
-    }
-
-    pub fn switched(&self, topics: Vec<crate::carry::ffi::KitCarryTopic>) {
-        self.0.lock().unwrap().switched(&carry_topics(topics));
-    }
-
-    pub fn landed(
-        &self,
-        topics: Vec<crate::carry::ffi::KitCarryTopic>,
-        drafts: HashMap<String, String>,
-    ) -> Option<KitCarryMoves> {
-        let drafts: BTreeMap<String, String> = drafts.into_iter().collect();
-        self.0
-            .lock()
-            .unwrap()
-            .landed(&carry_topics(topics), &drafts)
-            .map(carry_moves)
-    }
-
-    pub fn named(
-        &self,
-        topics: Vec<crate::carry::ffi::KitCarryTopic>,
-        drafts: HashMap<String, String>,
-    ) -> Option<KitCarryMoves> {
-        let drafts: BTreeMap<String, String> = drafts.into_iter().collect();
-        self.0
-            .lock()
-            .unwrap()
-            .named(&carry_topics(topics), &drafts)
-            .map(carry_moves)
-    }
-
-    pub fn give_up(&self) -> Vec<String> {
-        self.0.lock().unwrap().give_up()
-    }
-}
-
-/// How long a chat waits for the new endpoint to name it after a switch.
-#[uniffi::export]
-pub fn carry_wait_ms() -> i64 {
-    crate::carry_switch::WAIT_MS
-}
 
 use crate::requests::{self, Fetches};
 
@@ -415,10 +329,6 @@ impl KitLink {
     pub fn nudged(&self) {
         self.0.lock().unwrap().nudged();
     }
-
-    pub fn trial_hello(&self) -> Option<String> {
-        self.0.lock().unwrap().trial_hello()
-    }
 }
 
 /// The link's timings, in ms.
@@ -450,11 +360,6 @@ pub fn link_needs_check(last_frame_ms: i64, now_ms: i64, after_ms: i64) -> bool 
 #[uniffi::export]
 pub fn link_silent(last_frame_ms: i64, now_ms: i64, interval_ms: i64) -> bool {
     link::silent(last_frame_ms, now_ms, interval_ms)
-}
-
-#[uniffi::export]
-pub fn link_trial_answer(kind: &str) -> Option<bool> {
-    link::trial_answer(kind)
 }
 
 #[uniffi::export]

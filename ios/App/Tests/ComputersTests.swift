@@ -22,8 +22,6 @@ final class ComputersTests: XCTestCase {
         MockSocket.resetRecords()
         MockList.reset()
         MockLog.reset()
-        setenv("VENDETTA_TEST_FALLBACK_MS", "300", 1)
-        setenv("VENDETTA_TEST_RETRY_MS", "600", 1)
         MockFleet.on = true
     }
 
@@ -33,7 +31,6 @@ final class ComputersTests: XCTestCase {
         launched = []
         MockFleet.on = false
         MockFleet.setDown(false)
-        MockFleet.resetTimers()
         (MockSocket.cutSends, MockSocket.cutRequests) = ([], [])
         MockSocket.uploads = MockUploads()
         (MockSocket.showsLive, MockSocket.tokens) = (false, [])
@@ -281,35 +278,6 @@ final class ComputersTests: XCTestCase {
         await until("it says so") { self.message(home, "a clip for a day")?.error == ChatState.unconfirmed }
         await online(computers)
         XCTAssertEqual(sends("a clip for a day"), 1)
-    }
-
-    /// The coordinator goes silent as the owner's Send again uploads the clip: desk serves next.
-    func testAClipGoingUpAgainAsAnotherComputerServesDoesNotSendItsMessageThere() async throws {
-        let computers = await started()
-        let model = computers.model
-        MockSocket.cutSends = [.unheard]
-        model.send(text: "a clip, then desk", topic: "t-thinking", attachments: [try clip()])
-        let own = { model.state.messages["t-thinking"]?.last { $0.from == .owner && $0.text == "a clip, then desk" } }
-        await until("it went, and its link dropped") { self.sends("a clip, then desk") == 1 && !model.isOnline }
-        MockFleet.setDown(true)
-        await until("not by itself to desk") { model.direct?.name == "desk" && own()?.error == ChatState.unconfirmed }
-        MockFleet.setDown(false)
-        await until("the coordinator again, with desk") {
-            model.direct == nil && model.synced && model.unreachableWorker(model.state.topics["t-thinking"]) == nil
-        }
-        let failed = try XCTUnwrap(own())
-        XCTAssertFalse(model.mayRunTwice(failed), "the coordinator would know it")
-        MockSocket.uploads.delay = 1_500
-        model.resend(failed)
-        let client = try XCTUnwrap(failed.clientId)
-        await until("its clip goes up") { model.uploadTasks[client] != nil }
-        MockFleet.setDown(true)
-        await until("direct to desk") { model.direct?.name == "desk" && model.isOnline }
-        XCTAssertNotNil(model.uploadTasks[client], "still going up")
-        MockSocket.uploads.delay = 0
-        await until("it says so") { own()?.error == ChatState.unconfirmed && model.uploadTasks[client] == nil }
-        XCTAssertEqual(sends("a clip, then desk"), 1, "never sent to desk")
-        XCTAssertTrue(model.mayRunTwice(try XCTUnwrap(own())))
     }
 
     func testAnAttemptTimedByAClockSinceSetRightIsNotKnownAgain() async throws {
@@ -726,39 +694,63 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(sends("left early"), 2)
     }
 
-    func testAChosenCoordinatorIsNeverLeftByItselfAndSaysItCantBeReached() async throws {
+    /// One that was online and drops once may only have blinked: nothing is said through its first new try.
+    func testABlinkOfTheLinkSaysNothing() async throws {
         let computers = await started()
-        computers.choose(computers.all[0])
-        await online(computers)
-        XCTAssertNil(computers.unreached)
-        MockFleet.setDown(true)
-        await until("it says so") { computers.unreached == "Can't reach Coordinator. Choose another" }
-        // Well past the time after which it moved before a choice, saying so through every try.
-        for _ in 0..<60 {
-            XCTAssertNotNil(computers.unreached)
-            XCTAssertNil(computers.model.direct)
-            try await Task.sleep(nanoseconds: 20_000_000)
+        let model = computers.model
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "blinks", topic: "t-running")
+        await until("its link dropped") { !model.isOnline }
+        var said = false
+        await until("back") {
+            said = said || computers.unreached != nil
+            return model.isOnline
         }
-        XCTAssertFalse(computers.model.isOnline)
-        computers.choose(try worker(computers, desk))
-        await online(computers)
-        XCTAssertNil(computers.unreached)
+        XCTAssertFalse(said)
     }
 
-    func testWithoutAChoiceItStillMovesByItself() async throws {
-        let computers = await started()
-        MockFleet.setDown(true)
-        await until("direct to desk") { computers.model.direct?.name == "desk" && computers.model.isOnline }
-        XCTAssertEqual(computers.name, "desk")
-        // Choosing the coordinator then waits for it, in the same chats.
-        let model = computers.model
-        computers.choose(computers.all[0])
-        XCTAssertTrue(computers.model === model)
-        XCTAssertEqual(computers.name, "Coordinator")
-        MockFleet.setDown(false)
-        model.reconnectNow()
-        await online(computers)
-        XCTAssertNil(model.direct)
+    /// Chosen or not, the computer is never left by itself: the app says it can't be reached and offers the others,
+    /// and what waits goes to it once, under its own ID.
+    func testAComputerOutOfReachIsWaitedForAndTheOthersOffered() async throws {
+        for chosen in [false, true] {
+            MockSocket.resetRecords()
+            let computers = await started()
+            if chosen {
+                computers.choose(computers.all[0])
+                await online(computers)
+            }
+            XCTAssertNil(computers.unreached)
+            let model = computers.model
+            let text = "waits, chosen \(chosen)"
+            MockSocket.cutSends = [.unheard]
+            model.send(text: text, topic: "t-running")
+            await until("it went, and its link dropped") { self.sends(text) == 1 && !model.isOnline }
+            let client = message(model, text)?.clientId
+            MockFleet.setDown(true)
+            await until("it says so") { computers.unreached == "Can't reach Coordinator. Choose another" }
+            // Through every try.
+            for _ in 0..<60 {
+                XCTAssertNotNil(computers.unreached)
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            XCTAssertEqual(computers.name, "Coordinator")
+            XCTAssertEqual(message(model, text)?.delivery, .sending)
+            MockFleet.setDown(false)
+            await until("it went") { self.message(model, text)?.delivery == .accepted }
+            XCTAssertNil(computers.unreached)
+            XCTAssertEqual(MockSocket.sends.filter { $0["text"].string == text }.map { $0["client_id"].string }, [client, client])
+            XCTAssertEqual((model.factory as? MockServer)?.live?.worker, false)
+
+            // The owner's choice is what moves it.
+            MockFleet.setDown(true)
+            await until("offline") { !model.isOnline }
+            computers.choose(try worker(computers, desk))
+            await online(computers)
+            XCTAssertNil(computers.unreached)
+            MockFleet.setDown(false)
+            computers.model.leave()
+            defaults.removePersistentDomain(forName: suite)
+        }
     }
 
     func testAPushOpensItsChatOnTheComputerItCameFrom() async throws {
@@ -784,7 +776,7 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(computers.model.toast?.text, "Switched to Coordinator to open this chat")
     }
 
-    /// Before a choice the app moves by itself, and a tapped push chooses nothing.
+    /// Before a choice a tapped push chooses nothing.
     func testATappedPushChoosesNoComputerBeforeTheOwnerDid() async throws {
         let computers = await started()
         let model = computers.model

@@ -1418,8 +1418,8 @@ export interface Topic {
 	/**
 	 * The chat's conversation in its own place, which no copy of its session
 	 * elsewhere shares; every endpoint of a coordinator's fleet names it alike,
-	 * though each gives the chat its own `id`. A client that switches endpoints
-	 * finds its chats again by this, and what acts on one chat names it by
+	 * though each gives the chat its own `id`. A client finds a chat an alert names, or
+	 * one listed late, by this, and what acts on one chat names it by
 	 * this. It changes when the worker joins or leaves a coordinator. Absent
 	 * while none is bound.
 	 */
@@ -1768,7 +1768,7 @@ export interface WorkerAddress {
 	run?: RunKind;
 	/**
 	 * Its `wss://…/v1`, on the coordinator's app only; absent for a worker
-	 * with no app endpoint, which apps never fall back to.
+	 * with no app endpoint, which no app can choose.
 	 */
 	url?: string;
 	/** Whether the coordinator hears it now. */
@@ -1870,15 +1870,15 @@ export interface Snapshot {
 	 */
 	waiting?: MessageReceipt[];
 	/**
-	 * Every worker of this server's coordinator, which a client connects to
-	 * directly, with the same token, while the coordinator does not answer.
+	 * Every worker of this server's coordinator, which the owner can choose
+	 * in a client to connect to instead, with the same token.
 	 * Empty from a worker with no coordinator.
 	 */
 	workers?: WorkerAddress[];
 	/**
 	 * The id of the worker this endpoint is, while it has a coordinator:
-	 * a client paired with it never falls back from it, and reads another
-	 * worker's chats read-only. Absent on the coordinator's app and on a
+	 * a client paired with it reads another worker's chats read-only while
+	 * the coordinator does not hear that worker. Absent on the coordinator's app and on a
 	 * worker with no coordinator.
 	 */
 	self_worker?: string;

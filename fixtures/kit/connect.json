@@ -1,244 +1,62 @@
 {
-  "about": "Which endpoint an app connects to: its paired server, a worker directly once the coordinator has been silent 10 s (the one that served last, else each in order until one answers), the coordinator tried every 30 s while direct, and back once it answers. A pairing with no workers never leaves its server. Each step is a call at `at` ms: `target` expects {url, worker (name or null), fresh}; `retry` expects the URL or null; `direct` the worker's name or null; `workers` names them anew, as a `workers` event does; `unreachable` asks whether a chat on `worker` (an id or null) is out of reach. A worker with no `url` is never fallen back to. A chat is out of reach while its worker reads unreachable, but the one serving the app, whose list reads every worker unreachable, itself too, while it has lost the coordinator. `serving` is a `welcome`'s or `snapshot`'s `self_worker` (`worker`, an id or null): a pairing whose server names one is a worker's, which never leaves it; a worker's list, without `url`s, keeps those the coordinator gave. `note` expects the out-of-reach note for a chat on worker `name`; `coordinator` whether the pairing is a coordinator's with workers to fall back to. `resumed`: the app is back from away (suspended, a hidden tab) or has a network again, which is no silence: the coordinator is tried first, or, while a worker serves, at once beside it. `alive`: the app runs, told about once a second; a gap over 5 s before any later call was time away.",
-  "timers": {"fallback_ms": 10000, "retry_ms": 30000},
-  "coordinator": "wss://coordinator.example/v1",
+  "about": "What the server an app is connected to says of its workers: which are out of reach, and why. Steps: `workers` names them anew, as a `workers` event does; `serving` is a `welcome`'s or `snapshot`'s `self_worker` (`worker`, an id or null); `tried`: a connection was answered or failed; `resumed`: the app is back from away; `reload` saves and loads. `unreachable` asks whether a chat on `worker` (an id or null) is out of reach: its worker reads unreachable, and is not the one connected to; `note` expects the note of a chat on worker `name`; `coordinator` whether the server is a coordinator with workers.",
+  "server": "wss://coordinator.example/v1",
   "workers": [
     {"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "linked"},
     {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "linked"}
   ],
   "cases": [
     {
-      "name": "an ordinary worker's pairing never leaves its server",
-      "workers": [],
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 100, "do": "failed"},
-        {"at": 60000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 60000, "do": "failed"},
-        {"at": 900000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 900000, "do": "retry", "expect": null},
-        {"at": 900000, "do": "direct", "expect": null}
-      ]
-    },
-    {
-      "name": "silent 10 s, the first worker serves with a fresh snapshot; the coordinator is tried every 30 s and the app moves back",
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 2000, "do": "failed"},
-        {"at": 5000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 5000, "do": "failed"},
-        {"at": 12000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 12100, "do": "answered"},
-        {"at": 12100, "do": "direct", "expect": "desk"},
-        {"at": 30000, "do": "retry", "expect": null},
-        {"at": 42000, "do": "retry", "expect": "wss://coordinator.example/v1"},
-        {"at": 50000, "do": "retry", "expect": null},
-        {"at": 72000, "do": "retry", "expect": "wss://coordinator.example/v1"},
-        {"at": 72100, "do": "back"},
-        {"at": 72100, "do": "direct", "expect": null},
-        {"at": 72100, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}},
-        {"at": 72200, "do": "answered"},
-        {"at": 80000, "do": "retry", "expect": null}
-      ]
-    },
-    {
-      "name": "a worker that does not answer makes way for the next, and the one that served is tried first next time",
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "failed"},
-        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 10500, "do": "failed"},
-        {"at": 11000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
-        {"at": 11100, "do": "answered"},
-        {"at": 20000, "do": "failed"},
-        {"at": 20000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 20100, "do": "failed"},
-        {"at": 20200, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}},
-        {"at": 20300, "do": "failed"},
-        {"at": 20400, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
-        {"at": 20500, "do": "answered"},
-        {"at": 20500, "do": "direct", "expect": "lab"}
-      ]
-    },
-    {
-      "name": "what is saved brings back the workers and the one that served last",
-      "steps": [
-        {"at": 0, "do": "failed"},
-        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": false}},
-        {"at": 10000, "do": "failed"},
-        {"at": 10100, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
-        {"at": 10200, "do": "answered"},
-        {"at": 10200, "do": "reload"},
-        {"at": 10300, "do": "failed"},
-        {"at": 20300, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": false}}
-      ]
-    },
-    {
       "name": "on the coordinator, a chat is out of reach only while its worker reads unreachable",
       "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 0, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false},
-        {"at": 0, "do": "unreachable", "worker": null, "expect": false},
-        {"at": 5000, "do": "workers", "workers": [
-          {"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "linked"},
-          {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "unreachable"}
-        ]},
-        {"at": 5000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
-        {"at": 5000, "do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
-        {"at": 5000, "do": "unreachable", "worker": "0123456789abcdef", "expect": false},
-        {"at": 9000, "do": "workers", "workers": [
-          {"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "linked"},
-          {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "linked"}
-        ]},
-        {"at": 9000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
+        {"do": "tried"},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false},
+        {"do": "unreachable", "worker": null, "expect": false},
+        {"do": "workers", "workers": [{"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "linked"}, {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "unreachable"}]},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
+        {"do": "unreachable", "worker": "0123456789abcdef", "expect": false},
+        {"do": "workers", "workers": [{"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "linked"}, {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "linked"}]},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
       ]
     },
     {
-      "name": "direct to a worker, another worker's chat is out of reach once that worker has lost the coordinator",
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 1000, "do": "failed"},
-        {"at": 11000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 11000, "do": "workers", "workers": [
-          {"id": "00112233aabbccdd", "name": "desk", "state": "linked"},
-          {"id": "ffeeddccbbaa9988", "name": "lab", "state": "linked"}
-        ]},
-        {"at": 11000, "do": "answered"},
-        {"at": 11000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false},
-        {"at": 12000, "do": "workers", "workers": [
-          {"id": "00112233aabbccdd", "name": "desk", "state": "unreachable"},
-          {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable"}
-        ]},
-        {"at": 12000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
-        {"at": 12000, "do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
-        {"at": 12000, "do": "unreachable", "worker": null, "expect": false},
-        {"at": 12000, "do": "note", "name": "lab", "expect": "lab can't be reached: desk isn't linked to the coordinator. What shows is the last lab sent; send again once desk is linked."}
-      ]
-    },
-    {
-      "name": "a worker with no app endpoint is never fallen back to",
-      "workers": [
-        {"id": "00112233aabbccdd", "name": "desk", "state": "linked"},
-        {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "linked"}
-      ],
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 1000, "do": "failed"},
-        {"at": 11000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
-        {"at": 11000, "do": "failed"},
-        {"at": 11000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}}
-      ]
-    },
-    {
-      "name": "a worker's pairing never leaves it, and another worker's chat is out of reach only while that worker is",
+      "name": "connected to a worker, another worker's chat is out of reach only while that worker is",
       "workers": [
         {"id": "00112233aabbccdd", "name": "desk", "state": "linked", "os": "linux"},
         {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable", "os": "macos", "icon": "🦀"}
       ],
       "steps": [
-        {"at": 0, "do": "serving", "worker": "00112233aabbccdd"},
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 0, "do": "coordinator", "expect": false},
-        {"at": 0, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
-        {"at": 0, "do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
-        {"at": 0, "do": "unreachable", "worker": null, "expect": false},
-        {"at": 0, "do": "note", "name": "lab", "expect": "lab isn't linked to the coordinator. What shows is the last it sent; send again once it's back."},
-        {"at": 100, "do": "failed"},
-        {"at": 60000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 60000, "do": "reload"},
-        {"at": 60000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
-        {"at": 60000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 60000, "do": "workers", "workers": [
-          {"id": "00112233aabbccdd", "name": "desk", "state": "linked"},
-          {"id": "ffeeddccbbaa9988", "name": "lab", "state": "linked"}
-        ]},
-        {"at": 60000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false},
-        {"at": 70000, "do": "workers", "workers": [
-          {"id": "00112233aabbccdd", "name": "desk", "state": "unreachable"},
-          {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable"}
-        ]},
-        {"at": 70000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
-        {"at": 70000, "do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
-        {"at": 70000, "do": "note", "name": "lab", "expect": "lab can't be reached: desk isn't linked to the coordinator. What shows is the last lab sent; send again once desk is linked."}
+        {"do": "serving", "worker": "00112233aabbccdd"},
+        {"do": "tried"},
+        {"do": "coordinator", "expect": false},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
+        {"do": "unreachable", "worker": null, "expect": false},
+        {"do": "note", "name": "lab", "expect": "lab isn't linked to the coordinator. What shows is the last it sent; send again once it's back."},
+        {"do": "tried"},
+        {"do": "reload"},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"do": "workers", "workers": [{"id": "00112233aabbccdd", "name": "desk", "state": "linked"}, {"id": "ffeeddccbbaa9988", "name": "lab", "state": "linked"}]},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false},
+        {"do": "workers", "workers": [{"id": "00112233aabbccdd", "name": "desk", "state": "unreachable"}, {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable"}]},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
+        {"do": "note", "name": "lab", "expect": "lab can't be reached: desk isn't linked to the coordinator. What shows is the last lab sent; send again once desk is linked."}
       ]
     },
     {
-      "name": "a worker that leaves its coordinator is an ordinary worker's pairing again",
+      "name": "a worker that leaves its coordinator names no workers any more",
       "workers": [
         {"id": "00112233aabbccdd", "name": "desk", "state": "linked", "os": "linux"},
         {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable", "os": "macos", "icon": "🦀"}
       ],
       "steps": [
-        {"at": 0, "do": "serving", "worker": "00112233aabbccdd"},
-        {"at": 0, "do": "answered"},
-        {"at": 0, "do": "serving", "worker": null},
-        {"at": 0, "do": "coordinator", "expect": false},
-        {"at": 0, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
-      ]
-    },
-    {
-      "name": "direct to a worker, its list keeps the coordinator's endpoints to fall back to",
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 0, "do": "coordinator", "expect": true},
-        {"at": 1000, "do": "failed"},
-        {"at": 11000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 11000, "do": "workers", "workers": [
-          {"id": "00112233aabbccdd", "name": "desk", "state": "linked", "os": "linux"},
-          {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable", "os": "macos", "icon": "🦀"}
-        ]},
-        {"at": 11000, "do": "serving", "worker": "00112233aabbccdd"},
-        {"at": 11000, "do": "answered"},
-        {"at": 11000, "do": "coordinator", "expect": true},
-        {"at": 11000, "do": "note", "name": "lab", "expect": "lab isn't linked to the coordinator. What shows is the last it sent; send again once it's back."},
-        {"at": 12000, "do": "failed"},
-        {"at": 12000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}}
-      ]
-    },
-    {
-      "name": "a worker the coordinator lists without its endpoint any more is never fallen back to, nor after a restart",
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 0, "do": "workers", "workers": [
-          {"id": "00112233aabbccdd", "name": "desk", "state": "linked"},
-          {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "linked"}
-        ]},
-        {"at": 1000, "do": "failed"},
-        {"at": 11000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
-        {"at": 11000, "do": "reload"},
-        {"at": 11000, "do": "failed"},
-        {"at": 21000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": false}},
-        {"at": 21000, "do": "failed"},
-        {"at": 21000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}}
-      ]
-    },
-    {
-      "name": "direct to a worker, an endpoint its list names is not taken, before or after it leaves itself out",
-      "workers": [
-        {"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "linked"},
-        {"id": "ffeeddccbbaa9988", "name": "lab", "state": "linked"}
-      ],
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "failed"},
-        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 10000, "do": "answered"},
-        {"at": 10000, "do": "workers", "workers": [
-          {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://other.example/v1", "state": "linked"}
-        ]},
-        {"at": 10000, "do": "workers", "workers": [
-          {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://other.example/v1", "state": "linked"}
-        ]},
-        {"at": 11000, "do": "failed"},
-        {"at": 30000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}}
+        {"do": "serving", "worker": "00112233aabbccdd"},
+        {"do": "tried"},
+        {"do": "serving", "worker": null},
+        {"do": "coordinator", "expect": false},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
       ]
     },
     {
@@ -248,114 +66,10 @@
         {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "unreachable"}
       ],
       "steps": [
-        {"at": 0, "do": "answered"},
-        {"at": 0, "do": "serving", "worker": null},
-        {"at": 0, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
-        {"at": 0, "do": "note", "name": "lab", "expect": "lab isn't linked to the coordinator. What shows is the last it sent; send again once it's back."}
-      ]
-    },
-    {
-      "name": "time away is no silence: back, the coordinator is tried first, and a worker still serves once it stays silent 10 s",
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 1000, "do": "failed"},
-        {"at": 91000, "do": "resumed"},
-        {"at": 91000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 91000, "do": "direct", "expect": null},
-        {"at": 92000, "do": "failed"},
-        {"at": 94000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 95000, "do": "failed"},
-        {"at": 102000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}}
-      ]
-    },
-    {
-      "name": "back from away while direct, the coordinator is tried at once",
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "failed"},
-        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 10000, "do": "answered"},
-        {"at": 12000, "do": "retry", "expect": null},
-        {"at": 12000, "do": "resumed"},
-        {"at": 12000, "do": "retry", "expect": "wss://coordinator.example/v1"},
-        {"at": 13000, "do": "retry", "expect": null}
-      ]
-    },
-    {
-      "name": "suspended as its link ended, back before the app says so: the time it did not run is no silence, and the coordinator is tried",
-      "steps": [
-        {"at": 0, "do": "alive"},
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 1000, "do": "failed"},
-        {"at": 1000, "do": "alive"},
-        {"at": 61000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 61000, "do": "direct", "expect": null}
-      ]
-    },
-    {
-      "name": "a link found ended after time away is no failure: the silence is counted from the start of the next",
-      "steps": [
-        {"at": 0, "do": "alive"},
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 500, "do": "failed"},
-        {"at": 1000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 1000, "do": "alive"},
-        {"at": 61000, "do": "failed"},
-        {"at": 61500, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 62000, "do": "alive"},
-        {"at": 66000, "do": "alive"},
-        {"at": 66500, "do": "failed"},
-        {"at": 70000, "do": "alive"},
-        {"at": 71000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 71500, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}}
-      ]
-    },
-    {
-      "name": "back from away on a worker that never answered, the coordinator is tried, not that worker again",
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "failed"},
-        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 12000, "do": "resumed"},
-        {"at": 12000, "do": "direct", "expect": null},
-        {"at": 12000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}},
-        {"at": 12000, "do": "retry", "expect": null}
-      ]
-    },
-    {
-      "name": "back from away while a worker serves, the coordinator is tried every 2 s at first, then every 30",
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "failed"},
-        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 10000, "do": "answered"},
-        {"at": 12000, "do": "resumed"},
-        {"at": 12000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": false}},
-        {"at": 12000, "do": "retry", "expect": "wss://coordinator.example/v1"},
-        {"at": 13000, "do": "retry", "expect": null},
-        {"at": 14000, "do": "retry", "expect": "wss://coordinator.example/v1"},
-        {"at": 22000, "do": "retry", "expect": "wss://coordinator.example/v1"},
-        {"at": 24000, "do": "retry", "expect": null},
-        {"at": 52000, "do": "retry", "expect": "wss://coordinator.example/v1"}
-      ]
-    },
-    {
-      "name": "a worker last heard unlinked is tried after the others, wherever it is listed",
-      "workers": [
-        {"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "unreachable"},
-        {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "linked"}
-      ],
-      "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "failed"},
-        {"at": 10000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
-        {"at": 10000, "do": "failed"},
-        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
-        {"at": 10000, "do": "failed"},
-        {"at": 10000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}}
+        {"do": "tried"},
+        {"do": "serving", "worker": null},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"do": "note", "name": "lab", "expect": "lab isn't linked to the coordinator. What shows is the last it sent; send again once it's back."}
       ]
     },
     {
@@ -365,14 +79,14 @@
         {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "unreachable"}
       ],
       "steps": [
-        {"at": 0, "do": "answered"},
-        {"at": 0, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
-        {"at": 60000, "do": "resumed"},
-        {"at": 60000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false},
-        {"at": 61000, "do": "failed"},
-        {"at": 61000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
-        {"at": 61000, "do": "reload"},
-        {"at": 61000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
+        {"do": "tried"},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"do": "resumed"},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false},
+        {"do": "tried"},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"do": "reload"},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
       ]
     },
     {
@@ -382,24 +96,20 @@
         {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "linked"}
       ],
       "steps": [
-        {"at": 0, "do": "answered"},
-        {"at": 60000, "do": "resumed"},
-        {"at": 60000, "do": "unreachable", "worker": "00112233aabbccdd", "expect": true},
-        {"at": 60000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
+        {"do": "tried"},
+        {"do": "resumed"},
+        {"do": "unreachable", "worker": "00112233aabbccdd", "expect": true},
+        {"do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
       ]
     },
     {
-      "name": "a connection that hung was silent from its start: a worker serves as soon as it is given up",
+      "name": "a coordinator naming no workers keeps the known ones",
       "steps": [
-        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 0, "do": "answered"},
-        {"at": 60000, "do": "failed"},
-        {"at": 60500, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 60600, "do": "answered"},
-        {"at": 90000, "do": "resumed"},
-        {"at": 90000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
-        {"at": 105000, "do": "failed"},
-        {"at": 105500, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}}
+        {"do": "tried"},
+        {"do": "workers", "workers": []},
+        {"do": "coordinator", "expect": true},
+        {"do": "reload"},
+        {"do": "coordinator", "expect": true}
       ]
     }
   ]
