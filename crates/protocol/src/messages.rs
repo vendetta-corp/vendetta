@@ -380,7 +380,7 @@ pub enum InputBlockReason {
     Ended,
     /// A file the message names is no longer there.
     FilesGone,
-    /// The agent the message was the first of did not start, or ended before it took it.
+    /// The agent the message was to start did not start, or ended before it took it.
     NotStarted,
 }
 

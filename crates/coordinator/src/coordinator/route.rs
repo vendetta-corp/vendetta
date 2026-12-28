@@ -208,7 +208,8 @@ impl Router {
 
     /// Worker `id` told its list of agents, or what changed in it.
     pub(super) fn told(&self, id: &str, name: &str, link: &Arc<Link>, told: agents::Told) {
-        if self.agents.told(id, name, link, told) {
+        let owners = self.registry.is_owner_worker(id);
+        if self.agents.told(id, name, link, told, owners) {
             self.event(id, Event::Agents);
         }
     }

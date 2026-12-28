@@ -12,13 +12,13 @@ use super::{
     Line, Own, joins,
     link::{
         Link,
-        agents::{Copy as Told, Told as TellsList, Took, quiet_after},
+        agents::{Copy as Told, MOST_BYTES, Told as TellsList, Took, quiet_after},
         lists::{self, LISTS, List},
     },
     now_ms, route,
     serve::Coordinator,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Condvar, Mutex, MutexGuard},
@@ -37,10 +37,14 @@ use vendetta_protocol::{
 /// The newest notes kept.
 const NOTES: usize = 64;
 
+/// The most bytes kept of all the lists of a host that is not the owner's own.
+const CONTAINED: usize = 4 * 1024 * 1024;
+
 const NOT_LINKED: &str = "Not linked to the coordinator now";
 const OLD: &str = "It needs the update: its Vendetta is older than the coordinator's";
 const UNTOLD: &str = "It has not told this list yet";
 const UNTOLD_ANEW: &str = "It has not told this list since it linked";
+const WRONG: &str = "A change in it was missed, and it is told anew";
 const QUIET: &str = "It tells nothing of this list, though it is linked";
 const TOO_MUCH: &str = "It lists more than the coordinator keeps";
 
@@ -118,6 +122,9 @@ impl Kept {
         if self.copy.entries().is_none() {
             return Some(if self.at_ms > 0 { UNTOLD_ANEW } else { UNTOLD });
         }
+        if self.copy.wrong() {
+            return Some(WRONG);
+        }
         let quiet = self.heard.is_none_or(|at| at.elapsed() >= quiet_after());
         quiet.then_some(QUIET)
     }
@@ -156,12 +163,12 @@ impl Joined {
         self.woken.notify_all();
     }
 
-    /// Worker `id` told `method`'s list, or what changed in it: whether it is
-    /// another now.
+    /// Worker `id`, one of the `owners`' or on a host one made, told `method`'s
+    /// list, or what changed in it: whether it is another now.
     pub(super) fn told(
         &self,
-        id: &str,
-        name: &str,
+        (id, name): (&str, &str),
+        owners: bool,
         link: &Arc<Link>,
         method: &str,
         line: TellsList,
@@ -177,8 +184,15 @@ impl Joined {
         worker.told.lines += 1;
         worker.told.whole += u64::from(line.whole);
         worker.told.rows += (line.changed.len() + line.gone.len()) as u64;
+        let most = match owners {
+            true => MOST_BYTES,
+            false => {
+                let others = worker.lists.iter().filter(|(of, _)| **of != list.method);
+                CONTAINED.saturating_sub(others.map(|(_, kept)| kept.copy.bytes()).sum())
+            }
+        };
         let kept = worker.lists.entry(list.method).or_default();
-        let took = kept.copy.take(line);
+        let took = kept.copy.take_within(line, most);
         match took {
             Took::Changed | Took::Same => {
                 (kept.heard, kept.at_ms, kept.too_much) = (Some(Instant::now()), now_ms(), false);
@@ -202,7 +216,7 @@ impl Joined {
         if changed {
             kept.answer = None;
             if list.method == "agent_notes" {
-                let notes = kept.wrapped(id, true, list);
+                let notes = kept.wrapped(id, owners, list);
                 let newest = file_notes(id, worker.newest_note, &notes, |mut note| {
                     state.last_note = (state.last_note + 1).max(now_ms().unsigned_abs());
                     note["id"] = json!(state.last_note);
@@ -407,18 +421,26 @@ fn unknown_board() -> Value {
     json!(board)
 }
 
+/// Worker `id`'s answer, its keys wrapped as its. Only the `owners`' workers
+/// tell of people's agents.
+fn listed(id: &str, owners: bool, method: &str, mut answer: Value) -> Value {
+    if owners {
+        return route::listed(&route::RELAYED, id, owners, method, answer);
+    }
+    for rows in answer.as_object_mut().into_iter().flat_map(Map::values_mut) {
+        if let Some(rows) = rows.as_array_mut() {
+            rows.retain(|row| peer_identity(text(row, "conversation_key")).is_none());
+        }
+    }
+    route::listed(&route::WRAPPING, id, owners, method, answer)
+}
+
 impl Kept {
     /// The whole answer, as worker `id`'s, one of the `owners`' or not.
     fn wrapped(&mut self, id: &str, owners: bool, list: &List) -> Arc<Value> {
         let answer = self.answer.get_or_insert_with(|| {
             let answer = list.answer(self.copy.last());
-            Arc::new(route::listed(
-                &route::RELAYED,
-                id,
-                owners,
-                list.method,
-                answer,
-            ))
+            Arc::new(listed(id, owners, list.method, answer))
         });
         answer.clone()
     }
@@ -449,11 +471,15 @@ fn file_notes(id: &str, last: Option<u64>, answer: &Value, mut file: impl FnMut(
     let Some(last) = last.filter(|last| *last <= newest) else {
         return newest;
     };
-    for mut note in notes {
+    for note in notes {
         let own = worker_identity(text(&note, "conversation_key"));
-        if number(&note) > last && own.is_some_and(|(worker, _)| worker == id) {
-            note["worker"] = json!(id);
-            file(note);
+        let its = own.is_some_and(|(worker, _)| worker == id);
+        let said = text(&note, "text");
+        if number(&note) > last && its && vendetta_agents::agents::annotations::one_line(said) {
+            file(
+                json!({"id": note["id"], "conversation_key": note["conversation_key"],
+                "text": said, "worker": id}),
+            );
         }
     }
     newest
@@ -472,13 +498,10 @@ fn agents(coordinator: &Coordinator) -> Vec<Copy> {
         });
         let answer = last.map(|last| {
             let answer = json!({"agents": last.agents});
-            Arc::new(route::listed(
-                &route::RELAYED,
-                &record.id,
-                true,
-                "list_agents",
-                answer,
-            ))
+            {
+                let owners = coordinator.registry.is_owner_worker(&record.id);
+                Arc::new(listed(&record.id, owners, "list_agents", answer))
+            }
         });
         Copy {
             answer,
@@ -504,12 +527,12 @@ pub(super) fn master(coordinator: &Coordinator) -> Option<String> {
 
 /// Which worker's row of each agent of a person's is shown, by the person's own
 /// key of it: they may share one with several of the owner's workers, and it is
-/// one agent. The Master's worker's, else the first's by name, so that its chat
-/// keeps one key.
+/// one agent. Of those that are up to date the Master's worker's, else the
+/// first's by name, so that its chat keeps one key.
 fn people(copies: &[Copy], lists: &[&str], master: Option<&String>) -> HashMap<String, String> {
     let mut shown = HashMap::new();
     let mut copies: Vec<_> = answered(copies).collect();
-    copies.sort_by_key(|(copy, _)| Some(&copy.id) != master);
+    copies.sort_by_key(|(copy, _)| (copy.why.is_some(), Some(&copy.id) != master));
     for (copy, answer) in copies {
         for row in lists.iter().flat_map(|list| answer[*list].as_array()) {
             for key in row.iter().filter_map(persons) {
@@ -619,6 +642,81 @@ mod tests {
         let board: Dashboard = serde_json::from_value(unknown_board()).unwrap();
         assert!(!board.schedules.available && !board.tasks.available);
         assert!(board.tasks.message.is_some());
+    }
+
+    #[test]
+    fn only_the_owners_own_computers_tell_of_peoples_agents() {
+        const WORKER: &str = "00112233aabbccdd";
+        let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "s");
+        let theirs = vendetta_protocol::peer_key("ana", &own).unwrap();
+        for (method, field) in [("list_agents", "agents"), ("list_history", "entries")] {
+            let answer = json!({field: [{"conversation_key": own}, {"conversation_key": theirs}]});
+            let keys = |owners| -> Vec<Value> {
+                let listed = listed(WORKER, owners, method, answer.clone());
+                let rows = listed[field].as_array().unwrap().iter();
+                rows.map(|row| row["conversation_key"].clone()).collect()
+            };
+            let wrapped = |key| json!(vendetta_protocol::relayed_key(WORKER, key).unwrap());
+            assert_eq!(keys(true), [wrapped(&own), wrapped(&theirs)]);
+            assert_eq!(keys(false), [wrapped(&own)]);
+        }
+    }
+
+    #[test]
+    fn a_persons_agent_is_shown_from_a_computer_that_is_up_to_date() {
+        let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "s");
+        let theirs = vendetta_protocol::peer_key("ana", &own).unwrap();
+        let copy = |id: &str, why| {
+            let key = vendetta_protocol::relayed_key(id, &theirs).unwrap();
+            Copy {
+                id: id.into(),
+                name: id.into(),
+                answer: Some(Arc::new(json!({"agents": [{"conversation_key": key}]}))),
+                at_ms: 1,
+                why,
+            }
+        };
+        let (master, other) = ("00112233aabbccdd", "ffeeddccbbaa9988");
+        let shown = |why| {
+            let copies = [copy(other, None), copy(master, why)];
+            people(&copies, &["agents"], Some(&master.to_owned()))[&own].clone()
+        };
+        assert_eq!(shown(None), master);
+        assert_eq!(shown(Some(NOT_LINKED)), other);
+    }
+
+    #[test]
+    fn a_host_that_is_not_the_owners_fills_a_bounded_part_over_all_lists() {
+        use super::super::link::agents::Teller;
+        let accept = Box::new(|| anyhow::bail!("Nothing asks here"));
+        let link = Link::new(vendetta_link::Side::Listener, accept, Box::new(|_| ())).0;
+        let joined = Joined::default();
+        joined.linked("lab", &link, lists::PROTOCOL);
+        let rows = json!([{"title": "x".repeat(CONTAINED / 2)}]);
+        let tell = |list: &str| {
+            let line = Teller::default().line(&rows, false).unwrap();
+            joined.told(("lab", "lab"), false, &link, list, line);
+            let state = joined.lock();
+            state.workers["lab"].lists[list].too_much
+        };
+        assert!(!tell("live"));
+        assert!(tell("alerts"), "both are more than it may fill");
+    }
+
+    #[test]
+    fn a_list_found_wrong_is_not_the_present_one_until_it_is_told_anew() {
+        use super::super::link::agents::Teller;
+        let rows = json!([{"title": "one"}]);
+        let (mut teller, mut kept) = (Teller::default(), Kept::default());
+        kept.copy.take(teller.line(&rows, false).unwrap());
+        kept.heard = Some(Instant::now());
+        assert_eq!(kept.why(), None);
+        teller.line(&rows, true).unwrap();
+        kept.copy.take(teller.line(&rows, true).unwrap());
+        assert_eq!(kept.why(), Some(WRONG));
+        teller.again();
+        kept.copy.take(teller.line(&rows, false).unwrap());
+        assert_eq!(kept.why(), None);
     }
 
     #[test]

@@ -384,7 +384,7 @@ impl At {
                 coordinator.router.told(id, name, link, told);
             }
             Own::List { list, told } => {
-                let news = (coordinator.joined).told(id, name, link, &list, told);
+                let news = (coordinator.joined).told((id, name), !contained, link, &list, told);
                 if news && list == "notifications" {
                     coordinator.subscribers.publish(&Event::Notifications);
                 }

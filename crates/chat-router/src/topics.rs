@@ -1298,7 +1298,7 @@ impl Router {
     }
 
     /// The history entry that records conversation `key`'s agent as exited.
-    fn exit_entry(&mut self, key: &str) -> Result<Option<Value>> {
+    pub(super) fn exit_entry(&mut self, key: &str) -> Result<Option<Value>> {
         let mut listed = self.call("list_history", json!({"conversation_key": key}))?;
         Ok(listed["entries"]
             .as_array_mut()

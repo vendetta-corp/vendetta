@@ -153,7 +153,8 @@ impl Hub {
     /// its coordinator's link.
     pub(super) fn publish(&mut self, event: &Event) {
         if let Some(tap) = &self.fleet_tap
-            && vendetta_base::link::wire::passed_on(event)
+            && (vendetta_base::link::wire::passed_on(event)
+                || vendetta_base::link::lists::changes(event))
             && matches!(
                 tap.try_send(event.clone()),
                 Err(TrySendError::Disconnected(_))

@@ -316,7 +316,7 @@ impl Router {
             }
             let (key, sequence) = (send.key.clone(), send.update.sequence);
             let process = send.agent.process_key.clone();
-            if !self.stopped(&process) {
+            if send.after_stop() || !self.stopped(&process) {
                 return Ok(Some(index));
             }
             // As this chat's own /stop does: its message still says how it went.
@@ -348,7 +348,7 @@ impl Router {
         let sending = self
             .sending
             .iter()
-            .filter(|send| send.key == key && !send.held.is_empty())
+            .filter(|send| send.key == key && !send.held.is_empty() && !send.after_stop())
             .map(|send| send.agent.process_key.clone());
         held.into_iter().chain(spoken).chain(sending).collect()
     }

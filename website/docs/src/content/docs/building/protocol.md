@@ -331,6 +331,13 @@ every try. To an agent `list_agents` gives with `saves_messages: true` (a Claude
 its Mod, on this worker), `submitted` then means the message is saved on the agent's computer: it
 waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
 time, in order, once. The same `request` again sends nothing and answers how the message stands.
+So is the owner's to one that ended, by the `id` of a `list_history` entry with
+`saves_messages: true`, and to one being stopped or that ended since it was listed: it waits as `ended`, and the
+worker resumes the conversation for it, three times at most, across its own restarts too; then it is
+refused `not_started`. One that waited already when the agent ended starts nothing, nor does one
+sent before a close or a deletion that came after it: it goes once the agent runs again. If its
+conversation is deleted while the agent starts, that agent ends again; one started for a message
+taken back meanwhile stays, idle.
 One sent without `request` is saved the same way under an id of the worker's, the receipt's `prompt`:
 sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
@@ -2689,7 +2696,8 @@ A worker tells the coordinator its live agents, only those that changed (from li
 one that speaks less is named with an `error` that it needs the update): `{"agents": {seq,
 whole?, changed?: [[number, agent]], gone?: [number], sum?}}`. The first line on a link is `whole`;
 each later one has the `seq` after the last, and `sum`, of the whole list, comes once a minute.
-`agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A change
+`agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A line past
+64 KiB goes in parts from link protocol 11, `more` on all but the last, taken with the last. A change
 goes at once, those within 500 ms of it together. The coordinator answers a missed line or another
 sum `{"agents_again": {}}`: the next line is whole. It sends the other workers an `agents` event
 only when a list changed. A linked worker none of whose lines it could take for 150 s, as one that

@@ -7,7 +7,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use vendetta_base::enrollment::{Enrollment, MASTER_FILE, directory, enrollment, told_master};
-use vendetta_base::link::wire::{Line, Own};
+use vendetta_base::link::wire::{Line, Own, passed_on};
 use vendetta_base::settings::coordinator::endpoint;
 use vendetta_coordinator::coordinator::client::{
     answer, config_file, dial, exchange_within, one_exchange, settings, target, tcp, tick,
@@ -934,7 +934,8 @@ fn linked(ctx: LinkContext<'_>, again: &mut Option<u32>, up: impl FnOnce()) -> R
                 telling.happened(event);
                 match event {
                     Event::Agents if telling.tells() => telling.changed(),
-                    event => link.event(event),
+                    event if passed_on(event) => link.event(event),
+                    _ => {}
                 }
             }
             // This worker's own devices, whenever they change: the
