@@ -77,6 +77,7 @@ impl vendetta_scheduler::Agents for Worker {
     }
 
     fn dispatch(&self, socket: &Path, schedule: &Schedule) -> Result<Value> {
+        dispatch::await_worker()?;
         dispatch::dispatch(&vendetta_agents::terminals::terminal::at(socket), schedule)
     }
 

@@ -259,10 +259,23 @@ impl Control {
         let trusted = self.scheduler_caller()
             || self.sandbox_link
             || self.peer.is_none()
-            || self.peer == Some(std::process::id()) && !self.coordinator_link;
+            || self.peer == Some(std::process::id()) && !self.coordinator_link
+            || self.runs_schedule(origin);
         (trusted && origin.kind == vendetta_agents::agents::prompts::OriginKind::Schedule)
             .then(|| origin.name.clone())
             .flatten()
+    }
+
+    /// Whether `origin` names a schedule whose run is under way here: `vendetta schedule run-now`
+    /// hands its prompt over from whoever's shell it was typed in, an agent's too.
+    fn runs_schedule(&self, origin: &vendetta_agents::agents::prompts::Origin) -> bool {
+        origin.kind == vendetta_agents::agents::prompts::OriginKind::Schedule
+            && !self.coordinator_link
+            && !self.sandbox_link
+            && origin
+                .name
+                .as_deref()
+                .is_some_and(vendetta_scheduler::is_under_way)
     }
 
     /// Someone other than the relay prompted this agent: its turn is not
@@ -379,6 +392,11 @@ impl Control {
         }
         // An in-process control's caller is the worker itself.
         let key = match self.peer.map(|_| self.called_by()).transpose()? {
+            Some(CalledBy::Agent(_) | CalledBy::Unlisted(_))
+                if claimed.as_ref().is_some_and(|by| self.runs_schedule(by)) =>
+            {
+                return Ok(claimed.unwrap_or_else(Origin::owner));
+            }
             Some(CalledBy::Agent(key)) => Some(key),
             Some(CalledBy::Unlisted(_)) => None,
             _ => return Ok(claimed.unwrap_or_else(Origin::owner)),

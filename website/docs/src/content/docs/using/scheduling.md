@@ -1,7 +1,7 @@
 ---
 title: "Scheduling"
 description: "Vendetta can send a prompt on a cron schedule, once at a set time, or on demand, when you run it or a webhook does, without crontab or systemd timers."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -119,7 +119,9 @@ vendetta schedule enable ID --acknowledge-uncertain
 ```
 
 History keeps the latest 1,000 runs. A successful run means the prompt was
-submitted, not that the task is done.
+submitted, not that the task is done: one for a busy Claude Code chat waits there, in
+order with your own messages. A run due while the worker restarts waits up to two
+minutes for it.
 
 **With a [coordinator](/running/coordinator/#schedules):** every worker lists every worker's
 schedules, and each runs on one worker. A project schedule's `--place` may name

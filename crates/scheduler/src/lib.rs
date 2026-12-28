@@ -37,8 +37,8 @@ pub use cli::{Cli, cli};
 pub use commands::{Command, ScheduleArgs, command, request, request_confirmed, serve};
 pub use dispatch::{DispatchUncertain, MAX_HOOK_DATA, Trigger, trigger, uncertain};
 pub use state::{
-    SCHEDULE_PREFIX, conversation_of, normalize_at, normalize_given_at, private, records,
-    schedule_id, snapshot, validate, validate_prompt,
+    SCHEDULE_PREFIX, conversation_of, is_under_way, normalize_at, normalize_given_at, private,
+    records, schedule_id, snapshot, validate, validate_prompt,
 };
 pub use sync::{
     Change, Claimed, Committed, MAX_PLUGIN_SCHEDULES, cache, left, plugin_remove, plugin_upsert,

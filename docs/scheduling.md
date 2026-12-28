@@ -112,7 +112,9 @@ vendetta schedule enable ID --acknowledge-uncertain
 ```
 
 History keeps the latest 1,000 runs. A successful run means the prompt was
-submitted, not that the task is done.
+submitted, not that the task is done: one for a busy Claude Code chat waits there, in
+order with your own messages. A run due while the worker restarts waits up to two
+minutes for it.
 
 **With a [coordinator](coordinator.md#schedules):** every worker lists every worker's
 schedules, and each runs on one worker. A project schedule's `--place` may name

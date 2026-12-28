@@ -1342,6 +1342,14 @@ needs = "claude"
 note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: with /status left open, a silent command, a model yet to answer and a slow hook read running; Claude's own refusal dialog reads as input with its choices and closes once answered."
 
 [[test]]
+run = "python3 tests/claude_schedule.py"
+tier = "nightly"
+paths = ["crates/projects/src/scheduling.rs", "crates/projects/src/scheduling/dispatch.rs", "crates/scheduler/src/worker.rs", "src/control/methods/conversation/inbox.rs", "tests/claude_schedule.py"]
+before = ["itest"]
+needs = "claude"
+note = "Real Claude Code with the Mod, an owned worker and scheduler as two processes, and a synthetic model: a run due behind a waiting message succeeds and its prompt goes after it once; one due while the worker is away waits for it; run-now in another chat's shell sends as the schedule; a new chat gets its first prompt once."
+
+[[test]]
 run = "python3 tests/claude_dialog.py"
 tier = "nightly"
 paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/questions.rs", "plugins/app/src/app/transport.rs", "crates/agents/src/terminals/terminal.rs", "crates/tmux/src/input.rs", "tests/claude_dialog.py", "tests/fixtures/elicit_mcp.py"]
