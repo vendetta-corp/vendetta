@@ -870,12 +870,36 @@ fn a_reply_stays_in_the_chat_it_is_said_to_be_of_though_a_copy_has_its_row() {
     let mut chat = Chat::new();
     let messages = json!([turn(json!(["a/1", "a/2"]), json!([6000, 6500]))]);
     chat.apply(&snapshot(Some("c"), json!([]), messages));
-    let mut copy = row(1, "a/1", "One");
-    copy["chat"] = "d".into();
+    let before = row(1, "a/0", "Before");
+    let mut copies = [before.clone(), row(2, "a/1", "One")];
+    for copy in &mut copies {
+        copy["chat"] = "d".into();
+    }
     let mut book = LogBook::default();
-    read_both(&mut book, [&json!([]), &json!([copy])]);
+    read_both(&mut book, [&json!([before]), &json!(copies)]);
     chat.draw_logged("t1", &mut book, 1);
-    assert_eq!(drawn(&chat), ["One", "Two"]);
+    assert_eq!(drawn(&chat), ["Before", "One", "Two"]);
+}
+
+/// A reply may land while its server knows nothing yet of the `/clear` before it, and is said to be
+/// of the chat that was left. The conversation begun has none of that one's records.
+#[test]
+fn a_reply_goes_from_the_chat_left_once_the_one_begun_has_its_row() {
+    let mut chat = Chat::new();
+    let messages = json!([turn(json!(["d/1", "d/2"]), json!([6000, 6500]))]);
+    chat.apply(&snapshot(Some("c"), json!([]), messages));
+    let here = json!([row(1, "a/1", "Before")]);
+    let mut begun = [row(1, "d/1", "One"), row(2, "d/2", "Two")];
+    for row in &mut begun {
+        row["chat"] = "d".into();
+    }
+    let mut book = LogBook::default();
+    read(&mut book, &here);
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(drawn(&chat), ["Before", "One", "Two"]);
+    read_both(&mut book, [&here, &json!(begun)]);
+    chat.draw_logged("t1", &mut book, 2);
+    assert_eq!(drawn(&chat), ["Before"]);
 }
 
 /// Every server knows the row, as it does not another's ID of a live message.

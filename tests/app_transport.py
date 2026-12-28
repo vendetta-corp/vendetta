@@ -141,22 +141,33 @@ class Client:
             return []
         shown = [m for m in snapshot['messages'] if m.get('topic') == topic]
         before = min((m['id'] for m in shown), key=int)
-        read, arrived = [], []
-
-        def answered(frame, request):
-            # A history backfill arriving meanwhile is kept too.
-            if frame['type'] == 'messages':
-                arrived.extend(frame.get('messages', []))
-            return frame['type'] == 'older_result' and frame['request'] == request
+        read = []
         for page in range(20):
             request = f'older-{page}'
             self.send({'type': 'older', 'request': request, 'topic': topic, 'before': before, 'limit': 100})
-            result = self.until(lambda f: answered(f, request), 'older messages')
+            result = self.until(lambda f: f['type'] == 'older_result' and f['request'] == request, 'older messages')
             read = result['messages'] + read
             if not result['more'] or not result['messages']:
                 break
             before = result['messages'][0]['id']
-        return read + arrived
+        return read
+
+    def rows(self, topic, note=lambda frame: None, limit=50):
+        """The messages of the newest rows of `topic`, a chat as its last frame has it, as an app
+        opening the chat reads them; none while the message log has no such chat. `note` gets every
+        frame that comes meanwhile."""
+        log = topic.get('log')
+        if not log:
+            return []
+        self.asked = getattr(self, 'asked', 0) + 1
+        request = f'rows-{self.asked}'
+        self.send({'type': 'log', 'request': request, 'action': 'page', 'args': {**log, 'limit': limit}})
+
+        def answered(frame):
+            note(frame)
+            return frame['type'] == 'log_result' and frame['request'] == request
+        result = self.until(answered, f'the rows of {log["chat"]}', timeout=30)
+        return [row['message'] for row in result['value']['rows'] if row.get('message')] if result['ok'] else []
 
     def read_exact(self, size):
         while len(self.buffer) < size:
@@ -326,7 +337,7 @@ def delete_history(client, env, root, binary):
     # The app chat goes the normal way, and the entry leaves history for good.
     if not any(f['type'] == 'topic_deleted' and f['topic'] == chat for f in seen):
         client.until(lambda f: f['type'] == 'topic_deleted' and f['topic'] == chat, 'topic_deleted')
-    sent = [f for f in seen[start:] if f['type'] in ('message', 'messages')]
+    sent = [f for f in seen[start:] if f['type'] == 'message']
     assert not sent, f'the deletion added chat messages: {sent}'
     assert entry(conversation) is None, 'deleted conversation still in history'
     lifecycle = Path(env['XDG_STATE_HOME']) / 'vendetta/notifications/lifecycle'
@@ -718,7 +729,7 @@ def stop_agent(agents, client, seen, chat, pid):
         client.until(lambda f: seen.append(f) or exited(f), 'the stopped chat did not turn exited')
     client.send({'type': 'ping'})
     client.until(lambda f: seen.append(f) or f['type'] == 'pong', 'pong after the stop')
-    added = [f for f in seen[start:] if f['type'] in ('message', 'messages', 'edit')
+    added = [f for f in seen[start:] if f['type'] in ('message', 'edit')
              and chat in (f.get('message', {}).get('topic'), *(m.get('topic') for m in f.get('messages', [])))]
     assert not added, f'the stop added chat messages: {added}'
     print('PASS stop ends the exact agent and its chat turns exited without a message')

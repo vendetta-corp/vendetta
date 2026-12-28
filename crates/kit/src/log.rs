@@ -1350,20 +1350,37 @@ impl LogBook {
 
     /// The chat other than `log` of its computer that has the row of `message`, and `log` has not.
     pub(crate) fn elsewhere(&self, log: &ChatInLog, message: &Message) -> Option<&str> {
-        let is_its = |row: &LogRow| {
-            // A reply names only its record, which the copy of a conversation has too: where its
-            // server said of which chat it is, that stands.
-            let said = message.log_chat.is_none() && row.source.is_some();
-            message.client_id.is_some() && row.request == message.client_id
-                || said && (message.sources.iter()).any(|it| Some(it) == row.source.as_ref())
+        let sent = |row: &LogRow| message.client_id.is_some() && row.request == message.client_id;
+        let said = |row: &LogRow| {
+            row.source.is_some()
+                && (message.sources.iter()).any(|it| Some(it) == row.source.as_ref())
         };
-        let has = |held: &Held| held.shown().values().any(is_its);
         let held = &self.computers.get(&log.worker)?.held;
-        if held.get(&log.chat).is_some_and(has) {
+        let own = held.get(&log.chat);
+        if own.is_some_and(|own| own.shown().values().any(|row| sent(row) || said(row))) {
             return None;
         }
+        // A reply names only its record, which the copy of a conversation has too: against a copy,
+        // which has others of its records as well, the chat its server said it is of stands. It does
+        // not against a conversation begun by a `/clear` the server had not seen yet.
+        let copies = |other: &Held| {
+            let Some(own) = own.filter(|own| own.at.is_some()) else {
+                return true;
+            };
+            let own: BTreeSet<_> = own
+                .shown()
+                .values()
+                .filter_map(|it| it.source.as_ref())
+                .collect();
+            let mut others = other.shown().values().filter_map(|it| it.source.as_ref());
+            others.any(|source| own.contains(source))
+        };
+        let has = |other: &Held| {
+            let rows = || other.shown().values();
+            rows().any(sent) || rows().any(said) && (message.log_chat.is_none() || !copies(other))
+        };
         let mut others = held.iter().filter(|(chat, _)| **chat != log.chat);
-        Some(others.find(|(_, held)| has(held))?.0)
+        Some(others.find(|(_, other)| has(other))?.0)
     }
 
     /// Draws an app's chat `topic`, which the log has as `log`: its rows, and of its `live` messages

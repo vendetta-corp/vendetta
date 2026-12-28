@@ -271,8 +271,7 @@ def main():
             assert final['anchor'] == expected, final
             print('PASS a long reply carries one anchor: live, in messages, and in the shortened transcript')
 
-            # A restarted plugin shows the conversation's history again; the
-            # long reply's copy carries the same anchor.
+            # After a restart the chat shows its rows; the long reply's carries the same anchor.
             client.close()
             def plugin_pid():
                 children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'vendetta-app'],
@@ -299,26 +298,19 @@ def main():
                     client, snapshot = connect()
                 except (OSError, EOFError, AssertionError):
                     return None
-                held = [m for m in snapshot['messages'] + client.older(snapshot, chat)
-                        if m.get('topic') == chat and m.get('history')]
-                try:
-                    frame = client.until(lambda f: f['type'] == 'messages' or held, 'history', timeout=15)
-                    held += frame.get('messages', [])
-                except AssertionError:
-                    pass
-                last_seen[:] = [(m.get('history', False), m['format'], m['text'][:40]) for m in held
-                                if m.get('topic') == chat]
+                held = client.rows(next(t for t in snapshot['topics'] if t['id'] == chat))
+                last_seen[:] = [(m['format'], m['text'][:40]) for m in held]
                 return next((m for m in held if m['format'] == 'markdown'
                              and m['text'].startswith('Owned paragraph 0')), None)
 
             copy = wait_for(history_copy, lambda: f'the restarted plugin showed no history: the chat held {last_seen}',
                             timeout=60)
             assert copy.get('anchor') == expected, (copy.get('anchor'), expected)
-            assert copy['text'] != LONG_REPLY, 'history kept the whole reply'
-            print('PASS the history copy of the long reply carries the live anchor')
+            assert copy['text'] == LONG_REPLY, f'the log has {len(copy["text"])} of {len(LONG_REPLY)} characters'
+            print('PASS after a restart the long reply is whole, with the live anchor')
 
             # Killed while a reply's writes wait on the disk, and stopped as the worker
-            # stops it: either way the chat stays, and the reply comes back once, as history.
+            # stops it: either way the chat stays, and the reply comes back once, as a row.
             for how, name in ((signal.SIGKILL, 'killed'), (signal.SIGTERM, 'stopped')):
                 text = f'OWNED_SHORT {name}'
                 client.send({'type': 'send', 'client_id': f'owned-{name}', 'topic': chat, 'text': text})
@@ -335,12 +327,13 @@ def main():
                         client, snapshot = connect()
                     except (OSError, EOFError, AssertionError):
                         return None
-                    assert any(t['id'] == chat for t in snapshot['topics']), f'the chat is gone once {name}'
+                    topic = next((t for t in snapshot['topics'] if t['id'] == chat), None)
+                    assert topic, f'the chat is gone once {name}'
                     held = [m for m in snapshot['messages'] + client.older(snapshot, chat) if m.get('topic') == chat]
                     with contextlib.suppress(AssertionError):
                         while True:
                             held.append(client.until(lambda f: f['type'] == 'message', 'more', timeout=3)['message'])
-                    held = [m for m in held if m.get('topic') == chat]
+                    held = [m for m in held if m.get('topic') == chat] + client.rows(topic)
                     prompts[:] = [m for m in held if m['text'] == text]
                     return held if prompts else None
 
