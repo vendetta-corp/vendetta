@@ -1320,9 +1320,9 @@ fn a_contained_workers_project_files_are_offered_nowhere() {
         {"id": "placed", "conversation_key": placed}]);
     let files = json!({"files": [{"folder": "/shop", "agents": agents}]});
     let answer: Answer = Arc::new(move |_, _| Ok(files.clone()));
-    let link_a = a.link(&coordinator, answer.clone());
+    let link_a = a.link_listing(&coordinator, answer.clone());
     let lab = made(&coordinator, &a, &link_a, "lab");
-    let _link_lab = lab.link(&coordinator, answer);
+    let _link_lab = lab.link_listing(&coordinator, answer);
     let asks = asker.link(&coordinator, refuse_all());
     let listing = json!({"method": "project_files", "params": {}});
     let listed = asks.call("fleet_list", listing).unwrap();
@@ -1642,9 +1642,9 @@ fn a_contained_worker_offers_no_run_and_sends_no_launch_elsewhere() {
         })
     });
     let lab = made(&coordinator, &a, &link_a, "lab");
-    let _lab = lab.link(&coordinator, answers.clone());
+    let _lab = lab.link_listing(&coordinator, answers.clone());
     let b = StandIn::join(&coordinator, "b");
-    let _b = b.link(&coordinator, answers);
+    let _b = b.link_listing(&coordinator, answers);
     let listed = link_a
         .call(
             "fleet_list",

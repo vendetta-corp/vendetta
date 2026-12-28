@@ -5,7 +5,8 @@
 //! They decide nothing: a call about an agent goes to its worker, which refuses
 //! or takes it. The live agents' copies are `agents.rs`'s.
 //!
-//! The coordinator's app (`app.rs`) and its ntfy (`served.rs`) read them.
+//! The coordinator's app (`app.rs`), its ntfy (`served.rs`) and the owner's
+//! other workers ([`Joined::others`]) read them.
 
 use super::{
     Line, Own, joins,
@@ -24,7 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_people::people::remote::{SECTIONS, sort_history, sort_overview, text};
-use vendetta_protocol::{peer_identity, rpc::overview::Dashboard, worker_identity};
+use vendetta_protocol::{
+    Event, peer_identity, rpc::overview::Dashboard, worker_identity, worker_key,
+};
 
 /// The newest notes kept.
 const NOTES: usize = 64;
@@ -37,6 +40,19 @@ const CONTAINED: usize = 4 * 1024 * 1024;
 const LASTING: i64 = 60_000;
 const PUSHES: usize = 6;
 const MINUTE: Duration = Duration::from_secs(60);
+
+/// The lists a worker reads of the others'.
+const OF_OTHERS: &[&str] = &[
+    "list_history",
+    "overview",
+    "list_projects",
+    "project_files",
+    "alerts",
+    "live",
+    "agent_notes",
+];
+/// How many conversations `list_history` answers when not told.
+const HISTORY: usize = 256;
 
 const NOT_LINKED: &str = "Not linked to the coordinator now";
 const OLD: &str = "It needs the update: its Vendetta is older than the coordinator's";
@@ -181,7 +197,7 @@ impl Joined {
     }
 
     /// Worker `id`, one of the `owners`' or on a host one made, told `method`'s
-    /// list, or what changed in it: whether it is another now.
+    /// list, or what changed in it: whether it is another now, or right again.
     pub(super) fn told(
         &self,
         (id, name): (&str, &str),
@@ -206,6 +222,7 @@ impl Joined {
             }
         };
         let kept = worker.lists.entry(list.method).or_default();
+        let missing = kept.why().is_some();
         let took = kept.copy.take_within(line, most);
         match took {
             Took::Changed | Took::Same => {
@@ -226,6 +243,7 @@ impl Joined {
                 }
             }
         }
+        let right_again = missing && kept.why().is_none();
         let changed = took == Took::Changed;
         if changed {
             kept.answer = None;
@@ -244,7 +262,7 @@ impl Joined {
                 state.notes.drain(..old);
             }
         }
-        changed
+        changed || right_again
     }
 
     /// Worker `id` answered that it deleted the conversation or process `key`,
@@ -291,6 +309,102 @@ impl Joined {
             copy
         });
         copies.collect()
+    }
+
+    /// Whether a worker's `fleet_list` of `method` with `params` is answered by
+    /// [`Self::others`].
+    pub(super) fn holds(method: &str, params: &Value) -> bool {
+        OF_OTHERS.contains(&method) && super::app::whole(method, params)
+    }
+
+    /// Whether the others hear a worker's `event` by [`Self::tell_others`]: one
+    /// that read before the change was here would keep what it read. That its
+    /// projects changed they hear at once too, on which they sync their places.
+    pub(super) fn tells(event: &Event) -> bool {
+        matches!(
+            event,
+            Event::History | Event::ProjectFiles | Event::Alerts | Event::Live | Event::Notes
+        )
+    }
+
+    /// Has the other workers read `method`'s list of worker `id` again.
+    pub(super) fn tell_others(&self, coordinator: &Coordinator, id: &str, method: &str) {
+        if OF_OTHERS.contains(&method) {
+            for event in super::app::events_of(method) {
+                coordinator.router.event(id, event.clone());
+            }
+        }
+    }
+
+    /// What the owner's worker `caller` reads of `method`: every other linked
+    /// worker's list as that one told it, or why it is not what it has now.
+    pub(super) fn others(
+        &self,
+        coordinator: &Coordinator,
+        caller: &str,
+        method: &str,
+        params: &Value,
+    ) -> Value {
+        let mut records = coordinator.registry.records();
+        records.retain(|record| record.id != caller && away(coordinator, &record.id).is_none());
+        records.sort_by(|a, b| a.name.cmp(&b.name));
+        let workers = records.into_iter().map(|record| {
+            let (id, name) = (record.id, record.name);
+            let mut answer = match self.present(&id, method) {
+                Ok(answer) => answer,
+                Err(why) => return json!({"id": id, "name": name, "error": why}),
+            };
+            if method == "list_history" {
+                sort_history(&mut answer);
+                let most = params["limit"]
+                    .as_u64()
+                    .map_or(HISTORY, |most| most as usize);
+                if let Some(entries) = answer["entries"].as_array_mut() {
+                    entries.truncate(most);
+                }
+            }
+            let owners = coordinator.registry.is_owner_worker(&id);
+            let result = route::listed(&route::WRAPPING, &id, owners, method, answer);
+            json!({"id": id, "name": name, "result": result})
+        });
+        json!({"workers": workers.collect::<Vec<_>>()})
+    }
+
+    /// Worker `id`'s answer to `method`, by its own keys, or why the copy is not
+    /// what it has now.
+    fn present(&self, id: &str, method: &str) -> Result<Value, &'static str> {
+        let state = self.lock();
+        let worker = state.workers.get(id).ok_or(UNTOLD)?;
+        let kept = worker.lists.get(method).ok_or(UNTOLD)?;
+        if let Some(why) = kept.why() {
+            return Err(why);
+        }
+        let list = lists::list(method).ok_or(UNTOLD)?;
+        let mut answer = list.answer(kept.copy.last());
+        if method == "list_history"
+            && !worker.gone.is_empty()
+            && let Some(entries) = answer["entries"].as_array_mut()
+        {
+            entries.retain(|entry| {
+                let gone = |field| {
+                    let key = worker_key(id, text(entry, field));
+                    key.is_some_and(|key| worker.gone.contains(&key))
+                };
+                !gone("conversation_key") && !gone("process_key")
+            });
+        }
+        for list in ["entries"].iter().chain(&SECTIONS) {
+            let Some(rows) = answer.get_mut(*list).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            // People's agents are of the worker they share with alone.
+            rows.retain(|row| peer_identity(text(row, "conversation_key")).is_none());
+            // A handle is its own connection's: whoever reads this gives its own.
+            for row in rows {
+                row["id"] = json!("");
+            }
+        }
+        Ok(answer)
     }
 
     /// The worker whose row of the joined `alerts` or `notifications` has the
@@ -810,6 +924,30 @@ mod tests {
         teller.again();
         kept.copy.take(teller.line(&rows, false).unwrap());
         assert_eq!(kept.why(), None);
+    }
+
+    /// Whoever read it meanwhile heard why it is not here, and reads it again.
+    #[test]
+    fn a_list_that_is_right_again_is_news_though_nothing_changed() {
+        use super::super::link::agents::Teller;
+        let accept = Box::new(|| anyhow::bail!("Nothing asks here"));
+        let link = Link::new(vendetta_link::Side::Listener, accept, Box::new(|_| ())).0;
+        let joined = Joined::default();
+        joined.linked("lab", &link);
+        let rows = json!([{"title": "one"}]);
+        let mut teller = Teller::default();
+        let mut tell = |again: bool| {
+            if again {
+                joined.linked("lab", &link);
+                teller.again();
+            }
+            let line = teller.line(&rows, true).unwrap();
+            joined.told(("lab", "lab"), true, &link, "live", line)
+        };
+        assert!(tell(false));
+        assert!(!tell(false), "the same is no news");
+        assert!(tell(true));
+        assert!(!tell(false));
     }
 
     #[test]

@@ -1086,14 +1086,18 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
         return Ok(json!({"workers": []}));
     }
     if method == "fleet_list" {
-        let asked = params["method"] == "list_projects";
-        // Before the call and after: one may leave, or join, while it is asked.
+        let listing = params["method"].as_str().unwrap_or_default().to_owned();
+        let asked = listing == "list_projects";
+        // Before it is read and after: one may leave, or join, meanwhile.
         let mut made = if asked {
             made_workers(coordinator)
         } else {
             Vec::new()
         };
-        let mut answer = (coordinator.router).handle(id, !contained, method, params)?;
+        let mut answer = match super::joined::Joined::holds(&listing, &params["params"]) {
+            true => (coordinator.joined).others(coordinator, id, &listing, &params["params"]),
+            false => (coordinator.router).handle(id, !contained, method, params)?,
+        };
         if asked {
             made.extend(made_workers(coordinator));
             leave_out_made_runs(&made, &mut answer);
@@ -1248,7 +1252,17 @@ fn whole_call(
         return history_of_former(coordinator, &to, &call.params);
     }
     if call.method != "create_agent" {
-        return router.call(id, true, &to, call);
+        let deletes = (call.method == "delete_agent")
+            .then(|| call.key.clone())
+            .flatten();
+        let answer = router.call(id, true, &to, call)?;
+        if let Some(key) = deletes.filter(|_| answer["deleted"] == true) {
+            coordinator.joined.deleted(&to, &key);
+            coordinator
+                .joined
+                .tell_others(coordinator, &to, "list_history");
+        }
+        return Ok(answer);
     }
     // While an agent starts on a contained worker for a manager's team, that
     // worker may add it.

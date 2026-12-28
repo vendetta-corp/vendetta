@@ -103,7 +103,9 @@ and every call in flight turns uncertain. So:
 - `coordinator.toml` takes `[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy|tools|local-secrets|webhooks]` only.
 - The coordinator asks no worker for a list it joins (`joined.rs`): each tells its own as they
   change (`base::link::lists`), whole only after a gap. A list more is a line in `LISTS`, with the
-  events after which it may be another.
+  events after which it may be another. The other workers read the same copies (`Joined::others`)
+  and hear a list's event only once its copy changed (`Joined::tells`); a worker's own part is
+  always its own.
 - `coordinator::setup` never writes over a `coordinator.toml` without `--force`.
 - `src/worker/coordinator.rs` rereads the table and enrollment every `COORDINATOR_POLL`, so join
   and leave need no restart. It keeps the Master's worker in `master.json`.

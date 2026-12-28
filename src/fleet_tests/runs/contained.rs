@@ -451,7 +451,10 @@ fn what_waits_on_a_run_is_the_owners_elsewhere_and_ends_with_the_run() {
         run.owner("alert", timer("Tea"));
         let theirs = wait(|| "the timer is listed".into(), || timers().pop());
         a.owner("cancel_alert", json!({"id": theirs["id"]}));
-        assert_eq!(timers(), Vec::<Value>::new());
+        wait(
+            || format!("the timer is gone: {:?}", timers()),
+            || timers().is_empty().then_some(()),
+        );
 
         // An agent that ended: its conversation deleted from here.
         drop(done);
