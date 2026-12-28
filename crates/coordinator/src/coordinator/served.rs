@@ -163,7 +163,7 @@ impl Delivering {
 
 /// One call of `plugin`'s.
 pub(super) fn answer(
-    coordinator: &Coordinator,
+    coordinator: &Arc<Coordinator>,
     plugin: &str,
     method: &str,
     params: Value,
@@ -198,8 +198,35 @@ pub(super) fn answer(
     })
 }
 
-/// Tells the worker whose alert it is.
-fn delivered(coordinator: &Coordinator, report: NotificationDelivered) -> Value {
+/// Tells the worker whose alert it is: once its list has come, when that is on
+/// its way, while ntfy goes on.
+fn delivered(coordinator: &Arc<Coordinator>, report: NotificationDelivered) -> Value {
+    let (joined, id) = (&coordinator.joined, report.id);
+    let its = move |worker: &str| super::joins::alert_id(worker, id) == id;
+    let comes = |most| joined.wait(coordinator, "notifications", most, its);
+    if joined
+        .own_number(coordinator, "notifications", id)
+        .is_some()
+        || comes(Duration::ZERO).is_none()
+    {
+        tell_delivered(coordinator, &report);
+        return json!({});
+    }
+    let coordinator = coordinator.clone();
+    let waits = vendetta_instance::Builder::new().name("coord-delivered".into());
+    let waits = waits.spawn(move || {
+        let most = super::joined::longest_wait();
+        (coordinator.joined).wait(&coordinator, "notifications", most, its);
+        coordinator.delivering.open(&coordinator);
+        tell_delivered(&coordinator, &report);
+    });
+    if let Err(error) = waits {
+        eprintln!("Coordinator: a delivery was not reported: {error}");
+    }
+    json!({})
+}
+
+fn tell_delivered(coordinator: &Coordinator, report: &NotificationDelivered) {
     let own = (coordinator.joined).own_number(coordinator, "notifications", report.id);
     let held = coordinator.delivering.held();
     // One off now is not told, and lists it as due: only a coordinator that
@@ -210,7 +237,6 @@ fn delivered(coordinator: &Coordinator, report: NotificationDelivered) -> Value 
         let report = json!({"id": id, "delivered": report.delivered});
         let _ = delivery.reports.send(report);
     }
-    json!({})
 }
 
 /// Runs a schedule through the first worker that answers, the Master's first:

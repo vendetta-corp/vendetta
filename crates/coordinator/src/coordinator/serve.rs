@@ -1090,7 +1090,14 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
             params["method"].as_str().unwrap_or_default(),
             &params["params"],
         );
+        // What only shows a list never waits for it: an action says how long it may.
+        let most = Duration::from_millis(params["wait_ms"].as_u64().unwrap_or_default());
+        let most = most.min(super::joined::longest_wait());
+        if listing == "list_agents" {
+            coordinator.router.wait_for_agents(id, most);
+        }
         if super::joined::Joined::holds(listing, asked) {
+            (coordinator.joined).wait(coordinator, listing, most, |of| of != id);
             return Ok((coordinator.joined).others(coordinator, id, listing, asked));
         }
         return (coordinator.router).handle(id, !contained, method, params);
