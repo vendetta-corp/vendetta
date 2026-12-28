@@ -1749,7 +1749,13 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         details.tap()
         XCTAssertTrue(pick.waitForExistence(timeout: 10))
-        for _ in 0..<4 where !pick.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !pick.isHittable { app.swipeUp(velocity: .slow) }
+        // Under the sheet's bar, which would take the tap, it reads hittable too.
+        let under = app.buttons["Done"].frame.maxY + 8 - settled(pick)
+        if under > 0 {
+            let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6))
+            low.press(forDuration: 0.05, thenDragTo: low.withOffset(CGVector(dx: 0, dy: under + 20)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         pick.tap()
         XCTAssertTrue(app.buttons["Other…"].waitForExistence(timeout: 5))
         keepsItsPlace(app, last: app.buttons["Other…"], by: -150)
