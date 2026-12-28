@@ -966,7 +966,10 @@ final class VendettaUITests: XCTestCase {
         let select = app.buttons["Select agents"]
         XCTAssertTrue(select.waitForExistence(timeout: 5))
         select.tap()
-        XCTAssertTrue(scroll(app) { onScreen(app, row) && row.isHittable })
+        // Clear of the bar that stands over the list's end, which would take the tap.
+        let bar = app.staticTexts["selection-count"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll(app) { onScreen(app, row) && row.isHittable && row.frame.maxY < bar.frame.minY })
         row.tap()
         app.buttons["selection-new-manager"].tap()
         let start = app.buttons["start-manager"]
