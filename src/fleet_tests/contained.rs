@@ -686,7 +686,7 @@ fn a_contained_worker_tells_a_manager_of_its_agents_team_updates_alone_and_quote
         let body = told
             .strip_prefix(vendetta_protocol::prompt_lines::TEAM_UPDATE)
             .unwrap_or_else(|| panic!("{told:.300}"))
-            .strip_prefix("\nAll of it as the made host \"lab\" sent it:\n")
+            .strip_prefix("\nAll that is quoted next, as the made host \"lab\" sent it:\n")
             .unwrap_or_else(|| panic!("{told:.600}"));
         let (quote, footer) = body.rsplit_once("\n\nYour reply to this update").unwrap();
         assert!(!footer.contains('\n'), "{footer}");

@@ -185,6 +185,13 @@ impl Log {
         self.change(chat, key, "text", text)
     }
 
+    /// Changes the words of a message that still waits, and what its row says besides, at once.
+    pub fn rewrite(&mut self, chat: &str, key: i64, text: &str, data: &str) -> Result<Row> {
+        self.disk.accepts()?;
+        let set = "text = ?3, rev = ?4, data = ?5";
+        self.update(chat, key, set, &[text, data])
+    }
+
     /// Gives a message that still waits its words and what its row says besides, at once; it waits
     /// for no reason any more.
     pub fn complete(&mut self, chat: &str, key: i64, text: &str, data: &str) -> Result<Row> {

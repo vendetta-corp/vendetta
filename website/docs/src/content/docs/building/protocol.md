@@ -790,6 +790,8 @@ quiet or not: Telegram and Discord get it without a sound, and the apps no push.
   so an update that joins a running turn never makes it quiet. A quiet schedule's
   run marks its turn too, through `quiet_schedule`, and the entry then carries
   `quiet_schedule: true` (present only when true): that turn's reply is quiet and no routine team update.
+- Updates that wait for a manager whose messages are saved go as one message, in one turn. It leaves out members
+  that manager deleted or released meanwhile, and what else no longer stands; with nothing left it is `cancelled`.
 - It stays true through that turn and after it ends, until the agent's next turn
   starts: the first listing showing it running after one showed that turn over.
 - It turns false at once when the agent flags the turn (`notify_reply`) while it runs (the entry
