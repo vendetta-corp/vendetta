@@ -26,6 +26,8 @@ test("Escape leaves the model being typed, and only then the window", async () =
   const { user } = await openApp("#/topic/t4");
   const window = within(await openAbout(user, "Checkout copy"));
   const model = await window.findByRole("combobox", { name: "Switch model" });
+  // It stands still until what its provider takes was read.
+  await waitFor(() => expect(model).toBeEnabled());
   await user.selectOptions(model, "Other…");
   const field = window.getByRole("textbox", { name: "Model name" });
   await waitFor(() => expect(field).toHaveFocus());
