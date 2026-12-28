@@ -37,7 +37,7 @@
 [before]
 # In this order. These two before itest: a GitHub job builds them while another still builds that.
 harness-echo = "cargo build --profile itest --locked -p vendetta-harness --example harness-echo"
-test-binary = "cargo test -p vendetta-telegram -p vendetta-chat-router --lib --locked --no-run"  # the chat smokes' unit-test executables
+test-binary = "cargo test -p vendetta-telegram -p vendetta-discord -p vendetta-chat-router --lib --locked --no-run"  # the chat smokes' unit-test executables
 itest = "python3 tests/fixtures/itest_build.py"  # test-hooks: the fake provisioner (tests/fixtures/build.py), the stand-in microphone
 sandbox = "python3 tests/fixtures/sandbox_build.py"  # the image's binaries, built in its base
 hud = "cargo build --profile itest --locked -p vendetta-hud"
@@ -1195,6 +1195,13 @@ run = "python3 tests/claude_saved.py 30"
 tier = "nightly"
 paths = ["src/control/methods/conversation/inbox.rs", "src/control/methods/launch.rs", "src/control/methods/handoff.rs", "crates/agents/src/agents/launch.rs", "plugins/app/src/app_server/starting.rs", "crates/agents/src/agents/message_log/**", "crates/chat-router/src/owed.rs", "crates/chat-router/src/input/sending.rs", "crates/chat-router/src/targets.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/claude_saved.py"]
 before = ["itest"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/chat_saved.py"
+tier = "nightly"
+paths = ["src/control/methods/conversation/inbox.rs", "crates/chat-router/src/album.rs", "crates/chat-router/src/owed.rs", "crates/chat-router/src/router/tick.rs", "crates/chat-router/src/input/sending.rs", "plugins/telegram/src/telegram.rs", "plugins/discord/src/discord/**", "tests/claude_saved.py", "tests/chat_saved.py"]
+before = ["itest", "test-binary"]
 needs = "claude"
 
 [[test]]

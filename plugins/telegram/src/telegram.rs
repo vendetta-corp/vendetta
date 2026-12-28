@@ -81,6 +81,10 @@ impl Telegram {
             "Telegram owner must be a positive numeric user ID"
         );
         let token = settings.token.load(&stop)?;
+        #[cfg(test)]
+        if let Ok(api) = std::env::var("VENDETTA_CHAT_SAVED_API") {
+            return Self::connect_for_test(settings, stop, &api, &token);
+        }
         let mut client = Self::new(BotClient::new(token, stop)?, settings.owner_id)?;
         client.verify_identity()?;
         Ok(client)

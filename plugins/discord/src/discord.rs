@@ -150,6 +150,10 @@ impl Discord {
     pub(crate) fn connect(settings: &DiscordSettings, stop: Arc<AtomicBool>) -> Result<Self> {
         check_stop(&stop)?;
         let token = settings.token.load(&stop)?;
+        #[cfg(test)]
+        if let Ok(api) = std::env::var("VENDETTA_CHAT_SAVED_API") {
+            return Self::connect_for_test(settings, stop, &api, &token);
+        }
         let mut client = Self::new(settings, token, stop)?;
         client.verify_identity()?;
         let response = client.request("GET", "/gateway/bot", None, true)?;

@@ -301,6 +301,9 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 A message sent while Vendetta can't reach its agents, as when a computer's connection just
 dropped, waits and says so. It goes by itself, once and in the order you sent it, also after
 the messaging service restarts. `/stop`, or Stop in the apps, takes it back before it goes.
+On Telegram and Discord, a message that Vendetta was still passing on as it ended is read there
+again and goes once. If it is gone there (you deleted it, or Telegram dropped it after a day), the
+chat asks you to send it again.
 A message to a deleted chat is refused.
 
 ## Stopping and deleting
