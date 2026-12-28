@@ -70,8 +70,14 @@ pub trait Handle: crate::people::handle::Handle {
         provider: &str,
         chat: &str,
         conversation: &str,
-        words: &str,
+        args: &Value,
+        waits: bool,
     ) -> Result<bool>;
+    /// The launch of `chat` in a sandbox, whose first message is saved: told that its agent runs,
+    /// else the message ends with it.
+    fn launching_in_sandbox(&self, chat: &str) -> Box<dyn FnOnce()>;
+    /// Waits a while for that message to go, and says in the launch's `receipt` what became of it.
+    fn first_went_in_sandbox(&mut self, chat: &str, manager: bool, receipt: &mut Value);
     /// `deliver_first` of one saved so; none for any other.
     fn first_for_sandbox(&mut self, args: &Value) -> Result<Option<Value>>;
     fn place_attach(&self, cwd: &str, project: &str, command: &[&str]) -> Result<()>;

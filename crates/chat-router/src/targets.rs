@@ -6,8 +6,7 @@ use vendetta_protocol::{ResumedReadiness, resumed_agent_readiness};
 
 /// How often a prompt to a chat history lists as running looks for its
 /// agent again, and how long it waits between looks, before refusing.
-const RUNNING_RETRIES: u32 = 5;
-const RUNNING_RETRY_DELAY: Duration = Duration::from_millis(200);
+pub(super) const STARTING: &str = "its agent is starting";
 const UNCHECKED_WORKER: &str =
     "Which worker this chat's agent runs on can't be checked now. Send it again shortly";
 
@@ -465,7 +464,8 @@ impl Router {
             Some(agent) => (unique(&agents, agent) && (exiting || waiting::stopping(agent)))
                 .then(|| agent.clone()),
             None if self.partial_listing || self.unnamed(index) => None,
-            None => match self.exit_entry(&key)? {
+            // Also where it is not known to have ended: its worker finds out.
+            None => match self.history_entry(&key, |entry| entry["saves_messages"] == true)? {
                 Some(entry) => listed_agent(&entry)?,
                 None => None,
             },
@@ -503,7 +503,7 @@ impl Router {
         );
         let key = topic.conversation_key.clone();
         let provider = topic.provider.clone();
-        let mut live = self
+        let live = self
             .discover()?
             .iter()
             .any(|agent| agent.conversation_key == key);
@@ -520,20 +520,9 @@ impl Router {
         // that briefly lost the agent's session. The running agent gets the
         // message; it is never resumed, nor the message refused.
         if !live && self.history_running(&key)? {
-            for _ in 0..RUNNING_RETRIES {
-                std::thread::sleep(RUNNING_RETRY_DELAY);
-                live = self
-                    .discover()?
-                    .iter()
-                    .any(|agent| agent.conversation_key == key);
-                if live {
-                    break;
-                }
-            }
-            ensure!(
-                live,
-                "This chat's agent is running, but Vendetta could not reach it just now. Send it again"
-            );
+            return Err(waiting::NotYet::because(
+                "its agent runs, and Vendetta can't reach it this moment",
+            ));
         }
         if live {
             let agent = self.target(&key, false)?;
@@ -551,10 +540,9 @@ impl Router {
                 previous_process,
             }) = &self.state.topics[index].pending
             {
-                ensure!(
-                    sequence > *previous && agent.process_key != *previous_process,
-                    "The agent is still being restored. Send it again once it runs"
-                );
+                if sequence < *previous || agent.process_key == *previous_process {
+                    return Err(waiting::NotYet::because(STARTING));
+                }
                 self.state.topics[index].pending = None;
                 self.save()?;
             }
@@ -565,13 +553,12 @@ impl Router {
             self.follow(index, &agent)?;
             return Ok(agent);
         }
-        ensure!(
-            matches!(
-                self.state.topics[index].pending,
-                None | Some(Pending::Input { .. })
-            ),
-            "The agent was being restored, and it is not known whether it runs. Send it again once it does"
-        );
+        match self.state.topics[index].pending {
+            None | Some(Pending::Input { .. }) => {}
+            // Whether that launch came is not known: never another beside it.
+            Some(Pending::Resume { .. }) => return Err(waiting::NotYet::because(STARTING)),
+            _ => anyhow::bail!("An earlier operation is unresolved"),
+        }
         let history = self.call("list_history", json!({"conversation_key": key}))?;
         let entries = history["entries"]
             .as_array()
@@ -582,9 +569,13 @@ impl Router {
         let Some(entry) = matching.next() else {
             // Another worker's, while this one can't see that worker: not gone,
             // only out of reach, so never the advice to delete it.
-            if let Some((why, once)) = self.worker_away(&key) {
-                let sentence = format!("{why}. Send it again once {once}");
-                return Err(sandboxes::SandboxRefused::new(&sentence).into());
+            if let Some((why, _)) = self.worker_away(&key) {
+                return Err(waiting::NotYet::because(&why));
+            }
+            if history["incomplete"] == true {
+                return Err(waiting::NotYet::because(
+                    "what its agent runs on can't be reached this moment",
+                ));
             }
             let process_key = self.state.topics[index].process_key.clone();
             let sentence = self.ended_sentence(&process_key);
@@ -594,6 +585,10 @@ impl Router {
             matching.next().is_none(),
             "Saved conversation is ambiguous; select its exact transcript locally"
         );
+        // Someone else restores it. A start that never comes is not waited for.
+        if entry["resumed"] == true && !self.waited_long(&key) {
+            return Err(waiting::NotYet::because(STARTING));
+        }
         ensure!(
             entry["provider"] == provider
                 && entry["exited"] == true
@@ -749,10 +744,9 @@ impl Router {
                     }
                 }
             }
-            ensure!(
-                Instant::now() < deadline,
-                "The restored agent was not ready in time. Send it again once it is"
-            );
+            if Instant::now() >= deadline {
+                return Err(waiting::NotYet::because(STARTING));
+            }
             std::thread::sleep(
                 Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
             );

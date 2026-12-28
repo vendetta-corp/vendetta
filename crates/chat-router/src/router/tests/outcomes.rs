@@ -866,6 +866,10 @@ fn send_now_leaves_running_the_turn_that_already_took_the_message() {
             "after_turn",
             "already took an earlier message; this one goes when it ends",
         ),
+        (
+            "transcribing",
+            "is being transcribed. Your message still waits",
+        ),
     ] {
         let (_directory, harness, mut router) = platform_fixture("running", true);
         router.tick().unwrap();

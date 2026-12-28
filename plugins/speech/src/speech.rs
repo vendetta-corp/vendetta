@@ -16,7 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Caller, MethodDeclaration, PeopleDeclaration, ServiceDeclaration};
-use vendetta_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, TOTAL_TIME, Transcriber};
+use vendetta_transcription::{
+    Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, NotHeard, TOTAL_TIME, Transcriber,
+};
 use vendetta_voice::{CHUNK_CHARS, Reading, Voice};
 
 /// Readings one caller holds open, and how long one may sit unused.
@@ -238,8 +240,13 @@ impl Speech {
         let bytes = STANDARD
             .decode(request.audio)
             .map_err(|_| anyhow!("audio must be base64"))?;
-        let transcript =
-            transcriber.transcribe_up_to(Audio::from_bytes(bytes)?, request.max_seconds, stop)?;
+        let transcript = Audio::from_bytes(bytes)
+            .map_err(|error| anyhow!("{}{error:#}", NotHeard::CODE))
+            .and_then(|audio| transcriber.transcribe_up_to(audio, request.max_seconds, stop))
+            .map_err(|error| match NotHeard::of(&error) {
+                Some(why) => anyhow!("{}{why}", NotHeard::CODE),
+                None => error,
+            })?;
         Ok(json!({"text": transcript.text, "seconds": transcript.seconds, "cut": transcript.cut}))
     }
 

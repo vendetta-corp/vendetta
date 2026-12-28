@@ -999,6 +999,7 @@ delivered, not done. Provider permission and approval dialogs are for
 the owner alone: report them, never answer them. Answer an agent's
 question only within the task it was given or the owner's instructions.
 
+A message with submitted: true was taken, also while its delivery is waiting.
 A refused write prints its JSON with rejected: true and a reason, does
 nothing, and exits 1, as errors do. Exit 2 means the outcome is uncertain:
 the worker may have acted. Inspect the agent before deciding again; never
@@ -1038,7 +1039,7 @@ Options:
 
 ```text
 Prints the `list_agents` answer as JSON:
-{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, compacting_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, log_chat, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, takes_given, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}], partial}
+{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, compacting_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, log_chat, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, saves_voice, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, takes_given, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}], partial}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1138,7 +1139,7 @@ Options:
 
 ```text
 Prints the `list_history` answer as JSON:
-{deleted: [{conversation_key}], entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, closed, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, detail, early_keys, ephemeral, exited, id, kept, log_chat, managed, manager, managers, master, muted, named, observed, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, takes_given, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
+{deleted: [{conversation_key}], entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, closed, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, deletion: {asked_ms, computer, reason, state}, detail, early_keys, ephemeral, exited, id, kept, log_chat, managed, manager, managers, master, muted, named, observed, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, saves_voice, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, takes_given, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1465,7 +1466,9 @@ Prints the `answer_agent_question` answer as JSON:
 
 ### `vendetta agent send`
 
-Submit a prompt (up to 64 KiB) to an idle, waiting, or running agent. Without TEXT, or with "-", reads it from stdin. An exited conversation is resumed first, once, and gets it once it takes input
+Submit a prompt (up to 64 KiB) to an idle, waiting, or running agent. Without TEXT, or with "-", reads it from stdin. An exited conversation is resumed for it.
+
+`submitted: true` and exit 0 mean it was taken, also with `delivery: "waiting"`: it is saved, `reason` says what it waits for (`ended`: the agent is being started), and the agent gets it by itself, once. Don't send it again; `vendetta agent wait` waits for the agent. An agent `list` or `history` gives without `saves_messages` gets it now or not at all, an exited one after up to two minutes in which it starts.
 
 ```text
 vendetta agent send [OPTIONS] <AGENT> [TEXT]
@@ -1590,7 +1593,7 @@ Options:
 
 ```text
 Prints the `wait_for_agent` answer as JSON:
-{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, compacting_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, saves_messages, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, takes_given, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
+{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, compacting_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, saves_messages, saves_voice, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, takes_given, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
 ```
 
 ### `vendetta agent create`

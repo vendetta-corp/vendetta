@@ -225,6 +225,35 @@ fn x_on_an_exited_conversation_confirms_then_deletes_only_it_and_esc_sends_nothi
     assert!(app.history.iter().all(|entry| !entry.exited));
 }
 
+/// An agent's chat may be bound while the owner is asked: refused for that, the deletion is asked
+/// about again. Any other refusal only says why.
+#[test]
+fn a_deletion_whose_chats_changed_is_asked_about_again() {
+    use vendetta_protocol::rpc::deletions::CHATS_CHANGED;
+    for (refusal, again) in [(CHATS_CHANGED, true), ("It is kept", false)] {
+        let flow = Flow::new();
+        let mut app = history_app();
+        app.update_history(vec![archived(&app.panes[1])]);
+        app.focus = Focus::History;
+        app.select_position(0);
+        flow.worker
+            .answer("delete_selection", move |_| Err(refusal.into()));
+        flow.key(&mut app, KeyCode::Char('x'));
+        flow.key(&mut app, KeyCode::Enter);
+        flow.deleted(&mut app);
+        assert_eq!(matches!(app.mode, Mode::Kill { .. }), again, "{refusal}");
+        assert_eq!(app.error.contains(refusal), !again, "{}", app.error);
+        assert_eq!(app.history.len(), 1, "nothing was deleted");
+        if again {
+            flow.worker.answer("delete_selection", |_| Ok(json!({})));
+            flow.key(&mut app, KeyCode::Enter);
+            flow.deleted(&mut app);
+            assert_eq!(flow.worker.calls_of("delete_selection").len(), 2);
+            assert!(app.history.is_empty(), "{}", app.error);
+        }
+    }
+}
+
 /// Three exited conversations in the history, which the worker resumes and
 /// deletes, and their sessions as the list shows them.
 fn exited_three(flow: &Flow) -> (App, Vec<vendetta_protocol::history::Entry>) {

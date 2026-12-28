@@ -23,7 +23,13 @@ impl Router {
         let ordinary_prompt = target.ordinary_prompt;
         let restore_prompt = ordinary_prompt && self.state.topics[index].session_known;
         if restore_prompt && initial.is_none() {
-            let ended = self.ended_target(index, update);
+            let ended = self.ended_target(index, update).map_err(waiting::unsent);
+            if ended
+                .as_ref()
+                .is_err_and(|error| waiting::passes(error).is_some())
+            {
+                return ended;
+            }
             if let Some(agent) = self.input_preflight(update, ended)? {
                 if self.state.topics[index].cursor.is_none()
                     && self.state.topics[index].pending.is_none()
@@ -40,23 +46,28 @@ impl Router {
         }
         let agent =
             if restore_prompt {
-                match self.prompt_target(
-                    index,
-                    update.sequence,
-                    crate::timer("RESUME_READY", Duration::from_secs(30)),
-                    update
-                        .album_target
-                        .as_ref()
-                        .map(|(_, process)| process.as_str()),
-                ) {
+                match self
+                    .prompt_target(
+                        index,
+                        update.sequence,
+                        crate::timer("RESUME_READY", Duration::from_secs(30)),
+                        update
+                            .album_target
+                            .as_ref()
+                            .map(|(_, process)| process.as_str()),
+                    )
+                    .map_err(waiting::unsent)
+                {
                     Ok(agent) => agent,
                     Err(error) if error.is::<idle_timeout::ResumeNotReady>() => {
                         let process = error.downcast::<idle_timeout::ResumeNotReady>().unwrap().0;
                         return done(self.hold_resume_prompt(update, &key, process));
                     }
-                    Err(error) if self.unlisted(&error) && !self.restores_for(index, update) => {
+                    Err(error) if self.unlisted(&error) => {
                         return self.input_preflight(update, Err(error));
                     }
+                    // It waits (`release_known`).
+                    Err(error) if waiting::passes(&error).is_some() => return Err(error),
                     Err(error) => return done(self.rejected_by(
                         update,
                         Refusal::ResumeFailed,
@@ -432,16 +443,8 @@ impl Router {
         }
         // Voice is transcribed off this thread, with any spoken marks; the
         // input comes back here once it is, for the agent it was meant for.
-        let carries_voice = update.voice.is_some()
-            || std::iter::once(update)
-                .chain(&update.album)
-                .any(|member| member.reply_voice.is_some());
-        if (carries_voice && update.heard_voice.is_none())
-            || update
-                .marks
-                .as_ref()
-                .is_some_and(crate::marks::Pending::awaiting)
-        {
+        // Saved, it goes at once, and is transcribed while it waits.
+        if !saved && hearing::has_unheard(update) {
             return done(self.start_spoken(
                 update,
                 &key,

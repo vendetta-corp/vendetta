@@ -3,6 +3,44 @@
 use super::*;
 use crate::app::live_log::{KeptChat, ReadTo, RowRead};
 
+/// Given while the app was off: no message brought what it links.
+#[test]
+fn a_reply_read_from_the_log_gets_the_files_it_links_on_this_computer_alone() {
+    let (_directory, hub, mut app) = hub();
+    let files = tempfile::tempdir().unwrap();
+    let plot = files.path().join("plot.png");
+    fs::write(&plot, png(3, 2)).unwrap();
+    let text = format!("Here: ![plot]({})", plot.display());
+    let mut row: vendetta_protocol::rpc::chat_log::LogRow = serde_json::from_value(json!({
+        "chat": "log", "key": 1, "n": 1, "rev": 1, "kind": "reply", "at_ms": 1000, "text": text,
+    }))
+    .unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let own = conversation("one");
+    let elsewhere = vendetta_protocol::worker_key("0123456789abcdef", &own).unwrap();
+    let boxed = vendetta_protocol::sandbox_key("box", &own).unwrap();
+    // Said an hour before the file was written, the reply meant another at its path.
+    let hour = 3_600_000;
+    for (key, ago, kept) in [
+        (elsewhere, 0, 0),
+        (boxed, 0, 0),
+        (own.clone(), hour, 0),
+        (own, 0, 1),
+    ] {
+        row.at_ms = now - ago;
+        let topic = app.create("✓ shop / One", None).unwrap().thread;
+        hub.lock().set_chats(vec![BoundChat {
+            topic: topic.clone().unwrap(),
+            conversation_key: key.clone(),
+            ..Default::default()
+        }]);
+        let read = || hub.log_message(&hub.lock(), &topic, &row).unwrap();
+        assert!(read().blobs.is_empty());
+        app.new_tick();
+        assert_eq!(read().blobs.len(), kept, "{key}");
+    }
+}
+
 struct Desk {
     _directory: tempfile::TempDir,
     hub: Arc<Hub>,

@@ -1112,6 +1112,22 @@ impl Transport for App {
         vendetta_transcription::Audio::from_bytes(bytes.to_vec())
     }
 
+    fn keep_recordings(&mut self, message_id: &str, voices: &[String]) {
+        if let Err(error) = self.hub.media().await_words(message_id, voices) {
+            eprintln!("app: a recording was not marked as needed: {error:#}");
+        }
+    }
+
+    fn let_go_recordings(&mut self, message_id: &str) {
+        if let Err(error) = self.hub.media().have_words(message_id) {
+            eprintln!("app: a recording was not let go: {error:#}");
+        }
+    }
+
+    fn kept_recordings(&mut self) -> Vec<String> {
+        self.hub.media().awaiting_words()
+    }
+
     fn send_image(
         &mut self,
         destination: &Destination,
@@ -1126,6 +1142,7 @@ impl Transport for App {
         self.quiet = false;
         self.routine = false;
         self.flagged = false;
+        self.copy_linked();
     }
 
     fn max_file_bytes(&self) -> Option<u64> {

@@ -131,9 +131,10 @@ public_url = "wss://example.invalid:{port}/v1"
 
     def transcript():
         read = run([*inside, 'sh', '-c', 'cat "$CLAUDE_CONFIG_DIR"/projects/*/*.jsonl'])
-        # Vendetta names a new chat after its first message, with a command of its own.
+        # Vendetta names each new chat after its first message, with a command of its own. The renames
+        # among the numbered messages are the device's.
         return [line for line in read.stdout.splitlines()
-                if not (f'SAVEDMSG {FIRST}' in line and '<command-name>/rename' in line)]
+                if not ('<command-name>/rename' in line and re.search(rf'SAVEDMSG {FIRST // 100}\d\d', line))]
 
     def records(numbers):
         """What the transcripts have of these messages, which are this test's own."""
@@ -342,6 +343,36 @@ public_url = "wss://example.invalid:{port}/v1"
         wait(by_another, lambda: f'the new agent got no message: {cut_log()}\n{told()}', timeout=120, step=1)
         assert by_another() == 1, by_another()
         print('PASS an agent created there gets its first message when the command that made it ends first', flush=True)
+
+        # The owner's own command makes a chat and a manager there; the host's worker dies once each
+        # one's message is in its log, before anything took it.
+        making = [str(binary), '--config', str(config), 'agent', 'create', '--provider', 'claude', '--cwd', str(repo),
+                  '--project', NAME]
+        for number, asked in ((FIRST + 6, ('--prompt',)), (FIRST + 7, ('--manager', '--task'))):
+            def saved_as():
+                rows = log_rows(state, scratch / 'log-made') or ()
+                return next((row[2] for row in rows if f'SAVEDMSG {number}' in row[1]), None)
+            command = subprocess.Popen([*making, *asked, f'SAVEDMSG {number}'], env=env, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True)
+            try:
+                wait(saved_as, told, timeout=120, step=.02)
+                kill('worker')
+                said = command.communicate(timeout=120)[0]
+            finally:
+                if command.poll() is None:
+                    command.kill()
+            # The launch may have ended with the worker: then it says so, and nothing got it.
+            end = wait(lambda: saved_as() if saved_as() not in ('waiting', 'given') else None,
+                       lambda: f'{number}: {saved_as()} {said}\n{told()}', timeout=240, step=1)
+            taken = len(heard(transcript())[number])
+            right = {'read': taken == 1, 'may_have_arrived': taken <= 1, 'refused': taken == 0}
+            assert right.get(end), (number, end, taken, said)
+            print(f'PASS a create by command there, cut short: {end}, taken {taken}', flush=True)
+        made = run([*making, '--manager', '--task', f'SAVEDMSG {FIRST + 8}'], env=env, timeout=240)
+        receipt = json.loads(made.stdout)
+        assert receipt['saved'] and (receipt.get('briefed') or receipt.get('brief_held')), receipt
+        wait(lambda: len(heard(transcript())[FIRST + 8]) == 1, told, timeout=120, step=1)
+        print('PASS a manager made there by command gets its brief, saved on the host', flush=True)
     except BaseException:
         print(told(), flush=True)
         raise

@@ -690,6 +690,16 @@ impl Transport for FakeTransport {
         self.0.lock().lost.push(request.into());
         Ok(true)
     }
+    fn keep_recordings(&mut self, message_id: &str, voices: &[String]) {
+        let mut harness = self.0.lock();
+        harness.recordings.insert(message_id.into(), voices.into());
+    }
+    fn let_go_recordings(&mut self, message_id: &str) {
+        self.0.lock().recordings.remove(message_id);
+    }
+    fn kept_recordings(&mut self) -> Vec<String> {
+        self.0.lock().recordings.keys().cloned().collect()
+    }
     fn download_voice(
         &mut self,
         voice: &vendetta_media::RemoteVoice,

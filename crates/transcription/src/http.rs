@@ -133,8 +133,11 @@ fn try_upload(
         let error = anyhow!("Transcription service rejected the request (HTTP {status})");
         return Err(if matches!(status, 408 | 429 | 500..=599) {
             Failure::Transient(error)
-        } else {
+        } else if matches!(status, 401 | 403) {
+            // Once its login is set right, it goes.
             Failure::Final(error)
+        } else {
+            Failure::Final(crate::NotHeard::new(error.to_string()).into())
         });
     }
     let reader = response

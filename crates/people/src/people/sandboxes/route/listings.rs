@@ -181,6 +181,7 @@ fn agent_entry(
     let saves = saved::saves(link, &entry);
     wrap(&name, &mut entry);
     entry["saves_messages"] = json!(saves);
+    entry["saves_voice"] = json!(saves);
     entry["id"] = json!(control.sandbox_handle(Target {
         sandbox: name.clone(),
         key: inner,
@@ -504,6 +505,7 @@ fn history_entry(
     let saves = saved::saves(link, &entry);
     wrap(&name, &mut entry);
     entry["saves_messages"] = json!(saves);
+    entry["saves_voice"] = json!(saves);
     entry["id"] = json!(control.sandbox_handle(Target {
         sandbox: name.clone(),
         key: inner_conversation,

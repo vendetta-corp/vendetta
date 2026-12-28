@@ -554,48 +554,40 @@ fn a_chat_that_cannot_continue_says_why_before_anything_is_sent() {
 }
 
 #[test]
-fn a_prompt_to_another_workers_chat_out_of_reach_says_so_and_never_to_delete_it() {
+fn a_prompt_to_another_workers_chat_out_of_reach_waits_and_is_never_told_to_delete_it() {
     let (_directory, harness, mut router) = fixture("idle");
     orphan(&harness, &mut router);
     router.state.topics[0].conversation_key =
         vendetta_protocol::worker_key("00112233aabbccdd", "vendetta:conversation:v1/3:omp/3:abc")
             .unwrap();
     router.persist().unwrap();
+    (router.passing_wait, router.retry_after) = (Duration::ZERO, Duration::ZERO);
     update(&mut router, &harness, 1, "hello", false);
     router.tick().unwrap();
-    let texts = sent_texts(&harness);
-    assert_eq!(
-        texts,
-        [
-            "Nothing was submitted and this prompt will not be replayed. This chat's agent runs on another worker, and this one has no link to the coordinator now. Send it again once it is linked"
-        ]
-    );
+    let why = |router: &Router| {
+        let held = router.held_prompts.values().next().unwrap();
+        held.wait.why.clone().unwrap()
+    };
+    assert!(why(&router).contains("this one has no link to the coordinator now"));
     // Linked, unable to tell whether that worker is: it may be down, never "delete it".
     harness.lock().linked = true;
-    update(&mut router, &harness, 2, "again", false);
     router.tick().unwrap();
-    assert!(
-        sent_texts(&harness)
-            .last()
-            .unwrap()
-            .contains("it may be down")
-    );
+    assert!(why(&router).contains("it may be down"));
     // Where the coordinator answers: that worker, by name, is not linked.
-    harness.lock().workers = Some(json!({"workers": [
-        {"id": "00112233aabbccdd", "name": "b", "state": "unreachable"}]}));
-    update(&mut router, &harness, 3, "once more", false);
+    let b =
+        |state| Some(json!({"workers": [{"id": "00112233aabbccdd", "name": "b", "state": state}]}));
+    harness.lock().workers = b("unreachable");
     router.tick().unwrap();
+    assert!(why(&router).contains("runs on worker b, which can't be reached now"));
+    let texts = sent_texts(&harness);
     assert!(
-        sent_texts(&harness)
-            .last()
-            .unwrap()
-            .contains("runs on worker b, which can't be reached now")
+        texts.iter().all(|text| text.contains("goes once it can")),
+        "{texts:?}"
     );
     // That worker linked, its listings lack it: gone.
-    harness.lock().workers = Some(json!({"workers": [
-        {"id": "00112233aabbccdd", "name": "b", "state": "linked"}]}));
-    update(&mut router, &harness, 4, "and again", false);
+    harness.lock().workers = b("linked");
     router.tick().unwrap();
+    assert!(router.held_prompts.is_empty());
     assert!(
         sent_texts(&harness)
             .last()

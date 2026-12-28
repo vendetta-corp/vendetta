@@ -4,6 +4,7 @@
 use super::{Hub, State, transport::entry_message};
 use crate::{app_wire as wire, media_store::Carried};
 use serde_json::json;
+use std::path::Path;
 use vendetta_protocol::rpc::chat_log::LogRow;
 
 /// Whether `worker` is a person who shares chats, whose log is read at theirs.
@@ -51,6 +52,9 @@ fn carry(message: &mut wire::Message, carried: Carried, stored: bool) {
     }
 }
 
+/// How many replies wait at most to have what they link copied: a page and more.
+const MAX_LINKED: usize = 256;
+
 impl Hub {
     /// Notes what the owner's message `id` carried, once it names the row it became: the row then
     /// shows it.
@@ -75,6 +79,41 @@ impl Hub {
             };
             eprintln!("What a message carried was not noted for its row: {error:#}");
         }
+    }
+
+    /// Has the router copy what a reply of an agent of this computer links and no message brought, as
+    /// one given while the app was off. A sandbox's paths name nothing here.
+    fn want_linked(&self, state: &State, topic: Option<&str>, entry: &crate::HistoryEntry) {
+        let own = |topic: &&str| {
+            let key = state.conversation_keys.get(*topic);
+            key.is_some_and(|key| vendetta_protocol::conversation_identity(key).is_some())
+        };
+        let (Some(topic), Some(anchor)) = (topic.filter(own), &entry.anchor) else {
+            return;
+        };
+        let mut files = vendetta_chat_router::replies::reply_files(&entry.text, Path::new(""));
+        let media = self.media();
+        files.retain(|path| {
+            path.is_absolute() && media.exported(Some(topic), anchor, path).is_none()
+        });
+        drop(media);
+        if files.is_empty() {
+            return;
+        }
+        let mut linked = self.linked.lock().unwrap();
+        let known = |(of, known): &(String, crate::HistoryEntry)| {
+            of == topic && known.anchor == entry.anchor
+        };
+        if linked.len() >= MAX_LINKED || linked.iter().any(known) {
+            return;
+        }
+        let entry = crate::HistoryEntry {
+            files,
+            ..entry.clone()
+        };
+        linked.push_back((topic.to_owned(), entry));
+        drop(linked);
+        self.input_queued();
     }
 
     /// What `row` draws; none where it draws no message. `topic` is the app's own chat of the same
@@ -107,6 +146,7 @@ impl Hub {
             crate::router::read_sender_line(&mut entry, state.me.as_deref());
         }
         // With no chat here none is known: no topic would be the root chat.
+        self.want_linked(state, topic.as_deref(), &entry);
         let files = (entry.anchor.as_ref().zip(topic.as_deref()))
             .map(|(anchor, topic)| self.media().reply_files(Some(topic), anchor))
             .unwrap_or_default();

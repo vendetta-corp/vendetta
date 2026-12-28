@@ -1141,7 +1141,7 @@ escaped) that `media` grants and the URL serves as `text/vtt; charset=utf-8`;
 
 The server keeps every photo the app shows, the agent's and the owner's, every
 video, audio file, and document, and the owner's voice notes and spoken marks' clips, as a
-private copy named by its SHA-256 (2 GiB and 512 files in all,
+private copy named by its SHA-256 (2 GiB and 2,048 files in all,
 the oldest removed first). Their blob IDs, `m-` and 32 hex digits, survive
 restarts, and always show what the message first showed, whatever happens to
 the file later; the owner's voice recordings have `v-` IDs instead, so they stay
@@ -1311,7 +1311,9 @@ voice notes, with `duration` in seconds):
 Before the prompt goes, the server transcribes the clips with the configured
 `[plugins.speech.transcription]`, two at a time across every chat, with the same checks of the
 audio and its text as a voice note. Other chats are served meanwhile; the same
-chat's later messages wait and go after it, in order. A restart meanwhile rejects
+chat's later messages wait and go after it, in order. To an agent that saves voice (`saves_voice`,
+[control protocol](protocol.md)) it is `accepted` at once, as a voice note is, waits in the agent's log through restarts,
+and lets later messages go ahead once speech was away for two minutes. For any other agent a restart meanwhile rejects
 the send with a notice, and reports the messages waiting behind it as unsent. Each clip keeps the transcriber's own deadline,
 and the whole send has 600 s from the first clip's start. Once every transcript is
 in, the agent is checked again, as after a voice note. Any failure, a changed agent,

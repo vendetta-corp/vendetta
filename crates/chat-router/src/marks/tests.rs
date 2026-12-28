@@ -205,6 +205,40 @@ fn spoken_notes_and_messages_render_and_read_back() {
     }
 }
 
+/// Its spoken notes still to be transcribed, a marked send reads back as its marks.
+#[test]
+fn a_block_without_its_spoken_words_reads_back() {
+    let clip = |mark| Clip {
+        mark: Some(mark),
+        voice: vendetta_media::RemoteVoice {
+            id: "clip".into(),
+            unique_id: "clip".into(),
+            size: None,
+            duration: 1,
+        },
+    };
+    let mut marks = sample();
+    marks[1].note.clear();
+    let pending = Pending {
+        marks: marks.clone(),
+        items: items(),
+        pictures: vec![vec![1], vec![3]],
+        clips: vec![clip(2), clip(3)],
+        heard: None,
+    };
+    let block = pending.block_to_hear(|_| "clip".into()).text;
+    // A log may trim what a line ends with.
+    for block in [
+        block.as_str(),
+        &block.replace("Spoken note: ", "Spoken note:"),
+    ] {
+        let read = parse(block).unwrap_or_else(|| panic!("{block}"));
+        assert_eq!(read.marks[1], marks[1]);
+        assert_eq!(read.marks[2].note, marks[2].note);
+        assert!(read.voice.notes.is_empty());
+    }
+}
+
 #[test]
 fn reads_the_block_back() {
     let marks = sample();

@@ -29,6 +29,7 @@ mod joined;
 mod joins;
 mod leases;
 mod links;
+mod lists_of_others;
 mod master;
 mod message_logs;
 mod model_choice;
@@ -67,6 +68,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_base::link::lists::LISTS;
 use vendetta_base::link::{
     Link, drive,
     wire::{Line, Own},
@@ -669,7 +671,8 @@ impl StandIn {
         self.link_as(coordinator, LINK_PROTOCOL, answer, Tells::Agents)
     }
 
-    /// [`Self::link`], telling its other lists too.
+    /// [`Self::link`], telling its other lists too: the coordinator has the
+    /// first of each when this returns.
     pub(crate) fn link_listing(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
         self.link_as(coordinator, LINK_PROTOCOL, answer, Tells::Lists)
     }
@@ -774,11 +777,21 @@ impl StandIn {
         let (wake, woken) = Wake::new();
         let looked = Arc::new(AtomicUsize::new(0));
         let looks = Arc::<Looks>::default();
+        let listed = Arc::new(AtomicUsize::new(0));
         if tells == Tells::Lists {
             let (link, looks, lists) = (link.clone(), looks.clone(), lists.clone());
+            let listed = listed.clone();
             vendetta_instance::Builder::new()
                 .name("stand-in lists".into())
-                .spawn(move || tell_lists(&link, &looks, &mut |method, asked| lists(method, asked)))
+                .spawn(move || {
+                    tell_lists(&link, &looks, &mut |method, asked| {
+                        // Another look follows the last list's, once that is sent.
+                        if listed.fetch_add(1, Ordering::SeqCst) + 1 == LISTS.len() {
+                            looks.again("live");
+                        }
+                        lists(method, asked)
+                    })
+                })
                 .unwrap();
         }
         if tells != Tells::Nothing {
@@ -836,7 +849,14 @@ impl StandIn {
             looks,
             instance: self.instance.clone(),
         };
-        // Welcomed before the coordinator routes to it: answered, it does.
+        if tells == Tells::Lists {
+            wait(
+                || "its lists are not told".into(),
+                || (listed.load(Ordering::SeqCst) > LISTS.len()).then_some(()),
+            );
+        }
+        // Welcomed before the coordinator routes to it: answered, it does. What
+        // it told before is taken by then.
         linked.call("list_workers", json!({})).unwrap();
         linked
     }

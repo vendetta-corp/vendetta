@@ -550,6 +550,8 @@ pub(crate) struct Hub {
     taken: Mutex<Option<(&'static std::panic::Location<'static>, Instant)>>,
     /// Pinned photos and videos; taken after `state` when both are held.
     media: Mutex<crate::media_store::Store>,
+    /// Replies read from the log that link files no message brought: the router's tick copies them.
+    linked: Mutex<VecDeque<(String, crate::HistoryEntry)>>,
     /// Signalled on any new event, direct output, or input.
     pub changed: Condvar,
     /// The router's wakeup: input wakes it between its polls too.
@@ -597,6 +599,7 @@ impl Hub {
         let histories = histories::Histories::restarted(&persisted.topics);
         Ok(Self {
             taken: Mutex::new(None),
+            linked: Mutex::default(),
             state: Mutex::new(State {
                 epoch,
                 seq: 0,

@@ -1033,10 +1033,10 @@ pub(super) fn live_created(agent: &Value) -> Option<i64> {
         })
 }
 
-/// Whether a message its owner sends to this past conversation is saved, and starts it again.
+/// Whether a message its owner sends to this conversation is saved, and starts it again once it
+/// ended: right after a restart history has one that no listing does.
 fn saves_messages(entry: &history::Entry) -> bool {
-    entry.exited
-        && !entry.session_id.is_empty()
+    !entry.session_id.is_empty()
         && vendetta_agents::agents::message_log::inbox::saves(&entry.provider)
 }
 
@@ -1260,6 +1260,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                     && discovery::starting(entry.updated_ms, &entry.process_start),
                 resumed: control.resumed.contains(&id),
                 saves_messages: saves_messages(&entry),
+                saves_voice: saves_messages(&entry),
                 takes_given: takes_given(&entry),
                 named: names.contains_key(&conversation),
                 conversation_key: conversation,
@@ -1420,6 +1421,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
             resumed: control.resumed.contains(&id),
             saves_messages: saves_messages(&entry),
+            saves_voice: saves_messages(&entry),
             takes_given: takes_given(&entry),
             // The title is a name the owner gave the conversation.
             named: names.contains_key(&conversation),

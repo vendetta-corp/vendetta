@@ -203,15 +203,14 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     Ok(json!(wire::CreatedAgent { topic }))
 }
 
-/// Whether a new agent's computer may save its first message before anything starts: a manager's goes
-/// in its brief, another person's computer takes no more than its agent, and files are written on
+/// Whether a new agent's computer may save its first message, a manager's brief included, before
+/// anything starts: another person's computer takes no more than its agent, and files are written on
 /// another computer once the agent runs there.
 fn saves(arguments: &Value, manager: bool, first: &Prepared) -> bool {
     let place = arguments["place"].as_str().unwrap_or_default();
     let here = ["", vendetta_protocol::rpc::projects::HOST].contains(&place);
-    !manager
-        && arguments["person"].is_null()
-        && (first.prompt.is_some() || !first.images.is_empty())
+    arguments["person"].is_null()
+        && (manager || first.prompt.is_some() || !first.images.is_empty())
         && (first.written.is_empty() || here)
 }
 
@@ -606,11 +605,7 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
     };
     if !known {
         // Only its computer has it now.
-        let stands = match record.manager {
-            true => Stands::Not,
-            false => stands(shared, topic)?,
-        };
-        match stands {
+        match stands(shared, topic)? {
             Stands::Saved => shared.hub.lock().run_mut(topic).saved = true,
             Stands::Read => {
                 let _ = shared.hub.lock().end_start(topic);
@@ -651,7 +646,7 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
             }
         }
     }
-    let unsaved = !record.manager && {
+    let unsaved = {
         let state = shared.hub.lock();
         state.run(topic).and_then(Run::unsaved).is_some()
     };

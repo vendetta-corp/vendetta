@@ -1053,6 +1053,15 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             update_agent(entry)
             selected.append(entry)
         topic_checkpoint([(selected[0], 778), (selected[1], 779)])
+        # The app binds each new agent's chat by itself: one bound after X planned the
+        # deletion has the owner asked again, and this confirms what X showed.
+        def app_chats():
+            topics = [topic for path in notifications.glob("messaging-app-*.json")
+                      for topic in json.loads(path.read_text())["topics"]]
+            return {topic["conversation_key"] for topic in topics if topic.get("destination")}
+        wait_for(lambda: {lifecycle_key("conversation", entry["provider"], entry["session_id"])
+                          for entry in selected} <= app_chats(),
+                 "the app bound no chat to the lifecycle agents")
         open_history('tui.focus = "tree"\n')
         key("/")
         text(project)

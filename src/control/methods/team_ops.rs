@@ -376,25 +376,36 @@ impl Control {
         if caller == Some(manager) || joined.is_empty() {
             return Ok(result);
         }
-        // A manager that never took its brief gets it now, with its whole team.
-        let text = if change.briefed {
-            vendetta_agents::agents::teams::notice(&joined, &[])?
-        } else {
+        // A manager that never took its brief gets it now, with its whole team; a brief that still
+        // waits is written anew, and one on its way is followed by the change.
+        let saved = !change.briefed && super::conversation::inbox::brief_saved(manager);
+        let whole = |control: &mut Self, request: Option<&str>| {
             let team = vendetta_agents::agents::teams::current()
                 .members(manager)
                 .to_vec();
-            let project = self.known(&[manager.to_owned()]).remove(0).project;
-            let above = self.above(manager);
+            let project = control.known(&[manager.to_owned()]).remove(0).project;
+            let above = control.above(manager);
             vendetta_agents::agents::teams::brief(
                 &project,
-                &self.known(&team),
-                None,
+                &control.known(&team),
+                request,
                 above
                     .as_ref()
                     .map(|(listed, muted)| (listed.as_slice(), *muted)),
             )
         };
-        let told = if change.briefed {
+        if saved && super::conversation::inbox::brief_again(manager, |request| whole(self, request))
+        {
+            result["notified"] = json!(true);
+            return Ok(result);
+        }
+        let briefed = change.briefed || saved;
+        let text = if briefed {
+            vendetta_agents::agents::teams::notice(&joined, &[])?
+        } else {
+            whole(self, None)
+        };
+        let told = if briefed {
             self.tell_manager(manager, &text)
         } else {
             self.brief(manager, &text, None, &[])
@@ -402,7 +413,7 @@ impl Control {
         match told {
             None => {
                 result["notified"] = json!(true);
-                if !change.briefed {
+                if !briefed {
                     let _ = vendetta_agents::agents::teams::update(|teams| {
                         teams.mark_briefed(manager);
                         Ok(())
@@ -414,7 +425,7 @@ impl Control {
         Ok(result)
     }
 
-    /// Tells each of `keys` that manages a team and took its brief, but the
+    /// Tells each of `keys` that manages a team and has its brief, or gets it, but the
     /// caller, of its own team change: `text` given its key and whether it
     /// is muted. Once each, through `send_message`'s guards; a refusal is
     /// reported in `result`, never retried, and never undoes the change.
@@ -430,8 +441,7 @@ impl Control {
         let mut told = Vec::new();
         let mut errors = Vec::new();
         for key in keys {
-            let briefed = teams.managers.get(key).is_some_and(|team| team.briefed);
-            if !briefed || caller == Some(key.as_str()) {
+            if !has_brief(&teams, key) || caller == Some(key.as_str()) {
                 continue;
             }
             match self.tell_manager(key, &text(key, mutes.contains(key))) {
@@ -513,7 +523,7 @@ impl Control {
         let teams = vendetta_agents::agents::teams::current();
         let mut formers: HashMap<String, vendetta_agents::agents::teams::Listed> = HashMap::new();
         for (key, former) in &change.left {
-            if !teams.managers.get(key).is_some_and(|team| team.briefed) {
+            if !has_brief(&teams, key) {
                 continue;
             }
             if !formers.contains_key(former) {
@@ -918,4 +928,10 @@ impl Control {
             },
         )?)
     }
+}
+
+/// Whether `key` manages a team and took its brief, or has it saved for it.
+fn has_brief(teams: &vendetta_agents::agents::teams::Teams, key: &str) -> bool {
+    let team = teams.managers.get(key);
+    team.is_some_and(|team| team.briefed || super::conversation::inbox::brief_saved(key))
 }

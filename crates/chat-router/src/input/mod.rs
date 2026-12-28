@@ -17,6 +17,16 @@ fn done<T>(result: Result<()>) -> Result<Option<T>> {
     result.map(|()| None)
 }
 
+/// What a chat says of a recording that ran on past the seconds `heard` of it.
+pub(super) fn cut_line(what: &str, ran: Option<u32>, heard: u32) -> String {
+    let heard_for = crate::spoken::clock(heard);
+    let ran = match ran.filter(|ran| *ran > heard) {
+        Some(ran) => format!("ran {}", crate::spoken::clock(ran)),
+        None => format!("ran past {heard_for}"),
+    };
+    format!("{what} {ran}; the first {heard_for} was transcribed and sent. The rest was not.")
+}
+
 /// The input's text and the command it names.
 pub(super) struct Command<'u> {
     text: std::borrow::Cow<'u, str>,

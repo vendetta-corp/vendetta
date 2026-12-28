@@ -32,14 +32,14 @@ impl State {
     /// Takes over what the process before this one still owed: nothing else tells of those messages.
     pub(super) fn reclaim(&mut self) {
         let mut owed = std::mem::take(&mut self.owed);
-        // A stop, a launch or a transcription says itself that it was cut short.
+        // A stop or a transcription says itself that it was cut short. A launch does not: the
+        // message it was for never went, and waits for it once sent again.
         owed.retain(|owed| {
             let told = self.topics.iter().any(|topic| {
                 matches!(
                     topic.pending,
                     Some(
-                        Pending::Resume { sequence, .. }
-                            | Pending::ConversationReset { sequence, .. }
+                        Pending::ConversationReset { sequence, .. }
                             | Pending::Interrupt { sequence }
                             | Pending::Terminate { sequence, .. }
                             | Pending::DeleteTopic { sequence }
@@ -79,6 +79,10 @@ impl State {
             });
         }
         self.owed = owed;
+    }
+
+    pub(super) fn owes(&self, message: &str) -> bool {
+        self.owed.iter().any(|owed| owed.message == message)
     }
 
     pub(super) fn valid_owed(&self) -> bool {

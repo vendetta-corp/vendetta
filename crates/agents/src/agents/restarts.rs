@@ -403,7 +403,7 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
         .collect();
     let title = agent["title"].as_str().filter(|title| !title.is_empty());
     for manager in managers {
-        if let Some(why) = control.tell_team_update(&manager, &update(title, key, &text)) {
+        if let Some(why) = control.tell_team_update(&manager, &update(title, key, &text), &[]) {
             eprintln!("Agent restarts: {manager} not told: {why}");
         }
     }

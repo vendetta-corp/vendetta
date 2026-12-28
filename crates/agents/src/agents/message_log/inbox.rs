@@ -203,9 +203,16 @@ pub struct Kept {
     /// Its owner took it back from the harness it was given to.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancelled: bool,
+    /// What the parts of a team update are about: what is over by the time it goes is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub about: Vec<crate::agents::relay::About>,
     /// The files its text names ([`attached`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Those whose words its text lacks yet, and where they go: beside the text, which has no mark
+    /// there. Until it has them it goes nowhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recordings: Vec<vendetta_protocol::rpc::conversation::Recording>,
 }
 
 /// A message of the inbox, as its row was when it was read.
@@ -566,6 +573,29 @@ impl Message {
         self.settle(State::Waiting, Some(&code(why)))
     }
 
+    /// It has all its words now, `text`: both are written at once. Whether it still waited for them.
+    pub fn heard(&self, text: &str) -> Result<bool, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let Some(row) = log.sent(&self.request)? else {
+            return Ok(false);
+        };
+        let data = row.data.as_deref();
+        let Some(kept) = kept_in(data).filter(|kept| !kept.recordings.is_empty()) else {
+            return Ok(false);
+        };
+        let kept = Kept {
+            recordings: Vec::new(),
+            ..kept
+        };
+        let data = data_with(data, KEPT, json!(kept));
+        match log.complete(&self.chat, self.key, text, &data) {
+            Ok(_) => Ok(true),
+            Err(Error::Settled(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Its harness ran it, and wrote nothing of it: a panel's answer, which only Vendetta gave.
     pub fn ran(&self) -> Result<(), Error> {
         let log = log()?;
@@ -600,6 +630,101 @@ pub fn edit(request: &str, text: &str) -> Result<Option<Message>, Error> {
     };
     match log.edit(&row.chat, row.key, text) {
         Ok(row) => read(&log, row),
+        Err(Error::Settled(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// How many of a manager's latest rows are looked through for what it was told.
+const TOLD: usize = 64;
+
+/// What of a team update for the conversation `key` its log does not have yet.
+pub fn untold(
+    key: &super::Key,
+    text: &str,
+    about: &[crate::agents::relay::About],
+) -> Result<crate::agents::relay::Left, Error> {
+    let log = log()?;
+    let log = lock(&log);
+    let mut told = Vec::new();
+    if let Some(chat) = log.chat_of(&key.0, &key.1)? {
+        let page = log.page(&chat.id, None, TOLD)?;
+        for row in page.rows.iter().chain(&page.waiting) {
+            if !matches!(row.state, Some(State::Refused | State::Cancelled))
+                && let Some(kept) = kept_in(row.data.as_deref())
+            {
+                told.push(kept.about);
+            }
+        }
+    }
+    Ok(crate::agents::relay::untold(text, about, &told))
+}
+
+/// Adds a team update to the one that waits for the conversation `key`, when that is the last there:
+/// the row they share. None when one of its own is due, as when that one is being given.
+pub fn join(key: &super::Key, text: &str, kept: &Kept) -> Result<Option<Message>, Error> {
+    let log = log()?;
+    let mut log = lock(&log);
+    let mut last = None;
+    for row in log.unsettled()? {
+        if let Some(message) = read(&log, row)?
+            && (&message.harness, &message.session) == (&key.0, &key.1)
+        {
+            last = Some(message);
+        }
+    }
+    let Some(last) = last.filter(|last| {
+        last.state == State::Waiting && last.kept.origin == kept.origin && !last.kept.cancelled
+    }) else {
+        return Ok(None);
+    };
+    let both = crate::agents::relay::joined((&last.text, &last.kept.about), (text, &kept.about));
+    match both {
+        Some((text, about)) => write_again(&mut log, &last, &text, about),
+        None => Ok(None),
+    }
+}
+
+/// Has an update that waits say `text`, and `about` what. None when it changed since it was read, or
+/// is on its way.
+pub fn rewrite(
+    message: &Message,
+    text: &str,
+    about: Vec<crate::agents::relay::About>,
+) -> Result<Option<Message>, Error> {
+    let log = log()?;
+    write_again(&mut lock(&log), message, text, about)
+}
+
+/// Ends an update that waits and says nothing that still stands. False when it changed since it was
+/// read, or is on its way.
+pub fn over(message: &Message) -> Result<bool, Error> {
+    let log = log()?;
+    let mut log = lock(&log);
+    let row = log.sent(&message.request)?.ok_or(Error::NoRow)?;
+    let same = row.state == Some(State::Waiting) && row.text == message.text;
+    if same {
+        log.settle(&row.chat, row.key, State::Cancelled, Some("over"))?;
+        drop(log);
+        changed();
+    }
+    Ok(same)
+}
+
+fn write_again(
+    log: &mut Log,
+    message: &Message,
+    text: &str,
+    about: Vec<crate::agents::relay::About>,
+) -> Result<Option<Message>, Error> {
+    let row = log.sent(&message.request)?.ok_or(Error::NoRow)?;
+    let data = row.data.as_deref();
+    let Some(kept) = kept_in(data).filter(|_| row.text == message.text) else {
+        return Ok(None);
+    };
+    let data = data_with(data, KEPT, json!(Kept { about, ..kept }));
+    match log.rewrite(&row.chat, row.key, text, &data) {
+        Ok(row) => read(log, row),
         Err(Error::Settled(_)) => Ok(None),
         Err(error) => Err(error),
     }

@@ -119,9 +119,6 @@ pub(crate) struct Control {
     /// The text this control sends is as the agent gets it already
     /// (`prompt_lines::written`).
     pub(in crate::control) as_written: bool,
-    /// What this control sends goes to its agent now or not at all, whatever its request: its sender
-    /// tries it again itself.
-    pub(in crate::control) past_inbox: bool,
     /// Whether the message of the inbox this control gives was written by the
     /// owner themselves, as was decided when it was taken.
     saved_owners: Option<bool>,
@@ -134,6 +131,8 @@ pub(crate) struct Control {
     named_caller: Option<Value>,
     /// How what Vendetta sends in its own name names its session.
     naming: Option<vendetta_harness::native::Naming>,
+    /// What the parts of the team update being sent are about.
+    about: Vec<vendetta_agents::agents::relay::About>,
     /// In a sandbox, the id its host's log has the message now sent under.
     given_as: Option<String>,
     /// This connection's handles for sandbox agents and entries.
@@ -214,12 +213,12 @@ impl Control {
             prompts: vendetta_agents::agents::prompts::installed(),
             sending_as: None,
             as_written: false,
-            past_inbox: false,
             saved_owners: None,
             saved_schedule: None,
             creating_for: None,
             named_caller: None,
             naming: None,
+            about: Vec::new(),
             given_as: None,
             sandbox_handles: Default::default(),
             depth: 0,

@@ -35,7 +35,7 @@ use vendetta_protocol::{
 const EDGE: usize = 1024;
 /// The most all copies of one chat hold, how many there are of it, the most of one sandbox, and
 /// how many chats of it are known.
-const CHAT_BYTES: u64 = 1 << 30;
+const CHAT_BYTES: u64 = 4 << 30;
 const COPIES: usize = 100;
 const SANDBOX_BYTES: u64 = 10 << 30;
 const CHATS: usize = 10_000;
@@ -157,9 +157,21 @@ struct Note {
     /// Its transcript was copied to its end after it ended.
     #[serde(default)]
     ended: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limit: Option<Limit>,
     /// When it was deleted: it is copied again only once it runs after that.
     #[serde(default)]
     deleted_ms: Option<i64>,
+}
+
+/// How a copy that came to a bound stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Limit {
+    /// The rest of its transcript is not here.
+    Reached,
+    /// There was room again, and it went on.
+    Past,
 }
 
 struct Copy {
@@ -176,7 +188,7 @@ struct Copy {
     number: u64,
 }
 
-struct Store {
+pub(super) struct Store {
     root: PathBuf,
     copies: BTreeMap<String, Copy>,
     /// The sandboxes told to be over a bound.
@@ -186,7 +198,7 @@ struct Store {
 }
 
 vendetta_instance::instance_local! {
-    static STORE: Mutex<Option<Store>> = const { Mutex::new(None) };
+    pub(super) static STORE: Mutex<Option<Store>> = const { Mutex::new(None) };
 }
 
 /// The copies, read from the disk the first time.
@@ -420,6 +432,15 @@ pub fn is_due(found: &Found) -> bool {
     due.unwrap_or(true)
 }
 
+/// Whether something of the conversation with this whole key may be only in its sandbox.
+pub fn is_wanted(conversation: &str) -> bool {
+    let wanted = with(|store| {
+        let copy = store.copies.get(conversation);
+        Ok(copy.is_none_or(|copy| copy.done.is_none() && copy.note.deleted_ms.is_none()))
+    });
+    wanted.unwrap_or(false)
+}
+
 /// Its transcript grew, or may have while nobody heard.
 pub fn changed(found: &Found) {
     let _ = with(|store| {
@@ -512,7 +533,12 @@ pub fn take(found: &Found, asked: &Asked, part: &TranscriptBytes) -> Result<Took
         let over = taken + new > CHAT_BYTES || sandbox + new > SANDBOX_BYTES;
         if over || anew && copies >= COPIES {
             let copy = store.copies.get_mut(&found.conversation);
-            copy.expect("it was there").full = true;
+            let copy = copy.expect("it was there");
+            copy.full = true;
+            if !copy.files.is_empty() && copy.note.limit != Some(Limit::Reached) {
+                copy.note.limit = Some(Limit::Reached);
+                copy.save()?;
+            }
             store.tell(name);
             return Ok(Took::All);
         }
@@ -544,6 +570,10 @@ pub fn take(found: &Found, asked: &Asked, part: &TranscriptBytes) -> Result<Took
                 .created_ms
                 .filter(|created| (0..=now).contains(created))),
             ended: all && !found.live,
+            limit: match data.is_empty() {
+                true => copy.note.limit,
+                false => copy.note.limit.map(|_| Limit::Past),
+            },
             // It runs again.
             deleted_ms: None,
         };
@@ -613,6 +643,7 @@ pub(super) struct Kept {
     pub live: bool,
     /// All its transcript had was here when it was last asked for.
     pub whole: bool,
+    pub limit: Option<Limit>,
 }
 
 /// Every chat a copy is here of, or the one of `only`.
@@ -630,6 +661,7 @@ pub(super) fn kept(only: Option<&Key>) -> io::Result<Vec<Kept>> {
                 created_ms: copy.note.created_ms,
                 live: copy.live,
                 whole: copy.done.is_some(),
+                limit: copy.note.limit,
                 key: (harness.to_owned(), conversation.to_owned()),
             })
         };

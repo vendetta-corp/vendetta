@@ -6,7 +6,7 @@ use super::{
     ensure, may_take_input, process_gone, thread, workflows,
 };
 use serde_json::{Value, json};
-use vendetta_agents::agents::message_log::inbox;
+use vendetta_agents::agents::{bindings, message_log::inbox};
 use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::conversation::GivenRow;
 
@@ -99,6 +99,37 @@ pub(super) struct HeldBrief {
     project: String,
     members: Vec<String>,
     task: Option<String>,
+}
+
+/// What of a team update `manager` was not told yet, as far as its messages are saved.
+fn told_before(
+    manager: &str,
+    text: &str,
+    about: &[vendetta_agents::agents::relay::About],
+) -> vendetta_agents::agents::relay::Left {
+    use vendetta_protocol::{conversation_identity, sandbox_identity};
+    let key = match sandbox_identity(manager) {
+        Some((_, inner)) => conversation_identity(inner).map(|(provider, _)| (provider, manager)),
+        None => conversation_identity(manager),
+    };
+    key.filter(|(provider, _)| inbox::saves(provider))
+        .and_then(|(provider, session)| {
+            inbox::untold(&(provider.to_owned(), session.to_owned()), text, about).ok()
+        })
+        .unwrap_or(vendetta_agents::agents::relay::Left::All)
+}
+
+/// What a new manager's brief says was asked: photos alone are the request.
+fn request_of(task: Option<&str>, photos: bool) -> Option<&str> {
+    task.filter(|task| !task.trim().is_empty())
+        .or(photos.then_some("See the photos sent with this."))
+}
+
+/// What Vendetta sends a manager names it only from the `request` in its brief.
+pub(super) fn naming_of(request: Option<&str>) -> vendetta_harness::native::Naming {
+    use vendetta_harness::native::Naming;
+    let request = request.map(str::trim).filter(|request| !request.is_empty());
+    request.map_or(Naming::None, |request| Naming::From(request.to_owned()))
 }
 
 /// `reason` without its full stop, to go on after it.
@@ -377,8 +408,33 @@ impl Control {
 
     /// [`tell_manager`] with a team update: a turn it starts, the manager
     /// not running, is quiet.
-    pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, true, Own::TeamUpdate, None, &[])
+    pub(crate) fn tell_team_update(
+        &mut self,
+        manager: &str,
+        text: &str,
+        about: &[vendetta_agents::agents::relay::About],
+    ) -> Option<String> {
+        use vendetta_agents::agents::relay::Left;
+        let (text, about) = match told_before(manager, text, about) {
+            Left::All => (text.to_owned(), about.to_vec()),
+            Left::Some(text, about) => (text, about),
+            Left::Nothing => return None,
+        };
+        self.about = about;
+        let refused = self.tell(manager, &text, true, Own::TeamUpdate, None, &[]);
+        self.about.clear();
+        refused
+    }
+
+    /// Marks the turn an update is about to start in `keyed`, which is not running: whether it is
+    /// quiet. Marked before the update goes, so the turn cannot outrun it.
+    pub(super) fn begin_update(keyed: &str, process: &str) -> bool {
+        use vendetta_agents::agents::relay;
+        let quiet = !relay::update_alerts(keyed, process);
+        if quiet {
+            relay::begin_quiet(keyed, chrono::Utc::now().timestamp_millis());
+        }
+        quiet
     }
 
     /// What Vendetta sends a manager never names it, but for the owner's
@@ -405,14 +461,7 @@ impl Control {
             };
         }
         let mut quiet = false;
-        self.naming = Some(
-            request
-                .map(str::trim)
-                .filter(|request| !request.is_empty())
-                .map_or(vendetta_harness::native::Naming::None, |request| {
-                    vendetta_harness::native::Naming::From(request.to_owned())
-                }),
-        );
+        self.naming = Some(naming_of(request));
         // The key quiet turns are kept under: the listed conversation's.
         let mut keyed = manager.to_owned();
         let result = self.as_own(own, |control| -> Result<Option<String>> {
@@ -431,31 +480,37 @@ impl Control {
                 else {
                     // An idle-stopped declared manager starts again for its
                     // team's update, and gets it once it takes input.
-                    if update && vendetta_agents::agents::bindings::hold_for_wake(manager, text)? {
-                        return Ok(None);
-                    }
-                    return Ok(Some(MANAGER_NOT_RUNNING.into()));
+                    let stopped = match update {
+                        true => bindings::stopped_while_idle(manager)?,
+                        false => None,
+                    };
+                    let Some(stopped) = stopped else {
+                        return Ok(Some(MANAGER_NOT_RUNNING.into()));
+                    };
+                    // On the disk first: from then on whoever finds it there wakes the manager.
+                    let held = match super::conversation::inbox::save_for(control, &stopped, text)?
+                    {
+                        true => {
+                            // It gets the row either way: nobody else is to be told.
+                            if let Err(error) = bindings::wake(manager) {
+                                eprintln!("A manager was not woken for a saved update: {error:#}");
+                            }
+                            true
+                        }
+                        false => bindings::hold_for_wake(manager, text)?,
+                    };
+                    return Ok((!held).then(|| MANAGER_NOT_RUNNING.into()));
                 };
                 let id = agent["id"].as_str().unwrap_or_default().to_owned();
                 keyed = agent["conversation_key"]
                     .as_str()
                     .unwrap_or(manager)
                     .to_owned();
-                // Marked before sending, so the turn it starts cannot outrun it.
                 let mut loud = false;
                 if update && !quiet && agent["state"] != "running" {
-                    if vendetta_agents::agents::relay::update_alerts(
-                        &keyed,
-                        agent["process_key"].as_str().unwrap_or_default(),
-                    ) {
-                        loud = true;
-                    } else {
-                        quiet = true;
-                        vendetta_agents::agents::relay::begin_quiet(
-                            &keyed,
-                            chrono::Utc::now().timestamp_millis(),
-                        );
-                    }
+                    let process = agent["process_key"].as_str().unwrap_or_default();
+                    quiet = Self::begin_update(&keyed, process);
+                    loud = !quiet;
                 }
                 let sent = if images.is_empty() {
                     control.call(
@@ -717,6 +772,52 @@ impl Control {
         }
     }
 
+    /// Has `save` save a new manager's brief, as its team is to be, before the manager starts.
+    /// `above` is the manager whose team it joins, and whether it is muted there.
+    pub(super) fn as_brief(
+        &mut self,
+        project: &str,
+        members: &[vendetta_agents::agents::teams::Listed],
+        task: Option<&str>,
+        photos: bool,
+        above: Option<(Vec<vendetta_agents::agents::teams::Listed>, bool)>,
+        save: impl FnOnce(&mut Self, &str) -> Result<bool>,
+    ) -> Result<bool> {
+        let above = above
+            .as_ref()
+            .map(|(listed, muted)| (listed.as_slice(), *muted));
+        let request = request_of(task, photos);
+        let brief = vendetta_agents::agents::teams::brief(project, members, request, above);
+        let before = self.naming.replace(naming_of(task));
+        let saved = self.as_own(Own::ManagerBrief, |control| save(control, &brief));
+        self.naming = before;
+        saved
+    }
+
+    /// Notes that the agent `id` was given `text`, when that is a new manager's brief.
+    pub(super) fn note_briefed(
+        &mut self,
+        id: &str,
+        origin: &vendetta_agents::agents::prompts::Origin,
+        text: &str,
+    ) {
+        if *origin != Own::ManagerBrief.origin() {
+            return;
+        }
+        let Ok((conversation, process)) = self.identity_keys(id) else {
+            return;
+        };
+        let unnamed = vendetta_agents::agents::teams::request_in(text).is_none();
+        let pair = [(process, conversation.clone())];
+        let _ = vendetta_agents::agents::teams::update(|teams| {
+            // Its team is kept under its process until its conversation shows.
+            teams.rename(&pair);
+            teams.mark_briefed(&conversation);
+            teams.set_unnamed(&conversation, unnamed);
+            Ok(())
+        });
+    }
+
     /// A new manager's brief as its team stands now, sent once; marked
     /// briefed once it went.
     pub(super) fn send_brief(
@@ -728,10 +829,7 @@ impl Control {
         images: &[vendetta_media::Image],
     ) -> std::result::Result<(), String> {
         let above = self.above(key);
-        // Photos alone are the request.
-        let request = task
-            .filter(|task| !task.trim().is_empty())
-            .or((!images.is_empty()).then_some("See the photos sent with this."));
+        let request = request_of(task, !images.is_empty());
         let brief = self.listed(members).map(|listed| {
             vendetta_agents::agents::teams::brief(
                 project,
@@ -1014,10 +1112,10 @@ impl Control {
             }
         } else {
             vendetta_people::people::sandboxes::inside::photo_prompt(images, prompt).and_then(
-                |prompt| {
+                |(prompt, files)| {
                     self.call(
                         "send_message",
-                        json!({"id": id, "text": prompt, "require_idle": false, "request": request}),
+                        json!({"id": id, "text": prompt, "files": files, "request": request}),
                     )
                 },
             )

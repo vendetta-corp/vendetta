@@ -43,6 +43,9 @@ pub(super) struct HeldPrompt {
     pub(super) process_key: String,
     /// It waits for that process to exit, and goes to the conversation after.
     pub(super) after_exit: bool,
+    /// Nothing of it can go to that conversation yet: it goes as if it came now, tried less and
+    /// less often, or at once when the conversation's agent is listed.
+    pub(super) not_yet: bool,
     /// Since when that process takes nothing, for a reason not known yet.
     pub(super) lost: Option<Instant>,
     /// Its agent has exited, and its last answer is not known to have arrived:
@@ -619,6 +622,7 @@ impl Router {
                 updates: [retained].into(),
                 process_key,
                 after_exit: false,
+                not_yet: false,
                 lost: None,
                 behind_last_answer: false,
                 wait: Default::default(),
@@ -656,6 +660,7 @@ impl Router {
                 updates: Default::default(),
                 process_key: process_key.into(),
                 after_exit: false,
+                not_yet: false,
                 lost: None,
                 behind_last_answer: false,
                 wait,
@@ -723,7 +728,7 @@ impl Router {
             topic.conversation_key == key
                 && matches!(topic.pending, Some(Pending::Resume { sequence: pending, .. }) if pending == sequence)
         });
-        if submitting {
+        if submitting && !self.held_prompts[&key].not_yet {
             return Ok(false);
         }
         let held = self.held_prompts.get_mut(&key).unwrap();
@@ -794,10 +799,11 @@ impl Router {
             .updates
             .partition_point(|update| update.sequence < sequence);
         let dropped: Vec<_> = held.updates.drain(..first).collect();
+        let launches = held.not_yet;
         if held.updates.is_empty() {
             self.held_prompts.remove(key);
         }
-        self.dropped(key, &dropped)?;
+        self.dropped(key, &dropped, launches)?;
         Ok(waiting::dropped_line(dropped.len()))
     }
 
@@ -923,11 +929,22 @@ impl Router {
                 continue;
             }
             let held = self.held_prompts.get_mut(&key).unwrap();
+            if held.not_yet {
+                (held.after_exit, held.wait.ended) = (false, Some(false));
+                if held.lost.is_some() {
+                    held.wait.next_try = None;
+                }
+            }
             held.lost = None;
             let update = held.updates.front().context("Empty held prompt queue")?;
             let resuming = match self.state.topics[index].pending {
                 None => false,
                 Some(Pending::Resume { sequence, .. }) if sequence == update.sequence => true,
+                // The restart met that launch, and its message was sent again.
+                Some(Pending::Resume {
+                    sequence,
+                    ref previous_process,
+                }) if sequence < update.sequence && *previous_process != agent.process_key => true,
                 _ => continue, // An uncertain submission blocks all following input.
             };
             let command = super::asking::is_command(update);
@@ -958,6 +975,10 @@ impl Router {
             // Refused though it read as ready: tried again, less and less often.
             let next_try = self.held_prompts[&key].wait.next_try;
             if next_try.is_some_and(|next| Instant::now() < next) {
+                if self.held_prompts[&key].not_yet {
+                    self.say_not_yet(&key)?;
+                    continue;
+                }
                 self.say_why(&key, agent, Some(waiting::Block::Reason(None)))?;
                 continue;
             }
@@ -965,7 +986,7 @@ impl Router {
                 self.notice(&destination, "The agent was told to stop 15 minutes ago and still runs. What waited here goes to it now.")?;
             }
             let mut held = self.held_prompts.remove(&key).unwrap();
-            held.after_exit = false;
+            (held.after_exit, held.not_yet) = (false, false);
             let mut update = held.updates.pop_front().unwrap();
             // The agent it waited for is this one, whatever process it was then.
             if let Some(target) = &mut update.album_target {

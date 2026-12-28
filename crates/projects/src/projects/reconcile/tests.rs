@@ -343,7 +343,12 @@ impl vendetta_agents::agents::handle::Handle for SpyHandle {
     fn tell_master(&mut self, _: &str, _: Own) -> Option<String> {
         unreachable!()
     }
-    fn tell_team_update(&mut self, _: &str, _: &str) -> Option<String> {
+    fn tell_team_update(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: &[vendetta_agents::agents::relay::About],
+    ) -> Option<String> {
         unreachable!()
     }
     fn tell_elsewhere(
