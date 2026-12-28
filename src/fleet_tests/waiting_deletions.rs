@@ -814,7 +814,7 @@ fn a_sandboxs_chat_waits_for_its_computer_too() {
 /// again: it is not asked before its update.
 #[test]
 fn a_deletion_waits_until_its_computer_has_its_update() {
-    use vendetta_protocol::rpc::coordinator::DELETIONS_PROTOCOL;
+    use vendetta_protocol::rpc::coordinator::WORKERS_PROTOCOL;
     let coordinator = Coordinator::start("");
     let a = Worker::start("a", "");
     a.join(&coordinator, "a");
@@ -836,7 +836,7 @@ fn a_deletion_waits_until_its_computer_has_its_update() {
             _ => bail!("The stand-in serves no {method}"),
         })
     };
-    let link = older.link_speaking(&coordinator, DELETIONS_PROTOCOL - 1, answers());
+    let link = older.link_speaking(&coordinator, WORKERS_PROTOCOL - 1, answers());
     // The older one's is looked at first.
     let _other = other.link(&coordinator, answers());
     shows(&a, &[(&there, "waits")]);

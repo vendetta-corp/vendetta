@@ -797,6 +797,7 @@ fn devices_hear_each_change_of_the_workers_and_nothing_when_none_changed() {
         run: None,
         url: url.map(str::to_owned),
         state,
+        needs_update: false,
     };
     let heard = |state: &State, from: u64| -> Vec<Value> {
         state

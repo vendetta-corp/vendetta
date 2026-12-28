@@ -200,7 +200,7 @@ pub(super) fn answer(
 
 /// Tells the worker whose alert it is.
 fn delivered(coordinator: &Coordinator, report: NotificationDelivered) -> Value {
-    let own = (coordinator.joined).own_notification(coordinator, report.id);
+    let own = (coordinator.joined).own_number(coordinator, "notifications", report.id);
     let held = coordinator.delivering.held();
     // One off now is not told, and lists it as due: only a coordinator that
     // starts anew before it expires sends it again.

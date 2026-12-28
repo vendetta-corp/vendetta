@@ -740,6 +740,7 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
     });
     assert!(model.unreachable(&topic).is_none());
     let worker = |id: &str, state| vendetta_kit::connect::Worker {
+        needs_update: false,
         id: id.into(),
         name: id.into(),
         url: Some(format!("wss://{id}/v1")),

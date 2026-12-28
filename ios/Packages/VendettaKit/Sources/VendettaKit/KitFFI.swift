@@ -19460,6 +19460,10 @@ public struct KitWorker {
      * Whether the coordinator hears it.
      */
     public var linked: Bool
+    /**
+     * Its Vendetta is older than the coordinator's.
+     */
+    public var needsUpdate: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -19469,11 +19473,15 @@ public struct KitWorker {
          */url: String?, 
         /**
          * Whether the coordinator hears it.
-         */linked: Bool) {
+         */linked: Bool, 
+        /**
+         * Its Vendetta is older than the coordinator's.
+         */needsUpdate: Bool) {
         self.id = id
         self.name = name
         self.url = url
         self.linked = linked
+        self.needsUpdate = needsUpdate
     }
 }
 
@@ -19496,6 +19504,9 @@ extension KitWorker: Equatable, Hashable {
         if lhs.linked != rhs.linked {
             return false
         }
+        if lhs.needsUpdate != rhs.needsUpdate {
+            return false
+        }
         return true
     }
 
@@ -19504,6 +19515,7 @@ extension KitWorker: Equatable, Hashable {
         hasher.combine(name)
         hasher.combine(url)
         hasher.combine(linked)
+        hasher.combine(needsUpdate)
     }
 }
 
@@ -19519,7 +19531,8 @@ public struct FfiConverterTypeKitWorker: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 url: FfiConverterOptionString.read(from: &buf), 
-                linked: FfiConverterBool.read(from: &buf)
+                linked: FfiConverterBool.read(from: &buf), 
+                needsUpdate: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -19528,6 +19541,7 @@ public struct FfiConverterTypeKitWorker: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterOptionString.write(value.url, into: &buf)
         FfiConverterBool.write(value.linked, into: &buf)
+        FfiConverterBool.write(value.needsUpdate, into: &buf)
     }
 }
 

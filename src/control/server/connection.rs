@@ -259,6 +259,13 @@ impl Connection {
             .and_then(|fields| fields.remove("secrets"))
             .and_then(|value| value.as_bool())
             .unwrap_or(false);
+        // Its app's channel for whole calls, with that plugin's rights.
+        let whole = params
+            .as_object_mut()
+            .filter(|_| coordinator)
+            .and_then(|fields| fields.remove("whole"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
         let hello: Hello = serde_json::from_value(params)?;
         if hello.protocol != PROTOCOL {
             respond(
@@ -295,15 +302,22 @@ impl Connection {
                 self.stage = Stage::Secrets { name };
                 return Ok(true);
             };
+            let peer = Peer {
+                pid: std::process::id(),
+                start: String::new(),
+                relayed: Some((name.clone(), manifest)),
+                supervision: context.supervision.clone(),
+                #[cfg(test)]
+                reporter: false,
+            };
+            if whole {
+                self.stage = Stage::Serving(Box::new(Session::new(
+                    peer, false, false, false, true, None, &context,
+                )?));
+                return Ok(true);
+            }
             self.stage = Stage::Hello {
-                peer: Box::new(Peer {
-                    pid: std::process::id(),
-                    start: String::new(),
-                    relayed: Some((name.clone(), manifest)),
-                    supervision: context.supervision.clone(),
-                    #[cfg(test)]
-                    reporter: false,
-                }),
+                peer: Box::new(peer),
                 coordinator: false,
                 forget: Some(name),
             };
@@ -315,6 +329,7 @@ impl Connection {
             coordinator,
             linked_owner,
             people,
+            false,
             forget,
             &context,
         )?));

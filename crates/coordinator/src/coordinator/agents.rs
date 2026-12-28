@@ -7,7 +7,7 @@ use super::{
     Line, Own,
     link::{
         Link,
-        agents::{Copy, Entry, MOST_BYTES, PROTOCOL, Told, Took, quiet_after},
+        agents::{Copy, Entry, MOST_BYTES, Told, Took, quiet_after},
     },
     now_ms,
 };
@@ -50,14 +50,22 @@ pub struct Last {
     pub until_ms: Option<i64>,
 }
 
+/// Whom what a worker told of its agents is news for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum News {
+    Nobody,
+    /// The coordinator's app alone: only people's agents changed.
+    App,
+    Everyone,
+}
+
 /// By worker id.
 #[derive(Default)]
 pub(super) struct Agents(Mutex<HashMap<String, Worker>>);
 
 impl Agents {
-    /// Worker `id` linked, speaking `protocol`: its list comes.
-    pub(super) fn linked(&self, id: &str, link: &Arc<Link>, protocol: u32) {
-        let old = "it needs the update: its Vendetta is older than the coordinator's";
+    /// Worker `id` linked: its list comes.
+    pub(super) fn linked(&self, id: &str, link: &Arc<Link>) {
         let mut workers = self.0.lock().unwrap();
         let known = workers.remove(id);
         // One whose link this replaces was right until now.
@@ -71,7 +79,7 @@ impl Agents {
             heard: (Instant::now(), now_ms()),
             quiet: false,
             deleted: Vec::new(),
-            why: (protocol < PROTOCOL).then_some(old),
+            why: None,
             news: false,
             logged: false,
         };
@@ -143,8 +151,7 @@ impl Agents {
     }
 
     /// Worker `id`, one of the `owners`' or on a host one made, told its list,
-    /// or what changed in it: whether it is another now for the others, whom
-    /// it says nothing of people's agents.
+    /// or what changed in it: whom that is news for.
     pub(super) fn told(
         &self,
         id: &str,
@@ -152,10 +159,10 @@ impl Agents {
         link: &Arc<Link>,
         told: Told,
         owners: bool,
-    ) -> bool {
+    ) -> News {
         let mut workers = self.0.lock().unwrap();
         let Some(worker) = workers.get_mut(id).filter(|worker| worker.has(link)) else {
-            return false;
+            return News::Nobody;
         };
         let others = |number: &u32| {
             worker
@@ -179,28 +186,28 @@ impl Agents {
                 let news = std::mem::take(&mut worker.news);
                 let right = worker.until_ms.take().is_none();
                 if worker.why.take().is_none() && right && !news {
-                    return false;
+                    return News::App;
                 }
             }
             Took::Same if back => worker.until_ms = None,
-            Took::Same | Took::Waiting => return false,
+            Took::Same | Took::Waiting => return News::Nobody,
             Took::Again(why) => {
                 if !std::mem::replace(&mut worker.logged, true) {
                     eprintln!("Coordinator: {name}'s agent list is asked for again: {why}");
                 }
                 // A link that stopped reading ends by itself.
                 let _ = link.send(&Line::Other(Own::AgentsAgain {}));
-                return false;
+                return News::Nobody;
             }
             Took::TooMuch => {
                 let why = "it lists more agents than the coordinator keeps";
                 if worker.why.replace(why).is_some() {
-                    return false;
+                    return News::Nobody;
                 }
                 eprintln!("Coordinator: {name}: {why}");
             }
         }
-        true
+        News::Everyone
     }
 
     /// Worker `id`'s agents for another worker, as its `list_agents` answers
@@ -303,7 +310,7 @@ mod tests {
         let run = |process: &str, state: &str| json!([{"process_key": process, "conversation_key": "c", "state": state}]);
         let one = |state: &str| run("p", state);
         let asked = || agents.processes("lab", "c");
-        agents.linked("lab", &link, PROTOCOL);
+        agents.linked("lab", &link);
         agents.told(
             "lab",
             "lab",
@@ -372,7 +379,7 @@ mod tests {
             )
         };
         quiet("0");
-        agents.linked("lab", &link, PROTOCOL);
+        agents.linked("lab", &link);
         assert!(agents.quieted().is_empty(), "it has listed nothing yet");
         let before = now_ms();
         tell(&list, false);
@@ -389,17 +396,17 @@ mod tests {
         assert!((before..=after).contains(&until().unwrap()));
 
         // Its next line, the sum alone, is news: the list is right again.
-        assert!(tell(&list, true));
+        assert_eq!(tell(&list, true), News::Everyone);
         assert!(agents.listed("lab").is_ok());
         assert_eq!(until(), None);
-        assert!(!tell(&list, true));
+        assert_eq!(tell(&list, true), News::Nobody);
 
         // Lines that are not taken say nothing of the list.
         assert_eq!(agents.quieted(), ["lab"]);
         let mut wrong = Teller::default();
         wrong.line(&json!([]), false);
         let lost = wrong.line(&json!([]), true).unwrap();
-        assert!(!agents.told("lab", "lab", &link, lost, true));
+        assert_eq!(agents.told("lab", "lab", &link, lost, true), News::Nobody);
         assert!(agents.listed("lab").is_err());
     }
 
@@ -413,15 +420,16 @@ mod tests {
         };
         let list = |title: &str| json!([{"process_key": "p", "title": title}]);
         let (first, mut teller) = (link(), Teller::default());
-        agents.linked("lab", &first, PROTOCOL);
+        agents.linked("lab", &first);
         assert_eq!(titles(), None, "it told none yet");
-        assert!(agents.told(
+        let news = agents.told(
             "lab",
             "lab",
             &first,
             teller.line(&list("1"), false).unwrap(),
-            true
-        ));
+            true,
+        );
+        assert_eq!(news, News::Everyone);
         assert_eq!(titles(), Some((vec![json!("1")], None)));
         let before = now_ms();
         agents.left("lab", &first, true);
@@ -432,17 +440,18 @@ mod tests {
 
         // Linked again it is as it was, until its whole list came.
         let (next, mut teller) = (link(), Teller::default());
-        agents.linked("lab", &next, PROTOCOL);
+        agents.linked("lab", &next);
         assert_eq!(titles(), Some((vec![json!("1")], until)));
         assert!(agents.listed("lab").is_err(), "it told none on this link");
         agents.left("lab", &first, true);
-        assert!(agents.told(
+        let news = agents.told(
             "lab",
             "lab",
             &next,
             teller.line(&json!([]), false).unwrap(),
-            true
-        ));
+            true,
+        );
+        assert_eq!(news, News::Everyone);
         assert_eq!(titles(), Some((vec![], None)));
         agents.left("lab", &next, true);
         assert!(titles().unwrap().1.is_some(), "it had none");
@@ -450,7 +459,7 @@ mod tests {
         // One no longer enrolled has none, whichever goes first.
         agents.forget("lab");
         assert_eq!(titles(), None);
-        agents.linked("lab", &next, PROTOCOL);
+        agents.linked("lab", &next);
         agents.told(
             "lab",
             "lab",
@@ -463,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_in_a_persons_agents_is_no_news_for_the_other_workers() {
+    fn a_change_in_a_persons_agents_is_news_for_the_app_alone() {
         let (agents, link, mut teller) = (Agents::default(), link(), Teller::default());
         let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "s");
         let theirs = vendetta_protocol::peer_key("ana", &own).unwrap();
@@ -475,11 +484,11 @@ mod tests {
             let line = teller.line(&json!(list), false).unwrap();
             agents.told("lab", "lab", &link, line, true)
         };
-        agents.linked("lab", &link, PROTOCOL);
-        assert!(tell("1", Some("1")));
-        assert!(!tell("1", Some("2")));
-        assert!(!tell("1", None));
-        assert!(tell("2", Some("2")));
-        assert!(tell("3", Some("2")));
+        agents.linked("lab", &link);
+        assert_eq!(tell("1", Some("1")), News::Everyone);
+        assert_eq!(tell("1", Some("2")), News::App);
+        assert_eq!(tell("1", None), News::App);
+        assert_eq!(tell("2", Some("2")), News::Everyone);
+        assert_eq!(tell("3", Some("2")), News::Everyone);
     }
 }

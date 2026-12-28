@@ -56,6 +56,8 @@ pub(super) struct Session {
     pub(super) control: Control,
     pub(super) peer: Peer,
     pub(super) coordinator: bool,
+    /// The coordinator's own plugin, whose every call is one this worker runs.
+    pub(super) whole: bool,
     /// Numbers the connection, so what it reported goes with it.
     pub(super) connection: u64,
     /// Who asks, for the load log: its plugin's name, else its program's.
@@ -76,6 +78,7 @@ impl Session {
         coordinator: bool,
         linked_owner: bool,
         people: bool,
+        whole: bool,
         forget: Option<String>,
         context: &Shared,
     ) -> Result<Self> {
@@ -120,6 +123,7 @@ impl Session {
         .peer(peer.pid)
         .sandbox_link(reporter)
         .coordinator_link(coordinator)
+        .whole_calls(whole)
         .with_people(people)
         .linked_owner(linked_owner)
         .prompts(prompts)
@@ -133,6 +137,7 @@ impl Session {
             control,
             peer,
             coordinator,
+            whole,
             connection: CONNECTIONS.fetch_add(1, Ordering::Relaxed),
             caller,
             reply_buf: Reply::default(),
@@ -149,6 +154,7 @@ impl Session {
             control,
             peer,
             coordinator,
+            whole: plugins,
             connection,
             caller,
             reply_buf,
@@ -158,6 +164,8 @@ impl Session {
             registrations,
         } = self;
         let (coordinator, connection, reporter) = (*coordinator, *connection, *reporter);
+        // The coordinator asks for this worker's own alone, and the others itself.
+        let (plugins, own) = (*plugins, coordinator || *plugins);
         let (tmux_socket, hub, supervision, stop) = (
             context.tmux_socket.as_path(),
             &context.hub,
@@ -190,10 +198,11 @@ impl Session {
         // Another worker's whole call is taken as the call it holds.
         control.set_for_agent(false);
         let (method, mut params, whole) = if method == "fleet_call" {
-            match crate::worker::one_call::arrived(coordinator, params) {
+            match crate::worker::one_call::arrived(own, params) {
                 Ok(mut call) => {
                     let mut params = call.params.take();
-                    control.set_for_agent(crate::worker::one_call::for_agent(&mut params));
+                    let for_agent = crate::worker::one_call::for_agent(&mut params);
+                    control.set_for_agent(for_agent && coordinator);
                     (call.method.clone(), params, Some(call))
                 }
                 Err(error) => {
@@ -234,7 +243,7 @@ impl Session {
         if let Some(mut call) = whole {
             call.params = params.take();
             let listed = |method: &str, args| control.read(|control| control.call(method, args));
-            match crate::worker::one_call::taken(call, listed) {
+            match crate::worker::one_call::taken(call, plugins, listed) {
                 Ok(taken) => params = taken,
                 Err(error) => found = Err(error),
             }
@@ -333,7 +342,7 @@ impl Session {
                     "agent_key" => agent_key(&mut *control, params),
                     "cancel_alert" => (|| {
                         // Over the coordinator's link, one of this worker's own.
-                        let elsewhere = match coordinator {
+                        let elsewhere = match own {
                             true => None,
                             false => crate::worker::fleet::cancel_alert(control, &params)?,
                         };
@@ -352,7 +361,7 @@ impl Session {
                                 .collect(),
                         })?;
                         // The coordinator's link asks for this worker's own alone.
-                        Ok(if coordinator {
+                        Ok(if own {
                             local
                         } else {
                             crate::worker::fleet::alerts(local)
@@ -385,7 +394,7 @@ impl Session {
                                     .cloned()
                                     .collect(),
                             })?;
-                        Ok(if coordinator {
+                        Ok(if own {
                             local
                         } else {
                             crate::worker::fleet::live(local)
@@ -394,7 +403,7 @@ impl Session {
                     "prompts" => (|| -> Result<Value> {
                         let args: rpc_plugins::ListPrompts = arguments(params)?;
                         // The coordinator's link asks for this worker's own alone.
-                        answer(if coordinator {
+                        answer(if own {
                             prompts(hub, &args)
                         } else {
                             crate::worker::fleet::prompts(args, |args| prompts(hub, args))?

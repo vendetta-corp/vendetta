@@ -61,6 +61,12 @@ pub const LISTS: &[List] = &[
     small("agent_notes", &[Event::Notes]),
     small("live", &[Event::Live]),
     small("notifications", &[Event::Notifications]),
+    List {
+        method: "pictures",
+        events: &[Event::History],
+        least: SOON,
+        entries: &["pictures"],
+    },
 ];
 
 /// Whether a list may be another after `event`.

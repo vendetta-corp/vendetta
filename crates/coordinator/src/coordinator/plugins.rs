@@ -1,21 +1,19 @@
-//! The coordinator's plugins (docs/dev/coordinator-apps.md, "Relay"):
+//! The coordinator's plugins (docs/dev/coordinator-apps.md, "Calls"):
 //! `[plugins.app|ntfy]` of `coordinator.toml`, supervised as a
 //! worker supervises its own, with their state under the coordinator's
 //! (`plugins/vendetta`), apart from any worker's on the same box.
 //!
-//! The app speaks the worker's control protocol. All of its
-//! connections to the coordinator's control socket are relayed to one
-//! linked worker, the Master's first: each a channel of its link whose hello
-//! names `relay:NAME`, which that worker serves as the plugin
-//! `coordinator-NAME` with the plugin's rights, seeing the whole fleet. The
-//! coordinator answers `list_workers` itself. When that worker's link ends,
-//! so do the plugin's connections, never the plugin: it connects again
-//! (`vendetta_protocol_rt::Kept`), to the next linked worker. One that hangs is
-//! passed over.
+//! The coordinator answers the app's control connections itself (`app.rs`).
+//! What it has no answer for goes to one linked worker, the Master's first: a
+//! channel of its link whose hello names `relay:NAME`, which that worker serves
+//! as the plugin `coordinator-NAME` with the plugin's rights, seeing the whole
+//! fleet. All of the app's connections use the same one. When its link ends, so
+//! do they, never the app: it connects again (`vendetta_protocol_rt::Kept`), and
+//! the next linked worker takes the rest. One that hangs is passed over.
 //!
-//! That worker names its own agents by plain keys. The relay puts its id on
-//! each (`vendetta_protocol::computers`) and takes it off on the way in, so a
-//! plugin has one name for an agent whichever worker it is relayed to.
+//! That worker names its own agents by plain keys. Its id is put on each here
+//! (`vendetta_protocol::computers`) and taken off on the way in, so the app has
+//! one name for an agent whichever worker answers.
 //!
 //! The app's paired devices (docs/dev/coordinator-apps.md, "Devices"): the
 //! Master's worker's own are adopted into the coordinator's app when it
@@ -40,6 +38,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_base::conduit::Conduit;
 use vendetta_protocol::rpc::deletions::{BoundChatsDeleted, DeletedConversation};
 use vendetta_protocol::{Frame, rpc::coordinator::ListWorkersReply};
 
@@ -268,50 +267,51 @@ fn relay_hello_time() -> Duration {
     vendetta_protocol::deadline("RELAY_HELLO", Duration::from_secs(5))
 }
 
-/// Opens a channel to a worker for `plugin`; an error is its link's, or its silence.
+/// Opens a channel to a worker for `plugin`, which says `hello` there; an error
+/// is its link's, or its silence.
 fn relayed(
     coordinator: &Coordinator,
     plugin: &str,
+    hello: &Value,
     link: &Arc<super::link::Link>,
 ) -> Result<Hello> {
     let mut channel = link.open_stream()?;
     let (began, whole) = (Instant::now(), relay_hello_time());
     channel.set_read_timeout(Some(whole))?;
     let mut from_worker = BufReader::new(channel.try_clone()?);
-    vendetta_protocol::write_frame(
-        &mut channel,
-        &Frame::Request {
+    for hello in [relay_hello(coordinator, plugin, false), hello.clone()] {
+        let sent = Frame::Request {
             id: 0,
             method: "hello".into(),
-            params: relay_hello(coordinator, plugin, false),
-        },
-    )?;
-    let answer = vendetta_protocol::read_frame(&mut from_worker);
-    if answer.is_err() {
-        if began.elapsed() >= whole {
-            link.unanswered();
+            params: hello,
+        };
+        vendetta_protocol::write_frame(&mut channel, &sent)?;
+        let answer = vendetta_protocol::read_frame(&mut from_worker);
+        if answer.is_err() {
+            if began.elapsed() >= whole {
+                link.unanswered();
+            }
+            let _ = channel.shutdown(std::net::Shutdown::Both);
         }
-        let _ = channel.shutdown(std::net::Shutdown::Both);
+        match answer? {
+            Some(Frame::Response { error: None, .. }) => {}
+            None => bail!("its link ended"),
+            other => return Ok(Hello::Refused(format!("{other:?}"))),
+        }
     }
-    Ok(match answer? {
-        Some(Frame::Response { error: None, .. }) => {
-            channel.set_read_timeout(None)?;
-            Hello::Taken(channel, from_worker)
-        }
-        None => bail!("its link ended"),
-        other => Hello::Refused(format!("{other:?}")),
-    })
+    channel.set_read_timeout(None)?;
+    Ok(Hello::Taken(channel, from_worker))
 }
 
 /// Whether relayed plugin `plugin` speaks for the owner's devices, as setting a worker's icon
 /// needs: the app alone, which checks each device is the admin's.
-fn speaks_for_devices(plugin: &str) -> bool {
+pub(super) fn speaks_for_devices(plugin: &str) -> bool {
     plugin == "app"
 }
 
 /// What the coordinator answers itself of a relayed plugin's calls: what is
 /// the coordinator's, not the worker's it is relayed to.
-fn answered(
+pub(super) fn answered(
     coordinator: &Coordinator,
     plugin: &str,
     method: &str,
@@ -721,6 +721,17 @@ struct Names {
     worker: String,
     /// Requests under way whose answer names prompts, by id.
     asked: Mutex<HashMap<u64, String>>,
+    /// Deletions under way, by the id of their request.
+    deletes: Mutex<HashMap<u64, Deleting>>,
+}
+
+/// A conversation asked to be deleted: once it is, no list of the
+/// coordinator's has it, before its worker says so.
+struct Deleting {
+    worker: String,
+    /// Wrapped as its worker's.
+    key: String,
+    processes: Vec<String>,
 }
 
 impl Names {
@@ -754,6 +765,53 @@ impl Names {
         serde_json::to_vec(&frame).unwrap_or(line)
     }
 
+    /// Hands on what the worker sends, until its channel ends; then so does the
+    /// app's connection, which it makes again.
+    fn back(
+        &self,
+        coordinator: &Coordinator,
+        mut from_worker: BufReader<UnixStream>,
+        conduit: &Arc<Conduit>,
+    ) {
+        while let Ok(Some(line)) = vendetta_link::read_line(&mut from_worker) {
+            let mut line = self.out(line);
+            if line.starts_with(br#"{"type":"event""#) {
+                if let Ok(Frame::Event { event, .. }) = serde_json::from_slice(&line) {
+                    conduit.queue(&event);
+                }
+                continue;
+            }
+            self.deleted(coordinator, &line);
+            line.push(b'\n');
+            if conduit.answer(|app| Ok(app.write_all(&line)?)).is_err() {
+                break;
+            }
+        }
+        super::app::shut(conduit);
+    }
+
+    /// Takes a deleted conversation from the lists before the app hears it is.
+    fn deleted(&self, coordinator: &Coordinator, line: &[u8]) {
+        let mut deletes = self.deletes.lock().unwrap();
+        if deletes.is_empty() {
+            return;
+        }
+        let Ok(Frame::Response { id, result, .. }) = serde_json::from_slice(line) else {
+            return;
+        };
+        if let Some(deleting) = deletes.remove(&id)
+            && result.is_some_and(|answer| answer["deleted"] == true)
+        {
+            let Deleting {
+                worker,
+                key,
+                processes,
+            } = deleting;
+            coordinator.router.deleted(&worker, processes);
+            coordinator.joined.deleted(&worker, &key);
+        }
+    }
+
     /// A request of the plugin's, as the worker reads it.
     fn to_worker(&self, id: u64, method: String, mut params: Value) -> Vec<u8> {
         vendetta_protocol::computers::plain(&self.worker, &mut params);
@@ -766,53 +824,65 @@ impl Names {
     }
 }
 
-/// A plugin's connection: what it sends, and what it is sent.
+/// A connection of the app's that reads the message logs: what it sends, and
+/// what it is sent.
 pub(super) type Taken = (BufReader<UnixStream>, Arc<Mutex<UnixStream>>);
 
-/// One connection of the coordinator's plugin `plugin`, relayed to a worker.
-pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Result<()> {
-    let writer = Arc::new(Mutex::new(stream.try_clone()?));
-    let mut reader = BufReader::new(stream);
-    let Some(Frame::Request { id, method, params }) = vendetta_protocol::read_frame(&mut reader)?
-    else {
-        bail!("A control connection starts with a request");
-    };
-    let refuse = |error: String| {
-        let frame = Frame::response(id, Err(anyhow::anyhow!(error)), "");
-        let _ = vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame);
-    };
-    if method != "hello" {
-        refuse("hello must come first".into());
-        return Ok(());
-    }
-    // The copies of the message logs are read here, with no worker.
-    let reads = params["plugin"] == super::message_logs::reading::READER;
-    if reads && speaks_for_devices(plugin) {
-        return super::message_logs::reading::serve(coordinator, id, (reader, writer));
-    }
-    let relays = coordinator
-        .relays
-        .lock()
-        .unwrap()
-        .entry(plugin.to_owned())
-        .or_default()
-        .clone();
-    // One that hangs, or whose link just ended, holds the plugin up no longer than its
-    // hello: the next takes it. The hellos go unlocked, so connections wait side by side.
-    let mut tried: Vec<Arc<super::link::Link>> = Vec::new();
-    let untried = |tried: &[Arc<super::link::Link>], link: &Arc<super::link::Link>| {
-        !tried.iter().any(|one| Arc::ptr_eq(one, link))
-    };
-    let mut found = None;
-    let mut why = "no worker is linked".to_owned();
-    loop {
-        let workers = relays.lock().unwrap().order(coordinator);
-        let Some((worker, link)) = workers.into_iter().find(|(_, link)| untried(&tried, link))
-        else {
-            break;
+/// The channel one connection of the app's has to the worker that answers what
+/// neither the coordinator nor another worker does.
+pub(super) struct Rest {
+    worker: String,
+    link: Arc<super::link::Link>,
+    channel: UnixStream,
+    names: Arc<Names>,
+    relays: Arc<Mutex<Relay>>,
+    connection: u64,
+    /// It said which chats are bound from here on.
+    app_relay: Option<AppRelay>,
+    back: thread::JoinHandle<()>,
+}
+
+impl Rest {
+    /// Opens one for `plugin`, whose own `hello` that worker answers too. Its
+    /// answers and events go out on `conduit`, which ends when it does.
+    pub(super) fn open(
+        coordinator: &Arc<Coordinator>,
+        plugin: &str,
+        hello: &Value,
+        conduit: &Arc<Conduit>,
+    ) -> Result<Self> {
+        let relays = coordinator
+            .relays
+            .lock()
+            .unwrap()
+            .entry(plugin.to_owned())
+            .or_default()
+            .clone();
+        // One that hangs, or whose link just ended, holds the app up no longer than its
+        // hello: the next takes it. The hellos go unlocked, so connections wait side by side.
+        let mut tried: Vec<Arc<super::link::Link>> = Vec::new();
+        let untried = |tried: &[Arc<super::link::Link>], link: &Arc<super::link::Link>| {
+            !tried.iter().any(|one| Arc::ptr_eq(one, link))
         };
-        match relayed(coordinator, plugin, &link) {
-            Ok(Hello::Taken(channel, from_worker)) => {
+        let mut why = "no worker is linked".to_owned();
+        loop {
+            let workers = relays.lock().unwrap().order(coordinator);
+            let Some((worker, link)) = workers.into_iter().find(|(_, link)| untried(&tried, link))
+            else {
+                bail!("coordinator_unreachable: {why}; try again");
+            };
+            let (channel, from_worker) = match relayed(coordinator, plugin, hello, &link) {
+                Ok(Hello::Taken(channel, from_worker)) => (channel, from_worker),
+                Ok(Hello::Refused(answer)) => {
+                    bail!("coordinator_unreachable: worker {worker} refused the app: {answer}")
+                }
+                Err(error) => {
+                    why = format!("worker {worker} did not answer: {error:#}");
+                    tried.push(link);
+                    continue;
+                }
+            };
+            let connection = {
                 let mut relays = relays.lock().unwrap();
                 // All go to one worker: another connection may have settled on one meanwhile.
                 let settled = relays.on.as_ref().is_some_and(|(_, on)| {
@@ -826,116 +896,92 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
                     let _ = channel.shutdown(std::net::Shutdown::Both);
                     continue;
                 }
-                let connection = relays.take(&worker, &link, &channel)?;
-                found = Some((worker, link, channel, from_worker, connection));
-                break;
-            }
-            Ok(Hello::Refused(answer)) => {
-                refuse(format!(
-                    "coordinator_unreachable: worker {worker} refused the relay: {answer}"
-                ));
-                return Ok(());
-            }
-            Err(error) => {
-                why = format!("worker {worker} did not answer: {error:#}");
-                tried.push(link);
-            }
+                relays.take(&worker, &link, &channel)?
+            };
+            let names = Arc::new(Names {
+                worker: worker.clone(),
+                asked: Mutex::default(),
+                deletes: Mutex::default(),
+            });
+            let back = {
+                let (names, conduit, coordinator) =
+                    (names.clone(), conduit.clone(), coordinator.clone());
+                vendetta_instance::Builder::new()
+                    .name("coordinator app back".into())
+                    .spawn(move || names.back(&coordinator, from_worker, &conduit))
+            };
+            return match back {
+                Ok(back) => Ok(Self {
+                    worker,
+                    link,
+                    channel,
+                    names,
+                    relays: relays.clone(),
+                    connection,
+                    app_relay: None,
+                    back,
+                }),
+                Err(error) => {
+                    relays.lock().unwrap().end(connection);
+                    let _ = channel.shutdown(std::net::Shutdown::Both);
+                    Err(error.into())
+                }
+            };
         }
     }
-    let Some((worker, link, channel, from_worker, connection)) = found else {
-        refuse(format!("coordinator_unreachable: {why}; try again"));
-        return Ok(());
-    };
-    let hello = Frame::Request { id, method, params };
-    let ended = carry(
-        coordinator,
-        plugin,
-        (worker, link),
-        (reader, writer),
-        (&channel, from_worker),
-        &hello,
-    );
-    relays.lock().unwrap().end(connection);
-    ended
-}
 
-/// Carries one connection's lines until either side ends.
-fn carry(
-    coordinator: &Coordinator,
-    plugin: &str,
-    (worker, link): (String, Arc<super::link::Link>),
-    (mut reader, writer): (BufReader<UnixStream>, Arc<Mutex<UnixStream>>),
-    (channel, mut from_worker): (&UnixStream, BufReader<UnixStream>),
-    hello: &Frame,
-) -> Result<()> {
-    let mut to_worker = channel.try_clone()?;
-    // The plugin's own hello: the worker answers it.
-    vendetta_protocol::write_frame(&mut to_worker, hello)?;
-    let names = Arc::new(Names {
-        worker: worker.clone(),
-        asked: Mutex::default(),
-    });
-    let back = {
-        let (writer, names) = (writer.clone(), names.clone());
-        vendetta_instance::Builder::new()
-            .name("coordinator relay back".into())
-            .spawn(move || {
-                while let Ok(Some(line)) = vendetta_link::read_line(&mut from_worker) {
-                    let line = names.out(line);
-                    let mut writer = writer.lock().unwrap();
-                    if writer
-                        .write_all(&line)
-                        .and_then(|()| writer.write_all(b"\n"))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                // The worker or its link went: the plugin connects again.
-                let _ = writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
-            })?
-    };
-    let mut app_relay: Option<AppRelay> = None;
-    while let Ok(Some(mut line)) = vendetta_link::read_line(&mut reader) {
-        // The app says which chats are bound from here on.
-        let mut declares = false;
-        if let Ok(Frame::Request { id, method, params }) = serde_json::from_slice::<Frame>(&line) {
-            if let Some(result) = answered(coordinator, plugin, &method, &params) {
-                let frame = Frame::response(id, result, "The answer is too large");
-                let _ = vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame);
-                continue;
-            }
-            declares = plugin == vendetta_plugins::APP && declares_chats(&method, &params);
-            line = names.to_worker(id, method, params);
-        }
-        if to_worker
-            .write_all(&line)
-            .and_then(|()| to_worker.write_all(b"\n"))
-            .is_err()
+    /// Sends it request `id`.
+    pub(super) fn pass(
+        &mut self,
+        coordinator: &Coordinator,
+        plugin: &str,
+        id: u64,
+        method: &str,
+        params: Value,
+    ) -> Result<()> {
+        let declares = plugin == vendetta_plugins::APP && declares_chats(method, &params);
+        if method == "delete_agent"
+            && let Some(key) = params["agent"].as_str()
+            && let Some((worker, own)) = vendetta_protocol::worker_identity(key)
         {
-            break;
+            let deleting = Deleting {
+                worker: worker.to_owned(),
+                key: key.to_owned(),
+                // One that runs it again may be told before the answer is read.
+                processes: coordinator.router.processes(worker, own),
+            };
+            self.names.deletes.lock().unwrap().insert(id, deleting);
         }
+        let mut line = self.names.to_worker(id, method.to_owned(), params);
+        line.push(b'\n');
+        self.channel
+            .write_all(&line)
+            .context("coordinator_unreachable: its worker's link ended; try again")?;
         if declares {
-            let relay = Arc::new((worker.clone(), link.clone()));
+            let relay = Arc::new((self.worker.clone(), self.link.clone()));
             *coordinator.app_relay.lock().unwrap() = Some(relay.clone());
-            app_relay = Some(relay);
+            self.app_relay = Some(relay);
             coordinator.deleted_chats.wake();
         }
+        Ok(())
     }
-    if let Some(ended) = app_relay {
-        // Unless the app has connected anew by now.
-        coordinator
-            .app_relay
-            .lock()
-            .unwrap()
-            .take_if(|now| Arc::ptr_eq(now, &ended));
+
+    /// The app's connection ended.
+    pub(super) fn end(self, coordinator: &Coordinator) {
+        if let Some(ended) = self.app_relay {
+            // Unless the app has connected anew by now.
+            coordinator
+                .app_relay
+                .lock()
+                .unwrap()
+                .take_if(|now| Arc::ptr_eq(now, &ended));
+        }
+        let _ = self.channel.shutdown(std::net::Shutdown::Both);
+        let _ = self.back.join();
+        self.relays.lock().unwrap().end(self.connection);
     }
-    let _ = channel.shutdown(std::net::Shutdown::Both);
-    let _ = back.join();
-    Ok(())
 }
 
-/// Where the coordinator's app keeps its paired devices and web push key.
 /// Takes a linked worker's app's read markers into the fleet's, beside the
 /// app's chats, the newest of each kept: the app reads its chats up to them.
 pub(crate) fn take_reads(given: &vendetta_protocol_rt::app_reads::Reads) -> Result<()> {
@@ -957,6 +1003,7 @@ pub(crate) fn take_reads(given: &vendetta_protocol_rt::app_reads::Reads) -> Resu
     Ok(())
 }
 
+/// Where the coordinator's app keeps its paired devices and web push key.
 fn notifications() -> PathBuf {
     state_home().join("vendetta/notifications")
 }
@@ -1159,6 +1206,7 @@ mod names {
         let names = Names {
             worker: ME.into(),
             asked: Mutex::default(),
+            deletes: Mutex::default(),
         };
         let own = serialized_key("conversation", &["claude", "s"]);
         let (mine, theirs) = (

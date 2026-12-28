@@ -156,7 +156,8 @@ every worker's chats live. It stays there until you choose another computer, in 
 [iPhone app](/using/apps/#which-computer-the-iphone-app-is-on) or the [web app](/using/apps/#web-app).
 Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
-unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
+unreachable, and read-only: you can open and read it, pin, mute, and mark it read. When that worker's
+Vendetta is older than the coordinator's, the chat says that it needs the update.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
 it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
 worker's alerts the same way, and what came due while the coordinator restarted once it is back.
@@ -717,8 +718,8 @@ A token in these tables can be a password manager reference,
 `coordinator.toml` turns on (`[plugins.local-secrets]`, `local://VAULT/ITEM`, which start with it
 and need no worker) and reads their references itself, so a restart with no worker linked
 still reads them. While `local-secrets` starts, a `local://` read waits for it, then fails; the Master's
-worker never answers one. Any other scheme (`pass://`) is read by the worker its app relays to, the
-Master's. You confirm every reference on that worker, whoever reads it: `vendetta secret confirm` there lists
+worker never answers one. Any other scheme (`pass://`) is read by the Master's worker, else the next linked
+one. You confirm every reference on that worker, whoever reads it: `vendetta secret confirm` there lists
 it as `coordinator-NAME · PATH` and confirms it, and an agent there that runs
 `vendetta secret confirm` shows it on a card in its chat. The
 coordinator remembers that a reference was confirmed (hashes only, in
