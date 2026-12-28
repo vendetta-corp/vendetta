@@ -6,8 +6,6 @@ state (`app-address.json`), never a config.
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - Serve entries are the plugin's: the core and `vendetta instance` never run `tailscale`, and
   without the plugin nothing serves a person's port.
 - It changes only entries it made or took over (`tailscale/owned.json`), never another, and

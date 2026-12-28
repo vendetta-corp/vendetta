@@ -9,17 +9,9 @@ One checker, `scripts/dev-hooks/check.py`, holds the rules; each harness calls i
 
 ## Behavior to preserve
 
-- Build and test commands are refused unless their step starts with `tests/slot` or the
-  hook runs inside a slot (`VENDETTA_IN_SLICE`). Only a step's command word counts, never a word in
-  another command's arguments. The refusal's text is the instruction. It holds for the owner's Claude too.
-- So is an `rm` Claude asks about even in bypass mode: a relative glob after `cd`, or a path an
-  empty variable would leave at the top of the disk.
-- A turn that ends with files this session edited left uncommitted goes back once, naming only
-  those files. Others' edits, untracked files, and a merge, rebase, cherry-pick, or revert in
-  progress keep it quiet.
-- Any error of the checker's own is silent: a hook never blocks for a bug here.
-- `.githooks/pre-commit` refuses staged Rust files rustfmt would change; `third_party/` keeps
-  upstream's formatting.
+- What is refused outside `tests/slot`, which removals, the one notice of uncommitted edits, and rustfmt's check of
+  staged files: `tests/dev_hooks.py`. The refusal's text is the instruction. It holds for the owner's Claude too.
+- Any error of the checker's own is silent. `third_party/` keeps upstream's formatting.
 - Scrub hooks (`scripts/scrub/check.py`) refuse, never rewrite: `pre-commit` and `pre-merge-commit`
   check the staged files, `commit-msg` the message, `pre-push` every commit the remote lacks, with
   gitleaks. Public rules: `.gitleaks.toml`, `scripts/scrub/public.txt`. Private rules stay outside

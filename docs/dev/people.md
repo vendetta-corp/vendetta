@@ -11,8 +11,6 @@ People under the admin's account (`people::person`, `people::members`), shares (
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 ### People
 
 - A person is a Vendetta under the admin's account: user units `vendetta-person-{schedule,notify}@NAME`, folder `people/NAME`. Nothing needs root. `update` rewrites its own config tables and keeps the rest. `vendetta person NAME` sets `VENDETTA_PERSON` (`vendetta_protocol::PERSON_ENV`) for the worker and its plugins: a harness plugin never writes the real harness configs under it.

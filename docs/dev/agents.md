@@ -15,8 +15,6 @@ Discovering, launching, and controlling agents (`agents`, `src/control/methods*`
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - Every Vendetta launch (`vendetta agent create`, the TUI, schedules, Telegram, Master startup) uses one launcher: a fresh native pane in the real project's owned `Agents` window, index zero, same tmux socket. No hidden backing servers or projection terminals.
 - Keep physical session/window/pane IDs separate from managed ownership, which is tied to PID and start time.
 - Selecting an agent zooms its native pane and keeps that selection across chooser closes; native scrollback and controls stay usable. Ordinary project windows and panes are preserved.
