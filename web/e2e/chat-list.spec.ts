@@ -80,10 +80,11 @@ test("keeps usage current while it shows, and says when its figures were read", 
   await steady(() => page.locator(".toast").count());
   await expect(page.locator(".toast")).toHaveCount(0);
   await expect(updated).toHaveText(`Not updated since ${read}`);
-  // Closed, it reads no more.
+  // Closed, it reads no more: the one read is the message box's, every 30 seconds while a turn runs.
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
   await page.clock.fastForward(30_000);
+  await expect.poll(() => reads.count).toBe(9);
   await frames(page, 2);
-  expect(reads.count).toBe(8);
+  expect(reads.count).toBe(9);
 });
