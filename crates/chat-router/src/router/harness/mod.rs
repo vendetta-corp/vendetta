@@ -286,6 +286,8 @@ pub struct Harness {
     /// What `agent_info` answers; unset, it fails.
     pub info: Option<Value>,
     pub after_todos: Option<Vec<Value>>,
+    /// Told of the agents `after_todos` lists, while they are read.
+    pub hears_todos: Option<Arc<crate::inbox::Inbox>>,
     /// Each chat's Progress strip as shown, in order: `null` when cleared.
     pub strips: Vec<(Destination, Value)>,
     /// What `read_agent_todos` says of support; else whether `todos` is set.

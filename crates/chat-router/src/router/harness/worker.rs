@@ -705,6 +705,9 @@ pub fn open_with(
                 });
                 if let Some(agents) = harness.after_todos.take() {
                     harness.agents = agents;
+                    if let Some(inbox) = &harness.hears_todos {
+                        inbox.push(vendetta_protocol::Event::Agents);
+                    }
                 }
                 Ok(result)
             }

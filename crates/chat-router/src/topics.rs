@@ -1250,7 +1250,7 @@ impl Router {
                         .any(|at| Instant::now() < at)
                 })
         {
-            self.reads_complete(&agent.process_key);
+            self.reads_complete(agent);
         }
         streaming.and(drained.map(|_| ()))
     }
