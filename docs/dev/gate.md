@@ -6,19 +6,13 @@ merging takes at most about a minute and stays light; Deploy runs a smoke, night
 
 ## What it runs
 
-- `rustfmt --check` on the changed Rust files.
-- `cargo clippy --all-targets` and `tests/rust-tests --gate` on the packages holding a changed
-  file and their direct dependents. A fixture folder and the apps' generated wire types count for the
-  packages whose code names them. Cargo.lock or the workspace manifest runs clippy over the workspace and no tests.
-- `--gate` is nextest's `gate` profile (`.config/nextest.toml`): every test not marked slow (nightly).
-- Web: `bun run check:gate` (tsc against a debug build of the kit) and `bun run test:related FILES`
-  (an app-rendering `*.test.tsx` only when it changed itself).
-- The kit for iOS: `ios/scripts/kit.sh check`, in the `web` job.
-- `ios/scripts/kit-test.sh`, `tests/agents_docs.py` and the light scripts at `tier = "gate"`.
+`tests/run.py`'s header says how it narrows the checks to a change, and `run.py --check` what the gate refuses. Besides:
 
-Never in the gate: tests that start a worker, website or iOS builds, and what `run.py --check`
-refuses there: an itest or release build, a fixed port, the desktop, a container or VM, isim, the e2e. They are `tier = "nightly"`, or `"deploy"` for the smoke; `python3 tests/run.py --tier nightly FILE...`
-lists those a change needs.
+- A fixture folder and the apps' generated wire types count for the packages whose code names them.
+- `--gate` is nextest's `gate` profile (`.config/nextest.toml`): every test not marked slow (nightly).
+- An app-rendering `*.test.tsx` runs only when it changed itself.
+
+`python3 tests/run.py --tier nightly FILE...` lists the nightly checks a change needs.
 
 ## On GitHub
 
@@ -30,9 +24,8 @@ checks ([nightly.md](nightly.md)). `plan` names what is left. Only main saves ca
 
 The gate names what is over a limit and passes; nightly fails on it: a documentation size
 (`tests/agents_docs.py`), a Rust test of 2 s or more,
-a light check over 20 s or its map entry's `budget = SECONDS`. Nightly runs a slow one again and judges its own time (`tests/fixtures/own_time.py`),
-a Rust test from 3 s: wall time less waits for a CPU or the disk; without cgroups (macOS, a container)
-wall time.
+a light check over 20 s or its map entry's `budget = SECONDS`. Nightly runs a slow one again and judges its own
+time, a Rust test from 3 s (`tests/fixtures/own_time.py`).
 
 Make it faster: wait on the event, not a fixed sleep; shorten the timer it waits out
 (`VENDETTA_TEST_<NAME>_MS`); in the World, let `TIME_SCALE` pace it. Or mark it slow, moving it to

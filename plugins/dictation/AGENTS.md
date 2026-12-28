@@ -8,8 +8,6 @@ its CI is `.forgejo/workflows/dictation-macos.yml`.
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - Dictation submits only to the agent the focused terminal shows as recording starts, as the
   worker's `agent_in_window` finds it, never by asking a terminal; with none focused, the
   agent in the most recently used viewport's pane; or the unique Master with `--master`.

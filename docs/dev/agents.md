@@ -15,8 +15,6 @@ Discovering, launching, and controlling agents (`agents`, `src/control/methods*`
 
 ## Behavior to preserve
 
-The owner's rules: change only when asked; add new ones here.
-
 - Every Vendetta launch (`vendetta agent create`, the TUI, schedules, Telegram, Master startup) uses one launcher: a fresh native pane in the real project's owned `Agents` window, index zero, same tmux socket. No hidden backing servers or projection terminals.
 - Keep physical session/window/pane IDs separate from managed ownership, which is tied to PID and start time.
 - Selecting an agent zooms its native pane and keeps that selection across chooser closes; native scrollback and controls stay usable. Ordinary project windows and panes are preserved.
@@ -31,6 +29,7 @@ The owner's rules: change only when asked; add new ones here.
 - Keeping and ephemeral exclude each other: setting one clears the other.
 - `create_agent {ephemeral}` may come from anyone; `ephemeral_agents` is the owner's alone; the Master may do neither.
 - An agent sets only its own plan; the newer of it and the harness's list shows, in memory while its process runs that conversation.
+- Where a conversation lives: `harness::sessions::locate`, never a transcript's header read elsewhere. The header names where it began; `agents::folders` keeps the one it was given since. The transcript itself is never rewritten.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place while live, resumed once exited, replaced only after the owner deleted it or its provider lost it.
 - Webhooks listen only on loopback, answer before the run, run a schedule only while enabled, pass a body only as fenced untrusted data for that run, never store or log it, never retry.
 - A message sent with a `request` is on the disk before its sender hears it was accepted (`control::methods::conversation::inbox`). So is the first of a new Claude, before the launch: its row is under the chat's id, which the launch gives Claude as its conversation's (`launch::Named`), and `Kept::starts_by` says until when a chat may still start its agent. A new manager's brief is such a first message; a sandbox's is on the host. No row may wait for a launch nobody makes. One sent after its agent ended, or while it stops, by anyone who may resume it (`may_start`), starts it (`Kept::starts`: for which run, and how often, noted before each try); nothing else that waits does, a team update neither, so what is closed stays closed (`next`). Its row alone says where it stands: note a give before it, the outcome after. What may have arrived keeps its id.
