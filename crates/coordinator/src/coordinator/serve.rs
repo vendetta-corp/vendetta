@@ -659,7 +659,7 @@ fn accept_control(listener: UnixListener, coordinator: Arc<Coordinator>, clients
         // Every other is answered here.
         let provider = plugin
             .clone()
-            .filter(|plugin| super::plugin_secrets::is_provider(plugin));
+            .filter(|plugin| super::plugin_secrets::serves(plugin));
         let served = (plugin.clone()).filter(|plugin| super::served::serves(plugin));
         let proxy = plugin.filter(|plugin| super::proxies::is_proxy(plugin));
         if let Err(error) = clients.add(stream, pid, proxy, provider, served, &coordinator) {

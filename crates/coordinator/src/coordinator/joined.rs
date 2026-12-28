@@ -289,6 +289,17 @@ impl Joined {
         }
     }
 
+    /// How many agents worker `id` lists.
+    pub(super) fn agents(&self, id: &str) -> usize {
+        let state = self.lock();
+        let kept = state
+            .workers
+            .get(id)
+            .and_then(|w| w.lists.get("list_agents"));
+        let entries = kept.and_then(|kept| kept.copy.entries());
+        entries.map_or(0, Iterator::count)
+    }
+
     /// Worker `id` is no longer enrolled: its rows go.
     pub(super) fn forget(&self, id: &str) {
         let mut state = self.lock();

@@ -277,6 +277,10 @@ mod tests {
             "[plugins.webhooks.hooks.pr]\nschedule = \"s\"\nsecret = { secret = \"pass://V/I\" }\n",
         )
         .unwrap();
+        // The owner's own program picks for Auto: Vendetta ships none.
+        let runs = |raw: &str| plugins::plugins(&Config::parse(raw).unwrap());
+        assert!(runs("[plugins.places]\ncommand = [\"/x\"]\n").is_ok());
+        assert!(runs("[plugins.places]\n").is_err());
         for bad in [
             "[master]\nenabled = true\n",
             "[plugins.telegram]\nenabled = true\n",

@@ -68,6 +68,10 @@ pub fn plugins(config: &super::Config) -> Result<vendetta_plugins::Plugins> {
         .try_into()
         .context("[plugins]")?;
     vendetta_plugins::validate(&plugins, false)?;
+    // The owner's own program: a table with no command is said at start.
+    if let Some(places) = plugins.get(vendetta_protocol::rpc::coordinator::PLACES) {
+        places.argv(vendetta_protocol::rpc::coordinator::PLACES)?;
+    }
     vendetta_plugins::with_defaults(&mut plugins);
     // A coordinator runs no harness, though a worker runs Vendetta's with no table.
     let off: vendetta_plugins::Plugin = toml::from_str("enabled = false")?;

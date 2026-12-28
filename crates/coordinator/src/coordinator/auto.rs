@@ -1,18 +1,24 @@
 //! The computer a launch on `auto` runs on (docs/coordinator.md, "Auto"): the
 //! owner's workers take turns, by name, whichever client or worker asks. Each
 //! tells which harnesses start on it (`harnesses`), so none is asked for a pick;
-//! the one picked checks again before it starts the agent.
+//! the one picked checks again before it starts the agent. The owner's
+//! `[plugins.places]` may name another of them.
 
-use super::{registry::Registry, serve::Coordinator};
+use super::{joined::Joined, registry::Registry, serve::Coordinator};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
-    sync::Mutex,
+    sync::{Mutex, atomic::AtomicBool},
+    time::Duration,
 };
+use vendetta_plugins::services;
 use vendetta_protocol::rpc::{
-    coordinator::{HARNESSES_PROTOCOL, HarnessHere, PickPlace, PickedPlace, WorkerState},
+    coordinator::{
+        HARNESSES_PROTOCOL, HarnessHere, PICK_PLACE, PLACES, PickCandidate, PickNamed, PickOf,
+        PickPlace, PickProject, PickedPlace, WorkerState,
+    },
     projects::{CHATS_ID, HOST, ProjectRecord, refusals},
 };
 
@@ -30,10 +36,13 @@ pub struct Auto {
     told: Mutex<HashMap<String, (u64, Vec<HarnessHere>)>>,
 }
 
-/// A computer in turn: its worker's name, and the place on it.
+/// How long the plugin has to name a computer.
+const NAMES_WITHIN: Duration = Duration::from_secs(2);
+
+/// A computer in turn: the place on it, and what the plugin is told of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Candidate {
-    worker: String,
+    told: PickCandidate,
     place: String,
     checks: bool,
 }
@@ -72,16 +81,27 @@ impl Auto {
         }
     }
 
-    /// The first of `candidates`, in order of their names, after the one whose turn was last.
-    fn next(&self, mut candidates: Vec<Candidate>) -> Option<Candidate> {
-        candidates.sort_by(|a, b| a.worker.cmp(&b.worker));
+    /// One of `candidates`: that `named` names of them, asked in the order of
+    /// their turns, else the first, by name, after the one whose turn was last.
+    fn next(
+        &self,
+        mut candidates: Vec<Candidate>,
+        named: impl FnOnce(&[Candidate]) -> Option<String>,
+    ) -> Option<Candidate> {
+        in_turn(&mut candidates, &self.turn.lock().unwrap().last);
+        // Not under the lock: it may take its time.
+        let named = match candidates.len() {
+            0 | 1 => None,
+            _ => named(&candidates),
+        };
         let mut turn = self.turn.lock().unwrap();
-        let after = candidates
+        // Again: another launch may have had its turn meanwhile.
+        in_turn(&mut candidates, &turn.last);
+        let at = candidates
             .iter()
-            .position(|candidate| candidate.worker > turn.last)
-            .unwrap_or(0);
-        let picked = candidates.into_iter().nth(after)?;
-        turn.last.clone_from(&picked.worker);
+            .position(|candidate| Some(&candidate.told.computer) == named.as_ref());
+        let picked = candidates.into_iter().nth(at.unwrap_or(0))?;
+        turn.last.clone_from(&picked.told.computer);
         // Unsaved, a restart gives a computer its turn twice.
         let saved = serde_json::to_vec(&*turn)
             .map_err(anyhow::Error::from)
@@ -97,6 +117,7 @@ impl Auto {
     fn pick(
         &self,
         registry: &Registry,
+        joined: &Joined,
         record: Option<&ProjectRecord>,
         asked: &PickPlace,
     ) -> Result<PickedPlace> {
@@ -131,11 +152,17 @@ impl Auto {
                 None => candidates.push(Candidate {
                     checks: place == HOST && registry.speaks(&worker.id, HARNESSES_PROTOCOL),
                     place: vendetta_projects::places::join(&worker.name, &place),
-                    worker: worker.name,
+                    told: PickCandidate {
+                        agents: joined.agents(&worker.id),
+                        has_project: of_project.is_none() || checkout(record, &worker.id).is_some(),
+                        computer: worker.name,
+                        os: worker.os,
+                        tags: worker.tags,
+                    },
                 }),
             }
         }
-        let Some(picked) = self.next(candidates) else {
+        let Some(picked) = self.next(candidates, |of| named(record, asked, of)) else {
             let why: Vec<String> = why
                 .into_iter()
                 .map(|(worker, why)| format!("{worker}: {why}"))
@@ -152,10 +179,60 @@ impl Auto {
             );
         };
         Ok(PickedPlace {
-            worker: picked.worker,
+            worker: picked.told.computer,
             place: picked.place,
             checks: picked.checks,
         })
+    }
+}
+
+/// Puts `candidates` in the order of their turns, by name, after `last`.
+fn in_turn(candidates: &mut [Candidate], last: &str) {
+    candidates.sort_by(|a, b| {
+        let of = |c: &Candidate| (c.told.computer.as_str() <= last, c.told.computer.clone());
+        of(a).cmp(&of(b))
+    });
+}
+
+/// The candidate the coordinator's plugin names for `asked`; none when it runs
+/// none, or it names none of them in time.
+fn named(
+    record: Option<&ProjectRecord>,
+    asked: &PickPlace,
+    candidates: &[Candidate],
+) -> Option<String> {
+    if !services::declares(PLACES, PICK_PLACE) {
+        return None;
+    }
+    let of = PickOf {
+        harness: asked.harness.clone(),
+        project: asked
+            .project_id
+            .as_ref()
+            .filter(|id| *id != CHATS_ID)
+            .map(|id| PickProject {
+                id: id.clone(),
+                name: record.map(|record| record.name.clone()).unwrap_or_default(),
+            }),
+        candidates: candidates.iter().map(|c| c.told.clone()).collect(),
+    };
+    let answer = serde_json::to_value(of)
+        .map_err(anyhow::Error::from)
+        .and_then(|of| {
+            let stop = AtomicBool::new(false);
+            services::call_as_worker(PLACES, PICK_PLACE, of, None, Some(NAMES_WITHIN), &stop)
+        })
+        .and_then(|answer| Ok(serde_json::from_value::<PickNamed>(answer)?.computer));
+    match answer {
+        Ok(Some(name)) if !candidates.iter().any(|c| c.told.computer == name) => {
+            eprintln!("Coordinator: Auto: the plugin named {name:?}, no computer it was given");
+            None
+        }
+        Ok(named) => named,
+        Err(error) => {
+            eprintln!("Coordinator: Auto: the plugin named no computer: {error:#}");
+            None
+        }
     }
 }
 
@@ -176,20 +253,30 @@ pub(super) fn pick(coordinator: &Coordinator, asked: &PickPlace) -> Result<Picke
         .project_id
         .as_deref()
         .and_then(|id| coordinator.projects.record(id));
-    coordinator
-        .auto
-        .pick(&coordinator.registry, record.as_ref(), asked)
+    coordinator.auto.pick(
+        &coordinator.registry,
+        &coordinator.joined,
+        record.as_ref(),
+        asked,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
     fn candidates(names: &[&str]) -> Vec<Candidate> {
         names
             .iter()
             .map(|name| Candidate {
-                worker: (*name).to_owned(),
+                told: PickCandidate {
+                    computer: (*name).to_owned(),
+                    os: "linux".into(),
+                    tags: Vec::new(),
+                    agents: 0,
+                    has_project: true,
+                },
                 place: (*name).to_owned(),
                 checks: true,
             })
@@ -201,7 +288,10 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let path = state.path().join("auto.json");
         let auto = Auto::open(path.clone()).unwrap();
-        let next = |auto: &Auto, names: &[&str]| auto.next(candidates(names)).unwrap().worker;
+        let next = |auto: &Auto, names: &[&str]| {
+            let picked = auto.next(candidates(names), |_| None);
+            picked.unwrap().told.computer
+        };
         assert_eq!(next(&auto, &["c", "a", "b"]), "a");
         assert_eq!(next(&auto, &["a", "b", "c"]), "b");
         let auto = Auto::open(path).unwrap();
@@ -210,9 +300,74 @@ mod tests {
         // B is away as its turn comes, and is not made up for it.
         assert_eq!(next(&auto, &["a", "c"]), "c");
         assert_eq!(next(&auto, &["a", "b", "c"]), "a");
-        assert_eq!(auto.next(Vec::new()), None);
+        assert_eq!(auto.next(Vec::new(), |_| None), None);
         assert_eq!(next(&auto, &["b"]), "b");
         assert_eq!(next(&auto, &["b"]), "b");
+    }
+
+    #[test]
+    fn a_plugin_names_one_of_them_and_the_turns_go_on_after_it() {
+        let state = tempfile::tempdir().unwrap();
+        let auto = Auto::open(state.path().join("auto.json")).unwrap();
+        let next = |names: &[&str], says: Option<&str>| {
+            let picked = auto.next(candidates(names), |_| says.map(str::to_owned));
+            picked.unwrap().told.computer
+        };
+        assert_eq!(next(&["a", "b", "c"], Some("b")), "b");
+        assert_eq!(next(&["a", "b", "c"], None), "c");
+        assert_eq!(next(&["a", "b", "c"], Some("d")), "a");
+        // It is told them in the order of their turns, and never one alone.
+        let picked = auto.next(candidates(&["a", "b", "c"]), |of| {
+            let of: Vec<&str> = of.iter().map(|c| c.told.computer.as_str()).collect();
+            assert_eq!(of, ["b", "c", "a"]);
+            // Another launch has its turn while the plugin thinks.
+            assert_eq!(next(&["a", "b", "c"], None), "b");
+            None
+        });
+        assert_eq!(picked.unwrap().told.computer, "c");
+        let alone = auto.next(candidates(&["b"]), |_| panic!("asked"));
+        assert_eq!(alone.unwrap().told.computer, "b");
+    }
+
+    #[test]
+    fn the_owners_plugin_is_told_the_launch_and_only_a_computer_it_was_given_counts() {
+        let asked = PickPlace {
+            harness: "claude".into(),
+            project_id: Some("git:x/y".into()),
+            refused: Vec::new(),
+        };
+        let of = candidates(&["b", "a"]);
+        assert_eq!(named(None, &asked, &of), None, "no plugin");
+        let says: &'static Mutex<Result<Value, String>> =
+            Box::leak(Box::new(Mutex::new(Ok(json!({"computer": "a"})))));
+        services::install(Box::new(|event| {
+            let vendetta_protocol::Event::ServiceCall { call, .. } = event else {
+                return;
+            };
+            let args = services::take(1, *call).unwrap().args;
+            assert_eq!(args["harness"], "claude");
+            assert_eq!(args["project"]["id"], "git:x/y");
+            assert_eq!(args["candidates"][0]["computer"], "b");
+            services::reply(1, *call, says.lock().unwrap().clone()).unwrap();
+        }));
+        let declared = json!([{"name": PLACES, "methods": [{"name": PICK_PLACE}]}]);
+        services::set(
+            1,
+            PLACES,
+            &serde_json::from_value::<Vec<_>>(declared).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(named(None, &asked, &of).unwrap(), "a");
+        for other in [
+            Ok(json!({"computer": "c"})),
+            Ok(json!({})),
+            Ok(json!("a")),
+            Err("no".to_owned()),
+        ] {
+            *says.lock().unwrap() = other;
+            assert_eq!(named(None, &asked, &of), None);
+        }
+        services::forget(1);
     }
 
     #[test]

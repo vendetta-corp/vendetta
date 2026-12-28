@@ -27,6 +27,8 @@ const PLUGINS: &[&str] = &[
     "tools",
     "local-secrets",
     "webhooks",
+    // The owner's own program, that picks the computer of a launch on Auto.
+    "places",
 ];
 
 /// The coordinator itself: where it listens and how workers reach it.
