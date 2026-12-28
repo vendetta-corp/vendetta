@@ -19,6 +19,7 @@ pub mod deletion;
 pub mod dialogs;
 pub mod discovery;
 pub mod early_keys;
+pub mod folders;
 pub mod handle;
 pub mod harness;
 pub mod harness_link;

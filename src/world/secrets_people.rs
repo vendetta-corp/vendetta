@@ -241,6 +241,14 @@ fn the_admin_shares_vaults_and_items_and_each_person_reaches_only_theirs() {
 
     // Bea, sharing nothing, gets nothing, nor does a hello naming ana on her socket.
     let mut bea = Linked::to_admin(&admin, "bea", "bea");
+    // Of a shared chat they may ask a resume, and no other folder, whatever they were given.
+    for (args, said) in [
+        (json!({"id": "any"}), "share_none"),
+        (json!({"id": "any", "cwd": "/"}), "sharer_only"),
+    ] {
+        let refused = bea.call("resume_agent", args).unwrap_err();
+        assert!(refused.starts_with(said), "{refused}");
+    }
     assert_eq!(
         bea.call("admin_secret_status", json!({})).unwrap(),
         json!({"providers": []})

@@ -339,6 +339,10 @@ def rust_rerun_cases():
           run.rerun(gate) == 'tests/rust-tests --gate --failed -p a -p b', run.rerun(gate))
     check('a failed whole run its failed tests, another check all of it',
           run.rerun({**gate, 'run': 'tests/rust-tests'}) == 'tests/rust-tests --failed' and run.rerun({'run': 'x'}) == 'x')
+    e2e = {'run': 'cd web && bun run e2e e2e/a.spec.ts --project=chrome --shard=3/4', 'rerun': 'cd web && bun run e2e --failed'}
+    check('a failed part of the web e2e its failed tests, by the arguments it ran with',
+          run.rerun(e2e) == f'{e2e["run"]} --failed' and run.rerun({**e2e, 'run': 'cd web && E2E_IMPACT=1 bun run e2e'}) == e2e['rerun'],
+          run.rerun(e2e))
     check('a run stopped at its time limit is run again whole: its report names only the tests it reached',
           run.rerun(gate, run.TIMED_OUT) == gate['run'] and run.rerun(gate, 100) != gate['run'])
     with tempfile.TemporaryDirectory() as folder:

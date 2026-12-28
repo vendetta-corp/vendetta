@@ -94,15 +94,21 @@ impl Host {
         (path == "/poll" && reply["command"].is_null() && self.snapshot.is_some())
             .then(|| serde_json::from_slice::<Poll>(bytes).ok())
             .flatten()
-            .filter(|poll| poll.wait)
+            .filter(|poll| poll.wait && !(poll.turn && self.rests()))
     }
     /// Leaves the poll on `stream` open until a command comes ([`Host::release`]).
-    pub(super) fn hold(&mut self, stream: UnixStream, long: bool) {
+    pub(super) fn hold(&mut self, stream: UnixStream, poll: &Poll) {
         self.held = Some(Held {
             stream,
             since: Instant::now(),
-            long,
+            long: poll.long,
+            turn: poll.turn,
         });
+    }
+    /// Whether no turn is at work.
+    fn rests(&self) -> bool {
+        (self.snapshot.as_ref())
+            .is_none_or(|s| matches!(s.state, State::Idle | State::Limited | State::Unknown))
     }
     /// How long `held` stays open: a session that no longer idles has its Mod asked sooner.
     pub(super) fn hold_for(&self, held: &Held) -> Duration {
@@ -122,6 +128,9 @@ impl Host {
             self.held = None;
         } else if waits || now >= held.since + self.hold_for(held) {
             self.end_held();
+        } else if held.turn && self.rests() {
+            // Not to be asked again at once, but at the Mod's next heartbeat.
+            self.answer_held(&json!({"v":1,"command":null}));
         } else {
             return;
         }
@@ -135,11 +144,11 @@ impl Host {
         }
     }
     fn end_held(&mut self) {
+        self.answer_held(&json!({"v":1,"command":null,"again":true}));
+    }
+    fn answer_held(&mut self, reply: &Value) {
         if let Some(mut held) = self.held.take() {
-            respond_http(
-                &mut held.stream,
-                Ok(json!({"v":1,"command":null,"again":true})),
-            );
+            respond_http(&mut held.stream, Ok(reply.clone()));
         }
     }
     pub(super) fn ready(&self) -> bool {

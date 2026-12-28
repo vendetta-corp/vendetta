@@ -174,6 +174,20 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
     Ok(resolved)
 }
 
+/// The folder the schedule's conversation was given since the schedule was made, which it is
+/// resumed in.
+fn given_folder(schedule: &Schedule) -> Result<Option<String>> {
+    let Some(session) = &schedule.session_id else {
+        return Ok(None);
+    };
+    match vendetta_base::harnesses::id_of(&schedule.provider)
+        .filter(|p| vendetta_agents::agents::harness::capabilities(p).transcript_cwd)
+    {
+        Some(provider) => vendetta_agents::agents::folders::saved(provider, session),
+        None => Ok(None),
+    }
+}
+
 /// Whether a plugin's schedule may run now: a Master schedule only for the
 /// configured Master's project, and a guard's answer from the schedule's own
 /// plugin, asked through the worker.
@@ -510,7 +524,7 @@ fn gone(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<
 
 /// The transcript of a conversation a reusing schedule may take on: one the
 /// owner has not deleted, whose transcript is where it was (`hint`) or where
-/// its provider keeps them, and which ran in the schedule's folder.
+/// its provider keeps them, and which began in the schedule's folder or lives there now.
 pub fn reusable(
     schedule: &Schedule,
     session_id: &str,
@@ -523,11 +537,16 @@ pub fn reusable(
         return Ok(None);
     }
     let hint = hint.filter(|file| file.is_file());
-    Ok(
-        vendetta_agents::agents::harness::sessions::locate(provider, session_id, hint)?
-            .filter(|found| Path::new(&found.cwd) == Path::new(&schedule.cwd))
-            .map(|found| found.path),
-    )
+    // It goes on in its own folder either way.
+    use vendetta_agents::agents::harness::sessions::{began, locate};
+    for of in [began, locate] {
+        if let Some(found) = of(provider, session_id, hint)?
+            && Path::new(&found.cwd) == Path::new(&schedule.cwd)
+        {
+            return Ok(Some(found.path));
+        }
+    }
+    Ok(None)
 }
 
 /// A reusing schedule names the conversation it remembers as `session_id`, or
@@ -1183,6 +1202,12 @@ fn dispatch_target(
     let schedule = if schedule.master {
         resolved = master_resume(schedule)?;
         &resolved
+    } else if let Some(cwd) = given_folder(schedule)? {
+        resolved = Schedule {
+            cwd,
+            ..schedule.clone()
+        };
+        &resolved
     } else {
         schedule
     };
@@ -1207,8 +1232,15 @@ fn dispatch_target(
         Path::new(&schedule.cwd).is_absolute()
             && Path::new(&schedule.cwd).is_dir()
             && !schedule.cwd.chars().any(char::is_control),
-        "Scheduled cwd must be an existing absolute directory: {}",
-        schedule.cwd
+        "Scheduled cwd must be an existing absolute directory: {}{}",
+        schedule.cwd,
+        if schedule.session_id.is_some()
+            && vendetta_agents::agents::harness::capabilities(provider).transcript_cwd
+        {
+            " (`vendetta agent resume KEY --cwd FOLDER` has its conversation go on in another)"
+        } else {
+            ""
+        }
     );
 
     // No provider's fuzzy picker, last-session default, or new-session fallback
@@ -1507,6 +1539,36 @@ mod tests {
         assert!(saved_session(&schedule).is_err());
         std::fs::remove_file(&path).unwrap();
         assert!(saved_session(&schedule).is_err());
+    }
+
+    #[test]
+    fn a_schedule_follows_its_conversation_into_the_folder_that_was_given() {
+        vendetta_layers_testing::serve();
+        let strict = vendetta_layers_testing::STRICT;
+        let id = "scheduled-in-another-folder";
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let path = dir.path().join("scheduled.jsonl");
+        let header = json!({"type":"session","id":id,"cwd":"/renamed"});
+        std::fs::write(&path, format!("{header}\n")).unwrap();
+        let mut schedule: Schedule = serde_json::from_value(json!({
+            "id": "daily", "cron": "0 6 * * *", "enabled": true, "provider": strict, "session_id": id,
+            "session_file": path, "reuse": true, "cwd": "/renamed", "tmux_session": "dot", "prompt": "check",
+        }))
+        .unwrap();
+        assert_eq!(given_folder(&schedule).unwrap(), None);
+        let now = dir.path().to_str().unwrap();
+        vendetta_agents::agents::folders::save(strict, id, now).unwrap();
+        // Still the schedule's own, not one to replace with a new agent.
+        let found = reusable(&schedule, id, Some(&path)).unwrap().unwrap();
+        assert_eq!(found, std::fs::canonicalize(&path).unwrap());
+        assert!(saved_session(&schedule).is_err());
+        schedule.cwd = given_folder(&schedule).unwrap().unwrap();
+        assert_eq!(schedule.cwd, now);
+        assert!(saved_session(&schedule).unwrap().is_some());
+        // Set to that folder too, it keeps its conversation; to a third, it has none there.
+        assert_eq!(reusable(&schedule, id, Some(&path)).unwrap(), Some(found));
+        schedule.cwd = "/third".into();
+        assert_eq!(reusable(&schedule, id, Some(&path)).unwrap(), None);
     }
 
     fn agent(provider: &str, session: &str, process: &str, pane: &str) -> Value {

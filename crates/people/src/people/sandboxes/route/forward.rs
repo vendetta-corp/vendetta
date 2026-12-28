@@ -250,6 +250,10 @@ fn declared_guard(
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
         "resume_agent" => {
+            ensure!(
+                args["cwd"].is_null(),
+                "declared: its project's vendetta.toml says which folder it runs in"
+            );
             let claim = vendetta_agents::agents::bindings::claim_resume(&refs)?;
             let result = resume(control, links, target, args);
             if let Some(claim) = &claim {

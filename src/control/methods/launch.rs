@@ -869,6 +869,10 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         !control.resumed.contains(&args.id),
         "This history entry has already been resumed by this connection"
     );
+    ensure!(
+        args.cwd.is_none() || control.goes_on_with_a_chat()?,
+        "owner_only: only the owner has a conversation go on in another folder"
+    );
     let entry = control
         .archives
         .get(&args.id)
@@ -922,7 +926,16 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // Whoever resumes a declared one ends its pause; the worker on its own only
     // wakes one stopped while idle.
     let keys = [conversation.as_str(), process.as_str()];
-    let declared = if !vendetta_agents::agents::bindings::declared_here(&conversation, &process) {
+    let its_file = vendetta_agents::agents::bindings::declared_here(&conversation, &process);
+    if let Some(cwd) = &args.cwd {
+        ensure!(
+            !vendetta_agents::agents::bindings::is_declared(&conversation, &process),
+            "declared: its project's vendetta.toml says which folder it runs in"
+        );
+        // First: what fails from here on leaves it living there.
+        vendetta_agents::agents::folders::save(&current.provider, &current.session_id, cwd)?;
+    }
+    let declared = if !its_file {
         None
     } else if control.worker_caller() && control.saved_owners != Some(true) {
         let claim = vendetta_agents::agents::bindings::claim_wake(&keys)?;
