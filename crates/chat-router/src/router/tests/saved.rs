@@ -1288,6 +1288,20 @@ fn the_main_chat_loses_none_over_a_restart() {
     assert_eq!(sent_text(&harness).len(), told, "{:?}", sent_text(&harness));
 }
 
+/// A Master whose terminal takes nothing yet refuses no message that its worker saves.
+#[test]
+fn the_main_chat_takes_a_message_before_the_master_takes_input() {
+    let (_directory, harness, mut router) = giving_again();
+    configure_master(&harness, &mut router);
+    router.configure_master_start(true);
+    router.tick().unwrap();
+    let told = sent_text(&harness).len();
+    harness.lock().fail_confirm_start = true;
+    write(&harness, &destination(None), 1, "sentinel");
+    until(&mut router, &harness, |h| h.sent_as.len() == 1);
+    assert_eq!(sent_text(&harness).len(), told, "{:?}", sent_text(&harness));
+}
+
 /// One edited to a command before it is read again is not run late.
 #[test]
 fn a_message_edited_to_a_command_is_not_given_again() {

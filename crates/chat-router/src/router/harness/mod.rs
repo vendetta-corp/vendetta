@@ -423,6 +423,8 @@ pub struct Harness {
     pub confirmed_names: Vec<String>,
     pub remote_name: Option<String>,
     pub fail_confirm: bool,
+    /// The Master's terminal takes nothing yet, so its start is not confirmed.
+    pub fail_confirm_start: bool,
     pub break_store_on_rename: Option<PathBuf>,
     pub stop_after_rename: Option<Arc<AtomicBool>>,
     pub deleted_topics: Vec<Destination>,

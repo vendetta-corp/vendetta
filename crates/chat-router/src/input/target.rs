@@ -97,7 +97,13 @@ impl Router {
                     )
                 {
                     let confirmation = self.confirm_root_master(&master);
-                    self.input_preflight(update, confirmation)?;
+                    // One its worker saves waits there until the Master takes it.
+                    let waits = |error: &anyhow::Error| {
+                        self.goes_saved(update, &master) && !self.unlisted(error)
+                    };
+                    if !confirmation.as_ref().is_err_and(waits) {
+                        self.input_preflight(update, confirmation)?;
+                    }
                 }
                 master.conversation_key.clone()
             } else if self.master_start
