@@ -2,6 +2,7 @@
 
 use super::{voice_notes::gated, *};
 use crate::app_wire::Receipt;
+use vendetta_protocol::rpc::conversation::Recording;
 
 const VOICE: &str = "voice:1:private-voice-file";
 
@@ -195,4 +196,96 @@ fn a_worker_that_saves_no_voice_gets_it_transcribed() {
         (&sent["text"], &sent["recordings"]),
         (&json!("spoken"), &Value::Null)
     );
+}
+
+/// Transcribed before or after it is saved, an agent reads the same.
+#[test]
+fn a_message_saved_unheard_reads_as_one_transcribed_first() {
+    const WORDS: &str = "say \"so\"\nand so";
+    let shapes: [(&str, fn(&mut Incoming), usize); 5] = [
+        ("a text answers a voice note", answers, 1),
+        (
+            "a voice note answers one",
+            |update| {
+                update.voice = Some(recording("private-voice-file"));
+                update.text = None;
+                answers(update);
+            },
+            2,
+        ),
+        ("a mark's note", |_| (), 1),
+        (
+            "a mark's note and a text",
+            |update| update.text = Some("typed".into()),
+            1,
+        ),
+        (
+            "a mark's note and a spoken message",
+            |update| {
+                let clips = &mut update.marks.as_mut().unwrap().clips;
+                clips.push(crate::marks::Clip {
+                    mark: None,
+                    voice: recording("spoken-clip"),
+                });
+            },
+            2,
+        ),
+    ];
+    for (shape, make, voices) in shapes {
+        let reads = |saves_voice: bool| {
+            let (gate, _, transcriber) = gated(WORDS, 1, false);
+            gate.store(true, Ordering::SeqCst);
+            let (_directory, harness, mut router) = voice_fixture("idle", "unused");
+            router.transcriber = Some(transcriber);
+            harness.lock().agents[0]["saves_messages"] = json!(true);
+            harness.lock().agents[0]["saves_voice"] = json!(saves_voice);
+            // The recordings' files.
+            queue_voice(&router, &harness, 1);
+            harness.lock().rich_updates.clear();
+            idle::spoken_marked(&router, &harness, 1, None);
+            {
+                let mut h = harness.lock();
+                let update = &mut h.rich_updates[0];
+                update.request = Some("request-1".into());
+                make(update);
+            }
+            let sent = |h: &Harness| {
+                let mut calls = h.calls.iter();
+                calls.find_map(|(name, args)| (name == "send_message").then(|| args.clone()))
+            };
+            until(&mut router, &harness, |h| sent(h).is_some());
+            let sent = sent(&harness.lock()).unwrap();
+            let unheard: Vec<Recording> =
+                serde_json::from_value(sent["recordings"].clone()).unwrap_or_default();
+            assert_eq!(
+                unheard.len(),
+                if saves_voice { voices } else { 0 },
+                "{shape}"
+            );
+            let words = vec![WORDS.to_owned(); unheard.len()];
+            Recording::fill(sent["text"].as_str().unwrap(), &unheard, &words).unwrap()
+        };
+        let first = reads(false);
+        assert!(first.contains("and so"), "{shape}: {first}");
+        assert_eq!(reads(true), first, "{shape}");
+    }
+}
+
+fn recording(id: &str) -> vendetta_media::RemoteVoice {
+    let id = id.to_owned();
+    vendetta_media::RemoteVoice {
+        unique_id: id.clone(),
+        id,
+        size: None,
+        duration: 1,
+    }
+}
+
+/// Makes `update` an answer to a voice note, with no marks.
+fn answers(update: &mut Incoming) {
+    update.marks = None;
+    update.reply_voice = Some(recording("private-voice-file"));
+    if update.voice.is_none() {
+        update.text = Some("typed".into());
+    }
 }
