@@ -73,6 +73,8 @@ pub fn moves(provider: &str) -> bool {
 }
 
 fn come(home: &ChatHome, heartbeat: &Heartbeat) -> Result<()> {
+    #[cfg(test)]
+    stays_broken()?;
     let key = &home.conversation;
     let (provider, session) = conversation_identity(key).context("It names no conversation")?;
     ensure!(
@@ -130,6 +132,19 @@ vendetta_instance::instance_local! {
     /// After which step a test has the worker stop, as if it were killed there; those it reached.
     pub(crate) static BREAKS: std::sync::Mutex<(Option<&'static str>, Vec<&'static str>)> =
         std::sync::Mutex::new((None, Vec::new()));
+}
+
+/// One a test broke off does nothing more, and holds no lock, until the test has it go on.
+#[cfg(test)]
+fn stays_broken() -> Result<()> {
+    let breaks = BREAKS.lock().unwrap();
+    let step = breaks.0.filter(|step| breaks.1.contains(step));
+    ensure!(
+        step.is_none(),
+        "It broke off after: {}",
+        step.unwrap_or_default()
+    );
+    Ok(())
 }
 
 /// The move did `step`, and may break off here.

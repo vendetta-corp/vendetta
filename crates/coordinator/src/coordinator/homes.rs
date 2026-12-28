@@ -609,6 +609,11 @@ mod tests {
     fn what_the_copy_lacks_is_told_as_such() {
         let copy = |left_out, missing| {
             Some(Whole {
+                files: vec![vendetta_message_log::SessionCopy {
+                    name: "one".into(),
+                    size: 1,
+                    modified: Some(1),
+                }],
                 left_out,
                 missing,
                 ..Default::default()
@@ -649,7 +654,10 @@ mod tests {
             }
             whole_enough(copy, knows).unwrap();
         }
-        assert!(whole_enough(None, lacks).is_err());
+        // Without any file there is nothing to go on with, whatever the owner heard.
+        for none in [None, Some(Whole::default())] {
+            assert!(whole_enough(none, unclear).is_err());
+        }
     }
 
     #[test]

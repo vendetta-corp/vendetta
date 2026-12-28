@@ -814,6 +814,7 @@ mod tests {
             "create_agent",
             "delete_agent",
             "list_history",
+            "move_agent",
             "mute_agents",
             "plugin_prompt",
             "prompts",

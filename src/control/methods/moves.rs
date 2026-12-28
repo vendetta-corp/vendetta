@@ -78,11 +78,23 @@ fn may_move(control: &mut Control, key: &str) -> Result<bool> {
         !vendetta_agents::agents::bindings::is_declared(key, ""),
         "declared: its project's vendetta.toml says where it runs"
     );
+    // The coordinator asks this again by the chat's last listing, which another computer's is told by.
+    let kept = || vendetta_agents::agents::kept::checked().map_err(anyhow::Error::msg);
+    let not_kept = || -> Result<bool> {
+        ensure!(
+            !kept()?.contains(key),
+            "owner_only: The owner keeps this chat, so only they move it"
+        );
+        Ok(true)
+    };
     let caller = match control.called_by()? {
         CalledBy::Owner => {
             // Over a link every call is the owner's: who is behind it is asked where it was made.
             control.require_linked_owner("move_agent")?;
-            return Ok(!control.decides_for_owner());
+            return match control.decides_for_owner() {
+                true => Ok(false),
+                false => not_kept(),
+            };
         }
         CalledBy::Agent(caller) => caller,
         CalledBy::Unlisted(why) | CalledBy::Other(why) => {
@@ -98,5 +110,5 @@ fn may_move(control: &mut Control, key: &str) -> Result<bool> {
         teams.managers_of(key).len() == 1,
         "owner_only: another manager leads it too"
     );
-    Ok(true)
+    not_kept()
 }

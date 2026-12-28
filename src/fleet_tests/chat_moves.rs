@@ -112,6 +112,14 @@ fn desk_in(project: Option<(&Forge, &str)>) -> Desk {
     let transcript = Desk::found(&a).unwrap();
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
+    wait(
+        || "both its files are in the copy".into(),
+        || {
+            let copied = super::message_logs::Copies(&coordinator).sessions(&a_id)?;
+            let has = |text: &str| copied.iter().any(|file| file == text.as_bytes());
+            (has(&transcript) && has("a large output")).then_some(())
+        },
+    );
     Desk {
         coordinator,
         chat: vendetta_protocol::worker_key(&a_id, &key()).unwrap(),
@@ -370,18 +378,7 @@ fn only_its_owner_and_its_manager_move_a_chat() {
             .owner("keep_agents", json!({"agents": [key()], "kept": keep}))
     };
     keep(true);
-    wait(
-        || {
-            format!(
-                "the coordinator hears that it is kept: {:?}",
-                asks(&manager)
-            )
-        },
-        || {
-            let error = asks(&manager).unwrap_err();
-            error.contains("owner_only: The owner keeps").then_some(())
-        },
-    );
+    refused(&manager, "owner_only: The owner keeps");
     assert!(desk.stands().home.is_none());
     keep(false);
     wait(
