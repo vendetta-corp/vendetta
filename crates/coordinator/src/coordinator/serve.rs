@@ -155,6 +155,8 @@ pub struct Coordinator {
     /// What its rows were last marked with.
     pub app_marks: Mutex<super::app::Marks>,
     pub projects: super::projects::Projects,
+    /// Whose turn it is for a launch on `auto`.
+    pub auto: super::auto::Auto,
     pub schedules: super::schedules::Schedules,
     /// The workers' lists joined here.
     pub joined: Arc<super::joined::Joined>,
@@ -261,6 +263,7 @@ pub fn serve() -> Result<()> {
         credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         projects: super::projects::Projects::open(state.join("projects.json"))?,
+        auto: super::auto::Auto::open(state.join("auto.json"))?,
         joined: Arc::default(),
         subscribers: subscribers.clone(),
         delivering: Default::default(),
@@ -1068,6 +1071,10 @@ fn call_of(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> 
     }
     if method == "fleet_call" {
         return whole_call(coordinator, id, contained, params);
+    }
+    if method == "fleet_pick_place" {
+        let picked = super::auto::pick(coordinator, &serde_json::from_value(params)?)?;
+        return Ok(serde_json::to_value(picked)?);
     }
     if method == "fleet_delete_later" {
         let asked = super::waiting_deletions::ask(coordinator, &serde_json::from_value(params)?)?;

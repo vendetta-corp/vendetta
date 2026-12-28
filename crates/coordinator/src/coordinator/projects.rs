@@ -312,6 +312,12 @@ impl Projects {
         Ok((answer, changed))
     }
 
+    /// The record `id`, its checkouts by their workers' ids.
+    pub(super) fn record(&self, id: &str) -> Option<ProjectRecord> {
+        let file = self.file.lock().unwrap();
+        file.projects.iter().find(|record| record.id == id).cloned()
+    }
+
     /// Every one of `workers`' places, by its name.
     pub(super) fn places(&self, workers: &[Worker]) -> Vec<WorkerPlace> {
         let view = View {

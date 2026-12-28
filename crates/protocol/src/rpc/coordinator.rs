@@ -21,9 +21,10 @@ use serde_json::Value;
 /// for a worker, which it refuses of a chat started again since. 11: a
 /// worker's other lists, only the rows that changed (`list`), and the agents of
 /// people who share with it. 12: a whole call with the rights of the
-/// coordinator's own app, and which pictures it drew (`pictures`).
+/// coordinator's own app, and which pictures it drew (`pictures`). 13: which
+/// harnesses a worker can start (`harnesses`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 12;
+pub const LINK_PROTOCOL: u32 = 13;
 /// The oldest link protocol a worker sends its coordinator calls to other
 /// workers over.
 pub const CALLS_PROTOCOL: u32 = 8;
@@ -357,6 +358,46 @@ pub struct LinkHello {
     /// Its plugins, as `plugins_state` says them again on each change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins_state: Option<PluginsState>,
+}
+
+// The computer a launch on `auto` runs on.
+
+/// The first link protocol that tells a worker's harnesses.
+pub const HARNESSES_PROTOCOL: u32 = 13;
+
+/// A harness of a worker's, and why no agent of it starts on its host now: the
+/// program is missing, a placement rule denies it, or it is signed out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessHere {
+    pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
+/// Asks the coordinator for the computer whose turn it is, `fleet_pick_place`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PickPlace {
+    pub harness: String,
+    /// The project's record; none for a chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// The workers that refused this launch, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<String>,
+}
+
+/// The computer picked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickedPlace {
+    /// Its worker's name.
+    pub worker: String,
+    /// The place there as every worker names it: `WORKER` or `WORKER/SANDBOX`.
+    pub place: String,
+    /// It takes `create_agent`'s `picked`.
+    #[serde(default)]
+    pub checks: bool,
 }
 
 // Plugins installed where they are enabled (docs/coordinator.md, "Fleet installs").

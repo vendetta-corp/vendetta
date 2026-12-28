@@ -9,6 +9,7 @@
 mod agents;
 mod app_delete;
 mod app_relay;
+mod auto;
 mod cards;
 mod chat_log;
 mod close_elsewhere;

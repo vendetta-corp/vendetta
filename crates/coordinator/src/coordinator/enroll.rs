@@ -14,6 +14,7 @@ use std::{sync::Mutex, time::Duration};
 use vendetta_protocol::rpc::{
     coordinator::{Invitation, Join, Joined, ListWorkersReply},
     hosts::RunKind,
+    projects::{AUTO, HOST},
 };
 
 pub(crate) const INVITE_TTL: Duration = Duration::from_secs(10 * 60);
@@ -116,10 +117,10 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// A worker's name names its places (`WORKER`, `WORKER/SANDBOX`) and its pages
-/// (`WORKER~PAGE`) to the others: never `host`, each worker's own, nor with a
-/// `/` or `~`, so each names one worker's.
+/// (`WORKER~PAGE`) to the others: never `host`, each worker's own, `auto`,
+/// which is none's, nor with a `/` or `~`, so each names one worker's.
 pub(crate) fn valid_worker_name(name: &str) -> bool {
-    valid_name(name) && name != vendetta_protocol::rpc::projects::HOST && !name.contains(['/', '~'])
+    valid_name(name) && ![HOST, AUTO].contains(&name) && !name.contains(['/', '~'])
 }
 
 fn valid_key(key: &str) -> bool {
@@ -425,7 +426,7 @@ mod tests {
         for name in ["mac", "build box", "a-b"] {
             assert!(valid_worker_name(name), "{name}");
         }
-        for name in ["host", "a/b", "a~b", "~", ""] {
+        for name in ["host", "auto", "a/b", "a~b", "~", ""] {
             assert!(!valid_worker_name(name), "{name}");
             assert!(Invites::default().invite(Some(name.into())).is_err());
         }

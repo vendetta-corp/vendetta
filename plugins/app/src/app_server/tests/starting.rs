@@ -2506,6 +2506,83 @@ fn a_check_without_an_answer_takes_its_message_back() {
     assert!(cancelled.iter().all(|cancel| cancel["prompt"] == *chat));
 }
 
+/// On Auto the check names the computer, which has the first message: the start and its
+/// Retry go there by its name.
+#[test]
+fn a_start_on_auto_keeps_the_computer_its_check_got() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => {
+            Some(Ok(json!({"checked":true,"place":"studio"})))
+        }
+        "create_agent" => Some(Err("project_unreachable: it did not answer".into())),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"project_id":"chats",
+            "place":"auto","provider":"omp","prompt":"Hello"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    let created: wire::CreatedAgent = serde_json::from_value(reply["value"].clone()).unwrap();
+    let failed = || start(&fixture, &created.topic).is_some_and(|start| start["phase"] == "failed");
+    wait_until("the start fails", failed);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"r","action":"retry","args":{"topic":created.topic}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    wait_until("the second start", || creates(&calls).len() == 2);
+    let places: Vec<Value> = of(&calls.lock().unwrap(), "create_agent")
+        .iter()
+        .map(|create| create["place"].clone())
+        .collect();
+    assert_eq!(places, ["auto", "studio", "studio"]);
+}
+
+/// A check on Auto whose answer was lost may have saved the message on any computer.
+#[test]
+fn a_check_on_auto_without_an_answer_asks_every_computer_for_its_message() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" => None,
+        "list_workers" => Some(Ok(json!({"workers":[
+            {"id":"00000000000000aa","name":"a","state":"linked"},
+            {"id":"00000000000000bb","name":"b","state":"linked"}]}))),
+        "cancel_prompt" => Some(Ok(json!({"prompt":params["prompt"],"cancelled":false}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"project_id":"chats",
+            "place":"auto","provider":"claude","prompt":"Ship the release"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert!(reply["value"]["topic"].is_null(), "{reply}");
+    let cancelled = || {
+        let calls = calls.lock().unwrap();
+        let mut names: Vec<String> = of(&calls, "cancel_prompt")
+            .iter()
+            .map(|cancel| cancel["prompt"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    wait_until("both cancels", || cancelled().len() == 2);
+    let chat = of(&calls.lock().unwrap(), "create_agent")[0]["chat"].clone();
+    let chat = chat.as_str().unwrap();
+    let names = ["00000000000000aa", "00000000000000bb"]
+        .map(|id| vendetta_protocol::worker_prompt(id, chat));
+    assert_eq!(cancelled(), names);
+}
+
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 
 /// A saved first message whose agent is asked for by `deliver`, given how often and by which key.
