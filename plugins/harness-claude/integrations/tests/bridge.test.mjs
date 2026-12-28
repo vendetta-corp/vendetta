@@ -354,7 +354,7 @@ test('documented rejection can restore startup window but not override interveni
 
 // Exercise the registered lifecycle hooks and the real poll/dispatch path.
 // Only the declared host API is simulated; bridge state is observed over /state.
-async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {}, decisionHeld = null } = {}) {
+async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {}, decisionHeld = null, interactive = true } = {}) {
   const hooks = [];
   const timers = new Map();
   const pauses = [];
@@ -365,6 +365,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
   const settled = deferred();
   const settles = [];
   const deliveries = [];
+  const polls = [];
   const rows = [];
   const decisions = [];
   const store = new Map();
@@ -396,6 +397,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
         for (const waiter of waiters) if (waiter.matches(body)) waiter.resolve(body);
       } else if (url.endsWith('/poll')) {
         // Held until there is a command, as the helper does.
+        polls.push(body);
         const polled = deferred();
         held = polled;
         if (queued) { answerPoll({ command: queued }); queued = null; }
@@ -423,11 +425,11 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
     assert.ok(hook, `Missing native hook ${event}`);
     return hook.fn($, e, next);
   };
-  await invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' },
+  await invoke('session.start', { cwd: '/project', isInteractive: interactive, surface: 'terminal' },
     async () => { await starting(invoke); return { cwd: '/project' }; });
   if (wait) await ready.promise;
   return {
-    $, hooks, invoke, states, settled, settles, deliveries, rows, decisions, store, pauses, clockNow, timers, ready,
+    $, hooks, invoke, states, settled, settles, deliveries, polls, rows, decisions, store, pauses, clockNow, timers, ready,
     // The helper ends the poll it held; the Mod's next request takes the command.
     poll(command) { queued = command; if (held) answerPoll({ command: null, again: true }); else timers.get(500)(); },
     // The helper answers the held poll without a command.
@@ -488,6 +490,16 @@ test('root API-error completion restores idle and permits the next remote prompt
     assert.equal((await harness.settled.promise).status, 'accepted');
     assert.deepEqual(received, { text: 'try again', asUser: true });
   } finally { await harness.close(); }
+});
+
+test('a session no one sits at asks for its poll to end with the turn; one in a terminal does not', { timeout: 2000 }, async () => {
+  for (const interactive of [true, false]) {
+    const harness = await nativeHookHarness({ interactive });
+    try {
+      while (!harness.polls.length) await new Promise(setImmediate);
+      assert.equal(harness.polls[0].turn, !interactive);
+    } finally { await harness.close(); }
+  }
 });
 
 test('a turn ended on the usage limit is published with Claude\'s words until another starts, and never continued', { timeout: 2000 }, async () => {
