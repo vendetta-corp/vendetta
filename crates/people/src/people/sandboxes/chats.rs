@@ -5,7 +5,9 @@
 
 use super::{
     link::{Link, Links},
-    projects, route,
+    projects,
+    provisioner::Runtime,
+    route,
 };
 use anyhow::Result;
 use serde_json::Value;
@@ -344,6 +346,14 @@ pub(super) fn is_removed(links: &Links, key: &str) -> Result<bool> {
         return Ok(!links.settings()?.projects.contains_key(name));
     };
     let sandbox = &link.sandbox;
-    let is_made = link.known().state.is_some() || sandbox.directory.try_exists()?;
-    Ok(link.read() && !sandbox.attached && !is_made)
+    if sandbox.attached || !link.read() || sandbox.directory.try_exists()? {
+        return Ok(false);
+    }
+    // The supervisor's last look may be from before the purge, which takes the folder last.
+    if link.known().state.is_some() {
+        let runtime = Runtime::for_sandbox(&links.settings()?, sandbox);
+        let now = runtime.and_then(|runtime| runtime.inspect(&sandbox.container));
+        return Ok(now.is_ok_and(|container| container.is_none()));
+    }
+    Ok(true)
 }
