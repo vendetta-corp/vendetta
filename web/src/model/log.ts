@@ -1,7 +1,7 @@
 // The chats read from the message log (docs/app-protocol.md, "The message log"): sends what the kit's book asks for
 // while a screen shows them, hands it each answer, and keeps it on this device, so they open at once and offline.
 import * as chat from "../kit/chatState";
-import { type LogAsk, type LogBook, type LogDrawn, type LogList, type LogSays, type LogStand, type LoggedChat, drawLog, logBlobs, logKey, logList, logSays, newBook } from "../kit/log";
+import { type LogAsk, type LogBook, type LogDrawn, type LogFile, type LogList, type LogSays, type LogStand, type LoggedChat, drawLog, isShared, logBlobs, logKey, logList, logSays, newBook } from "../kit/log";
 import type * as Wire from "../kit/wire";
 import { base64ToBlob, keptLog } from "./storage";
 import type { AppStore } from "./store";
@@ -23,6 +23,9 @@ export interface LogView {
 }
 
 const SAVE_MS = 3000;
+/** The largest file read from the log, and the largest picture of a chat someone shares. */
+const MOST_FILE = 256 * 1024 * 1024;
+const MOST_SHARED_FILE = 32 * 1024 * 1024;
 const SAVE_BY_MS = 15_000;
 /** A save this browser had no room for is tried again after this, twice as long each time. */
 const SAVE_AGAIN_MS = 60_000;
@@ -240,30 +243,34 @@ export class LogReader {
 
   // MARK: Pictures
 
-  /** A stored file's object URL, read in parts and cached as any attachment. */
-  file(id: string, { worker, hash, mime }: { worker: string; hash: string; mime: string }): Promise<string | undefined> {
+  /** A stored file's object URL, read in parts and cached as any attachment, but one of a chat someone shares. */
+  file(id: string, file: LogFile): Promise<string | undefined> {
     let reading = this.files.get(id);
     if (!reading) {
-      reading = this.readFile(id, worker, hash, mime).finally(() => this.files.delete(id));
+      reading = this.readFile(id, file).finally(() => this.files.delete(id));
       this.files.set(id, reading);
     }
     return reading;
   }
 
-  private async readFile(id: string, worker: string, hash: string, mime: string): Promise<string | undefined> {
+  private async readFile(id: string, { worker, chat, hash, mime }: LogFile): Promise<string | undefined> {
     const parts: Blob[] = [];
+    const most = isShared(worker) ? MOST_SHARED_FILE : MOST_FILE;
     for (let offset = 0; ; ) {
-      const outcome = await this.app.call("log", "file", { worker, hash, offset });
+      const outcome = await this.app.call("log", "file", { worker, chat, hash, offset });
       const data = outcome.kind === "done" ? (outcome.value as Wire.LogFilePart).data : undefined;
       if (data === undefined) return undefined;
       if (!data) break;
       const part = base64ToBlob(data, mime);
       parts.push(part);
       offset += part.size;
+      if (offset > most) return undefined;
     }
     // Its chat was deleted, or the pairing ended, meanwhile.
     if (!this.files.has(id)) return undefined;
-    return parts.length ? this.app.blobs.store(id, new Blob(parts, { type: mime })) : undefined;
+    if (!parts.length) return undefined;
+    const data = new Blob(parts, { type: mime });
+    return isShared(worker) ? this.app.blobs.hold(id, data) : this.app.blobs.store(id, data);
   }
 
   /** The pictures of deleted chats go from this device too. */

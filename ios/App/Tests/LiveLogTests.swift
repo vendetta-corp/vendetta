@@ -356,4 +356,31 @@ final class LiveLogTests: XCTestCase {
         window.rootViewController = nil
         await wait("closed") { model.feed(self.topic).log == nil }
     }
+
+    func testDrawsAChatSomeoneSharesFromTheirLogAndKeepsNothingOfIt() async throws {
+        log.share(true)
+        let model = await opened("c-ana")
+        XCTAssertEqual(shown(model), ["This is the garden", "Plant the beans in May."])
+        let blob = try XCTUnwrap(drawn(model).rows.flatMap(\.messages).flatMap(\.blobs).first)
+        let url = await model.blobURL(blob.id)
+        XCTAssertNotNil(UIImage(data: try Data(contentsOf: XCTUnwrap(url))))
+        XCTAssertEqual(log.asks("file").first?["args"]["chat"].string, "c-ana")
+        // Beside it, an own chat's rows are kept.
+        let own = model.log.show(LogName(worker: MockLog.desk, chat: chat), RowsOptions(rows: .max, showThinking: true, showToolCalls: true))
+        await wait("the own chat") { own.drawn?.rows.shown.isEmpty == false }
+        model.flush()
+        let kept = LogStore(beside: model.persistence).load()
+        XCTAssertTrue(kept.contains("It is **level** now."))
+        for its in [MockLog.ana, "Garden plan", "This is the garden", "Plant the beans"] { XCTAssertFalse(kept.contains(its), its) }
+
+        // They share it no longer: its rows go from the screen.
+        log.share(false)
+        await wait("no longer shared") {
+            model.feed(self.topic).log?.live?.says.instead?.title == "This chat is no longer shared with you"
+        }
+        XCTAssertEqual(shown(model), [])
+        // The app's next start has no picture of it.
+        let next = BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept"))
+        XCTAssertNil(next.url(blob.id))
+    }
 }

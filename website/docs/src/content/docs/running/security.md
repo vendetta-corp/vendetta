@@ -133,7 +133,7 @@ Agents and plugins reach your password manager only through the worker, and only
 | Kept | Holds | Never holds |
 | --- | --- | --- |
 | History journals, seven days | States and metadata | Prompts, messages, tool arguments |
-| The message log, `log/` | Claude and omp conversations, also in your sandboxes: messages, replies, thinking, tool calls with what they were given, and pictures, readable by your user alone, until you or auto-delete delete the conversation. With a coordinator, a copy there too, with their session files whole | What tools gave back; the session files on the coordinator hold that |
+| The message log, `log/` | Claude, omp and Antigravity conversations, also in your sandboxes: messages, replies, thinking, tool calls with what they were given, and pictures, readable by your user alone, until you or auto-delete delete the conversation. With a coordinator, a copy there too, with their session files whole | What tools gave back; the session files on the coordinator hold that |
 | Status records | Each live agent's state | Prompts, answers, tool arguments |
 | Messaging checkpoints | IDs, cursors, receipts | Credentials, prompts, replies |
 | The worker's log | Each message's handling by ID and category | Content |

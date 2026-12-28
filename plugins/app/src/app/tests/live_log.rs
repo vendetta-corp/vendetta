@@ -327,14 +327,17 @@ fn what_was_unread_before_a_restart_is_unread_after_it_and_read_by_its_rows() {
     desk.list("one", kept("log", 9, landed(&second), "words of c"));
     let line = desk.line(0);
     assert_eq!((line.unread, line.read_n), (2, 0));
-    let unplaced = desk.hub.lock().unplaced_reads();
+    let unplaced = desk.hub.lock().unplaced_reads(false);
     let read_ms = (read / 1000).cast_signed();
     assert_eq!(unplaced.len(), 1);
     assert_eq!(
         (unplaced[0].1.chat.as_str(), unplaced[0].2),
         ("log", read_ms)
     );
-    assert!(desk.hub.lock().unplaced_reads().is_empty(), "asked once");
+    assert!(
+        desk.hub.lock().unplaced_reads(false).is_empty(),
+        "asked once"
+    );
     let log = unplaced[0].1.clone();
     desk.hub.lock().place_read(&desk.chats[0], &log, 5);
     assert_eq!(desk.line(0).read_n, 5);
@@ -437,7 +440,7 @@ fn a_chat_of_another_computer_names_that_one_s_log() {
     let own = vec![(conversation("one"), on("00112233aabbccdd", "own"))];
     state.logs_listed("00112233aabbccdd", own, true);
     state.logs_listed(WORKER, vec![(there, on(WORKER, "theirs"))], true);
-    assert_eq!(state.logged_workers().len(), 2);
+    assert_eq!(state.logged_workers(false).len(), 2);
     drop(state);
     assert_eq!(desk.log(0).as_deref(), Some("theirs"));
     // One computer's logs gone, the other's stay.
