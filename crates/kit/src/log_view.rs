@@ -434,7 +434,7 @@ mod tests {
         let blobs: Vec<_> = messages.iter().map(|m| m.blobs[0].id.as_str()).collect();
         assert_eq!(blobs, ["log:c:w:1:ab12:image/png"; 2]);
         assert!(blobs[0].starts_with(&blobs_of("w:1", "c")));
-        assert_eq!(file_of(blobs[0]), Some(["w:1", "ab12", "image/png"]));
+        assert_eq!(file_of(blobs[0]), Some(["w:1", "c", "ab12", "image/png"]));
         assert_eq!(file_of("m-1"), None);
     }
 }

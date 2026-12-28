@@ -1,7 +1,11 @@
 //! The `chat_log*` methods' answers, from a computer's log or its copy. Limits keep each answer
 //! small enough for a phone; what is left out is asked for next.
 
-use super::{copier, part::DECISION, shared};
+use super::{
+    copier,
+    part::DECISION,
+    shared::{self, Shares},
+};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
@@ -36,9 +40,10 @@ const WAIT: Duration = Duration::from_secs(5);
 pub enum Source<'a> {
     Own(&'a Log),
     Copy(&'a Copied),
-    /// This worker's own, for a person: of the conversations the check lets them read, by their
-    /// keys, and of each row what [`shared::row`] leaves.
-    Shared(&'a Log, &'a dyn Fn(&str) -> bool),
+    /// This worker's own, for a person: of the conversations they may read, and of each row what
+    /// [`shared::row`] leaves. Its places have the word ([`Shares::given`]) in their epochs: one from
+    /// before the shares changed is none of this log's, so its chats are read anew.
+    Shared(&'a Log, &'a dyn Shares, String),
 }
 
 macro_rules! of {
@@ -46,18 +51,45 @@ macro_rules! of {
         match $source {
             Self::Own($log) => $read,
             Self::Copy($log) => $read,
-            Self::Shared($log, _) => $read,
+            Self::Shared($log, ..) => $read,
         }
     };
 }
 
-impl Source<'_> {
+impl<'a> Source<'a> {
+    /// The word is taken before anything is read: what changes meanwhile has another.
+    fn shared(log: &'a Log, shares: &'a dyn Shares) -> Self {
+        Self::Shared(log, shares, format!("-{}", shares.given()))
+    }
+
     pub fn place(&self) -> vendetta_message_log::Result<Option<LogPlace>> {
         let at = match self {
-            Self::Own(log) | Self::Shared(log, _) => Some(log.position()?),
+            Self::Own(log) | Self::Shared(log, ..) => Some(log.position()?),
             Self::Copy(copy) => copy.position()?,
         };
-        Ok(at.map(place))
+        Ok(at.map(|at| place(self.told(at))))
+    }
+
+    /// A place of the log, as whoever asks has it.
+    fn told(&self, mut at: Position) -> Position {
+        if let Self::Shared(.., given) = self {
+            at.epoch.push_str(given);
+            at.before
+                .iter_mut()
+                .for_each(|(epoch, _)| epoch.push_str(given));
+        }
+        at
+    }
+
+    /// The place of the log that [`Self::told`] made `at` of; none for one of other shares.
+    fn meant(&self, mut at: Position) -> Option<Position> {
+        if let Self::Shared(.., given) = self {
+            at.epoch = at.epoch.strip_suffix(given)?.to_owned();
+            for (epoch, _) in &mut at.before {
+                *epoch = epoch.strip_suffix(given)?.to_owned();
+            }
+        }
+        Some(at)
     }
 
     /// How many logs its computer lost are read here with it.
@@ -76,15 +108,16 @@ impl Source<'_> {
 
     /// Whether the conversation may be read here.
     fn lets(&self, harness: &str, conversation: Option<&str>) -> bool {
-        let Self::Shared(_, may) = self else {
+        let Self::Shared(_, shares, _) = self else {
             return true;
         };
-        conversation.is_some_and(|session| may(&vendetta_protocol::logged_key(harness, session)))
+        conversation
+            .is_some_and(|session| shares.lets(&vendetta_protocol::logged_key(harness, session)))
     }
 
     /// Refuses a chat that may not be read here, and one there is none of, in the same words.
     fn check(&self, chat: &str) -> Result<()> {
-        if let Self::Shared(log, _) = self {
+        if let Self::Shared(log, ..) = self {
             let may = match log.chat(chat) {
                 Ok(chat) => self.lets(&chat.harness, chat.conversation.as_deref()),
                 Err(Error::NoChat | Error::Gone) => false,
@@ -129,6 +162,7 @@ impl Source<'_> {
         // How far it was read is its owner's.
         if is_shared {
             chat.read_n = 0;
+            chat.title = chat.title.and_then(shared::title);
         }
         Ok(LogChat { said, ..chat })
     }
@@ -149,10 +183,13 @@ impl Source<'_> {
 
     /// What is new, and the ids of the chats that are gone; so is an open one that may not be read
     /// here, or no more.
-    fn news(&self, after: &Position, open: Vec<String>) -> Result<(News, Vec<String>)> {
+    fn news(&self, after: Position, open: Vec<String>) -> Result<(News, Vec<String>)> {
+        let Some(after) = self.meant(after) else {
+            return Ok((News::Anew, Vec::new()));
+        };
         let (open, mut gone): (Vec<_>, Vec<_>) =
             (open.into_iter()).partition(|chat| self.check(chat).is_ok());
-        let mut news = of!(self, log => log.news(after, &open, MOST_ROWS, BYTES))?;
+        let mut news = of!(self, log => log.news(&after, &open, MOST_ROWS, BYTES))?;
         if let News::After(news) = &mut news {
             (news.chats)
                 .retain(|kept| self.lets(&kept.chat.harness, kept.chat.conversation.as_deref()));
@@ -172,7 +209,7 @@ impl Source<'_> {
     }
 
     fn file_part(&self, asked: &ChatLogFile) -> Result<Option<Vec<u8>>> {
-        if let Self::Shared(log, _) = self {
+        if let Self::Shared(log, ..) = self {
             let chat = asked.chat.as_deref().unwrap_or_default();
             self.check(chat)?;
             if !log.is_replys_picture(chat, &asked.hash)? {
@@ -208,7 +245,7 @@ pub fn answer(source: &Source, method: &str, params: Value) -> Result<Value> {
                     .map(|row| source.shown(row))
                     .collect(),
                 more: page.more,
-                at: place(page.at),
+                at: place(source.told(page.at)),
             })
         }
         "chat_log_row" => {
@@ -232,7 +269,7 @@ pub fn answer(source: &Source, method: &str, params: Value) -> Result<Value> {
                 seen,
                 before,
             };
-            let (news, gone) = source.news(&after, asked.open)?;
+            let (news, gone) = source.news(after, asked.open)?;
             serde_json::to_value(match news {
                 News::Behind => LogChanges {
                     behind: true,
@@ -250,7 +287,7 @@ pub fn answer(source: &Source, method: &str, params: Value) -> Result<Value> {
                         .map(|kept| source.described(kept))
                         .collect::<vendetta_message_log::Result<_>>()?,
                     gone,
-                    at: Some(place(news.at)),
+                    at: Some(place(source.told(news.at))),
                     more: news.more,
                     earlier: Some(source.earlier()?),
                     ..Default::default()
@@ -302,26 +339,26 @@ fn computers(source: &Source, worker: String) -> Result<Value> {
     })?)
 }
 
-/// This worker's answer to a person, from its own log: of the conversations `may` lets them read,
-/// asked anew each time once the log is there.
-pub fn shared(method: &str, params: Value, may: &dyn Fn(&str) -> bool) -> Result<Value> {
+/// This worker's answer to a person, from its own log, by what `shares` says once the log is there.
+pub fn shared(method: &str, params: Value, shares: &dyn Shares) -> Result<Value> {
     let log = copier::opened_log().context("The message log is not open")?;
     let log = wait(&log)?;
-    let source = Source::Shared(&log, may);
+    let source = Source::shared(&log, shares);
     match method {
         "chat_log" => computers(&source, String::new()),
         _ => answer(&source, method, params),
     }
 }
 
-/// Whether a chat `may` lets a person read changed since `stood`, which goes on to now.
-pub fn shared_changed(stood: &mut Option<Position>, may: &dyn Fn(&str) -> bool) -> Result<bool> {
+/// Whether a chat a person may read changed since `stood`, or which those are; it goes on to now.
+pub fn shared_changed(stood: &mut Option<Position>, shares: &dyn Shares) -> Result<bool> {
     let log = copier::opened_log().context("The message log is not open")?;
     let log = wait(&log)?;
-    let Some(after) = stood.replace(log.position()?) else {
+    let source = Source::shared(&log, shares);
+    let Some(after) = stood.replace(source.told(log.position()?)) else {
         return Ok(true);
     };
-    let (news, gone) = Source::Shared(&log, may).news(&after, Vec::new())?;
+    let (news, gone) = source.news(after, Vec::new())?;
     Ok(match news {
         News::After(news) => !news.chats.is_empty() || !gone.is_empty(),
         News::Behind | News::Anew => true,
@@ -487,7 +524,10 @@ mod tests {
             harness: "claude".into(),
             conversation: Some("s".into()),
             project: None,
-            title: None,
+            title: Some(format!(
+                "{} TITLE",
+                vendetta_protocol::prompt_lines::SECRETS
+            )),
             created_ms: 1,
             read_n: 0,
             muted: false,
@@ -519,9 +559,22 @@ mod tests {
         answer(&Source::Own(log), method, params).unwrap()
     }
 
+    /// Every conversation, or none.
+    struct All(bool);
+
+    impl Shares for All {
+        fn lets(&self, _: &str) -> bool {
+            self.0
+        }
+
+        fn given(&self) -> String {
+            self.0.to_string()
+        }
+    }
+
     /// What a person is answered of the chat `c`, or of none.
     fn asked(log: &Log, may: bool, method: &str, params: Value) -> Result<Value> {
-        answer(&Source::Shared(log, &|_| may), method, params)
+        answer(&Source::shared(log, &All(may)), method, params)
     }
 
     #[test]
@@ -558,6 +611,7 @@ mod tests {
                 (Message, MARK, json!({"unshown": true})),
                 (Message, &told, of("worker", "Vendetta secrets")),
                 (Message, &update, of("worker", "Team update")),
+                (Message, MARK, of("worker", "Team change")),
             ],
         );
         let page = asked(&log, true, "chat_log_page", json!({"chat": "c"})).unwrap();
@@ -573,11 +627,11 @@ mod tests {
             ("question", "Ask"),
             ("answer", "That"),
         ];
-        expected.resize(14, ("withheld", ""));
+        expected.resize(15, ("withheld", ""));
         assert_eq!(said, expected);
         // No hole, which an app would read again and again.
         let places: Vec<_> = rows.iter().map(|row| row["n"].as_i64().unwrap()).collect();
-        assert_eq!(places, (1..=14).collect::<Vec<_>>());
+        assert_eq!(places, (1..=15).collect::<Vec<_>>());
         let sender =
             json!({"kind": "person", "name": "Ana", "via": {"kind": "app", "name": "App"}});
         assert_eq!(rows[0]["data"], json!({"origin": sender}));
@@ -617,10 +671,18 @@ mod tests {
                 "{method}: a marked text crossed"
             );
             // The owner's own has it all.
+            let mut params = params;
+            if method == "chat_log_changes" {
+                params["after"]["epoch"] = json!(log.position().unwrap().epoch);
+            }
             let own = ask(&log, method, params);
             assert!(method == "chat_log_chats" || own.to_string().contains(MARK));
+            if method != "chat_log_page" {
+                assert_eq!(answer["chats"][0]["title"], Value::Null, "{method}");
+                assert!(own["chats"][0]["title"].is_string());
+            }
         }
-        for key in 1..=16 {
+        for key in 1..=17 {
             let row = asked(&log, true, "chat_log_row", json!({"chat": "c", "key": key}));
             assert!(!row.unwrap().to_string().contains(MARK), "row {key}");
         }
@@ -682,12 +744,20 @@ mod tests {
         }
         let listed = asked(&log, false, "chat_log_chats", json!({})).unwrap();
         assert_eq!(listed, json!({"chats": [], "more": false}));
-        let at = serde_json::to_value(place(log.position().unwrap())).unwrap();
-        let start = json!({"epoch": at["epoch"], "rev": 0, "seen": 0});
+        let start = |log: &Log, may| {
+            let at = Source::shared(log, &All(may)).place().unwrap().unwrap();
+            json!({"epoch": at.epoch, "rev": 0, "seen": 0})
+        };
         let news = |log: &Log, may, open: &[&str]| {
-            let params = json!({"after": start, "open": open});
+            let params = json!({"after": start(log, may), "open": open});
             asked(log, may, "chat_log_changes", params).unwrap()
         };
+        // What was read before the shares changed is read anew: no change names what came or went.
+        for may in [true, false] {
+            let params = json!({"after": start(&log, !may), "open": []});
+            let changes = asked(&log, may, "chat_log_changes", params).unwrap();
+            assert_eq!(changes["anew"], true);
+        }
         let none = news(&log, false, &["c", "none"]);
         // Read so far, and not to be read on: the same as one that was deleted.
         assert_eq!(
@@ -712,10 +782,12 @@ mod tests {
                 kind: "message".into(),
                 state: Some(state.into()),
                 request: Some("MARKED-WORDS".into()),
+                source: Some("MARKED-WORDS".into()),
                 text: "Hi".into(),
                 ..LogRow::default()
             });
-            assert_eq!((&*row.text, row.request), (text, None), "{state}");
+            let ids = (row.request, row.source);
+            assert_eq!((&*row.text, ids), (text, (None, None)), "{state}");
         }
     }
 

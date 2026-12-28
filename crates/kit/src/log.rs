@@ -1378,7 +1378,10 @@ impl LogBook {
         };
         let Some(held) = computer.held.get(chat).filter(|held| !held.gone) else {
             return Stand {
-                gone: computer.at.is_some() && !computer.chats.contains_key(chat),
+                // Of a person who shares nothing any more there is no place.
+                gone: !computer.chats.contains_key(chat)
+                    && (computer.at.is_some()
+                        || shared_by(worker).is_some() && computer.held.contains_key(chat)),
                 ..Default::default()
             };
         };

@@ -1959,6 +1959,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_log_blobs_of(RustBuffer worker, RustBuffe
 RustBuffer uniffi_vendetta_kit_fn_func_log_file_of(RustBuffer blob, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOG_IS_SHARED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOG_IS_SHARED
+int8_t uniffi_vendetta_kit_fn_func_log_is_shared(RustBuffer worker, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MANAGER_COLOR
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MANAGER_COLOR
 uint32_t uniffi_vendetta_kit_fn_func_manager_color(RustBuffer chat, RustBuffer project, RustCallStatus *_Nonnull out_status
@@ -3820,6 +3825,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_log_blobs_of(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOG_FILE_OF
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOG_FILE_OF
 uint16_t uniffi_vendetta_kit_checksum_func_log_file_of(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOG_IS_SHARED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOG_IS_SHARED
+uint16_t uniffi_vendetta_kit_checksum_func_log_is_shared(void
     
 );
 #endif

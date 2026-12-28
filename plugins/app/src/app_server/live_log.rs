@@ -19,6 +19,8 @@ use vendetta_protocol_rt::{Answered, Client};
 const REST: Duration = Duration::from_millis(500);
 /// How soon what could not be read is tried again; `VENDETTA_TEST_LIVE_LOG_AGAIN_MS` in a test.
 const AGAIN: Duration = Duration::from_secs(5);
+/// How soon a person who is there, but whose log can't be read, is asked again: they may have none.
+const PERSON_AGAIN: Duration = Duration::from_secs(60);
 
 fn again() -> Duration {
     vendetta_protocol::timer("LIVE_LOG_AGAIN", AGAIN)
@@ -124,6 +126,10 @@ impl Follower {
         let mut there = BTreeSet::new();
         for computer in listed {
             let Some(at) = computer.at.filter(|_| !computer.failed) else {
+                // A person who is away is told of as they come back; one who did not answer is not.
+                if self.people && computer.as_of_ms.is_none() {
+                    self.again = Some(Instant::now() + PERSON_AGAIN);
+                }
                 continue;
             };
             there.insert(computer.worker.clone());

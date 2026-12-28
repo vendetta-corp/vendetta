@@ -12,7 +12,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_protocol::{Event, peer_key};
+use vendetta_protocol::{Event, Topic, peer_key};
 use vendetta_protocol_rt::Client;
 
 /// Each listing refresh's calls take at most this long.
@@ -422,13 +422,16 @@ fn linked(
     client: &Client,
     heartbeat: &vendetta_protocol_rt::Heartbeat,
 ) -> Result<()> {
-    client.call_timeout(
-        "subscribe",
-        serde_json::to_value(vendetta_protocol::Subscribe {
-            topics: super::serve::TOPICS.to_vec(),
-        })?,
-        REFRESH_CALL,
-    )?;
+    let subscribe = |topics: Vec<Topic>| {
+        let asked = serde_json::to_value(vendetta_protocol::Subscribe { topics })?;
+        client.call_timeout("subscribe", asked, REFRESH_CALL)
+    };
+    let topics = super::serve::TOPICS.to_vec();
+    match subscribe([&topics[..], &[Topic::ChatLog]].concat()) {
+        // An older worker, which tells of no log.
+        Err(error) if format!("{error:#}").contains("peer_unsupported") => subscribe(topics)?,
+        subscribed => subscribed?,
+    };
     let hello = client.call_timeout("peer_hello", json!({}), REFRESH_CALL)?;
     set_state(peers, link, State::Linked);
     let person = link.name();

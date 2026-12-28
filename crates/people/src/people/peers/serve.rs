@@ -35,7 +35,8 @@ fn answer(answer: impl serde::Serialize) -> Result<Value> {
     Ok(serde_json::to_value(answer)?)
 }
 
-/// What a peer may subscribe to.
+/// What a peer may subscribe to, and `chat_log`, which only one that reads these logs asks for: an
+/// older one takes its event for any change.
 pub(super) const TOPICS: [Topic; 8] = [
     Topic::Agents,
     Topic::History,
@@ -225,7 +226,7 @@ fn accept(
     stop: &AtomicBool,
 ) {
     for stream in listener.incoming() {
-        if stop.load(Ordering::Acquire) {
+        if stop.load(Ordering::Acquire) || vendetta_instance::ended() {
             return;
         }
         let Ok(stream) = stream else { continue };
@@ -407,6 +408,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
             let Frame::Request { id, method, params } = frame else {
                 bail!("Links may only send requests");
             };
+            ensure!(!vendetta_instance::ended(), "The worker ended");
             let result = if method == "subscribe" {
                 session.subscribe(&writer, params)
             } else {
@@ -559,16 +561,12 @@ impl Session {
 
     fn subscribe(&mut self, writer: &Writer, params: Value) -> Result<Value> {
         ensure!(self.subscription.is_none(), "Already subscribed");
-        let subscribe: Subscribe = serde_json::from_value(params)?;
+        let Subscribe { topics } = serde_json::from_value(params)?;
+        let offered = |topic: &Topic| *topic == Topic::ChatLog || TOPICS.contains(topic);
         ensure!(
-            subscribe.topics.iter().all(|topic| TOPICS.contains(topic)),
-            "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, and providers only"
+            topics.iter().all(offered),
+            "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, providers, and chat_log only"
         );
-        let mut topics = subscribe.topics;
-        // What the log has of a chat comes with its transcript.
-        if topics.contains(&Topic::Transcripts) {
-            topics.push(Topic::ChatLog);
-        }
         let (events, overflowed) = (self.peers.context.subscribe)(topics);
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
@@ -938,7 +936,11 @@ impl Session {
             };
             self.control.speak_for(Some(origin));
         }
-        let result = self.control.call(method, params);
+        let mut call = |params| self.control.call(method, params);
+        let result = match method {
+            "read_agent_history" => super::log::history(params, &mut call),
+            _ => call(params),
+        };
         self.control.speak_for(None);
         let mut result = result?;
         // A tool call is shown as it was.
@@ -1455,12 +1457,60 @@ mod tests {
         );
     }
 
+    /// A reader takes a short page for the transcript's beginning, and asks for no older ones.
+    #[test]
+    fn a_page_without_its_notice_is_as_long_as_with_it() {
+        let notice = format!("{} WORDS", vendetta_protocol::prompt_lines::SECRETS);
+        let read = |entries: usize, notices: &[usize], params: Value| {
+            let transcript: Vec<Value> = (0..entries)
+                .map(|at| match notices.contains(&at) {
+                    true => json!({"owner": true, "text": notice, "ts_ms": at, "key": at}),
+                    false => json!({"owner": false, "text": "Done", "ts_ms": at, "key": at}),
+                })
+                .collect();
+            let mut asked = 0;
+            let mut ask = |params: Value| {
+                asked += 1;
+                let until = params["before_ms"].as_u64().unwrap_or(u64::MAX);
+                let of = |entry: &&Value| entry["ts_ms"].as_u64() <= Some(until);
+                let page: Vec<_> = transcript.iter().filter(of).collect();
+                let limit = params["limit"].as_u64().unwrap_or(60) as usize;
+                let page = &page[page.len().saturating_sub(limit)..];
+                Ok(json!({"supported": true, "messages": page}))
+            };
+            let answer = super::super::log::history(params, &mut ask).unwrap();
+            assert_eq!(answer["supported"], true);
+            let read = answer["messages"].as_array().unwrap().iter();
+            let read = read.map(|entry| entry["key"].as_u64().unwrap() as usize);
+            (read.collect::<Vec<_>>(), asked)
+        };
+        let without = |from: usize, to: usize, notices: &[usize]| -> Vec<usize> {
+            (from..to).filter(|at| !notices.contains(at)).collect()
+        };
+        // Sixty of the agent's and one notice: the page is the sixty.
+        assert_eq!(read(61, &[30], json!({})), (without(0, 61, &[30]), 2));
+        let two = [150, 199];
+        assert_eq!(read(200, &two, json!({})), (without(138, 200, &two), 2));
+        let before = json!({"before_ms": 160});
+        assert_eq!(read(200, &[150], before), (without(100, 161, &[150]), 2));
+        // Nothing but notices for more than a page.
+        let many: Vec<usize> = (20..180).collect();
+        assert_eq!(read(200, &many, json!({})).0, without(0, 200, &many));
+        // No more is read where none is lacking, nor before the beginning.
+        assert_eq!(read(200, &[3], json!({})), (without(140, 200, &[]), 1));
+        assert_eq!(read(10, &[3], json!({})), (without(0, 10, &[3]), 1));
+        assert_eq!(read(60, &[3], json!({})), (without(0, 60, &[3]), 2));
+        let five = json!({"limit": 5});
+        assert_eq!(read(20, &[18], five), (vec![14, 15, 16, 17, 19], 2));
+    }
+
     #[test]
     fn notices_stay_with_their_owner() {
         let notice = format!("{} WORDS", vendetta_protocol::prompt_lines::SECRETS);
         let mut read = json!({"supported": true, "messages": [
             {"owner": true, "text": notice, "key": 1},
             {"owner": true, "text": vendetta_protocol::prompt_lines::TEAM_UPDATE, "key": 4},
+            {"owner": true, "text": "Vendetta team change: WORDS", "key": 5},
             {"owner": true, "text": "Go", "key": 2},
             {"owner": false, "text": "Done", "key": 3}]});
         super::super::log::keep_notices(&mut read);

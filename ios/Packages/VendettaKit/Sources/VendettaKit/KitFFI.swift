@@ -10861,17 +10861,19 @@ public func FfiConverterTypeKitLogChanged_lower(_ value: KitLogChanged) -> RustB
 
 
 /**
- * The computer, hash and type of a stored file.
+ * The computer, chat, hash and type of a stored file.
  */
 public struct KitLogFile {
     public var worker: String
+    public var chat: String
     public var hash: String
     public var mime: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(worker: String, hash: String, mime: String) {
+    public init(worker: String, chat: String, hash: String, mime: String) {
         self.worker = worker
+        self.chat = chat
         self.hash = hash
         self.mime = mime
     }
@@ -10887,6 +10889,9 @@ extension KitLogFile: Equatable, Hashable {
         if lhs.worker != rhs.worker {
             return false
         }
+        if lhs.chat != rhs.chat {
+            return false
+        }
         if lhs.hash != rhs.hash {
             return false
         }
@@ -10898,6 +10903,7 @@ extension KitLogFile: Equatable, Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(worker)
+        hasher.combine(chat)
         hasher.combine(hash)
         hasher.combine(mime)
     }
@@ -10913,6 +10919,7 @@ public struct FfiConverterTypeKitLogFile: FfiConverterRustBuffer {
         return
             try KitLogFile(
                 worker: FfiConverterString.read(from: &buf), 
+                chat: FfiConverterString.read(from: &buf), 
                 hash: FfiConverterString.read(from: &buf), 
                 mime: FfiConverterString.read(from: &buf)
         )
@@ -10920,6 +10927,7 @@ public struct FfiConverterTypeKitLogFile: FfiConverterRustBuffer {
 
     public static func write(_ value: KitLogFile, into buf: inout [UInt8]) {
         FfiConverterString.write(value.worker, into: &buf)
+        FfiConverterString.write(value.chat, into: &buf)
         FfiConverterString.write(value.hash, into: &buf)
         FfiConverterString.write(value.mime, into: &buf)
     }
@@ -31407,6 +31415,16 @@ public func logFileOf(blob: String) -> KitLogFile?  {
 })
 }
 /**
+ * Whether a person shares what `worker` names: nothing of it is kept on the device.
+ */
+public func logIsShared(worker: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_log_is_shared(
+        FfiConverterString.lower(worker),$0
+    )
+})
+}
+/**
  * A manager's colour index, from its chat id, apart from its project's colour.
  */
 public func managerColor(chat: String, project: UInt32?) -> UInt32  {
@@ -33887,6 +33905,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_log_file_of() != 33221) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_log_is_shared() != 54617) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_manager_color() != 63902) {

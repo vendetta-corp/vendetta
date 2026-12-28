@@ -116,11 +116,15 @@ pub fn read(prompt: &str) -> Option<Origin> {
 const UPDATE: &str = "Vendetta team update:";
 
 /// `prompt` as a person its agent is shared with may read it: without what Vendetta told the agent
-/// about a secret, a line, and without a team update, which goes on to the end. Empty when that was
-/// all of it; none where it has neither. Another's line that opens so goes quoted.
+/// about a secret, a line, and without a team update or a change of its team, which go on to the end.
+/// Empty when that was all of it; none where it has none of them. Another's line that opens so goes quoted.
 pub fn without_notices(prompt: &str) -> Option<String> {
     let is_secret = |line: &str| line.trim().starts_with(SECRETS);
-    let is_update = |line: &str| line.trim().starts_with(UPDATE);
+    let is_update = |line: &str| {
+        [UPDATE, TEAM_CHANGE]
+            .iter()
+            .any(|own| line.trim().starts_with(own))
+    };
     let lines = || prompt.split_inclusive(LINE_BREAKS);
     lines().find(|line| is_secret(line) || is_update(line))?;
     let lines = lines().take_while(|line| !is_update(line));
@@ -268,7 +272,11 @@ mod tests {
                 format!("Go on\n{TEAM_UPDATE}\n\nWORDS"),
                 Some("Go on\n".into()),
             ),
-            (format!("{TEAM_CHANGE} B left."), None),
+            (
+                format!("{TEAM_CHANGE} B left.\n\nC joined."),
+                Some(String::new()),
+            ),
+            (format!("{} Lead it.", Own::ManagerBrief.line()), None),
             (written(&Origin::owner(), TEAM_UPDATE), None),
             // Another's words, quoted as `written` does.
             (written(&Origin::owner(), &told), None),

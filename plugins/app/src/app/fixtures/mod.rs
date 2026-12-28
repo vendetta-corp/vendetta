@@ -28,6 +28,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
     let project = group.map(|_| "vendetta");
     wire::Topic {
         log: None,
+        shared_log: None,
         id: id.into(),
         title: wire::clean_title(name, project),
         state,

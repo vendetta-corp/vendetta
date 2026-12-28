@@ -78,6 +78,17 @@ pub(super) fn person(
     Worker::start_in(instance, &path, Some(dir), &config, None).unwrap()
 }
 
+/// Waits until nobody serves `name`'s links in the admin's folders, their worker having left: only
+/// then does its next one, as a process that ends takes them with it.
+pub(crate) fn links_end(runtime: &Path, name: &str) {
+    let links = std::fs::read_dir(runtime.join("vendetta/links").join(name)).unwrap();
+    for link in links.map(|link| link.unwrap().path()) {
+        wait("a link to end", || {
+            std::os::unix::net::UnixStream::connect(&link).is_err()
+        });
+    }
+}
+
 /// One caller on a link socket a worker serves: hello as `claim`, then plain frames.
 pub(crate) struct Linked(std::io::BufReader<std::os::unix::net::UnixStream>, u64);
 
@@ -132,5 +143,19 @@ impl Linked {
                 };
             }
         }
+    }
+
+    /// The kinds of the events told of up to the first `kind`, that one with them.
+    pub(crate) fn events_until(&mut self, kind: &str) -> Vec<String> {
+        use std::io::BufRead;
+        let mut heard = Vec::new();
+        while heard.last().is_none_or(|last| last != kind) {
+            let mut line = String::new();
+            let read = self.0.read_line(&mut line).unwrap();
+            assert!(read > 0, "the link ended before {kind}");
+            let frame: Value = serde_json::from_str(&line).unwrap();
+            heard.extend(frame["event"]["kind"].as_str().map(str::to_owned));
+        }
+        heard
     }
 }

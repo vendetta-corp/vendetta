@@ -423,7 +423,7 @@ fn a_quiet_chat_names_its_log_once_the_computer_s_own_id_is_known() {
         (method == "chat_log").then_some(Reply::Ok(computers))
     });
     wait_for("its log is not listed", || {
-        (desk.hub().lock().logged_workers().contains(OWN)).then_some(())
+        (desk.hub().lock().logged_workers(false).contains(OWN)).then_some(())
     });
     let named = |snapshot: &Value| {
         let log = &snapshot["topics"][0]["log"];
@@ -569,5 +569,163 @@ fn an_unreadable_row_does_not_end_the_follower_s_connection() {
     });
     let followed = desk.worker.called("subscribe").into_iter();
     let followed = followed.filter(|params| params.to_string().contains("chat_log"));
-    assert_eq!(followed.count(), 1);
+    // One for computers, and one for people.
+    assert_eq!(followed.count(), 2);
+}
+
+/// What ana's log says of her chat, which has the ID of one here; nothing of how it is `shared`.
+fn of_ana(shared: &str, method: &str, params: &Value) -> Option<Reply> {
+    let conversation =
+        vendetta_protocol::sandbox_key("demo", &key("conversation", &["claude", "s"]));
+    let conversation = vendetta_protocol::peer_key("ana", &conversation.unwrap());
+    let rows = [
+        row(1, "message", 1_000, "Hers"),
+        row(2, "reply", 2_000, "Theirs"),
+    ];
+    if method == "chat_log" {
+        return (params["people"] == true).then(|| {
+            Reply::Ok(match shared {
+                "yes" => json!({"computers": [{"worker": "person:ana", "at": at(2)}]}),
+                "away" => json!({"computers": [
+                    {"worker": "person:ana", "failed": true, "as_of_ms": 5}]}),
+                _ => json!({"computers": []}),
+            })
+        });
+    }
+    if params["worker"] != "person:ana" {
+        return None;
+    }
+    if shared != "yes" {
+        return Some(Reply::Err(
+            "share_none: this is not shared with you, or no longer".into(),
+        ));
+    }
+    let mut answer = match method {
+        "chat_log_file" => json!({"data": "aGk="}),
+        _ => answer(&rows, true, method, params),
+    };
+    for chat in answer["chats"].as_array_mut().into_iter().flatten() {
+        chat["conversation"] = json!(conversation);
+    }
+    Some(Reply::Ok(answer))
+}
+
+fn ask(socket: &mut Client, action: &str, args: Value) -> Value {
+    write(
+        socket,
+        json!({"type": "log", "request": action, "action": action, "args": args}),
+    );
+    loop {
+        let answer = next_of(socket, "log_result");
+        if answer["request"] == action {
+            return answer;
+        }
+    }
+}
+
+/// A person's chat is drawn from their log while they share it: told from the owner's of the same ID,
+/// and named apart, for an app to keep nothing of it.
+#[test]
+fn a_shared_chat_is_read_from_its_sharers_log_and_never_taken_for_an_own_one() {
+    let shared = Arc::new(Mutex::new("yes"));
+    let is = shared.clone();
+    let rows = vec![
+        row(1, "message", 1_000, "Mine"),
+        row(2, "reply", 2_000, "Own"),
+    ];
+    let desk = Desk::with(true, rows, move |method, params| {
+        of_ana(*is.lock().unwrap(), method, params)
+    });
+    let mut app = crate::app::App::with_hub(desk.fixture.hub.clone(), desk.fixture.stop.clone());
+    let theirs = app.create("✓ demo / Two", None).unwrap().thread.unwrap();
+    let inner = vendetta_protocol::sandbox_key("demo", &key("conversation", &["claude", "s"]));
+    let bound = |topic: &str, conversation_key: String| BoundChat {
+        topic: topic.to_owned(),
+        conversation_key,
+        ..Default::default()
+    };
+    {
+        let mut state = desk.hub().lock();
+        state.set_worker_id(None);
+        state.set_chats(vec![
+            bound(&desk.topic, key("conversation", &["claude", "s"])),
+            bound(
+                &theirs,
+                vendetta_protocol::peer_key("ana", &inner.unwrap()).unwrap(),
+            ),
+        ]);
+    }
+    let topic = |snapshot: &Value, id: &str| {
+        let topics = snapshot["topics"].as_array().unwrap().iter();
+        topics
+            .clone()
+            .find(|topic| topic["id"] == id)
+            .cloned()
+            .unwrap()
+    };
+    let hers = json!({"worker": "person:ana", "chat": "c"});
+    let own = json!({"worker": "", "chat": "c"});
+    let fleet_key = desk.joined("no shared log", |snapshot| {
+        let (mine, two) = (topic(snapshot, &desk.topic), topic(snapshot, &theirs));
+        let named = two["shared_log"] == hers && mine["log"] == own;
+        named.then(|| {
+            assert!(two.get("log").is_none() && mine.get("shared_log").is_none());
+            two["fleet_key"].clone()
+        })
+    });
+    let mut socket = pair(&desk.fixture).0;
+
+    // Only an app that says it knows of people is told of them.
+    let listed = ask(&mut socket, "computers", json!({}));
+    assert_eq!(listed["value"]["computers"].as_array().unwrap().len(), 1);
+    let listed = ask(&mut socket, "computers", json!({"people": true}));
+    let person = &listed["value"]["computers"][1];
+    assert_eq!(
+        (&person["worker"], &person["name"]),
+        (&json!("person:ana"), &json!("ana"))
+    );
+    let of = |worker: &str| json!({"worker": worker, "chat": "c"});
+    let chats = ask(&mut socket, "chats", of("person:ana"));
+    let chat = &chats["value"]["chats"][0];
+    assert!(fleet_key.is_string());
+    assert_eq!(chat["fleet_key"], fleet_key);
+    for (worker, said) in [("person:ana", "Hers"), ("", "Mine")] {
+        let page = ask(&mut socket, "page", of(worker));
+        assert_eq!(page["value"]["rows"][0]["message"]["text"], said);
+    }
+    let file = json!({"worker": "person:ana", "chat": "c", "hash": "h"});
+    assert_eq!(ask(&mut socket, "file", file)["value"]["data"], "aGk=");
+    assert_eq!(desk.worker.called("chat_log_file")[0]["chat"], "c");
+    let refused = ask(&mut socket, "delete", of("person:ana"));
+    assert_eq!(refused["ok"], false);
+    assert!(desk.worker.called("delete_agent").is_empty());
+
+    // Each reply quotes the row of its own chat.
+    for (topic, quoted) in [(&theirs, "Theirs"), (&desk.topic, "Own")] {
+        write(
+            &mut socket,
+            json!({"type": "send", "client_id": quoted, "topic": topic, "text": "Why?",
+                "reply_to": "c.2"}),
+        );
+        next_of(&mut socket, "message");
+        let input = desk.hub().lock().incoming.pop_back().unwrap();
+        assert_eq!(input.reply_text.unwrap().text, quoted);
+    }
+
+    // What is new there is told of as theirs.
+    ask(&mut socket, "computers", json!({"people": true}));
+    let news = json!({"kind": "chat_log", "worker": "person:ana"});
+    desk.worker.event(news.clone());
+    while next_of(&mut socket, "log")["worker"] != "person:ana" {}
+
+    // Away, or shared no more, it is drawn as before; and the owner's own chat stays as it was.
+    for (now, from_log) in [("away", false), ("yes", true), ("no", false)] {
+        *shared.lock().unwrap() = now;
+        desk.worker.event(json!({"kind": "resync"}));
+        desk.joined(now, |snapshot| {
+            assert_eq!(topic(snapshot, &desk.topic)["log"], own);
+            let is_so = topic(snapshot, &theirs)["shared_log"].is_object() == from_log;
+            is_so.then_some(())
+        });
+    }
 }

@@ -1565,3 +1565,169 @@ fn a_chat_is_called_deleted_only_when_the_list_is_known_to_have_every_chat() {
     let stand = app.book.stand(HERE, "never");
     assert!(stand.gone && !stand.failed, "{stand:?}");
 }
+
+const ANA: &str = "person:ana";
+
+/// This computer's log, and that of a person who shares chats, as the server has both.
+struct Two {
+    here: Log,
+    theirs: Log,
+    /// What `computers` says of the person.
+    person: Value,
+    partly: bool,
+}
+
+impl Two {
+    /// A chat of the same ID in each, the person's with more rows.
+    fn new() -> Self {
+        let theirs = Log::new(4);
+        Self {
+            here: Log::new(2),
+            person: json!({"worker": ANA, "name": "ana", "at": theirs.place(theirs.rev), "earlier": 0}),
+            theirs,
+            partly: false,
+        }
+    }
+
+    fn settle(&mut self, app: &mut App) -> Changed {
+        let mut all = Changed::default();
+        app.asked.clear();
+        for _ in 0..100 {
+            let asks = app.book.asks();
+            if asks.is_empty() {
+                return all;
+            }
+            for ask in asks {
+                app.asked.push(ask.action);
+                let is_theirs = ask.args.worker.as_deref() == Some(ANA);
+                let changed = if is_theirs && self.person["at"].is_null() {
+                    app.book.failed(&ask.id, Some("ana is away"))
+                } else {
+                    let log = if is_theirs {
+                        &mut self.theirs
+                    } else {
+                        &mut self.here
+                    };
+                    let mut answer = log.answer(&ask);
+                    if ask.action == "computers" {
+                        assert!(ask.args.people);
+                        answer["partly"] = json!(self.partly);
+                        let computers = answer["computers"].as_array_mut().unwrap();
+                        computers.extend(Some(self.person.clone()).filter(|of| !of.is_null()));
+                    }
+                    app.book.answered(&ask.id, &answer.to_string())
+                };
+                all.list |= changed.list;
+                all.chats.extend(changed.chats);
+                all.gone.extend(changed.gone);
+            }
+        }
+        panic!("it asks on and on: {:?}", app.asked);
+    }
+
+    fn open(&mut self) -> App {
+        let mut app = App::default();
+        app.book.connected();
+        app.book.open(HERE, CHAT);
+        app.book.open(ANA, CHAT);
+        self.settle(&mut app);
+        app
+    }
+}
+
+fn counts(app: &App) -> (usize, usize) {
+    let rows = |worker| app.book.rows(worker, CHAT).len();
+    (rows(HERE), rows(ANA))
+}
+
+fn of_ana() -> BTreeSet<(String, String)> {
+    BTreeSet::from([(ANA.into(), CHAT.into())])
+}
+
+#[test]
+fn a_shared_chat_is_read_beside_an_own_one_of_the_same_id_and_never_saved() {
+    let mut logs = Two::new();
+    let mut app = logs.open();
+    assert_eq!(counts(&app), (2, 4));
+    let listed = app.book.list("ana", true).chats;
+    assert_eq!((listed.len(), &*listed[0].worker), (1, ANA));
+    logs.theirs.say(CHAT);
+    app.book.told(Some(ANA));
+    logs.settle(&mut app);
+    assert_eq!(counts(&app), (2, 5));
+
+    app.book.close(ANA, CHAT);
+    let saved = app.book.saved();
+    assert!(!saved.contains("ana"), "it is on the device");
+    let mut again = App {
+        book: LogBook::restored(&saved),
+        ..App::default()
+    };
+    assert_eq!((counts(&again), again.kept().len()), ((2, 0), 1));
+    // It is read again from there.
+    again.book.connected();
+    again.book.open(ANA, CHAT);
+    logs.settle(&mut again);
+    assert_eq!((counts(&again), again.kept().len()), ((2, 5), 2));
+}
+
+#[test]
+fn what_a_person_shared_goes_once_they_share_nothing_and_not_before() {
+    let mut logs = Two::new();
+    let mut app = logs.open();
+    let there = logs.person.clone();
+    // Away, or not asked at all: what is here stays, as of then.
+    logs.person = json!({"worker": ANA, "name": "ana", "as_of": 7, "failed": true, "earlier": 0});
+    app.book.refresh();
+    let changed = logs.settle(&mut app);
+    assert_eq!((counts(&app), changed.gone.len()), ((2, 4), 0));
+    assert_eq!(app.book.stand(ANA, CHAT).as_of, Some(7));
+    assert_eq!(
+        app.book.list("", true).above,
+        None,
+        "nobody's being away is said"
+    );
+    (logs.person, logs.partly) = (Value::Null, true);
+    app.book.refresh();
+    // It is asked again.
+    let ask = app
+        .book
+        .asks()
+        .into_iter()
+        .find(|ask| ask.action == "computers");
+    let answer = json!({"computers": [], "partly": true}).to_string();
+    let changed = app.book.answered(&ask.unwrap().id, &answer);
+    assert!(changed.again_ms.is_some());
+    assert_eq!((counts(&app), changed.gone.len()), ((2, 4), 0));
+
+    // Back, and then no more: gone, also with an answer on its way.
+    (logs.person, logs.partly) = (there, false);
+    app.book.connected();
+    logs.settle(&mut app);
+    logs.theirs.say(CHAT);
+    app.book.told(Some(ANA));
+    let late = app.book.asks().remove(0);
+    let late = (late.id.clone(), logs.theirs.answer(&late).to_string());
+    logs.person = Value::Null;
+    app.book.refresh();
+    let changed = logs.settle(&mut app);
+    assert_eq!((&changed.gone, &changed.chats), (&of_ana(), &of_ana()));
+    assert!(changed.list);
+    app.book.answered(&late.0, &late.1);
+    assert_eq!((counts(&app), app.kept().len()), ((2, 0), 1));
+    let says = app.book.says(ANA, CHAT, true, true, "");
+    let title = says.instead.unwrap().title;
+    assert_eq!(title, "This chat is no longer shared with you");
+
+    // Shared again while it is open, it is read again.
+    logs.person = json!({"worker": ANA, "name": "ana", "at": logs.theirs.place(5), "earlier": 0});
+    app.book.told(Some(ANA));
+    logs.settle(&mut app);
+    assert_eq!(counts(&app), (2, 5));
+    // Closed, nothing is left of it.
+    app.book.close(ANA, CHAT);
+    logs.person = Value::Null;
+    app.book.refresh();
+    assert_eq!(logs.settle(&mut app).gone, of_ana());
+    assert_eq!((counts(&app), app.kept().len()), ((2, 0), 1));
+}

@@ -151,6 +151,13 @@ fn share(host: &Host, shared: bool) {
     std::fs::rename(new, path).unwrap();
 }
 
+/// What a `chat_log` answer says of `worker`.
+fn log_of(logs: &Value, worker: &str) -> Value {
+    let mut logs = logs["computers"].as_array().unwrap().iter();
+    let log = logs.find(|log| log["worker"] == worker);
+    log.cloned().unwrap_or_default()
+}
+
 /// A shared chat is read from its sharer's log for as long as it is shared, by its own person
 /// alone, and never one of an earlier sandbox of its name.
 #[test]
@@ -166,9 +173,8 @@ fn a_shared_chat_is_read_from_its_sharers_log_while_it_is_shared() {
     let read = |method: &str, args: Value| ana.as_agent(&owner, method, args);
 
     let sharer = format!("person:{}", people::admin());
-    let logs = || read("chat_log", json!({"people": true})).unwrap()["computers"].clone();
-    wait("the sharer's log is listed", || logs()[0]["at"].is_object());
-    assert_eq!(logs()[0]["worker"], sharer.as_str());
+    let log = || log_of(&read("chat_log", json!({"people": true})).unwrap(), &sharer);
+    wait("the sharer's log is listed", || log()["at"].is_object());
     // Her own list is as it was.
     let own = read("chat_log", json!({})).unwrap();
     assert_eq!(own["computers"].as_array().unwrap().len(), 1);
@@ -225,11 +231,38 @@ fn a_shared_chat_is_read_from_its_sharers_log_while_it_is_shared() {
     let mut raw = people::Linked::to_admin(&host.worker, "ana", "ana");
     let mut raw_page = || raw.call("chat_log_page", json!({"chat": id}));
     assert!(raw_page().is_ok());
+    // Where she has read up to; and whether her chats are to be read anew from there.
+    let place = || log()["at"].clone();
+    let is_anew = |at: &Value| {
+        let changes = json!({"worker": sharer, "after": at, "open": []});
+        read("chat_log_changes", changes).unwrap()["anew"] == true
+    };
+    let shared = place();
+    assert!(!is_anew(&shared));
     share(&host, false);
     assert_eq!(raw_page().unwrap_err(), NOT_SHARED);
     assert!(page().unwrap_err().to_string().contains(NOT_SHARED));
+    assert!(is_anew(&shared), "a share that ended");
     share(&host, true);
     assert!(raw_page().is_ok());
+
+    // One its sharer deletes is told of by its id, also where it is not open.
+    let (_three, third) = agent(&host, "three", "buy the rice");
+    let chats = read("chat_log_chats", json!({"worker": sharer})).unwrap();
+    let key = vendetta_protocol::peer_key(&people::admin(), third.as_str().unwrap());
+    let mut chats = chats["chats"].as_array().unwrap().iter();
+    let chat = chats.find(|chat| chat["conversation"].as_str() == key.as_deref());
+    let deleted = chat.unwrap()["id"].clone();
+    let at = place();
+    let answer = delete(&host, &third).unwrap();
+    assert_eq!(answer["deleted"], true, "{answer}");
+    let after = json!({"worker": sharer, "after": at, "open": []});
+    wait("the deletion is told", || {
+        let changes = read("chat_log_changes", after.clone()).unwrap();
+        assert_ne!(changes["anew"], true);
+        changes["gone"].as_array().unwrap().contains(&deleted)
+    });
+    let at = place();
 
     // Another sandbox of that name is shared now, not the first one's chats; its owner has both.
     host.sandbox(Command::Remove {
@@ -242,12 +275,98 @@ fn a_shared_chat_is_read_from_its_sharers_log_while_it_is_shared() {
     host.create(NAME);
     let (_two, second) = agent(&host, "two", "buy the salt");
     assert_eq!(raw_page().unwrap_err(), NOT_SHARED);
+    assert!(is_anew(&at), "another sandbox of its name");
     let listed = raw.call("chat_log_chats", json!({})).unwrap();
     let listed: Vec<_> = (listed["chats"].as_array().unwrap().iter())
         .map(|chat| chat["conversation"].clone())
         .collect();
     assert_eq!(listed, [second]);
     assert!(said_there(&host, &conversation));
+}
+
+/// A sharer whose worker is away is still named, also by a reader's worker that has not met them,
+/// and read on once they are back.
+#[test]
+fn a_sharer_who_is_away_is_still_named_and_read_on_once_back() {
+    let mut host = started();
+    people::registry(&host.worker.state(), &[("ana", "Ana")]);
+    share(&host, true);
+    host.create(NAME);
+    let (one, _) = agent(&host, "one", "buy the milk");
+    let mut ana = people::person(&host.worker, "ana", |ana, _| {
+        // Her link notices soon that its other end is gone.
+        ana.set_var("VENDETTA_TEST_LINK_REFRESH_MS", "200");
+        String::new()
+    });
+    let sharer = format!("person:{}", people::admin());
+    let read = |ana: &super::worker::Worker, method: &str, args: Value| {
+        ana.as_agent(&ana.owner(), method, args)
+    };
+    let listed = |ana: &super::worker::Worker| {
+        let logs = read(ana, "chat_log", json!({"people": true})).unwrap();
+        log_of(&logs, &sharer)
+    };
+    wait("the sharer's log is listed", || {
+        listed(&ana)["at"].is_object()
+    });
+    let first = listed(&ana)["at"].clone();
+    let chats = read(&ana, "chat_log_chats", json!({"worker": sharer})).unwrap();
+    let id = chats["chats"][0]["id"].clone();
+
+    // Only who asks for it is told of the log: an older reader takes the event for any change.
+    let hears = |topics: Value| {
+        let mut raw = people::Linked::to_admin(&host.worker, "ana", "ana");
+        raw.call("subscribe", json!({ "topics": topics })).unwrap();
+        raw
+    };
+    let mut older = hears(json!(["transcripts", "shares"]));
+    let mut newer = hears(json!(["transcripts", "shares", "chat_log"]));
+    host.inside(NAME).reply(&one, "buy the bread");
+    newer.events_until("chat_log");
+    newer.call("leave_share", json!({"id": "s1"})).unwrap();
+    let heard = older.events_until("shares");
+    assert!(!heard.contains(&"chat_log".to_owned()), "{heard:?}");
+    share(&host, true);
+
+    let carry = [
+        "VENDETTA_TEST_LINK_REFRESH_MS",
+        "VENDETTA_TEST_SANDBOX_CHATS_GAP_MS",
+        "VENDETTA_TEST_SANDBOX_CHATS_LOOK_MS",
+        "VENDETTA_TEST_MESSAGE_LOG_FIRST_MS",
+        "VENDETTA_TEST_MESSAGE_LOG_LIST_MS",
+        "VENDETTA_TEST_LOG_ROOM",
+        "VENDETTA_TEST_SANDBOX_POLL_MS",
+        "VENDETTA_TEST_RESUME_AGAIN_MS",
+    ];
+    let runtime = host.worker.instance.var_os("XDG_RUNTIME_DIR").unwrap();
+    let runtime = std::path::PathBuf::from(runtime);
+    let back = host.worker.leave(&carry).unwrap();
+    people::links_end(&runtime, &people::admin());
+    wait("the sharer is away", || listed(&ana)["as_of_ms"].is_u64());
+    assert_eq!(listed(&ana)["failed"], true);
+    // Nor is one this worker has not met since it started taken for one who shares nothing.
+    let anew = ana
+        .leave(&["XDG_CONFIG_HOME", "VENDETTA_TEST_LINK_REFRESH_MS"])
+        .unwrap();
+    people::links_end(&runtime, "ana");
+    ana.come_back(anew).unwrap();
+    let away = listed(&ana);
+    assert_eq!(away["worker"], sharer.as_str(), "{away}");
+    assert_eq!(away["failed"], true);
+    let page = json!({"worker": sharer, "chat": id});
+    assert!(read(&ana, "chat_log_page", page).is_err());
+
+    host.worker.come_back(back).unwrap();
+    wait("the sharer is back", || listed(&ana)["at"].is_object());
+    host.inside(NAME).reply(&one, "buy the jam");
+    let changes = json!({"worker": sharer, "after": first, "open": [id]});
+    wait("what was said since", || {
+        let new = read(&ana, "chat_log_changes", changes.clone());
+        new.is_ok_and(|new| {
+            let mut rows = new["rows"].as_array().unwrap().iter();
+            rows.any(|row| row["text"] == "buy the jam")
+        })
+    });
 }
 
 fn said_there(host: &Host, conversation: &Value) -> bool {
